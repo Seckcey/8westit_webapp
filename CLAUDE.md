@@ -235,7 +235,9 @@ Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo 
   `automation_enabled()` (config `automation.enabled`, DEFAULT-OFF master kill-switch), CRUD, `automation_matches($a,$alert)`
   (rule substring + severity + the alert agent's scope), `automation_playbook_templates()` (3 ready self-heal scripts:
   clear temp / flush DNS / restart Spooler). New 1-min CLI cron **`cron/automation_run.php`** (gated by automation_enabled;
-  scans OPEN alerts [last 24h] × enabled automations → fires the script on the alerting device; guardrails: once-per-alert
+  scans ALL OPEN alerts (NO age window — a chronically-open alert like a full disk must still self-heal; was
+  incorrectly limited to last-24h, which prevented firing on a >24h-old disk alert — fixed 2026-07-03) × enabled
+  automations → fires the script on the alerting device; guardrails: once-per-alert
   via uq_autorun, per-agent cooldown, per-automation daily cap). `automation.php` gains an **Automations card** (admin CRUD
   + on/off + gate-off notice) and a **Self-healing playbooks card** (one-click "Add to library" → script_save).
   `config.sample.php` gained the `automation` block. VERIFIED: migration clean; ~20 asserts — matcher 6 + engine

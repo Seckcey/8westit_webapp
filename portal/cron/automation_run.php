@@ -30,10 +30,11 @@ $nowTs = strtotime($now . ' UTC');
 $autos = $pdo->query('SELECT * FROM automations WHERE is_enabled=1')->fetchAll();
 if (!$autos) { $line('no enabled automations.'); exit(0); }
 
-// Open alerts from the last 24h (uq_autorun prevents re-fire; the window just bounds work).
-$as = $pdo->prepare("SELECT id, agent_id, rule_key, severity FROM alerts WHERE status='open' AND opened_at >= DATE_SUB(?, INTERVAL 1 DAY)");
-$as->execute([$now]);
-$alerts = $as->fetchAll();
+// ALL currently-open alerts — NO age window. `status='open'` is naturally bounded (alerts resolve),
+// and uq_autorun prevents re-firing on the same alert. A chronically-open alert (e.g. a disk that has
+// been full for days — the prime self-heal case) MUST still be able to trigger, so it is intentionally
+// not limited to recently-opened alerts.
+$alerts = $pdo->query("SELECT id, agent_id, rule_key, severity FROM alerts WHERE status='open'")->fetchAll();
 $line('enabled automations: ' . count($autos) . ', open alerts: ' . count($alerts));
 
 foreach ($autos as $a) {
