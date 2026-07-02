@@ -60,6 +60,29 @@ function automation_set_enabled(int $id, bool $on): void
     try { db()->prepare('UPDATE automations SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); } catch (Throwable $e) {}
 }
 
+/** Recent automation firings (self-heal activity log), joined for display. Tolerant of a pre-migration DB. */
+function automation_recent_runs(int $limit = 30): array
+{
+    $limit = max(1, min(200, $limit));
+    try {
+        $st = db()->prepare(
+            "SELECT ar.created_at, ar.alert_id, ar.job_id,
+                    a.name AS automation_name,
+                    COALESCE(NULLIF(ag.display_name,''), ag.hostname) AS device,
+                    al.rule_key, al.severity,
+                    j.status AS job_status
+               FROM automation_runs ar
+               JOIN automations a  ON a.id  = ar.automation_id
+               LEFT JOIN agents  ag ON ag.id = ar.agent_id
+               LEFT JOIN alerts  al ON al.id = ar.alert_id
+               LEFT JOIN jobs    j  ON j.id  = ar.job_id
+              ORDER BY ar.id DESC LIMIT $limit"
+        );
+        $st->execute();
+        return $st->fetchAll();
+    } catch (Throwable $e) { return []; }
+}
+
 /** Does automation $a apply to open alert $al (rule substring + severity + the alert agent's scope)? */
 function automation_matches(array $a, array $al): bool
 {

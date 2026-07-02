@@ -293,6 +293,29 @@ layout_header('Automation', $user);
 </section>
 
 <section class="card">
+  <div class="card-head"><h3>Recent activity</h3></div>
+  <p class="muted small">When an automation last fired a script (most recent first) — the log of self-healing runs. A row here is proof the alert→action pipeline ran.</p>
+  <?php $runs = automation_recent_runs(30); if (!$runs): ?>
+    <p class="muted small">No automations have fired yet.</p>
+  <?php else: ?>
+    <table class="grid mini">
+      <thead><tr><th>When</th><th>Automation</th><th>Device</th><th>Triggering alert</th><th>Job</th></tr></thead>
+      <tbody>
+      <?php foreach ($runs as $r): ?>
+        <tr>
+          <td class="muted small"><?= e(time_ago($r['created_at'])) ?></td>
+          <td><b><?= e(($r['automation_name'] ?? '') !== '' ? $r['automation_name'] : '—') ?></b></td>
+          <td class="muted small"><?= e((string)($r['device'] ?? '—')) ?></td>
+          <td class="muted small"><?= e((string)($r['rule_key'] ?? ('#' . (int)$r['alert_id']))) ?><?php if (!empty($r['severity'])): ?> · <?= e((string)$r['severity']) ?><?php endif; ?></td>
+          <td class="muted small"><?php if (!empty($r['job_id'])): ?>#<?= (int)$r['job_id'] ?> <?= e((string)($r['job_status'] ?? '')) ?><?php else: ?>—<?php endif; ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php endif; ?>
+</section>
+
+<section class="card">
   <div class="card-head"><h3>Self-healing playbooks</h3></div>
   <p class="muted small">One-click starter scripts. "Add to library" creates a script you can run on demand, schedule, or wire to an alert automation above.</p>
   <table class="grid mini">

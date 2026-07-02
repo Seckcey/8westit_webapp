@@ -60,13 +60,17 @@ foreach ($autos as $a) {
             if ($last && ($nowTs - strtotime($last . ' UTC')) < (int)$a['cooldown_min'] * 60) continue;
         }
 
-        $jobId = script_run_on_agent((int)$a['script_id'], (int)$al['agent_id'], null);
+        // RESERVE the (automation, alert) slot FIRST — uq_autorun blocks a concurrent/overlapping tick
+        // here, BEFORE we enqueue any job, so two ticks can't orphan a duplicate self-heal run.
         try {
-            $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id, job_id) VALUES (?,?,?,?)')
-                ->execute([$aid, (int)$al['id'], (int)$al['agent_id'], $jobId ?: null]);
-            $today++;
-            $line("automation $aid fired on agent {$al['agent_id']} for alert {$al['id']} ({$al['rule_key']}) -> job $jobId");
-        } catch (Throwable $e) { /* uq_autorun race — another tick fired it */ }
+            $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')
+                ->execute([$aid, (int)$al['id'], (int)$al['agent_id']]);
+        } catch (Throwable $e) { continue; }   // uq_autorun: another tick already claimed this alert
+        $runId = (int)$pdo->lastInsertId();
+        $jobId = script_run_on_agent((int)$a['script_id'], (int)$al['agent_id'], null);
+        if ($jobId > 0) $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?')->execute([$jobId, $runId]);
+        $today++;
+        $line("automation $aid fired on agent {$al['agent_id']} for alert {$al['id']} ({$al['rule_key']}) -> job $jobId");
     }
 }
 $line('done.');

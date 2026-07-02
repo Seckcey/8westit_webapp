@@ -18,7 +18,9 @@ $stmt->execute([$id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
+// Flash survives the Post/Redirect/Get below via the session (read + clear on the GET render).
 $flash = '';
+if (!empty($_SESSION['mp_flash'])) { $flash = (string)$_SESSION['mp_flash']; unset($_SESSION['mp_flash']); }
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
@@ -173,8 +175,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         audit((int)$user['id'], $id, 'archive', '');
         header('Location: index.php'); exit;
     }
-    // reload
-    $stmt->execute([$id]); $agent = $stmt->fetch();
+    // Post/Redirect/Get: stash the flash and redirect to a clean GET so a refresh / Back / double-click
+    // can't re-submit this action and mint a duplicate job. (The archive action already redirected away.)
+    $_SESSION['mp_flash'] = $flash;
+    header('Location: agent.php?id=' . $id);
+    exit;
 }
 
 $clients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();

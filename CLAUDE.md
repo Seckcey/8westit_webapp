@@ -251,5 +251,20 @@ Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo 
   master switch stays OFF** until automations are reviewed (nothing auto-runs a script until it's flipped on). Phase 4 was
   built on branch `phase-4-automation` (kept as a backup, fully merged into main). Remaining Phase 4: (4) AI-assisted
   scripting (Phase-9 AI track).
+- **Post-deploy hardening (2026-07-03), portal-only, NOT yet deployed:** a user "commands run twice" report was
+  root-caused (live `jobs` data all `created_by=1`/`poll` + a 5-agent code audit) to **NOT a double-insert** — it's the
+  browser re-submitting because `agent.php` had **no Post/Redirect/Get**. Fixes: (1) **PRG in `agent.php`** — every
+  mutating POST now stashes `$flash` in `$_SESSION['mp_flash']` and `header('Location: agent.php?id=…'); exit;` (GET reads+
+  clears it), so refresh/Back/double-click can't re-fire an action (protects destructive ones like patch_install). (2)
+  **`cron/automation_run.php` reserve-then-act** — INSERT the `automation_runs` guard row (uq_autorun) BEFORE enqueuing the
+  self-heal job, then UPDATE it with the job_id, so overlapping cron ticks can't orphan a duplicate run. (3) **Automation
+  activity log** — `automation_recent_runs()` in `lib/automation.php` + a "Recent activity" card on `automation.php` (when/
+  automation/device/triggering-alert/job) so "did the self-heal fire?" is visible (a self-heal job is `created_by=NULL`).
+  Verified on MariaDB: automation fires once (cooldown blocks a 2nd simultaneous disk alert), job_id set, re-run dedupes,
+  PRG creates one job + exits, activity card renders. DEPLOY = upload agent.php, automation.php, lib/automation.php,
+  cron/automation_run.php (no migration/config change). **KNOWN LIMITATION (driver updates): the Patch card checkbox is
+  gated to `^KB\d{4,10}$`, so no-KB updates (e.g. driver updates) can't be selected — WUA install is KB-targeted. Proper
+  fix = install by Update Identity (UpdateID GUID): agent reports Update.Identity.UpdateID in the scan, pending_json stores
+  it, checkbox keys on it when KB absent, PatchManager.Install accepts UpdateIDs (agent change → version bump). Not built.**
 - Roadmap doc: `8 West IT/Milepost-Product-Roadmap.docx` (9 phases). Phase 3 = patch management (ring rollout + rollback).
 - Deep project history, deploy specifics, and lessons live in the Claude memory files (`8west-rmm-project.md`).
