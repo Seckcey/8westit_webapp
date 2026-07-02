@@ -381,9 +381,12 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
         <table class="grid mini" style="margin-top:14px">
           <thead><tr><th style="width:34px"></th><th>Update</th><th>KB</th><th>Classification</th><th>Severity</th></tr></thead>
           <tbody>
-          <?php foreach (array_slice($pList, 0, 100) as $u): $ukb = strtoupper(trim((string)($u['kb'] ?? ''))); ?>
-            <tr>
-              <td><?php if (preg_match('/^KB[0-9]{4,10}$/', $ukb)): ?><input type="checkbox" name="kb[]" value="<?= e($ukb) ?>"><?php endif; ?></td>
+          <?php $anyNoKb = false; foreach (array_slice($pList, 0, 100) as $u):
+            $ukb   = strtoupper(trim((string)($u['kb'] ?? '')));
+            $hasKb = (bool)preg_match('/^KB[0-9]{4,10}$/', $ukb);
+            if (!$hasKb) $anyNoKb = true; ?>
+            <tr<?= $hasKb ? '' : ' style="opacity:.5"' ?>>
+              <td><?php if ($hasKb): ?><input type="checkbox" name="kb[]" value="<?= e($ukb) ?>"><?php else: ?><span class="muted small" title="No KB — can't be installed individually; Windows Update installs it automatically">—</span><?php endif; ?></td>
               <td><?= e((string)($u['title'] ?? '')) ?></td>
               <td class="muted"><?= e((string)($u['kb'] ?? '')) ?></td>
               <td class="muted small"><?= e((string)($u['classification'] ?? '')) ?></td>
@@ -392,6 +395,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
           <?php endforeach; ?>
           </tbody>
         </table>
+        <?php if ($anyNoKb): ?><p class="muted small" style="margin-top:8px">Greyed rows have no KB (e.g. some driver updates) and can't be selected for install — Windows Update installs those automatically.</p><?php endif; ?>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
             <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this device now? It runs in the background and may require a reboot afterward.');">Install selected</button>
