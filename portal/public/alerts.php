@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 enforce_https();
 $user = require_login();
+$isAdmin = (($user['role'] ?? '') === 'admin');   // maintenance-window mutations are admin-only (mirrors the server gate)
 $csrf = csrf_token();
 layout_header('Alerts', $user);
 ?>
@@ -67,13 +68,14 @@ layout_header('Alerts', $user);
 <section class="card">
   <div class="card-head">
     <h3>Maintenance windows</h3>
-    <button class="btn-sm btn-ghost" id="mw-add">+ Add window</button>
+    <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="mw-add">+ Add window</button><?php endif; ?>
   </div>
   <p class="muted small">While a window is active, alerting is <b>fully suppressed</b> for matching
      devices (no alerts, no notifications) — use it around planned reboots/patching. Scope inherits like
      rules. All times are <b>UTC</b>.</p>
   <div id="mw-list"></div>
 
+  <?php if ($isAdmin): ?>
   <form id="mw-editor" class="rule-editor" hidden>
     <input type="hidden" id="mw-id" value="">
     <div class="rule-editor-row">
@@ -107,11 +109,13 @@ layout_header('Alerts', $user);
       <span class="muted small" id="mw-msg"></span>
     </div>
   </form>
+  <?php endif; ?>
 </section>
 
 <script>
 (function () {
   const CSRF = <?= json_encode($csrf) ?>;
+  const ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;   // gate maintenance-window add/edit/delete controls
   const OPS = { gt: '>', lt: '<', gte: '≥', lte: '≤', eq: '=' };
   let state = 'active';
   let data = { alerts: [], rules: [], scopes: {}, metrics: [] };
@@ -173,7 +177,7 @@ layout_header('Alerts', $user);
       tr.appendChild(el('td', 'muted', humanAge(a.age_secs) + ' ago'));
       tr.appendChild(td(statusTag(a)));
       const act = el('td');
-      if (a.status === 'open') act.appendChild(btn('Ack', 'btn-sm btn-ghost', () => act1('ack', a.id)));
+      if (a.status === 'open') act.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1('ack', a.id)));
       if (a.status === 'open' || a.status === 'acked') act.appendChild(btn('Resolve', 'btn-sm btn-ghost', () => act1('resolve', a.id)));
       tr.appendChild(act);
       body.appendChild(tr);
@@ -330,8 +334,10 @@ layout_header('Alerts', $user);
       else                   stTd.appendChild(el('span', 'tag tag-st-acked', 'scheduled'));
       tr.appendChild(stTd);
       const act = el('td');
-      act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openWindowEditor(w)));
-      act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this window?')) post({ action: 'mw_delete', id: w.id }).then(load); }));
+      if (ADMIN) {
+        act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openWindowEditor(w)));
+        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this window?')) post({ action: 'mw_delete', id: w.id }).then(load); }));
+      }
       tr.appendChild(act);
       tb.appendChild(tr);
     }
@@ -392,10 +398,13 @@ layout_header('Alerts', $user);
   $('rule-cancel').addEventListener('click', () => { $('rule-editor').hidden = true; });
   $('r-scope-type').addEventListener('change', fillTargets);
   $('rule-editor').addEventListener('submit', saveRule);
-  $('mw-add').addEventListener('click', () => openWindowEditor(null));
-  $('mw-cancel').addEventListener('click', () => { $('mw-editor').hidden = true; });
-  $('mw-scope-type').addEventListener('change', fillWindowTargets);
-  $('mw-editor').addEventListener('submit', saveWindow);
+  // Maintenance-window controls exist only for admins (see the $isAdmin gate in the markup).
+  if (ADMIN) {
+    $('mw-add').addEventListener('click', () => openWindowEditor(null));
+    $('mw-cancel').addEventListener('click', () => { $('mw-editor').hidden = true; });
+    $('mw-scope-type').addEventListener('change', fillWindowTargets);
+    $('mw-editor').addEventListener('submit', saveWindow);
+  }
 
   load();
   setInterval(load, 20000);

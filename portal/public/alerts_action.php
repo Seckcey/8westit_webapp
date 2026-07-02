@@ -128,6 +128,7 @@ if ($action === 'rule_save') {
 }
 
 if ($action === 'mw_save') {
+    if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);   // maintenance windows are admin-managed
     $scopeType = (string)($_POST['scope_type'] ?? 'global');
     if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);
     $scopeId = null;
@@ -162,6 +163,7 @@ if ($action === 'mw_save') {
 }
 
 if ($action === 'mw_delete') {
+    if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);   // maintenance windows are admin-managed
     $id = (int)($_POST['id'] ?? 0);
     if ($id <= 0) json_err('id required', 400);
     db()->prepare('DELETE FROM maintenance_windows WHERE id=?')->execute([$id]);

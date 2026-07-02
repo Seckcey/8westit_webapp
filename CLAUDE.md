@@ -130,7 +130,8 @@ Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo 
   maintenance window; reboots `if_required` in-window with grace; a ring auto-HALTs if `failure_pct ≥ max_failure_pct` and
   auto-advances to the next ring after the bake time (`advance_after_min`). Helpers live in `lib/patch.php`
   (`patch_default_settings`, `patch_settings_for_agent`, `patch_auto_approve_kbs`, `patch_ring_agents`, rollout list/get).
-  UI = new admin-only `patches.php` (Rollouts card: create/start/pause/halt/delete + per-state progress; Patch policy card:
+  UI = new `patches.php` — **login-viewable, admin-only mutations** (any logged-in user can view rollouts/policy/compliance;
+  create/start/pause/halt/delete/rollback + policy edits are admin-gated in `patches_action.php`) (Rollouts card: create/start/pause/halt/delete + per-state progress; Patch policy card:
   ring / auto-approve / reboot per scope) with `patches_data.php` + `patches_action.php` (admin-only, CSRF), plus a Patches
   nav link. Validated locally: engine 16 assertions (happy path + window-gate + auto-halt + reboot) + UI 5 assertions.
   DEPLOY (portal-only) = import migration `2026-07-02_phase3_patch_rollout.sql` → upload portal files → add 1-min

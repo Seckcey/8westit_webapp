@@ -141,6 +141,7 @@ form textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace}
 /* alerts */
 .alert{background:var(--alert-bg);border:1px solid var(--alert-border);color:var(--alert-text);padding:.8rem 1.1rem;border-radius:var(--r-sm);margin:14px 0}
 .alert-ok{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-text)}
+.alert-info{background:rgba(31,143,214,.12);border-color:rgba(31,143,214,.35);color:var(--blue)}
 .empty{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:48px;text-align:center;color:var(--slate);box-shadow:var(--shadow)}
 
 /* remote credentials */

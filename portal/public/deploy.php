@@ -5,7 +5,10 @@ enforce_https();
 $user = require_login();
 
 $baseUrl = rtrim((string)cfg('base_url', ''), '/');
-$flash = ''; $err = ''; $newKey = '';
+
+// PRG: read + clear the typed flash and any freshly-created key id stashed by the last POST.
+$flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);          // ['ok'|'err', msg] or null
+$newKeyId = (int)($_SESSION['mp_deploy_newkey'] ?? 0); unset($_SESSION['mp_deploy_newkey']);
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
@@ -27,7 +30,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
         }
         if (!$clientId) {
-            $err = 'Pick an existing client or enter a new client name.';
+            $_SESSION['mp_flash'] = ['err', 'Pick an existing client or enter a new client name.'];
         } else {
             $site   = mb_substr(trim((string)($_POST['site'] ?? '')), 0, 128);
             $prefix = mb_substr(trim((string)($_POST['name_prefix'] ?? '')), 0, 32);
@@ -43,15 +46,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                    (client_id, label, site, name_prefix, tags, bundle_rustdesk, expires_at, key_value)
                  VALUES (?,?,?,?,?,?,?,?)'
             )->execute([$clientId, $label, $site, $prefix, $tags, $bundle, $expires, $key]);
+            // Capture the enrollment_keys id BEFORE audit() — audit() INSERTs into audit_log on the same
+            // PDO connection, which would otherwise move lastInsertId() to the audit row.
+            $newId = (int)db()->lastInsertId();
             audit((int)$user['id'], null, 'deploy_create', "client=$clientId site=$site bundle=$bundle");
-            $newKey = $key;
-            $flash = 'Deployment created. Share the link or QR below.';
+            // Stash the new key id (not the value) so the post-redirect GET can re-fetch it for the ready card.
+            $_SESSION['mp_deploy_newkey'] = $newId;
+            $_SESSION['mp_flash'] = ['ok', 'Deployment created. Share the link or QR below.'];
         }
     } elseif ($action === 'toggle') {
-        db()->prepare('UPDATE enrollment_keys SET is_active = 1 - is_active WHERE id = ?')
-            ->execute([(int)($_POST['id'] ?? 0)]);
-        $flash = 'Updated.';
+        // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
+        $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
+        db()->prepare('UPDATE enrollment_keys SET is_active=? WHERE id=?')->execute([$to, (int)($_POST['id'] ?? 0)]);
+        $_SESSION['mp_flash'] = ['ok', 'Updated.'];
     }
+    // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
+    header('Location: deploy.php');
+    exit;
+}
+
+// GET: re-fetch the freshly-created key (by id) for the "Deployment ready" card.
+$newKey = '';
+if ($newKeyId > 0) {
+    $s = db()->prepare('SELECT key_value FROM enrollment_keys WHERE id=?');
+    $s->execute([$newKeyId]);
+    $newKey = (string)($s->fetchColumn() ?: '');
 }
 
 $clients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
@@ -64,14 +83,14 @@ $csrf = csrf_token();
 layout_header('Agent Deployment', $user);
 ?>
 <div class="page-head"><h2>Agent Deployment</h2></div>
-<?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
-<?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if ($newKey): $url = $baseUrl . '/download.php?k=' . $newKey; ?>
 <section class="card deploy-ready">
   <h3>✅ Deployment ready</h3>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
      Download &amp; run the single <code>.msi</code> — it installs and auto-enrolls under the client. No extra steps.</p>
+  <p class="muted small">After the install finishes, the computer appears on your Dashboard within a minute.</p>
   <div class="deploy-share">
     <div class="qr" id="qr-new"></div>
     <div class="deploy-link">
@@ -154,6 +173,7 @@ layout_header('Agent Deployment', $user);
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="toggle">
             <input type="hidden" name="id" value="<?= (int)$k['id'] ?>">
+            <input type="hidden" name="is_active" value="<?= $k['is_active'] ? 0 : 1 ?>">
             <button class="btn-sm btn-ghost"><?= $k['is_active'] ? 'Disable' : 'Enable' ?></button>
           </form>
         </td>

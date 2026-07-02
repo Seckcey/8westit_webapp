@@ -30,11 +30,16 @@ $nowTs = strtotime($now . ' UTC');
 $autos = $pdo->query('SELECT * FROM automations WHERE is_enabled=1')->fetchAll();
 if (!$autos) { $line('no enabled automations.'); exit(0); }
 
-// ALL currently-open alerts — NO age window. `status='open'` is naturally bounded (alerts resolve),
-// and uq_autorun prevents re-firing on the same alert. A chronically-open alert (e.g. a disk that has
-// been full for days — the prime self-heal case) MUST still be able to trigger, so it is intentionally
-// not limited to recently-opened alerts.
-$alerts = $pdo->query("SELECT id, agent_id, rule_key, severity FROM alerts WHERE status='open'")->fetchAll();
+// ALL currently-open alerts on NON-archived agents — NO age window. `status='open'` is naturally
+// bounded (alerts resolve), and uq_autorun prevents re-firing on the same alert. A chronically-open
+// alert (e.g. a disk that has been full for days — the prime self-heal case) MUST still be able to
+// trigger, so it is intentionally not limited to recently-opened alerts. Archived devices are excluded
+// so a decommissioned endpoint never has a self-heal job enqueued for it.
+$alerts = $pdo->query(
+    "SELECT a.id, a.agent_id, a.rule_key, a.severity
+       FROM alerts a JOIN agents ag ON ag.id = a.agent_id
+      WHERE a.status='open' AND ag.is_archived=0"
+)->fetchAll();
 $line('enabled automations: ' . count($autos) . ', open alerts: ' . count($alerts));
 
 foreach ($autos as $a) {

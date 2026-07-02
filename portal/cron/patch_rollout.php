@@ -146,6 +146,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $job = $js->fetch();
             if (!$job) { $err = "$label job missing"; break; }
             if ($job['status'] === 'error') { $err = mb_substr($label . ': ' . (string)$job['output'], 0, 255); break; }
+            if ($job['status'] === 'expired') { $err = mb_substr($label . ': job expired', 0, 255); break; }
             if ($job['status'] !== 'done') $allDone = false;
         }
         if ($err !== null) { $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=?")->execute([$err, $tid]); return; }
@@ -154,29 +155,87 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
     }
 
     if ($state === 'installed') {
-        // The agent self-rescans after installing. If the SPECIFIC things we pushed are still pending
-        // (WU KBs or winget apps), the install did not take → fail. Otherwise reboot (WU, per policy) or verify.
-        $kbStill  = array_intersect(patch_kb_sanitize((string)$t['kb_list']), patch_auto_approve_kbs($aid));
-        $appStill = array_intersect(winget_id_sanitize((string)$t['app_list']), winget_auto_upgrade_ids($aid));
-        if ($kbStill || $appStill) {
-            $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=?")->execute([$tid]);
-            return;
+        // The agent self-rescans after installing. Before concluding anything, make sure the scan we
+        // read actually POST-DATES the install job — a stale pre-install scan would falsely report the
+        // pushed KBs/apps as "still pending" and fail a target that actually succeeded. Per track: wait
+        // until a fresh scan lands, then decide verified vs failed. If no fresh scan arrives within ~6h
+        // of the install completing, fail honestly with a clear reason.
+        $SIX_HOURS = 6 * 3600;
+        $kbList  = patch_kb_sanitize((string)$t['kb_list']);
+        $appList = winget_id_sanitize((string)$t['app_list']);
+        $wu  = ($kbList  && (int)$t['install_job_id'] > 0) ? rollout_job_times($pdo, (int)$t['install_job_id']) : null;
+        $app = ($appList && (int)$t['winget_job_id']  > 0) ? rollout_job_times($pdo, (int)$t['winget_job_id'])  : null;
+
+        // --- WU (OS patch) track ---
+        if ($kbList) {
+            $ps     = patch_status($aid);
+            $scanTs = ($ps && !empty($ps['last_scan_at'])) ? strtotime($ps['last_scan_at'] . ' UTC') : null;
+            // Fresh = the rescan STARTED after the install began. The agent rescans + self-reports BEFORE
+            // it posts the job result, so last_scan_at can land after picked_at but before finished_at —
+            // so compare against job START (picked_at), not completion, or a real success would wait to 6h.
+            $fresh = $scanTs !== null && $wu !== null && $wu['start'] !== null && $scanTs > $wu['start'];
+            if (!$fresh) {
+                if ($wu !== null && $wu['done'] !== null && ($nowTs - $wu['done']) >= $SIX_HOURS) {
+                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=?")->execute([$tid]);
+                }
+                return;   // keep waiting (bounded by the 6h-after-completion check above)
+            }
+            if (array_intersect($kbList, patch_auto_approve_kbs($aid))) {
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=?")->execute([$tid]);
+                return;
+            }
         }
+
+        // --- winget (third-party app) track ---
+        if ($appList) {
+            $ws     = winget_status($aid);
+            $scanTs = ($ws && !empty($ws['last_scan_at'])) ? strtotime($ws['last_scan_at'] . ' UTC') : null;
+            $fresh  = $scanTs !== null && $app !== null && $app['start'] !== null && $scanTs > $app['start'];
+            if (!$fresh) {
+                if ($app !== null && $app['done'] !== null && ($nowTs - $app['done']) >= $SIX_HOURS) {
+                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=?")->execute([$tid]);
+                }
+                return;
+            }
+            if (array_intersect($appList, winget_auto_upgrade_ids($aid))) {
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=?")->execute([$tid]);
+                return;
+            }
+        }
+
+        // Both tracks verified by a fresh scan → reboot (WU, per policy) or verify.
         $ps       = patch_settings_for_agent($aid);
         $policy   = (string)($ps['reboot']['policy'] ?? 'if_required');
+        $graceMin = max(0, (int)($ps['reboot']['grace_min'] ?? 60));
         $status   = patch_status($aid);
         $needBoot = $status && (int)$status['reboot_pending'] === 1 && in_array($policy, ['if_required', 'force'], true);
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
-            $canBoot = ($policy === 'force') || rollout_in_window($pdo, $ro, $aid, $nowTs);
-            if ($canBoot && rollout_online($pdo, $aid, $nowTs)) {
+            // Reboot inside the maintenance window, but only AFTER the grace period has elapsed since
+            // the install finished (roadmap: if_required reboots in-window with grace).
+            $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));   // completion time; 0 if neither
+            $graceOk     = $installDone === 0 || ($nowTs >= $installDone + $graceMin * 60);
+            $canBoot     = ($policy === 'force') || rollout_in_window($pdo, $ro, $aid, $nowTs);
+            if ($graceOk && $canBoot && rollout_online($pdo, $aid, $nowTs)) {
                 $pdo->prepare("INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,NULL,'restart','')")->execute([$aid]);
                 $pdo->prepare('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?')->execute([(int)$pdo->lastInsertId(), $tid]);
             }
-            return;   // wait for the reboot to clear reboot_pending
+            return;   // wait for grace / window / reboot to clear reboot_pending
         }
         if ($needBoot && (int)$t['reboot_job_id'] !== 0) return;   // reboot issued; waiting for the box to come back
         $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=?")->execute([$tid]);
     }
+}
+
+/** Job timing (UTC epochs): start = picked_at (fallback finished_at), done = finished_at (fallback picked_at). */
+function rollout_job_times(PDO $pdo, int $jobId): ?array
+{
+    $st = $pdo->prepare('SELECT picked_at, finished_at FROM jobs WHERE id=?');
+    $st->execute([$jobId]);
+    $r = $st->fetch();
+    if (!$r) return null;
+    $p = !empty($r['picked_at'])   ? strtotime($r['picked_at']   . ' UTC') : null;
+    $f = !empty($r['finished_at']) ? strtotime($r['finished_at'] . ' UTC') : null;
+    return ['start' => $p ?? $f, 'done' => $f ?? $p];
 }
 
 /** Online if seen within 2.5× its heartbeat interval (mirrors render.php agent_is_online). */

@@ -8,54 +8,61 @@ enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
 $isAdmin = ($user['role'] ?? '') === 'admin';
-$flash   = '';
+// PRG: read + clear the typed flash from the last POST. ['ok'|'err', msg] or null.
+$flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
+$redirect = 'automation.php';   // default post-redirect target (preserves ?edit= for the script editor)
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     if (!$isAdmin) {
-        $flash = 'Only admins can manage scripts.';
+        $_SESSION['mp_flash'] = ['err', 'Only admins can manage scripts.'];
     } else {
         $action = (string)($_POST['action'] ?? '');
         if ($action === 'script_save') {
-            $r = script_save((int)($_POST['id'] ?? 0), (string)($_POST['name'] ?? ''), (string)($_POST['description'] ?? ''),
+            $eid = (int)($_POST['id'] ?? 0);
+            if ($eid > 0) $redirect = 'automation.php?edit=' . $eid;   // keep the editor open (preserve ?edit= flow)
+            $r = script_save($eid, (string)($_POST['name'] ?? ''), (string)($_POST['description'] ?? ''),
                              (string)($_POST['language'] ?? 'powershell'), (string)($_POST['body'] ?? ''), (int)$user['id']);
-            if ($r['ok']) { audit((int)$user['id'], null, 'script_save', 'script#' . $r['id']); $flash = 'Script saved.'; }
-            else { $flash = $r['error']; }
+            if ($r['ok']) { audit((int)$user['id'], null, 'script_save', 'script#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Script saved.']; }
+            else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
         } elseif ($action === 'script_delete') {
             $sid = (int)($_POST['id'] ?? 0);
-            if ($sid > 0) { script_delete($sid); audit((int)$user['id'], null, 'script_delete', "script#$sid"); $flash = 'Script deleted.'; }
+            if ($sid > 0) { script_delete($sid); audit((int)$user['id'], null, 'script_delete', "script#$sid"); $_SESSION['mp_flash'] = ['ok', 'Script deleted.']; }
         } elseif ($action === 'schedule_save') {
             $r = schedule_save($_POST, (int)$user['id']);
-            if ($r['ok']) { audit((int)$user['id'], null, 'schedule_save', 'schedule#' . $r['id']); $flash = 'Schedule saved.'; }
-            else { $flash = $r['error']; }
+            if ($r['ok']) { audit((int)$user['id'], null, 'schedule_save', 'schedule#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Schedule saved.']; }
+            else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
         } elseif ($action === 'schedule_delete') {
             $sid = (int)($_POST['id'] ?? 0);
-            if ($sid > 0) { schedule_delete($sid); audit((int)$user['id'], null, 'schedule_delete', "schedule#$sid"); $flash = 'Schedule deleted.'; }
+            if ($sid > 0) { schedule_delete($sid); audit((int)$user['id'], null, 'schedule_delete', "schedule#$sid"); $_SESSION['mp_flash'] = ['ok', 'Schedule deleted.']; }
         } elseif ($action === 'schedule_toggle') {
             $sid = (int)($_POST['id'] ?? 0);
-            if ($sid > 0) { schedule_set_enabled($sid, !empty($_POST['on'])); $flash = 'Schedule updated.'; }
+            if ($sid > 0) { schedule_set_enabled($sid, !empty($_POST['on'])); $_SESSION['mp_flash'] = ['ok', 'Schedule updated.']; }
         } elseif ($action === 'automation_save') {
             $r = automation_save($_POST, (int)$user['id']);
-            if ($r['ok']) { audit((int)$user['id'], null, 'automation_save', 'automation#' . $r['id']); $flash = 'Automation saved.'; }
-            else { $flash = $r['error']; }
+            if ($r['ok']) { audit((int)$user['id'], null, 'automation_save', 'automation#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Automation saved.']; }
+            else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
         } elseif ($action === 'automation_delete') {
             $aid = (int)($_POST['id'] ?? 0);
-            if ($aid > 0) { automation_delete($aid); audit((int)$user['id'], null, 'automation_delete', "automation#$aid"); $flash = 'Automation deleted.'; }
+            if ($aid > 0) { automation_delete($aid); audit((int)$user['id'], null, 'automation_delete', "automation#$aid"); $_SESSION['mp_flash'] = ['ok', 'Automation deleted.']; }
         } elseif ($action === 'automation_toggle') {
             $aid = (int)($_POST['id'] ?? 0);
-            if ($aid > 0) { automation_set_enabled($aid, !empty($_POST['on'])); $flash = 'Automation updated.'; }
+            if ($aid > 0) { automation_set_enabled($aid, !empty($_POST['on'])); $_SESSION['mp_flash'] = ['ok', 'Automation updated.']; }
         } elseif ($action === 'playbook_add') {
             $key = (string)($_POST['key'] ?? '');
             $tpl = null;
             foreach (automation_playbook_templates() as $t) { if ($t['key'] === $key) { $tpl = $t; break; } }
-            if (!$tpl) { $flash = 'Unknown playbook.'; }
+            if (!$tpl) { $_SESSION['mp_flash'] = ['err', 'Unknown playbook.']; }
             else {
                 $r = script_save(0, $tpl['name'], $tpl['desc'], $tpl['language'], $tpl['body'], (int)$user['id']);
-                if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $flash = 'Added "' . $tpl['name'] . '" to the script library.'; }
-                else { $flash = $r['error']; }
+                if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library.']; }
+                else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
             }
         }
     }
+    // Post/Redirect/Get — a refresh/Back can't re-run the action.
+    header('Location: ' . $redirect);
+    exit;
 }
 
 $scripts     = scripts_list();
@@ -89,7 +96,7 @@ $fmtCadence = static function (array $s) use ($DOW): string {
 layout_header('Automation', $user);
 ?>
 <div class="page-head"><h2>Automation</h2></div>
-<?php if ($flash): ?><div class="alert"><?= e($flash) ?></div><?php endif; ?>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
   <div class="card-head"><h3>Script library</h3></div>
@@ -228,7 +235,8 @@ layout_header('Automation', $user);
   <div class="card-head"><h3>Automations</h3></div>
   <p class="muted small">When an <b>open alert</b> matches (rule text + severity + scope), run a script on the alerting device. Guardrails: per-agent cooldown + daily cap. Fired by the <code>automation_run.php</code> cron.</p>
   <?php if (!automation_enabled()): ?>
-    <div class="alert">Automations are <b>off</b> (master switch). Set <code>automation.enabled</code> in <code>config.php</code> to let matching alerts auto-run scripts. Rules below still save — they just don't fire until it's on.</div>
+    <div class="alert alert-info">Automations are turned off for this Milepost installation — rules below still save, but nothing runs automatically until an admin turns them on.
+      <span class="muted small">Administrator: enable <code>automation.enabled</code> in <code>config.php</code>.</span></div>
   <?php endif; ?>
   <?php if (!$automations): ?>
     <p class="muted small">No automations yet.</p>
@@ -269,7 +277,7 @@ layout_header('Automation', $user);
     <input type="hidden" name="id" id="au-id" value="">
     <div class="rule-editor-row">
       <label>Name<input name="name" id="au-name" placeholder="Low disk → clear temp"></label>
-      <label>Alert rule contains<input name="match_rule" id="au-rule" placeholder="disk_free (blank = any)"></label>
+      <label>Alert rule contains<input name="match_rule" id="au-rule" placeholder="disk_free_gb (blank = any)"></label>
       <label>Severity<select name="match_severity" id="au-sev"><option value="any">any</option><option value="warning">warning</option><option value="critical">critical</option></select></label>
     </div>
     <div class="rule-editor-row">

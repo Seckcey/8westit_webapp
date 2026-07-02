@@ -16,10 +16,22 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $pdo    = db();
 
 if ($method === 'GET') {
-    // Expire jobs that have been running too long without a result (15 min).
+    // Expire jobs that have been running too long without a result. Long-running installs
+    // (patch_install / patch_rollback / winget_install) legitimately take much longer than a
+    // shell command — WUA download+install or a winget upgrade can run tens of minutes — so they
+    // get a 90-minute grace; everything else keeps the 15-minute cutoff. A late but real result
+    // is still accepted by the POST branch below even after a job is marked "expired".
     $pdo->prepare(
         'UPDATE jobs SET status="expired", finished_at=NOW()
-         WHERE agent_id=? AND status="running" AND picked_at < (NOW() - INTERVAL 15 MINUTE)'
+         WHERE agent_id=? AND status="running"
+           AND job_type IN ("patch_install","patch_rollback","winget_install")
+           AND picked_at < (NOW() - INTERVAL 90 MINUTE)'
+    )->execute([$agent['id']]);
+    $pdo->prepare(
+        'UPDATE jobs SET status="expired", finished_at=NOW()
+         WHERE agent_id=? AND status="running"
+           AND job_type NOT IN ("patch_install","patch_rollback","winget_install")
+           AND picked_at < (NOW() - INTERVAL 15 MINUTE)'
     )->execute([$agent['id']]);
 
     $stmt = $pdo->prepare(
@@ -50,9 +62,11 @@ if ($method === 'POST') {
     $output = (string)($in['output'] ?? '');
     if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
+    // Accept a result for a job that is still running OR was already expired (a long install that
+    // overran the running-job cutoff can still post its real outcome — record it rather than lose it).
     $stmt = $pdo->prepare(
         'UPDATE jobs SET status=?, exit_code=?, output=?, finished_at=NOW()
-         WHERE id=? AND agent_id=? AND status="running"'
+         WHERE id=? AND agent_id=? AND status IN ("running","expired")'
     );
     $stmt->execute([$status, $exit, $output, $jobId, $agent['id']]);
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);

@@ -12,8 +12,8 @@ if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
 if (!$agent['rustdesk_id']) {
     layout_header('Remote', $user);
-    echo '<div class="alert">This agent has not reported a RustDesk ID yet. '
-       . 'Wait for the next check-in or queue a <code>rustdesk_refresh</code> job.</div>';
+    echo '<div class="alert alert-info">Remote access is still being set up on this computer — '
+       . 'it usually finishes within about 10 minutes of install. Check back shortly.</div>';
     echo '<p><a class="btn-ghost" href="agent.php?id=' . $id . '">&larr; Back</a></p>';
     layout_footer();
     exit;

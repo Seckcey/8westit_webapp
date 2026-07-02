@@ -30,12 +30,25 @@ $line('enabled schedules: ' . count($scheds));
 foreach ($scheds as $s) {
     try {
         if (!schedule_is_due($s, $nowTs)) continue;
+
+        // Claim this schedule atomically BEFORE dispatching: stamp last_run_at only if it still holds
+        // the value we read. A concurrent/overlapping cron tick that saw the same last_run_at loses the
+        // race (rowCount 0) and skips, so the schedule dispatches exactly once per due window.
+        $prev = $s['last_run_at'];
+        if ($prev === null) {
+            $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL');
+            $claim->execute([$now, (int)$s['id']]);
+        } else {
+            $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=?');
+            $claim->execute([$now, (int)$s['id'], $prev]);
+        }
+        if ($claim->rowCount() !== 1) { $line("schedule {$s['id']} already claimed by another tick — skip"); continue; }
+
         $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
         $n = 0;
         foreach ($agents as $aid) {
             if (script_run_on_agent((int)$s['script_id'], $aid, null) > 0) $n++;
         }
-        $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=?')->execute([$now, (int)$s['id']]);
         $line("schedule {$s['id']} ({$s['recurrence']}) fired on $n agent(s)");
     } catch (Throwable $e) {
         $line("schedule {$s['id']} error: " . $e->getMessage());

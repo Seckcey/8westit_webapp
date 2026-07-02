@@ -33,7 +33,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id === (int)$user['id']) { $err = "You can't deactivate your own account."; }
         else {
-            db()->prepare('UPDATE users SET is_active = 1 - is_active WHERE id = ?')->execute([$id]);
+            // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
+            $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
+            db()->prepare('UPDATE users SET is_active=? WHERE id=?')->execute([$to, $id]);
             $flash = 'Updated.';
         }
     } elseif ($action === 'reset') {
@@ -101,6 +103,7 @@ layout_header('Users', $user);
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
                 <input type="hidden" name="action" value="toggle">
                 <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+                <input type="hidden" name="is_active" value="<?= $u['is_active'] ? 0 : 1 ?>">
                 <button class="btn-sm btn-ghost"><?= $u['is_active'] ? 'Disable' : 'Enable' ?></button>
               </form>
             <?php endif; ?>

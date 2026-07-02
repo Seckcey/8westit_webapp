@@ -58,8 +58,19 @@ if ($action === 'rollout_status') {
     $to  = (string)($_POST['to'] ?? '');
     if ($rid <= 0) json_err('id required', 400);
     if (!in_array($to, ['running', 'paused', 'halted'], true)) json_err('bad status', 400);
+    $cs = $pdo->prepare('SELECT status FROM patch_rollouts WHERE id=?');
+    $cs->execute([$rid]);
+    $from = $cs->fetchColumn();
+    if ($from === false) json_err('Not found', 404);
+    // Server-side state machine — reject anything that isn't a legal transition (e.g. completed → running).
+    $allowed = [
+        'running' => ['draft', 'paused'],
+        'paused'  => ['running'],
+        'halted'  => ['running', 'paused'],
+    ];
+    if (!in_array((string)$from, $allowed[$to], true)) json_err('bad transition', 400);
     $pdo->prepare('UPDATE patch_rollouts SET status=? WHERE id=?')->execute([$to, $rid]);
-    audit($uid, null, 'patch_rollout_status', "rollout#$rid -> $to");
+    audit($uid, null, 'patch_rollout_status', "rollout#$rid $from -> $to");
     json_out(['ok' => true]);
 }
 

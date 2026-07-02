@@ -18,20 +18,21 @@ $stmt->execute([$id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
-// Flash survives the Post/Redirect/Get below via the session (read + clear on the GET render).
-$flash = '';
-if (!empty($_SESSION['mp_flash'])) { $flash = (string)$_SESSION['mp_flash']; unset($_SESSION['mp_flash']); }
+// Typed flash survives the Post/Redirect/Get below via the session: ['ok'|'err', msg]. On the GET
+// render, $flash holds that array (or null); every POST branch stashes it directly and redirects.
+$flash = $_SESSION['mp_flash'] ?? null;
+unset($_SESSION['mp_flash']);
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
 
     if ($action === 'queue_job') {
-        $type = in_array($_POST['job_type'] ?? '', ['powershell','cmd','restart','message'], true)
+        $type = in_array($_POST['job_type'] ?? '', ['powershell','cmd','restart'], true)
             ? $_POST['job_type'] : 'powershell';
         $payload = (string)($_POST['payload'] ?? '');
         if ($type === 'restart') $payload = '';
         if ($type !== 'restart' && trim($payload) === '') {
-            $flash = 'Nothing to run — command was empty.';
+            $_SESSION['mp_flash'] = ['err', 'Nothing to run — command was empty.'];
         } else {
             // Try real-time first: if the agent is connected to the RT backend, mint the job
             // already-claimed (status=running) and push it over WS so it runs in seconds.
@@ -52,7 +53,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 if (!empty($res['delivered'])) {
                     $delivered = true;
                     audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job=$jobId");
-                    $flash = 'Command sent in real time — running now on the agent.';
+                    $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
                 } else {
                     // Backend accepted us but couldn't deliver (agent dropped): drop back to polling.
                     db()->prepare(
@@ -60,7 +61,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                           WHERE id=? AND status=\'running\''
                     )->execute([$jobId]);
                     audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job=$jobId");
-                    $flash = 'Command queued. It will run on the next agent check-in.';
+                    $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
                     $delivered = true; // job already created; skip the plain insert below
                 }
             }
@@ -71,40 +72,40 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 );
                 $ins->execute([$id, $user['id'], $type, $payload]);
                 audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll");
-                $flash = 'Command queued. It will run on the next agent check-in.';
+                $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
             }
         }
     } elseif ($action === 'run_script') {
         // Run a saved library script on this device (DESTRUCTIVE → admin-only; the click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
-            $flash = 'Only admins can run scripts.';
+            $_SESSION['mp_flash'] = ['err', 'Only admins can run scripts.'];
         } else {
             $sid = (int)($_POST['script_id'] ?? 0);
             $jid = $sid > 0 ? script_run_on_agent($sid, $id, (int)$user['id']) : 0;
-            if ($jid > 0) { audit((int)$user['id'], $id, 'run_script', "script#$sid job#$jid"); $flash = 'Script queued — it runs on the next agent check-in.'; }
-            else { $flash = 'Pick a script to run.'; }
+            if ($jid > 0) { audit((int)$user['id'], $id, 'run_script', "script#$sid job#$jid"); $_SESSION['mp_flash'] = ['ok', 'Script queued — it runs on the next agent check-in.']; }
+            else { $_SESSION['mp_flash'] = ['err', 'Pick a script to run.']; }
         }
     } elseif ($action === 'update_agent') {
         $name = mb_substr(trim((string)($_POST['display_name'] ?? '')), 0, 128);
         $cid  = ($_POST['client_id'] ?? '') !== '' ? (int)$_POST['client_id'] : null;
         db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=?')
             ->execute([$name, $cid, $id]);
-        $flash = 'Saved.';
+        $_SESSION['mp_flash'] = ['ok', 'Saved.'];
     } elseif ($action === 'update_agent_version') {
         // Targeted/canary push: set THIS agent's target_version to the global config target.
         // High blast radius, so admin-only (other actions on this page are login-only). The
         // heartbeat directive + resolver do the actual rollout; no job_type / no ENUM change.
         if (($user['role'] ?? '') !== 'admin') {
-            $flash = 'Only admins can push agent updates.';
+            $_SESSION['mp_flash'] = ['err', 'Only admins can push agent updates.'];
         } else {
             $au = cfg('agent_update', []);
             $gt = trim((string)($au['target_version'] ?? ''));
             if (empty($au['enabled']) || $gt === '') {
-                $flash = 'Auto-update is disabled or no global target is set.';
+                $_SESSION['mp_flash'] = ['err', 'Auto-update is disabled or no global target is set.'];
             } else {
                 db()->prepare('UPDATE agents SET target_version=? WHERE id=?')->execute([$gt, $id]);
                 audit((int)$user['id'], $id, 'update_agent_version', 'target=' . $gt);
-                $flash = 'Update to ' . $gt . ' queued for this endpoint.';
+                $_SESSION['mp_flash'] = ['ok', 'Update to ' . $gt . ' queued for this endpoint.'];
             }
         }
     } elseif ($action === 'patch_scan') {
@@ -112,41 +113,36 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_scan\',\'\')')
             ->execute([$id, $user['id']]);
         audit((int)$user['id'], $id, 'patch_scan', '');
-        $flash = 'Windows Update scan queued — results appear within a minute.';
+        $_SESSION['mp_flash'] = ['ok', 'Windows Update scan queued — results appear within a minute.'];
     } elseif ($action === 'patch_install') {
         // Install selected updates (DESTRUCTIVE → admin-only; the human click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
-            $flash = 'Only admins can install updates.';
+            $_SESSION['mp_flash'] = ['err', 'Only admins can install updates.'];
         } else {
-            $kbs = [];
-            foreach ((array)($_POST['kb'] ?? []) as $k) {
-                $k = strtoupper(trim((string)$k));
-                if (preg_match('/^KB[0-9]{4,10}$/', $k) && !in_array($k, $kbs, true)) $kbs[] = $k;
-                if (count($kbs) >= 100) break;
-            }
+            $kbs = patch_kb_sanitize($_POST['kb'] ?? []);   // KB-validate + de-dupe + cap (shared helper)
             if (!$kbs) {
-                $flash = 'No updates selected.';
+                $_SESSION['mp_flash'] = ['err', 'No updates selected.'];
             } else {
                 db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_install\',?)')
                     ->execute([$id, $user['id'], implode(',', $kbs)]);
                 audit((int)$user['id'], $id, 'patch_install', count($kbs) . ' KBs: ' . implode(',', $kbs));
-                $flash = count($kbs) . ' update(s) queued to install — this can take several minutes. Use "Scan now" afterward to refresh.';
+                $_SESSION['mp_flash'] = ['ok', count($kbs) . ' update(s) queued to install — this can take several minutes. Use "Scan now" afterward to refresh.'];
             }
         }
     } elseif ($action === 'patch_rollback') {
         // Best-effort uninstall of selected KBs (DESTRUCTIVE → admin-only). Honest: some updates
         // (servicing-stack / feature / many cumulative) can't be removed — the job output says so per-KB.
         if (($user['role'] ?? '') !== 'admin') {
-            $flash = 'Only admins can roll back updates.';
+            $_SESSION['mp_flash'] = ['err', 'Only admins can roll back updates.'];
         } else {
             $kbs = patch_kb_sanitize($_POST['kb'] ?? []);
             if (!$kbs) {
-                $flash = 'No updates selected.';
+                $_SESSION['mp_flash'] = ['err', 'No updates selected.'];
             } else {
                 db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_rollback\',?)')
                     ->execute([$id, $user['id'], implode(',', $kbs)]);
                 audit((int)$user['id'], $id, 'patch_rollback', count($kbs) . ' KBs: ' . implode(',', $kbs));
-                $flash = count($kbs) . ' update(s) queued to roll back — best-effort (some may not be reversible). Use "Scan now" afterward to refresh.';
+                $_SESSION['mp_flash'] = ['ok', count($kbs) . ' update(s) queued to roll back — best-effort (some may not be reversible). Use "Scan now" afterward to refresh.'];
             }
         }
     } elseif ($action === 'winget_scan') {
@@ -154,20 +150,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'winget_scan\',\'\')')
             ->execute([$id, $user['id']]);
         audit((int)$user['id'], $id, 'winget_scan', '');
-        $flash = 'winget scan queued — results appear within a minute.';
+        $_SESSION['mp_flash'] = ['ok', 'winget scan queued — results appear within a minute.'];
     } elseif ($action === 'winget_install') {
         // Upgrade selected third-party apps (DESTRUCTIVE → admin-only; the human click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
-            $flash = 'Only admins can upgrade apps.';
+            $_SESSION['mp_flash'] = ['err', 'Only admins can upgrade apps.'];
         } else {
             $ids = winget_id_sanitize($_POST['appid'] ?? []);
             if (!$ids) {
-                $flash = 'No apps selected.';
+                $_SESSION['mp_flash'] = ['err', 'No apps selected.'];
             } else {
                 db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'winget_install\',?)')
                     ->execute([$id, $user['id'], implode(',', $ids)]);
                 audit((int)$user['id'], $id, 'winget_install', count($ids) . ' apps: ' . implode(',', $ids));
-                $flash = count($ids) . ' app upgrade(s) queued — this runs in the background. Use "Scan now" afterward to refresh.';
+                $_SESSION['mp_flash'] = ['ok', count($ids) . ' app upgrade(s) queued — this runs in the background. Use "Scan now" afterward to refresh.'];
             }
         }
     } elseif ($action === 'archive') {
@@ -175,9 +171,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         audit((int)$user['id'], $id, 'archive', '');
         header('Location: index.php'); exit;
     }
-    // Post/Redirect/Get: stash the flash and redirect to a clean GET so a refresh / Back / double-click
-    // can't re-submit this action and mint a duplicate job. (The archive action already redirected away.)
-    $_SESSION['mp_flash'] = $flash;
+    // Post/Redirect/Get: the flash is already stashed in the session (typed ['ok'|'err', msg]); redirect
+    // to a clean GET so a refresh / Back / double-click can't re-submit this action and mint a duplicate
+    // job. (The archive action already redirected away.)
     header('Location: agent.php?id=' . $id);
     exit;
 }
@@ -293,7 +289,7 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
     <a class="btn-ghost" href="index.php">&larr; Back</a>
   </div>
 </div>
-<?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card mp-live" data-agent-live="<?= $id ?>" data-heartbeat="<?= (int)$agent['heartbeat_secs'] ?>">
   <h3>Live
@@ -364,7 +360,8 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
     <?php endif; ?>
   </div>
   <?php if (!patch_enabled()): ?>
-    <p class="muted">Patch management is off. Enable it in <code>config.php</code> (<code>patch.enabled</code>) to collect Windows Update status.</p>
+    <div class="alert alert-info">Patch management is turned off for this Milepost installation.
+      <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to collect Windows Update status.</span></div>
   <?php elseif (!$patch): ?>
     <p class="muted">No scan reported yet — a patch-capable agent (v1.2.0+) reports within a minute of check-in.</p>
   <?php else: ?>
@@ -452,7 +449,8 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <?php endif; ?>
   </div>
   <?php if (!winget_enabled()): ?>
-    <p class="muted">Third-party app patching (winget) is off. Enable it in <code>config.php</code> (<code>winget.enabled</code>) to collect app-upgrade status.</p>
+    <div class="alert alert-info">Third-party app updates are turned off for this Milepost installation.
+      <span class="muted small">Administrator: enable <code>winget.enabled</code> in <code>config.php</code> to collect app-upgrade status.</span></div>
   <?php elseif (!$wg): ?>
     <p class="muted">No winget scan reported yet — a winget-capable agent (v1.5.0+) reports within a minute of check-in.</p>
   <?php else: ?>
@@ -542,6 +540,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
 
   <section class="card">
     <h3>Run a command</h3>
+    <p class="muted small">Advanced — commands run with full system rights on this device.</p>
     <form method="post">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="queue_job">

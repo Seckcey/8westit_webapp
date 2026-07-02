@@ -10,7 +10,8 @@ layout_header('Patches', $user);
 ?>
 <div class="page-head"><h2>Patches</h2></div>
 <?php if (!patch_enabled()): ?>
-  <div class="alert">Patch management is off. Set <code>patch.enabled</code> in <code>config.php</code> to use rollouts.</div>
+  <div class="alert alert-info">Patch management is turned off for this Milepost installation.
+    <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to use rollouts.</span></div>
 <?php endif; ?>
 
 <section class="card">
@@ -19,7 +20,7 @@ layout_header('Patches', $user);
     <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="ro-add">+ New rollout</button><?php endif; ?>
   </div>
   <p class="muted small">A rollout installs auto-approved updates ring by ring, only inside its maintenance window,
-     and auto-advances after a bake period if healthy (else halts). Set each device's ring in <b>Patch policy</b> below.</p>
+     and auto-advances to the next ring after the wait period if healthy (else halts). Set each device's ring in <b>Patch policy</b> below.</p>
   <div id="ro-list"></div>
 
   <?php if ($isAdmin): ?>
@@ -36,9 +37,11 @@ layout_header('Patches', $user);
       <label class="chk"><input type="checkbox" class="ro-ring" value="canary" checked> canary</label>
       <label class="chk"><input type="checkbox" class="ro-ring" value="early"> early</label>
       <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> broad</label>
-      <label>Bake (min)<input type="number" id="ro-advance" value="1440" step="1" style="width:90px"></label>
+      <label>Wait between rings (minutes)<input type="number" id="ro-advance" value="1440" step="1" style="width:90px"></label>
       <label>Auto-halt at failure %<input type="number" id="ro-maxfail" value="20" step="1" style="width:80px"></label>
     </div>
+    <p class="muted small">canary = a few test machines get updates first; broad = everyone else.</p>
+    <div id="ro-window-warn" class="alert alert-info" hidden></div>
     <div class="rule-editor-actions">
       <button type="submit" class="btn-sm btn-primary">Create rollout</button>
       <button type="button" class="btn-sm btn-ghost" id="ro-cancel">Cancel</button>
@@ -81,8 +84,10 @@ layout_header('Patches', $user);
     <div class="rule-editor-row">
       <label>Reboot<select id="pr-reboot"><option value="if_required">if required (in window)</option><option value="never">never (report only)</option><option value="force">force (any time)</option></select></label>
       <label>Grace (min)<input type="number" id="pr-grace" value="60" step="1" style="width:80px"></label>
-      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Prompt user</label>
+      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Prompt user <span class="opt">(not yet supported)</span></label>
     </div>
+    <p class="muted small">Reboots happen inside the maintenance window, after the grace period. The endpoint shows a
+       30-second system warning before restarting; the per-user prompt is not yet supported by the agent.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Auto-upgrade third-party apps (winget) in rollouts</label>
     </div>
@@ -167,7 +172,16 @@ layout_header('Patches', $user);
       tr.appendChild(el('td', 'muted', (ro.current_ring || '—') + ' / ' + (ro.ring_order || []).join('→')));
       const st = el('td'); st.appendChild(el('span', 'tag ' + (RO_STATUS_TAG[ro.status] || 'tag-st-acked'), ro.status)); tr.appendChild(st);
       const p = ro.progress || {};
-      tr.appendChild(el('td', 'muted small', `${p.verified || 0}✓ ${p.failed || 0}✗ ${(p.pending || 0) + (p.installing || 0) + (p.installed || 0)}⋯ / ${ro.total}`));
+      const inprog = (p.pending || 0) + (p.installing || 0) + (p.installed || 0);
+      const progTd = el('td', 'muted small', `${p.verified || 0} verified · ${p.failed || 0} failed · ${inprog} in progress · of ${ro.total}`);
+      // Explain why a running rollout may not be progressing: it only installs inside a maintenance window.
+      if (ro.status === 'running') {
+        let note = '';
+        if (!ro.window_resolvable)   note = 'No matching maintenance window is available';
+        else if (!ro.window_active)  note = 'Waiting for maintenance window';
+        if (note) progTd.appendChild(el('div', 'muted small', note));
+      }
+      tr.appendChild(progTd);
       const act = el('td');
       if (ADMIN) {
         if (ro.status === 'draft' || ro.status === 'paused') act.appendChild(btn('Start', 'btn-sm btn-primary', () => post({ action: 'rollout_status', id: ro.id, to: 'running' }).then(load)));
@@ -213,6 +227,18 @@ layout_header('Patches', $user);
   function fillScopeSelects() {
     if (!ADMIN) return;
     const ws = $('ro-window'); if (ws) { ws.length = 1; for (const w of (data.windows || [])) { const o = el('option', null, w.name); o.value = w.id; ws.appendChild(o); } }
+    updateRoWindowWarn();
+  }
+  // A rollout only installs inside a maintenance window. If "(any active window)" is chosen and no
+  // enabled window exists at all, the rollout can never start — warn up front.
+  function updateRoWindowWarn() {
+    const warn = $('ro-window-warn'); if (!warn) return;
+    if ($('ro-window').value === '' && !data.windows_any_enabled) {
+      warn.textContent = 'This rollout only installs inside a maintenance window — none exist, so it will never start. Create one under Alerts → Maintenance windows.';
+      warn.hidden = false;
+    } else {
+      warn.hidden = true;
+    }
   }
   function fillTarget(typeSel, wrapId, idSel) {
     const type = $(typeSel).value, wrap = $(wrapId), sel = $(idSel);
@@ -241,9 +267,10 @@ layout_header('Patches', $user);
   }
 
   if (ADMIN) {
-    $('ro-add').addEventListener('click', () => { $('ro-editor').hidden = false; $('ro-msg').textContent = ''; fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'); });
+    $('ro-add').addEventListener('click', () => { $('ro-editor').hidden = false; $('ro-msg').textContent = ''; fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'); updateRoWindowWarn(); });
     $('ro-cancel').addEventListener('click', () => { $('ro-editor').hidden = true; });
     $('ro-scope-type').addEventListener('change', () => fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'));
+    $('ro-window').addEventListener('change', updateRoWindowWarn);
     $('ro-editor').addEventListener('submit', async (e) => {
       e.preventDefault();
       const rings = Array.from(document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value);

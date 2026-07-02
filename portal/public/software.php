@@ -7,17 +7,17 @@ enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
 $isAdmin = ($user['role'] ?? '') === 'admin';
-$flash   = '';
+$flash   = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);   // ['ok'|'err', msg] or null
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = (string)($_POST['action'] ?? '');
     if (!$isAdmin) {
-        $flash = 'Only admins can manage licenses.';
+        $_SESSION['mp_flash'] = ['err', 'Only admins can manage licenses.'];
     } elseif ($action === 'license_save') {
         $product = mb_substr(trim((string)($_POST['product'] ?? '')), 0, 160);
         if ($product === '') {
-            $flash = 'Product name is required.';
+            $_SESSION['mp_flash'] = ['err', 'Product name is required.'];
         } else {
             $lid    = (int)($_POST['id'] ?? 0);
             $vendor = mb_substr(trim((string)($_POST['vendor'] ?? '')), 0, 120);
@@ -36,16 +36,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $lid = (int)db()->lastInsertId();
             }
             audit((int)$user['id'], null, 'license_save', "license#$lid $product");
-            $flash = 'License saved.';
+            $_SESSION['mp_flash'] = ['ok', 'License saved.'];
         }
     } elseif ($action === 'license_delete') {
         $lid = (int)($_POST['id'] ?? 0);
         if ($lid > 0) {
             db()->prepare('DELETE FROM software_licenses WHERE id=?')->execute([$lid]);
             audit((int)$user['id'], null, 'license_delete', "license#$lid");
-            $flash = 'License deleted.';
+            $_SESSION['mp_flash'] = ['ok', 'License deleted.'];
         }
     }
+    // PRG — redirect to a clean GET. The ?q= search filter is intentionally NOT preserved.
+    header('Location: software.php');
+    exit;
 }
 
 $q        = trim((string)($_GET['q'] ?? ''));
@@ -55,7 +58,7 @@ $licenses = licenses_list();
 layout_header('Software', $user);
 ?>
 <div class="page-head"><h2>Software</h2></div>
-<?php if ($flash): ?><div class="alert"><?= e($flash) ?></div><?php endif; ?>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
   <div class="card-head"><h3>Licenses</h3></div>

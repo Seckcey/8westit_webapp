@@ -324,6 +324,18 @@ function alerts_sweep_offline(PDO $pdo, string $now): array
     $nowTs  = strtotime($now . ' UTC');
     $opened = 0; $resolved = 0;
 
+    // Housekeeping: an archived (decommissioned) device should carry no live alerts. Resolve any of its
+    // still open/acked alerts so they stop showing in the UI and stop being eligible for automation.
+    // Quiet by design — no resolve notification is enqueued for a device that has been retired.
+    $arch = $pdo->query(
+        "SELECT a.id FROM alerts a JOIN agents ag ON ag.id = a.agent_id
+          WHERE a.status IN ('open','acked') AND ag.is_archived=1"
+    )->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($arch as $archAlertId) {
+        alert_resolve($pdo, (int)$archAlertId, null, $now);
+        $resolved++;
+    }
+
     $activeByAgent = [];
     foreach ($pdo->query("SELECT agent_id, id FROM alerts WHERE rule_key='offline' AND status IN('open','acked')") as $r) {
         $activeByAgent[(int)$r['agent_id']] = (int)$r['id'];
