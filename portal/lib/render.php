@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260704a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260705a');
 
 /** Online if seen within 2.5x its heartbeat interval. */
 function agent_is_online(array $a): bool

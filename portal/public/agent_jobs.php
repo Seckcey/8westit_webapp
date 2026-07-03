@@ -1,0 +1,74 @@
+<?php
+/**
+ * JSON (read-only): recent jobs + live status/output for one device — the near-real-time output the
+ * device console polls after a command or quick action. Session-authed; 404 for missing/archived agent.
+ *
+ *   GET agent_jobs.php?id=<agent>            -> recent jobs (short output preview) + any active job
+ *   GET agent_jobs.php?id=<agent>&job=<id>   -> that single job's status + full stored output
+ *
+ * Returns only safe display fields (job type/status/output/timings + the linked action's display name).
+ * It never renders or exposes payload templates or secrets. Read-only — no state change.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+enforce_https();
+if (!current_user()) json_err('Unauthorized', 401);
+
+$id = (int)($_GET['id'] ?? 0);
+$st = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
+$st->execute([$id]);
+if (!$st->fetch()) json_err('Not found', 404);
+
+$jobId = (int)($_GET['job'] ?? 0);
+
+// Single-job detail: full stored output (already capped at 1,000,000 bytes on write).
+if ($jobId > 0) {
+    $j = db()->prepare(
+        'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
+                j.delivered_via, j.tool_action_id, t.display_name AS action_name
+           FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id
+          WHERE j.id=? AND j.agent_id=?'
+    );
+    $j->execute([$jobId, $id]);
+    $row = $j->fetch();
+    if (!$row) json_err('Not found', 404);
+    json_out(['ok' => true, 'job' => [
+        'id'           => (int)$row['id'],
+        'job_type'     => (string)$row['job_type'],
+        'status'       => (string)$row['status'],
+        'exit_code'    => $row['exit_code'] !== null ? (int)$row['exit_code'] : null,
+        'output'       => (string)($row['output'] ?? ''),
+        'delivered_via'=> (string)($row['delivered_via'] ?? 'poll'),
+        'action_name'  => $row['action_name'] !== null ? (string)$row['action_name'] : null,
+        'created_at'   => (string)$row['created_at'],
+        'finished_at'  => $row['finished_at'] !== null ? (string)$row['finished_at'] : null,
+        'running'      => in_array($row['status'], ['queued', 'running'], true),
+    ]]);
+}
+
+// Recent-jobs list (short preview only, to keep the poll light).
+$rows = db()->prepare(
+    'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
+            j.delivered_via, j.tool_action_id, t.display_name AS action_name
+       FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id
+      WHERE j.agent_id=? ORDER BY j.id DESC LIMIT 15'
+);
+$rows->execute([$id]);
+$out = [];
+foreach ($rows->fetchAll() as $row) {
+    $preview = (string)($row['output'] ?? '');
+    if (mb_strlen($preview) > 2000) $preview = mb_substr($preview, 0, 2000) . "\n…";
+    $out[] = [
+        'id'           => (int)$row['id'],
+        'job_type'     => (string)$row['job_type'],
+        'status'       => (string)$row['status'],
+        'exit_code'    => $row['exit_code'] !== null ? (int)$row['exit_code'] : null,
+        'output'       => $preview,
+        'delivered_via'=> (string)($row['delivered_via'] ?? 'poll'),
+        'action_name'  => $row['action_name'] !== null ? (string)$row['action_name'] : null,
+        'created_at'   => (string)$row['created_at'],
+        'finished_at'  => $row['finished_at'] !== null ? (string)$row['finished_at'] : null,
+        'running'      => in_array($row['status'], ['queued', 'running'], true),
+    ];
+}
+json_out(['ok' => true, 'id' => $id, 'jobs' => $out]);

@@ -189,4 +189,15 @@ return [
         // stub is inert, so production can NEVER show canned output as if it came from a real provider.
         'allow_stub' => false,
     ],
+
+    // --- Governed Quick Actions (Phase 5, Tier A) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. While false, the Quick Actions card is hidden, tools_data.php does
+    // not expose the catalog, and tools_action.php refuses every request. Existing admin raw-command and
+    // saved-script behavior is UNAFFECTED by this switch. Flip true after reviewing the seeded catalog.
+    // Every action is curated (seed migration) and governed by tier -> role (read/standard = admin+tech,
+    // elevated/destructive = admin-only). Single-device only (blast radius 1). The browser never receives
+    // a command template — only safe display fields + the params it must fill.
+    'tools' => [
+        'enabled' => false,  // master gate for Governed Quick Actions
+    ],
 ];

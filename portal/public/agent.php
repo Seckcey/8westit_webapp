@@ -6,8 +6,11 @@ require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/winget.php';
 require_once __DIR__ . '/../lib/scripts.php';
+require_once __DIR__ . '/../lib/tools.php';
 enforce_https();
-$user = require_login();
+$user    = require_login();
+$isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts are admin-only; quick actions are governed
+$toolsOn = tools_enabled();                      // Governed Quick Actions master switch
 
 $id = (int)($_GET['id'] ?? 0);
 $stmt = db()->prepare(
@@ -27,6 +30,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'queue_job') {
+      // Raw ad-hoc command execution is ADMIN-ONLY (Phase 5): techs use Governed Quick Actions instead.
+      if (!$isAdmin) {
+        $_SESSION['mp_flash'] = ['err', 'Only admins can run raw commands. Use Quick Actions instead.'];
+      } else {
         $type = in_array($_POST['job_type'] ?? '', ['powershell','cmd','restart'], true)
             ? $_POST['job_type'] : 'powershell';
         $payload = (string)($_POST['payload'] ?? '');
@@ -75,6 +82,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
             }
         }
+      }
     } elseif ($action === 'run_script') {
         // Run a saved library script on this device (DESTRUCTIVE → admin-only; the click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
@@ -538,6 +546,16 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     </form>
   </section>
 
+  <?php if ($toolsOn): ?>
+  <section class="card">
+    <h3>Quick actions</h3>
+    <p class="muted small">Curated, governed actions — each runs as <b>SYSTEM</b> on this device.
+      <?php if (!$isAdmin): ?>You see read/standard actions; elevated actions are admin-only.<?php endif; ?></p>
+    <div id="qa-actions" class="qa-actions"><p class="muted small">Loading…</p></div>
+  </section>
+  <?php endif; ?>
+
+  <?php if ($isAdmin): ?>
   <section class="card">
     <h3>Run a command</h3>
     <p class="muted small">Advanced — commands run with full system rights on this device.</p>
@@ -558,6 +576,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
       <p class="muted small">Runs as SYSTEM on the agent's next check-in (≤ <?= (int)$agent['heartbeat_secs'] ?>s).</p>
     </form>
   </section>
+  <?php endif; ?>
 
   <?php if (($user['role'] ?? '') === 'admin' && ($scriptList = scripts_list())): ?>
   <section class="card">
@@ -578,6 +597,13 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
   </section>
   <?php endif; ?>
 </div>
+
+<?php if ($toolsOn || $isAdmin): ?>
+<section class="card" id="qa-output-card" hidden>
+  <h3 id="qa-out-title">Live output</h3>
+  <pre id="qa-output" class="mp-code"></pre>
+</section>
+<?php endif; ?>
 
 <section class="card">
   <h3>Recent commands</h3>
@@ -616,4 +642,112 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <button class="btn-sm btn-danger">Archive agent</button>
   </form>
 </section>
+
+<?php if ($toolsOn || $isAdmin): ?>
+<script>
+/* Phase 5 Tier A — Quick Actions + near-real-time output (polling). Safe DOM only (textContent). */
+(function () {
+  const AGENT = <?= (int)$id ?>;
+  const CSRF  = <?= json_encode($csrf) ?>;
+  const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x !== undefined && x !== null) n.textContent = x; return n; };
+  const RISK = { read: 'tag-sev-info', standard: 'tag-sev-info', elevated: 'tag-sev-warning', destructive: 'tag-sev-critical' };
+  const qaWrap  = document.getElementById('qa-actions');
+  const outCard = document.getElementById('qa-output-card');
+  const outPre  = document.getElementById('qa-output');
+  const outTitle= document.getElementById('qa-out-title');
+  let activeJob = null, timer = null;
+
+  function showOutput(title, text, isErr) {
+    if (!outCard) return;
+    outCard.hidden = false;
+    outTitle.textContent = title || 'Live output';
+    outPre.textContent = text;
+    outPre.className = 'mp-code' + (isErr ? ' qa-err' : '');
+  }
+
+  async function loadCatalog() {
+    if (!qaWrap) return;
+    try {
+      const r = await fetch('tools_data.php', { headers: { 'Accept': 'application/json' } });
+      const d = await r.json();
+      qaWrap.textContent = '';
+      if (!d.ok || !d.enabled || !(d.actions || []).length) {
+        qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Quick Actions are turned off.' : 'No quick actions available for your role.'));
+        return;
+      }
+      for (const a of d.actions) qaWrap.appendChild(actionRow(a));
+    } catch (e) { /* transient */ }
+  }
+
+  function actionRow(a) {
+    const wrap = el('div', 'qa-item');
+    const head = el('div', 'qa-head');
+    const btn = el('button', 'btn-sm ' + (a.tier === 'read' ? 'btn-ghost' : 'btn-primary'), a.display_name);
+    btn.type = 'button';
+    const inputs = {};
+    const pbox = el('div', 'qa-params');
+    for (const p of (a.params || [])) {
+      const lab = el('label', 'qa-param', p.label + ' ');
+      let inp;
+      if (p.enum) { inp = el('select'); for (const o of p.enum) { const op = el('option', null, o); op.value = o; inp.appendChild(op); } }
+      else { inp = el('input'); inp.type = (p.type === 'integer' || p.type === 'number') ? 'number' : 'text'; }
+      lab.appendChild(inp); pbox.appendChild(lab); inputs[p.name] = inp;
+    }
+    btn.addEventListener('click', () => runAction(a, inputs, btn));
+    head.appendChild(btn);
+    head.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), a.tier));
+    if (a.description) head.appendChild(el('span', 'muted small', a.description));
+    wrap.appendChild(head);
+    if ((a.params || []).length) wrap.appendChild(pbox);
+    return wrap;
+  }
+
+  async function runAction(a, inputs, btn) {
+    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this device now?')) return;
+    const params = {}; for (const k in inputs) params[k] = inputs[k].value;
+    btn.disabled = true;
+    showOutput(a.display_name, 'Sending…', false);
+    let d;
+    try {
+      const r = await fetch('tools_action.php', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ csrf: CSRF, action: 'run', action_id: a.id, agent_id: AGENT, confirm: a.requires_confirm ? '1' : '0', params: JSON.stringify(params) })
+      });
+      d = await r.json();
+    } catch (e) { d = { ok: false, error: 'Network error.' }; }
+    btn.disabled = false;
+    if (d && d.ok) { watch(d.job_id, a.display_name); }
+    else { showOutput(a.display_name, (d && d.error) ? d.error : 'Action failed.', true); }
+  }
+
+  function watch(jobId, title) { activeJob = jobId; if (timer) clearTimeout(timer); showOutput(title, 'Running…', false); pollJob(title); }
+
+  async function pollJob(title) {
+    if (!activeJob) return;
+    try {
+      const r = await fetch('agent_jobs.php?id=' + AGENT + '&job=' + activeJob, { headers: { 'Accept': 'application/json' } });
+      const d = await r.json();
+      if (d.ok && d.job) {
+        const j = d.job;
+        showOutput(title || (j.action_name || j.job_type), j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
+        if (j.running) { timer = setTimeout(() => pollJob(title), 1500); return; }
+      }
+    } catch (e) { timer = setTimeout(() => pollJob(title), 2500); return; }
+    activeJob = null;
+  }
+
+  // On load: if the newest job is still running (e.g. an admin raw command after this PRG reload), watch it.
+  async function watchLatest() {
+    try {
+      const r = await fetch('agent_jobs.php?id=' + AGENT, { headers: { 'Accept': 'application/json' } });
+      const d = await r.json();
+      if (d.ok && (d.jobs || []).length) { const j = d.jobs[0]; if (j.running) watch(j.id, j.action_name || j.job_type); }
+    } catch (e) { /* transient */ }
+  }
+
+  loadCatalog();
+  watchLatest();
+})();
+</script>
+<?php endif; ?>
 <?php layout_footer();

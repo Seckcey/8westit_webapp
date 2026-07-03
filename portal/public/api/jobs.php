@@ -9,6 +9,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
+require_once __DIR__ . '/../../lib/tools.php';
 enforce_https();
 
 $agent  = require_agent();
@@ -33,6 +34,9 @@ if ($method === 'GET') {
            AND job_type NOT IN ("patch_install","patch_rollback","winget_install")
            AND picked_at < (NOW() - INTERVAL 15 MINUTE)'
     )->execute([$agent['id']]);
+
+    // Close any governed-tool invocation whose linked job just expired (else it stays 'dispatched').
+    tool_close_expired_invocations((int)$agent['id']);
 
     $stmt = $pdo->prepare(
         'SELECT id, job_type, payload FROM jobs
@@ -72,6 +76,16 @@ if ($method === 'POST') {
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);
 
     audit(null, (int)$agent['id'], 'job_result', "job=$jobId status=$status exit=$exit");
+
+    // Advance any governed-tool invocation linked to this job (poll result path; the realtime path does
+    // the same in svc/job_result.php). Defensive + idempotent — must never break the job result write.
+    try {
+        $pdo->prepare(
+            'UPDATE tool_invocations SET status=?, decided_at=COALESCE(decided_at, NOW())
+              WHERE job_id=? AND status IN (\'dispatched\',\'approved\')'
+        )->execute([$status === 'error' ? 'error' : 'done', $jobId]);
+    } catch (Throwable $e) { /* tool tables optional / not migrated */ }
+
     json_out(['ok' => true]);
 }
 

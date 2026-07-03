@@ -280,6 +280,32 @@ Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo 
   DEPLOY (portal-only) = import `2026-07-04_phase4_ai_scripting.sql` → upload portal files (lib/ai.php, lib/scripts.php,
   lib/render.php, public/automation_assistant.php, public/assistant_action.php, assets/css/app.css) → add the `ai` block to
   `config.php` with a real `api_key` → flip `ai.enabled=true`. **Phase 4 is now feature-complete.**
+- **Phase 5 (Modern Remote Tools & Technician UX) — Tier A: BUILT + tested, NOT yet deployed (2026-07-05). Portal-only,
+  NO agent change, NO RT-backend change.** Three pieces: (1) Technician Device Console, (2) Governed Quick Actions,
+  (3) near-real-time command output via POLLING (no browser WebSockets). Reuses the existing real-time command channel
+  (`lib/realtime.php` `rt_dispatch_command`, RT-first→poll-fallback) and the ALREADY-EXISTING `tool_actions`/`tool_invocations`
+  tables + `jobs.tool_action_id` (from `2026-06-30_phase1_realtime.sql`). **Config kill-switch `tools.enabled` (DEFAULT OFF).**
+  **PERMISSION CHANGE (called out): raw "Run a command" on `agent.php` is now ADMIN-ONLY** (handler + card gated on
+  `$isAdmin`); techs use Governed Quick Actions instead. Saved-script + patch/winget/remote-in behavior unchanged.
+  **Governance:** `lib/tools.php` — strict server-side `params_schema` validation (reject unknown/extra keys, missing
+  required, type/enum/regex/length/range; params are DATA, never command syntax) + job_type-aware escaping (`tool_escape`:
+  PowerShell single-quoted literal; CMD strip-and-double-quote); tier→role gate (read/standard = admin+tech,
+  elevated/destructive = admin-only; single-device blast_radius=1); the browser NEVER receives `payload_tmpl` (only safe
+  display fields via `tool_action_display`). `tool_invoke()` writes a `tool_invocations` governance/audit row → mints the job
+  (RT-first/poll-fallback, `tool_action_id` set) → links + audits (`audit()` 'tool_action', never the rendered command).
+  **Invocation status closes to done/error** on the result: RT path already did it in `svc/job_result.php`; added the same
+  defensive/idempotent close to the POLL path (`api/jobs.php` POST). Migration `2026-07-05_phase5_quickactions_seed.sql`
+  adds `tool_actions.description` + idempotently seeds a fixed, code-reviewed **read/standard** starter catalog (NO
+  destructive actions this pass): ipconfig-all, disk-space, last-boot, top-processes, logged-on-users, pending-reboot,
+  service-status (enum param), flush-dns, gpupdate, sync-time. Endpoints: `tools_data.php` (safe catalog, gated),
+  `tools_action.php` (run + admin enable/disable; CSRF/role/tier/kill-switch), `agent_jobs.php` (near-real-time job
+  status/output poll). `agent.php` gains a Quick Actions card + live-output panel (vanilla JS, `textContent` only) — additive.
+  `MP_ASSET_VER` → `20260705a` + `.qa-*` CSS. VERIFIED locally (see harnesses). Out of scope (deferred): browser WS,
+  interactive PTY/terminal, portal file transfer, multi-device fan-out, two-person approval, custom action authoring,
+  destructive catalog entries. DEPLOY (portal-only) = import `2026-07-05_phase5_quickactions_seed.sql` → upload portal files
+  (lib/tools.php, lib/render.php, public/agent.php, public/tools_data.php, public/tools_action.php, public/agent_jobs.php,
+  public/api/jobs.php, assets/css/app.css) → add `tools` block to `config.php` → flip `tools.enabled=true` after reviewing
+  the seeded catalog. **Techs lose the raw command box on deploy — brief them that Quick Actions replace it.**
 - **Post-deploy hardening (2026-07-03), portal-only, NOT yet deployed:** a user "commands run twice" report was
   root-caused (live `jobs` data all `created_by=1`/`poll` + a 5-agent code audit) to **NOT a double-insert** — it's the
   browser re-submitting because `agent.php` had **no Post/Redirect/Get**. Fixes: (1) **PRG in `agent.php`** — every
