@@ -254,6 +254,32 @@ Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo 
   master switch stays OFF** until automations are reviewed (nothing auto-runs a script until it's flipped on). Phase 4 was
   built on branch `phase-4-automation` (kept as a backup, fully merged into main). Remaining Phase 4: (4) AI-assisted
   scripting (Phase-9 AI track).
+- **Phase 4 increment 4 — Automation Assistant v1 (AI-Assisted Scripting): BUILT + tested, NOT yet deployed
+  (2026-07-04). Portal-only, NO agent change.** Natural-language → reviewed script + explain/triage an existing script,
+  as the FIRST capability of an "Automation Assistant" (clean groundwork for the future AI Review Board / Phase-9 track —
+  not a generic chat box). **Server-side only, config-gated, DEFAULT OFF.** New `config.php` `ai{enabled:false,provider:
+  'anthropic',api_key:'',model:'claude-opus-4-8',effort:'medium',max_tokens,timeout,rate_limit:20,rate_window_min:60,
+  allow_stub:false}` — the API key is server-side ONLY (never sent to the browser); all AI calls are raw-cURL from
+  `lib/ai.php` (no composer, matching the hand-rolled mailer). Anthropic Messages API: adaptive thinking + `output_config`
+  effort/`json_schema` structured review; NO temperature/top_p/top_k (they 400 on Opus 4.8); refusal + API/structured-output
+  failures return an honest error (never fabricated output). Migration `2026-07-04_phase4_ai_scripting.sql` (dated 07-04 so
+  it sorts AFTER the `_scripts` table it ALTERs) adds `scripts`.`platform`/`risk_level`/`generated_by_ai`/`ai_review_status`/
+  `review_required` (NO new tables — generate/analyze/save events + the rate limit use the existing `audit_log`).
+  `lib/scripts.php`: `script_save` gains an optional `$meta` (back-compat) for the AI/review columns; **`script_run_on_agent`
+  now REFUSES non-`powershell`/`cmd` platforms** (a generated bash/terraform/etc. script is a library artifact, never
+  dispatched). New `public/automation_assistant.php` (login-viewable, internal-only) + `public/assistant_action.php` (JSON:
+  `generate`/`analyze` for any internal user, `save` ADMIN-only; CSRF). **Access model:** admins generate/analyze/save;
+  internal techs generate/analyze; future client/customer roles denied (role check whitelists `admin`/`tech`). **Guardrails:**
+  generated scripts NEVER auto-run; risk badge + safety-warnings block; **per-user sliding-window rate limit** (default
+  20 generate+analyze / 60 min, over `audit_log`, reserve-then-act, 429 before any provider call, server-side — not the
+  spinner); **stub provider is DEV/TEST ONLY, HARD-GATED behind `ai.allow_stub`** (inert otherwise, so production can never
+  show canned output; stub output is `_stub`-marked → a loud "STUB" banner). **Review-status defaults (conservative):** AI-
+  generated → `generated_by_ai=1`, `ai_review_status='pending'`, `review_required=1`; analyzed saves → `generated_by_ai=0`,
+  `ai_review_status='none'`; medium/high risk (or unknown→medium) → `review_required=1`; **never `approved` on save**. New
+  `.mp-rev-*`/`.mp-code` CSS + `MP_ASSET_VER` → `20260704a`; "Automation Assistant" nav link after Automation.
+  DEPLOY (portal-only) = import `2026-07-04_phase4_ai_scripting.sql` → upload portal files (lib/ai.php, lib/scripts.php,
+  lib/render.php, public/automation_assistant.php, public/assistant_action.php, assets/css/app.css) → add the `ai` block to
+  `config.php` with a real `api_key` → flip `ai.enabled=true`. **Phase 4 is now feature-complete.**
 - **Post-deploy hardening (2026-07-03), portal-only, NOT yet deployed:** a user "commands run twice" report was
   root-caused (live `jobs` data all `created_by=1`/`poll` + a 5-agent code audit) to **NOT a double-insert** — it's the
   browser re-submitting because `agent.php` had **no Post/Redirect/Get**. Fixes: (1) **PRG in `agent.php`** — every

@@ -163,4 +163,30 @@ return [
     'automation' => [
         'enabled' => false,  // master gate for event-driven automations / self-healing
     ],
+
+    // --- Automation Assistant — AI-Assisted Scripting (Phase 4) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false OR the api_key is empty, the Automation
+    // Assistant page shows a plain "not set up" notice and the action endpoint refuses every request —
+    // NOTHING is ever sent to a provider. The API key lives here (server-side, gitignored config.php) and
+    // is NEVER sent to the browser; all AI calls are made server-side. Generated scripts never auto-run.
+    'ai' => [
+        'enabled'    => false,               // master gate
+        'provider'   => 'anthropic',         // provider seam (swappable); 'stub' is DEV/TEST only — see allow_stub
+        'api_key'    => '',                  // Anthropic API key (server-side only; never committed / never sent to the browser)
+        'model'      => 'claude-opus-4-8',   // model id
+        'effort'     => 'medium',            // low | medium | high  (thinking depth / token spend)
+        'max_tokens' => 8000,                // response ceiling (script + structured review)
+        'timeout'    => 180,                 // seconds; cURL/PHP budget for one synchronous generate
+
+        // Server-side abuse/cost protection: a per-user sliding window over the audit log, shared by
+        // generate + analyze. Throttled requests get HTTP 429 BEFORE any provider call. rate_limit = 0
+        // disables the limit — WARNING: that removes the cost cap; leave it set in production.
+        'rate_limit'      => 20,             // max generate+analyze per user per window (0 = unlimited)
+        'rate_window_min' => 60,             // sliding window, minutes
+
+        // DEV/TEST ONLY. Leave false in production. When true AND provider is 'stub', the Assistant returns
+        // canned, clearly-marked "STUB" output for local testing without an API key. With this false the
+        // stub is inert, so production can NEVER show canned output as if it came from a real provider.
+        'allow_stub' => false,
+    ],
 ];

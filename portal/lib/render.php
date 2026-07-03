@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260703a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260704a');
 
 /** Online if seen within 2.5x its heartbeat interval. */
 function agent_is_online(array $a): bool
@@ -58,6 +58,7 @@ function layout_header(string $title, ?array $user): void
     <a href="patches.php">Patches</a>
     <a href="software.php">Software</a>
     <a href="automation.php">Automation</a>
+    <a href="automation_assistant.php">Automation&nbsp;Assistant</a>
     <a href="deploy.php">Deploy&nbsp;Agent</a>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
       <a href="users.php">Users</a>

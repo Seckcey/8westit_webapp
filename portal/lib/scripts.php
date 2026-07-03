@@ -12,8 +12,12 @@ require_once __DIR__ . '/bootstrap.php';
 function scripts_list(): array
 {
     try {
-        return db()->query('SELECT id, name, description, language, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll();
-    } catch (Throwable $e) { return []; }
+        return db()->query('SELECT id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll();
+    } catch (Throwable $e) {
+        // Tolerate a pre-AI-migration DB (the platform/risk columns may not exist yet).
+        try { return db()->query('SELECT id, name, description, language, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll(); }
+        catch (Throwable $e2) { return []; }
+    }
 }
 
 function script_get(int $id): ?array
@@ -22,21 +26,45 @@ function script_get(int $id): ?array
     catch (Throwable $e) { return null; }
 }
 
-/** Create (id<=0) or update a script. Returns ['ok'=>bool, 'id'|'error'=>…]. */
-function script_save(int $id, string $name, string $desc, string $language, string $body, int $uid): array
+/**
+ * Create (id<=0) or update a script. Returns ['ok'=>bool, 'id'|'error'=>…].
+ * $meta (optional, AI-assistant only) sets the AI/provenance/review columns; when empty the row is a
+ * plain hand-authored script (platform = language, not AI-generated, no review required). `language` is
+ * the runnable execution type (powershell/cmd); `platform` is the true type (may be a non-runnable one
+ * like terraform — those are library artifacts, never dispatched: see script_run_on_agent).
+ */
+function script_save(int $id, string $name, string $desc, string $language, string $body, int $uid, array $meta = []): array
 {
     $name = mb_substr(trim($name), 0, 160);
     if ($name === '')        return ['ok' => false, 'error' => 'Name is required.'];
     if (trim($body) === '')  return ['ok' => false, 'error' => 'Script body is required.'];
     if (!in_array($language, ['powershell', 'cmd'], true)) $language = 'powershell';
     $desc = mb_substr($desc, 0, 500);
+
+    // Metadata (defaults = a hand-authored, non-AI script). The AI assistant passes these in.
+    $hasPlatform = isset($meta['platform']) && $meta['platform'] !== '';
+    $platform  = $hasPlatform ? mb_substr((string)$meta['platform'], 0, 40) : $language;
+    $risk      = in_array($meta['risk_level'] ?? null, ['low', 'medium', 'high'], true) ? (string)$meta['risk_level'] : null;
+    $byAi      = !empty($meta['generated_by_ai']) ? 1 : 0;
+    $review    = in_array($meta['ai_review_status'] ?? 'none', ['none', 'pending', 'approved', 'rejected'], true) ? (string)($meta['ai_review_status'] ?? 'none') : 'none';
+    $reviewReq = !empty($meta['review_required']) ? 1 : 0;
+
     try {
         if ($id > 0) {
-            db()->prepare('UPDATE scripts SET name=?, description=?, language=?, body=?, version=version+1 WHERE id=?')
-                ->execute([$name, $desc, $language, $body, $id]);
+            // Edit path (admin script editor). Only touch `platform` when an explicit override is passed —
+            // otherwise PRESERVE the existing platform, so a hand-edit of an AI-saved NON-runnable script
+            // (e.g. terraform) doesn't get silently reset to the runnable language. AI review columns are
+            // left untouched either way (AI saves always create, never update).
+            if ($hasPlatform) {
+                db()->prepare('UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, version=version+1 WHERE id=?')
+                    ->execute([$name, $desc, $language, $platform, $body, $id]);
+            } else {
+                db()->prepare('UPDATE scripts SET name=?, description=?, language=?, body=?, version=version+1 WHERE id=?')
+                    ->execute([$name, $desc, $language, $body, $id]);
+            }
         } else {
-            db()->prepare('INSERT INTO scripts (name, description, language, body, created_by) VALUES (?,?,?,?,?)')
-                ->execute([$name, $desc, $language, $body, $uid]);
+            db()->prepare('INSERT INTO scripts (name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$name, $desc, $language, $platform, $body, $risk, $byAi, $review, $reviewReq, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
@@ -60,6 +88,12 @@ function script_run_on_agent(int $scriptId, int $agentId, ?int $uid): int
 {
     $s = script_get($scriptId);
     if (!$s || $agentId <= 0) return 0;
+    // Only powershell/cmd are executable by the Windows agent. A saved script whose platform is a
+    // non-runnable type (bash, terraform, intune, …) is a library artifact only — never enqueue it, so
+    // an AI-generated non-Windows script can't be accidentally dispatched to a device.
+    $platform = (string)($s['platform'] ?? $s['language']);
+    if (!in_array($platform, ['powershell', 'cmd'], true))       return 0;
+    if (!in_array((string)$s['language'], ['powershell', 'cmd'], true)) return 0;
     db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)')
         ->execute([$agentId, $uid, $s['language'], $s['body']]);
     $jid = (int)db()->lastInsertId();
