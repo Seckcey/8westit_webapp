@@ -6,110 +6,25 @@ enforce_https();
 $user = require_login();
 $csrf = csrf_token();
 $isAdmin = ($user['role'] ?? '') === 'admin';
-layout_header('Patches', $user);
+layout_header('Updates', $user);
 ?>
-<div class="page-head"><h2>Patches</h2></div>
+<div class="page-head"><h2>Updates</h2></div>
+<p class="muted small">Keep every computer patched and secure.</p>
 <?php if (!patch_enabled()): ?>
-  <div class="alert alert-info">Patch management is turned off for this Milepost installation.
-    <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to use rollouts.</span></div>
+  <div class="alert alert-info">Updates are turned off for this Milepost installation.
+    <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to use update deployments.</span></div>
 <?php endif; ?>
-
-<section class="card">
-  <div class="card-head">
-    <h3>Rollouts</h3>
-    <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="ro-add">+ New rollout</button><?php endif; ?>
-  </div>
-  <p class="muted small">A rollout installs auto-approved updates ring by ring, only inside its maintenance window,
-     and auto-advances to the next ring after the wait period if healthy (else halts). Set each device's ring in <b>Patch policy</b> below.</p>
-  <div id="ro-list"></div>
-
-  <?php if ($isAdmin): ?>
-  <form id="ro-editor" class="rule-editor" hidden>
-    <div class="rule-editor-row">
-      <label>Name<input id="ro-name" placeholder="July security rollout"></label>
-      <label>Scope
-        <select id="ro-scope-type"><option value="global">Global</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option></select>
-      </label>
-      <label id="ro-target-wrap" hidden>Target<select id="ro-scope-id"></select></label>
-      <label>Window<select id="ro-window"><option value="">(any active window)</option></select></label>
-    </div>
-    <div class="rule-editor-row">
-      <label class="chk"><input type="checkbox" class="ro-ring" value="canary" checked> canary</label>
-      <label class="chk"><input type="checkbox" class="ro-ring" value="early"> early</label>
-      <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> broad</label>
-      <label>Wait between rings (minutes)<input type="number" id="ro-advance" value="1440" step="1" style="width:90px"></label>
-      <label>Auto-halt at failure %<input type="number" id="ro-maxfail" value="20" step="1" style="width:80px"></label>
-    </div>
-    <p class="muted small">canary = a few test machines get updates first; broad = everyone else.</p>
-    <div id="ro-window-warn" class="alert alert-info" hidden></div>
-    <div class="rule-editor-actions">
-      <button type="submit" class="btn-sm btn-primary">Create rollout</button>
-      <button type="button" class="btn-sm btn-ghost" id="ro-cancel">Cancel</button>
-      <span class="muted small" id="ro-msg"></span>
-    </div>
-  </form>
-  <?php endif; ?>
-</section>
-
-<section class="card">
-  <div class="card-head">
-    <h3>Patch policy</h3>
-    <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="pr-add">+ Add rule</button><?php endif; ?>
-  </div>
-  <p class="muted small">Ring, auto-approved classifications, and reboot policy — inherited Global → Client → Site → Group → Device.
-     Defaults: ring <b>broad</b>, auto-approve <b>Security + Critical</b>, reboot <b>if required, in window</b>.</p>
-  <div id="pr-list"></div>
-
-  <?php if ($isAdmin): ?>
-  <form id="pr-editor" class="rule-editor" hidden>
-    <input type="hidden" id="pr-policy-id" value="">
-    <div class="rule-editor-row">
-      <label>Name<input id="pr-name" placeholder="optional"></label>
-      <label>Scope
-        <select id="pr-scope-type"><option value="global">Global</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option></select>
-      </label>
-      <label id="pr-target-wrap" hidden>Target<select id="pr-scope-id"></select></label>
-      <label>Ring<select id="pr-ring"><option value="canary">canary</option><option value="early">early</option><option value="broad">broad</option><option value="exclude">exclude</option></select></label>
-      <label class="chk"><input type="checkbox" id="pr-enabled" checked> Enabled</label>
-    </div>
-    <div class="rule-editor-row">
-      <label>Auto-approve
-        <span style="display:flex;flex-wrap:wrap;gap:8px">
-          <?php foreach (['SecurityUpdates'=>'Security','CriticalUpdates'=>'Critical','UpdateRollups'=>'Rollups','Updates'=>'Updates','Drivers'=>'Drivers','FeaturePacks'=>'Feature'] as $k=>$lbl): ?>
-            <label class="chk"><input type="checkbox" class="pr-auto" value="<?= e($k) ?>"> <?= e($lbl) ?></label>
-          <?php endforeach; ?>
-        </span>
-      </label>
-    </div>
-    <div class="rule-editor-row">
-      <label>Reboot<select id="pr-reboot"><option value="if_required">if required (in window)</option><option value="never">never (report only)</option><option value="force">force (any time)</option></select></label>
-      <label>Grace (min)<input type="number" id="pr-grace" value="60" step="1" style="width:80px"></label>
-      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Prompt user <span class="opt">(not yet supported)</span></label>
-    </div>
-    <p class="muted small">Reboots happen inside the maintenance window, after the grace period. The endpoint shows a
-       30-second system warning before restarting; the per-user prompt is not yet supported by the agent.</p>
-    <div class="rule-editor-row">
-      <label class="chk"><input type="checkbox" id="pr-winget"> Auto-upgrade third-party apps (winget) in rollouts</label>
-    </div>
-    <div class="rule-editor-actions">
-      <button type="submit" class="btn-sm btn-primary">Save policy</button>
-      <button type="button" class="btn-sm btn-ghost" id="pr-cancel">Cancel</button>
-      <span class="muted small" id="pr-msg"></span>
-    </div>
-  </form>
-  <?php endif; ?>
-</section>
 
 <?php $compliance = patch_compliance_report(); ?>
 <section class="card">
-  <div class="card-head"><h3>Patch compliance</h3></div>
-  <p class="muted small">Windows Update compliance by client and site. A device counts as compliant once it has reported and has no pending updates.
-     "App updates" is the winget third-party count.</p>
+  <div class="card-head"><h3>Update status</h3></div>
+  <p class="muted small">How up to date your computers are, grouped by client and site. A computer counts as up to date once it has checked in and has no updates waiting.
+     "App updates" counts non-Microsoft app updates (Chrome, Zoom, etc.).</p>
   <?php if (!$compliance): ?>
-    <p class="muted small">No devices yet.</p>
+    <p class="muted small">No computers reporting yet.</p>
   <?php else: ?>
     <table class="grid mini">
-      <thead><tr><th>Client / Site</th><th>Devices</th><th>Reporting</th><th>Compliant</th><th>Avg&nbsp;%</th><th>Pending</th><th>Critical</th><th>Reboots</th><th>App&nbsp;updates</th></tr></thead>
+      <thead><tr><th>Client / Site</th><th title="Computers in this group">Devices</th><th title="Computers that have checked in">Reporting</th><th title="Computers that are fully up to date">Up&nbsp;to&nbsp;date</th><th title="Average share of updates installed">Avg&nbsp;%</th><th title="Updates waiting to install">Pending</th><th title="Urgent security updates waiting">Critical</th><th title="Computers waiting for a restart">Restarts</th><th title="Non-Microsoft app updates waiting">App&nbsp;updates</th></tr></thead>
       <tbody>
       <?php
       $pct = static function ($v): string { return $v === null ? '—' : rtrim(rtrim(number_format((float)$v, 1), '0'), '.') . '%'; };
@@ -144,6 +59,95 @@ layout_header('Patches', $user);
   <?php endif; ?>
 </section>
 
+<section class="card">
+  <div class="card-head">
+    <h3>Deployment plans</h3>
+    <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="ro-add">+ New plan</button><?php endif; ?>
+  </div>
+  <p class="muted small">Deployment plans install approved updates in stages — starting with a few test computers, then moving to everyone — during allowed install times.
+     A plan moves to the next stage on its own if things look healthy, and stops automatically if too many computers fail. Set each computer's stage under <b>Advanced update settings</b> below.</p>
+  <div id="ro-list"></div>
+
+  <?php if ($isAdmin): ?>
+  <form id="ro-editor" class="rule-editor" hidden>
+    <div class="rule-editor-row">
+      <label>Name<input id="ro-name" placeholder="July security updates"></label>
+      <label>Applies to
+        <select id="ro-scope-type"><option value="global">All devices</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option></select>
+      </label>
+      <label id="ro-target-wrap" hidden>Target<select id="ro-scope-id"></select></label>
+      <label>Install time<select id="ro-window"><option value="">(any allowed install time)</option></select></label>
+    </div>
+    <div class="rule-editor-row">
+      <label class="chk"><input type="checkbox" class="ro-ring" value="canary" checked> Test computers</label>
+      <label class="chk"><input type="checkbox" class="ro-ring" value="early"> Early group</label>
+      <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> Everyone</label>
+      <label>How long to watch each stage before continuing (minutes)<input type="number" id="ro-advance" value="1440" step="1" style="width:90px"></label>
+      <label>Stop the plan if more than <input type="number" id="ro-maxfail" value="20" step="1" style="width:70px">% of computers fail</label>
+    </div>
+    <p class="muted small">Test computers = a few machines get updates first; Everyone = all remaining computers.</p>
+    <div id="ro-window-warn" class="alert alert-info" hidden></div>
+    <div class="rule-editor-actions">
+      <button type="submit" class="btn-sm btn-primary">Create plan</button>
+      <button type="button" class="btn-sm btn-ghost" id="ro-cancel">Cancel</button>
+      <span class="muted small" id="ro-msg"></span>
+    </div>
+  </form>
+  <?php endif; ?>
+</section>
+
+<details>
+  <summary class="muted" style="cursor:pointer;font-weight:600;padding:8px 2px">Advanced update settings</summary>
+<section class="card">
+  <div class="card-head">
+    <h3>Update rules</h3>
+    <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="pr-add">+ Add rule</button><?php endif; ?>
+  </div>
+  <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
+     More specific settings win (a rule for one computer beats a rule for its whole client). Defaults: stage <b>Everyone</b>, auto-install <b>Security + Critical</b> updates, restart <b>only if needed, during install time</b>.</p>
+  <div id="pr-list"></div>
+
+  <?php if ($isAdmin): ?>
+  <form id="pr-editor" class="rule-editor" hidden>
+    <input type="hidden" id="pr-policy-id" value="">
+    <div class="rule-editor-row">
+      <label>Name<input id="pr-name" placeholder="optional"></label>
+      <label>Applies to
+        <select id="pr-scope-type"><option value="global">All devices</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option></select>
+      </label>
+      <label id="pr-target-wrap" hidden>Target<select id="pr-scope-id"></select></label>
+      <label>Stage<select id="pr-ring"><option value="canary">Test computers</option><option value="early">Early group</option><option value="broad">Everyone</option><option value="exclude">Skip</option></select></label>
+      <label class="chk"><input type="checkbox" id="pr-enabled" checked> Enabled</label>
+    </div>
+    <div class="rule-editor-row">
+      <label>Which kinds of updates install automatically
+        <span style="display:flex;flex-wrap:wrap;gap:8px">
+          <?php foreach (['SecurityUpdates'=>'Security','CriticalUpdates'=>'Critical','UpdateRollups'=>'Rollups','Updates'=>'Updates','Drivers'=>'Drivers','FeaturePacks'=>'Feature'] as $k=>$lbl): ?>
+            <label class="chk"><input type="checkbox" class="pr-auto" value="<?= e($k) ?>"> <?= e($lbl) ?></label>
+          <?php endforeach; ?>
+        </span>
+      </label>
+    </div>
+    <div class="rule-editor-row">
+      <label>Restart<select id="pr-reboot"><option value="if_required">Restart only if needed (during install time)</option><option value="never">Never restart (just report)</option><option value="force">Restart any time</option></select></label>
+      <label>Wait before restart (min)<input type="number" id="pr-grace" value="60" step="1" style="width:80px"></label>
+      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Warn the signed-in user <span class="opt">(not supported yet)</span></label>
+    </div>
+    <p class="muted small">Restarts happen during the allowed install time, after the wait period. The computer shows a
+       30-second warning before restarting. (The per-user prompt isn't supported yet.)</p>
+    <div class="rule-editor-row">
+      <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
+    </div>
+    <div class="rule-editor-actions">
+      <button type="submit" class="btn-sm btn-primary">Save policy</button>
+      <button type="button" class="btn-sm btn-ghost" id="pr-cancel">Cancel</button>
+      <span class="muted small" id="pr-msg"></span>
+    </div>
+  </form>
+  <?php endif; ?>
+</section>
+</details>
+
 <script>
 (function () {
   const CSRF = <?= json_encode($csrf) ?>, ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
@@ -158,18 +162,23 @@ layout_header('Patches', $user);
   }
 
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
+  // Display-only labels — the underlying stage/reboot/classification values sent to the server are unchanged.
+  const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', exclude: 'Skip' };
+  const stageLbl = (s) => STAGE[s] || s || '—';
+  const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart any time' };
+  const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };
   function renderRollouts() {
     const w = $('ro-list'); w.textContent = '';
-    if (!data.rollouts.length) { w.appendChild(el('p', 'muted small', 'No rollouts yet.')); return; }
+    if (!data.rollouts.length) { w.appendChild(el('p', 'muted small', 'No deployment plans yet.')); return; }
     const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
-    ['Rollout', 'Scope', 'Ring', 'Status', 'Progress', ''].forEach(h => htr.appendChild(el('th', null, h)));
+    ['Plan', 'Applies to', 'Stage', 'Status', 'Progress', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
     const body = el('tbody');
     for (const ro of data.rollouts) {
       const tr = el('tr');
       tr.appendChild(el('td', null, ro.name));
       tr.appendChild(el('td', 'muted', ro.scope_label));
-      tr.appendChild(el('td', 'muted', (ro.current_ring || '—') + ' / ' + (ro.ring_order || []).join('→')));
+      tr.appendChild(el('td', 'muted', stageLbl(ro.current_ring) + ' / ' + (ro.ring_order || []).map(stageLbl).join(' → ')));
       const st = el('td'); st.appendChild(el('span', 'tag ' + (RO_STATUS_TAG[ro.status] || 'tag-st-acked'), ro.status)); tr.appendChild(st);
       const p = ro.progress || {};
       const inprog = (p.pending || 0) + (p.installing || 0) + (p.installed || 0);
@@ -186,11 +195,11 @@ layout_header('Patches', $user);
       if (ADMIN) {
         if (ro.status === 'draft' || ro.status === 'paused') act.appendChild(btn('Start', 'btn-sm btn-primary', () => post({ action: 'rollout_status', id: ro.id, to: 'running' }).then(load)));
         if (ro.status === 'running') act.appendChild(btn('Pause', 'btn-sm btn-ghost', () => post({ action: 'rollout_status', id: ro.id, to: 'paused' }).then(load)));
-        if (ro.status === 'running' || ro.status === 'paused') act.appendChild(btn('Halt', 'btn-sm btn-ghost', () => { if (confirm('Halt this rollout?')) post({ action: 'rollout_status', id: ro.id, to: 'halted' }).then(load); }));
+        if (ro.status === 'running' || ro.status === 'paused') act.appendChild(btn('Stop', 'btn-sm btn-ghost', () => { if (confirm('Stop this plan?')) post({ action: 'rollout_status', id: ro.id, to: 'halted' }).then(load); }));
         if (['halted', 'paused', 'completed'].indexOf(ro.status) !== -1 && ((p.verified || 0) + (p.installed || 0) + (p.failed || 0)) > 0) {
-          act.appendChild(btn('Roll back ring', 'btn-sm btn-ghost', () => { if (confirm('Roll back the updates Milepost installed for this ring? Best-effort — some updates cannot be uninstalled — and it may require reboots.')) post({ action: 'rollout_rollback', id: ro.id }).then(r => { alert(r && r.ok ? (r.targets + ' device(s) queued for rollback.') : ((r && r.error) || 'Rollback failed.')); load(); }); }));
+          act.appendChild(btn('Roll back stage', 'btn-sm btn-ghost', () => { if (confirm('Undo the updates Milepost installed for this stage? Best-effort — some updates can\'t be removed — and it may require restarts.')) post({ action: 'rollout_rollback', id: ro.id }).then(r => { alert(r && r.ok ? (r.targets + ' computer(s) queued to roll back.') : ((r && r.error) || 'Roll back failed.')); load(); }); }));
         }
-        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this rollout?')) post({ action: 'rollout_delete', id: ro.id }).then(load); }));
+        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?')) post({ action: 'rollout_delete', id: ro.id }).then(load); }));
       }
       tr.appendChild(act); body.appendChild(tr);
     }
@@ -199,9 +208,9 @@ layout_header('Patches', $user);
 
   function renderRules() {
     const w = $('pr-list'); w.textContent = '';
-    if (!data.rules.length) { w.appendChild(el('p', 'muted small', 'No custom patch policy — built-in defaults apply (ring broad, auto-approve Security+Critical).')); return; }
+    if (!data.rules.length) { w.appendChild(el('p', 'muted small', 'No custom rules yet — built-in defaults apply (stage Everyone, auto-install Security + Critical updates).')); return; }
     const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
-    ['Rule', 'Scope', 'Ring', 'Auto-approve', 'Reboot', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
+    ['Rule', 'Applies to', 'Stage', 'Installs automatically', 'Restart', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
     const body = el('tbody');
     for (const r of data.rules) {
@@ -209,9 +218,9 @@ layout_header('Patches', $user);
       const tr = el('tr');
       tr.appendChild(el('td', null, r.name));
       tr.appendChild(el('td', 'muted', r.scope_label));
-      tr.appendChild(el('td', null, ps.ring || 'broad'));
-      tr.appendChild(el('td', 'muted small', ((ps.auto_approve || []).join(', ') || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + apps' : '')));
-      tr.appendChild(el('td', 'muted small', (ps.reboot && ps.reboot.policy) || 'if_required'));
+      tr.appendChild(el('td', null, stageLbl(ps.ring || 'broad')));
+      tr.appendChild(el('td', 'muted small', (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '')));
+      tr.appendChild(el('td', 'muted small', REBOOT[(ps.reboot && ps.reboot.policy) || 'if_required'] || 'Restart only if needed'));
       tr.appendChild(el('td', null, r.is_enabled ? 'yes' : 'no'));
       const act = el('td');
       if (ADMIN) {
