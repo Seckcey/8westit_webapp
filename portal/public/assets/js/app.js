@@ -66,28 +66,80 @@
     }, 20000);
   }
 
-  // Live job status on the agent detail page.
+  // Live job status on the agent detail page. Reconciles rows IN PLACE from agent_jobs.php (status,
+  // exit code, and output cell) and prepends genuinely new rows — replacing the old full-page
+  // location.reload() on job-finish. The reload used to reset the Technician Workspace tab state and
+  // blank the job/output panel; in-place updates avoid both, and the flicker, in classic mode too.
   var jobsTable = document.querySelector('.jobs-table');
   if (jobsTable) {
-    var agentId = jobsTable.getAttribute('data-agent');
-    setInterval(function () {
-      fetch('job_status.php?agent=' + agentId, { credentials: 'same-origin' })
+    var jobsAgentId = jobsTable.getAttribute('data-agent');
+    var jobsBody = jobsTable.querySelector('tbody');
+    // Reconcile an output cell WITHOUT churning it: never touch it while its <details> is open
+    // (a rebuild would collapse it and destroy any selection), leave it alone when the text is
+    // unchanged, and never downgrade already-rendered full output to the poll's shorter/truncated
+    // preview (agent_jobs.php caps output at 2000 chars; agent.php renders the full stored output).
+    // Compare on CRLF/CR→LF-normalized text: the browser normalizes a server-rendered <pre>'s
+    // textContent to LF, so a CRLF-heavy Windows full output just over the cap would otherwise look
+    // "shorter" than the raw 2000-char preview and get replaced by it on the first poll tick. The
+    // >= 2000 floor is the clean guard for that boundary (existing text already at/above the preview
+    // cap can never be improved by a preview). Only genuinely new/longer output (re)builds a
+    // collapsed <details>. `output` may be '' (→ em dash).
+    var buildOutputCell = function (td, output) {
+      var next = (output || '').replace(/\r\n?/g, '\n');
+      var det = td.querySelector('details');
+      if (det && det.open) return;                     // never disturb an open <details>
+      var pre = td.querySelector('pre.out');
+      if (!next) {                                      // no output → em-dash placeholder (no <details>)
+        if (!pre && td.textContent === '—') return;    // already correct → leave alone
+        td.textContent = '—'; return;
+      }
+      if (pre) {
+        var have = pre.textContent.replace(/\r\n?/g, '\n');
+        if (have === next) return;                     // unchanged → keep DOM (and any selection) intact
+        if (have.length >= 2000) return;               // already at/above the 2000-char preview cap → never downgrade
+        if (have.length >= next.length) return;        // don't replace full output with a shorter preview
+      }
+      td.textContent = '';
+      var d2 = document.createElement('details');
+      var sum = document.createElement('summary'); sum.textContent = 'view';
+      var p2 = document.createElement('pre'); p2.className = 'out'; p2.textContent = next;
+      d2.appendChild(sum); d2.appendChild(p2); td.appendChild(d2);
+    };
+    var makeJobRow = function (j) {
+      var tr = document.createElement('tr'); tr.setAttribute('data-job', j.id);
+      var cells = [String(j.id), String(j.job_type), null,
+        (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code), null, null];
+      for (var c = 0; c < 6; c++) { var td = document.createElement('td');
+        if (c === 2) { var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status;
+          tag.textContent = j.status; td.appendChild(tag); }
+        else if (c === 4) { td.className = 'muted';
+          td.textContent = j.created_at ? humanAge(Math.floor(Date.now() / 1000) -
+            Math.floor(Date.parse(j.created_at.replace(' ', 'T') + 'Z') / 1000)) : ''; }
+        else if (c === 5) { buildOutputCell(td, j.output); }
+        else { td.textContent = cells[c]; }
+        tr.appendChild(td);
+      }
+      return tr;
+    };
+    var reconcileJobs = function () {
+      fetch('agent_jobs.php?id=' + jobsAgentId, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
         .then(function (r) { return r.json(); })
         .then(function (d) {
-          if (!d.ok) return;
-          var anyRunning = false;
-          d.jobs.forEach(function (j) {
+          if (!d.ok || !d.jobs) return;
+          for (var i = d.jobs.length - 1; i >= 0; i--) {   // oldest-first so prepends end newest-on-top
+            var j = d.jobs[i];
             var tr = jobsTable.querySelector('tr[data-job="' + j.id + '"]');
-            if (!tr) { anyRunning = true; return; } // new job we don't have a row for
-            if (j.status === 'queued' || j.status === 'running') anyRunning = true;
+            if (!tr) { if (jobsBody) jobsBody.insertBefore(makeJobRow(j), jobsBody.firstChild); continue; }
             var tag = tr.querySelector('.tag');
             if (tag) { tag.className = 'tag tag-' + j.status; tag.textContent = j.status; }
-          });
-          // If a job just finished, reload once to render its output cleanly.
-          if (!anyRunning && jobsTable.dataset.wasRunning === '1') location.reload();
-          jobsTable.dataset.wasRunning = anyRunning ? '1' : '0';
+            if (tr.children[3]) tr.children[3].textContent =
+              (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code);
+            if (tr.children[5]) buildOutputCell(tr.children[5], j.output);
+          }
         }).catch(function () {});
-    }, 6000);
+    };
+    reconcileJobs();
+    setInterval(reconcileJobs, 6000);
   }
 
   // Live metrics poller on the agent detail page (updates the Live card tiles in place).

@@ -21,6 +21,8 @@ $stmt->execute([$id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
+$WS_TAB_ALLOW = ['overview','actions','console','software','scripts','timeline']; // Phase 5 Tier B tab allowlist
+
 // Typed flash survives the Post/Redirect/Get below via the session: ['ok'|'err', msg]. On the GET
 // render, $flash holds that array (or null); every POST branch stashes it directly and redirects.
 $flash = $_SESSION['mp_flash'] ?? null;
@@ -182,7 +184,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     // Post/Redirect/Get: the flash is already stashed in the session (typed ['ok'|'err', msg]); redirect
     // to a clean GET so a refresh / Back / double-click can't re-submit this action and mint a duplicate
     // job. (The archive action already redirected away.)
-    header('Location: agent.php?id=' . $id);
+    $rt = $_POST['tab'] ?? '';
+    header('Location: agent.php?id=' . $id . ($rt !== '' && in_array($rt, $WS_TAB_ALLOW, true) ? '&tab=' . $rt : ''));
     exit;
 }
 
@@ -284,6 +287,12 @@ $canPushUpdate = $isAdmin && $auEnabled && $globalTarget !== ''
     && version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>');
 
 layout_header($agent['display_name'] ?: $agent['hostname'], $user);
+
+/* ── Phase 5 Tier B: per-card render closures. Each emits its section's EXACT original
+   markup; the classic composition below concatenates them byte-for-byte, and the Technician
+   Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
+
+$render_pagehead = function () use ($online, $agent, $id): void {
 ?>
 <div class="page-head">
   <h2>
@@ -297,8 +306,17 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
     <a class="btn-ghost" href="index.php">&larr; Back</a>
   </div>
 </div>
-<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php
+};
 
+$render_flash = function () use ($flash): void {
+?>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php
+};
+
+$render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liveAge, $liveOnline, $liveCpu, $liveMem, $liveDisk, $fmtPct, $fmtUp, $liveUptime, $liveUser): void {
+?>
 <section class="card mp-live" data-agent-live="<?= $id ?>" data-heartbeat="<?= (int)$agent['heartbeat_secs'] ?>">
   <h3>Live
     <span class="mp-fresh<?= $liveStale ? ' mp-stale' : '' ?>" data-live-fresh><?php
@@ -334,7 +352,11 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
   </div>
   <p class="muted small mp-live-hint" data-live-empty<?= $liveSrc === 'none' ? '' : ' hidden' ?>>No live metrics yet — enable the real-time backend (DEPLOYMENT.md Part&nbsp;6) or wait for the next check-in.</p>
 </section>
+<?php
+};
 
+$render_perf = function () use ($id): void {
+?>
 <section class="card mp-chart-card" data-metric-history="<?= $id ?>">
   <h3>Performance
     <span class="mp-range" role="group" aria-label="Time range">
@@ -348,7 +370,11 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
   <div class="mp-extras" data-chart-extras hidden></div>
   <p class="muted small mp-chart-empty" data-chart-empty hidden>No performance history yet — samples accrue about once a minute while the agent is online.</p>
 </section>
+<?php
+};
 
+$render_patch = function () use ($patch, $csrf, $user, $id): void {
+?>
 <?php
 $pPending = $patch ? (int)$patch['pending_count']  : 0;
 $pCrit    = $patch ? (int)$patch['critical_count'] : 0;
@@ -440,7 +466,11 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
     <?php endif; ?>
   <?php endif; ?>
 </section>
+<?php
+};
 
+$render_winget = function () use ($id, $csrf, $user): void {
+?>
 <?php
 $wg     = winget_status($id);   // Phase 3: latest winget upgrade scan (null if none / feature off)
 $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
@@ -496,8 +526,11 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <?php endif; ?>
   <?php endif; ?>
 </section>
+<?php
+};
 
-<div class="cols">
+$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients): void {
+?>
   <section class="card">
     <h3>System</h3>
     <dl class="kv">
@@ -545,7 +578,11 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
       <button class="btn-sm btn-primary">Save</button>
     </form>
   </section>
+<?php
+};
 
+$render_quickactions = function () use ($toolsOn, $isAdmin): void {
+?>
   <?php if ($toolsOn): ?>
   <section class="card">
     <h3>Quick actions</h3>
@@ -554,7 +591,11 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <div id="qa-actions" class="qa-actions"><p class="muted small">Loading…</p></div>
   </section>
   <?php endif; ?>
+<?php
+};
 
+$render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
+?>
   <?php if ($isAdmin): ?>
   <section class="card">
     <h3>Run a command</h3>
@@ -577,7 +618,11 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     </form>
   </section>
   <?php endif; ?>
+<?php
+};
 
+$render_runscript = function () use ($user, $csrf): void {
+?>
   <?php if (($user['role'] ?? '') === 'admin' && ($scriptList = scripts_list())): ?>
   <section class="card">
     <h3>Run saved script</h3>
@@ -596,15 +641,22 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     </form>
   </section>
   <?php endif; ?>
-</div>
+<?php
+};
 
+$render_outputcard = function () use ($toolsOn, $isAdmin): void {
+?>
 <?php if ($toolsOn || $isAdmin): ?>
 <section class="card" id="qa-output-card" hidden>
   <h3 id="qa-out-title">Live output</h3>
   <pre id="qa-output" class="mp-code"></pre>
 </section>
 <?php endif; ?>
+<?php
+};
 
+$render_recent = function () use ($id, $jobRows): void {
+?>
 <section class="card">
   <h3>Recent commands</h3>
   <table class="grid jobs-table" data-agent="<?= $id ?>">
@@ -625,16 +677,24 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     </tbody>
   </table>
 </section>
+<?php
+};
 
+$render_inventory = function () use ($invRow, $inventory): void {
+?>
 <section class="card">
   <h3>Inventory <?php if ($invRow): ?><small class="muted">updated <?= e(time_ago($invRow['updated_at'])) ?></small><?php endif; ?></h3>
   <?php if (!$inventory): ?>
     <p class="muted">No inventory reported yet.</p>
   <?php else: ?>
-    <?php require __DIR__ . '/../lib/inventory_view.php'; render_inventory($inventory); ?>
+    <?php require_once __DIR__ . '/../lib/inventory_view.php'; render_inventory($inventory); ?>
   <?php endif; ?>
 </section>
+<?php
+};
 
+$render_archive = function () use ($csrf): void {
+?>
 <section class="card danger">
   <form method="post" onsubmit="return confirm('Archive this agent? It will disappear from the dashboard.');">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -642,7 +702,11 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <button class="btn-sm btn-danger">Archive agent</button>
   </form>
 </section>
+<?php
+};
 
+$render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
+?>
 <?php if ($toolsOn || $isAdmin): ?>
 <script>
 /* Phase 5 Tier A — Quick Actions + near-real-time output (polling). Safe DOM only (textContent). */
@@ -750,4 +814,58 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
 })();
 </script>
 <?php endif; ?>
-<?php layout_footer();
+<?php
+};
+
+
+// ── Active workspace tab: strict literal allowlist; raw $_GET['tab'] is NEVER echoed. ──
+$activeTab = in_array($_GET['tab'] ?? '', $WS_TAB_ALLOW, true) ? (string)$_GET['tab'] : 'overview';
+
+if (workspace_enabled()) {
+    // Technician Workspace (Phase 5 Tier B): the SAME closures, arranged into tabs. All panels are
+    // server-rendered and CSS-hidden (never injected/removed) so app.js's load-time pollers bind.
+    require_once __DIR__ . '/../lib/agent_workspace.php';
+    render_agent_workspace([
+        'id' => $id, 'isAdmin' => $isAdmin, 'toolsOn' => $toolsOn, 'csrf' => $csrf,
+        'activeTab' => $activeTab, 'heartbeat' => (int)$agent['heartbeat_secs'],
+        'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
+        'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,
+        'system' => $render_system, 'quickactions' => $render_quickactions, 'runcmd' => $render_runcmd,
+        'runscript' => $render_runscript, 'recent' => $render_recent, 'inventory' => $render_inventory,
+        'archive' => $render_archive,
+    ]);
+} else {
+    // Classic layout — byte-identical to the pre-refactor agent.php.
+    $render_pagehead();
+    $render_flash();
+    echo "\r\n";
+    $render_live();
+    echo "\r\n";
+    $render_perf();
+    echo "\r\n";
+    $render_patch();
+    echo "\r\n";
+    $render_winget();
+    echo "\r\n";
+    echo "<div class=\"cols\">\r\n";
+    $render_system();
+    echo "\r\n";
+    $render_quickactions();
+    echo "\r\n";
+    $render_runcmd();
+    echo "\r\n";
+    $render_runscript();
+    echo "</div>\r\n";
+    echo "\r\n";
+    $render_outputcard();
+    echo "\r\n";
+    $render_recent();
+    echo "\r\n";
+    $render_inventory();
+    echo "\r\n";
+    $render_archive();
+    echo "\r\n";
+    $render_qascript();
+}
+
+layout_footer();

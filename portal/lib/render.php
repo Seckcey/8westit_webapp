@@ -5,7 +5,18 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260705a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260706a');
+
+/**
+ * Technician Workspace (Phase 5, Tier B) master switch. DEFAULT OFF: a missing config block, a
+ * non-array value, or enabled=false all render the classic agent.php. Uses the existing cfg()
+ * sub-array idiom (cfg() reads only TOP-LEVEL keys — it cannot resolve a nested "workspace.enabled").
+ */
+function workspace_enabled(): bool
+{
+    $w = cfg('workspace', []);
+    return is_array($w) && !empty($w['enabled']);
+}
 
 /** Online if seen within 2.5x its heartbeat interval. */
 function agent_is_online(array $a): bool

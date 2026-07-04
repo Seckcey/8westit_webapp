@@ -46,12 +46,14 @@ if ($jobId > 0) {
     ]]);
 }
 
-// Recent-jobs list (short preview only, to keep the poll light).
+// Recent-jobs list (short preview only, to keep the poll light). LIMIT matches the row count
+// agent.php server-renders (ORDER BY id DESC LIMIT 20) so the in-place reconciler in app.js covers
+// every rendered row — no orphaned/stale rows past the poll window.
 $rows = db()->prepare(
     'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
             j.delivered_via, j.tool_action_id, t.display_name AS action_name
        FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id
-      WHERE j.agent_id=? ORDER BY j.id DESC LIMIT 15'
+      WHERE j.agent_id=? ORDER BY j.id DESC LIMIT 20'
 );
 $rows->execute([$id]);
 $out = [];

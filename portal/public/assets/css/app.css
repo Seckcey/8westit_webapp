@@ -276,3 +276,33 @@ label.check input{width:auto;margin-top:3px}
 .qa-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .qa-params{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
 .qa-param{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--slate);font-weight:600}
+
+/* Phase 5 Tier B — Technician Workspace (tabs + timeline). Reuses the existing design tokens. */
+.ws-tabs{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;
+  border-bottom:1px solid var(--line);margin:0 0 18px}
+.ws-tab{flex:0 0 auto;border:0;background:none;color:var(--slate);font:inherit;font-weight:600;font-size:.92rem;
+  cursor:pointer;padding:10px 14px;border-bottom:2px solid transparent;border-radius:10px 10px 0 0;white-space:nowrap;
+  transition:color .15s ease,border-color .15s ease,background .15s ease}
+.ws-tab:hover{color:var(--ink);background:var(--surface-2)}
+.ws-tab.active{color:var(--ink);border-bottom-color:var(--red)}
+.ws-tab:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.ws-panel{display:none}
+.ws-panel.active{display:block}
+.ws-panel.active > .card:first-child{margin-top:0}
+
+.ws-timeline{margin-top:6px}
+.ws-tl-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.ws-tl-item{display:flex;gap:12px;align-items:flex-start;padding:12px 4px;border-bottom:1px solid var(--line)}
+.ws-tl-item:last-child{border-bottom:0}
+.ws-tl-icon{flex:0 0 auto;width:26px;height:26px;display:grid;place-items:center;border-radius:8px;
+  background:var(--surface-2);font-size:.9rem;line-height:1}
+.ws-tl-body{flex:1;min-width:0}
+.ws-tl-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ws-tl-name{font-weight:600;color:var(--ink)}
+.ws-tl-detail{margin:2px 0 0;word-break:break-word}
+.ws-tl-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:3px}
+.ws-tl-dot{opacity:.5}
+.ws-tl-link{border:0;background:none;color:var(--blue);font:inherit;font-size:inherit;cursor:pointer;padding:0}
+.ws-tl-link:hover{text-decoration:underline}
+.ws-tl-foot{margin-top:12px}
+@media(max-width:780px){.ws-tabs{gap:2px}.ws-tab{padding:9px 11px;font-size:.88rem}}

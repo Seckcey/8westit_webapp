@@ -1,0 +1,344 @@
+<?php
+/**
+ * Milepost — Phase 5 (Tier B): Technician Workspace layout for the device page.
+ *
+ * Rendered ONLY when config.php workspace.enabled is true (agent.php picks classic vs. this). It is a
+ * PRESENTATION shell over the SAME per-card render closures agent.php already built, and the SAME data
+ * and server-side permission gates — no behavior/permission change, only a tabbed arrangement.
+ *
+ * HARD INVARIANTS (see the Fable review):
+ *   - Every tab panel is SERVER-RENDERED and CSS-hidden (`.ws-panel`, shown via `.active`). Panels are
+ *     NEVER injected or removed by JS, because app.js's device pollers (.jobs-table, [data-agent-live],
+ *     [data-metric-history]) bind once at load and must find their elements even in a hidden tab.
+ *   - The page header (with Remote In) sits OUTSIDE the tabs; the flash sits ABOVE the tabs.
+ *   - The persistent job/output panel sits OUTSIDE the tab panels so it survives tab switches.
+ *   - All JS-built text uses textContent/createElement — never innerHTML with server-derived strings.
+ *   - The active tab lives in the URL (?tab=…, strict allowlist) so a reload restores it.
+ *
+ * Lives in lib/ (like lib/inventory_view.php) so it is not a directly-fetchable template under public/.
+ */
+declare(strict_types=1);
+
+function render_agent_workspace(array $ctx): void
+{
+    $id        = (int)$ctx['id'];
+    $isAdmin   = (bool)$ctx['isAdmin'];
+    $toolsOn   = (bool)$ctx['toolsOn'];
+    $csrf      = (string)$ctx['csrf'];
+    $active    = (string)$ctx['activeTab'];
+    $C         = $ctx;   // the render closures
+
+    // Tab definitions (order = display order). Keys MUST match the agent.php allowlist.
+    $tabs = [
+        'overview' => 'Overview',
+        'actions'  => 'Actions',
+        'console'  => 'Console',
+        'software' => 'Software',
+        'scripts'  => 'Scripts',
+        'timeline' => 'Timeline',
+    ];
+    if (!isset($tabs[$active])) $active = 'overview';
+
+    // ── Page header (outside tabs) — reuses the exact page-head closure (Remote In stays here). ──
+    $C['pagehead']();
+    // ── Flash (above tabs) — reuses the exact flash closure. ──
+    $C['flash']();
+    ?>
+<div class="ws" data-ws>
+  <div class="ws-tabs" role="tablist" aria-label="Device sections">
+    <?php foreach ($tabs as $key => $label): $on = ($key === $active); ?>
+      <button type="button" class="ws-tab<?= $on ? ' active' : '' ?>" role="tab"
+              id="ws-tab-<?= $key ?>" data-ws-tab="<?= $key ?>"
+              aria-selected="<?= $on ? 'true' : 'false' ?>" aria-controls="ws-panel-<?= $key ?>"><?= e($label) ?></button>
+    <?php endforeach; ?>
+  </div>
+
+  <?php // ── OVERVIEW ── ?>
+  <div class="ws-panel<?= $active === 'overview' ? ' active' : '' ?>" id="ws-panel-overview"
+       role="tabpanel" aria-labelledby="ws-tab-overview" data-ws-panel="overview">
+    <?php $C['live'](); $C['perf'](); $C['system'](); $C['inventory'](); $C['archive'](); ?>
+  </div>
+
+  <?php // ── ACTIONS (Governed Quick Actions; same tools.enabled behavior) ── ?>
+  <div class="ws-panel<?= $active === 'actions' ? ' active' : '' ?>" id="ws-panel-actions"
+       role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="actions">
+    <?php if ($toolsOn): $C['quickactions'](); else: ?>
+      <section class="card"><h3>Quick actions</h3>
+        <p class="muted small">Governed Quick Actions are turned off for this Milepost installation.
+          <?php if ($isAdmin): ?>Enable <code>tools.enabled</code> in <code>config.php</code> after reviewing the seeded catalog.<?php endif; ?></p>
+      </section>
+    <?php endif; ?>
+  </div>
+
+  <?php // ── CONSOLE (raw command form is admin-only inside runcmd; techs see only Recent commands) ── ?>
+  <div class="ws-panel<?= $active === 'console' ? ' active' : '' ?>" id="ws-panel-console"
+       role="tabpanel" aria-labelledby="ws-tab-console" data-ws-panel="console">
+    <?php $C['runcmd'](); ?>
+    <?php if (!$isAdmin): ?>
+      <section class="card"><h3>Run a command</h3>
+        <p class="muted small">Raw commands are admin-only. Use the <b>Actions</b> tab for governed quick actions.</p>
+      </section>
+    <?php endif; ?>
+    <?php $C['recent'](); ?>
+  </div>
+
+  <?php // ── SOFTWARE (Patch status + Third-party apps; render_inventory stays on Overview) ── ?>
+  <div class="ws-panel<?= $active === 'software' ? ' active' : '' ?>" id="ws-panel-software"
+       role="tabpanel" aria-labelledby="ws-tab-software" data-ws-panel="software">
+    <?php $C['patch'](); $C['winget'](); ?>
+  </div>
+
+  <?php // ── SCRIPTS (saved-script run is admin-only; techs see a notice) ── ?>
+  <div class="ws-panel<?= $active === 'scripts' ? ' active' : '' ?>" id="ws-panel-scripts"
+       role="tabpanel" aria-labelledby="ws-tab-scripts" data-ws-panel="scripts">
+    <?php if ($isAdmin): $C['runscript'](); else: ?>
+      <section class="card"><h3>Run saved script</h3>
+        <p class="muted small">Running saved scripts on a device is admin-only.
+          View the library under <a href="automation.php">Automation</a>.</p>
+      </section>
+    <?php endif; ?>
+  </div>
+
+  <?php // ── TIMELINE (read-only feed from agent_timeline.php; lazy-loads on first activation) ── ?>
+  <div class="ws-panel<?= $active === 'timeline' ? ' active' : '' ?>" id="ws-panel-timeline"
+       role="tabpanel" aria-labelledby="ws-tab-timeline" data-ws-panel="timeline">
+    <section class="card">
+      <div class="card-head"><h3>Timeline</h3>
+        <button type="button" class="btn-sm btn-ghost" data-tl-refresh>Refresh</button></div>
+      <p class="muted small">Recent activity for this device — jobs, alerts, self-healing, and key admin actions.</p>
+      <div class="ws-timeline" data-timeline="<?= $id ?>">
+        <ol class="ws-tl-list" data-tl-list></ol>
+        <p class="muted small" data-tl-status>Loading…</p>
+        <div class="ws-tl-foot"><button type="button" class="btn-sm btn-ghost" data-tl-more hidden>Load more</button></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<?php // ── Persistent job/output panel (OUTSIDE the tab panels; survives tab switches) ── ?>
+<section class="card qa-panel" id="qa-output-card" hidden>
+  <div class="card-head">
+    <h3 id="qa-out-title">Live output</h3>
+    <button type="button" class="btn-sm btn-ghost" id="qa-panel-hide">Hide</button>
+  </div>
+  <pre id="qa-output" class="mp-code"></pre>
+</section>
+
+<script>
+/* Phase 5 Tier B — Technician Workspace controller (vanilla JS; textContent/createElement only). */
+(function () {
+  'use strict';
+  var AGENT = <?= (int)$id ?>;
+  var CSRF  = <?= json_encode($csrf) ?>;
+  var TABS  = ['overview','actions','console','software','scripts','timeline'];
+
+  function el(tag, cls, txt) { var n = document.createElement(tag); if (cls) n.className = cls;
+    if (txt !== undefined && txt !== null) n.textContent = txt; return n; }
+
+  /* ── Tabs: switch active panel + button, persist to URL (?tab=…) so reload restores it. ── */
+  var wrap = document.querySelector('[data-ws]');
+  var tabBtns = wrap ? wrap.querySelectorAll('[data-ws-tab]') : [];
+  var panels  = wrap ? wrap.querySelectorAll('[data-ws-panel]') : [];
+  function activate(key, push) {
+    if (TABS.indexOf(key) === -1) key = 'overview';
+    for (var i = 0; i < tabBtns.length; i++) {
+      var on = tabBtns[i].getAttribute('data-ws-tab') === key;
+      tabBtns[i].classList.toggle('active', on);
+      tabBtns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    for (var j = 0; j < panels.length; j++) {
+      panels[j].classList.toggle('active', panels[j].getAttribute('data-ws-panel') === key);
+    }
+    if (push) {
+      try { var u = new URL(window.location.href); u.searchParams.set('id', AGENT); u.searchParams.set('tab', key);
+            window.history.replaceState(null, '', u.toString()); } catch (e) {}
+    }
+    if (key === 'timeline') timelineInit();
+  }
+  for (var t = 0; t < tabBtns.length; t++) {
+    tabBtns[t].addEventListener('click', function (ev) { activate(ev.currentTarget.getAttribute('data-ws-tab'), true); });
+  }
+
+  /* Inject a hidden {tab} into every agent.php POST form so the PRG redirect returns to this tab.
+     (Quick Actions use tools_action.php via fetch and are unaffected; archive redirects to index.php
+     and ignores tab.) Keeps the frozen card closures untouched. */
+  for (var p = 0; p < panels.length; p++) {
+    var pk = panels[p].getAttribute('data-ws-panel');
+    var forms = panels[p].querySelectorAll('form');
+    for (var f = 0; f < forms.length; f++) {
+      if (forms[f].querySelector('input[name="tab"]')) continue;
+      var hid = document.createElement('input'); hid.type = 'hidden'; hid.name = 'tab'; hid.value = pk;
+      forms[f].appendChild(hid);
+    }
+  }
+
+  /* ── Persistent job/output panel (shared by Quick Actions + Timeline "view output"). ── */
+  var outCard = document.getElementById('qa-output-card');
+  var outPre  = document.getElementById('qa-output');
+  var outTitle= document.getElementById('qa-out-title');
+  var hideBtn = document.getElementById('qa-panel-hide');
+  var activeJob = null, timer = null, attempts = 0;
+  var POLL_MAX = 80;            // hard cap: stop polling a stuck/queued job (~ a few minutes)
+  if (hideBtn) hideBtn.addEventListener('click', function () { if (outCard) outCard.hidden = true;
+    if (timer) { clearTimeout(timer); timer = null; } activeJob = null; });
+  function showOutput(title, text, isErr) {
+    if (!outCard) return;
+    outCard.hidden = false;
+    outTitle.textContent = title || 'Live output';
+    outPre.textContent = text;
+    outPre.className = 'mp-code' + (isErr ? ' qa-err' : '');
+    try { outCard.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  }
+  function watch(jobId, title) { activeJob = jobId; attempts = 0; if (timer) clearTimeout(timer);
+    showOutput(title, 'Running…', false); pollJob(title); }
+  function pollJob(title) {
+    var jobId = activeJob;   // the job this poll belongs to; guards a late response after Hide / a job switch
+    if (!jobId) return;
+    attempts++;
+    fetch('agent_jobs.php?id=' + AGENT + '&job=' + jobId, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (activeJob !== jobId) return;   // Hidden, or the user switched watched jobs mid-flight — drop this response.
+        if (d.ok && d.job) {
+          var j = d.job;
+          showOutput(title || j.action_name || j.job_type, j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
+          if (j.running) {
+            if (attempts >= POLL_MAX) { showOutput(title || j.job_type,
+              (j.output ? j.output + '\n\n' : '') + '… still running — reopen this device later to see the result.', false);
+              activeJob = null; return; }
+            var delay = Math.min(1500 + attempts * 250, 6000);   // backoff so a queued/offline job never hammers
+            timer = setTimeout(function () { pollJob(title); }, delay); return;
+          }
+        }
+        activeJob = null;
+      })
+      .catch(function () {
+        if (activeJob !== jobId) return;   // stale poll for a hidden/replaced job — leave the current watch alone
+        if (attempts < POLL_MAX) { timer = setTimeout(function () { pollJob(title); }, 3000); }
+        else activeJob = null;
+      });
+  }
+
+  /* ── Governed Quick Actions (Actions tab) — same contract as classic; only present when tools on. ── */
+  var qaWrap = document.getElementById('qa-actions');
+  var RISK = { read: 'tag-sev-info', standard: 'tag-sev-info', elevated: 'tag-sev-warning', destructive: 'tag-sev-critical' };
+  function loadCatalog() {
+    if (!qaWrap) return;
+    fetch('tools_data.php', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        qaWrap.textContent = '';
+        if (!d.ok || !d.enabled || !(d.actions || []).length) {
+          qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Quick Actions are turned off.' : 'No quick actions available for your role.'));
+          return;
+        }
+        for (var i = 0; i < d.actions.length; i++) qaWrap.appendChild(actionRow(d.actions[i]));
+      }).catch(function () {});
+  }
+  function actionRow(a) {
+    var wrapEl = el('div', 'qa-item'), head = el('div', 'qa-head');
+    var btn = el('button', 'btn-sm ' + (a.tier === 'read' ? 'btn-ghost' : 'btn-primary'), a.display_name);
+    btn.type = 'button';
+    var inputs = {}, pbox = el('div', 'qa-params');
+    (a.params || []).forEach(function (pm) {
+      var lab = el('label', 'qa-param', pm.label + ' '), inp;
+      if (pm.enum) { inp = el('select'); pm.enum.forEach(function (o) { var op = el('option', null, o); op.value = o; inp.appendChild(op); }); }
+      else { inp = el('input'); inp.type = (pm.type === 'integer' || pm.type === 'number') ? 'number' : 'text'; }
+      lab.appendChild(inp); pbox.appendChild(lab); inputs[pm.name] = inp;
+    });
+    btn.addEventListener('click', function () { runAction(a, inputs, btn); });
+    head.appendChild(btn);
+    head.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), a.tier));
+    if (a.description) head.appendChild(el('span', 'muted small', a.description));
+    wrapEl.appendChild(head);
+    if ((a.params || []).length) wrapEl.appendChild(pbox);
+    return wrapEl;
+  }
+  function runAction(a, inputs, btn) {
+    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this device now?')) return;
+    var params = {}; for (var k in inputs) params[k] = inputs[k].value;
+    btn.disabled = true; showOutput(a.display_name, 'Sending…', false);
+    fetch('tools_action.php', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, credentials: 'same-origin',
+      body: new URLSearchParams({ csrf: CSRF, action: 'run', action_id: a.id, agent_id: AGENT,
+        confirm: a.requires_confirm ? '1' : '0', params: JSON.stringify(params) })
+    }).then(function (r) { return r.json(); })
+      .then(function (d) { btn.disabled = false;
+        if (d && d.ok) watch(d.job_id, a.display_name);
+        else showOutput(a.display_name, (d && d.error) ? d.error : 'Action failed.', true); })
+      .catch(function () { btn.disabled = false; showOutput(a.display_name, 'Network error.', true); });
+  }
+  function watchLatest() {
+    fetch('agent_jobs.php?id=' + AGENT, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (d.ok && (d.jobs || []).length) { var j = d.jobs[0]; if (j.running) watch(j.id, j.action_name || j.job_type); } })
+      .catch(function () {});
+  }
+  loadCatalog();
+  watchLatest();
+
+  /* ── Timeline (read-only; lazy-loads on first activation; cursor pagination). ── */
+  var tlBox = document.querySelector('[data-timeline]');
+  var tlList = tlBox ? tlBox.querySelector('[data-tl-list]') : null;
+  var tlStatus = tlBox ? tlBox.querySelector('[data-tl-status]') : null;
+  var tlMore = tlBox ? tlBox.querySelector('[data-tl-more]') : null;
+  var tlRefreshBtn = document.querySelector('[data-tl-refresh]');
+  var tlNext = null, tlLoading = false, tlInited = false;
+  var ICON = { job: '⚙', action: '⚡', alert: '⚠', automation: '🩹', update: '⬆', remote: '🖥',
+               enroll: '＋', archive: '🗄', denied: '⛔', audit: '•' };
+  var SEV = { critical: 'tag-sev-critical', warning: 'tag-sev-warning', ok: 'tag-done', info: 'tag-sev-info' };
+  function humanAge(sec) { sec = Math.max(0, Math.floor(sec));
+    if (sec < 60) return sec + 's ago'; if (sec < 3600) return Math.floor(sec / 60) + 'm ago';
+    if (sec < 86400) return Math.floor(sec / 3600) + 'h ago'; return Math.floor(sec / 86400) + 'd ago'; }
+  function tlRow(ev) {
+    var li = el('li', 'ws-tl-item');
+    var ic = el('span', 'ws-tl-icon', ICON[ev.icon] || ICON[ev.source] || '•'); li.appendChild(ic);
+    var body = el('div', 'ws-tl-body');
+    var line = el('div', 'ws-tl-title');
+    line.appendChild(el('span', 'ws-tl-name', ev.title || ''));
+    if (ev.severity && SEV[ev.severity]) line.appendChild(el('span', 'tag ' + SEV[ev.severity], ev.status || ev.severity));
+    body.appendChild(line);
+    if (ev.detail) body.appendChild(el('div', 'ws-tl-detail muted small', ev.detail));
+    var meta = el('div', 'ws-tl-meta muted small');
+    var when = ev.epoch ? humanAge(Math.floor(Date.now() / 1000) - ev.epoch) : (ev.ts || '');
+    meta.appendChild(el('span', null, when));
+    if (ev.actor) { meta.appendChild(el('span', 'ws-tl-dot', '·')); meta.appendChild(el('span', null, ev.actor)); }
+    if (ev.job_id) {
+      meta.appendChild(el('span', 'ws-tl-dot', '·'));
+      var vb = el('button', 'ws-tl-link', 'view output'); vb.type = 'button';
+      (function (jid, ttl) { vb.addEventListener('click', function () { watch(jid, ttl); }); })(ev.job_id, ev.title);
+      meta.appendChild(vb);
+    }
+    body.appendChild(meta);
+    li.appendChild(body);
+    return li;
+  }
+  function timelineLoad(reset) {
+    if (!tlBox || tlLoading) return;
+    tlLoading = true;
+    if (tlStatus) tlStatus.textContent = 'Loading…';
+    var url = 'agent_timeline.php?id=' + AGENT + (!reset && tlNext ? '&before=' + encodeURIComponent(tlNext) : '');
+    fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        tlLoading = false;
+        if (!d || !d.ok) { if (tlStatus) tlStatus.textContent = 'Could not load activity.'; return; }
+        if (reset) tlList.textContent = '';
+        (d.events || []).forEach(function (ev) { tlList.appendChild(tlRow(ev)); });
+        tlNext = d.next_before || null;
+        if (tlMore) tlMore.hidden = !d.has_more;
+        if (tlStatus) tlStatus.textContent = tlList.children.length ? '' : 'No recent activity for this device.';
+      })
+      .catch(function () { tlLoading = false; if (tlStatus) tlStatus.textContent = 'Could not load activity.'; });
+  }
+  function timelineInit() { if (tlInited) return; tlInited = true; timelineLoad(true); }
+  if (tlMore) tlMore.addEventListener('click', function () { timelineLoad(false); });
+  if (tlRefreshBtn) tlRefreshBtn.addEventListener('click', function () { tlNext = null; timelineLoad(true); });
+
+  // If the workspace loads directly on the Timeline tab (?tab=timeline), fetch immediately.
+  var initActive = wrap ? (wrap.querySelector('.ws-tab.active') || {}) : {};
+  if (initActive.getAttribute && initActive.getAttribute('data-ws-tab') === 'timeline') timelineInit();
+})();
+</script>
+<?php
+}
