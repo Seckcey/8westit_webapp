@@ -99,17 +99,23 @@ layout_header('Automatic Fixes', $user);
 <p class="muted small">Let Milepost fix common problems on its own — save a repair script, then run it on a schedule or automatically when an alert happens.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if (automation_enabled()): ?>
-  <div class="alert alert-ok">Alert-triggered automatic fixes are <b>ON</b> — Milepost can run approved fixes on its own when an alert matches a rule below.</div>
+  <div class="mp-panel is-ok">
+    <div class="mp-panel-title">Automatic fixes are ON</div>
+    <div class="mp-panel-sub">Milepost can run approved fixes on its own when an alert matches a rule below.</div>
+  </div>
 <?php else: ?>
-  <div class="alert alert-info">Alert-triggered automatic fixes are <b>OFF</b> — you can set up rules below and they'll be saved, but none will run on their own until an administrator turns them on. (Scheduled tasks are separate and still run.)
-    <span class="muted small">Administrator: enable <code>automation.enabled</code> in <code>config.php</code>.</span></div>
+  <div class="mp-panel is-warn">
+    <div class="mp-panel-title">Automatic fixes are OFF</div>
+    <div class="mp-panel-sub">You can set up rules below and they'll be saved, but none will run on their own until an administrator turns them on. Scheduled tasks are separate and still run.
+      <span class="muted small">Administrator: enable <code>automation.enabled</code> in <code>config.php</code>.</span></div>
+  </div>
 <?php endif; ?>
 
 <section class="card">
   <div class="card-head"><h3>Reusable repair scripts</h3></div>
   <p class="muted small">Saved scripts you can reuse to fix or maintain a computer. Run one from a computer's own page ("Run saved script"). Only admins can add or change these.</p>
   <?php if (!$scripts): ?>
-    <p class="muted small">No repair scripts yet.</p>
+    <div class="mp-empty"><span class="mp-empty-ico">📄</span>No repair scripts yet — add one below, or save a ready-made fix.</div>
   <?php else: ?>
     <table class="grid mini">
       <thead><tr><th>Name</th><th>Type</th><th>Description</th><th>Version</th><th>Times&nbsp;run</th><th>Updated</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -138,8 +144,8 @@ layout_header('Automatic Fixes', $user);
   <?php endif; ?>
 
   <?php if ($isAdmin): ?>
-  <details<?= $editing ? ' open' : '' ?> style="margin-top:14px">
-  <summary class="muted" style="cursor:pointer;font-weight:600;padding:8px 2px">Advanced: add or edit a script</summary>
+  <details class="mp-adv"<?= $editing ? ' open' : '' ?>>
+  <summary>Advanced: add or edit a script</summary>
   <form method="post" class="rule-editor" style="margin-top:10px">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="script_save">
@@ -169,7 +175,7 @@ layout_header('Automatic Fixes', $user);
   <div class="card-head"><h3>Scheduled tasks</h3></div>
   <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are shown in UTC. Runs automatically in the background.</p>
   <?php if (!$schedules): ?>
-    <p class="muted small">No scheduled tasks yet.</p>
+    <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks yet.</div>
   <?php else: ?>
     <table class="grid mini">
       <thead><tr><th>Name</th><th>Script</th><th>Applies&nbsp;to</th><th>How&nbsp;often</th><th>Last run</th><th>Status</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -206,8 +212,8 @@ layout_header('Automatic Fixes', $user);
   <?php endif; ?>
 
   <?php if ($isAdmin && $scripts): ?>
-  <details id="sched-adv" style="margin-top:14px">
-  <summary class="muted" style="cursor:pointer;font-weight:600;padding:8px 2px">Advanced: schedule settings</summary>
+  <details id="sched-adv" class="mp-adv">
+  <summary>Advanced: schedule settings</summary>
   <form method="post" class="rule-editor" style="margin-top:10px" id="sched-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="schedule_save">
@@ -249,7 +255,7 @@ layout_header('Automatic Fixes', $user);
   <div class="card-head"><h3>Automatic fixes triggered by alerts</h3></div>
   <p class="muted small">When an alert matches your conditions, Milepost runs a repair script on the affected computer automatically. Safety limits keep it from running too often. Runs automatically in the background.</p>
   <?php if (!$automations): ?>
-    <p class="muted small">No automatic fixes yet.</p>
+    <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes yet.</div>
   <?php else: ?>
     <table class="grid mini">
       <thead><tr><th>Name</th><th>When&nbsp;this&nbsp;happens</th><th>Runs&nbsp;this&nbsp;script</th><th>Applies&nbsp;to</th><th>Safety&nbsp;limits</th><th>Status</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -282,8 +288,8 @@ layout_header('Automatic Fixes', $user);
   <?php endif; ?>
 
   <?php if ($isAdmin && $scripts): ?>
-  <details id="auto-adv" style="margin-top:14px">
-  <summary class="muted" style="cursor:pointer;font-weight:600;padding:8px 2px">Advanced: automatic-fix settings</summary>
+  <details id="auto-adv" class="mp-adv">
+  <summary>Advanced: automatic-fix settings</summary>
   <form method="post" class="rule-editor" style="margin-top:10px" id="auto-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="automation_save">

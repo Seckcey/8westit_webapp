@@ -306,3 +306,43 @@ label.check input{width:auto;margin-top:3px}
 .ws-tl-link:hover{text-decoration:underline}
 .ws-tl-foot{margin-top:12px}
 @media(max-width:780px){.ws-tabs{gap:2px}.ws-tab{padding:9px 11px;font-size:.88rem}}
+
+/* ── UX Pass B — reusable clarity components (theme-aware; existing tokens only) ── */
+/* amber warning callout tokens (fills the missing warning variant alongside --alert / --ok) */
+:root{--warn-bg:#fdf6e1;--warn-border:#f0e0a8;--warn-text:#8a6a00}
+html[data-theme="dark"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162,0,.35);--warn-text:#f0cf6a}
+@media (prefers-color-scheme: dark){html[data-theme="system"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162,0,.35);--warn-text:#f0cf6a}}
+.alert-warning{background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn-text)}
+
+/* status / summary panel — colored left accent conveys good/bad at a glance */
+.mp-panel{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--slate);
+  border-radius:var(--r-md);padding:14px 18px;box-shadow:var(--shadow-sm);margin:14px 0}
+.mp-panel-title{font-weight:700;color:var(--ink);letter-spacing:-.01em}
+.mp-panel-sub{color:var(--slate);font-size:.9rem;margin-top:2px}
+.mp-panel-sub code{font-size:.85em}
+.mp-panel.is-ok{border-left-color:var(--green)}
+.mp-panel.is-warn{border-left-color:var(--amber)}
+.mp-panel.is-bad{border-left-color:var(--red)}
+.mp-panel.is-info{border-left-color:var(--blue)}
+
+/* recommended next-step card */
+.mp-next{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 16px;margin:14px 0}
+.mp-next-body{min-width:0}
+.mp-next-label{display:block;font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;color:var(--slate);font-weight:700;margin-bottom:2px}
+.mp-next-text{color:var(--ink);font-weight:600}
+
+/* friendlier empty state */
+.mp-empty{text-align:center;color:var(--slate);background:var(--surface-2);border:1px dashed var(--line);
+  border-radius:var(--r-md);padding:22px 18px;margin:6px 0}
+.mp-empty-ico{display:block;font-size:1.5rem;opacity:.7;margin-bottom:6px}
+
+/* cleaner "Advanced …" native <details> toggles (replaces per-element inline summary styles) */
+.mp-adv{margin-top:14px}
+.mp-adv>summary{cursor:pointer;font-weight:600;color:var(--slate);padding:6px 2px;list-style:none;user-select:none;
+  display:flex;align-items:center;gap:8px}
+.mp-adv>summary::-webkit-details-marker{display:none}
+.mp-adv>summary::before{content:"\25B8";color:var(--slate);transition:transform .15s ease;display:inline-block}
+.mp-adv[open]>summary::before{transform:rotate(90deg)}
+.mp-adv>summary:hover{color:var(--ink)}
+.mp-adv.mp-adv-danger>summary{color:var(--red)}

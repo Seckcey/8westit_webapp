@@ -100,12 +100,29 @@ layout_header('Dashboard', $user);
   </div>
 <?php else: ?>
   <?php if ($offline === 0 && $needAttn === 0): ?>
-    <div class="alert alert-ok"><b>All <?= (int)$total ?> computers are online.</b></div>
+    <div class="mp-panel is-ok">
+      <div class="mp-panel-title">Everything looks good</div>
+      <div class="mp-panel-sub">All <?= (int)$total ?> computers are online.</div>
+    </div>
   <?php else: ?>
-    <div class="alert alert-info"><b><?= (int)$online ?> of <?= (int)$total ?> computers online.</b><?php
-      if ($offline > 0)  echo ' ' . (int)$offline . ' offline.';
-      if ($needAttn > 0) echo ' ' . (int)$needAttn . ' ' . ($needAttn === 1 ? 'needs' : 'need') . ' critical updates.';
-    ?></div>
+    <div class="mp-panel <?= $needAttn > 0 ? 'is-bad' : 'is-warn' ?>">
+      <div class="mp-panel-title"><?= (int)$online ?> of <?= (int)$total ?> computers online</div>
+      <div class="mp-panel-sub"><?php
+        $bits = [];
+        if ($offline > 0)  $bits[] = (int)$offline . ' offline';
+        if ($needAttn > 0) $bits[] = (int)$needAttn . ' with critical updates pending';
+        echo e(implode(' · ', $bits)) . '.';
+      ?></div>
+    </div>
+    <?php if ($needAttn > 0): ?>
+    <div class="mp-next">
+      <div class="mp-next-body">
+        <span class="mp-next-label">Recommended next step</span>
+        <span class="mp-next-text"><?= (int)$needAttn ?> computer<?= $needAttn === 1 ? '' : 's' ?> need critical updates — review and install them.</span>
+      </div>
+      <a class="btn-sm btn-primary" href="patches.php">Go to Updates</a>
+    </div>
+    <?php endif; ?>
   <?php endif; ?>
 <?php
   $colspan = 8;

@@ -15,14 +15,57 @@ layout_header('Updates', $user);
     <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to use update deployments.</span></div>
 <?php endif; ?>
 
-<?php $compliance = patch_compliance_report(); ?>
+<?php
+$compliance = patch_compliance_report();
+// Fleet roll-up from the data already loaded above — no new query.
+$fReporting = 0; $fCompliant = 0; $fPending = 0; $fCritical = 0; $fReboots = 0;
+foreach (($compliance ?: []) as $c) {
+    $fReporting += (int)$c['reporting']; $fCompliant += (int)$c['compliant'];
+    $fPending   += (int)$c['pending'];   $fCritical  += (int)$c['critical']; $fReboots += (int)$c['reboots'];
+}
+?>
 <section class="card">
   <div class="card-head"><h3>Update status</h3></div>
   <p class="muted small">How up to date your computers are, grouped by client and site. A computer counts as up to date once it has checked in and has no updates waiting.
      "App updates" counts non-Microsoft app updates (Chrome, Zoom, etc.).</p>
   <?php if (!$compliance): ?>
-    <p class="muted small">No computers reporting yet.</p>
+    <div class="mp-empty"><span class="mp-empty-ico">🖥️</span>No computers reporting yet.</div>
   <?php else: ?>
+    <?php if ($fReporting === 0): ?>
+      <div class="mp-panel is-info">
+        <div class="mp-panel-title">Waiting for update scans</div>
+        <div class="mp-panel-sub">No computers have reported their update status yet.</div>
+      </div>
+    <?php elseif ($fCritical > 0): ?>
+      <div class="mp-panel is-bad">
+        <div class="mp-panel-title">Critical updates need attention</div>
+        <div class="mp-panel-sub">Some computers have security-critical updates pending — install them soon.</div>
+      </div>
+    <?php elseif ($fPending > 0): ?>
+      <div class="mp-panel is-warn">
+        <div class="mp-panel-title">Updates are waiting to install</div>
+        <div class="mp-panel-sub">Some computers have updates pending.</div>
+      </div>
+    <?php elseif ($fReboots > 0): ?>
+      <div class="mp-panel is-warn">
+        <div class="mp-panel-title">Restarts needed to finish updates</div>
+        <div class="mp-panel-sub">Some computers need a restart to complete their updates.</div>
+      </div>
+    <?php else: ?>
+      <div class="mp-panel is-ok">
+        <div class="mp-panel-title">All reporting computers are up to date</div>
+        <div class="mp-panel-sub"><?= (int)$fCompliant ?> of <?= (int)$fReporting ?> reporting computers.</div>
+      </div>
+    <?php endif; ?>
+    <?php if ($fCritical > 0 || $fPending > 0): ?>
+    <div class="mp-next">
+      <div class="mp-next-body">
+        <span class="mp-next-label">Recommended next step</span>
+        <span class="mp-next-text">Create or start a deployment plan to install these updates during your allowed install times.</span>
+      </div>
+      <a class="btn-sm btn-ghost" href="#deploy-plans">Deployment plans &darr;</a>
+    </div>
+    <?php endif; ?>
     <table class="grid mini">
       <thead><tr><th>Client / Site</th><th title="Computers in this group">Devices</th><th title="Computers that have checked in">Reporting</th><th title="Computers that are fully up to date">Up&nbsp;to&nbsp;date</th><th title="Average share of updates installed">Avg&nbsp;%</th><th title="Updates waiting to install">Pending</th><th title="Urgent security updates waiting">Critical</th><th title="Computers waiting for a restart">Restarts</th><th title="Non-Microsoft app updates waiting">App&nbsp;updates</th></tr></thead>
       <tbody>
@@ -59,7 +102,7 @@ layout_header('Updates', $user);
   <?php endif; ?>
 </section>
 
-<section class="card">
+<section class="card" id="deploy-plans">
   <div class="card-head">
     <h3>Deployment plans</h3>
     <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="ro-add">+ New plan</button><?php endif; ?>
@@ -96,8 +139,8 @@ layout_header('Updates', $user);
   <?php endif; ?>
 </section>
 
-<details>
-  <summary class="muted" style="cursor:pointer;font-weight:600;padding:8px 2px">Advanced update settings</summary>
+<details class="mp-adv">
+  <summary>Advanced update settings</summary>
 <section class="card">
   <div class="card-head">
     <h3>Update rules</h3>

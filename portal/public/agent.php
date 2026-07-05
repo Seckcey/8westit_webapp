@@ -540,8 +540,8 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
       <dt>OS</dt><dd><?= e($agent['os_name']) ?> <?= e($agent['os_version']) ?></dd>
       <dt>Logged-in user</dt><dd><?= e($agent['last_user'] ?: '—') ?></dd>
     </dl>
-    <details style="margin-top:12px">
-      <summary style="cursor:pointer;font-weight:600;padding:2px 0">Advanced device details</summary>
+    <details class="mp-adv">
+      <summary>Advanced device details</summary>
       <dl class="kv">
         <dt>Hostname</dt><dd><?= e($agent['hostname']) ?></dd>
         <dt>Public IP</dt><dd><?= e($agent['public_ip'] ?: '—') ?></dd>
@@ -701,8 +701,8 @@ $render_inventory = function () use ($invRow, $inventory): void {
 
 $render_archive = function () use ($csrf): void {
 ?>
-<details class="card danger">
-  <summary style="cursor:pointer;font-weight:600;padding:2px 0">Remove this computer from the dashboard</summary>
+<details class="card danger mp-adv mp-adv-danger">
+  <summary>Remove this computer from the dashboard</summary>
   <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>
   <form method="post" onsubmit="return confirm('Remove this computer from the dashboard? Milepost will stop showing and monitoring it here.');">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
