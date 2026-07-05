@@ -188,7 +188,7 @@
       var stale = false;
       if (d.source === 'realtime') f.textContent = 'live';
       else if (d.source === 'snapshot' && d.sampled_age_secs != null) {
-        f.textContent = 'as of ' + humanAge(d.sampled_age_secs);
+        f.textContent = 'Updated ' + humanAge(d.sampled_age_secs);
         stale = d.sampled_age_secs > Math.max(60, hb) * 2.5;
       } else f.textContent = '—';
       f.classList.toggle('mp-stale', stale);

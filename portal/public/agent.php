@@ -115,7 +115,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             } else {
                 db()->prepare('UPDATE agents SET target_version=? WHERE id=?')->execute([$gt, $id]);
                 audit((int)$user['id'], $id, 'update_agent_version', 'target=' . $gt);
-                $_SESSION['mp_flash'] = ['ok', 'Update to ' . $gt . ' queued for this endpoint.'];
+                $_SESSION['mp_flash'] = ['ok', 'Update to ' . $gt . ' queued for this computer.'];
             }
         }
     } elseif ($action === 'patch_scan') {
@@ -301,11 +301,12 @@ $render_pagehead = function () use ($online, $agent, $id): void {
   </h2>
   <div>
     <?php if ($online && $agent['rustdesk_id']): ?>
-      <a class="btn-primary" href="remote.php?id=<?= $id ?>">Remote In</a>
+      <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
     <?php endif; ?>
     <a class="btn-ghost" href="index.php">&larr; Back</a>
   </div>
 </div>
+<p class="muted small">Current status, remote access, updates, and recent activity for this computer.</p>
 <?php
 };
 
@@ -318,10 +319,10 @@ $render_flash = function () use ($flash): void {
 $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liveAge, $liveOnline, $liveCpu, $liveMem, $liveDisk, $fmtPct, $fmtUp, $liveUptime, $liveUser): void {
 ?>
 <section class="card mp-live" data-agent-live="<?= $id ?>" data-heartbeat="<?= (int)$agent['heartbeat_secs'] ?>">
-  <h3>Live
+  <h3>Current status
     <span class="mp-fresh<?= $liveStale ? ' mp-stale' : '' ?>" data-live-fresh><?php
       if ($liveSrc === 'realtime') { echo 'live'; }
-      elseif ($liveSrc === 'snapshot') { echo 'as of ' . e($fmtAge($liveAge)); }
+      elseif ($liveSrc === 'snapshot') { echo 'Updated ' . e($fmtAge($liveAge)); }
       else { echo '—'; }
     ?></span>
     <span class="dot <?= $liveOnline ? 'dot-on' : 'dot-off' ?>" data-live-dot></span>
@@ -331,7 +332,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     // 7s poller can fill it in place — including the brand-new agent / fresh-DB case, where
     // the page starts in 'none' and becomes live with no reload. The hint below is just
     // toggled. Each metric tile carries a (possibly hidden) unit span the poller reconciles.
-    $tiles = [['cpu', 'CPU', $liveCpu], ['mem', 'Memory', $liveMem], ['disk_c', 'Disk C:', $liveDisk]];
+    $tiles = [['cpu', 'CPU', $liveCpu], ['mem', 'Memory', $liveMem], ['disk_c', 'System drive (C:)', $liveDisk]];
   ?>
   <div class="mp-live-grid">
     <?php foreach ($tiles as [$k, $lbl, $val]): ?>
@@ -531,52 +532,57 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
 
 $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients): void {
 ?>
-  <section class="card">
-    <h3>System</h3>
+  <section class="card" style="align-self:start">
+    <h3>Device details</h3>
     <dl class="kv">
       <dt>Status</dt><dd><?= $online ? 'Online' : 'Offline' ?> · <?= e(time_ago($agent['last_seen_at'])) ?></dd>
-      <dt>Hostname</dt><dd><?= e($agent['hostname']) ?></dd>
       <dt>Client</dt><dd><?= e($agent['client_name'] ?? '—') ?></dd>
-      <dt>Logged-in user</dt><dd><?= e($agent['last_user'] ?: '—') ?></dd>
       <dt>OS</dt><dd><?= e($agent['os_name']) ?> <?= e($agent['os_version']) ?></dd>
-      <dt>Public IP</dt><dd><?= e($agent['public_ip'] ?: '—') ?></dd>
-      <dt>Local IP</dt><dd><?= e($agent['local_ip'] ?: '—') ?></dd>
-      <dt>Agent ver.</dt><dd>
-        <?= e($curVer ?: '—') ?>
-        <?php if ($auEnabled && $globalTarget !== ''): ?>
-          <?php if ($updatePending): ?>
-            <span class="tag tag-queued">update pending → <?= e($devTarget) ?></span>
-          <?php elseif (version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>')): ?>
-            <span class="muted small">target <?= e($globalTarget) ?></span>
-          <?php else: ?>
-            <span class="muted small">up to date</span>
-          <?php endif; ?>
-        <?php endif; ?>
-      </dd>
-      <dt>RustDesk ID</dt><dd><?= e($agent['rustdesk_id'] ?: 'not reported') ?></dd>
+      <dt>Logged-in user</dt><dd><?= e($agent['last_user'] ?: '—') ?></dd>
     </dl>
-    <?php if ($canPushUpdate): ?>
-    <form method="post" class="inline-form" onsubmit="return confirm('Push agent update to <?= e($globalTarget) ?> on this endpoint?');">
-      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-      <input type="hidden" name="action" value="update_agent_version">
-      <button class="btn-sm btn-primary">Update to latest (<?= e($globalTarget) ?>)</button>
-      <p class="muted small">Sets this endpoint's target version. It self-updates on its next check-in.</p>
-    </form>
-    <?php endif; ?>
-    <form method="post" class="inline-form">
-      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-      <input type="hidden" name="action" value="update_agent">
-      <label>Display name<input name="display_name" value="<?= e($agent['display_name']) ?>"></label>
-      <label>Client
-        <select name="client_id">
-          <option value="">— Unassigned —</option>
-          <?php foreach ($clients as $c): ?>
-            <option value="<?= (int)$c['id'] ?>" <?= $c['id']==$agent['client_id']?'selected':'' ?>><?= e($c['name']) ?></option>
-          <?php endforeach; ?>
-        </select>
-      </label>
-      <button class="btn-sm btn-primary">Save</button>
-    </form>
+    <details style="margin-top:12px">
+      <summary style="cursor:pointer;font-weight:600;padding:2px 0">Advanced device details</summary>
+      <dl class="kv">
+        <dt>Hostname</dt><dd><?= e($agent['hostname']) ?></dd>
+        <dt>Public IP</dt><dd><?= e($agent['public_ip'] ?: '—') ?></dd>
+        <dt>Local IP</dt><dd><?= e($agent['local_ip'] ?: '—') ?></dd>
+        <dt>Monitoring software version</dt><dd>
+          <?= e($curVer ?: '—') ?>
+          <?php if ($auEnabled && $globalTarget !== ''): ?>
+            <?php if ($updatePending): ?>
+              <span class="tag tag-queued">update pending → <?= e($devTarget) ?></span>
+            <?php elseif (version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>')): ?>
+              <span class="muted small">will update to <?= e($globalTarget) ?></span>
+            <?php else: ?>
+              <span class="muted small">up to date</span>
+            <?php endif; ?>
+          <?php endif; ?>
+        </dd>
+        <dt>Remote-access ID</dt><dd><?= e($agent['rustdesk_id'] ?: 'not reported') ?></dd>
+      </dl>
+      <?php if ($canPushUpdate): ?>
+      <form method="post" class="inline-form" onsubmit="return confirm('Update the monitoring software to <?= e($globalTarget) ?> on this computer?');">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="update_agent_version">
+        <button class="btn-sm btn-primary">Update to latest (<?= e($globalTarget) ?>)</button>
+        <p class="muted small">Sets the version we want installed on this computer. It updates itself on its next check-in.</p>
+      </form>
+      <?php endif; ?>
+      <form method="post" class="inline-form">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="update_agent">
+        <label>Display name<input name="display_name" value="<?= e($agent['display_name']) ?>"></label>
+        <label>Client
+          <select name="client_id">
+            <option value="">— Unassigned —</option>
+            <?php foreach ($clients as $c): ?>
+              <option value="<?= (int)$c['id'] ?>" <?= $c['id']==$agent['client_id']?'selected':'' ?>><?= e($c['name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </label>
+        <button class="btn-sm btn-primary">Save</button>
+      </form>
+    </details>
   </section>
 <?php
 };
@@ -695,13 +701,15 @@ $render_inventory = function () use ($invRow, $inventory): void {
 
 $render_archive = function () use ($csrf): void {
 ?>
-<section class="card danger">
-  <form method="post" onsubmit="return confirm('Archive this agent? It will disappear from the dashboard.');">
+<details class="card danger">
+  <summary style="cursor:pointer;font-weight:600;padding:2px 0">Remove this computer from the dashboard</summary>
+  <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>
+  <form method="post" onsubmit="return confirm('Remove this computer from the dashboard? Milepost will stop showing and monitoring it here.');">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="archive">
-    <button class="btn-sm btn-danger">Archive agent</button>
+    <button class="btn-sm btn-danger">Remove from dashboard</button>
   </form>
-</section>
+</details>
 <?php
 };
 

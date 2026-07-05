@@ -33,17 +33,22 @@ foreach ($rows as $r) if (row_online($r, $live)) $online++;
 // Group: client -> site -> [agents]. Precompute _online onto each row so agent_row()
 // can read it without changing its signature.
 $patchFleet = patch_fleet();   // Phase 3: agent_id => latest patch status (empty if feature off / no scans)
+$patchActive = !empty($patchFleet);   // some device reported patch data → the feature is on (blank ≠ "healthy")
+$needAttn = 0;                 // non-archived devices with critical updates pending (counted from data already loaded)
 $groups = [];
 foreach ($rows as $r) {
     $r['_online'] = row_online($r, $live);
     $r['_patch']  = $patchFleet[(int)$r['id']] ?? null;
-    $cn = $r['client_name'] ?? 'Unassigned';
+    $r['_patchActive'] = $patchActive;
+    if ($r['_patch'] && (int)$r['_patch']['critical_count'] > 0) $needAttn++;
+    $cn = $r['client_name'] ?? 'Not linked to a client yet';
     $site = (string)($r['site'] ?? '');
     if (!isset($groups[$cn])) $groups[$cn] = ['online' => 0, 'total' => 0, 'sites' => []];
     $groups[$cn]['sites'][$site][] = $r;
     $groups[$cn]['total']++;
     if ($r['_online']) $groups[$cn]['online']++;
 }
+$offline = $total - $online;
 
 /** Render one agent row (shared markup so live-refresh JS can target it). */
 function agent_row(array $r): void {
@@ -56,8 +61,10 @@ function agent_row(array $r): void {
             $pc = (int)$p['pending_count']; $cc = (int)$p['critical_count'];
             if ($cc > 0)                            echo ' <span class="tag tag-sev-critical" title="' . $cc . ' critical/security updates pending">' . $cc . '</span>';
             elseif ($pc > 0)                         echo ' <span class="tag tag-sev-warning" title="' . $pc . ' updates pending">' . $pc . '</span>';
-            elseif ((int)$p['reboot_pending'] === 1) echo ' <span class="tag tag-sev-warning" title="reboot pending">reboot</span>';
+            elseif ((int)$p['reboot_pending'] === 1) echo ' <span class="tag tag-sev-warning" title="Restart needed to finish updates">reboot</span>';
             else                                     echo ' <span class="tag tag-st-resolved" title="up to date">&#10003;</span>';
+        } elseif (!empty($r['_patchActive'])) {
+            echo ' <span class="tag" title="No update scan reported yet — update status unknown" style="opacity:.55">no scan</span>';
         }
       ?></td>
       <td><?= e($r['last_user'] ?: '—') ?></td>
@@ -66,9 +73,9 @@ function agent_row(array $r): void {
       <td><?= e($r['public_ip'] ?: '—') ?></td>
       <td class="muted cell-lastseen"><?= e(time_ago($r['last_seen_at'])) ?></td>
       <td><?php if ($on && $r['rustdesk_id']): ?>
-            <a class="btn-sm btn-primary" href="remote.php?id=<?= (int)$r['id'] ?>">Remote&nbsp;In</a>
+            <a class="btn-sm btn-primary" href="remote.php?id=<?= (int)$r['id'] ?>" title="Connect to this computer's screen.">Remote&nbsp;In</a>
           <?php else: ?>
-            <a class="btn-sm btn-ghost" href="agent.php?id=<?= (int)$r['id'] ?>">Open</a>
+            <a class="btn-sm btn-ghost" href="agent.php?id=<?= (int)$r['id'] ?>">View&nbsp;details</a>
           <?php endif; ?></td>
     </tr>
 <?php }
@@ -78,11 +85,12 @@ layout_header('Dashboard', $user);
 <div class="page-head">
   <h2>Dashboard</h2>
   <div class="stat-pills">
-    <span class="pill pill-on"><b><?= $online ?></b> online</span>
-    <span class="pill pill-off"><b><?= $total - $online ?></b> offline</span>
-    <span class="pill"><b><?= $total ?></b> total</span>
+    <span class="pill pill-on" title="Online — checked in within the last few minutes"><b><?= $online ?></b> online</span>
+    <span class="pill pill-off" title="Offline — hasn't checked in recently (may be powered off)"><b><?= $offline ?></b> offline</span>
+    <span class="pill" title="Total computers you manage"><b><?= $total ?></b> total</span>
   </div>
 </div>
+<p class="muted small">Live health of every computer you manage.</p>
 
 <?php if ($total === 0): ?>
   <div class="empty">
@@ -90,7 +98,16 @@ layout_header('Dashboard', $user);
     <p>Go to <a href="deploy.php">Deploy Agent</a>, create a deployment for a client, and send or scan
        the download link on the computer you're setting up.</p>
   </div>
-<?php else:
+<?php else: ?>
+  <?php if ($offline === 0 && $needAttn === 0): ?>
+    <div class="alert alert-ok"><b>All <?= (int)$total ?> computers are online.</b></div>
+  <?php else: ?>
+    <div class="alert alert-info"><b><?= (int)$online ?> of <?= (int)$total ?> computers online.</b><?php
+      if ($offline > 0)  echo ' ' . (int)$offline . ' offline.';
+      if ($needAttn > 0) echo ' ' . (int)$needAttn . ' ' . ($needAttn === 1 ? 'needs' : 'need') . ' critical updates.';
+    ?></div>
+  <?php endif; ?>
+<?php
   $colspan = 8;
   foreach ($groups as $clientName => $g): ?>
   <section class="card folder" data-poll="1">

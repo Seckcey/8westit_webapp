@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260706a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260706b');
 
 /**
  * Technician Workspace (Phase 5, Tier B) master switch. DEFAULT OFF: a missing config block, a
