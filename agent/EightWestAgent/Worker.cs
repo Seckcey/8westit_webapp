@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.5.0";
+            return "1.6.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -58,6 +58,16 @@ namespace EightWest.Agent
         private int _wingetIntervalHours = 12;
         private bool _rustConfigured = false;
         private DateTime _lastRustAttempt = DateTime.MinValue;
+        // Guards the background RustDesk setup thread (install + verified provisioning can
+        // take minutes; it must never stall the heartbeat loop or run twice concurrently).
+        private volatile bool _rustSetupBusy = false;
+        // True while a rustdesk_update job is replacing the install. While set, heartbeats
+        // must NOT spawn rustdesk.exe (--get-id) or touch the exe's metadata — a running
+        // rustdesk process during --silent-install is the documented no-op-upgrade failure.
+        // Cached last-known values are reported instead.
+        private volatile bool _rustUpdateBusy = false;
+        private volatile string _lastRustDeskId = "";
+        private volatile string _lastRustDeskVersion = "";
 
         // --- Milepost real-time (Phase 1) ---
         private RealtimeClient _rt;
@@ -160,7 +170,7 @@ namespace EightWest.Agent
                     new MetricsCollector(),
                     _state,
                     _api,
-                    () => _rust != null && _rust.IsInstalled ? _rust.GetId() : "");
+                    () => SafeRustDeskId());
                 _rt.Start();
             }
             catch (Exception ex)
@@ -276,7 +286,7 @@ namespace EightWest.Agent
                 var rd = resp.ContainsKey("rustdesk") ? resp["rustdesk"] as Dictionary<string, object> : null;
                 var relayHost = rd != null ? Convert.ToString(rd.GetValueOrDefaultSafe("relay_host")) : "";
                 var relayKey = rd != null ? Convert.ToString(rd.GetValueOrDefaultSafe("relay_key")) : "";
-                _rust = new RustDeskManager(relayHost, relayKey, _cfg.RustDeskUrl);
+                _rust = new RustDeskManager(relayHost, relayKey, _cfg.RustDeskUrl, _cfg.RustDeskSha256);
                 _rustConfigured = false;
                 _lastRustAttempt = DateTime.MinValue;
 
@@ -370,15 +380,7 @@ namespace EightWest.Agent
         private int Heartbeat()
         {
             if (_rust == null) _rust = new RustDeskManager("", "");
-            var body = new Dictionary<string, object>
-            {
-                ["last_user"] = LoggedInUser(),
-                ["local_ip"] = LocalIp(),
-                ["agent_version"] = Version,
-                ["rustdesk_id"] = _rust.IsInstalled ? _rust.GetId() : "",
-                ["rustdesk_pass"] = _state.RustDeskPassword ?? "",
-            };
-            var resp = _api.Post("/api/heartbeat.php", body);
+            var resp = _api.Post("/api/heartbeat.php", BuildHeartbeatBody());
 
             // Phase 1: the portal advertises the WS endpoint on heartbeat too, so an
             // already-running agent can pick it up after a portal config flip without
@@ -403,6 +405,100 @@ namespace EightWest.Agent
             if (winget != null) _wingetIntervalHours = Math.Max(1, (int)Num(winget, "interval_hours", 12));
 
             return (int)Num(resp, "pending_jobs", 0);
+        }
+
+        /// <summary>
+        /// Heartbeat body. rustdesk_pass is reported ONLY once the password verifiably
+        /// applied on this endpoint (RustDeskPasswordApplied) — an empty value tells the
+        /// portal to KEEP its stored credential (heartbeat.php's CASE WHEN guard), so a
+        /// failed provisioning can never overwrite a working one. rustdesk_version and
+        /// rustdesk_status carry the RustDesk inventory (Phase 4); old portals ignore
+        /// unknown keys.
+        /// </summary>
+        private Dictionary<string, object> BuildHeartbeatBody()
+        {
+            return new Dictionary<string, object>
+            {
+                ["last_user"] = LoggedInUser(),
+                ["local_ip"] = LocalIp(),
+                ["agent_version"] = Version,
+                ["rustdesk_id"] = SafeRustDeskId(),
+                ["rustdesk_pass"] = _state.ReportablePassword(),
+                ["rustdesk_version"] = SafeRustDeskVersion(),
+                ["rustdesk_status"] = BuildRustDeskStatus(),
+            };
+        }
+
+        /// <summary>
+        /// Device ID for reporting: cached while an update is replacing the install (spawning
+        /// rustdesk.exe mid-install makes the silent upgrade a no-op), live otherwise.
+        /// </summary>
+        private string SafeRustDeskId()
+        {
+            if (_rustUpdateBusy) return _lastRustDeskId;
+            if (_rust == null || !_rust.IsInstalled) return "";
+            var v = _rust.GetId();
+            if (v != "") _lastRustDeskId = v;
+            return v;
+        }
+
+        private string SafeRustDeskVersion()
+        {
+            if (_rustUpdateBusy) return _lastRustDeskVersion;
+            if (_rust == null) return "";
+            var v = _rust.InstalledVersion();
+            if (v != "") _lastRustDeskVersion = v;
+            return v;
+        }
+
+        /// <summary>RustDesk inventory/diagnostics blob (sanitized — never contains the password).</summary>
+        private Dictionary<string, object> BuildRustDeskStatus()
+        {
+            if (_rustUpdateBusy)
+            {
+                // Don't probe the install while it's being replaced; report the transition.
+                return new Dictionary<string, object>
+                {
+                    ["installed"] = true,
+                    ["exe_path"] = "",
+                    ["service"] = "updating",
+                    ["provision_status"] = _state.RustDeskProvisionStatus ?? "",
+                    ["provision_detail"] = _state.RustDeskProvisionDetail ?? "",
+                    ["provision_at"] = _state.RustDeskProvisionAtUtc ?? "",
+                    ["update_status"] = "running",
+                    ["update_detail"] = "update in progress",
+                    ["update_at"] = _state.RustDeskUpdateAtUtc ?? "",
+                    ["config_warnings"] = new List<string>(),
+                };
+            }
+            string exePath = "";
+            try { exePath = RustDeskManager.ExePath ?? ""; } catch { }
+            return new Dictionary<string, object>
+            {
+                ["installed"] = _rust.IsInstalled,
+                ["exe_path"] = exePath,
+                ["service"] = _rust.ServiceState(),
+                ["provision_status"] = _state.RustDeskProvisionStatus ?? "",
+                ["provision_detail"] = _state.RustDeskProvisionDetail ?? "",
+                ["provision_at"] = _state.RustDeskProvisionAtUtc ?? "",
+                ["update_status"] = _state.RustDeskUpdateStatus ?? "",
+                ["update_detail"] = _state.RustDeskUpdateDetail ?? "",
+                ["update_at"] = _state.RustDeskUpdateAtUtc ?? "",
+                ["config_warnings"] = _rust.ConfigWarnings(),
+            };
+        }
+
+        /// <summary>
+        /// Best-effort immediate check-in (used right after a credential repair so the new
+        /// verified password reaches the portal in seconds, not on the next 60s cycle).
+        /// </summary>
+        private void PushHeartbeatQuiet()
+        {
+            try
+            {
+                new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/heartbeat.php", BuildHeartbeatBody());
+            }
+            catch (Exception ex) { Log.Warn("Post-repair check-in failed (next cycle will deliver): " + ex.Message); }
         }
 
         private void DrainJobs()
@@ -524,6 +620,38 @@ namespace EightWest.Agent
                     continue;
                 }
 
+                // RustDesk credential repair / controlled update (reliability fix). Both run on
+                // a BACKGROUND thread (service waits + a 24 MB download must never stall the
+                // heartbeat loop) and report honest results; neither ever logs the password.
+                if (type == "rustdesk_refresh" || type == "rustdesk_update")
+                {
+                    if (id != 0) _state.MarkJobSeen(id);
+                    int jobId = id; string rpayload = payload; string rtype = type;
+                    new Thread(() =>
+                    {
+                        JobResult rr;
+                        JobRunner.ExecGate.Wait();
+                        try
+                        {
+                            rr = rtype == "rustdesk_update"
+                                ? RunRustDeskUpdate(rpayload)
+                                : RepairRustDeskCredentials();
+                        }
+                        catch (Exception ex)
+                        { rr = new JobResult { Success = false, ExitCode = -1, Output = rtype + " error: " + ex.Message }; }
+                        finally { JobRunner.ExecGate.Release(); }
+                        try
+                        {
+                            new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
+                            { ["job_id"] = jobId, ["status"] = rr.Success ? "done" : "error", ["exit_code"] = rr.ExitCode, ["output"] = rr.Output });
+                        }
+                        catch (Exception ex) { Log.Warn(rtype + " result report failed: " + ex.Message); }
+                    })
+                    { IsBackground = true, Name = "RustDeskOp" }.Start();
+                    Log.Info($"{type} job {id} started (background thread).");
+                    continue;
+                }
+
                 Log.Info($"Running job {id} ({type})");
 
                 // Single-flight across BOTH paths (shared with RealtimeClient): a poll job
@@ -578,29 +706,210 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// Ensure RustDesk is installed, pointed at our relay, and has an unattended
-        /// password. Runs on a background loop until it succeeds, then stops retrying.
+        /// Ensure RustDesk is installed, pointed at our relay, and has a VERIFIED unattended
+        /// password. Runs on a background thread (install + service waits can take minutes —
+        /// the heartbeat loop must keep breathing) and retries every 10 minutes until the
+        /// whole chain succeeds. Ordering is strict: install → relay config → service ready
+        /// → generate → apply → verify → only then persist + report. A failed apply persists
+        /// a "failed" status (visible on the portal) and NEVER the password.
+        /// Idempotent: once a password is applied (or grandfathered "legacy"), routine setup
+        /// re-runs — service restarts, re-enrolls, agent upgrades — never touch it again;
+        /// only the explicit Repair job rotates credentials.
         /// </summary>
         private void TrySetupRustDesk()
         {
-            if (_rust == null) return;
+            if (_rust == null || _rustSetupBusy) return;
+            _rustSetupBusy = true;
+            var rust = _rust;   // snapshot: a re-enroll may swap _rust mid-run
+            new Thread(() =>
+            {
+                try { SetupRustDeskCore(rust); }
+                catch (Exception ex) { Log.Warn("RustDesk setup error (will retry): " + ex.Message); }
+                finally { _rustSetupBusy = false; }
+            })
+            { IsBackground = true, Name = "RustDeskSetup" }.Start();
+        }
+
+        private void SetupRustDeskCore(RustDeskManager rust)
+        {
+            // Single-flight with every other RustDesk/job operation: without the gate, a
+            // 10-min setup retry could run --password (or restart the RustDesk service)
+            // concurrently with a repair/update job and each would satisfy the other's
+            // verification — persisting a password that is NOT the endpoint's final one.
+            JobRunner.ExecGate.Wait();
             try
             {
-                if (!_rust.IsInstalled && !_rust.EnsureInstalled())
+                if (!rust.IsInstalled && !rust.EnsureInstalled())
                 {
                     Log.Info("RustDesk not ready yet — will retry in 10 minutes.");
                     return;
                 }
-                _rust.ApplyRelayConfig();
-                _state.RustDeskPassword = _rust.EnsurePassword(_state.RustDeskPassword);
-                _state.Save();
-                _rustConfigured = true;
-                Log.Info("RustDesk is ready for remote support (id will report on the next check-in).");
+                rust.ApplyRelayConfig();
+
+                // Already provisioned (or grandfathered from a pre-1.6.0 agent): the password
+                // is NEVER touched here — that is the no-rotation guarantee for
+                // check-ins/restarts/upgrades. But DO recover the service: an interrupted
+                // update or unclean shutdown can leave RustDesk stopped, and nothing else
+                // would restart it until a reboot. Best-effort, bounded (45s inside this
+                // background thread), sanitized log only.
+                if (_state.RustDeskPasswordApplied && !string.IsNullOrEmpty(_state.RustDeskPassword))
+                {
+                    string svcReason;
+                    if (!rust.EnsureServiceRunning(45000, out svcReason))
+                        Log.Warn("RustDesk service recovery failed (" + svcReason + ") — remote access may be down on this endpoint.");
+                    MarkRustConfigured(rust);
+                    return;
+                }
+
+                var pw = RustDeskManager.GeneratePassword();
+                // Crash marker: if we die between the daemon taking the password and the
+                // success Save below, NormalizeLoaded sees "applying" and re-provisions
+                // instead of trusting a possibly-stale credential.
+                _state.RustDeskProvisionStatus = "applying";
+                _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                SaveStateQuiet();
+
+                string detail;
+                if (rust.TryApplyPassword(pw, out detail))
+                {
+                    _state.RustDeskPassword = pw;
+                    _state.RustDeskPasswordApplied = true;
+                    _state.RustDeskProvisionStatus = "ok";
+                    _state.RustDeskProvisionDetail = detail;
+                    _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                    _state.Save();
+                    MarkRustConfigured(rust);
+                    Log.Info("RustDesk is ready for remote support — password applied and verified (" + detail + ").");
+                }
+                else
+                {
+                    _state.RustDeskPasswordApplied = false;
+                    _state.RustDeskProvisionStatus = "failed";
+                    _state.RustDeskProvisionDetail = detail;
+                    _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                    _state.Save();   // password NOT persisted, NOT reported
+                    Log.Warn("RustDesk credential setup FAILED (" + detail + ") — will retry in 10 minutes.");
+                }
             }
-            catch (Exception ex)
+            finally { JobRunner.ExecGate.Release(); }
+        }
+
+        /// <summary>
+        /// Mark setup complete ONLY when this run's manager is still the live one — a
+        /// re-enroll may have swapped _rust (new relay settings) mid-run, and setting the
+        /// flag then would permanently skip applying the new configuration.
+        /// </summary>
+        private void MarkRustConfigured(RustDeskManager rust)
+        {
+            if (ReferenceEquals(rust, _rust)) _rustConfigured = true;
+        }
+
+        /// <summary>Persist state without letting an IO hiccup abort the caller (logged instead).</summary>
+        private void SaveStateQuiet()
+        {
+            try { _state.Save(); }
+            catch (Exception ex) { Log.Warn("state.json save failed (will retry on next save): " + ex.Message); }
+        }
+
+        /// <summary>
+        /// Admin-triggered "Repair RustDesk credentials" (job_type rustdesk_refresh):
+        /// generate a NEW password → apply → verify → persist → push an immediate check-in
+        /// so the portal row updates atomically with a verified value. On failure the
+        /// previous stored credential (agent and portal) is left untouched.
+        /// </summary>
+        private JobResult RepairRustDeskCredentials()
+        {
+            if (_rust == null) _rust = new RustDeskManager("", "");
+            if (!_rust.IsInstalled)
+                return new JobResult { Success = false, ExitCode = 1, Output = "RustDesk is not installed on this endpoint." };
+
+            var pw = RustDeskManager.GeneratePassword();
+            // Crash marker (see SetupRustDeskCore): if we die mid-apply the endpoint's real
+            // password is unknown — NormalizeLoaded re-provisions instead of trusting state.
+            var priorApplied = _state.RustDeskPasswordApplied;
+            _state.RustDeskProvisionStatus = "applying";
+            _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();
+
+            string detail;
+            if (!_rust.TryApplyPassword(pw, out detail))
             {
-                Log.Warn("RustDesk setup error (will retry): " + ex.Message);
+                _state.RustDeskPasswordApplied = priorApplied;   // stored credential unchanged
+                _state.RustDeskProvisionStatus = "failed";
+                _state.RustDeskProvisionDetail = "repair: " + detail;
+                _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+                SaveStateQuiet();
+                Log.Warn("RustDesk credential repair FAILED (" + detail + ").");
+                return new JobResult
+                {
+                    Success = false, ExitCode = 1,
+                    Output = "Credential repair failed: " + detail + ". Milepost's stored password was not changed." +
+                             (detail.Contains("daemon acked")
+                                 ? " NOTE: the endpoint acknowledged the new password before verification failed, so its state is uncertain — run Repair again."
+                                 : "")
+                };
             }
+
+            _state.RustDeskPassword = pw;
+            _state.RustDeskPasswordApplied = true;
+            _state.RustDeskProvisionStatus = "ok";
+            _state.RustDeskProvisionDetail = "repair: " + detail;
+            _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();   // even if this write hiccups, the heartbeat below delivers the verified value
+            Log.Info("RustDesk credentials repaired and verified.");
+            PushHeartbeatQuiet();   // deliver the new credential + status now
+            var id = _rust.GetId();
+            return new JobResult { Success = true, ExitCode = 0, Output = "New permanent password applied and verified (" + detail + "). Device ID " + (id == "" ? "not readable" : id) + ". The portal credential updates on this check-in." };
+        }
+
+        /// <summary>
+        /// Controlled RustDesk upgrade (job_type rustdesk_update). Payload JSON:
+        /// {"version":"x.y.z","url":"https://…","sha256":"…"} — minted by the portal from the
+        /// admin-approved config pin. Hash-verified, session-aware, credential-preserving;
+        /// fails honestly when the installed version doesn't match afterwards.
+        /// </summary>
+        private JobResult RunRustDeskUpdate(string payload)
+        {
+            if (_rust == null) _rust = new RustDeskManager("", "");
+            string version = "", url = "", sha = "";
+            try
+            {
+                var d = new System.Web.Script.Serialization.JavaScriptSerializer()
+                            .Deserialize<Dictionary<string, object>>(payload ?? "");
+                version = Str(d, "version"); url = Str(d, "url"); sha = Str(d, "sha256");
+            }
+            catch { }
+            if (version == "" || url == "" || sha == "")
+                return new JobResult { Success = false, ExitCode = 1, Output = "Invalid rustdesk_update payload (version/url/sha256 required)." };
+
+            // Honest no-op BEFORE the backoff check: re-queuing an update to a version the
+            // endpoint already runs must report success, not "backing off".
+            if (RustDeskManager.VersionsEqual(_rust.InstalledVersion(), version))
+                return new JobResult { Success = true, ExitCode = 0, Output = "RustDesk is already at " + version + " — nothing to do." };
+
+            if (_state.ShouldSkipRustDeskUpdate(version, TimeSpan.FromHours(2)))
+                return new JobResult { Success = false, ExitCode = 1, Output = "Update to " + version + " was already attempted recently — backing off. Check the last attempt's result." };
+            _state.RecordRustDeskUpdateAttempt(version);
+
+            string detail;
+            bool ok, postponed;
+            _lastRustDeskId = _rust.GetId();                     // snapshot for heartbeats during the swap
+            _lastRustDeskVersion = _rust.InstalledVersion();
+            _rustUpdateBusy = true;                              // heartbeats must not spawn rustdesk.exe now
+            try { ok = _rust.TryUpdate(url, sha, version, out detail, out postponed); }
+            finally { _rustUpdateBusy = false; }
+            if (postponed)
+            {
+                // A session gate fired: nothing was touched, so a later retry must not be
+                // blocked by the same-target backoff recorded above.
+                _state.ClearRustDeskUpdateAttempt();
+            }
+            _state.RustDeskUpdateStatus = ok ? "ok" : (postponed ? "postponed" : "failed");
+            _state.RustDeskUpdateDetail = detail;
+            _state.RustDeskUpdateAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();
+            Log.Info("RustDesk update " + (ok ? "succeeded" : (postponed ? "postponed" : "failed")) + ": " + detail);
+            return new JobResult { Success = ok, ExitCode = ok ? 0 : 1, Output = "RustDesk update: " + detail + " (credentials and ID are preserved; the password is never changed by updates)." };
         }
 
         /* ---------- system helpers ---------- */

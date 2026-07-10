@@ -21,6 +21,9 @@ $binDir  = Join-Path $root "EightWestAgent\bin\$Configuration\net48"
 $instDir = Join-Path $root "installer"
 $outDir  = Join-Path $root "dist\templates"
 $rdUrl   = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe"
+# SHA-256 of the exact file above (must match RustDeskManager.DefaultInstallerSha256).
+# Update BOTH together when bumping the pinned RustDesk version.
+$rdSha   = "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2"
 
 # 64-char placeholder — MUST stay identical to PLACEHOLDER in portal/public/download.php.
 $placeholder = "8WESTIT-ENROLLKEY-PLACEHOLDER-" + ("0" * (64 - "8WESTIT-ENROLLKEY-PLACEHOLDER-".Length))
@@ -39,12 +42,30 @@ if (-not (Test-Path (Join-Path $binDir "EightWestAgent.exe"))) { throw "Agent bu
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 # Ensure the bundled RustDesk client is present for the full template.
+# STALE-CACHE GUARD: if the cached exe's version doesn't match the version in $rdUrl,
+# delete and re-download — otherwise a URL bump silently keeps bundling the old build.
 $rdLocal = Join-Path $instDir "rustdesk-setup.exe"
+$rdUrlVer = ([regex]::Match($rdUrl, '/download/([0-9][0-9.]*)/')).Groups[1].Value
+if ((Test-Path $rdLocal) -and $rdUrlVer -ne "") {
+  $haveVer = (Get-Item $rdLocal).VersionInfo.ProductVersion
+  if ($haveVer -ne $rdUrlVer) {
+    Write-Host "==> Cached RustDesk is $haveVer but URL pins $rdUrlVer — re-downloading" -ForegroundColor Yellow
+    Remove-Item $rdLocal -Force
+  }
+}
 if (-not (Test-Path $rdLocal)) {
-  Write-Host "==> Downloading RustDesk client to bundle (one-time, ~24 MB)" -ForegroundColor Cyan
+  Write-Host "==> Downloading RustDesk client to bundle (~24 MB)" -ForegroundColor Cyan
   $ProgressPreference = "SilentlyContinue"
   Invoke-WebRequest $rdUrl -OutFile $rdLocal
 }
+# HARD hash gate: a corrupted/tampered download must never be baked into the template.
+$haveSha = (Get-FileHash $rdLocal -Algorithm SHA256).Hash
+if ($haveSha -ne $rdSha) {
+  Remove-Item $rdLocal -Force
+  throw "rustdesk-setup.exe SHA-256 mismatch (got $haveSha, pinned $rdSha) — file deleted; NOT bundling."
+}
+Write-Host ("==> Bundling RustDesk {0}  SHA-256 {1} (verified)" -f `
+  (Get-Item $rdLocal).VersionInfo.ProductVersion, $haveSha) -ForegroundColor Gray
 
 $fullMsi = Join-Path $outDir "agent-template-full.msi"
 $liteMsi = Join-Path $outDir "agent-template-lite.msi"

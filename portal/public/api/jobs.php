@@ -18,20 +18,21 @@ $pdo    = db();
 
 if ($method === 'GET') {
     // Expire jobs that have been running too long without a result. Long-running installs
-    // (patch_install / patch_rollback / winget_install) legitimately take much longer than a
-    // shell command — WUA download+install or a winget upgrade can run tens of minutes — so they
-    // get a 90-minute grace; everything else keeps the 15-minute cutoff. A late but real result
-    // is still accepted by the POST branch below even after a job is marked "expired".
+    // (patch_install / patch_rollback / winget_install / rustdesk_update) legitimately take much
+    // longer than a shell command — WUA download+install, a winget upgrade, or a hash-verified
+    // RustDesk reinstall can run tens of minutes — so they get a 90-minute grace; everything else
+    // keeps the 15-minute cutoff. A late but real result is still accepted by the POST branch
+    // below even after a job is marked "expired".
     $pdo->prepare(
         'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type IN ("patch_install","patch_rollback","winget_install")
+           AND job_type IN ("patch_install","patch_rollback","winget_install","rustdesk_update")
            AND picked_at < (NOW() - INTERVAL 90 MINUTE)'
     )->execute([$agent['id']]);
     $pdo->prepare(
         'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type NOT IN ("patch_install","patch_rollback","winget_install")
+           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update")
            AND picked_at < (NOW() - INTERVAL 15 MINUTE)'
     )->execute([$agent['id']]);
 

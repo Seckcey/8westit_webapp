@@ -18,7 +18,10 @@ param(
   [string]$PortalUrl = "https://support.8westit.com",
   [string]$Configuration = "Release",
   # RustDesk client bundled into the MSI (downloaded once, then cached).
-  [string]$RustDeskUrl = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe"
+  [string]$RustDeskUrl = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe",
+  # SHA-256 of that exact file (must match RustDeskManager.DefaultInstallerSha256).
+  # Override BOTH together when bumping the pinned RustDesk version.
+  [string]$RustDeskSha256 = "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2"
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,13 +53,31 @@ if (-not (Test-Path (Join-Path $binDir "EightWestAgent.exe"))) {
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 # Bundle the RustDesk client so every install is self-contained (cached after first download).
+# STALE-CACHE GUARD: if the cached exe's version doesn't match the version in $RustDeskUrl,
+# delete and re-download — otherwise a URL bump silently keeps bundling the old build.
 $rdLocal = Join-Path $root "installer\rustdesk-setup.exe"
+$rdUrlVer = ([regex]::Match($RustDeskUrl, '/download/([0-9][0-9.]*)/')).Groups[1].Value
+if ((Test-Path $rdLocal) -and $rdUrlVer -ne "") {
+  $haveVer = (Get-Item $rdLocal).VersionInfo.ProductVersion
+  if ($haveVer -ne $rdUrlVer) {
+    Write-Host "==> Cached RustDesk is $haveVer but URL pins $rdUrlVer — re-downloading" -ForegroundColor Yellow
+    Remove-Item $rdLocal -Force
+  }
+}
 if (-not (Test-Path $rdLocal)) {
-  Write-Host "==> Downloading RustDesk client to bundle (one-time, ~24 MB)" -ForegroundColor Cyan
+  Write-Host "==> Downloading RustDesk client to bundle (~24 MB)" -ForegroundColor Cyan
   $ProgressPreference = "SilentlyContinue"
   Invoke-WebRequest $RustDeskUrl -OutFile $rdLocal
 }
-Write-Host "==> Bundling RustDesk: $([math]::Round((Get-Item $rdLocal).Length/1MB,1)) MB" -ForegroundColor Gray
+# HARD hash gate: a corrupted/tampered download must never be baked into the MSI.
+$haveSha = (Get-FileHash $rdLocal -Algorithm SHA256).Hash
+if ($haveSha -ne $RustDeskSha256) {
+  Remove-Item $rdLocal -Force
+  throw "rustdesk-setup.exe SHA-256 mismatch (got $haveSha, pinned $RustDeskSha256) — file deleted; NOT bundling."
+}
+Write-Host ("==> Bundling RustDesk {0}: {1} MB  SHA-256 {2} (verified)" -f `
+  (Get-Item $rdLocal).VersionInfo.ProductVersion, `
+  [math]::Round((Get-Item $rdLocal).Length/1MB,1), $haveSha) -ForegroundColor Gray
 
 Write-Host "==> Packaging MSI" -ForegroundColor Cyan
 $msi = Join-Path $distDir "EightWestAgent.msi"

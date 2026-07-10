@@ -86,10 +86,10 @@ $events = [];
 /* Friendly, safe labels for job_type (never expose payload). */
 $JOB_LABEL = [
     'powershell' => 'PowerShell command', 'cmd' => 'CMD command', 'restart' => 'Restart computer',
-    'message' => 'Message', 'rustdesk_refresh' => 'RustDesk refresh',
+    'message' => 'Message', 'rustdesk_refresh' => 'Repair remote-access credentials',
     'patch_scan' => 'Windows Update scan', 'patch_install' => 'Install updates',
     'patch_rollback' => 'Roll back updates', 'winget_scan' => 'App-update scan',
-    'winget_install' => 'Upgrade apps',
+    'winget_install' => 'Upgrade apps', 'rustdesk_update' => 'RustDesk client update',
 ];
 $JOB_SEV = ['error' => 'critical', 'expired' => 'critical', 'done' => 'ok', 'queued' => 'info', 'running' => 'info'];
 

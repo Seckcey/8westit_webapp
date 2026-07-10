@@ -7,6 +7,7 @@ require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/winget.php';
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/tools.php';
+require_once __DIR__ . '/../lib/rustdesk.php';
 enforce_https();
 $user    = require_login();
 $isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts are admin-only; quick actions are governed
@@ -176,6 +177,60 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $_SESSION['mp_flash'] = ['ok', count($ids) . ' app upgrade(s) queued — this runs in the background. Use "Scan now" afterward to refresh.'];
             }
         }
+    } elseif ($action === 'rustdesk_repair') {
+        // Repair RustDesk credentials (DESTRUCTIVE to the old password → admin-only). The agent
+        // generates a NEW password locally, applies it, VERIFIES it took, and only then reports
+        // it — the password itself never appears in the job payload, output, logs, or audit.
+        // SERVER-SIDE version gate: agents < 1.6.0 run the old fire-and-forget code, so queuing
+        // this job there would rotate blind. Refused here regardless of what the browser sent.
+        if (($user['role'] ?? '') !== 'admin') {
+            $_SESSION['mp_flash'] = ['err', 'Only admins can repair remote-access credentials.'];
+        } elseif (!rustdesk_agent_supported((string)($agent['agent_version'] ?? ''))) {
+            $_SESSION['mp_flash'] = ['err', 'This computer runs Milepost agent '
+                . (trim((string)$agent['agent_version']) !== '' ? $agent['agent_version'] : '(version unknown)')
+                . ' — credential repair needs agent ' . rustdesk_agent_min_version()
+                . ' or newer. Update the Milepost agent on this computer first, then repair.'];
+        } else {
+            db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'rustdesk_refresh\',\'\')')
+                ->execute([$id, $user['id']]);
+            audit((int)$user['id'], $id, 'rustdesk_repair', '');
+            $_SESSION['mp_flash'] = ['ok', 'Credential repair queued — the endpoint sets and verifies a new password on its next check-in.'];
+        }
+    } elseif ($action === 'rustdesk_update') {
+        // Controlled RustDesk upgrade (DESTRUCTIVE → admin-only). The payload pins the
+        // admin-approved version + installer URL + SHA-256 from config.php; the agent
+        // refuses a hash mismatch and fails the job if the expected version isn't installed.
+        // SERVER-SIDE version gate: pre-1.6.0 agents don't understand rustdesk_update and
+        // would error the job (or worse on future types) — refuse before any row is minted.
+        if (($user['role'] ?? '') !== 'admin') {
+            $_SESSION['mp_flash'] = ['err', 'Only admins can update the remote-access client.'];
+        } elseif (!rustdesk_agent_supported((string)($agent['agent_version'] ?? ''))) {
+            $_SESSION['mp_flash'] = ['err', 'This computer runs Milepost agent '
+                . (trim((string)$agent['agent_version']) !== '' ? $agent['agent_version'] : '(version unknown)')
+                . ' — RustDesk updates need agent ' . rustdesk_agent_min_version()
+                . ' or newer. Update the Milepost agent on this computer first.'];
+        } else {
+            $ru  = cfg('rustdesk_update', []);
+            $tv  = trim((string)($ru['target_version'] ?? ''));
+            $url = trim((string)($ru['installer_url'] ?? ''));
+            $sha = trim((string)($ru['sha256'] ?? ''));
+            if (empty($ru['enabled']) || $tv === '' || $url === '' || $sha === '') {
+                $_SESSION['mp_flash'] = ['err', 'RustDesk updates are not configured. Set rustdesk_update {enabled, target_version, installer_url, sha256} in config.php.'];
+            } elseif (!preg_match('#^https://#i', $url) || !preg_match('/^[0-9a-f]{64}$/i', $sha)) {
+                $_SESSION['mp_flash'] = ['err', 'rustdesk_update config invalid: installer_url must be https and sha256 a 64-char hex hash.'];
+            } else {
+                $payload = json_encode(['version' => $tv, 'url' => $url, 'sha256' => $sha], JSON_UNESCAPED_SLASHES);
+                try {
+                    db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'rustdesk_update\',?)')
+                        ->execute([$id, $user['id'], $payload]);
+                    audit((int)$user['id'], $id, 'rustdesk_update', 'target=' . $tv);
+                    $_SESSION['mp_flash'] = ['ok', 'RustDesk update to ' . $tv . ' queued — hash-verified, credentials preserved (requires agent 1.6.0+).'];
+                } catch (PDOException $e) {
+                    // Friendly pre-migration failure (rustdesk_update not in the job_type ENUM yet).
+                    $_SESSION['mp_flash'] = ['err', 'Could not queue the update — import migration 2026-07-09_rustdesk_reliability.sql first.'];
+                }
+            }
+        }
     } elseif ($action === 'archive') {
         db()->prepare('UPDATE agents SET is_archived=1 WHERE id=?')->execute([$id]);
         audit((int)$user['id'], $id, 'archive', '');
@@ -285,6 +340,28 @@ $updatePending = ($devTarget !== '' && version_compare($devTarget, $curVer === '
 // and that global target is strictly newer than what this agent is currently running.
 $canPushUpdate = $isAdmin && $auEnabled && $globalTarget !== ''
     && version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>');
+
+// ── RustDesk (remote access) reliability state for the System card.
+$rdVer      = (string)($agent['rustdesk_version'] ?? '');
+$rdStatus   = json_decode((string)($agent['rustdesk_status_json'] ?? ''), true);
+$rdStatus   = is_array($rdStatus) ? $rdStatus : null;
+$rdProv     = $rdStatus ? (string)($rdStatus['provision_status'] ?? '') : '';
+$rdFailed   = ($rdProv === 'failed');
+$rdWarnings = ($rdStatus && !empty($rdStatus['config_warnings']) && is_array($rdStatus['config_warnings']))
+    ? array_values(array_filter(array_map('strval', $rdStatus['config_warnings']))) : [];
+// Last controlled RustDesk update outcome — surfaced as a visible banner (never only
+// buried in Advanced details) when it needs attention.
+$rdUpdStatus = $rdStatus ? (string)($rdStatus['update_status'] ?? '') : '';
+$rdUpdDetail = $rdStatus ? (string)($rdStatus['update_detail'] ?? '') : '';
+$ru         = cfg('rustdesk_update', []);
+$rdTarget   = trim((string)($ru['target_version'] ?? ''));
+// Server-enforced 1.6.0+ gate (lib/rustdesk.php); also drives the button UI below.
+$rdAgentOk  = rustdesk_agent_supported((string)($agent['agent_version'] ?? ''));
+// Update button: agent new enough AND feature configured AND version differs from the pin.
+$canRdUpdate = $isAdmin && $rdAgentOk && !empty($ru['enabled']) && $rdTarget !== ''
+    && trim((string)($ru['installer_url'] ?? '')) !== ''
+    && preg_match('/^[0-9a-f]{64}$/i', trim((string)($ru['sha256'] ?? '')))
+    && $rdVer !== '' && $rdVer !== $rdTarget;
 
 layout_header($agent['display_name'] ?: $agent['hostname'], $user);
 
@@ -530,10 +607,46 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
 <?php
 };
 
-$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients): void {
+// The one Repair form (admin-only, 1.6.0+ agents). Rendered inside the failure banner when
+// credential setup failed (so the fix is where the problem is announced), else in the
+// Advanced details block. Single definition — the POST handler above stays the sole
+// authorization/CSRF/version gate.
+$render_rd_repair = function () use ($csrf): void {
+?>
+      <form method="post" class="inline-form" onsubmit="return confirm('Set a NEW remote-access password on this computer? The computer must be online — the change happens at its next check-in, where the agent applies and verifies the password before Milepost saves it. The old saved password stops working once the new one is applied.');">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="rustdesk_repair">
+        <button class="btn-sm btn-primary">Repair remote-access credentials</button>
+        <p class="muted small">Fixes “Wrong password” — sets a fresh password on the endpoint and updates the one saved in Milepost only after the endpoint confirms it. The computer must be online (runs at its next check-in).</p>
+      </form>
+<?php
+};
+
+$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdFailed, $rdWarnings, $rdTarget, $canRdUpdate, $rdAgentOk, $rdUpdStatus, $rdUpdDetail, $render_rd_repair): void {
 ?>
   <section class="card" style="align-self:start">
     <h3>Device details</h3>
+    <?php if ($rdFailed): ?>
+      <div class="alert alert-warning">Remote-access credential setup <b>failed</b> on this computer —
+        the stored password was NOT changed and remote sessions may not connect.
+        <span class="muted small"><?= e((string)($rdStatus['provision_detail'] ?? '')) ?></span>
+        <?php if ($isAdmin && $agent['rustdesk_id'] && $rdAgentOk): ?>
+          <?php $render_rd_repair(); ?>
+        <?php elseif ($isAdmin && !$rdAgentOk): ?>
+          <span class="muted small">Fixing this needs Milepost agent <?= e(rustdesk_agent_min_version()) ?> or newer on this computer — update the agent first.</span>
+        <?php endif; ?>
+      </div>
+    <?php endif; ?>
+    <?php if ($rdUpdStatus === 'postponed'): ?>
+      <div class="alert alert-info">The last RustDesk update was <b>postponed</b> — someone was in a remote
+        session on this computer, so nothing was changed. It can safely be run again later.</div>
+    <?php elseif ($rdUpdStatus === 'failed'): ?>
+      <div class="alert alert-warning">The last RustDesk update <b>did not complete</b> on this computer.
+        <span class="muted small"><?= e($rdUpdDetail) ?></span></div>
+    <?php endif; ?>
+    <?php foreach ($rdWarnings as $w): ?>
+      <div class="alert alert-warning">Remote-access configuration: <?= e($w) ?></div>
+    <?php endforeach; ?>
     <dl class="kv">
       <dt>Status</dt><dd><?= $online ? 'Online' : 'Offline' ?> · <?= e(time_ago($agent['last_seen_at'])) ?></dd>
       <dt>Client</dt><dd><?= e($agent['client_name'] ?? '—') ?></dd>
@@ -559,7 +672,49 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
           <?php endif; ?>
         </dd>
         <dt>Remote-access ID</dt><dd><?= e($agent['rustdesk_id'] ?: 'not reported') ?></dd>
+        <dt>Remote client (RustDesk)</dt><dd>
+          <?= e($rdVer !== '' ? $rdVer : 'version not reported') ?>
+          <?php if ($rdStatus): ?>
+            <span class="muted small">· service <?= e((string)($rdStatus['service'] ?? '—')) ?></span>
+          <?php endif; ?>
+          <?php if ($canRdUpdate): ?><span class="tag tag-queued">pinned target <?= e($rdTarget) ?></span><?php endif; ?>
+        </dd>
+        <dt>Remote credential</dt><dd>
+          <?php if ($rdProv === 'ok'): ?>
+            verified applied <span class="muted small"><?= e((string)($rdStatus['provision_at'] ?? '')) ?></span>
+          <?php elseif ($rdProv === 'failed'): ?>
+            <span class="tag tag-error">setup failed</span>
+          <?php elseif ($rdProv === 'legacy'): ?>
+            unverified <span class="muted small">(set by an older agent — repair if remote login says “Wrong password”)</span>
+          <?php elseif ($rdProv === 'applying'): ?>
+            being set up <span class="muted small">(Milepost is configuring and verifying remote-access credentials right now — check back in a minute)</span>
+          <?php elseif ($rdProv === 'interrupted'): ?>
+            recovering <span class="muted small">(the previous setup attempt was interrupted — the agent safely retries with a fresh password within about 10 minutes)</span>
+          <?php else: ?>
+            <span class="muted small">not reported yet (agent 1.6.0+ required)</span>
+          <?php endif; ?>
+          <?php if ($rdStatus && ($rdStatus['update_status'] ?? '') !== ''): ?>
+            <br><span class="muted small">last client update: <?= e((string)$rdStatus['update_status']) ?> —
+              <?= e((string)($rdStatus['update_detail'] ?? '')) ?> <?= e((string)($rdStatus['update_at'] ?? '')) ?></span>
+          <?php endif; ?>
+        </dd>
       </dl>
+      <?php if ($isAdmin && $agent['rustdesk_id'] && $rdAgentOk && !$rdFailed): ?>
+        <?php $render_rd_repair(); /* on failure the same form renders inside the warning banner above */ ?>
+      <?php elseif ($isAdmin && $agent['rustdesk_id'] && !$rdAgentOk): ?>
+      <p class="muted small">Remote-access credential repair and RustDesk updates need Milepost agent
+        <?= e(rustdesk_agent_min_version()) ?> or newer — this computer runs
+        <?= e(trim((string)$agent['agent_version']) !== '' ? $agent['agent_version'] : 'an unknown version') ?>.
+        Update the Milepost agent on this computer first.</p>
+      <?php endif; ?>
+      <?php if ($canRdUpdate): ?>
+      <form method="post" class="inline-form" onsubmit="return confirm('Update RustDesk to <?= e($rdTarget) ?> on this computer? The installer is verified by SHA-256; the ID and password are preserved.');">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="rustdesk_update">
+        <button class="btn-sm btn-primary">Update RustDesk to <?= e($rdTarget) ?></button>
+        <p class="muted small">Runs on the next check-in. Skipped automatically if a remote session is active.</p>
+      </form>
+      <?php endif; ?>
       <?php if ($canPushUpdate): ?>
       <form method="post" class="inline-form" onsubmit="return confirm('Update the monitoring software to <?= e($globalTarget) ?> on this computer?');">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">

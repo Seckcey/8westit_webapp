@@ -38,6 +38,20 @@ return [
         'relay_key'  => 'PASTE_RUSTDESK_PUBLIC_KEY', // contents of id_ed25519.pub from the VPS
     ],
 
+    // --- Controlled RustDesk client updates (OFF by default) ---
+    // Admin-approved, pinned upgrades only: the device page's "Update RustDesk" button
+    // queues a rustdesk_update job carrying exactly this version/url/sha256; the agent
+    // (1.6.0+) refuses a hash mismatch, skips active sessions, preserves the endpoint's
+    // ID + permanent password, and fails the job if the installed version doesn't match
+    // afterwards. Canary first: push to one device, verify, then roll on.
+    // Get the hash of a downloaded installer with:  Get-FileHash rustdesk-x.y.z-x86_64.exe
+    'rustdesk_update' => [
+        'enabled'        => false,
+        'target_version' => '',   // e.g. '1.4.8'
+        'installer_url'  => '',   // https:// URL of the EXACT reviewed installer exe
+        'sha256'         => '',   // 64-char hex SHA-256 of that file (required)
+    ],
+
     // --- Milepost real-time backend integration (Phase 1) ---
     // Shared secret used to authenticate the VPS real-time backend <-> this portal.
     // MUST be byte-identical to the backend's MILEPOST_SERVICE_SECRET. Generate with:

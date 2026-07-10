@@ -3,8 +3,15 @@
  * POST /api/heartbeat.php   (Authorization: Bearer <token>)
  * Agent reports it's alive plus volatile state. Returns whether jobs are waiting.
  *
- * Body: { last_user, public_ip, local_ip, agent_version, rustdesk_id, rustdesk_pass }
+ * Body: { last_user, public_ip, local_ip, agent_version, rustdesk_id, rustdesk_pass,
+ *         rustdesk_version, rustdesk_status }
  * Returns: { ok, pending_jobs }
+ *
+ * rustdesk_pass semantics (reliability fix): a 1.6.0+ agent sends it ONLY after the
+ * password verifiably applied on the endpoint; it sends '' otherwise, and the CASE
+ * guard below keeps the stored value — so a failed provisioning can never overwrite
+ * a working credential. rustdesk_version / rustdesk_status are the RustDesk inventory
+ * (absent from older agents; the guards keep prior values).
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
@@ -24,16 +31,66 @@ $localIp  = mb_substr(trim((string)($in['local_ip'] ?? '')), 0, 45);
 $ver      = mb_substr(trim((string)($in['agent_version'] ?? '')), 0, 32);
 $rdId     = mb_substr(trim((string)($in['rustdesk_id'] ?? '')), 0, 32);
 $rdPass   = mb_substr(trim((string)($in['rustdesk_pass'] ?? '')), 0, 128);
+$rdVer    = mb_substr(trim((string)($in['rustdesk_version'] ?? '')), 0, 32);
 $publicIp = client_ip(); // trust the connection's source IP, not the body
 
-$stmt = db()->prepare(
-    'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
-        agent_version = ?,
-        rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
-        rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END
-     WHERE id = ?'
-);
-$stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass, $agent['id']]);
+// RustDesk diagnostics blob: whitelist-sanitize to known scalar keys (the agent payload
+// is untrusted — never store raw bytes or non-scalar leaves that would break rendering)
+// and re-encode canonically. '' = not reported (older agent) -> keep prior value.
+$rdStatus = '';
+if (isset($in['rustdesk_status']) && is_array($in['rustdesk_status'])) {
+    $s = $in['rustdesk_status'];
+    $str = static function ($v, int $max): string {
+        return is_scalar($v) ? mb_substr(trim((string)$v), 0, $max) : '';
+    };
+    $warns = [];
+    if (isset($s['config_warnings']) && is_array($s['config_warnings'])) {
+        foreach (array_slice($s['config_warnings'], 0, 10) as $w) {
+            if (is_string($w) && trim($w) !== '') $warns[] = mb_substr(trim($w), 0, 200);
+        }
+    }
+    $clean = [
+        'installed'        => !empty($s['installed']),
+        'exe_path'         => $str($s['exe_path'] ?? '', 260),
+        'service'          => $str($s['service'] ?? '', 32),
+        'provision_status' => $str($s['provision_status'] ?? '', 32),
+        'provision_detail' => $str($s['provision_detail'] ?? '', 300),
+        'provision_at'     => $str($s['provision_at'] ?? '', 40),
+        'update_status'    => $str($s['update_status'] ?? '', 32),
+        'update_detail'    => $str($s['update_detail'] ?? '', 300),
+        'update_at'        => $str($s['update_at'] ?? '', 40),
+        'config_warnings'  => $warns,
+    ];
+    $enc = json_encode($clean, JSON_UNESCAPED_SLASHES);
+    if ($enc !== false && strlen($enc) <= 4000) $rdStatus = $enc;
+}
+
+try {
+    $stmt = db()->prepare(
+        'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
+            agent_version = ?,
+            rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
+            rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END,
+            rustdesk_version     = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_version END,
+            rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END
+         WHERE id = ?'
+    );
+    $stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
+                    $rdVer, $rdVer, $rdStatus, $rdStatus, $agent['id']]);
+} catch (PDOException $e) {
+    // Pre-migration tolerance: if 2026-07-09_rustdesk_reliability.sql hasn't been imported
+    // yet (SQLSTATE 42S22, unknown column), fall back to the legacy column set so a
+    // deploy-order slip never 500s the whole fleet's heartbeats. Anything else rethrows.
+    if (($e->errorInfo[0] ?? ($e->getCode() ?: '')) !== '42S22') throw $e;
+    $stmt = db()->prepare(
+        'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
+            agent_version = ?,
+            rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
+            rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END
+         WHERE id = ?'
+    );
+    $stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass, $agent['id']]);
+}
 
 $stmt = db()->prepare('SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status = "queued"');
 $stmt->execute([$agent['id']]);

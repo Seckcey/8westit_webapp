@@ -92,7 +92,11 @@ function json_err(string $msg, int $code = 400): void
 /** Read and decode a JSON request body. */
 function read_json_body(): array
 {
-    $raw = file_get_contents('php://input') ?: '';
+    // CLI-only test seam: php://input is empty under the CLI SAPI, so the local test
+    // harness (portal/tests/run_page.php) injects the body here. Inert on the web.
+    $raw = (PHP_SAPI === 'cli' && isset($GLOBALS['__MP_CLI_INPUT']))
+        ? (string)$GLOBALS['__MP_CLI_INPUT']
+        : (file_get_contents('php://input') ?: '');
     $data = json_decode($raw, true);
     return is_array($data) ? $data : [];
 }

@@ -323,5 +323,69 @@ Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo 
   it, checkbox keys on it when KB absent, PatchManager.Install accepts UpdateIDs (agent change → version bump) — NOT built.
   STOPGAP DONE (agent.php, portal-only): no-KB rows render greyed (opacity:.5) with a "—" + tooltip instead of a checkbox,
   plus a footnote ("Greyed rows have no KB … Windows Update installs those automatically") — no longer a confusing dead row.**
+- **RustDesk reliability fix ("Wrong password" root cause): BUILT + tested, NOT yet deployed (2026-07-09).**
+  ROOT CAUSE: `RustDeskManager.EnsurePassword` ran `rustdesk.exe --password` fire-and-forget (exit code
+  unread — and RustDesk 1.4.8 ALWAYS exits 0; success is only the literal `Done!` on stdout, which needs the
+  RustDesk SERVICE running for the IPC daemon-ack) ~5s after install with no service check, then the password
+  was persisted + heartbeat-reported REGARDLESS — so Milepost stored passwords that never applied. **Agent
+  1.6.0**: `TryApplyPassword` = ensure service Running (ServiceController, start+wait) → run captured →
+  require `Done!` AND/OR observed change of the encrypted `password` value in the LocalService-profile
+  `RustDesk.toml` (SYSTEM's config path remaps there; fresh random pw ⇒ value must change) → only then
+  persist/report; failures persist a sanitized `failed` status (visible on agent.php + remote.php) and NEVER
+  the password. Passwords now 24 chars from the 64-char `A-Za-z0-9_-` set (bias-free). Provisioning is
+  idempotent (`RustDeskPasswordApplied`; pre-1.6.0 state.json passwords grandfathered as `legacy`, never
+  re-applied/rotated); heartbeat sends `rustdesk_pass` ONLY when verified (`AgentState.ReportablePassword`),
+  `''` = portal keeps stored value. Setup runs on a background thread (no heartbeat stalls). **Repair** =
+  admin-only `rustdesk_repair` action on agent.php → existing `rustdesk_refresh` job (EMPTY payload — the
+  password is generated ON the endpoint, never traverses the job queue) → verified apply → immediate
+  check-in. **Inventory**: heartbeat adds `rustdesk_version` + `rustdesk_status` (installed/exe/service/
+  provision/update/config-warnings; sanitized) → `agents.rustdesk_version` + `rustdesk_status_json`
+  (migration `2026-07-09_rustdesk_reliability.sql`, also appends `rustdesk_update` to jobs ENUM).
+  **Controlled updates**: config `rustdesk_update{enabled:false,target_version,installer_url,sha256}` →
+  admin per-device button mints a `rustdesk_update` job (pinned payload); agent stops the RustDesk service +
+  kills processes first (silent-install over a running install is a known no-op), SHA-256-verifies the
+  download (https-only; refused without a hash pin — incl. the `RustDeskUrl` registry override, which now
+  needs `RustDeskSha256`), skips if a session is active (`rustdesk.exe --cm` process), preserves ID+password,
+  fails the job on version mismatch, 2h same-target backoff. Bundled 1.4.8 installer hash verified against
+  the official GitHub asset (`F0053229…B112D1B2` = `RustDeskManager.DefaultInstallerSha256`); build scripts
+  now re-download on version mismatch + print SHA-256 (stale-cache trap fixed). **Guards**: remote.php 404s
+  archived agents + warns when stale/provision-failed. Post-review hardening (4-agent adversarial pass):
+  RustDesk setup serialized behind `JobRunner.ExecGate` (setup vs repair/update can't cross-verify each
+  other's `--password`); heartbeats use CACHED id/version while a `rustdesk_update` swaps the install
+  (spawning `--get-id` mid-install re-triggers the no-op-upgrade bug); an `"applying"` crash marker makes an
+  interrupted apply re-provision instead of trusting unknown state; heartbeat.php whitelist-scalarizes the
+  status blob at ingest + falls back to the legacy UPDATE on SQLSTATE 42S22 (deploy-order slip can't 500 the
+  fleet); `--get-id` parses stdout-only last-line (stderr digits can't corrupt the ID); `AgentState.Save`
+  is lock-serialized. **Pre-deploy hardening pass (2026-07-10):** (a) SERVER-SIDE agent-version gate —
+  `lib/rustdesk.php` `rustdesk_agent_supported()` (regex-validated, >= 1.6.0; missing/malformed/1.5.x =
+  refused) enforced in agent.php's `rustdesk_repair` + `rustdesk_update` handlers BEFORE any job insert
+  (button visibility is only a courtesy; old-agent device pages show plain-English "update the agent first"
+  text). (b) SECOND active-session gate in `TryUpdate` after SHA-256 verification and immediately before
+  stop-service/kill/installer — a session that begins during the download POSTPONES the update (nothing
+  touched; `postponed` out-param → Worker records status "postponed" and CLEARS the 2h backoff so retry
+  works; `SessionProbe`/`DownloadFunc` test seams prove the gate order). **RC-review fix set (2026-07-10,
+  post multi-agent release review):** (1) update SUCCESS now requires the RustDesk service to reach
+  Running (`EvaluateUpdateOutcome` pure seam: version + service + ID all gate; a stopped service fails the
+  job honestly); (2) config reads are TRI-STATE (`TryReadServicePasswordValue`: null = not definitively
+  read — missing/locked/torn/malformed — vs "" = definitively no password), and the no-ack "config changed"
+  success path requires BOTH snapshots definitive + after non-empty + different — an unreadable before can
+  never be satisfied by a later read (closes the false-verify race); a definitively-observed no-change now
+  overrules even a daemon ack; (3) `IsValidVersionShape` (regex `\z`, not `$` — trailing-newline trap)
+  rejects any non-dotted-version before it can reach the temp-file path; (4) agent.php shows visible-by-
+  default banners for update `postponed`/`failed` (never only inside Advanced details); (5) the Repair form
+  renders INSIDE the credential-failure banner (single `$render_rd_repair` closure — same POST gates) and
+  its copy states the endpoint must be online + that the saved password changes; (6) `applying`/
+  `interrupted` get accurate copy (no more misleading "agent 1.6.0+ required"); (7) provisioned-branch
+  startup recovery best-effort restarts a stopped RustDesk service WITHOUT touching credentials.
+  VERIFIED: agent build 0/0;
+  **95 agent assertions**
+  (`agent/EightWestAgent.Tests`, pure seams — safe on any machine) + **47 portal assertions**
+  (`portal/tests/rustdesk_reliability_test.php` on MariaDB :3307 w/ temp config, deleted after; needed a
+  CLI-only `read_json_body` seam in bootstrap.php — php://input is empty under CLI). DEPLOY ORDER: import
+  `2026-07-09_rustdesk_reliability.sql` FIRST, then upload portal files (api/heartbeat.php, api/jobs.php,
+  agent.php, remote.php, agent_timeline.php, lib/bootstrap.php, lib/rustdesk.php) — heartbeat.php now degrades gracefully
+  pre-migration, but don't rely on it — then (3) add `rustdesk_update` block to config.php (optional until
+  updates wanted), (4) build + ship 1.6.0 templates, canary first. Existing broken endpoints: update agent →
+  click "Repair remote-access credentials" per endpoint (no automatic fleet rotation by design).
 - Roadmap doc: `8 West IT/Milepost-Product-Roadmap.docx` (9 phases). Phase 3 = patch management (ring rollout + rollback).
 - Deep project history, deploy specifics, and lessons live in the Claude memory files (`8west-rmm-project.md`).

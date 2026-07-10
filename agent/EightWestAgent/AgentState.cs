@@ -39,6 +39,32 @@ namespace EightWest.Agent
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
+        /// RustDesk credential provisioning state (reliability fix). A password is reported
+        /// to the portal ONLY when <see cref="RustDeskPasswordApplied"/> is true — i.e. the
+        /// `--password` command verifiably succeeded on this endpoint. Status values:
+        /// "" (never attempted), "ok", "failed", "legacy" (password predates verification —
+        /// grandfathered on upgrade so an agent update never rotates or re-applies it).
+        /// Detail strings are sanitized (never contain the password).
+        /// </summary>
+        public bool RustDeskPasswordApplied { get; set; } = false;
+        public string RustDeskProvisionStatus { get; set; } = "";
+        public string RustDeskProvisionDetail { get; set; } = "";
+        public string RustDeskProvisionAtUtc { get; set; } = "";
+
+        /// <summary>Last controlled RustDesk update outcome ("" | "ok" | "failed") + sanitized detail.</summary>
+        public string RustDeskUpdateStatus { get; set; } = "";
+        public string RustDeskUpdateDetail { get; set; } = "";
+        public string RustDeskUpdateAtUtc { get; set; } = "";
+
+        /// <summary>
+        /// RustDesk-update backoff bookkeeping (mirrors the agent self-update fields): the
+        /// same target version is never retried within the backoff window, so a portal that
+        /// keeps a failing directive queued can't re-download the installer every cycle.
+        /// </summary>
+        public string RustDeskUpdateAttemptVersion { get; set; } = "";
+        public string RustDeskUpdateAttemptAtUtc { get; set; } = "";
+
+        /// <summary>
         /// Auto-update backoff bookkeeping (bounds crash-loops). The target version of
         /// the most recent self-update attempt and when it was launched (ISO-8601 "o"
         /// round-trip string, NOT a DateTime, to avoid JavaScriptSerializer's /Date()/
@@ -96,23 +122,82 @@ namespace EightWest.Agent
                 {
                     var s = new JavaScriptSerializer().Deserialize<AgentState>(File.ReadAllText(FilePath))
                             ?? new AgentState();
-                    if (s.SeenJobIds == null) s.SeenJobIds = new List<int>();
-                    if (s.ResultOutbox == null) s.ResultOutbox = new List<PendingResult>();
-                    // Self-heal marker strings are read via .Length; guard against an explicit
-                    // null in a hand-edited/older state.json.
-                    if (s.SelfHealRestartVersion == null) s.SelfHealRestartVersion = "";
-                    if (s.SelfHealRestartAtUtc == null) s.SelfHealRestartAtUtc = "";
-                    return s;
+                    return NormalizeLoaded(s);
                 }
             }
             catch { /* fall through to new */ }
             return new AgentState();
         }
 
+        /// <summary>
+        /// Repair a freshly-deserialized state (nulls from hand-edited/older state.json) and
+        /// apply upgrade migrations. Public + pure (no I/O): exercised directly by tests.
+        /// </summary>
+        public static AgentState NormalizeLoaded(AgentState s)
+        {
+            if (s.SeenJobIds == null) s.SeenJobIds = new List<int>();
+            if (s.ResultOutbox == null) s.ResultOutbox = new List<PendingResult>();
+            // Self-heal marker strings are read via .Length; guard against an explicit
+            // null in a hand-edited/older state.json.
+            if (s.SelfHealRestartVersion == null) s.SelfHealRestartVersion = "";
+            if (s.SelfHealRestartAtUtc == null) s.SelfHealRestartAtUtc = "";
+            // Null-guard the RustDesk provisioning fields (absent in pre-1.6.0 state.json).
+            if (s.RustDeskProvisionStatus == null) s.RustDeskProvisionStatus = "";
+            if (s.RustDeskProvisionDetail == null) s.RustDeskProvisionDetail = "";
+            if (s.RustDeskProvisionAtUtc == null) s.RustDeskProvisionAtUtc = "";
+            if (s.RustDeskUpdateStatus == null) s.RustDeskUpdateStatus = "";
+            if (s.RustDeskUpdateDetail == null) s.RustDeskUpdateDetail = "";
+            if (s.RustDeskUpdateAtUtc == null) s.RustDeskUpdateAtUtc = "";
+            if (s.RustDeskUpdateAttemptVersion == null) s.RustDeskUpdateAttemptVersion = "";
+            if (s.RustDeskUpdateAttemptAtUtc == null) s.RustDeskUpdateAttemptAtUtc = "";
+            // GRANDFATHER (agent upgrade path): a pre-1.6.0 state.json has a password but
+            // no Applied flag. Do NOT re-apply or rotate it — mark it "legacy" so routine
+            // check-ins keep reporting the same value and nothing mutates the endpoint.
+            // An admin fixes a known-broken endpoint explicitly via Repair credentials.
+            if (!s.RustDeskPasswordApplied && !string.IsNullOrEmpty(s.RustDeskPassword)
+                && s.RustDeskProvisionStatus.Length == 0)
+            {
+                s.RustDeskPasswordApplied = true;
+                s.RustDeskProvisionStatus = "legacy";
+                s.RustDeskProvisionDetail = "password predates apply-verification (set by agent <= 1.5.x)";
+            }
+            // CRASH RECOVERY: "applying" is written just before a --password attempt. Seeing
+            // it at load means the process died mid-apply — the endpoint's real password is
+            // now UNKNOWN (the daemon may or may not have taken the new one). Treat the
+            // stored credential as unproven so provisioning re-runs with a fresh verified
+            // password instead of reporting a possibly-wrong one as "ok" forever.
+            if (s.RustDeskProvisionStatus == "applying")
+            {
+                s.RustDeskPasswordApplied = false;
+                s.RustDeskProvisionStatus = "interrupted";
+                s.RustDeskProvisionDetail = "a password apply was interrupted (service restart/power loss) — re-provisioning";
+            }
+            return s;
+        }
+
+        /// <summary>
+        /// The ONLY value the heartbeat may report as rustdesk_pass: the stored password
+        /// when (and only when) it verifiably applied on this endpoint, else "" — which the
+        /// portal treats as "keep what you have". Centralized so no caller can bypass the
+        /// applied-check. Exercised directly by tests.
+        /// </summary>
+        public string ReportablePassword()
+            => RustDeskPasswordApplied ? (RustDeskPassword ?? "") : "";
+
+        // Serializes Save() end-to-end: multiple threads persist state (main loop, RT,
+        // patch/winget/RustDesk background ops). Also taken around the list locks so the
+        // serializer can never walk SeenJobIds/ResultOutbox mid-mutation.
+        private readonly object _saveLock = new object();
+
         public void Save()
         {
-            Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(this));
+            lock (_saveLock)
+            lock (SeenJobIds)
+            lock (ResultOutbox)
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(this));
+            }
         }
 
         public bool IsEnrolled =>
@@ -262,6 +347,51 @@ namespace EightWest.Agent
                 double mult = Math.Pow(2, Math.Min(VerifyFailCount - 1, 10));
                 var ticks = (long)Math.Min(baseWindow.Ticks * mult, (double)maxWindow.Ticks);
                 var window = TimeSpan.FromTicks(ticks);
+                return (DateTime.UtcNow - t) < window;
+            }
+        }
+
+        /* ---------- RustDesk update backoff (thread-safe) ---------- */
+
+        /// <summary>Record a RustDesk-update attempt for <paramref name="version"/> at UtcNow, then persist.</summary>
+        public void RecordRustDeskUpdateAttempt(string version)
+        {
+            lock (_updateLock)
+            {
+                RustDeskUpdateAttemptVersion = version ?? "";
+                RustDeskUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o");
+            }
+            SafeSave();
+        }
+
+        /// <summary>
+        /// Forget the last RustDesk-update attempt (used when an update is POSTPONED by an
+        /// active remote session: nothing was touched, so a retry must not be backoff-blocked).
+        /// </summary>
+        public void ClearRustDeskUpdateAttempt()
+        {
+            lock (_updateLock)
+            {
+                if (RustDeskUpdateAttemptVersion.Length == 0 && RustDeskUpdateAttemptAtUtc.Length == 0) return;
+                RustDeskUpdateAttemptVersion = "";
+                RustDeskUpdateAttemptAtUtc = "";
+            }
+            SafeSave();
+        }
+
+        /// <summary>
+        /// True when the SAME RustDesk target version was last attempted within
+        /// <paramref name="window"/> — bounds re-download loops on a persistently failing target.
+        /// </summary>
+        public bool ShouldSkipRustDeskUpdate(string target, TimeSpan window)
+        {
+            lock (_updateLock)
+            {
+                if (!string.Equals(RustDeskUpdateAttemptVersion, target, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (!DateTime.TryParse(RustDeskUpdateAttemptAtUtc, null,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out var t))
+                    return false;
                 return (DateTime.UtcNow - t) < window;
             }
         }

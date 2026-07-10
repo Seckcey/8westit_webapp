@@ -15,7 +15,11 @@ namespace EightWest.Agent
         public string PortalUrl { get; set; } = "";
         public string EnrollKey { get; set; } = "";
         // Optional override for the RustDesk installer URL (blank = built-in pinned version).
+        // An override is honored for DOWNLOADS only when RustDeskSha256 pins its hash —
+        // the agent refuses to run an unverified downloaded installer.
         public string RustDeskUrl { get; set; } = "";
+        // SHA-256 (hex) of the file at RustDeskUrl. Required alongside a RustDeskUrl override.
+        public string RustDeskSha256 { get; set; } = "";
 
         // --- Milepost real-time (Phase 1, PHASE1-SPEC §7.3) ---
         // Optional override for the wss:// URL the portal advertises (enroll/heartbeat
@@ -69,6 +73,7 @@ namespace EightWest.Agent
                         cfg.PortalUrl = (key.GetValue("PortalUrl") as string) ?? cfg.PortalUrl;
                         cfg.EnrollKey = (key.GetValue("EnrollKey") as string) ?? cfg.EnrollKey;
                         cfg.RustDeskUrl = (key.GetValue("RustDeskUrl") as string) ?? cfg.RustDeskUrl;
+                        cfg.RustDeskSha256 = (key.GetValue("RustDeskSha256") as string) ?? cfg.RustDeskSha256;
                         cfg.RealtimeUrl = (key.GetValue("RealtimeUrl") as string) ?? cfg.RealtimeUrl;
                         // Only override the default if the value is actually present.
                         var re = key.GetValue("RealtimeEnabled") as string;
@@ -91,6 +96,7 @@ namespace EightWest.Agent
                     if (string.IsNullOrEmpty(cfg.PortalUrl)) cfg.PortalUrl = fromFile.PortalUrl ?? "";
                     if (string.IsNullOrEmpty(cfg.EnrollKey)) cfg.EnrollKey = fromFile.EnrollKey ?? "";
                     if (string.IsNullOrEmpty(cfg.RustDeskUrl)) cfg.RustDeskUrl = fromFile.RustDeskUrl ?? "";
+                    if (string.IsNullOrEmpty(cfg.RustDeskSha256)) cfg.RustDeskSha256 = fromFile.RustDeskSha256 ?? "";
                     if (string.IsNullOrEmpty(cfg.RealtimeUrl)) cfg.RealtimeUrl = fromFile.RealtimeUrl ?? "";
                     // RealtimeEnabled: only take the file value when the registry didn't supply one.
                     if (cfg.RealtimeEnabled == "1" && !string.IsNullOrEmpty(fromFile.RealtimeEnabled))
