@@ -9,7 +9,7 @@
 >
 > | Topic | Authority |
 > |---|---|
-> | **Portal document root / installer directory** | Sole approved values are `public_html/8westit/webapp/portal` and `public_html/8westit/webapp/portal/installers`. See [`CLAUDE.md`](CLAUDE.md). |
+> | **Milepost production portal path / installer directory** | Sole approved values are `public_html/8westit/webapp/portal` (**approved Milepost production portal path**) and `public_html/8westit/webapp/portal/installers` (**approved production installer directory**). These are distinct from the **repository source-tree public web directory**, `portal/public`. The **actual web-server vhost DocumentRoot is UNKNOWN — requires read-only evidence supplied by Frankie**; nothing below verifies it. See [`CLAUDE.md`](CLAUDE.md). |
 > | **milepost-rt host, IP, checkout path, reverse proxy** | This guide says `/opt/milepost-rt` behind Caddy; `CLAUDE.md` said `/opt/milepost` behind nginx-proxy. **The two disagree and neither is verified.** Do not act on either until the conflict is resolved — see [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md), which marks every field VERIFIED or UNKNOWN. |
 > | **Agent rollout** | The agent MSI is **unsigned**. Authenticode signing is a **mandatory gate** before any wider rollout: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md). |
 > | **Current state generally** | [`docs/PHASE_1A_VERIFIED_CURRENT_STATE.md`](docs/PHASE_1A_VERIFIED_CURRENT_STATE.md) is authoritative. |
@@ -108,6 +108,14 @@ When asked for the **Document Root**, set it to a path you'll upload to, e.g.:
 ```
 (So the app lives in `/home/<cpaneluser>/rmm/portal`, and only `public/` is web-facing —
 the `config/`, `lib/`, `db/` folders stay private. This is the secure layout.)
+
+> **This section describes a RECOMMENDED layout for a fresh install. It is NOT a statement of how 8 West's
+> production vhost is currently configured.** The **actual web-server vhost DocumentRoot** for
+> `support.8westit.com` is **UNKNOWN — requires read-only evidence supplied by Frankie.** The
+> founder-approved **Milepost production portal path** is `public_html/8westit/webapp/portal`; whether the
+> vhost serves that directory or `…/portal/public` one level deeper has **not been verified**, and no server
+> was inspected. Do not reconcile the two by guessing — see `U10` in
+> [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
 
 ### 3.2 Upload the portal
 Using cPanel **File Manager** (or FTP/FileZilla), upload the local `portal/` folder so it

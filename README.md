@@ -71,15 +71,25 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
 
    **The sole approved production layout (8 West IT, `support.8westit.com`):**
 
-   | | Path |
+   | Term | Value |
    |---|---|
-   | Portal document root | `public_html/8westit/webapp/portal` |
-   | Installer directory | `public_html/8westit/webapp/portal/installers` |
+   | **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` |
+   | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
+   | **Repository source-tree public web directory** | `portal/public` |
+   | **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** |
 
-   The app resolves shared code with `../lib`, `../config`, … **relative to the document root**, so `lib/`,
-   `config/`, `cron/`, and `db/` must sit as **siblings of the docroot**, i.e. under
+   **These are not the same thing — do not treat them as synonyms.** The first two are founder-approved
+   server-side deployment locations. The third is where the web-facing PHP lives *in this repository*. The
+   fourth — which directory the web server is actually configured to serve — is **not verified**; no server
+   was inspected, and it is left UNKNOWN rather than guessed.
+
+   What *is* verified from the source: the app resolves shared code relative to `APP_ROOT`, which
+   `portal/lib/bootstrap.php` defines as the parent of `portal/lib/`. So the deployed tree must preserve the
+   relative layout — `lib/`, `config/`, `cron/`, and `db/` sitting alongside `public/` under
    `public_html/8westit/webapp/portal/`. Preserve that level when zipping/uploading, or the includes and the
-   gitignored `config.php` will not resolve.
+   gitignored `config.php` will not resolve. **Whether the vhost serves `…/webapp/portal` or
+   `…/webapp/portal/public` is the open question (`U10`)** — and it matters, because if it serves the former
+   then `lib/`, `config/` and `db/` sit inside the web root, protected only by their `.htaccess` files.
 
    > ⚠️ Some **runtime files still contain an older, stale path in their header comments**
    > (`portal/cron/*.php`, `portal/config/config.sample.php`, `agent/build-templates.ps1`,
@@ -87,7 +97,9 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
    > for correction in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
 
    *(For a generic self-host that is not 8 West's production: put the project above the web root and point
-   the docroot at `portal/public`.)*
+   the web server's DocumentRoot at the repository's public web directory, `portal/public`. That is the
+   recommended layout for a fresh install; it is **not** a claim about how 8 West's production vhost is
+   currently configured — that remains UNKNOWN.)*
 3. Make sure the subdomain has SSL (cPanel → SSL/TLS, free Let's Encrypt). The app forces HTTPS.
 4. Visit `https://support.8westit.com/setup.php` and create your admin login. (Setup self-disables afterward; you may delete the file.)
 
@@ -134,7 +146,7 @@ to build and a Windows machine to run.
 ```
 web_app/
 ├─ portal/         PHP + MySQL app (HostGator)
-│  ├─ public/      web root (pages, API consumed by browser)
+│  ├─ public/      repository source-tree public web directory (pages, API consumed by browser)
 │  ├─ api/         agent-facing API (enroll, heartbeat, inventory, jobs)
 │  ├─ lib/         bootstrap, auth, rendering
 │  ├─ config/      config.sample.php → copy to config.php

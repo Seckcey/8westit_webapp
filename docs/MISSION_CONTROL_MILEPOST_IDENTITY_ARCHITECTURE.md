@@ -26,9 +26,19 @@ system that *exposes read-only summaries*, not a system customers log into.
 
 We have approved **Option C: separate identities now, shared identity/SSO later through a neutral identity
 (OIDC) layer** — implemented lazily. Mission Control gets its own clean, multi-tenant auth now; Milepost's
-internal auth stays as-is; the only cross-product bridge is a **signed, versioned, read-only
-server-to-server API** (reusing Milepost's existing `/api/svc/*` HMAC pattern). True SSO is deferred until
-both products are stable and a neutral OIDC layer is justified.
+internal auth stays as-is. True SSO is deferred until both products are stable and a neutral OIDC layer is
+justified.
+
+**Cross-product data path — current, not aspirational:** Mission Control has an **existing read-only
+database connection** to Milepost source data. It is **live, load-bearing, and must remain operational and
+read-only.** A signed, versioned, read-only server-to-server API (reusing Milepost's `/api/svc/*` HMAC
+pattern) is a **proposal for a separate Mission Control project — it is NOT authorized here**, and nothing
+in Milepost may assume it, prepare for it by disturbing the existing connection, or treat that connection as
+deprecated.
+
+> **Correction (2026-07-13).** This summary previously said *"the only cross-product bridge is a signed,
+> versioned, read-only server-to-server API."* **Withdrawn** — it described the *proposed* end-state as
+> though it were the current one, which is precisely how a live consumer gets broken.
 
 This keeps the blast radius smallest today, avoids auth spaghetti, and preserves every future option.
 
@@ -44,7 +54,10 @@ Concretely, as approved:
 - Milepost remains internal/operator-facing.
 - Customer/business-owner users must **not** be added to Milepost's `users` table.
 - Separate identities now (each product authenticates its own audience with the right technology).
-- Future data sharing uses a **signed, read-only server-to-server API**.
+- **Current data sharing** is Mission Control's **existing read-only database connection** to Milepost
+  source data — live, load-bearing, and to be kept operational, read-only, and unmodified.
+- A **signed, read-only server-to-server API** is the *proposed* future shape. It is a **separate Mission
+  Control project and is NOT authorized here.** Do not treat it as approved or scheduled.
 - True SSO is deferred until later, via a **neutral identity / OIDC layer** that both products trust.
 - No code changes now.
 
@@ -64,7 +77,8 @@ and forces customer logins into the operator system (the exact anti-pattern this
 | **System of record for devices/endpoints** | **Milepost.** Mission Control only ever holds a *reference/summary*, never the authoritative device record. |
 | **Milepost audience** | **Internal/operator-facing** (8 West staff, and — later — scoped technicians). Not customer-facing. |
 
-The **business/company** is the conceptual join key between the two products (see §4 and §6 Stage 2).
+The **business/company** is the conceptual join key between the two products (see §4 and **§9 Stage 2** —
+the staged plan; §6 is the numbered SSO approach, which has no "Stages").
 
 ---
 
@@ -110,9 +124,12 @@ To prevent the two products from drifting, these terms are now fixed:
 
 1. **Separate auth now.** Mission Control builds its own clean, multi-tenant auth; Milepost keeps its
    current internal session auth unchanged.
-2. **Signed read-only API next.** The only cross-product data path is a versioned, HMAC-signed,
-   **read-only** server-to-server API (Milepost → Mission Control), reusing the existing `/api/svc/*`
-   pattern. Mission Control's *server* calls it; the customer's browser never touches Milepost.
+2. **Signed read-only API — PROPOSAL, NOT AUTHORIZED HERE.** *(A separate Mission Control project. Not
+   approved, not scheduled, not in scope for Milepost work.)* The **current** cross-product data path is
+   Mission Control's **existing read-only database connection**, which stays operational and untouched until
+   any such API is separately approved and delivered. The proposal: a versioned, HMAC-signed, **read-only**
+   server-to-server API (Milepost → Mission Control), reusing the existing `/api/svc/*` pattern. Mission
+   Control's *server* would call it; the customer's browser never touches Milepost.
 3. **Neutral OIDC / shared identity later.** When both products are stable and it's justified, introduce a
    **neutral OIDC identity layer** that both trust. Do not retrofit either product as the other's IdP, and
    do not build the IdP prematurely.
@@ -125,8 +142,24 @@ These are invariant regardless of implementation details:
 
 - **No customer logins in Milepost.** Customer/business-owner identity never lands in Milepost's `users`
   table (or any Milepost auth store).
-- **No Mission Control direct database access to Milepost.** Mission Control never connects to Milepost's
-  MySQL. All data crosses via the signed read-only API only.
+- **Mission Control's database access to Milepost is read-only, preserved, and frozen.**
+  > **Correction (2026-07-13).** This bullet previously read *"No Mission Control direct database access to
+  > Milepost. Mission Control never connects to Milepost's MySQL. All data crosses via the signed read-only
+  > API only."* **That was factually wrong and is withdrawn.** Mission Control *does* connect to Milepost's
+  > database today, read-only, and that connection is load-bearing. Writing the target end-state as if it
+  > were the current state is exactly the failure mode this documentation sprint exists to stop.
+
+  The authoritative rule:
+  - Mission Control **currently retains its existing read-only connection to Milepost source data.**
+  - That connection **must remain operational and read-only.**
+  - Mission Control must receive **no Milepost write permission.**
+  - Mission Control must receive **no job-creation, command, remote-action, or autonomous-remediation
+    path.**
+  - **Do not modify** its database user, grants, connection method, integration path, or the meanings of
+    the fields it consumes, during Milepost development.
+  - **Future API migration is a separate Mission Control project and is not authorized here.** The signed
+    read-only API described in **§6 item 2** (and **§9 Stage 3**) remains a *proposal*, not an approved or
+    scheduled change.
 - **No customer device actions.** Customers can never trigger a device action (command, script, patch,
   reboot, remote-in) through Mission Control. Control stays internal to Milepost.
 - **No raw technical internals to customer users.** No raw logs, KB/update lists, script bodies, job
@@ -146,9 +179,15 @@ Until the identity model is implemented in the approved staged order, do **not**
 - ❌ Enable **`ai.enabled`** (Automation Assistant / AI stays OFF).
 - ❌ Change **auth/session behavior** (no new roles in `users.role`; no cookie / SameSite / session changes;
   no second ad-hoc auth path).
-- ❌ Change **deployment paths** (docroot stays `public_html/8westit/webapp/portal`; installers stay
+- ❌ Change **deployment paths** (the approved Milepost production portal path stays
+  `public_html/8westit/webapp/portal`; the approved production installer directory stays
   `public_html/8westit/webapp/portal/installers`; the marketing site stays separate under
-  `public_html/8westit`).
+  `public_html/8westit`). The actual web-server vhost DocumentRoot is **UNKNOWN — requires read-only
+  evidence supplied by Frankie**; do not assume it, and do not "align" anything to a guess.
+- ❌ Change **Mission Control's existing read-only database connection** to Milepost — its database user,
+  grants, connection method, integration path, or the meanings of the fields it consumes. It must remain
+  operational and read-only. Equally: ❌ grant Mission Control any **write permission**, or any
+  **job-creation, command, remote-action, or autonomous-remediation** path.
 - ❌ Change the **meaning of the `clients` table** (it stays a device-grouping folder).
 - ❌ Add **per-client data scoping** speculatively.
 
@@ -164,9 +203,12 @@ Until the identity model is implemented in the approved staged order, do **not**
 - **Stage 2 — Milepost identity alignment.** On paper only: define the stable *reference key* that maps a
   Mission Control **Business** to Milepost **client folders** — as a separate reference, never a repurposed
   `clients` row. No customer logins in Milepost.
-- **Stage 3 — Signed read-only API boundary.** Design a versioned, HMAC-signed, read-only Milepost →
-  Mission Control summary API (device counts, health, alert summaries, patch compliance) on the existing
-  `/api/svc/*` pattern. Mission Control server consumes it; customer browser never hits Milepost.
+- **Stage 3 — Signed read-only API boundary.** *(PROPOSAL ONLY — **not authorized here.** This would be a
+  separate Mission Control project. Until it is separately approved and delivered, Mission Control's
+  existing **read-only database connection IS the integration** and must keep working untouched; nothing in
+  Milepost may treat it as deprecated or migrate away from it.)* Design a versioned, HMAC-signed, read-only
+  Milepost → Mission Control summary API (device counts, health, alert summaries, patch compliance) on the
+  existing `/api/svc/*` pattern. Mission Control server consumes it; customer browser never hits Milepost.
 - **Stage 4 — Neutral SSO / OIDC.** When justified, introduce a neutral OIDC identity layer both products
   trust; migrate logins deliberately.
 - **Stage 5 — Technician / customer rollout.** Add production technicians (with a documented capability

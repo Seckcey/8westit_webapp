@@ -46,10 +46,23 @@ and identity systems.** The identity/tenancy model is settled (Option C) and rec
 - **Do not infer Milepost infrastructure from Mission Control**, or vice versa.
 - **No customer logins in Milepost.** Customer/business-owner identity never lands in Milepost's `users`
   table or any Milepost auth store.
-- **No Mission Control direct database access to Milepost.** Mission Control's existing **read-only**
-  database connection must remain untouched — do not change permissions, schemas, identifiers, status
-  meanings, timestamps, archive behavior, or integration paths. The Milepost-side field contract is
+- **Mission Control's database access to Milepost — read-only, preserved, and frozen.** This is the
+  authoritative rule; earlier wording that said *"no Mission Control direct database access to Milepost"*
+  was wrong and is withdrawn. The rule is:
+  - Mission Control **currently retains its existing read-only connection to Milepost source data.**
+  - That connection **must remain operational and read-only.**
+  - Mission Control must receive **no Milepost write permission.**
+  - Mission Control must receive **no job-creation, command, remote-action, or autonomous-remediation
+    path.**
+  - **Do not modify** its database user, grants, connection method, integration path, or the meanings of
+    the fields it consumes, during Milepost development.
+  - **Future API migration is a separate Mission Control project and is not authorized here.**
+
+  The Milepost-side field contract is
   [`docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md`](docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md).
+  Note this is a *preservation* rule, not an access grant: it constrains what Milepost may change
+  underneath an existing consumer. It does not permit anyone to touch Mission Control itself — the
+  do-not-access rule above still governs.
 - **No customer device actions.** Customers can never trigger a device action through Mission Control.
 - **No raw internals to customers.** No raw logs, KB lists, script bodies, job payloads, tokens, or
   secrets — summaries only.
@@ -58,14 +71,28 @@ and identity systems.** The identity/tenancy model is settled (Option C) and rec
 
 ## Approved production paths (sole approved values)
 
-| | Path |
+**These are three different things. Do not use them as synonyms, and do not call any of them "the
+document root" — that word is what made the earlier documentation ambiguous.**
+
+| Term | Value |
 |---|---|
-| **Portal document root** | `public_html/8westit/webapp/portal` |
-| **Installer directory** | `public_html/8westit/webapp/portal/installers` |
+| **Approved Milepost production portal path** (server-side deployment location) | `public_html/8westit/webapp/portal` |
+| **Approved production installer directory** (server-side) | `public_html/8westit/webapp/portal/installers` |
+| **Repository source-tree public web directory** (in *this repo*, not a server path) | `portal/public` |
+| **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** |
 | Marketing / front site (separate product) | `public_html/8westit` |
 
-**Any other portal document root or installer directory appearing in active documentation is stale.**
-Production installer template filenames are exactly `agent-template-full.msi` and `agent-template-lite.msi`.
+The first two are **founder-approved deployment locations.** The third is **where the web-facing PHP lives
+in the source tree.** The fourth — **which directory the web server is actually configured to serve** — has
+**not been verified**, and no server was inspected to find out. It is deliberately left UNKNOWN rather than
+guessed, because getting it wrong puts files at the wrong level on a live host. Do not assert it, and do not
+infer it from the other three. Resolving it needs read-only evidence from Frankie (a directory listing of
+the live vhost root, or the cPanel vhost config) — see `U10` in
+[`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+
+**Any other Milepost production portal path or installer directory appearing in active documentation is
+stale.** Production installer template filenames are exactly `agent-template-full.msi` and
+`agent-template-lite.msi`.
 
 > Several **runtime files** (cron script header comments, `config.sample.php`, some migration comments,
 > `agent/build-templates.ps1`, `portal/installers/README.txt`) still carry the **old, stale** path in
@@ -78,7 +105,9 @@ Production installer template filenames are exactly `agent-template-full.msi` an
 
 ## Repo layout
 
-- `portal/` — PHP 8.x + MySQL web app (dashboard + API). Docroot = `portal/public/`.
+- `portal/` — PHP 8.x + MySQL web app (dashboard + API). The **repository source-tree public web
+  directory** is `portal/public` (see the approved-paths table — this is *not* the server's vhost
+  DocumentRoot, which is UNKNOWN).
   - `portal/lib/` — shared helpers (`bootstrap.php`, `auth.php`, `render.php`, `realtime.php`, `policy.php`, `svc_auth.php`, …).
   - `portal/config/` — `config.sample.php` only; the real `config.php` is **gitignored** (secrets).
   - `portal/public/api/` — machine endpoints; `api/svc/*` = backend-only (HMAC service-signed).

@@ -5,13 +5,28 @@
  *
  * Founder decision (2026-07-12): the sole approved Milepost production paths are
  *
- *     portal document root :  public_html/8westit/webapp/portal
- *     installer directory  :  public_html/8westit/webapp/portal/installers
+ *     approved Milepost production portal path :  public_html/8westit/webapp/portal
+ *     approved production installer directory  :  public_html/8westit/webapp/portal/installers
  *
- * "Any other portal document root or installer directory in active documentation is stale."
+ * "Any other Milepost production portal path or installer directory in active documentation is stale."
+ *
+ * TERMINOLOGY (2026-07-13) — three DIFFERENT things; this guard only polices the first two:
+ *
+ *   1. approved Milepost production portal path    server-side deployment location
+ *   2. approved production installer directory     server-side
+ *   3. repository source-tree public web directory  `portal/public` — a path in THIS REPO
+ *
+ * And a fourth thing that is NOT any of the above and is deliberately NOT asserted anywhere:
+ *
+ *   4. the actual web-server vhost DocumentRoot    UNKNOWN — requires read-only evidence from Frankie
+ *
+ * The docs used to call (1) "the portal document root", which quietly implied (4). It is not (4). No
+ * server has been inspected, so which directory the vhost actually serves is unverified. NOTE WHAT THIS
+ * GUARD CANNOT DO: it compares path STRINGS, so it cannot detect a wrong-LEVEL claim. It would pass a
+ * document that used the approved string to assert a DocumentRoot nobody has verified. Tracked as U10.
  *
  * This guard exists because at commit 5a468f5 essentially EVERY file in the repository stated the
- * OLD layout (docroot `public_html/8westit/webapp`, installers `public_html/8westit/installers/`).
+ * OLD layout (`public_html/8westit/webapp`, installers `public_html/8westit/installers/`).
  * That is the single most dangerous stale fact in the project: it puts files at the wrong level on
  * a live server.
  *
@@ -30,7 +45,7 @@ const { activeDocs, trackedMarkdown, lines } = require('./_helpers');
 /** A line carrying this marker may quote a stale path deliberately (to warn against it). */
 const ALLOW_MARKER = '<!-- allow-stale-path -->';
 
-const APPROVED_DOCROOT = 'public_html/8westit/webapp/portal';
+const APPROVED_PORTAL_PATH = 'public_html/8westit/webapp/portal';
 const APPROVED_INSTALLERS = 'public_html/8westit/webapp/portal/installers';
 
 /**
@@ -38,11 +53,11 @@ const APPROVED_INSTALLERS = 'public_html/8westit/webapp/portal/installers';
  *  - the two approved Milepost paths
  *  - `public_html/8westit` — the MARKETING front site, a separate product (per the approved
  *    identity decision record). It is not a Milepost portal path.
- *  - bare `public_html` — a generic mention of the hosting root, claims no docroot.
+ *  - bare `public_html` — a generic mention of the hosting root; claims no Milepost portal path.
  */
 const ALLOWED = new Set([
   APPROVED_INSTALLERS,
-  APPROVED_DOCROOT,
+  APPROVED_PORTAL_PATH,
   'public_html/8westit',
   'public_html',
 ]);
@@ -60,8 +75,8 @@ test('the approved production paths are actually stated somewhere in active docu
     .join('\n');
 
   assert.ok(
-    all.includes(APPROVED_DOCROOT),
-    `active documentation must state the approved portal docroot (${APPROVED_DOCROOT})`
+    all.includes(APPROVED_PORTAL_PATH),
+    `active documentation must state the approved Milepost production portal path (${APPROVED_PORTAL_PATH})`
   );
   assert.ok(
     all.includes(APPROVED_INSTALLERS),
@@ -69,7 +84,7 @@ test('the approved production paths are actually stated somewhere in active docu
   );
 });
 
-test('active documentation contains NO stale portal docroot or installer directory', () => {
+test('active documentation contains NO stale Milepost production portal path or installer directory', () => {
   const violations = [];
 
   for (const doc of activeDocs()) {
@@ -86,7 +101,7 @@ test('active documentation contains NO stale portal docroot or installer directo
     violations,
     [],
     'Stale production path(s) found in active documentation.\n' +
-      `Approved docroot:    ${APPROVED_DOCROOT}\n` +
+      `Approved portal path: ${APPROVED_PORTAL_PATH}\n` +
       `Approved installers: ${APPROVED_INSTALLERS}\n` +
       'Offending lines:\n  ' +
       violations.join('\n  ') +
@@ -94,8 +109,8 @@ test('active documentation contains NO stale portal docroot or installer directo
   );
 });
 
-test('the known-stale docroot is never asserted as current in active documentation', () => {
-  // The specific historical error: `…/webapp` used AS the docroot (missing the /portal segment).
+test('the known-stale production portal path is never asserted as current in active documentation', () => {
+  // The specific historical error: `…/webapp` used AS the Milepost portal path (missing the /portal segment).
   const violations = [];
 
   for (const doc of activeDocs()) {
@@ -111,7 +126,7 @@ test('the known-stale docroot is never asserted as current in active documentati
     }
   }
 
-  assert.deepEqual(violations, [], `Stale docroot/installer claim(s):\n  ${violations.join('\n  ')}`);
+  assert.deepEqual(violations, [], `Stale production portal path / installer claim(s):\n  ${violations.join('\n  ')}`);
 });
 
 test('the production installer template filenames are documented and unchanged', () => {

@@ -92,12 +92,22 @@ not be recreated.
 | Commit subject | "Fix RustDesk credential provisioning and controlled updates" | `git log --oneline -1` |
 | The fix is in the tree | Yes | `agent/EightWestAgent/RustDeskManager.cs` contains `TryApplyPassword`, `EvaluateApplyResult`, `EvaluateUpdateOutcome`, `TryUpdate`, `IsValidVersionShape`, tri-state `ClassifyTomlPasswordRead` |
 | Portal side present | Yes | `portal/lib/rustdesk.php` (`rustdesk_agent_supported()`); migration `portal/db/migrations/2026-07-09_rustdesk_reliability.sql` |
-| Agent test harness covers it | Yes | `agent/EightWestAgent.Tests/Program.cs` — **96** `Assert(` calls, all on pure seams |
+| Agent test harness covers it | Yes | `agent/EightWestAgent.Tests/Program.cs` — **95** `Assert(` call sites, all on pure seams |
 
 **No part of this fix was recreated, rewritten, or recommitted during Phase 1A.**
 
-> Note: the historical narrative claimed "95 agent assertions". The actual `Assert(` count in
-> `Program.cs` @ `5a468f5` is **96**. Minor, but the archive is annotated.
+> **Correction (2026-07-13) — the historical "95 agent assertions" was CORRECT, and this sprint briefly
+> "corrected" it into an error.** An earlier revision of this document claimed the actual count was **96**.
+> It is **95**. The 96 came from a naive `grep -c "Assert("`, which counts **line 18 — the method
+> *declaration*** `private static void Assert(bool cond, string name)` — as though it were a call. There are
+> **95 call sites**, and running the harness prints `ALL 95 ASSERTIONS PASSED` (exit 0). The 96 has been
+> withdrawn everywhere in active documentation. *(The archive was annotated with the wrong 96 at the time;
+> that annotation is historical and is superseded by this note.)*
+>
+> Worth stating plainly, because it is the cheapest lesson in this sprint: a `grep -c` is not a count of
+> anything except matching lines. The bad number then propagated into a **fabricated defect** — a supposed
+> "one-assertion discrepancy … unexplained" queued for a future runtime sprint. There was no discrepancy.
+> 95 call sites, 95 executed, 95 passed.
 
 ---
 
@@ -119,10 +129,16 @@ All three source locations agree on 1.6.0. **The founder-stated agent source ver
 
 **Founder-approved (SUPPLIED EVIDENCE, authoritative):**
 
-| | Path |
-|---|---|
-| Portal document root | `public_html/8westit/webapp/portal` |
-| Installer directory | `public_html/8westit/webapp/portal/installers` |
+| Term | Value | Label |
+|---|---|---|
+| **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` | SUPPLIED EVIDENCE |
+| **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` | SUPPLIED EVIDENCE |
+| **Repository source-tree public web directory** | `portal/public` | VERIFIED (from the repo) |
+| **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** | **UNKNOWN** |
+
+**These four are different things and must not be used interchangeably.** The first two are approved
+server-side deployment locations; the third is a directory in this repository; the fourth is a live-server
+configuration fact that **was not verified, because no server was inspected.** See `U10`.
 
 These are corroborated by the two committed decision records
 (`MILEPOST_STOPPING_POINT_AND_MISSION_CONTROL_HANDOFF.md` §7,
@@ -284,13 +300,28 @@ See [`security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](security/AUTHENTICODE_WIDER_
 
 ## 11. Tests and CI — current reality
 
+**Results are reported as SEPARATE CATEGORY totals.** They are deliberately **not** summed into a single
+grand total: node tests, C# assertions, PHP files linted, and build warnings are unlike units, and adding
+them produces a number that means nothing. Each row stands on its own.
+
 | Suite | Location | Runs how | DB needed? | Status in Phase 1A |
 |---|---|---|---|---|
-| RT backend | `realtime/backend/test/*.js` (8 files at baseline, **9 now**) | `cd realtime/backend && node --test` | No | ✅ **Ran. 40/40 passed** at baseline; **53/53 passed** after this sprint's +13 |
-| Repo guards (**new**) | `tests/repo/*.test.js` (3 files) | `node --test "tests/repo/*.test.js"` | No | ✅ **Ran. 12/12 passed** |
-| Agent pure harness | `agent/EightWestAgent.Tests/Program.cs` (**96** asserts) | build, then run the exe | No (pure seams) | ⏭️ **SKIPPED — no .NET SDK on this workstation** (see §13) |
-| Portal | `portal/tests/run_page.php`, `portal/tests/rustdesk_reliability_test.php` | PHP CLI | **YES — requires MariaDB/MySQL + a real `portal/config/config.php`** | ⏭️ **SKIPPED — Phase 1A forbids creating/connecting to any DB; also no PHP runtime installed** |
+| RT backend Node tests | `realtime/backend/test/*.js` (8 files at baseline, **9 now**) | `cd realtime/backend && node --test` | No | ✅ **Ran. 53 passed**, 0 failed, 0 skipped (baseline was 40; this sprint added 13) |
+| Repository guard Node tests (**new**) | `tests/repo/*.test.js` (3 files) | `node --test "tests/repo/*.test.js"` | No | ✅ **Ran. 15 passed**, 0 failed, 0 skipped |
+| Agent build | `agent/EightWestAgent/EightWestAgent.csproj` (net48, Release) | `dotnet build -c Release` | No | ✅ **Ran. 0 warnings, 0 errors** |
+| Agent pure harness | `agent/EightWestAgent.Tests/Program.cs` | build, then run the exe | No (pure seams) | ✅ **Ran. 95 assertions passed**, exit 0 |
+| PHP lint | all `portal/**/*.php` | `php -l` (syntax only) | No | ✅ **Ran. 71 files passed**, 0 failed |
+| Portal functional tests | `portal/tests/run_page.php`, `portal/tests/rustdesk_reliability_test.php` | PHP CLI | **YES — requires MariaDB/MySQL + a real `portal/config/config.php`** | ⏭️ **SKIPPED — Phase 1A forbids creating or connecting to any database.** (PHP itself *is* installed — 8.3.32 — so the lint above did run; the DB is the blocker, not the runtime.) |
 | CI | — | — | — | ❌ **None exists.** No `.github/workflows`. |
+
+**Failures across every category run: 0.**
+
+> **Updated 2026-07-13.** This table previously reported the repository guards as *"12/12 passed"*, and the
+> agent harness and PHP as *SKIPPED — no .NET SDK / no PHP runtime installed*. All three were stale: the
+> toolchain is now installed (.NET SDK 8.0.422 + 10.0.301; PHP 8.3.32), the guard count rose to **15** when
+> this sprint's guard self-tests landed, and the agent build, harness, and PHP lint all ran. The one
+> genuinely skipped suite is the **portal functional tests**, and the reason is the database prohibition —
+> not a missing runtime.
 
 **Existing RT coverage (baseline):** envelope encode/decode + forward-compat at the *unit* level; hello/welcome;
 unknown-token → 4401; portal-unreachable → 1011; no-hello → 4408; duplicate connection → 4409; verify caching;
@@ -312,13 +343,13 @@ plus documentation-path, Phase-1-status-wording, and secret-pattern guards.
 
 | # | Conflict | Resolution |
 |---|---|---|
-| 1 | **Portal docroot / installer dir.** Founder-approved `…/webapp/portal` + `…/webapp/portal/installers` vs. **13 repo files** stating `public_html/8westit/webapp` and `public_html/8westit/installers/` | **Founder decision wins.** Corrected in active docs (`CLAUDE.md`, `README.md`); enforced by `tests/repo/docs_paths.test.js`. Runtime-file comments remain stale → next sprint. <!-- allow-stale-path --> |
+| 1 | **Milepost production portal path / installer directory.** Founder-approved `…/webapp/portal` + `…/webapp/portal/installers` vs. **13 repo files** stating `public_html/8westit/webapp` and `public_html/8westit/installers/` | **Founder decision wins.** Corrected in active docs (`CLAUDE.md`, `README.md`); enforced by `tests/repo/docs_paths.test.js`. Runtime-file comments remain stale → next sprint. <!-- allow-stale-path --> |
 | 2 | **Phase 1 status.** `CLAUDE.md` said "Phase 1 … DONE and LIVE" | **Replaced with the official wording.** Enforced by `tests/repo/docs_status.test.js`, which fails on both "Phase 1 … done/complete" and "Phase 1 … not built" phrasings in active docs. <!-- allow-status-phrase --> |
 | 3 | **RT checkout path.** `CLAUDE.md` says `/opt/milepost`; `DEPLOYMENT.md:274,280` says `/opt/milepost-rt` | **UNRESOLVED — CONFLICTING DOCUMENTATION.** Recorded in the deployment record. Cannot be adjudicated without read-only output from the host, which Phase 1A may not obtain. |
 | 4 | **RT reverse proxy.** `CLAUDE.md` says nginx-proxy (BTCPay host); `DEPLOYMENT.md:299-340` presents Caddy as the default with nginx-proxy as the alternative. Both compose files exist in `realtime/deploy/` | **UNRESOLVED — CONFLICTING DOCUMENTATION.** Recorded, not guessed. |
 | 5 | **RT physical host identity.** `CLAUDE.md:21` says "a VPS that is the user's BTCPay Server host" | **Recorded as a documentation claim only, PRODUCTION-UNVERIFIED.** Phase 1A explicitly declines to assert the host's identity. |
 | 6 | **Status claims generally.** Dozens of "BUILT / DEPLOYED / LIVE" assertions in `CLAUDE.md` | **Archived** with a header stating they are historical, potentially stale, and not authoritative. |
-| 7 | Agent assertion count "95" | Actual count is **96**. Corrected in the archive. |
+| 7 | Agent assertion count "95" | **NOT A CONFLICT — WITHDRAWN 2026-07-13.** The historical "95" was **correct**. This sprint briefly asserted 96, from a `grep -c "Assert("` that counted the method *declaration* (line 18) as a call. There are **95** call sites; the harness prints `ALL 95 ASSERTIONS PASSED`. There was never anything to correct. |
 
 ---
 
@@ -330,7 +361,7 @@ plus documentation-path, Phase-1-status-wording, and secret-pattern guards.
 |---|---|---|---|
 | 1 | Is `milepost-rt` actually running? | No probing allowed; polling masks a dead backend | `docker ps` output for the RT container, supplied by Frankie |
 | 2 | RT host, IP, checkout path, proxy | **No IP for the RT host exists anywhere in the repo** (verified by repo-wide IPv4 grep — every hit is loopback, RFC1918 sample data, `8.8.8.8` used as a route-discovery trick, or a static UI mockup). Docs conflict on the path and proxy | `pwd` + `docker compose config --services` + the compose file path, supplied read-only |
-| 3 | Which portal path is live | Founder decision is authoritative as a decision; the server was not inspected | A directory listing of the live docroot |
+| 3 | Which portal path is live; and what the actual web-server vhost DocumentRoot is | Founder decision is authoritative as a *decision*; the server was not inspected. The vhost DocumentRoot is **UNKNOWN — requires read-only evidence supplied by Frankie** | A directory listing of the live vhost root, or the cPanel vhost config |
 | 4 | Agent versions deployed across the fleet | Requires DB/fleet inspection | A sanitized `SELECT agent_version, COUNT(*) FROM agents GROUP BY 1` |
 | 5 | Which kill-switches are ON in live `config.php` | `config.php` is gitignored and absent (correctly) | A sanitized key-only dump of the enabled flags |
 | 6 | `state.json` / registry ACLs in practice | No code sets them; OS defaults apply | An `icacls` listing from one endpoint |

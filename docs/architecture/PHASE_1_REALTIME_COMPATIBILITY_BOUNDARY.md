@@ -53,7 +53,13 @@ Real-time is **purely additive**. The HTTPS polling channel is the always-on flo
 | Agent → RT backend | The **same** bearer token, sent inside the first `hello` frame — **never in the URL** (no proxy-log leakage) | Backend has no DB → delegates to `POST /api/svc/verify_agent.php`, caches on `sha256(token)` | `agent/EightWestAgent/RealtimeClient.cs:530-542`; `realtime/backend/src/wsAuth.js:57-101`; `realtime/PROTOCOL.md:58-60` |
 | RT backend ⇄ Portal | Static secret header **plus** HMAC-SHA256 signature | `require_service()` | `portal/lib/svc_auth.php:19-65` |
 | Browser → Portal | PHP session cookie `EIGHTWEST_RMM` + CSRF | `require_login()` / `csrf_check()` | `portal/lib/auth.php` |
-| **Mission Control → Milepost** | **None. No path exists in this architecture.** | — | By decision: `docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md` §7 |
+| **Mission Control → Milepost** | **An existing read-only database connection to Milepost source data.** It is **live and load-bearing** and must remain operational. **Read-only, always:** no write permission, and **no job-creation, command, remote-action, or autonomous-remediation path.** Milepost must not change its DB user, grants, connection method, integration path, or the meanings of the fields it consumes. | The database grant itself (read-only) | `CLAUDE.md` → *Mission Control protection rules*; `docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md` |
+
+> **Correction (2026-07-13).** This row previously read **"None. No path exists in this architecture."**
+> **That was factually wrong and is withdrawn.** A read-only Mission Control database connection to Milepost
+> exists today. Recording it as non-existent is how a live consumer gets broken by a schema change nobody
+> thought could affect anything. It also cited identity-record §7 — the bullet that has itself been
+> withdrawn and now says the opposite.
 
 **Service-auth scheme** (defense in depth — HostGator can strip `Authorization`, so the HMAC is the real check):
 

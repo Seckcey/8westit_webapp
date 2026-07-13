@@ -11,9 +11,19 @@ installers, agents, remote commands, AI scripting, or deployment logic was chang
 > what is safe to freeze, and what to think about before technicians and before Mission Control.
 
 > **Update (2026-07-07):** The Mission Control ↔ Milepost identity/tenancy model has been DECIDED
-> (Option C — separate identities now, signed read-only API next, neutral OIDC/SSO later). The
-> authoritative decision record is **`docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md`** — read it
-> alongside §3 (Auth/roles) and §4 (Mission Control integration) below.
+> (Option C — separate identities now, neutral OIDC/SSO later). The authoritative decision record is
+> **`docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md`** — read it alongside §3 (Auth/roles) and §4
+> (Mission Control integration) below.
+>
+> **Correction (2026-07-13).** This banner previously described Option C as *"separate identities now,
+> **signed read-only API next**, neutral OIDC/SSO later"* — which framed the signed API as the approved,
+> scheduled successor stage. **Withdrawn.** The signed read-only API is a **proposal for a separate Mission
+> Control project and is NOT authorized here.** The **current** cross-product data path is Mission Control's
+> **existing read-only database connection** to Milepost source data: **live, load-bearing, and to be kept
+> operational, read-only, and unmodified** (no write permission; no job-creation, command, remote-action or
+> autonomous-remediation path; no change to its DB user, grants, connection method, integration path, or
+> consumed field meanings). Calling the API "next" invited exactly the misreading that gets a live consumer
+> broken — that the DB connection is a stopgap already slated for replacement. It is not.
 
 ---
 
@@ -161,9 +171,18 @@ Likely non-technical, owner-facing surfaces:
 - **Device / endpoint** online-state + basic identity (hostname/display name, OS, last seen).
 - **Alert** severity + status + human summary.
 - **Patch/update health** rollups (counts, compliance %), not raw KB lists.
-- These should be exposed via a **deliberate, versioned, read-only summary API** (mirroring the existing
-  signed `/api/svc/*` server-to-server pattern) — *not* by giving Mission Control a Milepost login or DB
-  access.
+- A **deliberate, versioned, read-only summary API** (mirroring the existing signed `/api/svc/*`
+  server-to-server pattern) is the *proposed* long-term shape for exposing these — but it is a **proposal
+  for a separate Mission Control project and is not authorized here.** Mission Control must never be given a
+  Milepost **login**.
+  > **Correction (2026-07-13).** This bullet previously ended *"— not by giving Mission Control a Milepost
+  > login or DB access."* **The "or DB access" half is withdrawn: it was factually wrong and operationally
+  > dangerous.** Mission Control **already has** a read-only database connection to Milepost source data. It
+  > is live and load-bearing. Read as written, this line was an instruction to withhold or revoke a
+  > production grant that must stay up. The rule is: that connection **remains operational and read-only**;
+  > **no** write permission; **no** job-creation, command, remote-action or autonomous-remediation path; and
+  > **do not modify** its database user, grants, connection method, integration path, or the meanings of the
+  > fields it consumes. See `CLAUDE.md` → *Mission Control protection rules*.
 
 ### 4.3 What should stay internal-only to Milepost
 - Raw remote-command / Quick-Action machinery, script bodies, AI prompts/keys, job payloads.
@@ -254,25 +273,43 @@ audience on phones needs a real nav pattern + table handling.
 > reality so future work doesn't put files at the wrong level. The root was changed after a prior bad
 > extract, so the layout below is the corrected, authoritative one.
 
-- **`support.8westit.com` document root (the Milepost app / `public/`):**
+> **Terminology correction (2026-07-13).** The paths below are the founder's decision and are unchanged.
+> Only the *wording* is corrected: this record originally called `…/webapp/portal` the **"document root"**,
+> which conflated three separate things and could put files at the wrong level — the exact harm this section
+> exists to prevent. The corrected vocabulary is:
+>
+> | Term | Value |
+> |---|---|
+> | **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` |
+> | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
+> | **Repository source-tree public web directory** | `portal/public` |
+> | **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** |
+>
+> **The decision recorded here fixes where the Milepost application tree lives on the server. It does NOT
+> establish which directory the web server is configured to serve** — that was never verified, and no server
+> has been inspected. Tracked as `U10` in `PHASE_1A_GAPS_AND_NEXT_SPRINT.md`.
+
+- **Approved Milepost production portal path** (where the Milepost application tree lives on the server):
   `public_html/8westit/webapp/portal`
-- **Installer / template working path:**
+- **Approved production installer directory** (installer / template working path):
   `public_html/8westit/webapp/portal/installers`
 - **8westit.com marketing / front site (separate product):**
   `public_html/8westit`
-- **Do NOT assume** `support.8westit.com` is served from `public_html/8westit/webapp` — it is served from <!-- allow-stale-path -->
+- **Do NOT assume** the Milepost application tree lives at `public_html/8westit/webapp` — it lives at <!-- allow-stale-path -->
   `…/webapp/portal`.
 - **Sibling-path implication:** the app resolves shared code via `../lib`, `../config`, etc. relative to
-  the **document root** (`…/webapp/portal`). That means `lib/`, `config/`, `cron/`, `db/` are expected to
-  sit as **siblings of the docroot under `…/webapp/portal/`** (i.e. `…/webapp/portal/lib`,
-  `…/webapp/portal/config`, …), *not* under `…/webapp/`. When uploading/zipping, preserve this level or the
-  `../lib` includes and the gitignored `config.php` (secrets) won't resolve.
+  `APP_ROOT` (defined in `portal/lib/bootstrap.php` as the parent of `portal/lib/`). That means `lib/`,
+  `config/`, `cron/`, `db/` and `public/` all sit **together under `…/webapp/portal/`** (i.e.
+  `…/webapp/portal/lib`, `…/webapp/portal/config`, `…/webapp/portal/public`, …), *not* under `…/webapp/`.
+  When uploading/zipping, preserve this level or the `../lib` includes and the gitignored `config.php`
+  (secrets) won't resolve. **This says nothing about which of those directories the vhost serves** — see the
+  correction note above.
 - **Other live infra (unchanged, for context):** real-time backend `milepost-rt` on the BTCPay VPS
   (`/opt/milepost`, `wss://rt.8westit.com/agent`); agents on Windows endpoints.
 
 **Path-safety rule for future work:** never place Milepost application files under `public_html/8westit`
-(that's the marketing site) or bare `public_html/8westit/webapp` (not the docroot). Milepost lives under <!-- allow-stale-path -->
-`public_html/8westit/webapp/portal`.
+(that's the marketing site) or bare `public_html/8westit/webapp` (which is *not* the approved Milepost <!-- allow-stale-path -->
+production portal path). Milepost lives under `public_html/8westit/webapp/portal`.
 
 ---
 
@@ -302,8 +339,13 @@ No urgent blocker was found that requires a code change before freezing.
    language/workflow clarity. Frankie + Mary approve Fable's changes (Opus does not gate them).
 3. **After Fable:** write the tech/admin capability matrix + onboarding runbook (§3.4), *then* add
    technicians.
-4. **Later (post-decision):** design a versioned, read-only Milepost → Mission Control summary API on the
-   existing signed `/api/svc/*` pattern (§4.2) — do not give Mission Control a Milepost login or DB access.
+4. **Later (post-decision, and NOT authorized here — a separate Mission Control project):** design a
+   versioned, read-only Milepost → Mission Control summary API on the existing signed `/api/svc/*` pattern
+   (§4.2). Never give Mission Control a Milepost **login**. **Do NOT read this as "remove its DB access"** —
+   Mission Control's existing **read-only database connection is live, load-bearing, and must remain
+   operational and untouched** (no writes, no job creation, no commands, no remote actions, no autonomous
+   remediation; no change to its DB user, grants, connection method, integration path, or consumed field
+   meanings). See `CLAUDE.md` → *Mission Control protection rules*.
 
 ---
 
@@ -319,6 +361,8 @@ Until the Fable review and the Mission Control identity decision are done, do **
   `ai.enabled`, `workspace.enabled`, `patch.enabled`, `winget.enabled`, `alerts.enabled`,
   `agent_update.enabled`) as a side effect of other work.
 - Enable / ship the Technician Workspace (Tier B) before it is reviewed.
-- Change deployment paths or assume a docroot other than `public_html/8westit/webapp/portal`.
+- Change deployment paths, or assume a Milepost production portal path other than
+  `public_html/8westit/webapp/portal`. (And do not assume the vhost DocumentRoot at all — it is **UNKNOWN —
+  requires read-only evidence supplied by Frankie**.)
 
 Documentation-only changes (like this file) remain fine.

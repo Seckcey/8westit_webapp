@@ -27,21 +27,30 @@ From [`../MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md`](../MISSION_CONTROL
   never the authoritative device record.
 - **Mission Control is the system of record for business/customer identity.** Customer identity **never** lands
   in Milepost's `users` table.
-- **Mission Control never writes to Milepost.** Read-only, always.
-- **Mission Control never actuates a device** — no command, script, patch, reboot, or remote-in.
+The authoritative rule:
+
+- Mission Control **currently retains its existing read-only connection to Milepost source data.**
+- That connection **must remain operational and read-only.**
+- Mission Control must receive **no Milepost write permission.**
+- Mission Control must receive **no job-creation, command, remote-action, or autonomous-remediation path.**
+- **Do not modify** its database user, grants, connection method, integration path, or the meanings of the
+  fields it consumes, during Milepost development.
+- **Future API migration is a separate Mission Control project and is not authorized here.**
 - **Customers never see raw internals** — no raw logs, KB lists, script bodies, job payloads, or tokens.
   Summaries only.
-- **Target end-state:** a versioned, HMAC-signed, **read-only server-to-server summary API** on the existing
-  `/api/svc/*` pattern. The customer's browser never touches Milepost.
 
-**Current-state note (SUPPLIED EVIDENCE, from the sprint brief):** Mission Control today has an **existing
-read-only database connection** to Milepost. That connection **must remain untouched** — permissions, schemas,
-identifiers, status meanings, timestamps, and archive behavior must not change. This document exists to make
-that coupling *explicit and safe*, and to define what Milepost may never break underneath it.
+**Current state (SUPPLIED EVIDENCE, from the founder brief — not inspected, not inferred):** Mission
+Control has an **existing, operational, read-only database connection** to Milepost source data. It is
+load-bearing and **must keep working.** This document exists to make that coupling *explicit and safe*, and
+to define what Milepost may never break underneath it.
 
-> The direct-DB coupling is a **transitional** state. The approved end-state (§6 Stage 3 of the identity
-> record) is the signed read-only API, which removes it. Both facts are true; do not "fix" one by breaking
-> the other.
+> **Do not read this as "the direct-DB coupling is temporary, so it is fine to disturb it."** A versioned,
+> HMAC-signed read-only summary API (**§6 item 2** / **§9 Stage 3** of the identity record) is a **proposal
+> for a separate
+> Mission Control project.** It is **not authorized, not scheduled, and not in scope here**, and no Milepost
+> work may assume it, prepare for it by changing the existing connection, or treat the current read-only DB
+> access as deprecated. Until that separate project is approved and delivered, **the read-only database
+> connection IS the integration**, and preserving it is a hard requirement.
 
 ---
 
