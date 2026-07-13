@@ -208,7 +208,10 @@ function Invoke-Verify([string]$signtool, [string]$artifact, [bool]$requireTimes
 # -- receipt --------------------------------------------------------------------------------------
 function New-Receipt([string]$path, [string]$signtool, [string]$provider, [string]$mode, [object[]]$results) {
   # Only reached after EVERY artifact verified. Never contains a credential.
-  $allVerified = ($results | Where-Object { $_.Verify.VerificationResult -ne 'verified' }).Count -eq 0
+  # Wrap in @() so .Count is valid even when the filter matches nothing (a bare pipeline emits $null, and
+  # $null.Count throws under Set-StrictMode -Version Latest).
+  $notVerified = @($results | Where-Object { $_.Verify.VerificationResult -ne 'verified' })
+  $allVerified = ($notVerified.Count -eq 0)
   $receipt = [ordered]@{
     receiptVersion  = '1.0.0'
     generatedAtUtc  = (Get-Date).ToUniversalTime().ToString('o')
