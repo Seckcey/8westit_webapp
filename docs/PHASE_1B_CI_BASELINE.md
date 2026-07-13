@@ -24,7 +24,7 @@ Control changes.
 
 | Trigger | Why |
 |---|---|
-| `pull_request` | Runs untrusted PR code with a **read-only token and no secrets** — the only safe way to test a contribution. |
+| `pull_request` | Runs untrusted PR code with a **read-only token and no exposed repository/environment secrets** — the only safe way to test a contribution. |
 | `push` to `main` | Proves `main` itself is green after a merge. |
 | `workflow_dispatch` | Manual re-run without pushing a commit. |
 
@@ -39,7 +39,8 @@ exactly the changes that quietly weaken them.
 `pull_request_target` runs with the **base repository's** token and secrets, in a context whose *code* a fork
 can influence. It is the single most common way CI gets compromised: a fork opens a PR, the workflow checks
 out the fork's code, and that code executes with the base repo's credentials. `pull_request` gives us the
-opposite: untrusted code, but a token that can do nothing and secrets that do not exist.
+opposite: untrusted code, but a `contents: read` token that can do nothing and no exposed
+repository/environment secrets.
 
 ### Concurrency
 
@@ -216,7 +217,7 @@ the 95-assertion pure agent harness.
 | Any portal page execution | `config.php`, DB | CI lints PHP; it never executes a page. |
 | Agent end-to-end / enrollment | a live portal, a real endpoint | No endpoint may be touched. |
 | RustDesk relay behavior | a running relay | Out of scope; no external service is contacted. |
-| AI / automation assistant | an AI provider key | CI carries **no secrets**. |
+| AI / automation assistant | an AI provider key | CI carries **no repository/environment secrets**. |
 | Mission Control anything | Mission Control | Never accessed, in CI or otherwise. |
 | MSI build / signing | WiX, a certificate | Explicitly prohibited. Authenticode remains a separate, unmet gate. |
 
