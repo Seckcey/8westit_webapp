@@ -1,0 +1,149 @@
+# Authenticode — Wider-Rollout Gate
+
+**Status:** **REQUIREMENT DOCUMENTED. NOT IMPLEMENTED. IMPLEMENTATION IS OUT OF SCOPE FOR PHASE 1A.**
+**Produced:** 2026-07-12, Phase 1A. Baseline commit `5a468f5`.
+
+> **Nothing in this document was implemented.** No certificate was obtained, requested, or configured. No
+> build script was changed. No signing was performed. This document defines the gate and the open decisions;
+> it does not open the gate.
+
+---
+
+## 1. Current state — VERIFIED (absence)
+
+**The Milepost agent ships completely unsigned today.**
+
+| Artifact | Signed? | Evidence |
+|---|---|---|
+| `agent-template-full.msi` | ❌ **No** | No `signtool`, `SignFile`, certificate, `.pfx`, or timestamp reference exists anywhere in `agent/**`. `agent/build-templates.ps1` does: `dotnet build` → SHA-256-verify the RustDesk installer → `wix build`. **There is no signing step.** |
+| `agent-template-lite.msi` | ❌ **No** | Same. |
+| `EightWestAgent.exe` (the Windows service) | ❌ **No** | `EightWestAgent.csproj` has no signing configuration, and no post-build signing step exists in any script. |
+| Any supporting DLL / module | ❌ **No** | Same. |
+
+The codebase **acknowledges this itself**: `agent/EightWestAgent/RustDeskManager.cs:100-103` reads
+*"…but only when it matches the pinned SHA-256 (**the MSI is unsigned**; a swapped/corrupted bundle must fall
+through to the verified download instead of running)."*
+
+**What protects integrity today:** SHA-256 pinning of the *downloaded* payloads (agent self-update in
+`Updater.cs:209-226`, RustDesk installer in `RustDeskManager.cs:138-156`), https-only downloads, host pinning,
+and `AllowAutoRedirect = false`.
+
+**What that does NOT provide** — and this is the gap:
+
+- **No proof of origin.** Nothing binds an MSI to 8 West IT, LLC. A recipient cannot verify who built it.
+- **A SHA-256 pin only protects a transfer whose expected hash you already trust.** It cannot authenticate a
+  file a technician or customer obtained any other way (email, a copied USB stick, a mirrored download page).
+- **Windows will warn.** SmartScreen / "Unknown Publisher" on install; Defender and third-party AV treat an
+  unsigned, service-installing, remote-control-bundling MSI as high-risk. Some enterprise environments
+  (WDAC / AppLocker / "signed installers only" policy) will simply **refuse to run it**.
+- **The build machine is the trust anchor.** Today, whoever can write to the installers directory can serve a
+  binary the fleet will install.
+
+---
+
+## 2. Definition of "wider rollout" (the gate's trigger)
+
+**Signing is MANDATORY before wider rollout.** "Wider rollout" means **any** of the following:
+
+1. Installing the agent on **any endpoint not owned and operated by 8 West IT itself** — i.e. the first
+   customer-owned machine.
+2. Distributing an MSI to **anyone outside 8 West IT staff** (a customer, a contractor, a technician outside
+   the company).
+3. Enabling **fleet-wide auto-update** (`agent_update.fleet_wide = true`).
+4. Publishing an installer at a **publicly reachable download URL** intended for self-service install.
+5. Onboarding endpoints at a scale where **manual per-machine verification is no longer practical.**
+
+### The dogfood exception (the only exception)
+
+Continuing to install and update the agent on **8 West IT's own endpoints** — the existing canary/dogfood
+machines — is permitted **unsigned**. This is deliberate: it is how the agent gets exercised. The exception is
+narrow, and it **ends at the first non-8-West endpoint.**
+
+---
+
+## 3. Requirements to satisfy the gate (all mandatory)
+
+### 3.1 What must be signed
+
+| # | Artifact | Requirement |
+|---|---|---|
+| R1 | Both MSI packages (`agent-template-full.msi`, `agent-template-lite.msi`) | Authenticode-signed. |
+| R2 | The Windows service executable (`EightWestAgent.exe`) | Authenticode-signed **before** it is packaged into the MSI. |
+| R3 | Every supporting executable module shipped by 8 West (any first-party `.dll`/`.exe` in the package) | Authenticode-signed. |
+| R4 | Any **future executable payload** — an updater stub, a helper, a bootstrapper, a self-extracting archive | Authenticode-signed. **This requirement is forward-looking on purpose:** a future payload must not slip in unsigned simply because it did not exist when this document was written. |
+| R5 | Third-party bundled binaries (e.g. the RustDesk installer) | Retain their **vendor's** signature; the SHA-256 pin stays as a second, independent check. **Do not re-sign third-party binaries.** |
+
+### 3.2 Timestamping
+
+| # | Requirement |
+|---|---|
+| R6 | **Every signature MUST be timestamped** by an RFC 3161 timestamp authority. |
+| R7 | Without a timestamp, every signature becomes invalid the moment the certificate expires — **including on already-installed endpoints and already-published MSIs.** A timestamped signature stays valid past certificate expiry. This is non-negotiable. |
+| R8 | The build must **fail** if timestamping fails. It must **never** silently produce an untimestamped signature (e.g. because the TSA was briefly unreachable). Retry, then fail loudly. |
+
+### 3.3 Private-key protection
+
+| # | Requirement |
+|---|---|
+| R9 | The signing private key **must not be exportable**, and **must never** be committed, emailed, put in CI logs, or stored in the repository. `.gitignore` must cover `*.pfx`, `*.p12`, `*.snk`, `*.key`. |
+| R10 | The key must live in **hardware or an equivalent HSM-backed service** — a FIPS-140-2 Level 2 hardware token, or a cloud signing service (e.g. an HSM-backed key vault). **This is not optional under current CA rules:** since June 2023, publicly trusted code-signing keys (OV and EV) **must** be generated and stored on certified hardware. A plain exportable `.pfx` on the build machine is no longer issuable for a public cert. |
+| R11 | Access to the signing key must be **restricted, attributable, and revocable** — a named person or a service identity, with an audit trail of who signed what and when. |
+| R12 | Key compromise must have a **documented response**: revoke, re-issue, re-sign, and re-publish. Note that revocation invalidates **untimestamped** signatures retroactively — another reason R6 is mandatory. |
+
+### 3.4 Build and release verification
+
+| # | Requirement |
+|---|---|
+| R13 | The release build must **verify its own output** before publishing: `signtool verify /pa /v <artifact>` (or equivalent) must pass on **every** shipped artifact. |
+| R14 | The build must **fail closed**. An unsigned or unverifiable artifact must **never** be published. No `--skip-signing` escape hatch on a release build. |
+| R15 | The release process must record the **signing certificate thumbprint** used, alongside the artifact's SHA-256, in the release notes / deploy record. |
+| R16 | The portal's installer directory must serve only verified artifacts. **Delete-then-upload remains the rule** (cPanel does not overwrite), so a stale unsigned MSI must not be left behind. |
+| R17 | The agent's existing SHA-256 pin for self-update **stays** after signing is introduced. Signing and hash-pinning are complementary, not alternatives. |
+
+### 3.5 Certificate rotation
+
+| # | Requirement |
+|---|---|
+| R18 | Track the certificate's expiry and begin renewal **well before** it (code-signing certs are typically 1–3 years; EV/OV hardware issuance is not same-day). |
+| R19 | Rotation must not break already-deployed agents — guaranteed by R6 (timestamping), which is why R6 is a hard requirement rather than a nicety. |
+| R20 | On rotation, update the recorded thumbprint (R15) and re-verify the published artifacts. |
+| R21 | Plan for **overlap**: the new certificate should be in place and test-signed *before* the old one expires. |
+
+### 3.6 Failure behavior (what "blocked" means in practice)
+
+| # | Requirement |
+|---|---|
+| R22 | A release build that cannot sign **fails**. It does not warn-and-continue. |
+| R23 | A release build that cannot timestamp **fails** (R8). |
+| R24 | A release build whose output fails `signtool verify` **fails** (R13). |
+| R25 | **An unsigned MSI must never reach the production installer directory** once the gate is in force. |
+| R26 | This gate is enforced by **process and (once CI exists) by CI**. Today there is **no CI at all**, so it is enforced by discipline alone — which is itself a documented weakness (see the gaps doc). |
+
+---
+
+## 4. Open questions — Mary and Frankie must decide before implementation
+
+**None of these were decided in Phase 1A. Implementation cannot start until they are.**
+
+| # | Decision | Notes / trade-off |
+|---|---|---|
+| D1 | **OV or EV code-signing certificate?** | **EV** gets immediate SmartScreen reputation (no "unknown publisher" warm-up period) and is the stronger signal for a security product installing a SYSTEM service. **OV** is cheaper but must *earn* SmartScreen reputation over time and installs may be warned about in the interim. For an RMM agent that bundles remote-control software, EV is the defensible choice. |
+| D2 | **Which CA / issuer?** | Cost, issuance lead time (EV identity validation for an LLC takes days-to-weeks), and hardware/HSM delivery all vary. |
+| D3 | **Where does the key live?** | Hardware token shipped to a person, vs. a cloud signing service (HSM-backed key vault + a signing API). A cloud service is far easier to automate in CI later; a physical token means signing can only happen where the token is. **This decision constrains D4.** |
+| D4 | **Who is allowed to sign, and from where?** | Today builds happen on Frankie's Windows workstation. Signing from a developer workstation with a hardware token works but does not scale and is a single point of failure. |
+| D5 | **Legal signing identity** | The certificate subject must match the legal entity: **8 West IT, LLC**. Confirm the exact registered name, address, and the verification contact the CA will call. |
+| D6 | **Does signing land before or after CI exists?** | R26 notes the gate is unenforceable by machine until there is CI. Building CI first makes the gate real; building signing first makes the artifacts trustworthy sooner. **Recommend: CI first (it is cheap and unblocks everything), then signing.** |
+| D7 | **Budget and timeline** | EV certificates plus hardware are a real recurring cost, and issuance is not instant. Wider rollout must be scheduled *after* issuance, not in parallel with it. |
+| D8 | **Do we sign the PowerShell scripts** the agent executes (script library / automations)? | Out of scope for this gate, but the same trust question will arise if script execution policy is ever tightened. Flagged, not decided. |
+
+---
+
+## 5. Summary
+
+- **The gate is CLOSED.** The agent is unsigned today — verified, not assumed.
+- **Dogfood on 8 West's own endpoints may continue** unsigned.
+- **The first customer endpoint requires signing.** So does fleet-wide auto-update, and any public download.
+- **Timestamping (R6–R8) and hardware key protection (R10) are the two requirements most likely to be
+  skipped under time pressure, and are the two most expensive to get wrong** — an untimestamped signature
+  breaks every deployed agent at certificate expiry, and a soft key undermines the entire exercise.
+- **Nothing here is implemented, and nothing may be implemented without Mary + Frankie approval on §4.**

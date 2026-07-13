@@ -1,0 +1,125 @@
+'use strict';
+
+/**
+ * DOCUMENTATION PATH VALIDATION — Phase 1A (test-only).
+ *
+ * Founder decision (2026-07-12): the sole approved Milepost production paths are
+ *
+ *     portal document root :  public_html/8westit/webapp/portal
+ *     installer directory  :  public_html/8westit/webapp/portal/installers
+ *
+ * "Any other portal document root or installer directory in active documentation is stale."
+ *
+ * This guard exists because at commit 5a468f5 essentially EVERY file in the repository stated the
+ * OLD layout (docroot `public_html/8westit/webapp`, installers `public_html/8westit/installers/`).
+ * That is the single most dangerous stale fact in the project: it puts files at the wrong level on
+ * a live server.
+ *
+ * Scope note: this checks ACTIVE DOCUMENTATION only. Runtime files (cron header comments,
+ * config.sample.php, migration comments, build-templates.ps1, portal/installers/README.txt) still
+ * carry the stale path and could not be corrected in Phase 1A, which is forbidden to modify runtime
+ * source. They are tracked in docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md and must be fixed in a runtime
+ * sprint. Widen ALLOWED_ROOTS in _helpers.js to cover them once that is done.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert');
+
+const { activeDocs, lines } = require('./_helpers');
+
+/** A line carrying this marker may quote a stale path deliberately (to warn against it). */
+const ALLOW_MARKER = '<!-- allow-stale-path -->';
+
+const APPROVED_DOCROOT = 'public_html/8westit/webapp/portal';
+const APPROVED_INSTALLERS = 'public_html/8westit/webapp/portal/installers';
+
+/**
+ * Paths that may legitimately appear in active docs.
+ *  - the two approved Milepost paths
+ *  - `public_html/8westit` — the MARKETING front site, a separate product (per the approved
+ *    identity decision record). It is not a Milepost portal path.
+ *  - bare `public_html` — a generic mention of the hosting root, claims no docroot.
+ */
+const ALLOWED = new Set([
+  APPROVED_INSTALLERS,
+  APPROVED_DOCROOT,
+  'public_html/8westit',
+  'public_html',
+]);
+
+/** Pull every `public_html…` path token out of a line. */
+function extractPaths(line) {
+  const matches = line.match(/public_html[A-Za-z0-9_\-./<>]*/g) || [];
+  // Strip trailing punctuation/separators that markdown prose glues on.
+  return matches.map((m) => m.replace(/[./`)*,;:]+$/, ''));
+}
+
+test('the approved production paths are actually stated somewhere in active documentation', () => {
+  const all = activeDocs()
+    .map((d) => d.text)
+    .join('\n');
+
+  assert.ok(
+    all.includes(APPROVED_DOCROOT),
+    `active documentation must state the approved portal docroot (${APPROVED_DOCROOT})`
+  );
+  assert.ok(
+    all.includes(APPROVED_INSTALLERS),
+    `active documentation must state the approved installer directory (${APPROVED_INSTALLERS})`
+  );
+});
+
+test('active documentation contains NO stale portal docroot or installer directory', () => {
+  const violations = [];
+
+  for (const doc of activeDocs()) {
+    for (const { n, line } of lines(doc.text, ALLOW_MARKER)) {
+      for (const p of extractPaths(line)) {
+        if (!ALLOWED.has(p)) {
+          violations.push(`${doc.relPath}:${n}  ->  ${p}`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    'Stale production path(s) found in active documentation.\n' +
+      `Approved docroot:    ${APPROVED_DOCROOT}\n` +
+      `Approved installers: ${APPROVED_INSTALLERS}\n` +
+      'Offending lines:\n  ' +
+      violations.join('\n  ') +
+      `\n\n(If a line must quote a stale path to warn against it, append "${ALLOW_MARKER}" to that line.)`
+  );
+});
+
+test('the known-stale docroot is never asserted as current in active documentation', () => {
+  // The specific historical error: `…/webapp` used AS the docroot (missing the /portal segment).
+  const violations = [];
+
+  for (const doc of activeDocs()) {
+    for (const { n, line } of lines(doc.text, ALLOW_MARKER)) {
+      // `public_html/8westit/webapp` NOT followed by `/portal`
+      if (/public_html\/8westit\/webapp(?!\/portal)/.test(line)) {
+        violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 120)}`);
+      }
+      // the old sibling installers directory
+      if (/public_html\/8westit\/installers/.test(line)) {
+        violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 120)}`);
+      }
+    }
+  }
+
+  assert.deepEqual(violations, [], `Stale docroot/installer claim(s):\n  ${violations.join('\n  ')}`);
+});
+
+test('the production installer template filenames are documented and unchanged', () => {
+  const all = activeDocs()
+    .map((d) => d.text)
+    .join('\n');
+
+  for (const name of ['agent-template-full.msi', 'agent-template-lite.msi']) {
+    assert.ok(all.includes(name), `active documentation must name the production template ${name}`);
+  }
+});

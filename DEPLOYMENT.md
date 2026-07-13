@@ -1,5 +1,19 @@
 # 8 West IT RMM — Deployment Guide
 
+> ## ⚠️ Partially superseded — read this first
+>
+> This guide is the **original green-field walkthrough**. Parts of it no longer match the founder-approved
+> production reality. It is retained because the step-by-step mechanics are still useful.
+>
+> **Corrections that override anything below:**
+>
+> | Topic | Authority |
+> |---|---|
+> | **Portal document root / installer directory** | Sole approved values are `public_html/8westit/webapp/portal` and `public_html/8westit/webapp/portal/installers`. See [`CLAUDE.md`](CLAUDE.md). |
+> | **milepost-rt host, IP, checkout path, reverse proxy** | This guide says `/opt/milepost-rt` behind Caddy; `CLAUDE.md` said `/opt/milepost` behind nginx-proxy. **The two disagree and neither is verified.** Do not act on either until the conflict is resolved — see [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md), which marks every field VERIFIED or UNKNOWN. |
+> | **Agent rollout** | The agent MSI is **unsigned**. Authenticode signing is a **mandatory gate** before any wider rollout: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md). |
+> | **Current state generally** | [`docs/PHASE_1A_VERIFIED_CURRENT_STATE.md`](docs/PHASE_1A_VERIFIED_CURRENT_STATE.md) is authoritative. |
+
 A complete, do-this-then-that walkthrough to take the system live at
 **support.8westit.com**. Plan ~60–90 minutes the first time.
 

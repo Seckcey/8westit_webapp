@@ -1,0 +1,120 @@
+# milepost-rt — Deployment Record (evidence-based)
+
+**Produced:** 2026-07-12, Phase 1A documentation-and-test-only sprint. Baseline commit `5a468f5`.
+
+> ## How to read this record
+>
+> **No server was entered. No service was probed. No DNS was resolved. No container was inspected.**
+> Every field below is sourced **only** from version-controlled Milepost files in this repository.
+>
+> That means this is a record of **what the repository claims**, not of what is running. A field marked
+> `REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED` means *"a Milepost file says this"* — it is **not** confirmation
+> that production matches. Where the repository is silent or self-contradictory, the field is **UNKNOWN** or
+> **CONFLICTING DOCUMENTATION**. **No field has been guessed.**
+>
+> **Do not assume the host's identity.** The repository *claims* the RT backend runs on a VPS that is also a
+> BTCPay Server host. Phase 1A **does not assert that as fact.** It is one documentation claim, unverified.
+
+---
+
+## 1. Field record
+
+| # | Field | Value | Evidence (file:line) | Status |
+|---|---|---|---|---|
+| 1 | **Hostname (public)** | `rt.8westit.com` | `CLAUDE.md` (pre-sprint):23; `DEPLOYMENT.md:33`; `realtime/PHASE1-SPEC.md:959`; `realtime/PROTOCOL.md:58` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 2 | **Agent WS endpoint** | `wss://rt.8westit.com/agent` | `realtime/PROTOCOL.md:58`; `portal/config/config.sample.php` (`realtime.agent_ws_url`) | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 3 | **IP address** | — | **No RT-host IP exists anywhere in the repository.** A repo-wide IPv4 grep returns only: loopback (`127.0.0.1`), RFC1918 sample telemetry (`10.0.0.x` in spec/test fixtures), `8.8.8.8` (used in `Worker.cs:965` purely as a UDP-connect trick to discover the local outbound interface), and two public-looking IPs in `portal/public/_style-preview.html:51-52` which are **fictional mockup data**. `DEPLOYMENT.md:33` leaves it as the literal placeholder *"(your VPS IP — same box as relay)"*. | **UNKNOWN** (confirmed absent from repo) |
+| 4 | **Service / container name** | `milepost-rt` | `realtime/deploy/docker-compose.nginx-proxy.yml:25,27`; `docker-compose.snippet.yml:13` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 5 | **Image** | None — **built from source**, `build: ../backend`; multi-stage `node:20-alpine` | `docker-compose.nginx-proxy.yml:26`; `realtime/backend/Dockerfile:4,15` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 6 | **Repository checkout path** | `/opt/milepost` **or** `/opt/milepost-rt` — **the two documents disagree** | `CLAUDE.md` (pre-sprint):21-22,78 says `/opt/milepost`; `DEPLOYMENT.md:274,280` says `/opt/milepost-rt` | **CONFLICTING DOCUMENTATION** |
+| 7 | **Compose file path** | `realtime/deploy/docker-compose.nginx-proxy.yml` (per `CLAUDE.md`) — but `realtime/deploy/docker-compose.snippet.yml` (Caddy) also exists and `DEPLOYMENT.md` presents *it* as the default | `CLAUDE.md` (pre-sprint):22-23,80 vs `DEPLOYMENT.md:299-340` | **CONFLICTING DOCUMENTATION** |
+| 8 | **Process manager** | Docker Compose; `restart: unless-stopped` | `docker-compose.nginx-proxy.yml:28`; `docker-compose.snippet.yml:15` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 9 | **systemd unit** | — | No systemd unit file exists in the repository. | **UNKNOWN** |
+| 10 | **Listening port** | `8090`, **`expose` only — never published to the host interface** (no `ports:` mapping in either compose file) | `docker-compose.nginx-proxy.yml:37-38`; `docker-compose.snippet.yml:22-23`; `Dockerfile:26` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 11 | **Persistent data path** | Host `realtime/backend/data` → container `/app/data`; SQLite cache `./data/milepost-rt.sqlite` (blank `SQLITE_PATH` ⇒ pure in-memory) | `docker-compose.nginx-proxy.yml:39-40`; `realtime/backend/.env.sample:21`; placeholder dir `realtime/backend/data/.gitkeep` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 12 | **Data criticality** | **Disposable.** The SQLite file is a cache. MySQL is the source of truth; the backend can be wiped with no data loss. | `realtime/PHASE1-SPEC.md:62-65`; `realtime/PROTOCOL.md:43-45` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 13 | **Container hardening** | `read_only: true` root filesystem + `tmpfs: [/tmp]` | `docker-compose.nginx-proxy.yml:41-43`; `docker-compose.snippet.yml:26-27` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 14 | **Reverse proxy** | **Two mutually exclusive options are committed.** (a) *nginx-proxy variant*: no proxy container of its own; joins an **existing** jwilder `nginx-proxy` + acme-companion via `VIRTUAL_HOST` / `VIRTUAL_HOST_NAME` / `VIRTUAL_PORT` / `LETSENCRYPT_HOST` labels on an `external: true` network. (b) *Caddy variant*: its own `caddy:2` container publishing `80:443`, reverse-proxying to `milepost-rt:8090`. `CLAUDE.md` says (a) is live; `DEPLOYMENT.md` presents (b) as default. | (a) `docker-compose.nginx-proxy.yml:32-36,46-49`; (b) `docker-compose.snippet.yml:28-38` + `realtime/deploy/Caddyfile:1-9` | **CONFLICTING DOCUMENTATION** |
+| 15 | **Docker network** | nginx-proxy variant: `external: true`, name placeholder `generated_default` ("set to your nginx-proxy network"). Caddy variant: internal named network `milepost`. | `docker-compose.nginx-proxy.yml:46-49`; `docker-compose.snippet.yml:37` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 16 | **TLS** | Let's Encrypt — via acme-companion (nginx-proxy variant) or Caddy auto-TLS (Caddy variant) | `docker-compose.nginx-proxy.yml:35`; `DEPLOYMENT.md:234-235,307,335` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 17 | **DNS relationship** | `rt.8westit.com` — an A record to the VPS. `DEPLOYMENT.md:33` says "same box as relay". **Not resolved** (passive lookup was not needed and was not performed). | `DEPLOYMENT.md:33`; `realtime/PHASE1-SPEC.md:959` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 18 | **Host's other role** | `CLAUDE.md` (pre-sprint):21 **claims** *"a VPS that is the user's BTCPay Server host"*. `DEPLOYMENT.md:299-313` instead describes a box also running a RustDesk relay at `/opt/rustdesk`. | `CLAUDE.md` (pre-sprint):21; `DEPLOYMENT.md:58,299-313` | **CONFLICTING DOCUMENTATION — do not assert either as fact** |
+| 19 | **Environment variables (NAMES ONLY)** | `PORT`, `BIND`, `WS_PATH`, `PORTAL_BASE_URL`, `MILEPOST_SERVICE_SECRET`, `SERVICE_REPLAY_WINDOW_SECS`, `PING_INTERVAL_SECS`, `HELLO_TIMEOUT_SECS`, `DEFAULT_METRICS_INTERVAL_SECS`, `WATCHING_METRICS_INTERVAL_SECS`, `VERIFY_CACHE_TTL_SECS`, `METRICS_SNAPSHOT_THROTTLE_SECS`, `PORTAL_MAX_WRITE_RPS`, `WS_BUFFER_HIGH_WATER`, `MAX_WS_PAYLOAD_BYTES`, `RESULT_FALLBACK_GRACE_SECS`, `SQLITE_PATH`, `LOG_LEVEL` (+ proxy labels in the nginx-proxy variant) | `realtime/backend/.env.sample:1-22`; `docker-compose.nginx-proxy.yml:31-36` | REPOSITORY-VERIFIED, PRODUCTION-UNVERIFIED |
+| 20 | **Secrets on the host** | `MILEPOST_SERVICE_SECRET` only. **No DB credentials** — the backend has no database driver. Values are **not** in the repo and were not read. | `realtime/backend/package.json` (deps: `ws`); `.env.sample` | REPOSITORY-VERIFIED |
+| 21 | **Is it running right now?** | — | Cannot be determined without probing, which is forbidden. Polling masks a dead backend, so "no complaints" is not evidence. | **UNKNOWN** |
+| 22 | **Deployed commit on the host** | — | No evidence in the repository. | **UNKNOWN** |
+| 23 | **Backup / restore** | None documented — and by design none is needed (see #12). | — | **UNKNOWN** (no procedure documented) |
+| 24 | **Monitoring / alerting on the RT service** | `GET /healthz` exists as a health probe route. Whether anything actually watches it: no evidence. | `realtime/PROTOCOL.md:335` | Route: REPOSITORY-VERIFIED · Monitoring: **UNKNOWN** |
+
+---
+
+## 2. Deployment procedure (as documented — NOT executed, NOT verified)
+
+From `CLAUDE.md` (pre-sprint):78-81. **Reproduced as documentation. Phase 1A did not run any of it.**
+
+```
+# On the VPS:
+cd /opt/milepost                                     # ← path CONFLICTS with DEPLOYMENT.md (/opt/milepost-rt)
+git checkout origin/main -- <changed file>           # a plain `git pull` is documented to abort, because
+                                                     # docker-compose.nginx-proxy.yml was hand-created on the
+                                                     # host and only later committed
+cd realtime/deploy
+docker compose -f docker-compose.nginx-proxy.yml up -d --build milepost-rt
+
+# If rt.8westit.com returns 503:
+docker kill -s HUP nginx-gen
+```
+
+**A standing warning, preserved because it has bitten before:** the `milepost-rt` backend **must be
+redeployed for any backend change**. Metrics keep flowing from the old container, so a forgotten redeploy is
+silent.
+
+---
+
+## 3. Rollback procedure (as documented — NOT executed, NOT verified)
+
+Two independent mechanisms, both documented:
+
+1. **Config-flag rollback — no server access required.** Set `realtime.enabled = false` in the portal's
+   `config.php`. Agents drop the WebSocket within one heartbeat and revert to pure polling.
+   — `DEPLOYMENT.md:384-387`; `realtime/backend/README.md:171-174`.
+2. **Stop-the-container rollback — server access required.** `docker compose stop milepost-rt`. Agents detect
+   the dead socket in ~45 s and keep polling.
+   — `DEPLOYMENT.md:388-389`; `realtime/backend/README.md:174-176`.
+
+Both documents state that **nothing in MySQL depends on the backend**, so neither rollback risks data loss.
+
+**Not documented anywhere:** a code-level rollback (e.g. redeploy a previous commit/tag), a documented
+health-check-and-verify step after deploy, or any restore procedure. **UNKNOWN.**
+
+---
+
+## 4. Resource ownership
+
+| Resource | Ownership |
+|---|---|
+| `milepost-rt` container | **Milepost-only** |
+| `realtime/backend/data` volume (SQLite cache) | **Milepost-only**, disposable |
+| `MILEPOST_SERVICE_SECRET` | **Milepost-only** |
+| `rt.8westit.com` DNS name + its TLS certificate | **Milepost-only** |
+| The VPS host itself | **SHARED (claimed).** The repository claims the box also runs other services. **Which ones is CONFLICTING DOCUMENTATION** (BTCPay per `CLAUDE.md`; a RustDesk relay per `DEPLOYMENT.md`). Treat the host as shared and act with corresponding care. |
+| The reverse proxy (nginx-proxy **or** Caddy) | **SHARED (claimed)** in the nginx-proxy variant — it is an *existing*, externally-managed proxy that Milepost merely joins. Changing it could affect co-tenant services. |
+| Mission Control resources | **NOT APPLICABLE — out of bounds. Never inspected, never touched, never inferred from.** |
+
+---
+
+## 5. What must be supplied to complete this record
+
+Phase 1A cannot close these fields without violating its scope. Each needs **read-only output explicitly
+supplied by Frankie** (sanitized — no secrets, no `.env` values):
+
+| Field | Exact read-only command whose output would resolve it |
+|---|---|
+| #3 IP, #6 checkout path | `pwd` in the checkout, and the host's public IP as Frankie chooses to disclose it |
+| #7 compose file, #14 proxy | `docker compose ls` and/or `docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' milepost-rt` |
+| #21 running?, #22 deployed commit | `docker ps --filter name=milepost-rt` and `git -C <checkout> rev-parse HEAD` |
+| #18 host role | Frankie simply stating what else the box runs |
+| #24 monitoring | Whether anything polls `/healthz` |
+
+Until then these stay **UNKNOWN** or **CONFLICTING DOCUMENTATION**. They are deliberately **not** filled with
+inferences.

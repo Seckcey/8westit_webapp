@@ -67,7 +67,27 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
 
 ### B. Portal (HostGator)
 1. Copy `portal/config/config.sample.php` → `portal/config/config.php` and fill in the DB credentials, a random `app_secret` (`php -r "echo bin2hex(random_bytes(32));"`), your `base_url`, and (later) the RustDesk relay settings.
-2. Upload the portal. **Recommended:** put the project *above* `public_html` and point the domain/subdomain's document root at `portal/public`. If you can't change the docroot, upload the **contents of `portal/public/`** into `public_html` and the `config/`, `lib/`, `db/` folders **one level above** `public_html`, then change `require __DIR__ . '/../lib/...'` paths accordingly (or just keep the folder structure and set a subdomain docroot — easiest).
+2. Upload the portal.
+
+   **The sole approved production layout (8 West IT, `support.8westit.com`):**
+
+   | | Path |
+   |---|---|
+   | Portal document root | `public_html/8westit/webapp/portal` |
+   | Installer directory | `public_html/8westit/webapp/portal/installers` |
+
+   The app resolves shared code with `../lib`, `../config`, … **relative to the document root**, so `lib/`,
+   `config/`, `cron/`, and `db/` must sit as **siblings of the docroot**, i.e. under
+   `public_html/8westit/webapp/portal/`. Preserve that level when zipping/uploading, or the includes and the
+   gitignored `config.php` will not resolve.
+
+   > ⚠️ Some **runtime files still contain an older, stale path in their header comments**
+   > (`portal/cron/*.php`, `portal/config/config.sample.php`, `agent/build-templates.ps1`,
+   > `portal/installers/README.txt`). **Those comments are wrong.** Trust the table above. They are tracked
+   > for correction in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+
+   *(For a generic self-host that is not 8 West's production: put the project above the web root and point
+   the docroot at `portal/public`.)*
 3. Make sure the subdomain has SSL (cPanel → SSL/TLS, free Let's Encrypt). The app forces HTTPS.
 4. Visit `https://support.8westit.com/setup.php` and create your admin login. (Setup self-disables afterward; you may delete the file.)
 
