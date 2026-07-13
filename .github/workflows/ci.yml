@@ -1,24 +1,31 @@
 # Milepost CI — Phase 1B baseline.
 #
 # This workflow is TEST-ONLY. It runs the guards and the safe test suites that already exist in this
-# repository. It has no deployment path, no secrets, and no route to production.
+# repository. The current workflow contains no deployment steps, no protected environment, no approved
+# production destination, and references no repository or environment secret.
 #
 # It is deliberately boring, and the constraints below are load-bearing. See
 # docs/PHASE_1B_CI_BASELINE.md for the reasoning, and tests/repo/ci_workflow.test.js for the guard that
-# enforces these properties on every run — so this file cannot quietly become a deployment workflow later.
+# blocks known dangerous mutations of this file. That guard is a backstop, not a replacement for human
+# review: a static scanner cannot recognise every dynamically constructed command or hostname.
 #
 #   - Triggers: pull_request, push to main, workflow_dispatch. NOTHING else.
 #     `pull_request_target` is BANNED: it runs with the base repo's token and secrets in a context a fork
-#     can influence. `pull_request` runs untrusted code with a read-only token and no secrets, which is the
-#     only safe way to test a PR.
+#     can influence. `pull_request` runs untrusted code with a read-only token and no exposed
+#     repository/environment secrets, which is the only safe way to test a PR.
 #   - Permissions: contents: read at the workflow level. Nothing writes.
-#   - No `secrets.*` is referenced anywhere. There is nothing here for a leak to leak.
+#   - No repository or environment secret is referenced. GitHub still injects an automatic GITHUB_TOKEN,
+#     but it is limited to contents: read, persist-credentials: false keeps checkout from storing it in the
+#     workspace git config, and the guard rejects any deliberate `${{ github.token }}` / `secrets.*` use.
 #   - GitHub-hosted runners only. A self-hosted runner would execute untrusted PR code on 8 West hardware.
-#   - Actions are pinned to full commit SHAs. A tag is mutable; a SHA is not.
+#   - Actions are pinned to full commit SHAs. A tag is mutable; a SHA is not (the pinned commit itself
+#     still has to be a commit you trust).
 #   - No caches and no artifacts in this baseline — both are cross-run state, and neither is needed yet.
 #   - No `continue-on-error`, no `|| true`. A failing test must fail the build.
 #
-# CI passing does NOT authorize deployment. Merging is not deployment. Nothing here touches production.
+# GitHub-hosted jobs can still make ordinary dependency-download network traffic (npm, NuGet) — that is
+# normal and distinct from infrastructure access. CI passing does NOT authorize deployment. Merging is not
+# deployment.
 
 name: Milepost CI
 
@@ -92,7 +99,9 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts
 
-      # The tests bind 127.0.0.1 only and mock the portal client. Nothing leaves the runner.
+      # The tests bind 127.0.0.1 only and mock the portal client — they make no Milepost, Mission Control,
+      # database, relay, or production-endpoint connection. (npm's dependency downloads during install are
+      # ordinary package traffic, not infrastructure access.)
       - name: Run real-time backend tests
         shell: bash
         working-directory: realtime/backend

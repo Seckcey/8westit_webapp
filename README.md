@@ -159,8 +159,9 @@ guards (documentation, stale paths, secrets, mobile UX, CI safety), the real-tim
 syntax lint, and the Windows agent build plus its 95-assertion harness. A final `ci-gate` job fails unless
 every one of them succeeded.
 
-**CI is test-only.** It carries no secrets, runs only on GitHub-hosted runners with a read-only token, and
-has no deployment path — **passing CI does not authorize deployment, and merging is not deployment.** Design,
+**CI is test-only.** It references no repository or environment secret, runs only on GitHub-hosted runners
+with a read-only token, and contains no deployment step — **passing CI does not authorize deployment, and
+merging is not deployment.** Design,
 rationale, exact commands, and what is deliberately excluded (anything needing a database, credentials, a
 live server, or Mission Control): **[`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_1B_CI_BASELINE.md)**.
 

@@ -1,7 +1,8 @@
 # Phase 1B — CI Baseline
 
 **Produced:** 2026-07-13. Branch `phase-1b-ci-baseline`, cut from `main` @ `4ab7431`.
-**Status of the workflow: TEST-ONLY.** It has no deployment path, no secrets, and no route to production.
+**Status of the workflow: TEST-ONLY.** The current workflow contains no deployment step, no protected
+environment, and no approved production destination, and it references no repository or environment secret.
 
 ---
 
@@ -56,11 +57,19 @@ That is the whole grant. Every other scope is withheld by omission — no `actio
 `pull-requests`, `packages`, `deployments`, or `id-token` write. The `ci-gate` job holds
 `permissions: {}` — literally nothing.
 
-### Why no secrets are available
+### Secrets and the automatic token
 
-**No `${{ secrets.* }}` is referenced anywhere.** A `pull_request` run from a fork must have nothing worth
-stealing. The moment CI carries a secret, every PR author becomes someone you are trusting with it. There
-is nothing here to leak, and the guard test fails the build if that ever changes.
+**No repository or environment secret is referenced anywhere** — no `${{ secrets.* }}`. That matters most
+for a fork `pull_request`: exposing a secret to it would be trusting every PR author with it.
+
+Be precise about what still exists: GitHub **always** injects an automatic `GITHUB_TOKEN` / `github.token`
+into a workflow, even when no `secrets.*` is used. Here that token is limited to **`contents: read`**, and
+`persist-credentials: false` on every checkout keeps it out of the workspace git config where a later step
+could read it. The workflow must not *deliberately* hand that token to a command or a custom env var either
+— the guard rejects `${{ github.token }}`, `${{ toJSON(secrets) }}`, and `secrets.*` in any form. So the
+accurate statement is not "there are no secrets" but: **no repository/environment secret is exposed, and
+the one token that always exists is read-only and is not surfaced into commands.** The guard fails the
+build if any of that changes.
 
 ### Why self-hosted runners are prohibited
 
@@ -147,8 +156,10 @@ npm ci --ignore-scripts
 npm test          # -> node --test   (53 tests)
 ```
 
-The tests bind `127.0.0.1` only and mock the portal client. Nothing leaves the runner. No production server
-is started; no Milepost, Mission Control, database, relay, or production endpoint is contacted.
+The tests bind `127.0.0.1` only and mock the portal client. No production server is started, and **no
+Milepost, Mission Control, database, relay, or production-endpoint connection is made.** (The install step
+does download the locked dependencies from the public npm registry — ordinary package traffic, distinct
+from infrastructure access.)
 
 ### `php-lint`
 
@@ -228,7 +239,15 @@ dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release
 ## 8. Failure-handling policy
 
 - **No `continue-on-error`. No `|| true`. No `set +e`.** A failing test fails the build. There is no
-  mechanism in this workflow that can turn red into green, and the guard test enforces that.
+  mechanism in this workflow that can turn red into green, and the guard test enforces that (including the
+  PowerShell equivalents — `$ErrorActionPreference` set to `SilentlyContinue`/`Continue`/`Ignore`, and
+  `-ErrorAction SilentlyContinue`).
+- **The security guards fail CLOSED in CI.** The secret / prohibited-artifact scan needs the branch's change
+  set (diffed against the base). If that base can't be resolved, or a git command fails, the guard **errors**
+  rather than skipping — so on a fork PR, where the scan matters most, it can never silently vanish while CI
+  stays green. Locally (not CI), a genuinely missing git may still skip so developers aren't blocked. The
+  base ref GitHub provides (`GITHUB_BASE_REF`) is preferred and is passed as a git *argument*, never
+  interpolated into a shell.
 - If CI fails because of **CI or test infrastructure**, fix the CI/test/doc files.
 - If CI fails because **runtime code genuinely fails**, that is a finding. **Do not fix runtime code to make
   CI green** without an approved sprint — report it as a blocker.
@@ -240,8 +259,10 @@ Stated plainly, because it is the assumption that gets people hurt:
 
 - **CI passing does not authorize deployment.**
 - **Merging is not deployment.** No production system, server, or endpoint receives anything by merging.
-- This workflow has **no deployment path at all** — no SSH, no rsync, no FTP, no cPanel, no publish step, no
-  environment, no secret. It could not deploy if someone asked it to.
+- **The current workflow contains no deployment step** — no SSH, no rsync, no FTP, no cPanel, no publish
+  step, no protected environment, no approved production destination, and no secret. Adding one would take a
+  new PR, which CI runs; the guard blocks the *known* dangerous forms, but a static scanner is a backstop,
+  not a substitute for human review — it cannot recognise every command a future PR might construct.
 - **Authenticode signing remains mandatory before any wider agent rollout.** CI compiles the agent; it does
   not sign it, package it, or ship it.
 
@@ -260,7 +281,14 @@ Stated plainly, because it is the assumption that gets people hurt:
 7. Do not add caches or artifacts without stating the reason and the risk.
 
 `tests/repo/ci_workflow.test.js` enforces most of the above automatically, and it self-tests: it carries
-synthetic **must-catch** fragments (a reformatted `pull_request_target`, a secret reference, a write
-permission, an unpinned action, `|| true`, an `rsync` hidden behind an inline `#`, a production hostname, a
-DB service, a PR-title shell injection) and **must-ignore** fragments (this workflow's own comments, which
-necessarily name every banned thing). A guard nobody has attacked is a guess.
+synthetic **must-catch** fragments (a quoted / flow-style / reformatted `pull_request_target`, a top- or
+job-level `write-all`, `toJSON(secrets)` / `${{ github.token }}`, an unpinned action, `|| true`, PowerShell
+`SilentlyContinue`, a mutating `gh api`, an `rsync` hidden behind an inline `#`, a production hostname, a DB
+service, a PR-title shell injection) and **must-ignore** fragments (this workflow's own comments, which
+necessarily name every banned thing; read-only `gh api`; approved triggers in quoted/flow form). A guard
+nobody has attacked is a guess.
+
+**The guard is a backstop, not a replacement for human security review.** It blocks the *known* dangerous
+mutations in the surface forms they take. A static scanner cannot recognise every command or hostname a
+future PR could assemble dynamically (e.g. a host name concatenated from shell variables), so review still
+matters — the guard's job is to make the common, easy-to-miss weakenings fail loudly.
