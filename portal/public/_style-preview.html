@@ -16,7 +16,13 @@
       <span class="brand-name">Milepost <small>by 8 West IT</small></span>
     </span>
   </a>
-  <nav class="topnav">
+  <!-- Mirrors layout_header() in portal/lib/render.php: the toggle and the nav id must stay in
+       sync with it, or this preview stops representing the real header. Without them the nav
+       is display:none at <=780px with no way to reopen it. -->
+  <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="topnav" aria-label="Open menu">
+    <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+  </button>
+  <nav class="topnav" id="topnav">
     <a href="#">Dashboard</a><a href="#">Clients</a><a href="#">Deploy&nbsp;Agent</a><a href="#">Users</a>
     <div class="theme-toggle" role="group" aria-label="Appearance">
       <button type="button" data-theme-set="light" title="Light">&#9728;</button>

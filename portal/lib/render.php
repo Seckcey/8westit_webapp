@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260706c');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260713a');
 
 /**
  * Technician Workspace (Phase 5, Tier B) master switch. DEFAULT OFF: a missing config block, a
@@ -61,7 +61,10 @@ function layout_header(string $title, ?array $user): void
       <span class="brand-name">Milepost <small>by 8 West IT</small></span>
     </span>
   </a>
-  <nav class="topnav">
+  <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="topnav" aria-label="Open menu">
+    <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+  </button>
+  <nav class="topnav" id="topnav">
     <a href="index.php">Dashboard</a>
     <a href="clients.php">Clients</a>
     <?php $openAlerts = $u ? alerts_open_count() : 0; ?>
