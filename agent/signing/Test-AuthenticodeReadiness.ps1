@@ -144,6 +144,44 @@ try {
   }
   Ok 'digest evidence parses as SHA256 from real signtool output (exe + MSI)'
 
+  # 8c. Emit + validate a machine-readable ARTIFACT RECORD for the signed Lite MSI - the truthful
+  #     evidence immutable enrollment delivery (Phase 1D) consumes: variant + filename/path identity
+  #     (anchored to the signing manifest), byte size, SHA-256, and signature evidence. This is additive
+  #     and does NOT weaken or bypass any Phase 1C fail-closed rule; the record is ephemeral (temp dir,
+  #     cleaned up) and carries no secret. The same record shape applies to the Full variant.
+  Step 'Emitting + validating the immutable-delivery artifact record (manifest-anchored)'
+  $manifestObj = Get-Content (Join-Path $signingDir 'signing-manifest.json') -Raw | ConvertFrom-Json
+  $liteEntry = $manifestObj.artifacts | Where-Object {
+    $_.party -eq 'first-party' -and $_.type -eq 'msi' -and (Split-Path -Leaf $_.pathTemplate) -eq 'agent-template-lite.msi'
+  } | Select-Object -First 1
+  if (-not $liteEntry) { throw 'signing manifest has no first-party agent-template-lite.msi installer entry' }
+
+  $sig = Get-AuthenticodeSignature -LiteralPath $liteMsi
+  $record = [ordered]@{
+    variant   = 'lite'
+    filename  = Split-Path -Leaf $liteMsi
+    sizeBytes = [int64](Get-Item -LiteralPath $liteMsi).Length
+    sha256    = ((Get-FileHash -LiteralPath $liteMsi -Algorithm SHA256).Hash.ToLowerInvariant())
+    signature = [ordered]@{
+      digestAlgorithm = 'SHA256'
+      signerSubject   = [string]$sig.SignerCertificate.Subject
+      thumbprint      = [string]$sig.SignerCertificate.Thumbprint
+      timestamped     = $false
+    }
+  }
+  # Truthful-record checks: manifest-anchored filename identity, positive size, 64-hex SHA, 40-hex signer.
+  if ($record.filename -ne (Split-Path -Leaf $liteEntry.pathTemplate)) { throw 'artifact record filename does not match the manifest entry' }
+  if ($record.sizeBytes -le 0) { throw 'artifact record size is not positive' }
+  if ($record.sha256 -notmatch '^[a-f0-9]{64}$') { throw 'artifact record SHA-256 is malformed' }
+  if ($record.signature.thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw 'artifact record signer thumbprint is malformed' }
+  $recordPath = Join-Path $work 'artifact-record.json'
+  ($record | ConvertTo-Json -Depth 5) | Set-Content -Path $recordPath -Encoding UTF8
+  $rrjson = Get-Content $recordPath -Raw
+  foreach ($needle in @('password', 'privatekey', 'pfx', 'BEGIN PRIVATE KEY', 'enrollkey', 'client_secret')) {
+    if ($rrjson -match [regex]::Escape($needle)) { throw "artifact record contains forbidden material: $needle" }
+  }
+  Ok 'artifact record is truthful, manifest-anchored, and secret-free'
+
   # 9. Receipt sanity: exists, parses, and carries NO secret material.
   Step 'Validating the receipt'
   if (-not (Test-Path $receipt)) { throw 'receipt not written' }

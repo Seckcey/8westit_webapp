@@ -234,3 +234,13 @@ Do not implement production signing without Mary + Frankie approval; do not wide
   signing**, and a self-signed test cert creates no public trust. Two things still block wider rollout:
   procuring a real certificate (Artifact Signing recommended) and the **enrollment-delivery migration** off
   the byte-patched path — each its own approval-gated sprint.
+
+- **Phase 1D implemented the enrollment-delivery migration behind a DEFAULT-OFF switch.** The immutable
+  path (`installer_delivery.mode = 'immutable'`) delivers a **byte-for-byte unmodified** MSI via a signed
+  deployment-share token → short-lived install ticket → verbatim artifact stream →
+  `msiexec ENROLLKEY=<key> PORTAL=<url>`; the raw enrollment key never appears in a URL, the generated
+  `.cmd`, HTML/JS, logs, or audit details. **Production stays in `legacy` byte-patch mode by default**
+  (flipping to immutable is a release — Prompt-2, approval-gated). No production certificate exists;
+  production installers are unsigned; **the wider-rollout gate remains CLOSED.** Token logic lives only in
+  `portal/lib/installer_delivery.php`. See
+  [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).

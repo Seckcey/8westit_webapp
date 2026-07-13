@@ -44,6 +44,15 @@ Requirements and the closed gate: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GAT
   holds only `Endpoint` / `CodeSigningAccountName` / `CertificateProfileName` / `CorrelationId` and **must
   contain no credentials.** Production `ArtifactSigning` is refused in Phase 1C.
 
+## Phase 1D consumes this manifest as artifact evidence
+
+Immutable enrollment delivery (Phase 1D) uses `signing-manifest.json` as the **authoritative artifact
+evidence**: the portal resolves the installer for a deployment's variant by matching the filename against a
+first-party installer entry here, then streams that exact file **byte-for-byte unchanged** and verifies its
+size + SHA-256. Signed artifacts must remain byte-identical during delivery. Production still delivers in
+**legacy** mode, no production certificate exists, and the wider-rollout gate stays CLOSED. See
+[`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](../../docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
+
 ## Immutable-MSI rule (non-negotiable)
 
 A signed MSI is immutable — **any byte changed after signing invalidates the signature.** The portal's

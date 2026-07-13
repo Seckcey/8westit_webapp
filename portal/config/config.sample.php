@@ -31,6 +31,30 @@ return [
     // Require HTTPS for all portal + API traffic (leave true in production).
     'force_https' => true,
 
+    // --- Installer delivery (Phase 1D — immutable enrollment delivery) ---
+    // Controls how the deployment link delivers the agent installer.
+    //
+    //   'legacy'    (DEFAULT, unchanged production behavior): download.php byte-patches the real
+    //               64-hex enrollment key into a placeholder inside the template MSI and streams the
+    //               patched bytes. Simple, but it MUTATES the MSI — incompatible with a signed MSI.
+    //
+    //   'immutable' (Phase 1D): the deployment link carries a signed deployment-SHARE token (never the
+    //               raw key). The portal issues a short-lived install TICKET, hands out a small .cmd
+    //               bootstrap, and the bootstrap fetches the manifest + the EXACT, UNMODIFIED MSI over
+    //               ticket-authenticated endpoints, verifies size/SHA-256 (and, when required,
+    //               Authenticode), then runs `msiexec ENROLLKEY=<key> PORTAL=<url>`. NO MSI byte changes.
+    //
+    // Leave 'legacy' until the immutable path is validated in production. Prompt 2 flips this.
+    // 'legacy' remains available as a rollback during migration.
+    'installer_delivery' => [
+        'mode'                       => 'legacy',        // 'legacy' | 'immutable'
+        'install_ticket_ttl_seconds' => 1800,            // install-ticket lifetime; HARD max 3600 (60 min)
+        'require_authenticode'       => false,           // when true, the bootstrap fails closed unless the
+                                                         //   MSI is Authenticode-valid with an allowed signer
+        'expected_publisher'         => '8 West IT, LLC', // required signer subject substring (when required)
+        'allowed_thumbprints'        => [],              // allowed 40-hex signer thumbprints (when required)
+    ],
+
     // --- RustDesk self-hosted relay (your $5 VPS) ---
     // Agents are configured to use this relay; the portal deep-links into it.
     'rustdesk' => [

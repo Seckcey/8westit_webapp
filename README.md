@@ -155,11 +155,20 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 ## Continuous integration
 
 Every pull request and every push to `main` runs **[Milepost CI](.github/workflows/ci.yml)**: the repository
-guards (documentation, stale paths, secrets, mobile UX, CI safety, Authenticode readiness), the real-time
-backend tests, a PHP syntax lint, the Windows agent build plus its 95-assertion harness, and an
-**Authenticode readiness** job that signs + verifies the agent and a Lite MSI with a **disposable
-self-signed certificate** (no production certificate, nothing published) and proves that byte-patching a
-signed MSI breaks its signature. A final `ci-gate` job fails unless every one of them succeeded.
+guards (documentation, stale paths, secrets, mobile UX, CI safety, Authenticode readiness, immutable
+enrollment delivery), the real-time backend tests, a PHP syntax lint plus the DB-free immutable-delivery
+unit tests, the Windows agent build plus its 95-assertion harness, and an **Authenticode readiness** job
+that signs + verifies the agent and a Lite MSI with a **disposable self-signed certificate** (no production
+certificate, nothing published), proves that byte-patching a signed MSI breaks its signature, and runs the
+Pester tests for the immutable installer bootstrap. A final `ci-gate` job fails unless every one of them
+succeeded.
+
+**Immutable enrollment delivery (Phase 1D)** adds an optional installation path that delivers the agent MSI
+**byte-for-byte unmodified** (signed-artifact compatible): a deployment-share token → a short-lived install
+ticket → a verbatim artifact stream → `msiexec ENROLLKEY=<key> PORTAL=<url>`. It ships **default-off**;
+production stays in the legacy byte-patch mode, no production certificate exists, and the Authenticode
+wider-rollout gate remains closed. Details:
+**[`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md)**.
 
 **CI is test-only.** It references no repository or environment secret, runs only on GitHub-hosted runners
 with a read-only token, and contains no deployment step — **passing CI does not authorize deployment, and
