@@ -205,6 +205,16 @@ stale.** Production installer template filenames are exactly `agent-template-ful
   explicitly ask for a milestone audit between major updates. Fable is **not** a per-PR or per-sprint merge
   prerequisite; do not make Milepost CI or a merge conditional on a Fable review. (Fable audits already
   performed remain valid history.)
+- **Two-prompt deployment workflow.** Once an approved sprint is pushed to GitHub, routine completion should
+  take at most two Opus prompts: **(1)** implement, push, and get green PR CI; **(2)** merge, deploy, and
+  complete acceptance. Mary may authorize the routine merge and deployment after reviewing the result —
+  without a repeated Frankie approval for the **same unchanged head and scope**. **Documentation-, test-, and
+  CI-only work is deployed when it is merged to `main` and its push-to-`main` CI is green** (no application
+  server step). **Do not build ceremonial approval loops.** Stop for another approval only on a **material
+  blocker**: changed/unexpected scope, head movement after review, red CI without an isolated diagnosis,
+  destructive or irreversible database work, credential exposure or rotation, an uncertain production
+  destination, a missing rollback for a risky runtime deployment, Mission Control boundary risk, endpoint
+  fleet expansion, or another genuinely high-impact action.
 
 ## The Authenticode wider-rollout gate (blocking)
 

@@ -280,24 +280,80 @@ test('M1: no GitHub Actions event can report the security guards as skipped', ()
   }
 });
 
-test('M1 integration: the current PR run returns the full seven-file branch change set (real git)', () => {
-  // Uses the REAL git against this repo, simulating a pull_request whose base is origin/main. This is the
-  // scenario the live CI executes. Skips only if origin/main isn't locally resolvable.
+/**
+ * REAL-GIT INTEGRATION — event-agnostic.
+ *
+ * The retired version of this test simulated a pull_request whose base was `git rev-parse origin/main`, and
+ * asserted a hard-coded seven-file set. That was valid only on the ORIGINAL PR branch. On the push-to-main
+ * run (push CI #29247387375) origin/main equals HEAD, so the simulated base was HEAD, `git diff HEAD HEAD`
+ * was empty, and the seven-file assertion failed — a test-only defect (the helper itself correctly used
+ * event.before; every fail-closed / event-base unit test above passed).
+ *
+ * This replacement instead uses the ACTUAL execution context, INDEPENDENTLY derives the base the helper's
+ * contract requires for that event, computes the expected change set with its own git calls, and checks
+ * computeChangedFiles() produces the same set. It hard-codes no filenames, assumes no event, and does not
+ * skip on a push or merely because origin/main equals HEAD. If the helper ever picked the WRONG base (e.g.
+ * fell back to origin/main on a push), the independently-derived set would differ and this would catch it.
+ */
+test('integration: computeChangedFiles matches an independently computed change set for the actual event', () => {
   const { execFileSync } = require('node:child_process');
+  const fs = require('node:fs');
   const path = require('node:path');
   const root = path.resolve(__dirname, '..', '..');
-  let baseSha;
-  try { baseSha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: root, encoding: 'utf8' }).trim(); }
-  catch (_) { return; } // origin/main not present locally — nothing to assert
-  if (!/^[0-9a-f]{40}$/i.test(baseSha)) return;
+  const runGit = (args) => { try { return { ok: true, out: execFileSync('git', args, { cwd: root, encoding: 'utf8' }) }; } catch (_) { return { ok: false, out: '' }; } };
+  const ci = process.env.GITHUB_ACTIONS === 'true';
 
-  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request' };
-  const files = computeChangedFiles(undefined, env, () => ({ pull_request: { base: { sha: baseSha } } }));
-  const expected = [
-    '.github/workflows/ci.yml', 'CLAUDE.md', 'README.md', 'docs/PHASE_1B_CI_BASELINE.md',
-    'tests/repo/_helpers.js', 'tests/repo/changed_files.test.js', 'tests/repo/ci_workflow.test.js',
-  ];
-  for (const f of expected) {
-    assert.ok(files.includes(f), `expected ${f} in the change set; got: ${files.join(', ')}`);
+  // Mirror the helper's local-skip: only a genuinely unavailable git may skip, and only outside CI.
+  if (!runGit(['rev-parse', '--git-dir']).ok) {
+    if (ci) assert.fail('git is unavailable in CI — the integration check must not skip');
+    return;
   }
+
+  // Independently pick the base the helper's CONTRACT requires for the REAL event.
+  const eventName = ci ? (process.env.GITHUB_EVENT_NAME || '') : '';
+  let base = null;
+  let exact = false;
+  if (eventName === 'pull_request' || eventName === 'push') {
+    const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')); // throws → test fails (fail closed)
+    const sha = eventName === 'pull_request' ? event.pull_request.base.sha : event.before;
+    assert.match(String(sha), /^[0-9a-f]{40}$/i, `${eventName} event base SHA must be a full hex commit SHA`);
+    assert.ok(runGit(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]).ok, `${eventName} event base ${sha} must resolve to a commit`);
+    base = sha;
+    exact = true;
+  } else {
+    for (const ref of ['origin/main', 'main']) {
+      const mb = runGit(['merge-base', 'HEAD', ref]);
+      if (mb.ok && mb.out.trim()) { base = mb.out.trim(); break; }
+    }
+    assert.ok(base, 'a branch-relative base must resolve for a dispatch/local run');
+  }
+
+  // Build the expected set independently: committed (DIRECT for an exact event base, three-dot for a merge
+  // base) + staged + untracked + unstaged-tracked — the same four categories, computed here, not via the helper.
+  const committedArgs = exact ? ['diff', '--name-only', base, 'HEAD'] : ['diff', '--name-only', `${base}...HEAD`];
+  const categories = [committedArgs, ['diff', '--name-only', '--cached'], ['ls-files', '--others', '--exclude-standard'], ['diff', '--name-only']];
+  const expected = new Set();
+  for (const args of categories) {
+    const r = runGit(args);
+    assert.ok(r.ok, `independent git command failed: git ${args.join(' ')}`);
+    r.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).forEach((f) => expected.add(f));
+  }
+
+  const actual = computeChangedFiles(); // real env, real git, real event
+  assert.ok(Array.isArray(actual), 'computeChangedFiles must return an array in a real execution context');
+  assert.deepEqual([...actual].sort(), [...expected].sort(),
+    'computeChangedFiles must equal the independently computed change set for the actual event');
+});
+
+test('regression: the retired base=origin/main approach is vacuous when origin/main == HEAD (real git)', () => {
+  // The concrete reason the old integration test failed on push-to-main, proved with real git: a base equal
+  // to HEAD produces an empty committed diff. The event-aware helper avoids this by using event.before.
+  const { execFileSync } = require('node:child_process');
+  const root = require('node:path').resolve(__dirname, '..', '..');
+  let head;
+  try { head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(); }
+  catch (_) { return; }
+  const committed = execFileSync('git', ['diff', '--name-only', head, 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  assert.equal(committed, '',
+    'diff <HEAD> HEAD is empty: a base equal to HEAD sees no committed change — the exact M1 trap on push-to-main');
 });
