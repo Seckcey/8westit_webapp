@@ -254,8 +254,10 @@ Fable's changes will be reviewed/approved by Frankie + Mary (not Opus).
 >   merge-state claim written into this document. Either way: **do not rebuild the implementation.**
 > - **Merge status does not establish deployment status.** Do not claim production received these changes
 >   unless a later approved release or deployment record confirms it.
-> - The remaining §6 items below (`.page-head` cramping, device-page density, `.folder` summary crowding,
->   `_style-preview.html` parity) are **still open** and are the right place for a follow-up.
+> - The remaining §6 items below (`.page-head` cramping, device-page density, `.folder` summary crowding)
+>   are **still open** and are the right place for a follow-up. **`_style-preview.html` navigation parity is
+>   NOT among them — PR #3 closes it** by adding the matching toggle and `id="topnav"` to the preview. Do
+>   not redo it.
 >
 > The original 2026-07-07 text is preserved verbatim below as the historical record.
 
