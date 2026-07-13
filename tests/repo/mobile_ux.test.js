@@ -58,17 +58,87 @@ const NAV_BLOCK = (() => {
 
 /* ── 1. The responsive-table regression ────────────────────────────────────────────────── */
 
-test('no blanket min-width is forced on .grid tables (the audited page-overflow regression)', () => {
-  // A min-width on a table that has no scroll container forces horizontal scroll onto the PAGE.
-  const offenders = CSS.split(/\r?\n/)
-    .map((line, i) => ({ n: i + 1, line: line.trim() }))
-    .filter(({ line }) => /^\.(grid|agents-grid)[^{]*\{[^}]*\bmin-width\s*:/.test(line));
+/**
+ * Find every rule that forces a BLANKET min-width on a table.
+ *
+ * Parses RULES, not lines. The first cut of this guard scanned line-by-line and anchored on `^`, so
+ * it only ever saw a rule written entirely on one line — the exact form the offending commit happened
+ * to use. Reformat that same rule across three lines and the guard went quiet while the regression
+ * sailed through. Fable demonstrated the miss; this is the repair.
+ *
+ * "Blanket" means the selector targets the table class and NOTHING else — `.grid`, `.grid.mini`,
+ * `.agents-grid`. Those hit every table in the portal regardless of where it sits, which is precisely
+ * what made the original bug page-wide. A scoped or unrelated selector (`.inline-form label`,
+ * `.grid-wrap`, `.card .grid`) is somebody else's business and is deliberately NOT flagged — a guard
+ * that cries wolf on unrelated CSS gets deleted.
+ *
+ * Returns the offending "selector { body }" strings, so a failure names the culprit.
+ */
+function findBlanketGridMinWidth(cssText) {
+  const css = cssText.replace(/\/\*[\s\S]*?\*\//g, '');   // comments never declare anything
+  const flat = css.replace(/\s+/g, ' ');                  // a rule is a rule however it is wrapped
 
+  // Innermost blocks only: a body containing no braces. This walks rules inside @media untouched.
+  const RULE = /([^{}]+)\{([^{}]*)\}/g;
+  // The table classes, standing alone (optionally with extra classes, e.g. .grid.mini).
+  const BLANKET = /^\.(grid|agents-grid)(\.[A-Za-z0-9_-]+)*$/;
+  const MIN_WIDTH = /(^|;)\s*min-width\s*:/;
+
+  const offenders = [];
+  let m;
+  while ((m = RULE.exec(flat)) !== null) {
+    const selectors = m[1].split(',').map((s) => s.trim()).filter(Boolean);
+    const body = m[2].trim();
+    if (!MIN_WIDTH.test(body)) continue;
+    if (selectors.some((s) => BLANKET.test(s))) {
+      offenders.push(`${selectors.join(', ')} { ${body} }`);
+    }
+  }
+  return offenders;
+}
+
+test('no blanket min-width is forced on .grid tables (the audited page-overflow regression)', () => {
+  // A min-width on a table with no scroll container forces horizontal scroll onto the PAGE.
   assert.deepEqual(
-    offenders.map((o) => `app.css:${o.n}  ${o.line}`), [],
+    findBlanketGridMinWidth(CSS_RAW), [],
     'A blanket min-width on .grid re-introduces the audited regression: every table gets the forced\n' +
       'width, but tables nested inside a <form> or <details> have no scroll box, so the PAGE scrolls\n' +
       'sideways. If you need a min-width, first guarantee a contained scroll box for EVERY .grid.'
+  );
+});
+
+test('the blanket-min-width guard catches the rule however it is formatted (guard self-test)', () => {
+  // Synthetic probes. Each MUST be caught — the middle two are the formats that defeated the old
+  // line-based scan, which is how this regression could have come back unnoticed.
+  const MUST_CATCH = [
+    ['single line', '@media(max-width:780px){.grid{min-width:520px}}'],
+    ['multi-line', '@media (max-width: 780px) {\n  .grid {\n    min-width: 520px;\n  }\n}'],
+    ['whitespace-heavy, multi-selector', '.grid,\n.other {\n  min-width:\n    520px;\n}'],
+    ['.grid.mini variant', '.grid.mini {\n  min-width: 480px;\n}'],
+    ['.agents-grid variant', '.agents-grid\n{\nmin-width : 680px ;\n}'],
+    ['hidden behind a comment', '/* .grid{color:red} */\n.grid {\n  min-width: 520px;\n}'],
+  ];
+  const missed = MUST_CATCH.filter(([, css]) => findBlanketGridMinWidth(css).length === 0).map(([n]) => n);
+  assert.deepEqual(
+    missed, [],
+    'The guard FAILED to catch a blanket .grid min-width in these formats, so the audited\n' +
+      'page-overflow regression could return without any test failing:\n  ' + missed.join('\n  ')
+  );
+
+  // And it must stay quiet on CSS that has nothing to do with the table-width regression, or it
+  // becomes noise and gets switched off.
+  const MUST_IGNORE = [
+    ['unrelated selector with min-width', '.inline-form label {\n  min-width: 100%;\n}'],
+    ['different class that merely starts with grid', '.grid-wrap {\n  min-width: 520px;\n}'],
+    ['scoped descendant selector', '.card .grid {\n  min-width: 520px;\n}'],
+    ['.grid rule with no min-width', '.grid {\n  display: block;\n  overflow-x: auto;\n}'],
+    ['min-width on a non-table component', '.nav-toggle {\n  min-width: 44px;\n}'],
+  ];
+  const falsePositives = MUST_IGNORE.filter(([, css]) => findBlanketGridMinWidth(css).length > 0).map(([n]) => n);
+  assert.deepEqual(
+    falsePositives, [],
+    'The guard flagged CSS unrelated to the blanket-table-width regression. False positives get\n' +
+      'guards disabled:\n  ' + falsePositives.join('\n  ')
   );
 });
 
