@@ -57,9 +57,18 @@ try {
   if (-not $hasEku -or -not $cert.HasPrivateKey) { throw 'ephemeral cert lacks Code Signing EKU or private key' }
   Ok "thumbprint $tp (never exported; private-key material is never printed)"
 
-  # 2. Temporarily trust ONLY this test cert so /pa verification accepts it.
-  $rootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'CurrentUser')
-  $rootStore.Open('ReadWrite'); $rootStore.Add($cert); $rootStore.Close(); $rootAdded = $true
+  # 2. Temporarily trust ONLY this test cert so 'signtool verify /pa' accepts its self-signed chain.
+  #    Use the LOCAL MACHINE Root store, not CurrentUser\Root: adding a root to CurrentUser\Root raises
+  #    an interactive "install this certificate?" consent dialog that blocks forever on a headless CI
+  #    runner. Adding to LocalMachine\Root is an elevated-admin operation with NO consent dialog (CI runs
+  #    as admin). If this throws locally, the script is not elevated - re-run it as Administrator.
+  try {
+    $rootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+    $rootStore.Open('ReadWrite'); $rootStore.Add($cert); $rootStore.Close(); $rootAdded = $true
+  } catch {
+    throw ("Could not add the test certificate to LocalMachine\Root ($($_.Exception.Message)). " +
+           "Run this script elevated (as Administrator); CI runners are already elevated.")
+  }
 
   # 3. Build the REAL Release service executable.
   Step 'Building Release EightWestAgent.exe'
@@ -100,7 +109,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'MSI signing/verification failed' }
 
   # 8. Confirm both signatures are SHA-256.
-  $verifyOut = & $invoke -Mode Verify -Artifact $exe $liteMsi 2>&1 | Out-String
+  $null = & $invoke -Mode Verify -Artifact $exe $liteMsi 2>&1 | Out-String
   Ok 'exe + MSI both verify with SHA-256'
 
   # 9. Receipt sanity: exists, parses, and carries NO secret material.
@@ -138,15 +147,15 @@ try {
   Write-Host "==> AUTHENTICODE READINESS PASSED (self-signed test cert; NOT production signing; nothing uploaded)." -ForegroundColor Green
 }
 finally {
-  # Cleanup runs even on failure. Root-store removal MUST use the X509Store API - Remove-Item on
-  # Cert:\CurrentUser\Root triggers an interactive UI prompt and fails non-interactively.
+  # Cleanup runs even on failure. Root-store removal MUST use the X509Store API - Remove-Item on a
+  # Cert:\...\Root path triggers an interactive UI prompt and fails/hangs non-interactively.
   Step 'Cleanup'
   if ($cert) {
     Get-ChildItem 'Cert:\CurrentUser\My' -ErrorAction SilentlyContinue |
       Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Remove-Item -Force -ErrorAction SilentlyContinue
     if ($rootAdded) {
       try {
-        $rs = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'CurrentUser')
+        $rs = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
         $rs.Open('ReadWrite')
         foreach ($c in @($rs.Certificates | Where-Object { $_.Thumbprint -eq $cert.Thumbprint })) { $rs.Remove($c) }
         $rs.Close()
