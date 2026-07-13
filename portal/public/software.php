@@ -58,13 +58,14 @@ $licenses = licenses_list();
 layout_header('Software', $user);
 ?>
 <div class="page-head"><h2>Software</h2></div>
+<p class="muted small">See what software is installed across your computers and track paid license seats.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
   <div class="card-head"><h3>Licenses</h3></div>
   <p class="muted small">Track paid licenses. "Seats used" is auto-counted from installed-software inventory via the match text (a case-insensitive substring of the app name).</p>
   <?php if (!$licenses): ?>
-    <p class="muted small">No licenses tracked yet.</p>
+    <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Add one below to count seats automatically from installed software.<?php endif; ?></div>
   <?php else: ?>
     <table class="grid mini">
       <thead><tr><th>Product</th><th>Vendor</th><th>Match</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -131,7 +132,7 @@ layout_header('Software', $user);
     <button class="btn-sm btn-ghost">Search</button>
   </form>
   <?php if (!$software): ?>
-    <p class="muted small"><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No software inventory yet.' ?></p>
+    <div class="mp-empty"><span class="mp-empty-ico">💿</span><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No software inventory yet. It appears as agents report installed applications.' ?></div>
   <?php else: ?>
     <table class="grid mini">
       <thead><tr><th>Application</th><th>Publisher</th><th>Devices</th><th>Versions</th></tr></thead>

@@ -15,6 +15,7 @@ layout_header('Alerts', $user);
     <button class="seg-btn" data-status="all">All</button>
   </div>
 </div>
+<p class="muted small">Problems detected on your computers — full disks, offline devices, high CPU, and more. Acknowledge an alert once you are looking into it; it resolves automatically when the problem clears.</p>
 
 <section class="card">
   <table class="grid">
