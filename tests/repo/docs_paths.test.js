@@ -25,7 +25,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { activeDocs, lines } = require('./_helpers');
+const { activeDocs, trackedMarkdown, lines } = require('./_helpers');
 
 /** A line carrying this marker may quote a stale path deliberately (to warn against it). */
 const ALLOW_MARKER = '<!-- allow-stale-path -->';
@@ -122,4 +122,34 @@ test('the production installer template filenames are documented and unchanged',
   for (const name of ['agent-template-full.msi', 'agent-template-lite.msi']) {
     assert.ok(all.includes(name), `active documentation must name the production template ${name}`);
   }
+});
+
+/**
+ * COVERAGE SELF-TEST.
+ *
+ * The tests above assert a property of "active documentation". That claim is only worth as much as
+ * the file list behind it. The first cut of activeDocs() scanned CLAUDE.md, README.md, DEPLOYMENT.md
+ * and docs/** only — so realtime/PHASE1-SPEC.md, realtime/PROTOCOL.md, realtime/backend/README.md and
+ * relay/README.md were never opened, while the assertion name still promised they were. They happened
+ * to be clean, so the guard passed and the gap stayed invisible.
+ *
+ * This fails the moment a tracked, non-archived .md exists that the guards do not scan.
+ */
+test('the doc guards actually scan every active markdown file (coverage self-test)', (t) => {
+  const tracked = trackedMarkdown();
+  if (tracked === null) {
+    t.skip('git not available — cannot enumerate tracked markdown');
+    return;
+  }
+
+  const scanned = new Set(activeDocs().map((d) => d.relPath.replace(/\\/g, '/')));
+  const unscanned = tracked.filter((p) => !scanned.has(p));
+
+  assert.deepEqual(
+    unscanned, [],
+    'These tracked, non-archived markdown files are NOT scanned by the documentation guards, so the\n' +
+      '"active documentation" assertions above silently do not apply to them. Add them to\n' +
+      'ACTIVE_DOC_ROOTS in tests/repo/_helpers.js (or archive them):\n  ' +
+      unscanned.join('\n  ')
+  );
 });

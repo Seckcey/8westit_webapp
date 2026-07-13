@@ -142,10 +142,16 @@ Production installer template filenames are exactly `agent-template-full.msi` an
 ## Build / test / run
 
 - Agent: `dotnet build agent/EightWestAgent/EightWestAgent.csproj -c Release` (net48). Requires a .NET SDK.
+  net48 reference assemblies come from NuGet, so restore needs a package source. If the machine has none
+  configured (`dotnet nuget list source` → "No sources found"), the build fails `NU1100`; pass the feed
+  explicitly: `dotnet restore … --source https://api.nuget.org/v3/index.json`.
 - Agent pure test harness: build `agent/EightWestAgent.Tests` and run the produced exe (exit 0 = pass).
 - MSI templates: `agent/build-templates.ps1` → `agent/dist/templates/agent-template-{lite,full}.msi`.
 - RT backend tests: `cd realtime/backend && node --test`.
-- Repo-level documentation/secret guard tests: `node --test tests/repo/` from the repo root.
+- Repo-level documentation/secret guard tests: `node --test "tests/repo/*.test.js"` from the repo root.
+  **Use the glob, and keep the quotes.** `node --test tests/repo/` (and `tests/repo`) does not run the
+  guard — it fails `MODULE_NOT_FOUND` and reports `pass 0 / fail 1`, which is easy to misread as a
+  passing suite. A guard that never executes protects nothing.
 - Portal tests (`portal/tests/`) **require a local throwaway MariaDB/MySQL and a temporary
   `portal/config/config.php`.** Never point them at the live DB; always delete the temp config afterward.
 

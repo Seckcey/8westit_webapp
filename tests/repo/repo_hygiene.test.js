@@ -49,7 +49,31 @@ const NAME_ALLOWLIST = [
  *
  * Deliberately value-oriented: naming a config KEY (`service_secret`, `api_key`) in prose or in a
  * sample is fine and necessary. Assigning a long literal VALUE to one is not.
+ *
+ * Two properties are load-bearing and were both broken in the first cut of this guard:
+ *
+ *   1. The real config.php is a PHP array, so its keys are QUOTED: `'service_secret' => '<hex>'`.
+ *      A pattern that jumps straight from the keyword to the separator with `\s*` cannot cross that
+ *      closing quote and silently matches nothing. The key may therefore be followed by an optional
+ *      quote/bracket before the separator.
+ *   2. Every secret name in this codebase is snake_case (`app_secret`, `service_secret`, `relay_key`,
+ *      `api_key`). `\bsecret\b` does NOT match inside `service_secret` — `_` is a word character, so
+ *      there is no word boundary in front of `secret`. Leading `\b` is therefore fatal here and is
+ *      deliberately omitted; a trailing boundary is kept where it is safe.
+ *
+ * `pass` is included because that is the actual DB-password key in config.php.
  * ------------------------------------------------------------------------ */
+
+/** Key names that must never be assigned a real literal value. Matched as a substring, not a word. */
+const SECRET_KEY = String.raw`(?:pass(?:word|wd)?|pwd|secret|api[_-]?key|apikey|auth[_-]?token|access[_-]?token|bearer|relay[_-]?key|enroll[_-]?key|private[_-]?key|app[_-]?secret|service[_-]?secret)`;
+
+/**
+ * Values that are obviously not real secrets. Sample configs and docs MUST be able to show the shape
+ * of a credential without tripping the guard, or the guard gets disabled and stops protecting anything.
+ */
+const PLACEHOLDER_VALUE =
+  /^(?:change[_-]?me|paste[_-]?|your[_-]?|example|sample|placeholder|replace[_-]?me|redacted|dummy|fake|todo|fixme|none|null|x{3,}|\*{3,}|<.*>|\$\{.*\}|%[a-z_]+%)|\.\.\.$/i;
+
 const SECRET_PATTERNS = [
   { name: 'private key block', re: /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/ },
   { name: 'Anthropic API key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
@@ -58,12 +82,33 @@ const SECRET_PATTERNS = [
   { name: 'GitHub token', re: /\bgh[pousr]_[A-Za-z0-9]{20,}/ },
   { name: 'Slack token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/ },
   {
+    // Quoted-key tolerant: `'service_secret' => '<value>'`, `service_secret: "<value>"`, `PASS=<value>`.
     name: 'secret assigned a long literal value',
-    re: /\b(?:password|passwd|pwd|secret|api[_-]?key|apikey|auth[_-]?token|access[_-]?token|relay[_-]?key|app[_-]?secret|service[_-]?secret)\b\s*(?:=>|[:=])\s*['"][^'"\s]{12,}['"]/i,
+    re: new RegExp(
+      SECRET_KEY + String.raw`['"\]]?\s*(?:=>|[:=])\s*['"]([^'"\s]{12,})['"]`,
+      'i'
+    ),
+    valueGroup: 1,
   },
   {
+    // Unquoted shell/env form ONLY: `export MILEPOST_SERVICE_SECRET=<64 hex>`.
+    //
+    // Anchored to the start of the line and to a bare credential-shaped token, because an unanchored
+    // version matches ordinary code: `$pass = (string)($_POST['password'] ?? '');` in portal/public/
+    // users.php:16 tripped it. A guard that cries wolf on normal PHP gets switched off, so the value
+    // may not contain `$ ( ) [ ]` and must run to end of line.
+    name: 'secret assigned a long unquoted value (env/shell form)',
+    re: new RegExp(
+      String.raw`^\s*(?:export\s+)?[A-Za-z0-9_]*` + SECRET_KEY +
+        String.raw`[A-Za-z0-9_]*\s*=\s*([A-Za-z0-9+/=_.-]{16,})\s*$`,
+      'i'
+    ),
+    valueGroup: 1,
+  },
+  {
+    // NOTE: no leading \b — it would blind this to every snake_case name in the codebase.
     name: '64-hex secret near a secret keyword',
-    re: /\b(?:secret|key|token|hash|password)\b[^\n]{0,40}\b[a-f0-9]{64}\b/i,
+    re: /(?:secret|key|token|hash|password|passwd|pwd)[^\n]{0,40}\b[a-f0-9]{64}\b/i,
   },
 ];
 
@@ -120,14 +165,83 @@ test('no secret-shaped literal is introduced in the files changed on this branch
     const text = fs.readFileSync(abs, 'utf8');
     text.split(/\r?\n/).forEach((line, i) => {
       for (const p of SECRET_PATTERNS) {
-        if (p.re.test(line)) {
-          violations.push(`${rel}:${i + 1}  [${p.name}]`);
-        }
+        const m = p.re.exec(line);
+        if (!m) continue;
+
+        // A sample/doc is allowed to show the SHAPE of a credential (CHANGE_ME_64_HEX, <token>, ...).
+        // Only a value that does not look like a placeholder counts as a leak.
+        if (p.valueGroup && PLACEHOLDER_VALUE.test(m[p.valueGroup])) continue;
+
+        violations.push(`${rel}:${i + 1}  [${p.name}]`);
       }
     });
   }
 
   assert.deepEqual(violations, [], `Possible secret(s) in the change set:\n  ${violations.join('\n  ')}`);
+});
+
+/**
+ * GUARD SELF-TEST.
+ *
+ * A secret scanner that matches nothing passes every run and protects nothing. The first cut of this
+ * guard did exactly that: the quoted-key form and the snake_case names used by the real config.php
+ * evaded every pattern, so a doc containing the entire live credential set scanned clean.
+ *
+ * These cases are the shapes that actually appear in portal/config/config.php and the RT .env. If any
+ * MUST-CATCH line stops matching, the guard has regressed to being decorative — fail loudly.
+ */
+const MUST_CATCH = [
+  ["config.php DB password", "        'pass' => 'Hg7#Kd92LmQz!vT4',"],
+  ["config.php app_secret", "    'app_secret' => 'a3f1c09e7b2d4856a3f1c09e7b2d4856a3f1c09e7b2d4856a3f1c09e7b2d4856',"],
+  ["config.php service_secret", "    'service_secret'        => 'b4e2d18f6c3a5967b4e2d18f6c3a5967b4e2d18f6c3a5967b4e2d18f6c3a5967',"],
+  ["config.php RustDesk relay_key", "        'relay_key'  => 'OeQr8vK2mNbXcZaSdFgHjKlPoIuYtRe0wQ=',"],
+  ["config.php AI api_key", "    'api_key' => 'sk-ant-api03-REALLOOKINGKEYMATERIAL0123456789',"],
+  ["RT env service secret (unquoted)", 'export MILEPOST_SERVICE_SECRET=c5f3e29a7d4b6178c5f3e29a7d4b6178c5f3e29a7d4b6178c5f3e29a7d4b6178'],
+  ["yaml-style password", '  password: "S3cretPassw0rd!!"'],
+];
+
+/** Legitimate shapes that MUST NOT trip the guard, or the guard gets switched off and stops working. */
+const MUST_IGNORE = [
+  ["sample DB password", "        'pass' => 'CHANGE_ME_STRONG_PASSWORD',"],
+  ["sample app_secret", "    'app_secret' => 'CHANGE_ME_64_HEX_CHARS',"],
+  ["sample service_secret", "    'service_secret'        => 'CHANGE_ME_64_HEX',"],
+  ["sample relay_key", "        'relay_key'  => 'PASTE_RUSTDESK_PUBLIC_KEY',"],
+  ["empty value", "            'pass'   => '',"],
+  ["prose naming the key", 'The `service_secret` is a shared secret used to authenticate the RT backend.'],
+  ["telegram example placeholder", "            // ['type' => 'telegram', 'token' => '123456:ABC-DEF...', 'chat_id' => '-1001234567890'],"],
+  // Real code from portal/public/users.php:16 — reading a password off a form is not leaking one.
+  ["PHP reads a password from POST", "        $pass     = (string)(\$_POST['password'] ?? '');"],
+  ["PHP password length check", "        if (strlen($pass) < 10) { $err = 'New password must be at least 10 characters.'; }"],
+];
+
+test('the secret guard actually catches the real config.php credential shapes (guard self-test)', () => {
+  const missed = MUST_CATCH
+    .filter(([, line]) => !SECRET_PATTERNS.some((p) => {
+      const m = p.re.exec(line);
+      return m && !(p.valueGroup && PLACEHOLDER_VALUE.test(m[p.valueGroup]));
+    }))
+    .map(([label]) => label);
+
+  assert.deepEqual(
+    missed, [],
+    'The secret guard FAILED to catch a real credential shape. It is not protecting this public repo:\n  ' +
+      missed.join('\n  ')
+  );
+});
+
+test('the secret guard does not flag placeholders and prose (guard self-test)', () => {
+  const falsePositives = MUST_IGNORE
+    .filter(([, line]) => SECRET_PATTERNS.some((p) => {
+      const m = p.re.exec(line);
+      return m && !(p.valueGroup && PLACEHOLDER_VALUE.test(m[p.valueGroup]));
+    }))
+    .map(([label]) => label);
+
+  assert.deepEqual(
+    falsePositives, [],
+    'The secret guard flagged a legitimate placeholder/prose line. False positives get guards disabled:\n  ' +
+      falsePositives.join('\n  ')
+  );
 });
 
 test('the real portal/config/config.php is never tracked by git (standing invariant)', (t) => {

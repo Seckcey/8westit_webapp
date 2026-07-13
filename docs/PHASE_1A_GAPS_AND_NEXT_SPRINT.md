@@ -31,6 +31,7 @@
 | U7 | ACLs on `C:\ProgramData\8WestIT\Agent\state.json` (holds the bearer token **and** the RustDesk password in **plaintext**) | No code sets an ACL; OS defaults apply. Real-world permissions unverifiable from source. | `icacls` output from one endpoint |
 | U8 | Mission Control's exact read field list | Mission Control may not be inspected, and the artifacts were not supplied. | See §4 |
 | U9 | Whether the un-run migrations are MySQL-8-clean | No DB may be created this sprint; MariaDB (the usual local target) does not catch MySQL-8-only errors. | A migration dry-run against a throwaway MySQL 8 |
+| **U10** | **What "portal document root" NAMES — the app root, or the directory the web server actually serves?** The approved path is `public_html/8westit/webapp/portal`. But `portal/lib/bootstrap.php` sets `APP_ROOT = dirname(__DIR__)` (= `portal/`) and CLAUDE.md's own repo-layout section says **"Docroot = `portal/public/`"**. Both cannot be the served DocumentRoot. If the vhost really points at `…/webapp/portal`, then `portal/lib/`, `portal/config/` and `portal/db/` sit **inside the web root** — defended only by `.htaccess` (which do exist in all three, plus `PHP_SAPI` CLI guards in every cron script). If it points one level deeper at `…/webapp/portal/public`, the approved path names the *app root* and the wording is just loose. **Not guessed, and not "corrected" — this is a live-server fact with security consequences, and changing an approved production path is a founder decision, not an editorial one.** The stale-path guard passes either way, because the path *string* is the approved one; the guard checks the string, not the level. | A directory listing of the live vhost DocumentRoot, or the cPanel vhost config — i.e. the same artifact as U3 |
 
 ---
 
@@ -89,7 +90,7 @@ schema work.
 | T1 | **No CI exists at all.** No `.github/workflows`. Every guarantee is enforced by discipline. | **High** |
 | T2 | **The agent's no-double-execution guarantee has ZERO test coverage** — `AgentState.HasSeenJob`/`MarkJobSeen` (the LRU) and `JobRunner.ExecGate` are never exercised by `agent/EightWestAgent.Tests`. This is the *most safety-critical* behavior in the product (a duplicate SYSTEM-level job on a customer endpoint) and it is asserted only by code comments. | **High** |
 | T3 | **The portal has no runnable test coverage without a database.** Both `portal/tests/*` require MariaDB/MySQL **and** a real `portal/config/config.php`. There is no DB-free portal test target. | **High** |
-| T4 | The agent harness could not be run here (no .NET SDK on this workstation). Its 96 assertions are unverified in this sprint. | Medium |
+| T4 | ~~The agent harness could not be run here (no .NET SDK on this workstation).~~ **RESOLVED 2026-07-12.** The toolchain is installed (.NET SDK 8.0.422 + 10.0.301). `agent/EightWestAgent` builds clean in Release (net48, 0 warnings / 0 errors) and the harness runs: **95 assertions passed, exit 0.** Note the count: the source contains 96 `Assert(` call sites but the harness reports 95 executed — a one-assertion discrepancy that is *unexplained* and worth a look in the runtime sprint. It is not evidence of a failure (exit 0), only of an uncounted or unreachable assertion. | ~~Medium~~ Resolved |
 | T5 | No test covers the *portal* side of idempotency (`job_result.php` `already:true`, the `status='queued'` poll claim) — it is PHP + SQL, so it needs a DB. | Medium |
 | T6 | No end-to-end test spans agent → RT → portal. Each side is tested against a mock of the other. | Medium |
 
@@ -112,6 +113,25 @@ Phase 1A forbids touching runtime source, so these were **recorded, not built**:
 | S3 | The enrollment key is stored plaintext in `HKLM\SOFTWARE\8WestIT\Agent\EnrollKey` with default ACLs. | Medium |
 | S4 | No CI ⇒ **no automated secret scanning** on a **public** repository. The new `tests/repo/repo_hygiene.test.js` guard only helps if someone runs it. | **High** |
 | S5 | Kill-switch state in production is unknown (U5). Each `enabled` flag is an unreviewed surface. | Medium |
+
+### 5.4 Defects found in this sprint's own guards — 2026-07-12 (test/doc-only, FIXED)
+
+The Phase 1A guards were audited adversarially before the PR was opened. **The secret guard did not work.**
+It was matching nothing and passing every run, which is the worst possible failure mode for a security
+control: it manufactured confidence. All four defects were in **test and documentation files only**, so
+they were fixable inside the Phase 1A contract. No runtime source was touched.
+
+| # | Defect | Why it mattered | Fix |
+|---|---|---|---|
+| G1 | **The secret guard could not see a real credential.** `config.php` is a PHP array, so its keys are *quoted* — `'service_secret' => '<64 hex>'`. The pattern stepped from the keyword to the separator with `\s*`, which cannot cross the closing `'`. Separately, every secret name here is snake_case, and `\bsecret\b` **cannot** match inside `service_secret` (`_` is a word character, so there is no boundary). And `pass` — the actual DB-password key — was not in the keyword list. | A document containing the **entire live credential set** (DB password, `app_secret`, `service_secret`, RustDesk relay key, AI `api_key`) scanned **clean**. On a public repo. | Quoted-key-tolerant patterns, leading `\b` removed, `pass` added, plus a placeholder allowlist so samples (`CHANGE_ME_64_HEX`) still pass. Locked in by a **guard self-test** asserting the 7 real credential shapes are caught and 9 legitimate placeholder/prose/code lines are not. |
+| G2 | **The documented command never ran the guard.** `CLAUDE.md` said `node --test tests/repo/`. On Node 26 that fails `MODULE_NOT_FOUND` and reports `pass 0 / fail 1` — easy to misread as a clean suite. | The guard was, as documented, **never executing.** | `CLAUDE.md` now documents `node --test "tests/repo/*.test.js"` (glob, quoted) and states explicitly why the directory form is wrong. |
+| G3 | **`changedFiles()` was blind to unstaged edits.** It unioned committed + staged + untracked, omitting plain `git diff --name-only`. | A secret pasted into a tracked file passed the guard right up until the moment it was committed. | Unstaged tracked modifications added to the change set. |
+| G4 | **The doc guards did not scan four active docs.** `activeDocs()` covered `CLAUDE.md`, `README.md`, `DEPLOYMENT.md`, `docs/**` only — so `realtime/PHASE1-SPEC.md`, `realtime/PROTOCOL.md`, `realtime/backend/README.md` and `relay/README.md` were never opened, while the assertion name promised "active documentation". They were clean, so the gap stayed invisible. | The stale-path guarantee silently did not apply to them. | Those four added, plus a **coverage self-test** that fails if any tracked, non-archived `.md` is not scanned. |
+
+G1 in particular means **this branch should not be read as having established secret protection before
+2026-07-12** — it had only established the *appearance* of it. It is now genuinely enforced, and the
+self-tests fail loudly if it regresses. S4 still stands: **there is no CI, so the guard runs only when a
+human runs it.**
 
 ---
 
@@ -160,3 +180,11 @@ signing.
    should be committed to the repo. This PR commits them, because they are the source of the founder-approved
    paths. Say the word and they come out.
 7. **Endpoint secret storage** (S2): accept the current plaintext-on-disk risk, or schedule the hardening.
+8. **Settle what "portal document root" means** (U10). Is the live vhost DocumentRoot `…/webapp/portal`, or
+   `…/webapp/portal/public`? If it is the former, `lib/`, `config/` and `db/` are inside the web root and are
+   protected only by `.htaccess` — recoverable, but it should be a decision rather than an accident. This was
+   **deliberately left unedited**: it is an approved production path, and no server was inspected.
+9. **Stand up CI** (T1/S4). The secret guard was broken from the day it was written and nobody could have
+   known, because nothing ran it (§5.4, G1–G2). It is fixed and self-testing now, but a guard that depends on
+   a human remembering to run it will eventually go stale again. This is the single highest-leverage item on
+   this list.

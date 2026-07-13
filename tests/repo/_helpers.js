@@ -24,7 +24,19 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  * forbidden to modify them, and several carry stale path comments that must be fixed in a
  * runtime sprint (tracked in docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
  */
-const ACTIVE_DOC_ROOTS = ['CLAUDE.md', 'README.md', 'DEPLOYMENT.md', 'docs'];
+const ACTIVE_DOC_ROOTS = [
+  'CLAUDE.md',
+  'README.md',
+  'DEPLOYMENT.md',
+  'docs',
+  // Active docs that live outside docs/. Omitting these silently narrowed the guard: it asserted
+  // "no active documentation contains a stale path" while never opening these four files.
+  // `trackedMarkdown()` + the coverage self-test in docs_paths.test.js now keep this list honest.
+  'realtime/PHASE1-SPEC.md',
+  'realtime/PROTOCOL.md',
+  'realtime/backend/README.md',
+  'relay/README.md',
+];
 const EXCLUDED_DIRS = new Set(['archive', 'node_modules', '.git']);
 
 /** Every active-documentation markdown file, as { relPath, text }. */
@@ -54,6 +66,25 @@ function activeDocs() {
   }
 
   return out;
+}
+
+/**
+ * Every git-tracked markdown file that is NOT archived — the set the doc guards ought to cover.
+ * Used by the coverage self-test so a new doc directory cannot silently escape the guards.
+ * Returns null when git is unavailable (caller self-skips).
+ */
+function trackedMarkdown() {
+  let out;
+  try {
+    out = execFileSync('git', ['ls-files', '*.md'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (_) {
+    return null;
+  }
+  return out
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .filter((p) => !p.startsWith('docs/archive/'));
 }
 
 /** Iterate a document's lines as { n, line }, skipping any line carrying `marker`. */
@@ -91,9 +122,12 @@ function changedFiles() {
   const committed = tryGit(['diff', '--name-only', `${base}...HEAD`]) || '';
   const staged = tryGit(['diff', '--name-only', '--cached']) || '';
   const untracked = tryGit(['ls-files', '--others', '--exclude-standard']) || '';
+  // Unstaged edits to already-tracked files. Without this the guard is blind to a secret pasted into
+  // a tracked file and not yet staged — i.e. it would pass right up until the moment you commit it.
+  const unstaged = tryGit(['diff', '--name-only']) || '';
 
   const set = new Set(
-    [committed, staged, untracked]
+    [committed, staged, untracked, unstaged]
       .join('\n')
       .split(/\r?\n/)
       .map((s) => s.trim())
@@ -103,4 +137,4 @@ function changedFiles() {
   return [...set];
 }
 
-module.exports = { REPO_ROOT, activeDocs, lines, changedFiles };
+module.exports = { REPO_ROOT, activeDocs, trackedMarkdown, lines, changedFiles };
