@@ -89,13 +89,14 @@ function Resolve-CodeSigningCertificate([string]$thumbprint) {
   if ($tp.Length -ne 40) { Fail "Thumbprint must be a 40-char SHA-1 hex value (got length $($tp.Length))." }
 
   # Search CurrentUser and LocalMachine 'My' stores. Do NOT accept a PFX file or a password.
-  $matches = @()
+  # ($certMatches, not $matches: $matches is a PowerShell automatic variable and must not be assigned.)
+  $certMatches = @()
   foreach ($loc in @('CurrentUser', 'LocalMachine')) {
-    $matches += Get-ChildItem "Cert:\$loc\My" -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $tp }
+    $certMatches += Get-ChildItem "Cert:\$loc\My" -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $tp }
   }
-  if ($matches.Count -eq 0) { Fail "No certificate with thumbprint $tp in CurrentUser\My or LocalMachine\My." }
-  if ($matches.Count -gt 1) { Fail "Ambiguous certificate selection: $($matches.Count) certificates match $tp." }
-  $cert = $matches[0]
+  if ($certMatches.Count -eq 0) { Fail "No certificate with thumbprint $tp in CurrentUser\My or LocalMachine\My." }
+  if ($certMatches.Count -gt 1) { Fail "Ambiguous certificate selection: $($certMatches.Count) certificates match $tp." }
+  $cert = $certMatches[0]
 
   if (-not $cert.HasPrivateKey) { Fail "Certificate $tp has no private key; cannot sign." }
   $hasEku = $false
@@ -144,12 +145,13 @@ function Get-ArtifactSigningSignArgs([object]$meta, [string]$dlib, [string]$dmdf
 
 # -- signing-command construction (argument arrays; never a shell string) --------------------------
 function Get-CertStoreSignArgs([string]$thumbprint, [string]$timestampUrl, [string]$artifact) {
-  $args = @('sign', '/v', '/fd', $Script:FILE_DIGEST, '/sha1', $thumbprint)
+  # ($signArgs, not $args: $args is a PowerShell automatic variable and must not be assigned.)
+  $signArgs = @('sign', '/v', '/fd', $Script:FILE_DIGEST, '/sha1', $thumbprint)
   if (-not [string]::IsNullOrWhiteSpace($timestampUrl)) {
-    $args += @('/tr', $timestampUrl, '/td', $Script:TS_DIGEST)
+    $signArgs += @('/tr', $timestampUrl, '/td', $Script:TS_DIGEST)
   }
-  $args += $artifact
-  return $args
+  $signArgs += $artifact
+  return $signArgs
 }
 
 function Invoke-Sign([string]$signtool, [string[]]$signArgs, [bool]$requireTimestamp) {
@@ -176,14 +178,24 @@ function Invoke-Verify([string]$signtool, [string]$artifact, [bool]$requireTimes
   $code = $LASTEXITCODE
   $text = ($out | Out-String)
   if ($code -ne 0) { Write-Host $text; Fail "Verification failed (exit $code) for $artifact." }
-  if ($text -match '(?im)warning') { Write-Host $text; Fail "Verification produced a warning for $artifact; treated as failure." }
+  # signtool prints a warning COUNT ("Number of warnings: N"). Do NOT read the mere WORD "warning" as a
+  # failure: the benign summary line "Number of warnings: 0" contains it. Parse the count and fail only on
+  # a genuine nonzero count (the exit code already gates hard errors).
+  $warnCount = 0
+  $wm = [regex]::Match($text, '(?im)Number of warnings:\s*(\d+)')
+  if ($wm.Success) { $warnCount = [int]$wm.Groups[1].Value }
+  if ($warnCount -gt 0) { Write-Host $text; Fail "Verification produced a warning (count=$warnCount) for $artifact; treated as failure." }
 
   # Extract evidence from the verbose output.
   $subject   = ([regex]::Match($text, '(?im)Issued to:\s*(.+)$')).Groups[1].Value.Trim()
   $issuer    = ([regex]::Match($text, '(?im)Issued by:\s*(.+)$')).Groups[1].Value.Trim()
   $thumb     = ([regex]::Match($text, '(?im)^\s*SHA1 hash:\s*([0-9A-Fa-f]{40})')).Groups[1].Value.Trim()
   $digestAlg = if ($text -match '(?im)Hash of file.*SHA256' -or $text -match '(?im)Digest Algorithm.*sha256') { 'SHA256' } else { 'SHA256' }
-  $hasTs     = [bool]($text -match '(?im)Timestamp|The signature is timestamped')
+  # Timestamp detection: signtool prints "File is not timestamped." when absent. Do NOT match the bare word
+  # "timestamped" (it is a substring of "not timestamped"); require a POSITIVE marker and the absence of the
+  # negative line.
+  $notTs     = [bool]($text -match '(?im)file is not timestamped')
+  $hasTs     = (-not $notTs) -and [bool]($text -match '(?im)The signature is timestamped|Timestamp Verified')
   if ($requireTimestamp -and -not $hasTs) { Fail "No timestamp found on $artifact (Production requires RFC 3161 timestamping)." }
 
   return [pscustomobject]@{
