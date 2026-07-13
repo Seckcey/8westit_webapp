@@ -214,6 +214,57 @@ jobs:
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
+  # Authenticode readiness (Phase 1C). Proves the signing pipeline end-to-end with a DISPOSABLE self-signed
+  # certificate — the only signing operation Phase 1C runs in CI. No production certificate, no secrets, no
+  # Azure/OIDC login, no artifact upload, no cache. Production signing is NOT invoked. A self-signed test
+  # certificate creates no public trust and is not production signing.
+  authenticode-readiness:
+    name: Authenticode readiness
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: '8.0.x'
+
+      # WiX 5.0.2 + the Util extension, matching agent/build-agent.ps1's pinned versions. No third-party
+      # action — installed as a dotnet global tool.
+      - name: Install WiX 5.0.2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          wix --version
+
+      # Deterministic signing-policy unit tests: digest-evidence parsing (SHA-256 accepted, SHA-1 and
+      # missing rejected), /sm certificate-store selection, and manifest enforcement (RustDesk, versioned
+      # copies, unknown and out-of-repo artifacts rejected). No certificate, no signtool, no network.
+      - name: Run signing-policy unit tests (deterministic, no certificate)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/signing/MilepostSigningPolicy.Tests.ps1
+
+      # The readiness test builds the real Release exe, signs + verifies exe and Lite MSI with an ephemeral
+      # cert (created in LocalMachine\My so signing exercises /sm), asserts the digest evidence is SHA256,
+      # proves byte-patching breaks the signature, writes a credential-free receipt, and cleans the cert
+      # from LocalMachine\My + LocalMachine\Root in a finally block. It does NOT invoke Production mode, sign
+      # a release artifact, or upload anything.
+      - name: Run Authenticode readiness (ephemeral self-signed, no production signing)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/signing/Test-AuthenticodeReadiness.ps1
+
+  # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────
   # One stable check for a future branch-protection rule. It intentionally does NOT check out the
   # repository and holds NO permissions.
   #
@@ -223,7 +274,7 @@ jobs:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [repo-guards, realtime-backend, php-lint, agent-windows]
+    needs: [repo-guards, realtime-backend, php-lint, agent-windows, authenticode-readiness]
     if: ${{ always() }}
     permissions: {}
     steps:
@@ -237,6 +288,7 @@ jobs:
           R_REALTIME: ${{ needs.realtime-backend.result }}
           R_PHP_LINT: ${{ needs.php-lint.result }}
           R_AGENT: ${{ needs.agent-windows.result }}
+          R_AUTHENTICODE: ${{ needs.authenticode-readiness.result }}
         run: |
           set -euo pipefail
           status=0
@@ -244,7 +296,8 @@ jobs:
             "repo-guards:${R_REPO_GUARDS:-<did-not-run>}" \
             "realtime-backend:${R_REALTIME:-<did-not-run>}" \
             "php-lint:${R_PHP_LINT:-<did-not-run>}" \
-            "agent-windows:${R_AGENT:-<did-not-run>}"
+            "agent-windows:${R_AGENT:-<did-not-run>}" \
+            "authenticode-readiness:${R_AUTHENTICODE:-<did-not-run>}"
           do
             name="${entry%%:*}"
             result="${entry#*:}"

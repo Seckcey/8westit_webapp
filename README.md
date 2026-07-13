@@ -155,9 +155,11 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 ## Continuous integration
 
 Every pull request and every push to `main` runs **[Milepost CI](.github/workflows/ci.yml)**: the repository
-guards (documentation, stale paths, secrets, mobile UX, CI safety), the real-time backend tests, a PHP
-syntax lint, and the Windows agent build plus its 95-assertion harness. A final `ci-gate` job fails unless
-every one of them succeeded.
+guards (documentation, stale paths, secrets, mobile UX, CI safety, Authenticode readiness), the real-time
+backend tests, a PHP syntax lint, the Windows agent build plus its 95-assertion harness, and an
+**Authenticode readiness** job that signs + verifies the agent and a Lite MSI with a **disposable
+self-signed certificate** (no production certificate, nothing published) and proves that byte-patching a
+signed MSI breaks its signature. A final `ci-gate` job fails unless every one of them succeeded.
 
 **CI is test-only.** It references no repository or environment secret, runs only on GitHub-hosted runners
 with a read-only token, and contains no deployment step — **passing CI does not authorize deployment, and

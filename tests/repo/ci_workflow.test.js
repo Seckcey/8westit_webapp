@@ -193,12 +193,31 @@ const DANGEROUS_COMMANDS = [
   { name: 'aws cli', re: /(^|[\s;&|(`$])aws\s/m },
   { name: 'kubectl', re: /(^|[\s;&|(`$])kubectl\s/m },
   { name: 'systemctl / service restart', re: /(^|[\s;&|(`$])(systemctl|service)\s/m },
-  { name: 'msiexec', re: /(^|[\s;&|(`$])msiexec\b/mi },
-  { name: 'signtool', re: /(^|[\s;&|(`$])signtool\b/mi },
   { name: 'artifact upload action', re: /uses:\s*\S*upload-artifact/m },
   { name: 'release/publish action', re: /uses:\s*\S*(create-release|action-gh-release|publish)/m },
+];
+
+/**
+ * BUILD-TOOL commands (MSI packaging / Authenticode signing). These are NOT deployment — they are a build
+ * step — and Phase 1C legitimately runs them EPHEMERALLY inside the `authenticode-readiness` job (WiX build
+ * + self-signed test signing, nothing uploaded). They must NOT appear ANYWHERE ELSE in the workflow; the
+ * readiness job's own safety (no upload, no publish, no Production mode, cleanup) is enforced by
+ * tests/repo/authenticode_readiness.test.js.
+ */
+const BUILD_TOOL_COMMANDS = [
+  { name: 'msiexec', re: /(^|[\s;&|(`$])msiexec\b/mi },
+  { name: 'signtool', re: /(^|[\s;&|(`$])signtool\b/mi },
   { name: 'WiX / MSI build', re: /(^|[\s;&|(`$])(candle|light|wix)\b|build-templates\.ps1|\.wxs\b|\.msi\b/mi },
 ];
+
+/** The whole set, for the guard self-test (a dangerous fragment must be caught regardless of tier). */
+const ALL_COMMANDS = DANGEROUS_COMMANDS.concat(BUILD_TOOL_COMMANDS);
+
+/** Isolate a named job's block from the workflow, or '' if absent. */
+function jobBlock(code, jobId) {
+  const m = code.match(new RegExp(`^ {2}${jobId}:\\s*$([\\s\\S]*?)(?=^ {2}[a-z-]+:\\s*$|\\Z)`, 'm'));
+  return m ? m[1] : '';
+}
 
 /** 8 West infrastructure. None of it may appear in a file GitHub executes. */
 const INFRA_REFS = [
@@ -376,12 +395,27 @@ test('no floating action tag is used', () => {
 
 /* ── 11-13. No deployment, no infrastructure, no database ───────────────────────────────────────── */
 
-test('no remote-access, deployment, packaging or publishing command exists', () => {
+test('no remote-access, deployment, or publishing command exists anywhere in the workflow', () => {
   const hits = DANGEROUS_COMMANDS.filter((d) => d.re.test(ACTIVE_TEXT)).map((d) => d.name);
   assert.deepEqual(
     hits, [],
     'Prohibited command/action in the workflow: ' + hits.join(', ') + '\n' +
-      'CI is TEST-ONLY. It has no deployment path, builds no installer, signs nothing, and publishes nothing.'
+      'CI has no deployment path and publishes/uploads nothing — anywhere, including the readiness job.'
+  );
+});
+
+test('MSI/signing build tools appear ONLY inside the ephemeral authenticode-readiness job', () => {
+  // Building/signing an MSI is a build step, allowed ephemerally in the readiness job (Phase 1C), never
+  // elsewhere. Isolate that job's block from the ACTIVE text, remove it, and assert no build-tool command
+  // remains in the rest. (Everything here is derived from ACTIVE_TEXT so the block actually matches.)
+  const readiness = jobBlock(ACTIVE_TEXT, 'authenticode-readiness');
+  assert.ok(readiness.length > 0, 'the authenticode-readiness job must exist');
+  const outside = ACTIVE_TEXT.replace(readiness, '\n');
+  const hits = BUILD_TOOL_COMMANDS.filter((d) => d.re.test(outside)).map((d) => d.name);
+  assert.deepEqual(
+    hits, [],
+    'MSI/signing build tool used outside the readiness job: ' + hits.join(', ') + '\n' +
+      'Only the authenticode-readiness job may build/sign an MSI, and only ephemerally.'
   );
 });
 
@@ -443,8 +477,8 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the four substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'realtime-backend', 'php-lint', 'agent-windows']) {
+test('the five substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'realtime-backend', 'php-lint', 'agent-windows', 'authenticode-readiness']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
 });
@@ -456,8 +490,8 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-windows', 'php-lint', 'realtime-backend', 'repo-guards'],
-    'ci-gate must depend on ALL four substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-windows', 'authenticode-readiness', 'php-lint', 'realtime-backend', 'repo-guards'],
+    'ci-gate must depend on ALL five substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.
@@ -528,7 +562,7 @@ function realDetectors(yaml) {
   if (/self-hosted/i.test(code)) out.push('self-hosted');
   const uses = [...code.matchAll(/uses:\s*([^\s]+)/g)].map((m) => m[1]);
   if (uses.length && uses.some((u) => !/@[0-9a-f]{40}$/.test(u))) out.push('unpinned-action');
-  if (DANGEROUS_COMMANDS.some((d) => d.re.test(active))) out.push('dangerous-command');
+  if (ALL_COMMANDS.some((d) => d.re.test(active))) out.push('dangerous-command');
   if (INFRA_REFS.some((d) => d.re.test(active))) out.push('infra-ref');
   if (UNTRUSTED_CONTEXTS.some((d) => d.re.test(code))) out.push('untrusted-context');
   if (/^\s*environment:\s*\S/m.test(code)) out.push('environment');

@@ -36,6 +36,9 @@ const ACTIVE_DOC_ROOTS = [
   'realtime/PROTOCOL.md',
   'realtime/backend/README.md',
   'relay/README.md',
+  // Phase 1C signing pipeline guide. It lives under agent/ but is active documentation (it states
+  // current signing policy and the CLOSED gate), so it is held to the same current-truth rules.
+  'agent/signing/README.md',
 ];
 const EXCLUDED_DIRS = new Set(['archive', 'node_modules', '.git']);
 
