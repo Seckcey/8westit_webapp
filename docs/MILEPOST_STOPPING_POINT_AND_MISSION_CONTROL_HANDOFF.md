@@ -237,6 +237,26 @@ Fable's changes will be reviewed/approved by Frankie + Mary (not Opus).
 
 ## 6. Mobile / UI areas to review (do NOT fix in this task)
 
+> **Status correction (2026-07-13) — READ THIS BEFORE ACTING ON §6.**
+> This section was written on 2026-07-07 and describes the state of the code **at that time**. Two of its
+> findings have since been addressed in the branch `ux/mobile-nav-and-responsive-tables`. **Do not rebuild
+> them.**
+>
+> | §6 finding | Current status |
+> |---|---|
+> | *"there is no hamburger/collapsed menu"* | **NO LONGER TRUE — implemented.** `layout_header()` renders a `.nav-toggle` button (`aria-expanded` / `aria-controls="topnav"`) and `app.js` drives open/close, Escape, link-click-close, and a desktop-resize reset. |
+> | *"Wide data tables have no responsive strategy"* | **NO LONGER TRUE — implemented.** At ≤780px each `.grid` table is its own scroll container, so a wide table scrolls **inside its own box** regardless of nesting (card, `<form>`, `<details>`) instead of pushing the page sideways. |
+> | *"Only two CSS breakpoints exist today (780px, 680px)"* | Stale. A mobile layout block now exists at ≤780px. |
+>
+> **Scope of that correction, stated precisely:**
+> - It is a **pull request, NOT merged**, pending Mary + Frankie approval. It is **not** in `main`.
+> - **Nothing has been deployed.** No production system, server, or endpoint has received these changes,
+>   and no claim is made here that production reflects them.
+> - The remaining §6 items below (`.page-head` cramping, device-page density, `.folder` summary crowding,
+>   `_style-preview.html` parity) are **still open** and are the right place for a follow-up.
+>
+> The original 2026-07-07 text is preserved verbatim below as the historical record.
+
 Frankie observed mobile layout looks wrong on many pages. From the CSS/templates, the likely root causes
 and the specific places for Fable to inspect:
 

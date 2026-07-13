@@ -117,7 +117,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--surface-
 .card.danger{border-color:#f0c4c8}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 .inv-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
-@media(max-width:780px){.cols,.inv-grid{grid-template-columns:1fr}.topnav{gap:12px}}
+@media(max-width:780px){.cols,.inv-grid{grid-template-columns:1fr}}
 
 /* key/value */
 .kv{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}
@@ -346,3 +346,65 @@ html[data-theme="dark"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162
 .mp-adv[open]>summary::before{transform:rotate(90deg)}
 .mp-adv>summary:hover{color:var(--ink)}
 .mp-adv.mp-adv-danger>summary{color:var(--red)}
+
+/* ── Mobile layout (hamburger nav + responsive tables) ── */
+.nav-toggle{display:none;align-items:center;justify-content:center;width:44px;height:44px;padding:0;
+  border:1px solid rgba(255,255,255,.22);background:transparent;border-radius:var(--r-sm);cursor:pointer;
+  color:#fff;flex-shrink:0}
+.nav-toggle:focus-visible{outline:2px solid var(--blue-light);outline-offset:2px}
+.nav-toggle-bars{display:flex;flex-direction:column;justify-content:center;gap:5px;width:20px;height:14px}
+.nav-toggle-bars span{display:block;height:2px;background:currentColor;border-radius:1px;
+  transition:transform .2s ease,opacity .2s ease}
+.nav-toggle[aria-expanded="true"] .nav-toggle-bars span:nth-child(1){transform:translateY(7px) rotate(45deg)}
+.nav-toggle[aria-expanded="true"] .nav-toggle-bars span:nth-child(2){opacity:0}
+.nav-toggle[aria-expanded="true"] .nav-toggle-bars span:nth-child(3){transform:translateY(-7px) rotate(-45deg)}
+
+@media(max-width:780px){
+  .topbar{flex-wrap:wrap;padding:10px 16px;gap:0}
+  .brand{flex:1 1 auto;min-width:0}
+  .brand-logo{height:36px}
+  .nav-toggle{display:flex}
+  .topnav{display:none;flex-direction:column;align-items:stretch;width:100%;gap:2px;
+    padding:10px 0 6px;margin-top:8px;border-top:1px solid rgba(255,255,255,.14)}
+  .topnav.is-open{display:flex}
+  .topnav a{padding:11px 10px;border-radius:var(--r-sm)}
+  .topnav a:hover{background:rgba(255,255,255,.08);text-decoration:none}
+  .topnav .btn-ghost{display:block;text-align:center;margin-top:6px}
+  .container{padding:20px 14px 50px}
+  .page-head{flex-direction:column;align-items:flex-start;gap:10px}
+  .page-head h2{font-size:1.35rem}
+  .stat-pills,.seg{flex-wrap:wrap}
+  .card{padding:16px 14px}
+  .card-head{flex-wrap:wrap}
+  .inline-form label{min-width:100%;flex:1 1 100%}
+  .folder summary{flex-wrap:wrap;gap:8px;padding:14px 16px}
+  .folder-stats{margin-left:0;width:100%}
+  /* ── Wide tables: the TABLE is its own scroll container ──────────────────────────────
+     Containment must not depend on WHERE a table sits in the DOM. Making the table itself
+     the scroll box works identically for a direct child of .card, a table nested inside a
+     <form> (agent.php), and one inside <details> (dashboard client folders) — with no
+     wrapper markup on any page, and without :has().
+
+     This replaces an earlier attempt that forced `.grid{min-width:520px}` on EVERY table but
+     only granted a scroll box to `.card:has(> .grid)` — a DIRECT-CHILD selector. Tables one
+     level deeper (inside a <form>) got the forced width with nowhere to scroll, so they
+     pushed the whole PAGE sideways. That is why no blanket min-width is set here: a table
+     that fits simply fits, and only a table too wide for the viewport scrolls — inside its
+     own box.
+
+     `overflow-y:hidden` is explicit because the base rule (.grid, above) sets
+     `overflow:hidden` to clip the rounded corners; we override only the X axis. */
+  .grid{display:block;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;max-width:100%}
+  /* Keep headers on one line so columns hold a readable width and the table scrolls rather
+     than collapsing into unreadable slivers. Body cells still wrap normally. */
+  .grid thead th{white-space:nowrap}
+  /* Deliberately its OWN rule, and free of :has(). CSS error-recovery discards an ENTIRE
+     selector list if any selector in it fails to parse — so pairing this universally
+     supported selector with `.card:has(> .grid)` (as the earlier attempt did) meant a
+     browser without :has() silently lost this rule too. Nothing essential here depends on
+     :has(); the stylesheet no longer uses it at all. */
+  .folder details{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .mp-chart-card h3{flex-wrap:wrap}
+  .mp-next{flex-direction:column;align-items:flex-start}
+  .deploy-share{flex-direction:column;align-items:flex-start}
+}
