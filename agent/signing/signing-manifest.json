@@ -1,0 +1,140 @@
+{
+  "$schema": "./signing-manifest.schema.json",
+  "manifestVersion": "1.0.0",
+  "product": "Milepost Agent",
+  "description": "Authoritative classification of every artifact in the agent build, and how each is (or is not) to be Authenticode-signed. Phase 1C is READINESS ONLY: no production certificate exists and no production artifact is signed. The guards in tests/repo/authenticode_readiness.test.js parse this file; wildcards are deliberately avoided so a new first-party executable must be classified here explicitly.",
+  "signingPolicy": {
+    "fileDigest": "SHA256",
+    "timestampDigest": "SHA256",
+    "timestampRequiredInProduction": true,
+    "rejectSha1": true,
+    "rejectExportablePfx": true,
+    "verifyCommand": "signtool verify /pa /all /v",
+    "firstPartyPublisherSubjectContains": "8 West IT",
+    "gateStatus": "CLOSED"
+  },
+  "immutabilityContract": {
+    "statement": "A production-signed MSI is immutable. No enrollment key may be byte-patched into a signed MSI, because any byte mutation after signing invalidates the Authenticode signature.",
+    "signedMsiEnrollmentDelivery": "msiexec /i EightWestAgent.msi ENROLLKEY=<64-hex-key> PORTAL=<url>",
+    "enrollKeyMsiProperty": "ENROLLKEY",
+    "bytePatchedPortalPath": {
+      "file": "portal/public/download.php",
+      "behavior": "substr_replace() rewrites the 64-char ENROLLKEY placeholder in the served MSI after build.",
+      "compatibleWithSignedMsi": false,
+      "status": "dogfood-only, UNCHANGED in Phase 1C",
+      "migrationRequiredBeforeWiderRollout": true
+    }
+  },
+  "buildOrder": [
+    "dotnet build EightWestAgent.csproj -c Release (produces EightWestAgent.exe)",
+    "sign first-party executables (EightWestAgent.exe) BEFORE packaging",
+    "verify each signed executable",
+    "wix build (packages the ALREADY-SIGNED EightWestAgent.exe into the MSI)",
+    "sanity: confirm the enroll placeholder is present in the built MSI (before signing the MSI)",
+    "sign the MSI AFTER packaging is complete",
+    "verify the signed MSI",
+    "create versioned copies FROM the already-signed MSI (copy preserves the embedded signature)"
+  ],
+  "artifacts": [
+    {
+      "logicalName": "agent-service-exe",
+      "pathTemplate": "agent/EightWestAgent/bin/{Configuration}/net48/EightWestAgent.exe",
+      "type": "exe",
+      "producer": "8 West IT (dotnet build, net48)",
+      "party": "first-party",
+      "signBeforePackaging": true,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v",
+      "expectedPublisher": "8 West IT, LLC",
+      "timestampMandatory": true,
+      "redistributableUnchanged": false,
+      "notes": "The ONLY first-party signable executable the Release build produces. There are no first-party DLLs (all references are .NET Framework BCL assemblies; the only NuGet reference, Microsoft.NETFramework.ReferenceAssemblies, is build-time only and ships nothing). EightWestAgent.exe.config is XML configuration, not a PE binary, and is not signed."
+    },
+    {
+      "logicalName": "installer-lite-msi",
+      "pathTemplate": "agent/dist/templates/agent-template-lite.msi",
+      "type": "msi",
+      "producer": "8 West IT (WiX 5.0.2)",
+      "party": "first-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": true,
+      "requiredForRelease": true,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v",
+      "expectedPublisher": "8 West IT, LLC",
+      "timestampMandatory": true,
+      "redistributableUnchanged": false,
+      "notes": "Lite template: the agent downloads RustDesk on first run (nothing bundled). Signed only after WiX packaging is complete."
+    },
+    {
+      "logicalName": "installer-full-msi",
+      "pathTemplate": "agent/dist/templates/agent-template-full.msi",
+      "type": "msi",
+      "producer": "8 West IT (WiX 5.0.2)",
+      "party": "first-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": true,
+      "requiredForRelease": true,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v",
+      "expectedPublisher": "8 West IT, LLC",
+      "timestampMandatory": true,
+      "redistributableUnchanged": false,
+      "notes": "Full template: bundles the vendor-signed RustDesk installer (see rustdesk-bundled-installer). The MSI is signed by 8 West IT; the RustDesk payload inside keeps its own vendor signature and is NOT re-signed."
+    },
+    {
+      "logicalName": "installer-lite-msi-versioned",
+      "pathTemplate": "agent/dist/templates/agent-template-lite-v{Version}.msi",
+      "type": "msi-versioned-copy",
+      "producer": "8 West IT (copy of the signed lite MSI)",
+      "party": "first-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": false,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v",
+      "expectedPublisher": "8 West IT, LLC",
+      "timestampMandatory": true,
+      "redistributableUnchanged": true,
+      "notes": "A byte-for-byte copy made AFTER signing, so it carries the same embedded, valid signature. It is never re-signed and never mutated. Reference/archive only."
+    },
+    {
+      "logicalName": "installer-full-msi-versioned",
+      "pathTemplate": "agent/dist/templates/agent-template-full-v{Version}.msi",
+      "type": "msi-versioned-copy",
+      "producer": "8 West IT (copy of the signed full MSI)",
+      "party": "first-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": false,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v",
+      "expectedPublisher": "8 West IT, LLC",
+      "timestampMandatory": true,
+      "redistributableUnchanged": true,
+      "notes": "Copy of the signed full MSI. Carries the embedded signature; never re-signed or mutated."
+    },
+    {
+      "logicalName": "rustdesk-bundled-installer",
+      "pathTemplate": "agent/installer/rustdesk-setup.exe",
+      "type": "exe",
+      "producer": "RustDesk (third-party vendor)",
+      "party": "third-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": false,
+      "neverResign": true,
+      "expectedVerificationPolicy": "retain vendor signature; verified by pinned SHA-256, not re-signed by 8 West IT",
+      "expectedPublisher": "RustDesk (vendor)",
+      "pinnedSha256": "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2",
+      "pinnedVersion": "1.4.8",
+      "timestampMandatory": false,
+      "redistributableUnchanged": true,
+      "notes": "Third-party. 8 West IT must NEVER re-sign it — doing so would strip the vendor's signature and misrepresent authorship. Integrity is guaranteed by the existing pinned SHA-256 gate in build-templates.ps1 (kept in place). The full MSI that bundles it is signed by 8 West IT as a container; the RustDesk payload keeps its own signature."
+    }
+  ],
+  "failWhen": [
+    "a requiredForRelease artifact is missing",
+    "an unexpected first-party executable appears with no manifest entry",
+    "a third-party artifact is marked for 8 West signing (signBeforePackaging or signAfterPackaging true, or neverResign missing)",
+    "an artifact is marked for BOTH signBeforePackaging and signAfterPackaging (incompatible phases)",
+    "a pathTemplate escapes the repository or the controlled staging directory (contains '..' or an absolute path)"
+  ]
+}

@@ -117,22 +117,27 @@ narrow, and it **ends at the first non-8-West endpoint.**
 | R23 | A release build that cannot timestamp **fails** (R8). |
 | R24 | A release build whose output fails `signtool verify` **fails** (R13). |
 | R25 | **An unsigned MSI must never reach the production installer directory** once the gate is in force. |
-| R26 | This gate is enforced by **process and (once CI exists) by CI**. Today there is **no CI at all**, so it is enforced by discipline alone — which is itself a documented weakness (see the gaps doc). |
+| R26 | This gate is enforced by **process and by CI**. **As of Phase 1B, CI exists and is green** (`.github/workflows/ci.yml`, `ci-gate`), and Phase 1C adds an `authenticode-readiness` job plus repository guards (`tests/repo/authenticode_readiness.test.js`) that keep the signing pipeline honest on every run. The gate is no longer enforced by discipline alone. *(Historical: at Phase 1A there was no CI; that is corrected here.)* |
 
 ---
 
-## 4. Open questions — Mary and Frankie must decide before implementation
+## 4. Open questions — Mary and Frankie must decide before wider rollout
 
-**None of these were decided in Phase 1A. Implementation cannot start until they are.**
+**Status (Phase 1C, 2026-07-13):** the signing **readiness pipeline is implemented and CI-verified with a
+disposable self-signed certificate** — see [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../PHASE_1C_AUTHENTICODE_READINESS.md).
+What is **not** decided, and what still blocks wider rollout: **public-certificate procurement and
+production signing** (D1–D8 below), and the **enrollment-delivery migration** (the byte-patched portal path
+is incompatible with a signed immutable MSI). Readiness implementation did not require these decisions;
+production signing and wider rollout do. The gate remains **CLOSED**.
 
 | # | Decision | Notes / trade-off |
 |---|---|---|
-| D1 | **OV or EV code-signing certificate?** | **EV** gets immediate SmartScreen reputation (no "unknown publisher" warm-up period) and is the stronger signal for a security product installing a SYSTEM service. **OV** is cheaper but must *earn* SmartScreen reputation over time and installs may be warned about in the interim. For an RMM agent that bundles remote-control software, EV is the defensible choice. |
+| D1 | **OV or EV code-signing certificate (or Artifact Signing)?** | **Correction (2026-07-13):** an earlier version of this row claimed "EV gets **immediate** SmartScreen reputation." That overclaims. Microsoft's current guidance is that SmartScreen reputation is **earned** from an application's download history and other signals; a valid Authenticode signature (OV **or** EV) is a prerequisite, and EV historically *accelerated* reputation, but Microsoft does **not** document a guarantee of *immediate* reputation, and the landscape has shifted (some CAs have deprecated EV code-signing; Microsoft's own **Artifact Signing**/Trusted Signing is now the recommended managed path). Accurate statement: any properly signed, timestamped release stops the "unknown publisher" block; reputation then builds over time, and EV or a well-known signing service tends to build it faster than a brand-new OV cert — but "immediate" should not be promised. Decide between OV, EV, and **Microsoft Artifact Signing** (see the decision table in the Phase 1C doc); Artifact Signing is the likely preferred direction on custody/automation grounds. |
 | D2 | **Which CA / issuer?** | Cost, issuance lead time (EV identity validation for an LLC takes days-to-weeks), and hardware/HSM delivery all vary. |
 | D3 | **Where does the key live?** | Hardware token shipped to a person, vs. a cloud signing service (HSM-backed key vault + a signing API). A cloud service is far easier to automate in CI later; a physical token means signing can only happen where the token is. **This decision constrains D4.** |
 | D4 | **Who is allowed to sign, and from where?** | Today builds happen on Frankie's Windows workstation. Signing from a developer workstation with a hardware token works but does not scale and is a single point of failure. |
 | D5 | **Legal signing identity** | The certificate subject must match the legal entity: **8 West IT, LLC**. Confirm the exact registered name, address, and the verification contact the CA will call. |
-| D6 | **Does signing land before or after CI exists?** | R26 notes the gate is unenforceable by machine until there is CI. Building CI first makes the gate real; building signing first makes the artifacts trustworthy sooner. **Recommend: CI first (it is cheap and unblocks everything), then signing.** |
+| D6 | ~~**Does signing land before or after CI exists?**~~ **RESOLVED.** CI landed first (Phase 1B, green on `main`), then the signing *readiness* pipeline (Phase 1C, this doc's Phase 1C companion). The remaining sequencing question is production signing vs the enrollment-delivery migration: **the migration must land before a signed installer can ship** (a signed MSI cannot be byte-patched), so production signing is gated on it. |
 | D7 | **Budget and timeline** | EV certificates plus hardware are a real recurring cost, and issuance is not instant. Wider rollout must be scheduled *after* issuance, not in parallel with it. |
 | D8 | **Do we sign the PowerShell scripts** the agent executes (script library / automations)? | Out of scope for this gate, but the same trust question will arise if script execution policy is ever tightened. Flagged, not decided. |
 

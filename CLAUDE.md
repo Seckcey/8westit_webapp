@@ -222,4 +222,15 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 **Authenticode signing is MANDATORY before any wider agent rollout.** Existing dogfood/canary endpoints are
 the only exception. Requirements, definitions, and the open decisions are in
 [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
-Do not implement signing without Mary + Frankie approval; do not widen rollout without signing.
+Do not implement production signing without Mary + Frankie approval; do not widen rollout without signing.
+
+- **Phase 1C shipped signing READINESS, not production signing.** `agent/signing/` implements a fail-closed
+  Authenticode pipeline that CI proves with a **disposable self-signed** certificate — no production
+  certificate, no secrets, nothing published. See
+  [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](docs/PHASE_1C_AUTHENTICODE_READINESS.md). **The gate is still
+  CLOSED.** A signed MSI is **immutable** — `download.php`'s `ENROLLKEY` byte-patch would break the
+  signature, so signed installers must deliver the key via the existing `msiexec ENROLLKEY=<key>` property.
+  A third-party binary (RustDesk) is **never** re-signed by 8 West IT. **CI test signing is not production
+  signing**, and a self-signed test cert creates no public trust. Two things still block wider rollout:
+  procuring a real certificate (Artifact Signing recommended) and the **enrollment-delivery migration** off
+  the byte-patched path — each its own approval-gated sprint.

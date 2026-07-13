@@ -1,0 +1,77 @@
+# Milepost agent — Authenticode signing (Phase 1C readiness)
+
+This directory is the signing pipeline. **Phase 1C is readiness only: no production certificate exists, no
+production artifact is signed, and the wider-rollout gate stays CLOSED.** A self-signed test certificate
+creates **no public trust** and is **not** production signing.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `signing-manifest.json` | Explicit, wildcard-free classification of every artifact and how it is signed. |
+| `signing-receipt.schema.json` | Credential-free receipt format; written only after full verification. |
+| `Invoke-MilepostAuthenticode.ps1` | The signing tool — `Plan` / `Test` / `Production` / `Verify`. |
+| `Test-AuthenticodeReadiness.ps1` | Ephemeral, self-signed end-to-end proof. The only signing CI runs. |
+
+Full design: [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../../docs/PHASE_1C_AUTHENTICODE_READINESS.md).
+Requirements and the closed gate: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](../../docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
+
+## Modes (`Invoke-MilepostAuthenticode.ps1`)
+
+- **Plan** — validate parameters and print what *would* be signed. No signing.
+- **Test** — sign with an in-store certificate (e.g. ephemeral). SHA-256. Timestamp optional (the cert is
+  disposable).
+- **Production** — full fail-closed signing. **RFC 3161 timestamp mandatory.** Verifies every artifact.
+  Never uploads or publishes. Refuses the byte-patched delivery path. (Not run in Phase 1C CI.)
+- **Verify** — `signtool verify /pa /all /v` only.
+
+## Providers
+
+- **CertificateStore** — a cert in the Windows store, selected by **exact thumbprint** (includes a
+  hardware-token cert). Requires Code Signing EKU + private key + in-date; unambiguous. **No PFX path, no
+  password, no key export.**
+- **ArtifactSigning** — Microsoft Artifact Signing (formerly *Trusted Signing*). Phase 1C builds the
+  SignTool `/dlib /dmdf` **argument plan only** — no Azure resource, no auth, no OIDC. Its metadata JSON
+  holds only `Endpoint` / `CodeSigningAccountName` / `CertificateProfileName` / `CorrelationId` and **must
+  contain no credentials.** Production `ArtifactSigning` is refused in Phase 1C.
+
+## Immutable-MSI rule (non-negotiable)
+
+A signed MSI is immutable — **any byte changed after signing invalidates the signature.** The portal's
+`download.php` byte-patches the `ENROLLKEY` placeholder into the served template, which is **incompatible**
+with a signed MSI. Signed installers deliver enrollment via the existing MSI property instead:
+
+```
+msiexec /i EightWestAgent.msi ENROLLKEY=<64-hex-key> PORTAL=<url> /qn
+```
+
+Signing order: build agent → **sign exe** → WiX package → **sign MSI** → **verify** → versioned **copies of
+the signed MSI**. RustDesk is third-party/vendor-signed and is **never** re-signed by 8 West IT.
+
+## Local use (needs Windows + .NET SDK + WiX 5.0.2 + Windows SDK SignTool)
+
+```powershell
+# End-to-end readiness proof with a throwaway self-signed cert (cleans up after itself):
+./agent/signing/Test-AuthenticodeReadiness.ps1
+
+# Dogfood templates (unsigned — current default, unchanged):
+./agent/build-templates.ps1                      # Variant Both, SigningMode None
+
+# Validate the signing pipeline with your own in-store cert (Test signing; not for the portal path):
+./agent/build-templates.ps1 -Variant Lite -SigningMode Test -CertificateThumbprint <40-hex>
+
+# Plan a production command without signing:
+./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Plan -Provider ArtifactSigning `
+  -ArtifactSigningMetadataPath <sample.json> -TimestampUrl http://timestamp.acme/rfc3161 -Artifact <file>
+```
+
+`-SigningMode Production` on the templates is **refused** — the templates feed the byte-patched portal path
+and cannot be production-signed until the enrollment-delivery migration lands.
+
+## Never
+
+- Never commit a certificate, private key, `.pfx`/`.p12`/`.snk`/`.key`, signed MSI/EXE, receipt, or signing
+  log. `.gitignore` covers the key material and build output.
+- Never re-sign a third-party binary (RustDesk keeps its vendor signature).
+- Never upload or publish a signing output from CI.
+- Never claim the gate is open.

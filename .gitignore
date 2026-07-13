@@ -27,3 +27,18 @@ agent/installer/rustdesk-*.exe
 portal/installers/*.msi
 Milepost-Product-Roadmap.pdf
 milepost.code-workspace
+
+# Code-signing private keys / certificates — NEVER commit (Authenticode gate R9, Phase 1C).
+*.pfx
+*.p12
+*.snk
+*.key
+*.pem
+*.cer
+*.crt
+
+# Signing outputs generated at sign time — never committed. The receipt *schema*
+# (agent/signing/signing-receipt.schema.json) IS tracked; the ".schema" in its name keeps it clear here.
+agent/signing/signing-receipt.json
+agent/signing/*.receipt.json
+agent/signing/receipts/
