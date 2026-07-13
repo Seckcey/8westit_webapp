@@ -249,9 +249,11 @@ Fable's changes will be reviewed/approved by Frankie + Mary (not Opus).
 > | *"Only two CSS breakpoints exist today (780px, 680px)"* | Stale. A mobile layout block now exists at ≤780px. |
 >
 > **Scope of that correction, stated precisely:**
-> - It is a **pull request, NOT merged**, pending Mary + Frankie approval. It is **not** in `main`.
-> - **Nothing has been deployed.** No production system, server, or endpoint has received these changes,
->   and no claim is made here that production reflects them.
+> - This work is implemented by **PR #3** (`ux/mobile-nav-and-responsive-tables`). **GitHub PR #3 is the
+>   authoritative source for whether it has reached `main`** — check it there rather than trusting any
+>   merge-state claim written into this document. Either way: **do not rebuild the implementation.**
+> - **Merge status does not establish deployment status.** Do not claim production received these changes
+>   unless a later approved release or deployment record confirms it.
 > - The remaining §6 items below (`.page-head` cramping, device-page density, `.folder` summary crowding,
 >   `_style-preview.html` parity) are **still open** and are the right place for a follow-up.
 >
