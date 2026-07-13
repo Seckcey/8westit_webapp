@@ -108,8 +108,9 @@ try {
   & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact $liteMsi -ReceiptPath $receipt -BuildCommitSha $commit
   if ($LASTEXITCODE -ne 0) { throw 'MSI signing/verification failed' }
 
-  # 8. Confirm both signatures are SHA-256.
-  $null = & $invoke -Mode Verify -Artifact $exe $liteMsi 2>&1 | Out-String
+  # 8. Confirm both signatures are SHA-256. Pass the two artifacts as ONE array (comma), otherwise the
+  #    second bare value spills onto the next positional parameter (-Provider) and fails ValidateSet.
+  $null = & $invoke -Mode Verify -Artifact $exe, $liteMsi 2>&1 | Out-String
   Ok 'exe + MSI both verify with SHA-256'
 
   # 9. Receipt sanity: exists, parses, and carries NO secret material.
