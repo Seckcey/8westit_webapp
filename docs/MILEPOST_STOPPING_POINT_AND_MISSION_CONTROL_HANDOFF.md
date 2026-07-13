@@ -307,6 +307,23 @@ audience on phones needs a real nav pattern + table handling.
 - **Other live infra (unchanged, for context):** real-time backend `milepost-rt` on the BTCPay VPS
   (`/opt/milepost`, `wss://rt.8westit.com/agent`); agents on Windows endpoints.
 
+> **Correction (2026-07-13) — the `milepost-rt` line immediately above is NOT verified fact.** It is
+> preserved as the historical record, but **none of it may be treated as current production truth**:
+>
+> - The **host identity is UNVERIFIED.**
+> - The **host role is UNVERIFIED** — the "BTCPay VPS" claim is one unconfirmed documentation statement;
+>   another document instead describes a box running a RustDesk relay.
+> - The **repository checkout path is UNVERIFIED.** **`/opt/milepost` and `/opt/milepost-rt` are
+>   CONFLICTING DOCUMENTATION CLAIMS** — the repository states both, and neither has been confirmed.
+> - The **reverse-proxy relationship is UNVERIFIED** (nginx-proxy vs Caddy — two mutually exclusive
+>   committed configurations).
+>
+> The authoritative, per-field status is
+> [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md), which
+> labels each field VERIFIED, UNKNOWN, or CONFLICTING DOCUMENTATION. **No host, path, role, or proxy above
+> may be treated as current production fact until read-only evidence is supplied by Frankie and approved by
+> Mary and Frankie.** No server was inspected to resolve this.
+
 **Path-safety rule for future work:** never place Milepost application files under `public_html/8westit`
 (that's the marketing site) or bare `public_html/8westit/webapp` (which is *not* the approved Milepost <!-- allow-stale-path -->
 production portal path). Milepost lives under `public_html/8westit/webapp/portal`.

@@ -15,8 +15,51 @@
 | 4 | **Agent version.** Claimed 1.6.0. | **Confirmed** in all three source locations (csproj, Product.wxs, Worker fallback). | — |
 | 5 | **Commit `5a468f5`.** Claimed to contain the RustDesk credential repair. | **Confirmed.** Not recreated. | — |
 | 6 | **Assertion count — THIS ROW WAS ITSELF THE ERROR. WITHDRAWN 2026-07-13.** The sprint claimed history's "95 agent assertions" was wrong and the real figure was **96**. | **The history was right: it is 95.** The 96 came from `grep -c "Assert("`, which counts line 18 — the *declaration* `private static void Assert(bool cond, string name)` — as a call. There are **95 call sites**; the harness prints `ALL 95 ASSERTIONS PASSED` (exit 0). There was never a contradiction here. The bad number then spawned a **fabricated defect** in T4 (an "unexplained one-assertion discrepancy" queued for a future sprint) — also withdrawn. | — |
-| 7 | **Mission Control database access — the docs contradicted themselves and reality.** `CLAUDE.md` said *"No Mission Control direct database access to Milepost"* and then, in the very next sentence, required its **existing read-only database connection** to remain untouched. `MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md` §7 went further and asserted Mission Control *"never connects to Milepost's MySQL"* — **factually false.** The target end-state (a signed read-only API) had been written down as though it were the current state, which is precisely how a live consumer gets broken by someone "cleaning up" an integration they believe does not exist. | **Withdrawn and replaced (2026-07-13)** with the authoritative rule in `CLAUDE.md` → *Mission Control protection rules*: the existing read-only connection is **retained, operational, read-only, and frozen**; **no** write permission; **no** job-creation, command, remote-action or autonomous-remediation path; **do not modify** its DB user, grants, connection method, integration path, or consumed field meanings; **future API migration is a separate Mission Control project and is not authorized here.** Applied across **every** active document that touched the subject. An adversarial re-audit caught **three more the first correction pass missed**, and they were the dangerous ones: `MILEPOST_STOPPING_POINT_AND_MISSION_CONTROL_HANDOFF.md` §4.2 and §9 both said *"do not give Mission Control a Milepost login or DB access"* — read literally, an instruction to **revoke a live production grant**; `docs/architecture/PHASE_1_REALTIME_COMPATIBILITY_BOUNDARY.md`'s trust-boundary table recorded the Mission Control → Milepost path as **"None. No path exists in this architecture."**; and the identity record's own §1/§2/§6 still called the unauthorized API *"the only cross-product data path."* All now corrected. **Full scope:** `CLAUDE.md`; identity record §1, §2, §6, §7, §8; the read contract; the compatibility-boundary doc; the handoff record. | Founder rule; `docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md` |
-| 8 | **Production-path terminology.** "Portal document root" was used for two different things — the server-side deployment location and the repository's public web directory — while the *actual* vhost DocumentRoot had never been verified. Conflating them is exactly what puts files at the wrong level on a live host. | **Resolved (2026-07-13)** by separating three terms everywhere: **approved Milepost production portal path** (`public_html/8westit/webapp/portal`), **approved production installer directory** (`public_html/8westit/webapp/portal/installers`), and **repository source-tree public web directory** (`portal/public`). The **actual web-server vhost DocumentRoot** is labelled **UNKNOWN — requires read-only evidence supplied by Frankie** and was **not guessed**; no server was inspected. See `U10`. | `tests/repo/docs_paths.test.js`; U10 |
+| 7 | **Mission Control database access.** The docs contradicted themselves *and reality*: `CLAUDE.md` forbade "direct database access" while requiring the existing read-only connection to survive, and three documents denied the connection exists at all. | **Withdrawn and replaced (2026-07-13)** with the authoritative read-only/frozen rule, applied across every active document. **Detail: §1.1 below.** | Founder rule; `docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md` |
+| 8 | **Production-path terminology.** "Portal document root" named two different things, while the *actual* vhost DocumentRoot had never been verified. | **Resolved (2026-07-13)** — three terms now distinct; the vhost DocumentRoot is labelled **UNKNOWN**, not guessed. **Detail: §1.2 below.** | `tests/repo/docs_paths.test.js`; U10 |
+
+
+### 1.1 Contradiction 7 — Mission Control database access (detail)
+
+**What was wrong.** `CLAUDE.md` said *"No Mission Control direct database access to Milepost"* and then, in
+the very next sentence, required its **existing read-only database connection** to remain untouched. Three
+documents went further and denied the connection exists at all:
+
+- the identity record (§7): *"Mission Control never connects to Milepost's MySQL. All data crosses via the
+  signed read-only API only."* — **factually false**;
+- `docs/architecture/PHASE_1_REALTIME_COMPATIBILITY_BOUNDARY.md`: the trust-boundary table recorded
+  **"Mission Control → Milepost | None. No path exists in this architecture."**;
+- `MILEPOST_STOPPING_POINT_AND_MISSION_CONTROL_HANDOFF.md`, **twice** (§4.2, §9): *"do not give Mission
+  Control a Milepost login or DB access."* Read literally, **an instruction to revoke a live, load-bearing
+  production grant.**
+
+The *proposed* end-state had been written down as though it were the *current* state — which is exactly how
+a live consumer gets broken by someone "cleaning up" an integration they believe does not exist.
+
+**The authoritative rule now stated everywhere** (see `CLAUDE.md` → *Mission Control protection rules*):
+Mission Control **retains** its existing read-only connection to Milepost source data; it **must remain
+operational and read-only**; **no** write permission; **no** job-creation, command, remote-action or
+autonomous-remediation path; **do not modify** its DB user, grants, connection method, integration path, or
+consumed field meanings; **future API migration is a separate Mission Control project and is not authorized
+here.**
+
+**Scope of the fix:** `CLAUDE.md`; the identity record (§1, §2, §6, §7, §8, and its top banner); the read
+contract; the compatibility-boundary doc; the handoff record. Broken cross-references corrected — the signed
+API is **§6 item 2 / §9 Stage 3** of the identity record, not "§6 Stage 3" (§6 item 3 is Neutral OIDC, so the
+"not authorized" caveat had been attaching to the wrong paragraph).
+
+### 1.2 Contradiction 8 — production-path terminology (detail)
+
+Three terms are now distinct everywhere, and are **never** used as synonyms:
+
+| Term | Value |
+|---|---|
+| **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` |
+| **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
+| **Repository source-tree public web directory** | `portal/public` |
+
+A fourth thing — the **actual web-server vhost DocumentRoot** — is **UNKNOWN — requires read-only evidence
+supplied by Frankie.** It was **not guessed**; no server was inspected. Tracked as **U10**.
 
 ---
 
@@ -26,14 +69,37 @@
 |---|---|---|---|
 | U1 | Is `milepost-rt` actually running? | Probing production is forbidden; polling masks a dead backend, so silence is not evidence. | `docker ps --filter name=milepost-rt` |
 | U2 | RT host identity, IP, checkout path, reverse proxy | **No RT-host IP exists anywhere in the repo** (verified). Docs actively conflict: `/opt/milepost` + nginx-proxy vs `/opt/milepost-rt` + Caddy. | `pwd` in the checkout; `docker compose ls`; Frankie stating what else the box runs |
-| U3 | Which portal path is live | The founder decision is authoritative as a *decision*; the server was not inspected. | A directory listing of the live vhost root, or the cPanel vhost config (see also U10) |
+| U3 | Which portal path is live | **Folded into U10** — same question, same evidence. | See **U10**. |
 | U4 | Deployed commit on the RT host | No repo evidence. | `git -C <checkout> rev-parse HEAD` |
 | U5 | Which kill-switches are ON in live `config.php` | `config.php` is gitignored and absent (correctly). **Code presence ≠ running feature**, so this materially changes the live attack surface. | A key-only dump of the enabled flags (no values) |
 | U6 | Agent versions across the fleet | Requires DB/fleet access. | `SELECT agent_version, COUNT(*) FROM agents GROUP BY 1` |
 | U7 | ACLs on `C:\ProgramData\8WestIT\Agent\state.json` (holds the bearer token **and** the RustDesk password in **plaintext**) | No code sets an ACL; OS defaults apply. Real-world permissions unverifiable from source. | `icacls` output from one endpoint |
 | U8 | Mission Control's exact read field list | Mission Control may not be inspected, and the artifacts were not supplied. | See §4 |
 | U9 | Whether the un-run migrations are MySQL-8-clean | No DB may be created this sprint; MariaDB (the usual local target) does not catch MySQL-8-only errors. | A migration dry-run against a throwaway MySQL 8 |
-| **U10** | **What is the actual web-server vhost DocumentRoot for `support.8westit.com`?** **UNKNOWN — requires read-only evidence supplied by Frankie.** <br><br>**The terminology ambiguity is now RESOLVED (2026-07-13).** Active documentation previously used "portal document root" for two different things. It no longer does. The three approved terms are now distinct everywhere: **approved Milepost production portal path** = `public_html/8westit/webapp/portal`; **approved production installer directory** = `public_html/8westit/webapp/portal/installers`; **repository source-tree public web directory** = `portal/public`. These are *not* synonyms and no document treats them as such. <br><br>**The underlying server fact remains UNKNOWN and was NOT guessed.** Whether the vhost serves `…/webapp/portal` or `…/webapp/portal/public` is a live-server configuration detail; **no server was inspected.** It matters: if the vhost serves the former, then `lib/`, `config/` and `db/` sit **inside the web root**, defended only by their `.htaccess` files (which do exist in all three, plus `PHP_SAPI` CLI guards in every cron script). That is recoverable, but it should be a decision, not an accident. The stale-path guard cannot settle it either way — it checks the path *string*, not the served level. | A directory listing of the live vhost root, or the cPanel vhost config for `support.8westit.com` — read-only, supplied by Frankie. Same artifact as U3. |
+| **U10** | **What is the actual web-server vhost DocumentRoot for `support.8westit.com`?** The *terminology* ambiguity is resolved (§1.2); the **server fact is not**, and was **not guessed** — no server was inspected. **Detail and why it matters: §2.1 below.** | **UNKNOWN — requires read-only evidence supplied by Frankie.** A directory listing of the live vhost root, or the cPanel vhost config. |
+
+
+### 2.1 U10 — the actual web-server vhost DocumentRoot (detail)
+
+**Status: UNKNOWN. Not resolved. Not guessed.** No server was inspected.
+
+**What IS settled (§1.2):** the three path terms are now distinct in every active document — approved
+Milepost production portal path (`public_html/8westit/webapp/portal`), approved production installer
+directory (`…/portal/installers`), and repository source-tree public web directory (`portal/public`).
+
+**What is NOT settled:** which directory the web server is actually configured to serve. Either
+`…/webapp/portal` or `…/webapp/portal/public` is possible from the repository alone.
+
+**Why it matters.** If the vhost serves `…/webapp/portal`, then `lib/`, `config/` and `db/` sit **inside the
+web root**, defended only by their `.htaccess` files (which do exist in all three, plus `PHP_SAPI` CLI guards
+in every cron script). That is recoverable — but it should be a **decision**, not an accident.
+
+**Why the guard cannot settle it.** `tests/repo/docs_paths.test.js` compares path *strings*, not served
+*levels*. It would pass a document that used the approved string to assert a DocumentRoot nobody has
+verified.
+
+**Resolving artifact (read-only, from Frankie):** a directory listing of the live vhost root, or the cPanel
+vhost config for `support.8westit.com`.
 
 ---
 

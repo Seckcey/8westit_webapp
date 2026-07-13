@@ -107,6 +107,21 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
 Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, open the firewall, copy the generated public key into `config.php`.
 
 ### D. Build & deploy the agent (this Windows machine)
+
+> ⚠️ **STOP — the agent MSI and the `EightWestAgent.exe` service binary are currently UNSIGNED.**
+>
+> **Authenticode signing is MANDATORY before any wider 8 West rollout or any additional client-endpoint
+> onboarding.** Existing, explicitly controlled internal **dogfood / canary** endpoints may keep running —
+> they are the only exception.
+>
+> This gate applies **even though the agent SHA-256-verifies its downloads.** Hash pinning proves a file was
+> not altered in transit; **Authenticode proves who published it.** They are not substitutes, and passing one
+> does not satisfy the other.
+>
+> The steps below are **build documentation, not authorization to distribute.** Requirements, definitions,
+> and the open decisions: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
+> Widening rollout needs Mary + Frankie approval **and** signing.
+
 1. Install the **.NET SDK** and **WiX Toolset v3** (see top of `agent/build-agent.ps1`).
 2. In the portal: **Agents & Keys → Generate** an enrollment key.
 3. Build the MSI:

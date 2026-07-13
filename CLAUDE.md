@@ -46,23 +46,21 @@ and identity systems.** The identity/tenancy model is settled (Option C) and rec
 - **Do not infer Milepost infrastructure from Mission Control**, or vice versa.
 - **No customer logins in Milepost.** Customer/business-owner identity never lands in Milepost's `users`
   table or any Milepost auth store.
-- **Mission Control's database access to Milepost — read-only, preserved, and frozen.** This is the
-  authoritative rule; earlier wording that said *"no Mission Control direct database access to Milepost"*
-  was wrong and is withdrawn. The rule is:
-  - Mission Control **currently retains its existing read-only connection to Milepost source data.**
-  - That connection **must remain operational and read-only.**
-  - Mission Control must receive **no Milepost write permission.**
-  - Mission Control must receive **no job-creation, command, remote-action, or autonomous-remediation
-    path.**
+- **Mission Control's database access to Milepost — read-only, preserved, and frozen.**
+  - Mission Control **retains its existing read-only connection to Milepost source data.** That connection
+    **must remain operational and read-only.**
+  - **No Milepost write permission.**
+  - **No job-creation, command, remote-action, or autonomous-remediation path.**
   - **Do not modify** its database user, grants, connection method, integration path, or the meanings of
-    the fields it consumes, during Milepost development.
+    the fields it consumes.
   - **Future API migration is a separate Mission Control project and is not authorized here.**
 
-  The Milepost-side field contract is
+  This is a *preservation* rule, not an access grant — it constrains what Milepost may change underneath an
+  existing consumer, and does not permit touching Mission Control itself (the do-not-access rule above still
+  governs). Field contract:
   [`docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md`](docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md).
-  Note this is a *preservation* rule, not an access grant: it constrains what Milepost may change
-  underneath an existing consumer. It does not permit anyone to touch Mission Control itself — the
-  do-not-access rule above still governs.
+  Superseded wording and the contradiction history:
+  [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md) §1.
 - **No customer device actions.** Customers can never trigger a device action through Mission Control.
 - **No raw internals to customers.** No raw logs, KB lists, script bodies, job payloads, tokens, or
   secrets — summaries only.
