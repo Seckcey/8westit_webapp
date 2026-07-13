@@ -67,7 +67,39 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
 
 ### B. Portal (HostGator)
 1. Copy `portal/config/config.sample.php` → `portal/config/config.php` and fill in the DB credentials, a random `app_secret` (`php -r "echo bin2hex(random_bytes(32));"`), your `base_url`, and (later) the RustDesk relay settings.
-2. Upload the portal. **Recommended:** put the project *above* `public_html` and point the domain/subdomain's document root at `portal/public`. If you can't change the docroot, upload the **contents of `portal/public/`** into `public_html` and the `config/`, `lib/`, `db/` folders **one level above** `public_html`, then change `require __DIR__ . '/../lib/...'` paths accordingly (or just keep the folder structure and set a subdomain docroot — easiest).
+2. Upload the portal.
+
+   **The sole approved production layout (8 West IT, `support.8westit.com`):**
+
+   | Term | Value |
+   |---|---|
+   | **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` |
+   | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
+   | **Repository source-tree public web directory** | `portal/public` |
+   | **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** |
+
+   **These are not the same thing — do not treat them as synonyms.** The first two are founder-approved
+   server-side deployment locations. The third is where the web-facing PHP lives *in this repository*. The
+   fourth — which directory the web server is actually configured to serve — is **not verified**; no server
+   was inspected, and it is left UNKNOWN rather than guessed.
+
+   What *is* verified from the source: the app resolves shared code relative to `APP_ROOT`, which
+   `portal/lib/bootstrap.php` defines as the parent of `portal/lib/`. So the deployed tree must preserve the
+   relative layout — `lib/`, `config/`, `cron/`, and `db/` sitting alongside `public/` under
+   `public_html/8westit/webapp/portal/`. Preserve that level when zipping/uploading, or the includes and the
+   gitignored `config.php` will not resolve. **Whether the vhost serves `…/webapp/portal` or
+   `…/webapp/portal/public` is the open question (`U10`)** — and it matters, because if it serves the former
+   then `lib/`, `config/` and `db/` sit inside the web root, protected only by their `.htaccess` files.
+
+   > ⚠️ Some **runtime files still contain an older, stale path in their header comments**
+   > (`portal/cron/*.php`, `portal/config/config.sample.php`, `agent/build-templates.ps1`,
+   > `portal/installers/README.txt`). **Those comments are wrong.** Trust the table above. They are tracked
+   > for correction in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+
+   *(For a generic self-host that is not 8 West's production: put the project above the web root and point
+   the web server's DocumentRoot at the repository's public web directory, `portal/public`. That is the
+   recommended layout for a fresh install; it is **not** a claim about how 8 West's production vhost is
+   currently configured — that remains UNKNOWN.)*
 3. Make sure the subdomain has SSL (cPanel → SSL/TLS, free Let's Encrypt). The app forces HTTPS.
 4. Visit `https://support.8westit.com/setup.php` and create your admin login. (Setup self-disables afterward; you may delete the file.)
 
@@ -75,6 +107,21 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
 Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, open the firewall, copy the generated public key into `config.php`.
 
 ### D. Build & deploy the agent (this Windows machine)
+
+> ⚠️ **STOP — the agent MSI and the `EightWestAgent.exe` service binary are currently UNSIGNED.**
+>
+> **Authenticode signing is MANDATORY before any wider 8 West rollout or any additional client-endpoint
+> onboarding.** Existing, explicitly controlled internal **dogfood / canary** endpoints may keep running —
+> they are the only exception.
+>
+> This gate applies **even though the agent SHA-256-verifies its downloads.** Hash pinning proves a file was
+> not altered in transit; **Authenticode proves who published it.** They are not substitutes, and passing one
+> does not satisfy the other.
+>
+> The steps below are **build documentation, not authorization to distribute.** Requirements, definitions,
+> and the open decisions: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
+> Widening rollout needs Mary + Frankie approval **and** signing.
+
 1. Install the **.NET SDK** and **WiX Toolset v3** (see top of `agent/build-agent.ps1`).
 2. In the portal: **Agents & Keys → Generate** an enrollment key.
 3. Build the MSI:
@@ -114,7 +161,7 @@ to build and a Windows machine to run.
 ```
 web_app/
 ├─ portal/         PHP + MySQL app (HostGator)
-│  ├─ public/      web root (pages, API consumed by browser)
+│  ├─ public/      repository source-tree public web directory (pages, API consumed by browser)
 │  ├─ api/         agent-facing API (enroll, heartbeat, inventory, jobs)
 │  ├─ lib/         bootstrap, auth, rendering
 │  ├─ config/      config.sample.php → copy to config.php
