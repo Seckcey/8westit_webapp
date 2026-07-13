@@ -146,8 +146,9 @@ Runs the documentation guards, the stale-path guard, the secret/prohibited-artif
 guards, and the new CI-workflow safety guard. **No dependencies are installed** — these tests use only Node
 built-ins and read-only `git`, so installing anything would add supply-chain surface for no benefit.
 
-This job checks out with `fetch-depth: 0`, because the secret scan diffs against `main` to scope itself to
-changed files.
+This job checks out with `fetch-depth: 0` so the secret/artifact scan can resolve the **event base** and
+diff it against `HEAD` (see §8). Full history is needed because the base is the PR base commit or the push's
+prior tip, not necessarily an ancestor a shallow clone would include.
 
 ### `realtime-backend`
 
@@ -243,12 +244,22 @@ dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release
   mechanism in this workflow that can turn red into green, and the guard test enforces that (including the
   PowerShell equivalents — `$ErrorActionPreference` set to `SilentlyContinue`/`Continue`/`Ignore`, and
   `-ErrorAction SilentlyContinue`).
-- **The security guards fail CLOSED in CI.** The secret / prohibited-artifact scan needs the branch's change
-  set (diffed against the base). If that base can't be resolved, or a git command fails, the guard **errors**
-  rather than skipping — so on a fork PR, where the scan matters most, it can never silently vanish while CI
-  stays green. Locally (not CI), a genuinely missing git may still skip so developers aren't blocked. The
-  base ref GitHub provides (`GITHUB_BASE_REF`) is preferred and is passed as a git *argument*, never
-  interpolated into a shell.
+- **The security guards use an EVENT-AWARE base and fail CLOSED in CI.** The secret / prohibited-artifact
+  scan needs the run's change set, diffed against the *correct* base for the event — read from GitHub's
+  automatic event payload (`GITHUB_EVENT_PATH`), never guessed:
+  - **`pull_request`** → `event.pull_request.base.sha`, compared **directly** with `HEAD` (the checkout is
+    the merge ref, so base→HEAD is exactly the PR's changes).
+  - **`push`** → `event.before`, the prior tip, compared directly with `HEAD`. This is the fix for M1: the
+    old merge-base-with-`main` approach was **vacuous on push-to-main**, because after a push `origin/main`
+    already equals `HEAD`, so `HEAD...HEAD` found nothing and a secret merged into `main` would have passed a
+    green run. `event.before` captures every commit in a multi-commit push.
+  - **`workflow_dispatch`** → no change range exists, so it keeps the branch-relative merge-base fallback; an
+    empty committed set on a manual `main` run is fine (nothing new is being evaluated).
+  Every base SHA is validated (40-hex, non-zero) and verified to resolve to a commit before use, and is
+  passed as a git **argument**, never interpolated into a shell. An unreadable/malformed event, a
+  missing/malformed/zero/unresolvable base, or any failed git command **errors** in CI rather than skipping —
+  it never falls back from a malformed event base to `origin/main`. Locally (not CI) a genuinely missing git
+  may still skip so developers aren't blocked.
 - If CI fails because of **CI or test infrastructure**, fix the CI/test/doc files.
 - If CI fails because **runtime code genuinely fails**, that is a finding. **Do not fix runtime code to make
   CI green** without an approved sprint — report it as a blocker.

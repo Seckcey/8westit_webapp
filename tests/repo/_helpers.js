@@ -114,27 +114,51 @@ function defaultRunGit(args) {
   }
 }
 
+/** A full 40-char hex commit SHA. */
+const SHA_RE = /^[0-9a-f]{40}$/i;
+const ZERO_SHA = '0000000000000000000000000000000000000000';
+
 /**
- * The set of files that make up this branch's change set: committed-vs-base, staged, untracked, and
- * unstaged-tracked. This is what the secret and prohibited-artifact guards scan, so its integrity is a
- * security property, not a convenience.
- *
- * FAIL-CLOSED IN CI (F3). Fable found that the old version returned `null` (→ the guards `t.skip`) whenever
- * it could not resolve a base or a git command failed — and it also coerced individual command failures
- * into empty strings, which could silently produce an empty change set. On a fork PR, where the secret
- * scan matters most, that is exactly the wrong outcome. Now:
- *
- *   - When GITHUB_ACTIONS=true, any inability to resolve a base, or any failure of a required git command,
- *     THROWS. An unknown change set can never degrade into an empty list, and the guards can never skip.
- *   - Locally (not CI), if git is genuinely unavailable, it returns `null` and the caller may skip.
- *   - The PR base ref GitHub provides (GITHUB_BASE_REF) is preferred, and every ref is passed as an
- *     execFile ARGUMENT (never interpolated into a shell), so an attacker-controlled base ref cannot
- *     become shell code.
- *   - No fetch or network call is made here; providing enough history is the workflow's job.
- *
- * `runGit`/`env` are injectable purely for the self-tests.
+ * Read and parse the GitHub event payload. GitHub writes the event JSON to GITHUB_EVENT_PATH on every run.
+ * Throws (caught by the caller and turned into a fail-closed error) if the path is unset, the file is
+ * unreadable, or the JSON is malformed. Injectable for the self-tests.
  */
-function computeChangedFiles(runGit = defaultRunGit, env = process.env) {
+function defaultReadEvent(env) {
+  const p = env.GITHUB_EVENT_PATH;
+  if (!p) throw new Error('GITHUB_EVENT_PATH is not set');
+  return JSON.parse(fs.readFileSync(p, 'utf8'));
+}
+
+/**
+ * The set of files that make up this run's change set: the committed diff against the correct base, plus
+ * staged / untracked / unstaged-tracked (all empty after a clean CI checkout, kept for local runs). This
+ * is what the secret and prohibited-artifact guards scan, so its integrity is a security property.
+ *
+ * EVENT-AWARE BASE (M1). The base a change set is measured against depends on the EVENT, not on a fixed
+ * ref. The old merge-base-with-main approach was correct for pull_request but VACUOUS on push-to-main:
+ * after a push, origin/main already points at HEAD, so `merge-base HEAD origin/main` collapses to HEAD and
+ * `HEAD...HEAD` finds nothing — a secret introduced by a merge or direct push would sail through a green
+ * push run. So in CI we read the exact base from GitHub's event payload:
+ *
+ *   - pull_request     → event.pull_request.base.sha, diffed DIRECTLY against HEAD (the checkout is the
+ *                        merge ref, so base→HEAD is exactly the PR's changes).
+ *   - push             → event.before (the prior tip), diffed directly against HEAD — captures every
+ *                        commit in a multi-commit push. NOT origin/main, which may already equal HEAD.
+ *   - workflow_dispatch→ no change range exists; fall back to the branch-relative merge base. An empty
+ *                        committed set on a manual main run is acceptable (nothing new is being evaluated).
+ *
+ * FAIL-CLOSED IN CI (F3, still). Any unreadable/malformed event, any missing/malformed/zero/unresolvable
+ * base SHA, or any failed git command THROWS in CI — never null, never an empty list, never a silent
+ * fallback from a malformed event base to origin/main. Locally (not CI), a genuinely unavailable git
+ * returns null so a developer can skip.
+ *
+ * SAFETY. Every SHA/ref is validated (40-hex) and passed as an execFile ARGUMENT — never concatenated into
+ * a shell string — and each event base is verified to resolve to a real commit before it is used. No fetch
+ * or network call is made here; providing enough history (fetch-depth: 0) is the workflow's job.
+ *
+ * `runGit` / `env` / `readEvent` are injectable purely for the self-tests.
+ */
+function computeChangedFiles(runGit = defaultRunGit, env = process.env, readEvent = defaultReadEvent) {
   const ci = env.GITHUB_ACTIONS === 'true';
   const failClosed = (msg) => { if (ci) throw new ChangeSetError(msg); return null; };
 
@@ -143,29 +167,68 @@ function computeChangedFiles(runGit = defaultRunGit, env = process.env) {
     return failClosed('git is not available in CI — the change-set security guards must not silently skip');
   }
 
-  // Resolve a base commit. In CI, prefer the PR base branch GitHub names in GITHUB_BASE_REF.
-  const candidates = [];
-  const baseRef = (env.GITHUB_BASE_REF || '').trim();
-  if (baseRef) candidates.push(`origin/${baseRef}`, baseRef);
-  candidates.push('origin/main', 'main');
-
+  const eventName = ci ? (env.GITHUB_EVENT_NAME || '') : '';
   let base = null;
-  for (const ref of candidates) {
-    const mb = runGit(['merge-base', 'HEAD', ref]); // ref is an argv element, never shell-interpolated
-    if (mb.ok && mb.out.trim()) { base = mb.out.trim(); break; }
-  }
-  if (!base) {
-    return failClosed(
-      'Could not resolve a base commit to diff against (tried: ' + candidates.join(', ') + '). The secret ' +
-      'and prohibited-artifact guards must FAIL CLOSED, not skip. Ensure the workflow checks out enough ' +
-      'history (fetch-depth: 0) and that the base branch is present.'
-    );
+  let exactBase = false; // an exact event base uses a DIRECT base→HEAD diff; a merge base uses three-dot.
+
+  if (eventName === 'pull_request' || eventName === 'push') {
+    // Read the exact base from the event payload. A read/parse failure is fatal in CI.
+    let event;
+    try {
+      event = readEvent(env);
+    } catch (e) {
+      return failClosed(`could not read the ${eventName} event payload (GITHUB_EVENT_PATH): ${e.message}`);
+    }
+    if (!event || typeof event !== 'object') {
+      return failClosed(`the ${eventName} event payload was empty or not an object`);
+    }
+
+    let sha;
+    if (eventName === 'pull_request') {
+      sha = event.pull_request && event.pull_request.base && event.pull_request.base.sha;
+    } else {
+      sha = event.before;
+      if (sha === ZERO_SHA) {
+        return failClosed('push event.before is the all-zero SHA (branch creation): no prior tip to scope the change set against');
+      }
+    }
+    if (!SHA_RE.test(String(sha == null ? '' : sha))) {
+      return failClosed(`the ${eventName} event base SHA is missing or malformed: ${JSON.stringify(sha)}`);
+    }
+    // Verify the base resolves to a commit in THIS checkout (fetch-depth must be deep enough).
+    if (!runGit(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]).ok) {
+      return failClosed(`the ${eventName} event base ${sha} does not resolve to a commit in the checkout (fetch-depth too shallow?)`);
+    }
+    base = sha;
+    exactBase = true;
+  } else {
+    // workflow_dispatch in CI, or any local run: branch-relative merge base.
+    const candidates = [];
+    const baseRef = (env.GITHUB_BASE_REF || '').trim();
+    if (baseRef) candidates.push(`origin/${baseRef}`, baseRef);
+    candidates.push('origin/main', 'main');
+    for (const ref of candidates) {
+      const mb = runGit(['merge-base', 'HEAD', ref]); // ref is an argv element, never shell-interpolated
+      if (mb.ok && mb.out.trim()) { base = mb.out.trim(); break; }
+    }
+    if (!base) {
+      return failClosed(
+        'Could not resolve a base commit to diff against (tried: ' + candidates.join(', ') + '). The secret ' +
+        'and prohibited-artifact guards must FAIL CLOSED, not skip. Ensure the workflow checks out enough ' +
+        'history (fetch-depth: 0) and that the base branch is present.'
+      );
+    }
   }
 
-  // The four change categories. In CI a failure of ANY of these is fatal: an unknown category must never
-  // silently become an empty string.
+  // Committed diff: an exact event base is compared DIRECTLY (git diff base HEAD), so a base that equals a
+  // merge-base cannot collapse the range to nothing; a merge base keeps the three-dot form.
+  const committedArgs = exactBase
+    ? ['diff', '--name-only', base, 'HEAD']
+    : ['diff', '--name-only', `${base}...HEAD`];
+
+  // In CI a failure of ANY category is fatal: an unknown category must never silently become empty.
   const categories = {
-    committed: ['diff', '--name-only', `${base}...HEAD`],
+    committed: committedArgs,
     staged: ['diff', '--name-only', '--cached'],
     untracked: ['ls-files', '--others', '--exclude-standard'],
     unstaged: ['diff', '--name-only'],
@@ -183,8 +246,8 @@ function computeChangedFiles(runGit = defaultRunGit, env = process.env) {
 }
 
 /**
- * Files changed on this branch relative to the base. Returns null only when git is genuinely unavailable
- * AND we are not in CI (the caller may then skip). In CI it never returns null — it throws instead.
+ * Files changed on this run relative to the correct event base. Returns null only when git is genuinely
+ * unavailable AND we are not in CI (the caller may then skip). In CI it never returns null — it throws.
  */
 function changedFiles() {
   return computeChangedFiles();
@@ -192,5 +255,5 @@ function changedFiles() {
 
 module.exports = {
   REPO_ROOT, activeDocs, trackedMarkdown, lines,
-  changedFiles, computeChangedFiles, ChangeSetError,
+  changedFiles, computeChangedFiles, ChangeSetError, defaultReadEvent,
 };

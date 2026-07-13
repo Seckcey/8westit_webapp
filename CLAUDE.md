@@ -200,6 +200,11 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 - **Mary + Frankie approve** feature work, switch flips, identity/tenancy decisions, and rollout.
 - **A destructive or outward-facing action needs explicit approval**: production access, migrations,
   deploys, agent rollout, secret rotation, endpoint enrollment, remote commands.
+- **Roles.** Opus implements Milepost work. **Mary and Frankie** review it, request changes, approve merges,
+  and authorize deployments. **Fable is an optional milestone-audit tool** — used only when Mary and Frankie
+  explicitly ask for a milestone audit between major updates. Fable is **not** a per-PR or per-sprint merge
+  prerequisite; do not make Milepost CI or a merge conditional on a Fable review. (Fable audits already
+  performed remain valid history.)
 
 ## The Authenticode wider-rollout gate (blocking)
 
