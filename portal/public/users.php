@@ -63,6 +63,7 @@ $csrf = csrf_token();
 layout_header('Users', $user);
 ?>
 <div class="page-head"><h2>Users &amp; Techs</h2></div>
+<p class="muted small">People who can sign in to Milepost. Admins can manage everything; technicians can view devices and run approved actions.</p>
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 

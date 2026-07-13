@@ -30,6 +30,7 @@ $csrf = csrf_token();
 layout_header('Clients', $user);
 ?>
 <div class="page-head"><h2>Clients</h2></div>
+<p class="muted small">Customer businesses you manage. Computers are grouped by client on the Dashboard.</p>
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
 
 <section class="card">
@@ -62,7 +63,11 @@ layout_header('Clients', $user);
         </td>
       </tr>
     <?php endforeach; ?>
-    <?php if (!$clients): ?><tr><td colspan="4" class="muted">No clients yet.</td></tr><?php endif; ?>
+    <?php if (!$clients): ?>
+      <tr><td colspan="4">
+        <div class="mp-empty"><span class="mp-empty-ico">📁</span>No clients yet. Add one above, then assign computers when you deploy an agent.</div>
+      </td></tr>
+    <?php endif; ?>
     </tbody>
   </table>
 </section>
