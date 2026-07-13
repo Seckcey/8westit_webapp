@@ -34,9 +34,26 @@ $instDir    = Join-Path $agentDir 'installer'
 $work       = Join-Path ([System.IO.Path]::GetTempPath()) ("mp-authenticode-readiness-" + [guid]::NewGuid().ToString('N'))
 $cert       = $null
 $rootAdded  = $false
+$myAdded    = $false
+
+# The shared policy module (Get-SignatureDigest) so this proof can assert the ACTUAL parsed digest evidence.
+Import-Module (Join-Path $PSScriptRoot 'MilepostSigningPolicy.psm1') -Force
 
 function Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "    OK: $m" -ForegroundColor Green }
+
+function Resolve-SignToolPath {
+  $roots = @((Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'), (Join-Path $env:ProgramFiles 'Windows Kits\10\bin')) |
+    Where-Object { $_ -and (Test-Path $_) }
+  foreach ($r in $roots) {
+    $c = Get-ChildItem -Path (Join-Path $r '*\x64\signtool.exe') -ErrorAction SilentlyContinue |
+      Sort-Object FullName -Descending | Select-Object -First 1
+    if ($c) { return $c.FullName }
+  }
+  $onPath = Get-Command signtool.exe -ErrorAction SilentlyContinue
+  if ($onPath) { return $onPath.Source }
+  throw 'SignTool not found'
+}
 
 # 64-char placeholder - MUST match build-templates.ps1 / download.php / Product.wxs EnrollDefault.
 $placeholder = '8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000'
@@ -47,15 +64,18 @@ if ($fakeKey.Length -ne 64) { throw 'fake key must be 64 chars' }
 try {
   New-Item -ItemType Directory -Force -Path $work | Out-Null
 
-  # 1. Ephemeral, NON-EXPORTABLE self-signed code-signing certificate in CurrentUser\My.
-  Step 'Creating ephemeral self-signed code-signing certificate (non-exportable, current user)'
+  # 1. Ephemeral, NON-EXPORTABLE self-signed code-signing certificate in LocalMachine\My. It is placed in
+  #    the LOCAL MACHINE store on purpose: it exercises the /sm signtool path (a LocalMachine\My cert is
+  #    invisible to signtool without /sm). Creating in LocalMachine\My needs admin; CI runners are elevated.
+  Step 'Creating ephemeral self-signed code-signing certificate (non-exportable, LocalMachine\My -> exercises /sm)'
   $cert = New-SelfSignedCertificate -Type CodeSigningCert `
     -Subject 'CN=Milepost Authenticode Readiness TEST (self-signed, no public trust)' `
-    -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)
+    -CertStoreLocation 'Cert:\LocalMachine\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)
+  $myAdded = $true
   $tp = $cert.Thumbprint
   $hasEku = [bool]($cert.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq '1.3.6.1.5.5.7.3.3' })
   if (-not $hasEku -or -not $cert.HasPrivateKey) { throw 'ephemeral cert lacks Code Signing EKU or private key' }
-  Ok "thumbprint $tp (never exported; private-key material is never printed)"
+  Ok "thumbprint $tp (LocalMachine\My; never exported; private-key material is never printed)"
 
   # 2. Temporarily trust ONLY this test cert so 'signtool verify /pa' accepts its self-signed chain.
   #    Use the LOCAL MACHINE Root store, not CurrentUser\Root: adding a root to CurrentUser\Root raises
@@ -108,10 +128,21 @@ try {
   & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact $liteMsi -ReceiptPath $receipt -BuildCommitSha $commit
   if ($LASTEXITCODE -ne 0) { throw 'MSI signing/verification failed' }
 
-  # 8. Confirm both signatures are SHA-256. Pass the two artifacts as ONE array (comma), otherwise the
-  #    second bare value spills onto the next positional parameter (-Provider) and fails ValidateSet.
+  # 8. Confirm both signatures verify. Pass the two artifacts as ONE array (comma), otherwise the second
+  #    bare value spills onto the next positional parameter (-Provider) and fails ValidateSet.
   $null = & $invoke -Mode Verify -Artifact $exe, $liteMsi 2>&1 | Out-String
-  Ok 'exe + MSI both verify with SHA-256'
+  Ok 'exe + MSI both verify'
+
+  # 8b. Assert the ACTUAL digest evidence is SHA256, parsed from REAL signtool output by the SAME parser the
+  #     signing tool uses (Get-SignatureDigest). This proves the parser recognizes real SignTool output -
+  #     not a hard-coded default.
+  $signtool = Resolve-SignToolPath
+  foreach ($art in @($exe, $liteMsi)) {
+    $raw = & $signtool verify /pa /all /v $art 2>&1 | Out-String
+    $parsed = Get-SignatureDigest $raw
+    if ($parsed -ne 'SHA256') { throw "digest evidence for $art parsed as '$parsed', expected SHA256" }
+  }
+  Ok 'digest evidence parses as SHA256 from real signtool output (exe + MSI)'
 
   # 9. Receipt sanity: exists, parses, and carries NO secret material.
   Step 'Validating the receipt'
@@ -148,21 +179,23 @@ try {
   Write-Host "==> AUTHENTICODE READINESS PASSED (self-signed test cert; NOT production signing; nothing uploaded)." -ForegroundColor Green
 }
 finally {
-  # Cleanup runs even on failure. Root-store removal MUST use the X509Store API - Remove-Item on a
-  # Cert:\...\Root path triggers an interactive UI prompt and fails/hangs non-interactively.
+  # Cleanup runs even on failure. Store removal uses the X509Store API throughout - Remove-Item on a
+  # Cert:\...\Root path triggers an interactive UI prompt and fails/hangs non-interactively, and the
+  # LocalMachine stores are handled the same way for consistency.
   Step 'Cleanup'
   if ($cert) {
-    Get-ChildItem 'Cert:\CurrentUser\My' -ErrorAction SilentlyContinue |
-      Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Remove-Item -Force -ErrorAction SilentlyContinue
-    if ($rootAdded) {
+    $removeFrom = @()
+    if ($myAdded)   { $removeFrom += 'My' }
+    if ($rootAdded) { $removeFrom += 'Root' }
+    foreach ($storeName in $removeFrom) {
       try {
-        $rs = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
-        $rs.Open('ReadWrite')
-        foreach ($c in @($rs.Certificates | Where-Object { $_.Thumbprint -eq $cert.Thumbprint })) { $rs.Remove($c) }
-        $rs.Close()
-      } catch { Write-Host "    (root cleanup warning: $($_.Exception.Message))" -ForegroundColor Yellow }
+        $st = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, 'LocalMachine')
+        $st.Open('ReadWrite')
+        foreach ($c in @($st.Certificates | Where-Object { $_.Thumbprint -eq $cert.Thumbprint })) { $st.Remove($c) }
+        $st.Close()
+      } catch { Write-Host "    (LocalMachine\$storeName cleanup warning: $($_.Exception.Message))" -ForegroundColor Yellow }
     }
   }
   if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
-  Ok 'temp files, test certificate, temporary trust, receipt, and generated MSI removed'
+  Ok 'temp files, test certificate (LocalMachine\My + LocalMachine\Root), receipt, and generated MSI removed'
 }

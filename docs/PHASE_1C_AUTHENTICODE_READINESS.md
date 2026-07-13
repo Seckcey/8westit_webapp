@@ -26,6 +26,29 @@ A provider-neutral Authenticode signing + verification pipeline, proven end-to-e
 - **CI job** `authenticode-readiness` (windows-2022), wired into `ci-gate`.
 - **Guards** (`tests/repo/authenticode_readiness.test.js`) keeping all of the above honest on every run.
 
+### 1a. Prompt-2 correctness corrections (M1–M4)
+
+Mary identified four correctness gaps in the readiness pipeline; Opus corrected them under Prompt 2 of the
+two-prompt deployment workflow. The verification/policy logic now lives in **one** import-safe module,
+`agent/signing/MilepostSigningPolicy.psm1`, called by both the signing tool and a deterministic unit test
+(`agent/signing/MilepostSigningPolicy.Tests.ps1`, run in CI before the end-to-end proof):
+
+- **M1 — digest evidence is real, not decorative.** The signature digest is parsed from actual SignTool
+  output and fails closed on an absent digest, SHA-1, or any non-SHA256 value (the old code reported SHA256
+  either way). The receipt records the parsed value. §5.
+- **M2 — correct certificate-store selection.** The provider retains the store the certificate was found in
+  and adds **`/sm`** when it is in `LocalMachine\My`. The readiness proof now creates its ephemeral cert in
+  `LocalMachine\My` to exercise the `/sm` path end-to-end. §11.
+- **M3 — the manifest is a Production enforcement boundary.** Every Production artifact is matched by its
+  canonical path against the committed manifest **before** any certificate lookup; only first-party,
+  signable entries may be signed. RustDesk, `neverResign` entries, versioned copies, unknown paths,
+  ambiguous matches, and out-of-repo / traversal paths are rejected.
+- **M4 — truthful receipts.** `Production` requires `-ReceiptPath`; the receipt timestamp is the actual
+  parsed TSA time (never `Get-Date`); the schema distinguishes mandatory Production evidence from
+  legitimately-null Test evidence. §6.
+
+None of these opened the gate, used a production certificate or key, or changed any runtime/delivery path.
+
 ## 2. What remains deliberately UNIMPLEMENTED
 
 - No public code-signing certificate is procured or ordered.
@@ -62,17 +85,30 @@ No byte change ever occurs after MSI signing.
 
 ## 5. Verification order
 
-Every signature is verified with `signtool verify /pa /all /v`, requiring: **zero exit code**, no warning,
-a captured signer subject, certificate thumbprint, digest algorithm (**SHA-256** only), and — in
-**Production** — a present RFC 3161 timestamp. A verify warning or nonzero exit is treated as failure.
+Every signature is verified with `signtool verify /pa /all /v`, requiring: **zero exit code**, a warning
+**count** of zero (the benign summary line `Number of warnings: 0` is not read as a warning), a captured
+signer subject and certificate thumbprint, and a **parsed** digest algorithm.
+
+The digest is **parsed from the actual verification output** (`Hash of file (<alg>)` or
+`Digest Algorithm: <alg>`) by `Get-SignatureDigest` in `MilepostSigningPolicy.psm1` and normalized to
+uppercase. It is **never defaulted**: an absent digest, SHA-1, or any non-SHA256 value **fails**
+verification (`Assert-Sha256Digest`). In **Production**, a present RFC 3161 timestamp is required *and* its
+time must be parseable; a required-but-unparseable timestamp fails closed.
 
 ## 6. Receipt format
 
 `signing-receipt.schema.json`. Per artifact: filename, logical role, product version, file size, SHA-256,
-signing provider, signer subject, certificate thumbprint / issuer / validity dates, signature digest,
-timestamp authority, timestamp time, SignTool version, build commit SHA, verification result. It contains
-**no credential, token, password, private-key reference, or secret**. A release receipt is written **only
-after every required artifact verifies** (`allVerified: true`).
+signing provider, signer subject, certificate thumbprint / issuer / validity dates, **parsed** signature
+digest, timestamp authority, **parsed TSA timestamp time**, SignTool version, build commit SHA,
+verification result. It contains **no credential, token, password, private-key reference, or secret**. A
+release receipt is written **only after every required artifact verifies** (`allVerified: true`).
+
+The schema **distinguishes Test from Production**: a Production receipt (`mode: Production`) must carry
+non-null `timestampAuthority` and `timestampTimeUtc` and a `SHA256` digest for every artifact (enforced by
+a schema `if/then` **and** by generation logic — the timestamp is the actual parsed TSA time, never
+`Get-Date`); a Test receipt may leave the timestamp fields null because Test deliberately omits network
+timestamping with a disposable certificate. `Production` also **requires** `-ReceiptPath` — a signing run
+that cannot record a receipt does not sign.
 
 ## 7. Why MSI byte-patching breaks Authenticode — and why signed MSIs must be immutable
 
@@ -120,10 +156,13 @@ Wider rollout stays prohibited. Existing dogfood/canary endpoints remain the onl
 
 ### CertificateStore
 A code-signing certificate exposed through the Windows certificate store — **including a hardware-token-
-backed certificate**. Selected by **exact thumbprint**. Requires the Code Signing EKU, a private key, and
-current validity; rejects an ambiguous selection. It does **not** accept a PFX path or password and never
-exports the private key. This provider **executes** signing (with the ephemeral cert in Test; with a real
-HSM/token cert in a future authorized Production run).
+backed certificate**. Selected by **exact thumbprint**, retaining the **store it was found in**. Requires
+the Code Signing EKU, a private key, and current validity; rejects an ambiguous selection. It does **not**
+accept a PFX path or password and never exports the private key. A `LocalMachine\My` certificate is signed
+with **`/sm`** (signtool searches `CurrentUser` by default, so a machine-store cert is invisible without
+it); a `CurrentUser\My` certificate is signed without `/sm`. This provider **executes** signing (with the
+ephemeral cert in Test — the readiness proof creates it in `LocalMachine\My` specifically to exercise the
+`/sm` path; with a real HSM/token cert in a future authorized Production run).
 
 ### Artifact Signing (Microsoft; formerly *Trusted Signing*)
 The official SignTool DLib flow: `/dlib`, `/dmdf`, SHA-256 file digest, RFC 3161 timestamp, SHA-256

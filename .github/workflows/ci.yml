@@ -244,9 +244,20 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           wix --version
 
+      # Deterministic signing-policy unit tests: digest-evidence parsing (SHA-256 accepted, SHA-1 and
+      # missing rejected), /sm certificate-store selection, and manifest enforcement (RustDesk, versioned
+      # copies, unknown and out-of-repo artifacts rejected). No certificate, no signtool, no network.
+      - name: Run signing-policy unit tests (deterministic, no certificate)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/signing/MilepostSigningPolicy.Tests.ps1
+
       # The readiness test builds the real Release exe, signs + verifies exe and Lite MSI with an ephemeral
-      # cert, proves byte-patching breaks the signature, writes a credential-free receipt, and cleans up in
-      # a finally block. It does NOT invoke Production mode, sign a release artifact, or upload anything.
+      # cert (created in LocalMachine\My so signing exercises /sm), asserts the digest evidence is SHA256,
+      # proves byte-patching breaks the signature, writes a credential-free receipt, and cleans the cert
+      # from LocalMachine\My + LocalMachine\Root in a finally block. It does NOT invoke Production mode, sign
+      # a release artifact, or upload anything.
       - name: Run Authenticode readiness (ephemeral self-signed, no production signing)
         shell: pwsh
         run: |

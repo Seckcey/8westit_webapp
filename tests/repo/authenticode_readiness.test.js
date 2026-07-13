@@ -45,6 +45,8 @@ const MANIFEST_REL = 'agent/signing/signing-manifest.json';
 const RECEIPT_SCHEMA_REL = 'agent/signing/signing-receipt.schema.json';
 const INVOKE_REL = 'agent/signing/Invoke-MilepostAuthenticode.ps1';
 const READINESS_REL = 'agent/signing/Test-AuthenticodeReadiness.ps1';
+const MODULE_REL = 'agent/signing/MilepostSigningPolicy.psm1';
+const POLICY_TEST_REL = 'agent/signing/MilepostSigningPolicy.Tests.ps1';
 const BUILD_REL = 'agent/build-templates.ps1';
 const WORKFLOW_REL = '.github/workflows/ci.yml';
 
@@ -178,7 +180,7 @@ test('the signing tool accepts no PFX/P12/private-key workflow and no password p
 });
 
 test('no SHA-1 file/timestamp digest is used (the /sha1 cert-selector is not a digest)', () => {
-  const s = read(INVOKE_REL) + '\n' + read(BUILD_REL) + '\n' + read(READINESS_REL);
+  const s = read(INVOKE_REL) + '\n' + read(BUILD_REL) + '\n' + read(READINESS_REL) + '\n' + read(MODULE_REL);
   // Reject SHA-1 as a FILE or TIMESTAMP digest. `/sha1 <thumbprint>` selects a cert by thumbprint and is
   // NOT a digest — it must not trip this.
   for (const bad of [/\/fd\s+SHA1\b/i, /\/td\s+SHA1\b/i, /-FileDigest\s+SHA1\b/i, /FILE_DIGEST\s*=\s*'SHA1'/i, /TS_DIGEST\s*=\s*'SHA1'/i]) {
@@ -246,6 +248,90 @@ test('the readiness test expects byte-patching a signed MSI to FAIL verification
     'Test mode may omit network timestamping (documented)');
 });
 
+/* ── M1-M4: the shared policy module and its correct use ─────────────────────────────────────────── */
+
+test('the signing-policy module and its unit test exist', () => {
+  assert.ok(exists(MODULE_REL), 'MilepostSigningPolicy.psm1 must exist');
+  assert.ok(exists(POLICY_TEST_REL), 'MilepostSigningPolicy.Tests.ps1 must exist');
+  const mod = read(MODULE_REL);
+  for (const fn of ['Get-SignatureDigest', 'Assert-Sha256Digest', 'Get-TimestampEvidence', 'Get-CertStoreSignArgs', 'Get-ManifestSigningDecision', 'ConvertTo-CanonicalRepoPath']) {
+    assert.ok(new RegExp(`function ${fn}\\b`).test(mod), `the module must define ${fn}`);
+  }
+});
+
+test('M1: digest evidence is parsed and fail-closed; the decorative SHA256 default is gone', () => {
+  const mod = read(MODULE_REL);
+  const inv = read(INVOKE_REL);
+  // The parser recognizes both real SignTool forms and can return $null (no default).
+  assert.ok(/Hash of file/.test(mod) && /Digest Algorithm/.test(mod), 'the parser must recognize both real SignTool digest forms');
+  assert.ok(/return \$null/.test(mod), 'the parser must return $null for an unknown/absent digest (no default)');
+  // The gate rejects SHA-1 and any non-SHA256 digest.
+  assert.ok(/SHA-1 signature digest.*prohibited/i.test(mod), 'the digest gate must reject SHA-1');
+  assert.ok(/only SHA256 is accepted/i.test(mod), 'the digest gate must reject any non-SHA256 digest');
+  // The signer uses the fail-closed gate, and the old unconditional else default cannot return. Scan CODE
+  // only (comments stripped) - the module's docstring legitimately quotes the old pattern to warn against it.
+  assert.ok(/Assert-Sha256Digest/.test(inv), 'Invoke-Verify must call the fail-closed digest gate');
+  assert.ok(!/else\s*\{\s*'SHA256'\s*\}/.test(stripPsComments(inv)), "the decorative else { 'SHA256' } default must not exist in the signer");
+  assert.ok(!/else\s*\{\s*'SHA256'\s*\}/.test(stripPsComments(mod)), "the decorative else { 'SHA256' } default must not exist in the module");
+});
+
+test('M2: certificate-store selection retains the store and adds /sm only for LocalMachine', () => {
+  const mod = read(MODULE_REL);
+  const inv = read(INVOKE_REL);
+  assert.ok(/ValidateSet\('CurrentUser', 'LocalMachine'\)\]\[string\]\$StoreLocation/.test(mod), 'Get-CertStoreSignArgs must take a validated StoreLocation');
+  assert.ok(/\$StoreLocation -eq 'LocalMachine'.*\/sm|\$StoreLocation -eq 'LocalMachine'\)\s*\{\s*\$signArgs\.Add\('\/sm'\)/.test(mod), 'only a LocalMachine store may add /sm');
+  assert.ok(/Certificate = \$cert; StoreLocation = \$store/.test(inv), 'Resolve-CodeSigningCertificate must return {Certificate, StoreLocation}');
+  assert.ok(/StoreLocation \$store/.test(inv), 'the signer must pass the resolved store to the argument builder');
+});
+
+test('M3: Production enforces the manifest before certificate lookup, by canonical path', () => {
+  const mod = read(MODULE_REL);
+  const inv = read(INVOKE_REL);
+  // The classifier rejects third-party, neverResign, versioned copies, and out-of-repo/traversal paths.
+  assert.ok(/third-party artifact .* must never be re-signed/i.test(mod), 'third-party artifacts must be rejected');
+  assert.ok(/marked neverResign/i.test(mod), 'neverResign artifacts must be rejected');
+  assert.ok(/versioned copy.*must not be re-signed/i.test(mod), 'versioned copies must be rejected');
+  assert.ok(/outside the repository|'\.\.' traversal|traversal/i.test(mod), 'out-of-repo / traversal paths must be rejected');
+  // Production classifies each artifact via the manifest, and it does so BEFORE resolving a certificate.
+  const prodStart = inv.indexOf("'Production' {");
+  assert.ok(prodStart > 0, 'the Production switch case must exist');
+  const idxManifest = inv.indexOf('Get-ManifestSigningDecision -Manifest $manifest', prodStart);
+  const idxCert = inv.indexOf('Resolve-CodeSigningCertificate $CertificateThumbprint', prodStart);
+  assert.ok(idxManifest > prodStart, 'Production must call Get-ManifestSigningDecision');
+  assert.ok(idxCert > idxManifest, 'manifest classification must run BEFORE certificate lookup in Production');
+});
+
+test('M4: Production requires a receipt and records the ACTUAL parsed timestamp, never Get-Date', () => {
+  const inv = read(INVOKE_REL);
+  assert.ok(/Production requires -ReceiptPath/.test(inv), 'Production must require -ReceiptPath');
+  // The receipt timestamp comes from parsed verification evidence, not the wall clock.
+  assert.ok(!/TimestampTimeUtc\s*=\s*\(Get-Date\)/.test(inv), 'Production must not record Get-Date as the TSA timestamp');
+  assert.ok(/TimestampTimeUtc = \$v\.TimestampTimeUtc/.test(inv), 'the receipt timestamp must be the parsed verification evidence');
+  // Verification fails closed when a required timestamp cannot be parsed.
+  assert.ok(/could not be parsed; refusing to record fabricated timestamp/i.test(inv), 'a required-but-unparseable timestamp must fail closed');
+});
+
+test('M4: the receipt schema distinguishes Test-null timestamps from mandatory Production evidence', () => {
+  const schema = JSON.parse(read(RECEIPT_SCHEMA_REL));
+  assert.equal(schema.if && schema.if.properties && schema.if.properties.mode && schema.if.properties.mode.const, 'Production',
+    'the schema must have an if-condition keyed on Production mode');
+  const item = schema.then.properties.artifacts.items;
+  assert.ok(item.required.includes('timestampTimeUtc') && item.required.includes('timestampAuthority'),
+    'Production receipts must require timestamp evidence');
+  assert.equal(item.properties.timestampTimeUtc.minLength, 1, 'Production timestampTimeUtc must be a non-empty string');
+  assert.equal(item.properties.signatureDigestAlgorithm.const, 'SHA256', 'Production digest must be SHA256');
+  // Test receipts may still have null timestamp fields at the base level.
+  const baseTs = schema.properties.artifacts.items.properties.timestampTimeUtc.type;
+  assert.ok(Array.isArray(baseTs) && baseTs.includes('null'), 'a Test receipt may leave timestampTimeUtc null');
+});
+
+test('the readiness proof exercises the LocalMachine (/sm) path and asserts real SHA256 digest evidence', () => {
+  const s = read(READINESS_REL);
+  assert.ok(/Cert:\\LocalMachine\\My/.test(s), 'the ephemeral cert must be created in LocalMachine\\My to exercise /sm');
+  assert.ok(/Get-SignatureDigest/.test(s) && /expected SHA256/i.test(s), 'the proof must assert the parsed digest evidence is SHA256');
+  assert.ok(/LocalMachine\\Root/.test(s), 'trust must use LocalMachine\\Root (non-interactive under admin)');
+});
+
 /* ── 12-17, 19-20, 24. CI workflow readiness job policy ──────────────────────────────────────────── */
 
 function readinessJobBlock() {
@@ -266,6 +352,7 @@ test('the readiness job invokes the exact readiness script and not Production si
   const block = readinessJobBlock();
   assert.ok(block.length > 0, 'could not isolate the readiness job block');
   assert.ok(/agent\/signing\/Test-AuthenticodeReadiness\.ps1/.test(block), 'the job must invoke the readiness script');
+  assert.ok(/agent\/signing\/MilepostSigningPolicy\.Tests\.ps1/.test(block), 'the job must run the deterministic signing-policy unit tests');
   // It must NOT invoke Production mode or sign a release artifact.
   assert.ok(!/-SigningMode\s+Production/i.test(block) && !/-Mode\s+Production/i.test(block), 'the readiness job must not invoke Production signing');
   assert.ok(!/build-templates\.ps1/.test(block), 'the readiness job must not run the template build (which could sign templates)');
@@ -289,14 +376,14 @@ test('the readiness job uses no secrets, OIDC, environment, artifacts, caches, o
 });
 
 test('no signing output is uploaded or published anywhere in the workflow or scripts', () => {
-  const all = read(WORKFLOW_REL) + read(BUILD_REL) + read(READINESS_REL) + read(INVOKE_REL);
+  const all = read(WORKFLOW_REL) + read(BUILD_REL) + read(READINESS_REL) + read(INVOKE_REL) + read(MODULE_REL) + read(POLICY_TEST_REL);
   for (const bad of [/upload-artifact/i, /gh\s+release/i, /\bpublish\b.*(nuget|release|package)/i, /az\s+storage\s+blob\s+upload/i]) {
     assert.ok(!bad.test(all), `no publish/upload allowed: ${bad}`);
   }
 });
 
 test('no code claims the wider-rollout gate is open', () => {
-  const all = read(MANIFEST_REL) + read(INVOKE_REL) + read(READINESS_REL) + read(BUILD_REL);
+  const all = read(MANIFEST_REL) + read(INVOKE_REL) + read(READINESS_REL) + read(BUILD_REL) + read(MODULE_REL) + read(POLICY_TEST_REL);
   assert.ok(!/gate.{0,20}(is )?open|gate.{0,20}opened|rollout.{0,20}authorized|wider rollout.{0,20}unblocked/i.test(all),
     'nothing may claim the wider-rollout gate is open');
   assert.ok(/CLOSED/.test(read(MANIFEST_REL)), 'the manifest must record the gate CLOSED');

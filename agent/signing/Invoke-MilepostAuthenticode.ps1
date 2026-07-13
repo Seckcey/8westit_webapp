@@ -52,11 +52,18 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Shared, import-safe policy/parser module: signature-digest evidence, timestamp evidence, cert-store sign
+# arguments (with /sm), and manifest enforcement. Production code and the focused unit tests call the SAME
+# implementation, so a green test proves the real parser rather than a copy.
+Import-Module (Join-Path $PSScriptRoot 'MilepostSigningPolicy.psm1') -Force
+
 # -- constants ------------------------------------------------------------------------------------
 $Script:CODE_SIGNING_EKU = '1.3.6.1.5.5.7.3.3'
 $Script:FILE_DIGEST      = 'SHA256'   # SHA-1 is never used.
 $Script:TS_DIGEST        = 'SHA256'
 $Script:TS_RETRIES       = 3
+$Script:SIGNING_DIR      = $PSScriptRoot
+$Script:REPO_ROOT        = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 function Write-Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Fail($m)       { throw "SIGNING FAILED (fail-closed): $m" }
@@ -83,20 +90,25 @@ function Get-SignToolVersion([string]$signtool) {
 }
 
 # -- certificate-store provider validation --------------------------------------------------------
+# Returns BOTH the certificate object and the store location it was found in ('CurrentUser' or
+# 'LocalMachine'), because the signtool argument set depends on the store: a LocalMachine\My certificate
+# requires /sm, which signtool does not add by default. No PFX file, no password, no key export.
 function Resolve-CodeSigningCertificate([string]$thumbprint) {
   if ([string]::IsNullOrWhiteSpace($thumbprint)) { Fail 'CertificateStore provider requires -CertificateThumbprint.' }
   $tp = ($thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
   if ($tp.Length -ne 40) { Fail "Thumbprint must be a 40-char SHA-1 hex value (got length $($tp.Length))." }
 
-  # Search CurrentUser and LocalMachine 'My' stores. Do NOT accept a PFX file or a password.
+  # Search CurrentUser and LocalMachine 'My' stores, retaining which store each match came from.
   # ($certMatches, not $matches: $matches is a PowerShell automatic variable and must not be assigned.)
   $certMatches = @()
   foreach ($loc in @('CurrentUser', 'LocalMachine')) {
-    $certMatches += Get-ChildItem "Cert:\$loc\My" -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $tp }
+    $found = @(Get-ChildItem "Cert:\$loc\My" -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $tp })
+    foreach ($c in $found) { $certMatches += [pscustomobject]@{ Certificate = $c; StoreLocation = $loc } }
   }
   if ($certMatches.Count -eq 0) { Fail "No certificate with thumbprint $tp in CurrentUser\My or LocalMachine\My." }
   if ($certMatches.Count -gt 1) { Fail "Ambiguous certificate selection: $($certMatches.Count) certificates match $tp." }
-  $cert = $certMatches[0]
+  $cert  = $certMatches[0].Certificate
+  $store = $certMatches[0].StoreLocation
 
   if (-not $cert.HasPrivateKey) { Fail "Certificate $tp has no private key; cannot sign." }
   $hasEku = $false
@@ -110,7 +122,7 @@ function Resolve-CodeSigningCertificate([string]$thumbprint) {
   $now = Get-Date
   if ($cert.NotBefore -gt $now) { Fail "Certificate $tp is not yet valid (NotBefore $($cert.NotBefore))." }
   if ($cert.NotAfter  -lt $now) { Fail "Certificate $tp is expired (NotAfter $($cert.NotAfter))." }
-  return $cert
+  return [pscustomobject]@{ Certificate = $cert; StoreLocation = $store }
 }
 
 # -- artifact-signing (Microsoft) provider - PLAN ONLY in Phase 1C ---------------------------------
@@ -143,16 +155,9 @@ function Get-ArtifactSigningSignArgs([object]$meta, [string]$dlib, [string]$dmdf
   )
 }
 
-# -- signing-command construction (argument arrays; never a shell string) --------------------------
-function Get-CertStoreSignArgs([string]$thumbprint, [string]$timestampUrl, [string]$artifact) {
-  # ($signArgs, not $args: $args is a PowerShell automatic variable and must not be assigned.)
-  $signArgs = @('sign', '/v', '/fd', $Script:FILE_DIGEST, '/sha1', $thumbprint)
-  if (-not [string]::IsNullOrWhiteSpace($timestampUrl)) {
-    $signArgs += @('/tr', $timestampUrl, '/td', $Script:TS_DIGEST)
-  }
-  $signArgs += $artifact
-  return $signArgs
-}
+# -- signing-command construction -----------------------------------------------------------------
+# The cert-store argument builder (Get-CertStoreSignArgs, with /sm handling) lives in
+# MilepostSigningPolicy.psm1 so the focused unit tests exercise the exact same argument logic.
 
 function Invoke-Sign([string]$signtool, [string[]]$signArgs, [bool]$requireTimestamp) {
   # Bounded retry: timestamping can be transiently unreachable. A persistent timestamp failure is FATAL
@@ -190,18 +195,22 @@ function Invoke-Verify([string]$signtool, [string]$artifact, [bool]$requireTimes
   $subject   = ([regex]::Match($text, '(?im)Issued to:\s*(.+)$')).Groups[1].Value.Trim()
   $issuer    = ([regex]::Match($text, '(?im)Issued by:\s*(.+)$')).Groups[1].Value.Trim()
   $thumb     = ([regex]::Match($text, '(?im)^\s*SHA1 hash:\s*([0-9A-Fa-f]{40})')).Groups[1].Value.Trim()
-  $digestAlg = if ($text -match '(?im)Hash of file.*SHA256' -or $text -match '(?im)Digest Algorithm.*sha256') { 'SHA256' } else { 'SHA256' }
-  # Timestamp detection: signtool prints "File is not timestamped." when absent. Do NOT match the bare word
-  # "timestamped" (it is a substring of "not timestamped"); require a POSITIVE marker and the absence of the
-  # negative line.
-  $notTs     = [bool]($text -match '(?im)file is not timestamped')
-  $hasTs     = (-not $notTs) -and [bool]($text -match '(?im)The signature is timestamped|Timestamp Verified')
+  # M1: parse the ACTUAL signature digest and fail closed. Assert-Sha256Digest throws when the digest is
+  # absent, SHA-1, or anything other than SHA256 - it never defaults. The RETURNED value is what we record,
+  # so the receipt reflects what was really parsed.
+  $digestAlg = Assert-Sha256Digest -VerifyOutput $text -Artifact $artifact
+  # M4: parse timestamp evidence (Timestamped + the actual TSA time). Never fabricate a time.
+  $ts        = Get-TimestampEvidence -VerifyOutput $text
+  $hasTs     = $ts.Timestamped
   if ($requireTimestamp -and -not $hasTs) { Fail "No timestamp found on $artifact (Production requires RFC 3161 timestamping)." }
+  if ($requireTimestamp -and [string]::IsNullOrEmpty($ts.TimestampTimeUtc)) {
+    Fail "Timestamp present on $artifact but its time could not be parsed; refusing to record fabricated timestamp evidence."
+  }
 
   return [pscustomobject]@{
     Artifact = $artifact; VerificationResult = 'verified'; SignerSubject = $subject
     CertificateThumbprint = $thumb; CertificateIssuer = $issuer; SignatureDigestAlgorithm = $digestAlg
-    Timestamped = $hasTs
+    Timestamped = $hasTs; TimestampTimeUtc = $ts.TimestampTimeUtc
   }
 }
 
@@ -250,6 +259,7 @@ function New-Receipt([string]$path, [string]$signtool, [string]$provider, [strin
 # -- production preflight (fail-closed) ------------------------------------------------------------
 function Assert-ProductionPolicy {
   if ([string]::IsNullOrWhiteSpace($TimestampUrl)) { Fail 'Production requires -TimestampUrl (RFC 3161). Refusing to sign without a timestamp.' }
+  if ([string]::IsNullOrWhiteSpace($ReceiptPath)) { Fail 'Production requires -ReceiptPath (a signing receipt is mandatory).' }
   if ($Script:FILE_DIGEST -eq 'SHA1' -or $Script:TS_DIGEST -eq 'SHA1') { Fail 'SHA-1 is prohibited.' }
   # There is intentionally NO -PfxPath / -PfxPassword parameter. A production build must NOT use an
   # exportable PFX workflow: the key must be non-exportable and hardware/HSM-backed.
@@ -279,9 +289,17 @@ switch ($Mode) {
     $tsDisplay = if ([string]::IsNullOrWhiteSpace($TimestampUrl)) { '(none - MANDATORY in Production)' } else { $TimestampUrl }
     Write-Host "  timestamp URL:    $tsDisplay"
     if ($Provider -eq 'CertificateStore') {
-      if ($CertificateThumbprint) { $null = Resolve-CodeSigningCertificate $CertificateThumbprint; Write-Host '  certificate:      validated (code-signing EKU, private key, in-date, unambiguous)' }
-      else { Write-Host '  certificate:      (supply -CertificateThumbprint to validate)' }
-      foreach ($a in $Artifact) { Write-Host "  would sign (cert-store): signtool $((Get-CertStoreSignArgs $CertificateThumbprint $TimestampUrl $a) -join ' ')" }
+      $planStore = 'CurrentUser'
+      $planTp = if ($CertificateThumbprint) { $CertificateThumbprint } else { '<thumbprint>' }
+      if ($CertificateThumbprint) {
+        $r = Resolve-CodeSigningCertificate $CertificateThumbprint
+        $planStore = $r.StoreLocation
+        Write-Host "  certificate:      validated (code-signing EKU, private key, in-date, unambiguous; store=$planStore, /sm=$($planStore -eq 'LocalMachine'))"
+      } else { Write-Host '  certificate:      (supply -CertificateThumbprint to validate)' }
+      foreach ($a in $Artifact) {
+        $planArgs = Get-CertStoreSignArgs -Thumbprint $planTp -StoreLocation $planStore -TimestampUrl $TimestampUrl -Artifact $a -FileDigest $Script:FILE_DIGEST -TimestampDigest $Script:TS_DIGEST
+        Write-Host "  would sign (cert-store): signtool $($planArgs -join ' ')"
+      }
     } else {
       $meta = if ($ArtifactSigningMetadataPath) { Read-ArtifactSigningMetadata $ArtifactSigningMetadataPath } else { $null }
       Write-Host "  Artifact Signing (Microsoft; formerly Trusted Signing): argument PLAN only - no Azure resource, no auth, no OIDC in Phase 1C."
@@ -299,15 +317,18 @@ switch ($Mode) {
 
   'Test' {
     if ($Provider -ne 'CertificateStore') { Fail 'Test mode signs with the CertificateStore provider (an ephemeral or real cert already in the store).' }
-    $cert = Resolve-CodeSigningCertificate $CertificateThumbprint
+    $resolved = Resolve-CodeSigningCertificate $CertificateThumbprint
+    $cert  = $resolved.Certificate
+    $store = $resolved.StoreLocation
     $results = @()
     foreach ($a in $Artifact) {
-      Write-Step "Test-sign $a"
-      Invoke-Sign $signtool (Get-CertStoreSignArgs $CertificateThumbprint $TimestampUrl $a) $false   # timestamp optional in Test
+      Write-Step "Test-sign $a (store=$store)"
+      $signArgs = Get-CertStoreSignArgs -Thumbprint $CertificateThumbprint -StoreLocation $store -TimestampUrl $TimestampUrl -Artifact $a -FileDigest $Script:FILE_DIGEST -TimestampDigest $Script:TS_DIGEST
+      Invoke-Sign $signtool $signArgs $false   # timestamp optional in Test
       $v = Invoke-Verify $signtool $a $false
       if ($v.SignatureDigestAlgorithm -ne 'SHA256') { Fail "Expected SHA-256 signature on $a." }
       $results += [pscustomobject]@{ Path = $a; LogicalRole = 'test'; ProductVersion = ((Get-Item $a).VersionInfo.ProductVersion); Verify = $v
-        CertNotBefore = $cert.NotBefore.ToString('o'); CertNotAfter = $cert.NotAfter.ToString('o'); TimestampUrl = $TimestampUrl; TimestampTimeUtc = $null }
+        CertNotBefore = $cert.NotBefore.ToString('o'); CertNotAfter = $cert.NotAfter.ToString('o'); TimestampUrl = $TimestampUrl; TimestampTimeUtc = $v.TimestampTimeUtc }
     }
     if ($ReceiptPath) { New-Receipt $ReceiptPath $signtool 'EphemeralSelfSigned' 'Test' $results }
     return
@@ -315,18 +336,34 @@ switch ($Mode) {
 
   'Production' {
     Assert-ProductionPolicy
-    $cert = Resolve-CodeSigningCertificate $CertificateThumbprint
+    # M3: the committed manifest is the enforcement boundary. Classify EVERY artifact by its canonical path
+    # BEFORE any certificate lookup, so a rejection (RustDesk, a versioned copy, an unknown or out-of-repo
+    # payload, path traversal) is deterministic and testable without a production certificate. The caller's
+    # role is NOT trusted - only the manifest match decides.
+    $manifest = Get-Content (Join-Path $Script:SIGNING_DIR 'signing-manifest.json') -Raw | ConvertFrom-Json
+    $decisions = @{}
+    foreach ($a in $Artifact) {
+      $d = Get-ManifestSigningDecision -Manifest $manifest -RepoRoot $Script:REPO_ROOT -ArtifactPath $a
+      if (-not $d.Allowed) { Fail "Manifest refuses to sign '$a': $($d.Reason)" }
+      $decisions[$a] = $d
+    }
+    $resolved = Resolve-CodeSigningCertificate $CertificateThumbprint
+    $cert  = $resolved.Certificate
+    $store = $resolved.StoreLocation
     $results = @()
     foreach ($a in $Artifact) {
-      Write-Step "Production-sign $a"
-      Invoke-Sign $signtool (Get-CertStoreSignArgs $CertificateThumbprint $TimestampUrl $a) $true    # timestamp MANDATORY
+      Write-Step "Production-sign $a (store=$store, manifest=$($decisions[$a].LogicalName))"
+      $signArgs = Get-CertStoreSignArgs -Thumbprint $CertificateThumbprint -StoreLocation $store -TimestampUrl $TimestampUrl -Artifact $a -FileDigest $Script:FILE_DIGEST -TimestampDigest $Script:TS_DIGEST
+      Invoke-Sign $signtool $signArgs $true    # timestamp MANDATORY
       $v = Invoke-Verify $signtool $a $true
       if ($v.SignatureDigestAlgorithm -ne 'SHA256') { Fail "Expected SHA-256 signature on $a." }
-      $results += [pscustomobject]@{ Path = $a; LogicalRole = 'release'; ProductVersion = ((Get-Item $a).VersionInfo.ProductVersion); Verify = $v
-        CertNotBefore = $cert.NotBefore.ToString('o'); CertNotAfter = $cert.NotAfter.ToString('o'); TimestampUrl = $TimestampUrl; TimestampTimeUtc = (Get-Date).ToUniversalTime().ToString('o') }
+      # M4: the receipt timestamp is the ACTUAL parsed TSA time from verification - never Get-Date.
+      $results += [pscustomobject]@{ Path = $a; LogicalRole = $decisions[$a].LogicalName; ProductVersion = ((Get-Item $a).VersionInfo.ProductVersion); Verify = $v
+        CertNotBefore = $cert.NotBefore.ToString('o'); CertNotAfter = $cert.NotAfter.ToString('o'); TimestampUrl = $TimestampUrl; TimestampTimeUtc = $v.TimestampTimeUtc }
     }
-    # Receipt ONLY after every artifact verified. Never uploads or publishes.
-    if ($ReceiptPath) { New-Receipt $ReceiptPath $signtool 'CertificateStore' 'Production' $results }
+    # Receipt is MANDATORY in Production (Assert-ProductionPolicy enforces -ReceiptPath) and is written ONLY
+    # after every artifact verified. Never uploads or publishes.
+    New-Receipt $ReceiptPath $signtool 'CertificateStore' 'Production' $results
     Write-Host "==> Production signing complete and verified. No artifact was uploaded or published." -ForegroundColor Green
     return
   }

@@ -9,9 +9,18 @@ creates **no public trust** and is **not** production signing.
 | File | Purpose |
 |---|---|
 | `signing-manifest.json` | Explicit, wildcard-free classification of every artifact and how it is signed. |
-| `signing-receipt.schema.json` | Credential-free receipt format; written only after full verification. |
+| `signing-receipt.schema.json` | Credential-free receipt format; written only after full verification. Production receipts must carry non-null timestamp evidence; Test receipts may leave it null. |
+| `MilepostSigningPolicy.psm1` | Import-safe, side-effect-free policy module — the SINGLE implementation of digest-evidence parsing, timestamp-evidence parsing, cert-store sign arguments (`/sm`), and manifest enforcement. Both the signing tool and its unit tests call it. |
+| `MilepostSigningPolicy.Tests.ps1` | Deterministic unit tests for the module (no certificate, no signtool, no network). |
 | `Invoke-MilepostAuthenticode.ps1` | The signing tool — `Plan` / `Test` / `Production` / `Verify`. |
 | `Test-AuthenticodeReadiness.ps1` | Ephemeral, self-signed end-to-end proof. The only signing CI runs. |
+
+## Verification is fail-closed on real evidence
+
+- **Digest evidence (M1).** The signature digest is PARSED from `signtool verify /v` output (`Hash of file (<alg>)` / `Digest Algorithm: <alg>`) and normalized to uppercase. It is **never defaulted**: an absent digest, SHA-1, or any non-SHA256 value **fails** verification. The value recorded in the receipt is the value actually parsed.
+- **Certificate store + `/sm` (M2).** The provider selects a certificate by exact thumbprint and **retains the store it was found in.** A `LocalMachine\My` certificate is signed with `/sm` (signtool searches `CurrentUser` by default); a `CurrentUser\My` certificate is signed without it.
+- **Manifest enforcement (M3).** In `Production`, every artifact is matched — by its **canonical path**, never a caller-supplied role — against the committed manifest **before** any certificate lookup. Only a first-party entry marked for a signing phase may be signed. Third-party artifacts (RustDesk), `neverResign` entries, versioned copies, unknown/unclassified paths, ambiguous matches, and out-of-repo / traversal paths are all rejected.
+- **Truthful receipts (M4).** `Production` requires `-ReceiptPath`; the receipt's timestamp is the **actual parsed TSA time** from verification (never `Get-Date`), and a required-but-unparseable timestamp **fails closed**.
 
 Full design: [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../../docs/PHASE_1C_AUTHENTICODE_READINESS.md).
 Requirements and the closed gate: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](../../docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).

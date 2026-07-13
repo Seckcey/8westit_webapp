@@ -6,6 +6,22 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["receiptVersion", "generatedAtUtc", "buildCommitSha", "signToolVersion", "signingProvider", "mode", "allVerified", "artifacts"],
+  "if": { "required": ["mode"], "properties": { "mode": { "const": "Production" } } },
+  "then": {
+    "description": "A Production receipt must carry TRUTHFUL, non-null timestamp evidence for every artifact. A Test receipt may leave these null because Test mode deliberately omits network timestamping with a disposable certificate.",
+    "properties": {
+      "artifacts": {
+        "items": {
+          "required": ["timestampAuthority", "timestampTimeUtc", "signatureDigestAlgorithm"],
+          "properties": {
+            "timestampAuthority": { "type": "string", "minLength": 1 },
+            "timestampTimeUtc": { "type": "string", "minLength": 1 },
+            "signatureDigestAlgorithm": { "const": "SHA256" }
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "receiptVersion": { "type": "string", "const": "1.0.0" },
     "generatedAtUtc": { "type": "string", "description": "ISO-8601 UTC timestamp the receipt was generated." },
@@ -28,8 +44,8 @@
         ],
         "properties": {
           "filename": { "type": "string" },
-          "logicalRole": { "type": "string", "description": "The logicalName from signing-manifest.json." },
-          "productVersion": { "type": "string" },
+          "logicalRole": { "type": "string", "description": "The logicalName from signing-manifest.json (or 'test' for a Test-mode artifact)." },
+          "productVersion": { "type": ["string", "null"], "description": "The PE ProductVersion; null for a file (e.g. an MSI) that carries none." },
           "fileSizeBytes": { "type": "integer", "minimum": 0 },
           "sha256": { "type": "string", "pattern": "^[0-9A-Fa-f]{64}$" },
           "signingProvider": { "type": "string", "enum": ["CertificateStore", "ArtifactSigning", "EphemeralSelfSigned"] },
