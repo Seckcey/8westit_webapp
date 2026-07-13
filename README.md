@@ -152,6 +152,19 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 - `config.php` is git-ignored and blocked from web access via `.htaccess`.
 - Commands run as SYSTEM — this is a powerful tool; keep your portal password strong and unique.
 
+## Continuous integration
+
+Every pull request and every push to `main` runs **[Milepost CI](.github/workflows/ci.yml)**: the repository
+guards (documentation, stale paths, secrets, mobile UX, CI safety), the real-time backend tests, a PHP
+syntax lint, and the Windows agent build plus its 95-assertion harness. A final `ci-gate` job fails unless
+every one of them succeeded.
+
+**CI is test-only.** It references no repository or environment secret, runs only on GitHub-hosted runners
+with a read-only token, and contains no deployment step — **passing CI does not authorize deployment, and
+merging is not deployment.** Design,
+rationale, exact commands, and what is deliberately excluded (anything needing a database, credentials, a
+live server, or Mission Control): **[`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_1B_CI_BASELINE.md)**.
+
 ## Local development / verification
 PHP isn't required to *edit* this, but to run the portal locally you'd need PHP + MySQL
 (e.g. XAMPP). In production it runs on HostGator's PHP/MySQL. The agent needs the .NET SDK

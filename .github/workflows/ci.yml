@@ -1,0 +1,266 @@
+# Milepost CI — Phase 1B baseline.
+#
+# This workflow is TEST-ONLY. It runs the guards and the safe test suites that already exist in this
+# repository. The current workflow contains no deployment steps, no protected environment, no approved
+# production destination, and references no repository or environment secret.
+#
+# It is deliberately boring, and the constraints below are load-bearing. See
+# docs/PHASE_1B_CI_BASELINE.md for the reasoning, and tests/repo/ci_workflow.test.js for the guard that
+# blocks known dangerous mutations of this file. That guard is a backstop, not a replacement for human
+# review: a static scanner cannot recognise every dynamically constructed command or hostname.
+#
+#   - Triggers: pull_request, push to main, workflow_dispatch. NOTHING else.
+#     `pull_request_target` is BANNED: it runs with the base repo's token and secrets in a context a fork
+#     can influence. `pull_request` runs untrusted code with a read-only token and no exposed
+#     repository/environment secrets, which is the only safe way to test a PR.
+#   - Permissions: contents: read at the workflow level. Nothing writes.
+#   - No repository or environment secret is referenced. GitHub still injects an automatic GITHUB_TOKEN,
+#     but it is limited to contents: read, persist-credentials: false keeps checkout from storing it in the
+#     workspace git config, and the guard rejects any deliberate `${{ github.token }}` / `secrets.*` use.
+#   - GitHub-hosted runners only. A self-hosted runner would execute untrusted PR code on 8 West hardware.
+#   - Actions are pinned to full commit SHAs. A tag is mutable; a SHA is not (the pinned commit itself
+#     still has to be a commit you trust).
+#   - No caches and no artifacts in this baseline — both are cross-run state, and neither is needed yet.
+#   - No `continue-on-error`, no `|| true`. A failing test must fail the build.
+#
+# GitHub-hosted jobs can still make ordinary dependency-download network traffic (npm, NuGet) — that is
+# normal and distinct from infrastructure access. CI passing does NOT authorize deployment. Merging is not
+# deployment.
+
+name: Milepost CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only. Every other permission is withheld by omission.
+permissions:
+  contents: read
+
+# A newer run for the same PR/branch supersedes the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Job 1 ─────────────────────────────────────────────────────────────────────────────────────────
+  repo-guards:
+    name: Repository guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          # Full history so the secret/artifact guards can resolve the EVENT base and diff it against HEAD:
+          # for a pull_request that base is event.pull_request.base.sha; for a push it is event.before (the
+          # prior tip, so a push whose origin/main already equals HEAD is still scanned, not vacuous). The
+          # guard fails closed if that base can't be resolved. See tests/repo/_helpers.js.
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+
+      # No dependency install: these tests use only Node built-ins (node:test, node:fs, node:child_process)
+      # and read-only git. Installing anything here would add supply-chain surface for zero benefit.
+      - name: Run repository guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          node --test "tests/repo/*.test.js"
+
+  # ── Job 2 ─────────────────────────────────────────────────────────────────────────────────────────
+  realtime-backend:
+    name: Real-time backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+
+      # --ignore-scripts is safe here and verified: the only lifecycle script in the tree belongs to the
+      # OPTIONAL native dep better-sqlite3, which src/liveStore.js loads inside a try/catch and only when
+      # SQLITE_PATH is set. The tests never set it, so the module is never required and its native build is
+      # not needed. Skipping install scripts removes arbitrary-code-execution-on-install from the pipeline.
+      - name: Install (locked, no lifecycle scripts)
+        shell: bash
+        working-directory: realtime/backend
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+
+      # The tests bind 127.0.0.1 only and mock the portal client — they make no Milepost, Mission Control,
+      # database, relay, or production-endpoint connection. (npm's dependency downloads during install are
+      # ordinary package traffic, not infrastructure access.)
+      - name: Run real-time backend tests
+        shell: bash
+        working-directory: realtime/backend
+        run: |
+          set -euo pipefail
+          npm test
+
+  # ── Job 3 ─────────────────────────────────────────────────────────────────────────────────────────
+  php-lint:
+    name: PHP lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # PHP 8.3 ships preinstalled on the ubuntu-24.04 image, so no third-party setup action is needed —
+      # one less action in the supply chain. If the image ever changes, this step fails LOUDLY rather than
+      # silently linting against the wrong PHP.
+      - name: Verify the runner's PHP is 8.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -v
+          php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
+
+      # Syntax check only (`php -l`). No page is executed, no config.php is read, no database is touched.
+      # Files are enumerated with git, so untracked or ignored files can never sneak into the lint set.
+      - name: Lint every tracked PHP file under portal/
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          failed=0
+          while IFS= read -r f; do
+            count=$((count + 1))
+            if ! out=$(php -l "$f" 2>&1); then
+              echo "SYNTAX ERROR: $f"
+              echo "$out"
+              failed=$((failed + 1))
+            fi
+          done < <(git ls-files 'portal/**/*.php')
+
+          echo "Tracked PHP files linted: $count"
+          echo "Syntax failures: $failed"
+
+          if [ "$count" -eq 0 ]; then
+            echo "No PHP files were found. The enumeration is broken — failing rather than reporting a vacuous pass."
+            exit 1
+          fi
+          [ "$failed" -eq 0 ]
+
+  # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
+  agent-windows:
+    name: Windows agent build + assertion harness
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: '8.0.x'
+
+      # Proves EightWestAgent.exe still compiles. net48 reference assemblies come from NuGet
+      # (Microsoft.NETFramework.ReferenceAssemblies), so no Visual Studio or Developer Pack is required.
+      # NO WiX. NO MSI. NO packaging. NO signing. NO artifact upload.
+      - name: Build the agent (Release)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build agent/EightWestAgent/EightWestAgent.csproj -c Release --nologo
+
+      # The pure assertion harness: no service, no network, no C:\ProgramData writes.
+      - name: Build the assertion harness
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
+
+      - name: Run the assertion harness (all 95 must pass)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'agent/EightWestAgent.Tests/bin/Release/net48/EightWestAgent.Tests.exe'
+          if (-not (Test-Path $exe)) { throw "Harness executable not found at $exe" }
+
+          $output = & $exe
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+
+          if ($code -ne 0) { throw "Assertion harness exited $code (expected 0)" }
+
+          # The harness prints its own count. Pin it: if an assertion is silently dropped, the count moves
+          # and this fails, forcing a deliberate update rather than a quiet loss of coverage.
+          if (-not ($output -match 'ALL 95 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 95 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          }
+
+  # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
+  # One stable check for a future branch-protection rule. It intentionally does NOT check out the
+  # repository and holds NO permissions.
+  #
+  # `always()` means this runs even when a dependency fails, is cancelled, or is skipped — which is the
+  # whole point: a skipped required job must NOT be able to present itself as a green build.
+  ci-gate:
+    name: ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [repo-guards, realtime-backend, php-lint, agent-windows]
+    if: ${{ always() }}
+    permissions: {}
+    steps:
+      - name: Require every job to have concluded successfully
+        shell: bash
+        env:
+          # Job results are a fixed enum (success/failure/cancelled/skipped), never attacker-controlled
+          # text. They are still passed through env rather than interpolated into the script body, so the
+          # shell never parses anything from the workflow context.
+          R_REPO_GUARDS: ${{ needs.repo-guards.result }}
+          R_REALTIME: ${{ needs.realtime-backend.result }}
+          R_PHP_LINT: ${{ needs.php-lint.result }}
+          R_AGENT: ${{ needs.agent-windows.result }}
+        run: |
+          set -euo pipefail
+          status=0
+          for entry in \
+            "repo-guards:${R_REPO_GUARDS:-<did-not-run>}" \
+            "realtime-backend:${R_REALTIME:-<did-not-run>}" \
+            "php-lint:${R_PHP_LINT:-<did-not-run>}" \
+            "agent-windows:${R_AGENT:-<did-not-run>}"
+          do
+            name="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" = "success" ]; then
+              echo "ok      $name"
+            else
+              echo "FAILED  $name -> '$result' (required: success)"
+              status=1
+            fi
+          done
+
+          if [ "$status" -ne 0 ]; then
+            echo ""
+            echo "ci-gate FAILED. A required job did not succeed."
+            exit 1
+          fi
+          echo ""
+          echo "ci-gate passed: all required jobs succeeded."
+          echo "NOTE: green CI does not authorize deployment. Merging is not deployment."
