@@ -176,6 +176,10 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 - MSI templates: `agent/build-templates.ps1` → `agent/dist/templates/agent-template-{lite,full}.msi`.
 - RT backend tests: `cd realtime/backend && node --test`.
 - Repo-level documentation/secret guard tests: `node --test "tests/repo/*.test.js"` from the repo root.
+- **CI: pull requests must keep [Milepost CI](.github/workflows/ci.yml) green.** CI is **test-only** and must
+  stay that way: it must not gain deployment, production access, secrets, or Mission Control access without a
+  separately approved architecture and security sprint. **Green CI is not authorization to deploy.** Design and
+  rationale: [`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_1B_CI_BASELINE.md).
   **Use the glob, and keep the quotes.** `node --test tests/repo/` (and `tests/repo`) does not run the
   guard — it fails `MODULE_NOT_FOUND` and reports `pass 0 / fail 1`, which is easy to misread as a
   passing suite. A guard that never executes protects nothing.
