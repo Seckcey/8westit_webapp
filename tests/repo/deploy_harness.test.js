@@ -25,21 +25,36 @@ const SCENARIOS = [
   'audit_success', 'audit_drift', 'noop_deploy', 'changed_deploy', 'new_file_deploy', 'deletion_deploy',
   'config_preserved', 'rollback_on_failure', 'acceptance_failure_rollback', 'state_mismatch',
   'missing_baseline', 'malformed_sha', 'archive_hash_mismatch',
+  // C11 — bounded archive resource use (bomb/members/file/total/sparse/truncated/corrupt)
+  'archive_decompression_bomb', 'archive_too_many_members', 'archive_member_too_large',
+  'archive_total_too_large', 'archive_sparse_entry', 'archive_truncated_listing', 'archive_corrupt',
   // C1 — malicious archives rejected before extraction (sentinel proves no outside write)
   'archive_member_traversal', 'archive_member_absolute', 'archive_symlink_member', 'archive_hardlink_member',
-  'archive_oversize', 'archive_empty', 'archive_unexpected_toplevel',
+  'archive_empty', 'archive_unexpected_toplevel',
   // C2 — CI gate (latest push run) + post-approval revalidation
   'gate_pass', 'latest_ci_failed', 'post_approval_drift',
   // C3 — race-free gate, state validation, count-not-in-exit
   'live_drift_with_state', 'over_255_discrepancies', 'lock_before_baseline', 'state_extra_content',
   'state_multiple_shas', 'state_symlink',
-  // C4 — universal rollback at the final state-write stage + prior-state restoration
-  'state_write_failure_rollback',
+  // C4/C17 — universal + verified rollback
+  'state_write_failure_rollback', 'rollback_incomplete',
   // C5 — rename/move/copy delta, git tree-mode rejection, strict metadata
   'rename_deploy', 'move_out_deploy', 'move_in_deploy', 'copy_deploy', 'git_symlink_reject',
   'git_gitlink_reject', 'metadata_count_mismatch', 'metadata_malformed_json', 'metadata_duplicate_key',
+  // C13 — live-tree symlink/special escapes
+  'live_symlink_dir_escape', 'live_special_fifo',
+  // C14 — strict baseline manifest
+  'baseline_bad_mode', 'baseline_dup_path', 'baseline_unsafe_path', 'baseline_bad_fields',
+  'changed_and_deleted_conflict',
+  // C15 — git file modes
+  'mode_new_executable', 'mode_644_to_755', 'mode_755_to_644', 'mode_only_change', 'mode_rollback_restore',
+  // C16 — race-safe lock ownership
+  'lock_ownership_race',
   // C6 — canonical roots + script-local receiver config
   'backup_inside_public_html', 'state_inside_public_html', 'receiver_config_override_rejected',
+  // C12/C17 — receiver temp cleanup + no acceptance override
+  'receiver_cleanup_audit', 'receiver_cleanup_deploy', 'receiver_cleanup_validation_fail',
+  'receiver_cleanup_apply_fail', 'receiver_no_http_override',
   // C7 — receiver/SSH hardening + detached checksum
   'ssh_var_injection', 'archive_checksum_mismatch',
   // C8 — acceptance URL safety

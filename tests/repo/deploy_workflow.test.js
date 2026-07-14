@@ -308,6 +308,95 @@ test('deployment never edits config.php, runs SQL/migrations, or uploads install
     'build must not package config/db/installers (outside comments)');
 });
 
+/* ── C11: bounded archive resource use + materialized listings ─────────────────────────────────── */
+
+test('the archive inspector bounds resources and materializes tar listings', () => {
+  const lib = read(LIB);
+  for (const fn of ['mp_uncompressed_limit', 'mp_members_limit', 'mp_file_limit', 'mp_total_limit', 'mp_manifest_limit']) {
+    assert.ok(new RegExp(`${fn}\\(\\)`).test(lib), `lib.sh must define ${fn}`);
+  }
+  // Decompress to a capped plain tar (bomb defense) and reject an over-cap decompressed size.
+  assert.ok(/gzip -dc .* \| head -c/.test(lib), 'inspector must cap decompression with head -c');
+  assert.ok(/decompression bomb/i.test(lib), 'inspector must reject a decompression bomb');
+  // Listings are materialized to files and each tar exit is checked (not hidden in a process sub).
+  assert.ok(/tar[^\n]*-tvf "\$plain" > "\$listing"/.test(lib), 'verbose listing must be materialized to a file');
+  assert.ok(/tar[^\n]*-tf "\$plain" > "\$names"/.test(lib), 'name listing must be materialized to a file');
+  assert.ok(/too many members/i.test(lib) && /max file size/i.test(lib) && /total uncompressed bytes/i.test(lib),
+    'inspector must enforce member/file/total caps');
+  // Independent post-extraction re-confirmation.
+  assert.ok(/extracted total bytes exceed|extracted file exceeds|extracted tree has too many/.test(lib),
+    'inspector must independently re-confirm the extracted tree');
+  assert.ok(/mp_check_manifest_sizes/.test(read(APPLY)), 'remote_apply must bound manifest sizes');
+});
+
+/* ── C12: the receiver runs remote_apply as a CHILD (never exec) and cleans its temp ───────────── */
+
+test('the receiver preserves its EXIT cleanup (no exec) and removes its temp material', () => {
+  const recv = read(RECV);
+  const code = recv.replace(/^\s*#.*$/gm, '');
+  assert.ok(!/exec\s+bash/.test(code), 'receiver must NOT exec away its cleanup');
+  assert.ok(/bash "\$HERE\/remote_apply\.sh"[^\n]*\|\| rc=\$\?/.test(code) && /exit "\$rc"/.test(code),
+    'receiver must run remote_apply as a child and preserve its exact exit status');
+  assert.ok(/trap 'rm -rf "\$TMPD"[^\n]*' EXIT/.test(code), 'receiver must remove its private temp dir on EXIT');
+});
+
+/* ── C13: live-tree symlink/special-file escape prevention ─────────────────────────────────────── */
+
+test('audit + deploy reject symlink/special live paths and confine to the portal root', () => {
+  const lib = read(LIB), apply = read(APPLY);
+  assert.ok(/mp_safe_live_target\(\)/.test(lib) && /mp_live_has_symlinked_component\(\)/.test(lib),
+    'lib.sh must provide live-path safety helpers');
+  assert.ok(/escapes the portal root/.test(lib), 'a live path resolving outside the portal root must be rejected');
+  assert.ok(/mp_safe_live_target "\$MP_PORTAL_ROOT"/.test(apply), 'deploy must validate every manifested live target before mutating');
+  assert.ok(/SPECIAL/.test(apply), 'the live-tree audit must enumerate symlink/special entries as discrepancies');
+});
+
+/* ── C14/C15: strict baseline manifest + git file modes ────────────────────────────────────────── */
+
+test('the baseline manifest is validated strictly and git file modes are carried + applied', () => {
+  const lib = read(LIB), apply = read(APPLY), build = read(BUILD);
+  assert.ok(/mp_verify_baseline_manifest\(\)/.test(lib), 'lib.sh must strictly validate the baseline manifest');
+  assert.ok(/mp_verify_baseline_manifest "\$BASELINE"/.test(apply), 'remote_apply must run the baseline validator');
+  assert.ok(/mp_check_changed_deleted_disjoint/.test(apply), 'a path may never be both changed and deleted');
+  // Build records a 4th (mode) column; remote applies the exact mode and verifies it.
+  assert.ok(/printf '%s\\t%s\\t%s\\t%s\\n'/.test(build), 'changed.tsv + baseline.tsv must carry the git mode');
+  assert.ok(/mp_mode_perms/.test(apply) && /chmod "0\$perms"/.test(apply), 'deploy must apply the exact target git mode');
+  assert.ok(/post-write mode not applied/.test(apply), 'deploy must verify the applied mode');
+});
+
+/* ── C16: race-safe lock ownership ─────────────────────────────────────────────────────────────── */
+
+test('the lock is ownership-token protected and never removed by generic cleanup', () => {
+  const lib = read(LIB), apply = read(APPLY);
+  assert.ok(/mp_lock_acquire\(\)/.test(lib) && /mp_lock_release\(\)/.test(lib), 'lib.sh must provide token lock helpers');
+  assert.ok(/\$lock\/owner/.test(lib) && /cur" == "\$token/.test(lib), 'release must check the ownership token');
+  assert.ok(/the LOCK is NOT in here/.test(apply) || !/CLEANUP_DIRS\+=\("\$MP_LOCK_FILE"\)/.test(apply),
+    'the lock must NOT be placed into generic staging cleanup');
+});
+
+/* ── C17: verified rollback, success finalization, no acceptance override in production ─────────── */
+
+test('rollback is verified, finalization is trap-protected, and the receiver has no acceptance override', () => {
+  const apply = read(APPLY);
+  assert.ok(/verify_rollback\(\)/.test(apply), 'remote_apply must verify the rollback');
+  assert.ok(/ROLLBACK INCOMPLETE/.test(apply) && /MANUAL RECOVERY/.test(apply), 'an incomplete rollback must fail loudly with recovery guidance');
+  assert.ok(/POST_STATE/.test(apply), 'the state commit point must be tracked so a post-commit failure does not roll back into a mixed state');
+  // Traps are only cleared AFTER finalization, at the very end.
+  const lastTrapClear = apply.lastIndexOf('trap - ERR INT TERM');
+  const stateCommit = apply.indexOf('POST_STATE=1');
+  assert.ok(lastTrapClear > stateCommit && stateCommit > 0, 'ERR/INT/TERM protection must remain active through finalization');
+  // Production acceptance is the built-in probe only; the receiver never forwards a check override.
+  const recv = read(RECV).replace(/^\s*#.*$/gm, '');
+  assert.ok(/unset MP_TEST_HTTP_CHECK MP_HTTP_CHECK/.test(recv), 'receiver must unset any client acceptance override');
+  assert.ok(!/export[^\n]*MP_HTTP_CHECK/.test(recv), 'receiver must not forward MP_HTTP_CHECK');
+  const example = read('tools/deploy/receiver.conf.example');
+  assert.ok(!/^\s*(export\s+)?MP_HTTP_CHECK=/m.test(example) && !/^\s*(export\s+)?MP_TEST_HTTP_CHECK=/m.test(example),
+    'receiver.conf.example must not set an acceptance override');
+  // First-run historical-hybrid honesty is documented and enforced.
+  assert.ok(/historical hybrid/i.test(read('docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md')),
+    'the historical-hybrid first-run reality must be documented');
+});
+
 /* ── ci.yml stays completely test-only ────────────────────────────────────────────────────────── */
 
 test('the existing ci.yml remains test-only (no deploy, env, secret, ssh, or production)', () => {

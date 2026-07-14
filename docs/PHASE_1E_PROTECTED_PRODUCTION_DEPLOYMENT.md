@@ -94,11 +94,21 @@ manifest (added/modified, with sha256 + size), and a **deletions** manifest.
 - **Deploy mode:** refuses unless the remote state equals `expected_current_sha` **or** (no state file yet)
   the live tree matches the baseline exactly (audit-first bootstrap). Then: take an exclusive lock →
   timestamped backup **outside `public_html`** of every replaced/deleted file (recording newly-created
-  ones) → verify hashes/paths → `php -l` every changed PHP file → copy via temp sibling + atomic rename →
-  perform only the manifested deletions → confirm `config.php` is byte-identical → HTTP acceptance against
-  the base URL → re-confirm `config.php` byte-identical → write a receipt + the new state (outside
-  `public_html`). **Any failure triggers automatic rollback** (restore backups, delete newly-created
-  files); the backup + receipt are retained on success.
+  ones) → verify hashes/paths + git modes → `php -l` every changed PHP file → copy via temp sibling +
+  atomic rename applying the **exact target git mode** → perform only the manifested deletions → confirm
+  `config.php` is byte-identical → HTTPS acceptance of a defined route → re-confirm `config.php`
+  byte-identical → write a receipt → **atomic state commit** → verify state + receipt + lock release +
+  no-temp-remaining, all still under the failure trap. **Any failure before the state commit triggers
+  automatic rollback** (restore backups incl. modes, delete newly-created files, restore prior state); the
+  **rollback is then verified** — if it cannot fully restore, the deploy prints `ROLLBACK INCOMPLETE`,
+  preserves the backup, never advances state, and exits non-zero with manual-recovery instructions.
+
+> **First-run reality (historical hybrid).** The very first audit may reveal that production is **not an
+> exact Git commit** — it can be a historical hybrid of hand-edits and past deploys that predates this
+> system. When the live tree does not match the `expected_current` baseline exactly, the workflow
+> **refuses to initialize** (it never bootstraps a non-exact tree, and never bypasses the baseline gate).
+> Reconciling a hybrid into a known-good commit is a **separate, Mary + Frankie-approved reconciliation
+> plan**, not something this deploy path is permitted to paper over.
 
 ---
 
@@ -152,15 +162,30 @@ Environment **variables** (SSH connection coordinates only):
 
 ## 6. Secret rotation & key revocation
 
+**Honest trust statement.** The restricted key **cannot obtain a general shell or reach arbitrary roots**:
+the forced command accepts only `milepost-audit` / `milepost-deploy`, and the approved roots come from the
+server-side `receiver.conf`, not the client. **But compromise of the deployment private key is still
+serious** — a holder of the key can *submit portal-code deployments within the allowed surface* (the four
+deployable areas), i.e. push code to production `portal/{lib,public,resources,cron}`. Treat a leaked key as
+a production-code-integrity incident: **immediately revoke the `authorized_keys` line and rotate the GitHub
+secret** before anything else.
+
+- **Revoke immediately** on suspected compromise: delete the key's `authorized_keys` line on HostGator (the
+  key can no longer connect at all), then rotate the `MILEPOST_SSH_PRIVATE_KEY` secret. Review recent deploy
+  receipts + backups under `MILEPOST_BACKUP_ROOT` for any unexpected deployment.
 - **Rotate the deploy key:** generate a new Ed25519 pair, update the `authorized_keys` forced-command line
   on HostGator, then update `MILEPOST_SSH_PRIVATE_KEY`. Remove the old key line.
-- **Revoke immediately** on suspected compromise: delete the key's `authorized_keys` line on HostGator (the
-  key can no longer connect), then rotate the GitHub secret. Because the key is forced-command-restricted,
-  even a leaked key can only invoke the two audit/deploy subcommands against the approved roots — it cannot
-  get a shell.
 - **Rotate `MILEPOST_SSH_KNOWN_HOSTS`** if the server's host key changes.
 - The GitHub token used by the workflow is the ephemeral, read-only `GITHUB_TOKEN`; there is nothing to
   rotate there.
+
+**Artifact integrity vs. release signing.** The detached SHA-256 sidecar verified in the deploy job
+(`verify_archive.sh`) protects the **artifact's integrity as it moves through the workflow** (build job →
+artifact store → deploy job → the receiver's manifest/hash checks). It is **not an independent server-side
+release signature**: it does not cryptographically prove *who* authorized the release independently of the
+workflow. **Independent release signing** (e.g. a detached signature the receiver verifies against a pinned
+public key, so a release is provably approved even if the CI/artifact path is compromised) is recorded as a
+**future deployment-hardening option — it is NOT a property this design currently provides.**
 
 ---
 

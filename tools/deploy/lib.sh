@@ -74,21 +74,31 @@ mp_check_no_dupes_or_case_collisions() { # <path-column-file>
   [[ -z "$collisions" ]] || mp_die "case-colliding paths: $collisions"
 }
 
-# Verify a staged tree against a changed-file manifest (TSV path\tsha256\tsize). Fails on any mismatch,
-# missing file, unsafe path, or forbidden extension.
+# ===================================================================================================
+# C15 — git file-mode helpers (only 100644/100755 are deployable)
+# ===================================================================================================
+mp_mode_is_valid() { case "${1:-}" in 100644|100755) return 0 ;; *) return 1 ;; esac; }
+mp_mode_is_exec()  { [[ "${1:-}" == "100755" ]]; }
+mp_mode_perms()    { case "${1:-}" in 100644) printf '644\n' ;; 100755) printf '755\n' ;; *) mp_die "bad git mode: ${1:-}" ;; esac; }
+
+# Verify a staged tree against a changed-file manifest (TSV path\tsha256\tsize\tmode). Fails on any
+# mismatch, missing file, unsafe path, forbidden extension, bad mode, or a stray field/control char.
 mp_verify_changed_manifest() { # <manifest.tsv> <staged-files-root>
-  local manifest="$1" root="$2" path sha size actual asize
+  local manifest="$1" root="$2" path sha size mode extra actual asize
   [[ -f "$manifest" ]] || mp_die "changed manifest missing: $manifest"
   # Path uniqueness / case collisions.
   cut -f1 "$manifest" > "$manifest.paths.$$"
   mp_check_no_dupes_or_case_collisions "$manifest.paths.$$"
   rm -f "$manifest.paths.$$"
-  while IFS=$'\t' read -r path sha size; do
+  while IFS=$'\t' read -r path sha size mode extra; do
     [[ -n "$path" ]] || continue
+    [[ -z "$extra" ]] || mp_die "changed manifest row has too many fields: '$path'"
+    [[ "$path" != *[$'\x01'-$'\x1f']* ]] || mp_die "control char in changed path: '$path'"
     mp_approot_path_is_safe "$path" || mp_die "unsafe path in manifest: '$path'"
     ! mp_ext_is_forbidden "$path" || mp_die "forbidden artifact in manifest: '$path'"
     [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || mp_die "bad sha256 for '$path'"
     [[ "$size" =~ ^[0-9]+$ ]] || mp_die "bad size for '$path'"
+    mp_mode_is_valid "$mode" || mp_die "bad git mode '$mode' for '$path'"
     local staged="$root/$path"
     [[ -f "$staged" ]] || mp_die "staged file missing: '$path'"
     [[ -L "$staged" ]] && mp_die "staged path is a symlink: '$path'"
@@ -99,6 +109,37 @@ mp_verify_changed_manifest() { # <manifest.tsv> <staged-files-root>
   done < "$manifest"
 }
 
+# C14 — Verify a baseline manifest (TSV path\tsha256\tsize\tmode) as strictly as the changed manifest:
+# exactly four fields, safe app path, 64-hex sha, non-negative size, approved mode, no dup/case-collision,
+# no forbidden extension, no control chars. (The baseline is the FULL current tree, so it legitimately
+# overlaps both changed and deleted paths; the incompatible-role check that a single path is never both
+# CHANGED and DELETED lives in mp_check_changed_deleted_disjoint.)
+mp_verify_baseline_manifest() { # <baseline.tsv>
+  local manifest="$1" path sha size mode extra
+  [[ -f "$manifest" ]] || mp_die "baseline manifest missing: $manifest"
+  cut -f1 "$manifest" > "$manifest.paths.$$"
+  mp_check_no_dupes_or_case_collisions "$manifest.paths.$$"
+  rm -f "$manifest.paths.$$"
+  while IFS=$'\t' read -r path sha size mode extra; do
+    [[ -n "$path" ]] || continue
+    [[ -z "$extra" ]] || mp_die "baseline row has too many fields: '$path'"
+    [[ "$path" != *[$'\x01'-$'\x1f']* ]] || mp_die "control char in baseline path: '$path'"
+    mp_approot_path_is_safe "$path" || mp_die "unsafe baseline path: '$path'"
+    ! mp_ext_is_forbidden "$path" || mp_die "forbidden artifact in baseline: '$path'"
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || mp_die "bad baseline sha256 for '$path'"
+    [[ "$size" =~ ^[0-9]+$ ]] || mp_die "bad baseline size for '$path'"
+    mp_mode_is_valid "$mode" || mp_die "bad baseline git mode '$mode' for '$path'"
+  done < "$manifest"
+}
+
+# A single app path must never be BOTH changed and deleted (the real incompatible-manifest-role check).
+mp_check_changed_deleted_disjoint() { # <changed.tsv> <deletions.tsv>
+  local changed="$1" deletions="$2" both
+  [[ -s "$changed" && -s "$deletions" ]] || return 0
+  both="$(comm -12 <(cut -f1 "$changed" | sort -u) <(sort -u "$deletions") || true)"
+  [[ -z "$both" ]] || mp_die "path is both changed and deleted: $both"
+}
+
 # Verify a deletions manifest (one app-root-relative path per line) is well-formed + safe.
 mp_verify_deletions_manifest() { # <deletions.tsv>
   local f="$1" path
@@ -106,6 +147,7 @@ mp_verify_deletions_manifest() { # <deletions.tsv>
   mp_check_no_dupes_or_case_collisions "$f"
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
+    [[ "$path" != *[$'\x01'-$'\x1f']* ]] || mp_die "control char in deletion path: '$path'"
     mp_approot_path_is_safe "$path" || mp_die "unsafe deletion path: '$path'"
   done < "$f"
 }
@@ -148,17 +190,29 @@ mp_path_under() { # <child> <parent>
 # C7/C1 — archive size limits + safe archive inspection & extraction
 # ===================================================================================================
 
-# Effective compressed-archive byte limit: MP_MAX_ARCHIVE_BYTES (default 25 MiB), never above the hard
-# ceiling MP_ARCHIVE_HARD_CEILING (default 100 MiB).
-mp_archive_size_limit() {
-  local ceiling="${MP_ARCHIVE_HARD_CEILING:-104857600}"
-  local want="${MP_MAX_ARCHIVE_BYTES:-26214400}"
-  [[ "$ceiling" =~ ^[0-9]+$ ]] || ceiling=104857600
-  [[ "$want" =~ ^[0-9]+$ ]] || mp_die "MP_MAX_ARCHIVE_BYTES must be a non-negative integer"
-  (( want <= ceiling )) || want="$ceiling"
-  (( want >= 1 )) || mp_die "archive size limit must be >= 1"
-  printf '%s\n' "$want"
+# A server-configurable numeric limit with a conservative default and a hard ceiling it can never exceed.
+mp_limit() { # <ENV_VAR_NAME> <default> <ceiling>
+  local name="$1" def="$2" ceil="$3" val="${!1:-}"
+  [[ "$ceil" =~ ^[0-9]+$ ]] || ceil="$def"
+  [[ -z "$val" ]] && val="$def"
+  [[ "$val" =~ ^[0-9]+$ ]] || mp_die "$name must be a non-negative integer"
+  (( val <= ceil )) || val="$ceil"
+  (( val >= 1 )) || mp_die "$name must be >= 1"
+  printf '%s\n' "$val"
 }
+
+# Effective compressed-archive byte limit (default 25 MiB, hard ceiling 100 MiB).
+mp_archive_size_limit()  { mp_limit MP_MAX_ARCHIVE_BYTES      26214400  104857600; }
+# Cap on total decompressed tar bytes written to disk (bounds a decompression bomb). Default 60 MiB / 220 MiB.
+mp_uncompressed_limit()  { mp_limit MP_MAX_UNCOMPRESSED_BYTES 62914560  230686720; }
+# Max number of archive members. Default 5000 / hard 50000.
+mp_members_limit()       { mp_limit MP_MAX_ARCHIVE_MEMBERS    5000      50000; }
+# Max size of any single regular file. Default 5 MiB / hard 25 MiB.
+mp_file_limit()          { mp_limit MP_MAX_FILE_BYTES         5242880   26214400; }
+# Max total uncompressed regular-file bytes. Default 50 MiB / hard 200 MiB.
+mp_total_limit()         { mp_limit MP_MAX_TOTAL_BYTES        52428800  209715200; }
+# Max size of any single manifest file. Default 5 MiB / hard 25 MiB.
+mp_manifest_limit()      { mp_limit MP_MAX_MANIFEST_BYTES     5242880   26214400; }
 
 # Is a single archive member name allowed? Only directories/regular files under the four deployable
 # areas plus the exact manifest files. Rejects absolute, traversal, backslash/escape (which also renders
@@ -193,48 +247,97 @@ mp_archive_entry_ok() { # <member-name-as-listed>
 }
 
 # Inspect an archive fully BEFORE writing any member, then extract with ownership/permissions
-# neutralized into <staging>. Fails closed on size, type (symlink/hardlink/device/fifo/socket), name
-# (absolute/traversal/backslash/control/empty/unexpected), duplicates, and case collisions.
+# neutralized into <staging>. Fails closed on: compressed size; a decompression bomb (bounded, capped
+# decompression to a plain tar on disk); member count; per-file size; total uncompressed bytes; type
+# (symlink/hardlink/device/fifo/socket/sparse rejected — only regular files and dirs); name
+# (absolute/traversal/backslash/control/empty/unexpected); duplicates; case collisions; and a corrupt or
+# truncated archive. `tar` listings are MATERIALIZED to private temp files and each tar exit is checked
+# (never hidden inside a process substitution). After extraction it INDEPENDENTLY re-confirms member
+# count, total bytes, and every file's size.
 mp_inspect_and_extract_archive() { # <archive> <staging-dir>
   local archive="$1" staging="$2"
   [[ -f "$archive" ]] || mp_die "archive not found: $archive"
   [[ -d "$staging" ]] || mp_die "staging dir missing: $staging"
-  local limit bytes
-  limit="$(mp_archive_size_limit)"
-  bytes="$(wc -c < "$archive" | tr -d ' ')"
-  (( bytes > 0 ))       || mp_die "archive is empty"
-  (( bytes <= limit ))  || mp_die "archive too large: $bytes bytes exceeds limit $limit"
 
-  # 1) TYPE gate — read only column 0 of the verbose listing (unambiguous regardless of the file name).
-  local line ch
+  local zbytes zlimit uncap maxmem maxfile maxtotal
+  zlimit="$(mp_archive_size_limit)"; uncap="$(mp_uncompressed_limit)"
+  maxmem="$(mp_members_limit)"; maxfile="$(mp_file_limit)"; maxtotal="$(mp_total_limit)"
+  zbytes="$(wc -c < "$archive" | tr -d ' ')"
+  (( zbytes > 0 ))       || mp_die "archive is empty"
+  (( zbytes <= zlimit )) || mp_die "archive too large: $zbytes compressed bytes exceeds limit $zlimit"
+
+  local work plain listing names
+  work="$(mktemp -d)"; plain="$work/plain.tar"; listing="$work/listing.txt"; names="$work/names.txt"
+
+  # 0) Decompress to a CAPPED plain tar on disk. `head -c` stops reading once the cap+1 is hit, so a
+  #    gzip bomb cannot fill the disk; a decompressed size over the cap is rejected as a bomb.
+  ( gzip -dc "$archive" 2>/dev/null | head -c "$(( uncap + 1 ))" > "$plain" ) 2>/dev/null || true
+  local psz; psz="$(wc -c < "$plain" | tr -d ' ')"
+  (( psz > 0 ))     || { rm -rf "$work"; mp_die "archive did not decompress (corrupt or not gzip)"; }
+  (( psz <= uncap )) || { rm -rf "$work"; mp_die "decompressed size exceeds $uncap bytes (possible decompression bomb)"; }
+
+  # 1) MATERIALIZE the verbose + name listings from the bounded plain tar; check each tar exit code.
+  if ! LC_ALL=C tar --numeric-owner -tvf "$plain" > "$listing" 2>/dev/null; then rm -rf "$work"; mp_die "archive listing failed (corrupt or truncated archive)"; fi
+  if ! LC_ALL=C tar --quoting-style=escape -tf "$plain" > "$names" 2>/dev/null; then rm -rf "$work"; mp_die "archive name listing failed (corrupt or truncated archive)"; fi
+
+  # 2) TYPE + size + member-count gate over the materialized verbose listing.
+  local line ch f1 f2 sz members=0 total=0
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
+    members=$((members+1))
+    (( members <= maxmem )) || { rm -rf "$work"; mp_die "archive has too many members (> $maxmem)"; }
     ch="${line:0:1}"
+    case "$line" in *' -> '*|*' link to '*) rm -rf "$work"; mp_die "archive contains a link member" ;; esac
     case "$ch" in
-      -|d) : ;;
-      *) mp_die "archive member is not a regular file or directory (type '$ch')" ;;
+      d) : ;;
+      -) read -r f1 f2 sz _ <<<"$line"
+         [[ "$sz" =~ ^[0-9]+$ ]] || { rm -rf "$work"; mp_die "cannot account for a member's size (unexpected listing format)"; }
+         (( sz <= maxfile )) || { rm -rf "$work"; mp_die "archive member exceeds max file size ($maxfile)"; }
+         total=$((total+sz))
+         (( total <= maxtotal )) || { rm -rf "$work"; mp_die "archive total uncompressed bytes exceed $maxtotal"; }
+         ;;
+      *) rm -rf "$work"; mp_die "archive member is not a regular file or directory (type '$ch')" ;;
     esac
-    case "$line" in *' -> '*) mp_die "archive contains a link member" ;; esac
-  done < <(LC_ALL=C tar -tvzf "$archive" 2>/dev/null)
+  done < "$listing"
 
-  # 2) NAME gate + duplicate/case-collision check. escape-quoting renders every control char and
-  #    backslash visibly, so mp_archive_entry_ok's backslash rejection catches them.
-  local names n
-  names="$(mktemp)"
+  # 3) NAME gate + duplicate/case-collision check (escape-quoting renders control chars/backslashes visibly).
+  local n normalized="$work/normalized.txt"; : > "$normalized"
   while IFS= read -r n; do
     [[ -n "$n" ]] || continue
-    mp_archive_entry_ok "$n" || { rm -f "$names"; mp_die "archive contains a disallowed entry: '$n'"; }
-    printf '%s\n' "${n%/}" >> "$names"
-  done < <(LC_ALL=C tar --quoting-style=escape -tzf "$archive" 2>/dev/null)
-  mp_check_no_dupes_or_case_collisions "$names" || { rm -f "$names"; return 1; }
-  rm -f "$names"
+    mp_archive_entry_ok "$n" || { rm -rf "$work"; mp_die "archive contains a disallowed entry: '$n'"; }
+    printf '%s\n' "${n%/}" >> "$normalized"
+  done < "$names"
+  mp_check_no_dupes_or_case_collisions "$normalized" || { rm -rf "$work"; mp_die "duplicate/case-colliding archive entries"; }
 
-  # 3) Safe extraction — names already validated; neutralize owner/permissions; confine to staging.
-  ( umask 077; tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$staging" ) \
-    || mp_die "archive extraction failed"
+  # 4) Safe extraction from the bounded PLAIN tar — names already validated; neutralize owner/permissions;
+  #    confine to staging. (No gzip here: the plain tar is size-bounded.)
+  ( umask 077; tar --no-same-owner --no-same-permissions -xf "$plain" -C "$staging" ) \
+    || { rm -rf "$work"; mp_die "archive extraction failed"; }
+  rm -rf "$work"
 
-  # 4) Belt-and-suspenders: nothing non-regular slipped through.
+  # 5) Independent POST-EXTRACTION confirmation (do not trust the pre-extraction listing alone).
   mp_reject_nonregular_files "$staging"
+  local acount atotal fsz f
+  acount="$(find "$staging" -mindepth 1 | wc -l | tr -d ' ')"
+  (( acount <= maxmem )) || mp_die "extracted tree has too many entries (> $maxmem)"
+  atotal=0
+  while IFS= read -r -d '' f; do
+    fsz="$(wc -c < "$f" | tr -d ' ')"
+    (( fsz <= maxfile )) || mp_die "extracted file exceeds max file size: ${f#"$staging"/}"
+    atotal=$((atotal+fsz))
+    (( atotal <= maxtotal )) || mp_die "extracted total bytes exceed $maxtotal"
+  done < <(find "$staging" -type f -print0)
+}
+
+# C11 — every manifest file must be a regular file no larger than the manifest byte cap.
+mp_check_manifest_sizes() { # <manifests-dir>
+  local dir="$1" mlimit f sz; mlimit="$(mp_manifest_limit)"
+  for f in "$dir"/release-metadata.json "$dir"/changed.tsv "$dir"/deletions.tsv "$dir"/baseline.tsv; do
+    [[ -e "$f" ]] || continue
+    [[ -f "$f" && ! -L "$f" ]] || mp_die "manifest is not a regular file: ${f##*/}"
+    sz="$(wc -c < "$f" | tr -d ' ')"
+    (( sz <= mlimit )) || mp_die "manifest ${f##*/} exceeds $mlimit bytes"
+  done
 }
 
 # ===================================================================================================
@@ -261,6 +364,7 @@ mp_read_state_file() { # <state-file>
 
 # Die unless <path> in <commitish> is a normal regular blob with an approved mode (100644/100755).
 # Rejects symlink mode (120000), gitlink/submodule (160000), and trees where a file is expected.
+# Echoes the approved 6-digit git mode on success.
 mp_git_require_regular_blob() { # <commitish> <path>
   local c="$1" p="$2" line mode rest type
   line="$(git ls-tree "$c" -- "$p" 2>/dev/null || true)"
@@ -273,6 +377,75 @@ mp_git_require_regular_blob() { # <commitish> <path>
     160000) mp_die "gitlink/submodule (160000) is not deployable: $p" ;;
     *) mp_die "disallowed git mode $mode for: $p" ;;
   esac
+  printf '%s\n' "$mode"
+}
+
+# ===================================================================================================
+# C13 — live-tree path safety (reject symlink/special components; confine to the portal root)
+# ===================================================================================================
+
+# True if any EXISTING component of <root>/<app-rel> (including the target) is a symlink.
+mp_live_has_symlinked_component() { # <root> <app-rel>
+  local root="$1" rel="$2" comp cur
+  cur="$root"
+  local -a parts=()
+  IFS=/ read -ra parts <<<"$rel"
+  for comp in "${parts[@]:-}"; do
+    [[ -n "$comp" ]] || continue
+    cur="$cur/$comp"
+    [[ -L "$cur" ]] && return 0
+  done
+  return 1
+}
+
+# Validate a manifested live target before ANY read/backup/write/rename/delete. Dies unless: the app path
+# is safe; no existing component is a symlink (lstat semantics); the nearest existing parent canonicalizes
+# to somewhere under the canonical portal root; and the target itself, if it exists, is a regular file
+# (never a symlink or special object). Echoes the concrete live path on success.
+mp_safe_live_target() { # <portal-root> <app-rel>
+  local root="$1" rel="$2" live parent existing canon rootcanon
+  mp_approot_path_is_safe "$rel" || mp_die "unsafe live path: '$rel'"
+  live="$root/$rel"
+  ! mp_live_has_symlinked_component "$root" "$rel" || mp_die "live path has a symlinked component: '$rel'"
+  if [[ -e "$live" ]]; then
+    [[ -L "$live" ]] && mp_die "live target is a symlink: '$rel'"
+    [[ -f "$live" ]] || mp_die "live target exists and is not a regular file: '$rel'"
+  fi
+  parent="$(dirname "$live")"; existing="$parent"
+  while [[ ! -e "$existing" && "$existing" != "/" && "$existing" != "." ]]; do existing="$(dirname "$existing")"; done
+  canon="$(mp_canon "$existing")"; rootcanon="$(mp_canon "$root")"
+  mp_path_under "$canon" "$rootcanon" || mp_die "live path escapes the portal root: '$rel'"
+  printf '%s\n' "$live"
+}
+
+# ===================================================================================================
+# C16 — race-safe lock with an ownership token
+# ===================================================================================================
+
+mp_nonce() {
+  if [[ -r /dev/urandom ]]; then head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n';
+  else printf '%s%s%s' "$$" "${RANDOM:-0}" "${RANDOM:-0}"; fi
+}
+
+# Acquire the lock atomically (mkdir) and stamp an ownership token INSIDE it. Echoes the token; dies on
+# contention. A stale lock is left fail-closed for manual inspection (never force-removed here).
+mp_lock_acquire() { # <lockdir>
+  local lock="$1" token
+  mkdir "$lock" 2>/dev/null || mp_die "deployment lock is held ($lock) — another deploy is in progress"
+  token="lock-$$-$(mp_nonce)"
+  printf '%s\n' "$token" > "$lock/owner"
+  printf '%s\n' "$token"
+}
+
+# Release the lock ONLY if the stored token matches ours. A lock owned by another process is left intact.
+mp_lock_release() { # <lockdir> <token>
+  local lock="$1" token="$2" cur
+  [[ -n "$token" && -d "$lock" ]] || return 0
+  cur="$(cat "$lock/owner" 2>/dev/null || true)"
+  [[ "$cur" == "$token" ]] || return 0
+  rm -f "$lock/owner" 2>/dev/null || true
+  rmdir "$lock" 2>/dev/null || true
+  return 0
 }
 
 # ===================================================================================================

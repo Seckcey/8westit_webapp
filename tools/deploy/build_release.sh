@@ -40,16 +40,16 @@ DELETIONS="$OUT/manifests/deletions.tsv"
 BASELINE="$OUT/manifests/baseline.tsv"
 : > "$CHANGED"; : > "$DELETIONS"; : > "$BASELINE"
 
-# Add a deployable path to the release (validate mode at target, extract, record).
+# Add a deployable path to the release (validate mode at target, extract, record path\tsha\tsize\tmode).
 emit_add() { # <repo-path>
-  local path="$1" app dest
+  local path="$1" app dest mode
   app="$(mp_to_approot "$path")"
   mp_approot_path_is_safe "$app" || mp_die "refusing unsafe deployable path: '$path'"
   ! mp_ext_is_forbidden "$app" || mp_die "refusing forbidden artifact in deployable areas: '$path'"
-  mp_git_require_regular_blob "$TGT_SHA" "$path"
+  mode="$(mp_git_require_regular_blob "$TGT_SHA" "$path")"
   dest="$OUT/files/$app"; mkdir -p "$(dirname "$dest")"
   git show "$TGT_SHA:$path" > "$dest" || mp_die "could not extract '$path' from target"
-  printf '%s\t%s\t%s\n' "$app" "$(mp_sha256 "$dest")" "$(wc -c < "$dest" | tr -d ' ')" >> "$CHANGED"
+  printf '%s\t%s\t%s\t%s\n' "$app" "$(mp_sha256 "$dest")" "$(wc -c < "$dest" | tr -d ' ')" "$mode" >> "$CHANGED"
 }
 emit_del() { # <repo-path>
   local path="$1" app
@@ -98,7 +98,7 @@ while IFS= read -r -d '' rec; do
     *) mp_die "baseline entry has a disallowed git mode $mode: '$name'" ;;
   esac
   tmp="$(mktemp)"; git show "$CUR_SHA:$name" > "$tmp"
-  printf '%s\t%s\t%s\n' "$app" "$(mp_sha256 "$tmp")" "$(wc -c < "$tmp" | tr -d ' ')" >> "$BASELINE"
+  printf '%s\t%s\t%s\t%s\n' "$app" "$(mp_sha256 "$tmp")" "$(wc -c < "$tmp" | tr -d ' ')" "$mode" >> "$BASELINE"
   rm -f "$tmp"
 done < <(git ls-tree -r -z "$CUR_SHA" -- "${MP_DEPLOY_AREAS[@]}")
 

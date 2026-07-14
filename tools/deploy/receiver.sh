@@ -19,9 +19,12 @@ CONF="$HERE/receiver.conf"
 [[ -f "$CONF" ]] || { echo "milepost receiver is not configured" >&2; exit 3; }
 # shellcheck disable=SC1090
 source "$CONF"
-# Export the approved roots so the exec'd remote_apply.sh inherits them (the conf may set them unexported).
+# Export the approved roots so remote_apply.sh inherits them (the conf may set them unexported).
+# The receiver deliberately does NOT expose MP_TEST_HTTP_CHECK — production acceptance is the built-in
+# HTTPS probe only. It never forwards an arbitrary acceptance-command override.
+unset MP_TEST_HTTP_CHECK MP_HTTP_CHECK 2>/dev/null || true
 export MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
-export MP_LOCK_FILE="${MP_LOCK_FILE:-}" MP_HTTP_CHECK="${MP_HTTP_CHECK:-}" MP_PHP="${MP_PHP:-php}"
+export MP_LOCK_FILE="${MP_LOCK_FILE:-}" MP_PHP="${MP_PHP:-php}"
 export MP_ACCEPT_PATH="${MP_ACCEPT_PATH:-}" MP_MAX_ARCHIVE_BYTES="${MP_MAX_ARCHIVE_BYTES:-}"
 
 # ALLOWLIST: exactly two commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-influenceable, so it is
@@ -34,6 +37,8 @@ case "$cmd" in
 esac
 
 # Read the release archive from stdin into a PRIVATE, permission-restricted temp dir (never a client name).
+# The EXIT trap removes ALL of it. We must NOT `exec` away — that would replace the process and skip this
+# cleanup — so remote_apply.sh runs as a CHILD and its exact exit status is preserved and re-raised.
 umask 077
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/milepost-recv.XXXXXX")"
 trap 'rm -rf "$TMPD" 2>/dev/null || true' EXIT INT TERM
@@ -48,5 +53,8 @@ SZ="$(wc -c < "$ARCHIVE" | tr -d ' ')"
 (( SZ <= LIMIT )) || { echo "rejected: archive stream exceeds the $LIMIT-byte limit" >&2; exit 4; }
 
 # Hand off to the audit/apply logic with the SERVER's approved roots. All release parameters (target SHA,
-# expected-current SHA) live inside the archive metadata and are strictly validated there.
-exec bash "$HERE/remote_apply.sh" "$MODE" "$ARCHIVE"
+# expected-current SHA) live inside the archive metadata and are strictly validated there. Run as a CHILD
+# (not exec) so the EXIT trap above removes the private temp dir + archive on every path.
+rc=0
+bash "$HERE/remote_apply.sh" "$MODE" "$ARCHIVE" || rc=$?
+exit "$rc"

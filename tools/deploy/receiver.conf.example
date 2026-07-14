@@ -27,6 +27,10 @@ MP_STATE_FILE="/home/<acct>/milepost-deploy-state/current.sha"
 # Milepost HTTPS base URL for the acceptance probe. HTTPS only; no credentials, query, or fragment.
 MP_BASE_URL="https://support.8westit.com"
 
+# Acceptance is ALWAYS the built-in HTTPS probe (HTTPS only, no redirects, a defined route, no body
+# logged). The receiver deliberately does NOT expose an arbitrary acceptance-command override
+# (MP_TEST_HTTP_CHECK is a test-only hook used solely by the local harness; setting it here has no effect).
+#
 # Optional: the defined portal route the acceptance probe requests (default: /login.php). Must be a real
 # Milepost route that returns HTTP 200 — never an arbitrary hosting-provider page.
 # MP_ACCEPT_PATH="/login.php"
