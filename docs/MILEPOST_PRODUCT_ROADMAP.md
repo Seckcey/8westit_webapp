@@ -19,7 +19,7 @@ Last revised: Sprint 1E.
 | **1E** | **Protected GitHub production deployment** | **this sprint (implementation + tests + docs)** |
 | 2 | Telemetry / time-series | implemented |
 | **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
-| **4** | **Automation & Self-Healing** | **code-complete; production activation NOT yet verified** (Phase 4A audit below) |
+| **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
 | 5 (remaining) | — | not started |
@@ -51,11 +51,12 @@ These are tracked as hardening items, addressed opportunistically; none blocks o
 
 ---
 
-## Phase 4 — Automation & Self-Healing: CODE-COMPLETE, ACTIVATION UNVERIFIED
+## Phase 4 — Automation & Self-Healing: IMPLEMENTED IN CODE; ACTIVATION UNVERIFIED
 
-Phase 4 is **implemented in code but has NOT been accepted as fully deployed or production-activated.** A
-later **Phase 4A** sprint must **audit and safely activate** each of the following, one controlled step at
-a time, behind its existing DEFAULT-OFF `config.php` kill-switch:
+**Phase 4 is implemented in code, but completeness, production deployment, production kill-switch state,
+and controlled activation remain unverified pending Phase 4A.** A later **Phase 4A** sprint must **audit
+and safely activate** each of the following, one controlled step at a time, behind its existing
+DEFAULT-OFF `config.php` kill-switch:
 
 - the **script library**;
 - **scheduled scripts**;
@@ -65,8 +66,10 @@ a time, behind its existing DEFAULT-OFF `config.php` kill-switch:
 - **automation activity history**;
 - the relevant production `config.php` **kill switches** (`automation.enabled`, `ai.enabled`, `tools.enabled`, …).
 
-Until Phase 4A completes its audit + controlled activation, Phase 4 features remain **code-present but not
-production-activated**. Flipping any of these switches is a release and requires Mary + Frankie approval.
+**Do not claim the script library, scheduled scripts, event-driven automation, self-healing playbooks, the
+AI Automation Assistant, or activity history are production-ready until Phase 4A audits them.** Until Phase
+4A completes its audit + controlled activation, these features remain code-present but not
+production-activated. Flipping any of these switches is a release and requires Mary + Frankie approval.
 
 ---
 

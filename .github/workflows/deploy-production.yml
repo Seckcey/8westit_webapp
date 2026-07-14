@@ -100,13 +100,12 @@ jobs:
     # Protected environment: required manual reviewer, deployment branch limited to main, admins cannot
     # bypass, and the environment secrets below become available ONLY after approval.
     environment: milepost-production
+    # Only the SSH connection coordinates come from GitHub. The APPROVED roots (portal/backup/state/base
+    # URL) are the SERVER-SIDE receiver.conf's sole authority — they are NOT configured here.
     env:
       MILEPOST_SSH_HOST: ${{ vars.MILEPOST_SSH_HOST }}
       MILEPOST_SSH_PORT: ${{ vars.MILEPOST_SSH_PORT }}
       MILEPOST_SSH_USER: ${{ vars.MILEPOST_SSH_USER }}
-      MILEPOST_PORTAL_ROOT: ${{ vars.MILEPOST_PORTAL_ROOT }}
-      MILEPOST_BACKUP_ROOT: ${{ vars.MILEPOST_BACKUP_ROOT }}
-      MILEPOST_BASE_URL: ${{ vars.MILEPOST_BASE_URL }}
     steps:
       - name: Checkout the client-side deploy scripts
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -120,6 +119,19 @@ jobs:
           name: milepost-release
           path: ${{ runner.temp }}/release
 
+      # Re-run the FULL gate now that a reviewer has approved and time has passed: main tip, latest green
+      # push-CI, and artifact metadata. This runs BEFORE any SSH secret is written to disk.
+      - name: Re-validate after approval (main tip + latest green CI + artifact metadata)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_CURRENT_SHA: ${{ inputs.expected_current_sha }}
+          META_PATH: ${{ runner.temp }}/release/manifests/release-metadata.json
+        run: |
+          set -euo pipefail
+          bash tools/deploy/revalidate_after_approval.sh
+
       - name: Confirm the deploy phrase (deploy mode only)
         shell: bash
         env:
@@ -128,6 +140,12 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/deploy/confirm_deploy.sh
+
+      - name: Verify the release artifact against its detached checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/deploy/verify_archive.sh "$RUNNER_TEMP/release/milepost-release.tar.gz"
 
       - name: Set up restricted SSH (pinned known_hosts, batch, publickey-only)
         shell: bash

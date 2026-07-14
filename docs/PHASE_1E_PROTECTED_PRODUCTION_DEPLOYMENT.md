@@ -37,8 +37,32 @@ forced command** that accepts only two literal subcommands.
 
 - **`validate`** (no environment, no secrets): checks the gates and builds the release package from
   **git-tracked files only**, then uploads it as an artifact.
-- **`deploy`** (`environment: milepost-production`): after approval, downloads the artifact, sets up strict
+- **`deploy`** (`environment: milepost-production`): after approval it **re-runs the full gate**
+  (main tip, latest green push-CI, and artifact metadata) **before any SSH secret is written**, confirms
+  the deploy phrase, **re-verifies the artifact against its detached SHA-256 sidecar**, sets up strict
   SSH, and streams the archive to the restricted receiver for `audit` or `deploy`.
+
+### Defense-in-depth added after Mary's first review
+
+- **Archive is fully inspected before extraction.** The remote enforces a compressed-size ceiling, then
+  validates every archive member's **type** (only regular files/directories — symlinks, hard links,
+  devices, FIFOs, and sockets are rejected) and **name** (only `files/{lib,public,resources,cron}/**` and
+  the four manifest files; no absolute paths, traversal, backslash/control characters, duplicates, or
+  case collisions) **before a single member is written**, then extracts with ownership and permissions
+  neutralized into a private staging directory.
+- **Stale-approval protection.** The pre-approval gate and the post-approval gate both require the
+  **latest completed push-CI run** for the SHA to be success — a newer failing run after an older success
+  refuses.
+- **Race-free baseline gate.** The remote acquires the exclusive lock **before** validating the state file
+  and comparing the whole live tree to the baseline, and holds it through backup, apply, acceptance,
+  receipt, and the atomic state update. Discrepancy counts are never encoded in an exit status.
+- **Universal rollback.** A single failure handler restores replaced/deleted files (with metadata),
+  removes newly-created files and temp siblings, restores or removes the state file atomically, and always
+  releases the lock — on any failure during backup, writes, deletion, verification, acceptance, receipt,
+  or state update.
+- **Truthful roots.** All roots are canonicalized; backups/state/lock must resolve **outside** the
+  canonical `public_html`; the server-side `receiver.conf` (script-local, never client-redirected) is the
+  **sole authority** for the approved roots.
 
 ---
 
@@ -92,10 +116,14 @@ Environment **secrets**:
 - `MILEPOST_SSH_PRIVATE_KEY` — the Ed25519 deployment private key (below).
 - `MILEPOST_SSH_KNOWN_HOSTS` — the pinned `known_hosts` line(s) for the HostGator host.
 
-Environment **variables**:
+Environment **variables** (SSH connection coordinates only):
 - `MILEPOST_SSH_HOST`, `MILEPOST_SSH_PORT`, `MILEPOST_SSH_USER`
-- `MILEPOST_PORTAL_ROOT` (…/webapp/portal), `MILEPOST_BACKUP_ROOT` (a directory **outside `public_html`**),
-  `MILEPOST_BASE_URL` (e.g. `https://support.8westit.com`).
+
+> The **approved roots** (portal root, backup root, state file, base URL, acceptance route) are **NOT**
+> GitHub variables. They are the **sole authority of the server-side `receiver.conf`** (§5), so a change to
+> a GitHub variable can never redirect where a deploy reads or writes. The earlier `MILEPOST_PORTAL_ROOT`,
+> `MILEPOST_BACKUP_ROOT`, and `MILEPOST_BASE_URL` variables were unused and misleading; they have been
+> removed from the workflow and this contract.
 
 ---
 
@@ -104,9 +132,13 @@ Environment **variables**:
 1. **Generate a dedicated key** (no passphrase needed for automation; keep the private key only in the
    GitHub environment secret — never in the repo, never on a laptop long-term):
    `ssh-keygen -t ed25519 -C milepost-deploy -f milepost_deploy`
-2. **Install the deploy tooling** on HostGator (copy `tools/deploy/` to e.g. `~/milepost-deploy/`) and write
-   a server-side `receiver.conf` there setting `MP_PORTAL_ROOT`, `MP_BACKUP_ROOT`, `MP_STATE_FILE`, and
-   `MP_BASE_URL` to the **approved** values (backup + state **outside `public_html`**).
+2. **Install the deploy tooling** on HostGator (copy `tools/deploy/` to e.g. `~/milepost-deploy/`, **outside
+   `public_html`**) and write a **script-local** `receiver.conf` beside `receiver.sh` — copy
+   [`tools/deploy/receiver.conf.example`](../tools/deploy/receiver.conf.example) and set `MP_PORTAL_ROOT`,
+   `MP_PUBLIC_HTML_ROOT`, `MP_BACKUP_ROOT`, `MP_STATE_FILE`, and `MP_BASE_URL` to the **approved** values
+   (backup + state **outside `public_html`**; base URL HTTPS with no credentials/query/fragment). `chmod
+   600 receiver.conf`. The receiver reads **only** this script-local file; a client can never redirect the
+   config path. This file, not a GitHub variable, is the sole authority for the approved roots.
 3. **Restrict the key** in `~/.ssh/authorized_keys` with a forced command and hardening options:
    ```
    command="/home/<acct>/milepost-deploy/receiver.sh",no-pty,no-agent-forwarding,no-port-forwarding,no-X11-forwarding,no-user-rc ssh-ed25519 AAAA...deploy-public-key... milepost-deploy
@@ -150,8 +182,11 @@ Environment **variables**:
 
 See [`docs/MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md): Phase 3 (Patch & Software Management)
 is **implemented** with a hardening backlog (driver/no-KB targeting, machine-context winget limits, broader
-rollout evidence, rollback limits); Phase 4 (Automation & Self-Healing) is **code-complete but not
-production-activated** (a Phase 4A audit will safely activate it behind its kill-switches). Production
-Authenticode continues separately and still blocks wider agent rollout.
+rollout evidence, rollback limits); **Phase 4 (Automation & Self-Healing) is implemented in code, but
+completeness, production deployment, production kill-switch state, and controlled activation remain
+unverified pending Phase 4A** (which will audit and safely activate it behind its kill-switches — nothing
+in the script library, scheduled scripts, event-driven automation, self-healing playbooks, AI Automation
+Assistant, or activity history is production-ready until then). Production Authenticode continues separately
+and still blocks wider agent rollout.
 
 **Nothing in Prompt 1 configured the environment, secrets, SSH key, or receiver, and no deployment ran.**

@@ -25,16 +25,20 @@ const exists = (rel) => fs.existsSync(path.join(REPO_ROOT, rel));
 const WF = '.github/workflows/deploy-production.yml';
 const CI = '.github/workflows/ci.yml';
 const GATE = 'tools/deploy/validate_gate.sh';
+const REVALIDATE = 'tools/deploy/revalidate_after_approval.sh';
 const SSH = 'tools/deploy/ssh_setup.sh';
 const RECV = 'tools/deploy/receiver.sh';
 const APPLY = 'tools/deploy/remote_apply.sh';
 const BUILD = 'tools/deploy/build_release.sh';
+const LIB = 'tools/deploy/lib.sh';
+const VERIFY = 'tools/deploy/verify_archive.sh';
 
 /* ── existence ────────────────────────────────────────────────────────────────────────────────── */
 
 test('all Phase 1E deployment files exist', () => {
-  for (const f of [WF, GATE, SSH, RECV, APPLY, BUILD, 'tools/deploy/lib.sh', 'tools/deploy/run_remote.sh',
-    'tools/deploy/confirm_deploy.sh', 'tools/deploy/tests/run_scenarios.sh']) {
+  for (const f of [WF, GATE, REVALIDATE, SSH, RECV, APPLY, BUILD, LIB, VERIFY, 'tools/deploy/run_remote.sh',
+    'tools/deploy/confirm_deploy.sh', 'tools/deploy/validate_release_metadata.php',
+    'tools/deploy/receiver.conf.example', 'tools/deploy/tests/run_scenarios.sh']) {
     assert.ok(exists(f), `${f} must exist`);
   }
 });
@@ -81,8 +85,82 @@ test('the workflow refuses to run outside main and deploys github.sha only', () 
   assert.ok(/\$EXPECTED_SHA.*==.*\$GITHUB_SHA|"\$EXPECTED_SHA" == "\$GITHUB_SHA"/.test(gate), 'gate must require expected_sha == github.sha');
   assert.ok(/\^\[0-9a-f\]\{40\}\$/.test(gate), 'gate must validate 40-hex SHAs');
   assert.ok(/rev-parse FETCH_HEAD/.test(gate) && /\$TIP.*==.*\$GITHUB_SHA/.test(gate), 'gate must confirm github.sha is the current origin/main tip');
-  assert.ok(/workflows\/ci\.yml\/runs\?head_sha=/.test(gate) && /event=push/.test(gate) && /conclusion==\\?"?success/.test(gate),
-    'gate must require a green PUSH-event ci.yml run for the SHA');
+  // The CI-status check lives in lib.sh and requires the LATEST completed push run to be success.
+  assert.ok(/mp_require_green_latest_push_ci/.test(gate), 'gate must call the shared latest-run CI check');
+  const lib = read(LIB);
+  assert.ok(/workflows\/ci\.yml\/runs\?head_sha=/.test(lib) && /event=push/.test(lib)
+    && /sort_by\(\.run_started_at\)\s*\|\s*last/.test(lib) && /conclusion/.test(lib),
+    'lib.sh must require the LATEST push-event ci.yml run for the SHA to be success');
+});
+
+/* ── C2: post-approval revalidation runs before the SSH secret is written ──────────────────────── */
+
+test('the protected deploy job re-validates after approval, before SSH setup', () => {
+  const wf = read(WF);
+  const deploy = jobBlock(wf, 'deploy');
+  const iReval = deploy.indexOf('revalidate_after_approval.sh');
+  const iSsh = deploy.indexOf('ssh_setup.sh');
+  const iStream = deploy.indexOf('run_remote.sh');
+  assert.ok(iReval > 0, 'deploy job must run revalidate_after_approval.sh');
+  assert.ok(iSsh > 0 && iReval < iSsh, 'post-approval revalidation must run BEFORE ssh_setup writes the key');
+  // The pre-approval gate still runs in the validate job.
+  assert.ok(jobBlock(wf, 'validate').includes('validate_gate.sh'), 'validate job must run the pre-approval gate');
+  // Revalidation re-checks tip, latest CI, and the artifact metadata.
+  const rev = read(REVALIDATE);
+  assert.ok(/rev-parse FETCH_HEAD/.test(rev) && /no longer the tip/i.test(rev), 'revalidation must re-check the main tip');
+  assert.ok(/mp_require_green_latest_push_ci/.test(rev), 'revalidation must re-check the latest green CI');
+  assert.ok(/targetSha/.test(rev) && /expectedCurrentSha/.test(rev) && /META_PATH/.test(rev),
+    'revalidation must re-check the downloaded artifact metadata');
+  // The artifact is re-verified against its detached checksum before streaming.
+  assert.ok(iStream > 0, 'deploy job must stream via run_remote.sh');
+  assert.ok(deploy.includes('verify_archive.sh'), 'deploy job must verify the artifact checksum');
+  assert.ok(/verify_archive\.sh/.test(read('tools/deploy/run_remote.sh')), 'run_remote must verify the checksum before streaming');
+});
+
+/* ── C6: the approved roots are NOT GitHub variables (server-side receiver.conf is the authority) ─ */
+
+test('unused root GitHub variables are removed; only SSH coordinates remain', () => {
+  const wf = read(WF);
+  for (const v of ['MILEPOST_PORTAL_ROOT', 'MILEPOST_BACKUP_ROOT', 'MILEPOST_BASE_URL']) {
+    assert.ok(!new RegExp(`vars\\.${v}`).test(wf), `the misleading unused variable ${v} must be removed`);
+  }
+  const usedVars = [...wf.matchAll(/\$\{\{\s*vars\.([A-Z_]+)\s*\}\}/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(usedVars)].sort(), ['MILEPOST_SSH_HOST', 'MILEPOST_SSH_PORT', 'MILEPOST_SSH_USER'],
+    'only the SSH connection coordinates may be GitHub variables');
+  // The receiver reads ONLY its script-local conf and never a client-provided config path.
+  const recv = read(RECV);
+  assert.ok(/CONF="\$HERE\/receiver\.conf"/.test(recv), 'receiver must use its script-local receiver.conf');
+  assert.ok(!/MILEPOST_RECEIVER_CONF/.test(recv), 'receiver must not honor a client-provided config path');
+});
+
+/* ── C1: the remote inspects the archive before extracting it ──────────────────────────────────── */
+
+test('the remote validates the archive fully before extraction', () => {
+  const lib = read(LIB);
+  assert.ok(/mp_inspect_and_extract_archive/.test(lib), 'lib.sh must define a safe inspect+extract helper');
+  assert.ok(/mp_archive_size_limit/.test(lib), 'lib.sh must enforce a compressed size limit');
+  assert.ok(/--no-same-owner --no-same-permissions/.test(lib), 'extraction must neutralize ownership/permissions');
+  const apply = read(APPLY);
+  assert.ok(/mp_inspect_and_extract_archive/.test(apply), 'remote_apply must inspect+extract via the safe helper');
+  assert.ok(!/tar -xzf "\$ARCHIVE"/.test(apply.replace(/^\s*#.*$/gm, '')), 'remote_apply must not raw-extract before validating');
+});
+
+/* ── C3/C4: lock-before-baseline, no count-in-exit, universal rollback, atomic state ───────────── */
+
+test('the remote gate is race-free and rolls back universally', () => {
+  const apply = read(APPLY);
+  const iLock = apply.indexOf('acquire_lock');
+  const iGate = apply.search(/mp_read_state_file|compare_baseline_to_live/);
+  assert.ok(iLock > 0 && iLock < apply.indexOf('deploy refused:'), 'the lock must be acquired before the deploy state/baseline gate');
+  assert.ok(/set -Eeuo pipefail/.test(apply), 'remote_apply must use set -E so ERR traps propagate');
+  assert.ok(/trap 'abort[^']*' ERR/.test(apply) && /INT/.test(apply) && /TERM/.test(apply),
+    'remote_apply must install a universal ERR/INT/TERM rollback handler');
+  assert.ok(/MP_DISC/.test(apply) && !/return "\$disc"/.test(apply),
+    'discrepancy counts must not be encoded in an exit status');
+  assert.ok(/mktemp -d "\$MP_BACKUP_ROOT\/milepost-backup-/.test(apply), 'backups must use a collision-resistant mktemp dir');
+  assert.ok(/STATE_TMP=.*mp-tmp/.test(apply) && /mv -f "\$STATE_TMP" "\$MP_STATE_FILE"/.test(apply),
+    'state must be updated atomically via a temp sibling + rename');
+  assert.ok(/restore_state/.test(apply), 'rollback must restore or remove the state file');
 });
 
 /* ── two jobs: validate (no secrets) → deploy (protected env + secrets) ───────────────────────── */
@@ -134,13 +212,49 @@ test('every action is a first-party action pinned to a full commit SHA', () => {
 
 test('the SSH client is strict (batch, identities-only, strict host-key checking, publickey-only)', () => {
   const s = read(SSH);
-  for (const opt of ['BatchMode yes', 'IdentitiesOnly yes', 'StrictHostKeyChecking yes', 'UserKnownHostsFile', 'PasswordAuthentication no']) {
+  for (const opt of ['BatchMode yes', 'IdentitiesOnly yes', 'StrictHostKeyChecking yes', 'UserKnownHostsFile',
+    'PasswordAuthentication no', 'RequestTTY no', 'ClearAllForwardings yes']) {
     assert.ok(s.includes(opt), `ssh setup must set ${opt}`);
   }
   // Scan CODE (comments stripped) — a comment saying "no ssh-keyscan" must not trip these.
   const code = s.replace(/^\s*#.*$/gm, '');
   assert.ok(!/ssh-keyscan/.test(code), 'no ssh-keyscan trust-on-first-use is allowed');
   assert.ok(!/set -x/.test(code), 'no set -x (would risk leaking the key)');
+  // C7: host/port/user are validated before the config is written, and the key/known_hosts are checked.
+  assert.ok(/MILEPOST_SSH_HOST.*=~.*\^\[A-Za-z0-9\]/.test(code), 'ssh setup must validate the host shape');
+  assert.ok(/MILEPOST_SSH_PORT.*65535/.test(code), 'ssh setup must bound the port to 1-65535');
+  assert.ok(/MILEPOST_SSH_USER.*=~/.test(code), 'ssh setup must validate the user shape');
+  assert.ok(/ssh-keygen -y/.test(code), 'ssh setup must validate the private key with ssh-keygen without printing it');
+  assert.ok(/ssh-keygen -F/.test(code), 'ssh setup must confirm known_hosts has a pinned entry for the host');
+});
+
+/* ── C5: build enables rename/copy detection, validates tree modes, strict metadata ────────────── */
+
+test('the release builder handles renames/copies and validates git tree modes', () => {
+  const build = read(BUILD);
+  assert.ok(/--find-renames/.test(build) && /--find-copies/.test(build), 'build must enable rename + copy detection');
+  assert.ok(/mp_git_require_regular_blob/.test(build), 'build must validate the git mode of every added path');
+  assert.ok(/120000/.test(build) && /160000/.test(build), 'build must reject symlink (120000) and gitlink (160000) modes');
+  assert.ok(/mp_die "baseline entry/.test(build), 'build must FAIL CLOSED on an unsafe baseline entry (no silent skip)');
+  // Strict metadata validation exists and is invoked by the remote.
+  const meta = read('tools/deploy/validate_release_metadata.php');
+  assert.ok(/duplicate JSON key/.test(meta) && /JSON_THROW_ON_ERROR/.test(meta), 'metadata validator must reject dup keys and malformed JSON');
+  assert.ok(/does not match the changed manifest/.test(meta), 'metadata validator must require counts to match the manifests');
+  assert.ok(/validate_release_metadata\.php/.test(read(APPLY)), 'remote_apply must run the strict metadata validator');
+});
+
+/* ── C8: acceptance is HTTPS-only, a defined route, no redirects, no leaked body ───────────────── */
+
+test('HTTP acceptance is HTTPS-only, refuses redirects, and probes a defined route', () => {
+  const apply = read(APPLY);
+  assert.ok(/mp_validate_https_base_url/.test(apply), 'remote_apply must validate the base URL is safe HTTPS');
+  assert.ok(/--proto '=https'/.test(apply), 'the default acceptance must force HTTPS only');
+  assert.ok(/--max-redirs 0/.test(apply), 'the default acceptance must refuse redirects');
+  assert.ok(/MP_ACCEPT_PATH/.test(apply), 'acceptance must probe a defined route, not the bare host');
+  assert.ok(/-o \/dev\/null/.test(apply), 'the acceptance response body must not be logged');
+  const lib = read(LIB);
+  assert.ok(/must not embed credentials/.test(lib) && /query string/.test(lib) && /fragment/.test(lib),
+    'the base URL validator must reject credentials, query, and fragment');
 });
 
 test('the restricted receiver allows ONLY the two Milepost commands and rejects everything else', () => {

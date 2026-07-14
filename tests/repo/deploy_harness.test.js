@@ -21,11 +21,32 @@ const { REPO_ROOT } = require('./_helpers');
 const HARNESS = 'tools/deploy/tests/run_scenarios.sh';
 
 const SCENARIOS = [
+  // core behaviors
   'audit_success', 'audit_drift', 'noop_deploy', 'changed_deploy', 'new_file_deploy', 'deletion_deploy',
   'config_preserved', 'rollback_on_failure', 'acceptance_failure_rollback', 'state_mismatch',
-  'missing_baseline', 'malformed_sha', 'archive_hash_mismatch', 'path_traversal', 'absolute_path',
-  'duplicate_path', 'case_collision', 'forbidden_dir', 'binary_reject', 'symlink_reject', 'php_lint_fail',
-  'lock_contention', 'acceptance_failure_rollback', 'forced_command_allow', 'forced_command_reject',
+  'missing_baseline', 'malformed_sha', 'archive_hash_mismatch',
+  // C1 — malicious archives rejected before extraction (sentinel proves no outside write)
+  'archive_member_traversal', 'archive_member_absolute', 'archive_symlink_member', 'archive_hardlink_member',
+  'archive_oversize', 'archive_empty', 'archive_unexpected_toplevel',
+  // C2 — CI gate (latest push run) + post-approval revalidation
+  'gate_pass', 'latest_ci_failed', 'post_approval_drift',
+  // C3 — race-free gate, state validation, count-not-in-exit
+  'live_drift_with_state', 'over_255_discrepancies', 'lock_before_baseline', 'state_extra_content',
+  'state_multiple_shas', 'state_symlink',
+  // C4 — universal rollback at the final state-write stage + prior-state restoration
+  'state_write_failure_rollback',
+  // C5 — rename/move/copy delta, git tree-mode rejection, strict metadata
+  'rename_deploy', 'move_out_deploy', 'move_in_deploy', 'copy_deploy', 'git_symlink_reject',
+  'git_gitlink_reject', 'metadata_count_mismatch', 'metadata_malformed_json', 'metadata_duplicate_key',
+  // C6 — canonical roots + script-local receiver config
+  'backup_inside_public_html', 'state_inside_public_html', 'receiver_config_override_rejected',
+  // C7 — receiver/SSH hardening + detached checksum
+  'ssh_var_injection', 'archive_checksum_mismatch',
+  // C8 — acceptance URL safety
+  'unsafe_acceptance_url',
+  // manifest-level attacks + original guards
+  'path_traversal', 'absolute_path', 'duplicate_path', 'case_collision', 'forbidden_dir', 'binary_reject',
+  'symlink_reject', 'php_lint_fail', 'lock_contention', 'forced_command_allow', 'forced_command_reject',
   'no_secret_output',
 ];
 
