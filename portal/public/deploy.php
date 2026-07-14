@@ -77,13 +77,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
-// GET: re-fetch the freshly-created key (by id) for the "Deployment ready" card.
+// GET: prepare the "Deployment ready" card for a freshly-created deployment. In immutable mode the link
+// is built from the row id (a share token), so the raw key is NOT fetched here at all; in legacy mode the
+// raw key is needed for the ?k= link.
 $newKey = '';
+$newReady = false;
 if ($newKeyId > 0) {
-    $s = db()->prepare('SELECT key_value FROM enrollment_keys WHERE id=?');
-    $s->execute([$newKeyId]);
-    $newKey = (string)($s->fetchColumn() ?: '');
+    if ($immutableDelivery) {
+        $s = db()->prepare('SELECT id FROM enrollment_keys WHERE id=?');
+        $s->execute([$newKeyId]);
+        $newReady = (bool)$s->fetchColumn();
+    } else {
+        $s = db()->prepare('SELECT key_value FROM enrollment_keys WHERE id=?');
+        $s->execute([$newKeyId]);
+        $newKey = (string)($s->fetchColumn() ?: '');
+        $newReady = ($newKey !== '');
+    }
 }
+$newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 
 $clients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
 $keys = db()->query(
@@ -97,11 +108,17 @@ layout_header('Agent Deployment', $user);
 <div class="page-head"><h2>Agent Deployment</h2></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
-<?php $newUrl = $newKey ? $deployLink($newKeyId, $newKey) : ''; if ($newKey): $url = $newUrl; ?>
+<?php if ($newReady): $url = $newUrl; ?>
 <section class="card deploy-ready">
   <h3>✅ Deployment ready</h3>
+  <?php if ($immutableDelivery): ?>
+  <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
+     Download &amp; run the single <code>.cmd</code> — it downloads the verified installer and enrolls under
+     the client. No extra steps.</p>
+  <?php else: ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
      Download &amp; run the single <code>.msi</code> — it installs and auto-enrolls under the client. No extra steps.</p>
+  <?php endif; ?>
   <p class="muted small">After the install finishes, the computer appears on your Dashboard within a minute.</p>
   <div class="deploy-share">
     <div class="qr" id="qr-new"></div>

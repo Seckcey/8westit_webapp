@@ -77,9 +77,12 @@ function Invoke-MpInstaller {
         [Parameter(Mandatory)][string]$EnrollKey,
         [Parameter(Mandatory)][string]$PortalUrl
     )
-    # Exact immutable install. The key is an msiexec property (not written to disk, not echoed).
-    $mpArgs = @('/i', $MsiPath, "ENROLLKEY=$EnrollKey", "PORTAL=$PortalUrl", '/qn', '/norestart')
-    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $mpArgs -Wait -PassThru
+    # Exact immutable install. The MSI path is QUOTED (it may contain spaces, e.g. a temp path under a
+    # user profile with spaces); ENROLLKEY (64-hex) and PORTAL (validated URL) contain no spaces. The key
+    # is an msiexec property - not written to disk, not echoed. A single argument STRING is used so the
+    # quoting is explicit and Start-Process cannot re-quote array elements.
+    $argString = '/i "' + $MsiPath + '" ENROLLKEY=' + $EnrollKey + ' PORTAL=' + $PortalUrl + ' /qn /norestart'
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $argString -Wait -PassThru
     return [int]$p.ExitCode
 }
 
@@ -91,24 +94,46 @@ function Remove-MpPath {
 # --- Manifest validation (pure) ---------------------------------------------------------------------
 function Test-MpManifest {
     param([Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)][string]$PortalBaseUrl)
-    # Returns $true only when every required field is present and well-formed AND the artifact URL is
-    # HTTPS on the SAME origin as the portal. Does not print any field.
+    # Returns $true only when every field is well-formed AND the manifest URLs are bound to the ORIGINAL
+    # trusted portal base supplied by the generated CMD - portal_url must equal that base and artifact_url
+    # must equal exactly <base>/installer_artifact.php. Strict JSON types. Prints no field.
     foreach ($f in @('enrollment_key', 'artifact_url', 'sha256', 'bytes', 'variant', 'portal_url', 'authenticode')) {
         if (-not ($Manifest.PSObject.Properties.Name -contains $f)) { return $false }
     }
-    if ($Manifest.enrollment_key -notmatch '^[a-f0-9]{64}$') { return $false }
-    if ($Manifest.sha256 -notmatch '^[a-f0-9]{64}$') { return $false }
-    if (-not ($Manifest.bytes -is [int] -or $Manifest.bytes -is [long] -or $Manifest.bytes -is [double])) { return $false }
+    if ([string]$Manifest.enrollment_key -notmatch '^[a-f0-9]{64}$') { return $false }
+    if ([string]$Manifest.sha256 -notmatch '^[a-f0-9]{64}$') { return $false }
+    if (-not ($Manifest.bytes -is [int] -or $Manifest.bytes -is [long])) { return $false }  # strict integer type
     if ([int64]$Manifest.bytes -le 0) { return $false }
     if (@('lite', 'full') -notcontains [string]$Manifest.variant) { return $false }
-    $portal = $null; $artifact = $null
-    try { $portal = Assert-MpHttpsUrl ([string]$Manifest.portal_url) } catch { return $false }
-    try { $artifact = Assert-MpHttpsUrl ([string]$Manifest.artifact_url) } catch { return $false }
-    if ($artifact.Host -ne $portal.Host) { return $false }      # same trusted origin
-    if ($artifact.Port -ne $portal.Port) { return $false }
+
+    # Trust anchor: the base the CMD supplied. The manifest cannot redirect us to another origin/path.
+    $base = $PortalBaseUrl.TrimEnd('/')
+    $baseUri = $null
+    try { $baseUri = Assert-MpHttpsUrl $base } catch { return $false }
+    if ([string]$Manifest.portal_url -ne $base) { return $false }
+    if ([string]$Manifest.artifact_url -ne ($base + '/installer_artifact.php')) { return $false }
+    # Defensive re-parse of the artifact URL: https, no userinfo/query/fragment, exact host/port.
+    $au = $null
+    try { $au = Assert-MpHttpsUrl ([string]$Manifest.artifact_url) } catch { return $false }
+    if ($au.UserInfo -ne '') { return $false }
+    if ($au.Query -ne '') { return $false }
+    if ($au.Fragment -ne '') { return $false }
+    if ($au.Host -ne $baseUri.Host) { return $false }
+    if ($au.Port -ne $baseUri.Port) { return $false }
+
+    # Strict JSON types for the Authenticode policy (do NOT accept a "false" string as truthy).
     $ac = $Manifest.authenticode
     foreach ($f in @('required', 'expected_publisher', 'allowed_thumbprints')) {
         if (-not ($ac.PSObject.Properties.Name -contains $f)) { return $false }
+    }
+    if ($ac.required -isnot [bool]) { return $false }
+    if ($ac.expected_publisher -isnot [string]) { return $false }
+    if ($ac.allowed_thumbprints -is [string]) { return $false }  # must be a JSON array, not a string
+    if ($ac.required) {
+        # Required policy must be COMPLETE: non-blank publisher + at least one valid 40-hex thumbprint.
+        if ([string]::IsNullOrWhiteSpace([string]$ac.expected_publisher)) { return $false }
+        $valid = @($ac.allowed_thumbprints | Where-Object { (ConvertTo-MpThumb ([string]$_)) -match '^[0-9A-F]{40}$' })
+        if ($valid.Count -lt 1) { return $false }
     }
     return $true
 }
@@ -120,22 +145,24 @@ function ConvertTo-MpThumb([string]$Value) {
 # --- Authenticode policy check (pure over a signature object) ---------------------------------------
 function Test-MpSignaturePolicy {
     param([AllowNull()]$Signature, [Parameter(Mandatory)]$Authenticode)
-    # Fail closed on missing/contradictory evidence.
+    # Genuinely fail closed: this is only reached when Authenticode is REQUIRED, so it demands a Valid
+    # status, a certificate, a non-blank matching publisher, AND membership in a non-empty allow-list.
     if ($null -eq $Signature) { return $false }
     if ([string]$Signature.Status -ne 'Valid') { return $false }
     $cert = $Signature.SignerCertificate
     if ($null -eq $cert) { return $false }
-    $subject = [string]$cert.Subject
     $pub = [string]$Authenticode.expected_publisher
-    if (-not [string]::IsNullOrWhiteSpace($pub)) {
-        if ($subject.ToLowerInvariant().IndexOf($pub.ToLowerInvariant()) -lt 0) { return $false }
-    }
+    if ([string]::IsNullOrWhiteSpace($pub)) { return $false }                # required policy must name a publisher
+    $subject = [string]$cert.Subject
+    if ($subject.ToLowerInvariant().IndexOf($pub.ToLowerInvariant()) -lt 0) { return $false }
     $allowed = @()
-    foreach ($t in @($Authenticode.allowed_thumbprints)) { $allowed += (ConvertTo-MpThumb ([string]$t)) }
-    if ($allowed.Count -gt 0) {
-        $thumb = ConvertTo-MpThumb ([string]$cert.Thumbprint)
-        if ($allowed -notcontains $thumb) { return $false }
+    foreach ($t in @($Authenticode.allowed_thumbprints)) {
+        $n = ConvertTo-MpThumb ([string]$t)
+        if ($n -match '^[0-9A-F]{40}$') { $allowed += $n }
     }
+    if ($allowed.Count -lt 1) { return $false }                             # empty / all-malformed allow-list
+    $thumb = ConvertTo-MpThumb ([string]$cert.Thumbprint)
+    if ($allowed -notcontains $thumb) { return $false }
     return $true
 }
 
@@ -144,7 +171,7 @@ function Invoke-MilepostImmutableInstall {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PortalBaseUrl, [Parameter(Mandatory)][string]$Ticket)
 
-    $portal = Assert-MpHttpsUrl $PortalBaseUrl
+    $null = Assert-MpHttpsUrl $PortalBaseUrl                 # validate (throws on non-https)
     if (-not (Test-MpTicketShape $Ticket)) { throw 'Install ticket is malformed.' }
 
     $base = ($PortalBaseUrl.TrimEnd('/'))
@@ -170,7 +197,8 @@ function Invoke-MilepostImmutableInstall {
         $sha = Get-MpFileSha256 -Path $msi
         if ($sha -ne ([string]$manifest.sha256).ToLowerInvariant()) { throw 'Downloaded installer SHA-256 does not match the manifest.' }
 
-        if ([bool]$manifest.authenticode.required) {
+        # 'required' is a validated [bool] (Test-MpManifest rejects a "false" string), so no coercion.
+        if ($manifest.authenticode.required) {
             $sig = Get-MpAuthenticode -Path $msi
             if (-not (Test-MpSignaturePolicy -Signature $sig -Authenticode $manifest.authenticode)) {
                 throw 'Installer failed the required Authenticode policy check.'

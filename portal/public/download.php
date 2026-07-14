@@ -46,9 +46,15 @@ if ($deliveryCfg['mode'] === 'immutable') {
     };
 
     $baseUrl = rtrim((string)cfg('base_url', ''), '/');
-    if (!id_is_https_url($baseUrl)) {
+    if (!id_portal_url_is_cmd_safe($baseUrl)) {
         http_response_code(500);
         exit('Portal base URL is not configured for HTTPS.');
+    }
+    // Immutable delivery relies entirely on app_secret for token security — fail closed if it is
+    // empty, too short, or still the shipped sample. (Never echo the secret.)
+    if (!id_app_secret_ok(cfg('app_secret', ''))) {
+        http_response_code(500);
+        exit('Server is not configured for immutable delivery.');
     }
 
     $subkey = id_derive_subkey((string)cfg('app_secret', ''));

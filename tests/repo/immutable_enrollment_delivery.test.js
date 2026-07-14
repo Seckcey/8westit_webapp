@@ -129,20 +129,79 @@ test('substr_replace (byte-patching) exists only in the legacy branch of downloa
 
 /* ── 6. Immutable delivery uses the signing manifest and verifies size + SHA ──────────────────── */
 
-test('immutable delivery is anchored to the signing manifest and verifies size + SHA-256', () => {
+test('immutable delivery consumes the RELEASE evidence record (not the policy-only manifest) and verifies size + SHA-256', () => {
+  for (const ep of [MANIFEST_EP, ARTIFACT_EP]) {
+    const s = read(ep);
+    // Classification via the policy manifest, PLUS the release evidence record as the trust anchor.
+    assert.ok(/id_manifest_installer_record/.test(s), `${ep} must classify the filename via the signing manifest`);
+    assert.ok(/id_read_artifact_evidence/.test(s), `${ep} must read the RELEASE artifact evidence`);
+    assert.ok(/id_evidence_record_for_variant/.test(s), `${ep} must select exactly one evidence record`);
+    assert.ok(/id_evidence_matches_actual/.test(s), `${ep} must verify the actual file (filename+size+SHA) against the record`);
+  }
+  // The manifest response must advertise the RECORD's sha/size, never a runtime self-computed digest.
   const mep = read(MANIFEST_EP);
-  assert.ok(/id_read_signing_manifest/.test(mep) && /id_manifest_installer_record/.test(mep),
-    'the manifest endpoint must resolve the artifact through the signing manifest');
-  assert.ok(/id_artifact_meta/.test(mep), 'the manifest endpoint must compute artifact size/SHA metadata');
-  const aep = read(ARTIFACT_EP);
-  assert.ok(/id_manifest_installer_record/.test(aep) && /id_resolve_installer_path/.test(aep),
-    'the artifact endpoint must resolve the SAME artifact via the manifest + trusted path');
-  // The bootstrap verifies exact size and SHA before executing.
-  const boot = read(BOOT);
-  assert.ok(/\$manifest\.bytes/.test(boot) && /-ne/.test(boot), 'the bootstrap must compare downloaded size to the manifest');
-  assert.ok(/\$manifest\.sha256/.test(boot), 'the bootstrap must compare downloaded SHA-256 to the manifest');
+  assert.ok(/\(string\)\$record\['sha256'\]/.test(mep) && /\(int\)\$record\['sizeBytes'\]/.test(mep),
+    'the manifest response must use the evidence record sha/size (not a self-authorizing runtime digest)');
+  const flat = mep.replace(/\s+/g, ' ');
+  assert.ok(!/id_manifest_response\([^;]*\$meta\['sha256'\][^;]*\)/.test(flat),
+    "the manifest response must NOT advertise the runtime-computed \\$meta['sha256'] as the trust anchor");
   // The artifact endpoint streams verbatim (readfile), never patches.
-  assert.ok(/readfile\(/.test(aep), 'the artifact endpoint must stream verbatim via readfile');
+  assert.ok(/readfile\(/.test(read(ARTIFACT_EP)), 'the artifact endpoint must stream verbatim via readfile');
+});
+
+test('the CMD renderer is NON-cumulative (independent chunks, exit-code propagation)', () => {
+  const lib = read(LIB);
+  const i = lib.indexOf('function id_render_bootstrap_cmd');
+  const fn = lib.slice(i, lib.indexOf("\n}", i));
+  assert.ok(i > 0 && fn.length > 0, 'id_render_bootstrap_cmd must exist');
+  assert.ok(!/MP_B64\s*=\s*%MP_B64%/.test(fn), 'the renderer must NOT self-append %MP_B64% (cumulative expansion overflows the CMD limit)');
+  assert.ok(/>>"%MP_B64F%" echo /.test(fn), 'the renderer must append independent base64 chunks to a temp file');
+  assert.ok(/exit \/b %MP_RC%/.test(fn), 'the CMD must propagate the PowerShell exit code');
+  assert.ok(/rmdir \/s \/q "%MP_DIR%"/.test(fn), 'the CMD must remove its working directory');
+  assert.ok(/id_portal_url_is_cmd_safe/.test(lib), 'the portal URL must be validated CMD-safe rather than raw-interpolated');
+});
+
+test('required Authenticode policy is complete or refused (portal + bootstrap), with strict types', () => {
+  const lib = read(LIB);
+  const mr = lib.slice(lib.indexOf('function id_manifest_response'));
+  const body = mr.slice(0, mr.indexOf("\n}"));
+  assert.ok(/require_authenticode/.test(body) && /expected_publisher/.test(body) && /allowed_thumbprints/.test(body) && /return null/.test(body),
+    'id_manifest_response must refuse required-Authenticode with an incomplete policy');
+  const boot = read(BOOT);
+  assert.ok(/\$ac\.required -isnot \[bool\]/.test(boot), 'the bootstrap must reject a non-bool required flag (no "false" string truthiness)');
+  assert.ok(/\$valid\.Count -lt 1/.test(boot), 'the bootstrap must require >=1 valid thumbprint when Authenticode is required');
+});
+
+test('bootstrap URLs are bound to the ORIGINAL trusted portal base', () => {
+  const boot = read(BOOT);
+  const tm = boot.slice(boot.indexOf('function Test-MpManifest'));
+  const body = tm.slice(0, tm.indexOf("\n}"));
+  assert.ok(/portal_url -ne \$base/.test(body), 'portal_url must equal the CMD-supplied base');
+  assert.ok(/artifact_url -ne \(\$base \+ '\/installer_artifact\.php'\)/.test(body), 'artifact_url must equal exactly <base>/installer_artifact.php');
+  assert.ok(/UserInfo -ne ''/.test(body) && /Query -ne ''/.test(body) && /Fragment -ne ''/.test(body),
+    'the artifact URL must reject userinfo/query/fragment');
+});
+
+test('immutable mode fails closed on a weak app_secret, and enforces the exclusive expiry + nonce length', () => {
+  const lib = read(LIB);
+  assert.ok(/function id_app_secret_ok/.test(lib), 'a weak-secret gate must exist');
+  for (const ep of [MANIFEST_EP, ARTIFACT_EP, DL]) {
+    assert.ok(/id_app_secret_ok/.test(read(ep)), `${ep} must fail closed on a weak app_secret`);
+  }
+  assert.ok(/\$now >= \$d\['exp'\]/.test(lib), 'ticket expiry must be an EXCLUSIVE boundary');
+  assert.ok(/strlen\(\$nb\) !== ID_NONCE_BYTES/.test(lib), 'the decoded nonce length must be validated exactly');
+});
+
+test('documentation states the policy manifest is NOT the artifact evidence (corrected claim)', () => {
+  const doc = read(DOC);
+  assert.ok(/policy\/classification only/i.test(doc), 'the Phase 1D doc must state the signing manifest is policy/classification only');
+  assert.ok(/release artifact evidence record/i.test(doc), 'the doc must name the release artifact evidence record as the trust anchor');
+  // No active doc may still claim the signing manifest itself supplies the artifact SHA/size evidence.
+  for (const d of [DOC, 'agent/signing/README.md', 'docs/PHASE_1C_AUTHENTICODE_READINESS.md', 'docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md']) {
+    const s = read(d);
+    assert.ok(!/signing manifest (is|as) (the )?authoritative artifact evidence/i.test(s),
+      `${d} must not claim the signing manifest is the authoritative artifact evidence`);
+  }
 });
 
 /* ── 7. No agent C#, Product.wxs, migration, or table-structure change ────────────────────────── */

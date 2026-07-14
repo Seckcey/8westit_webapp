@@ -166,6 +166,86 @@ t('CMD rendering refuses a non-https portal', $threw);
 try { id_render_bootstrap_cmd($ps1, 'https://support.8westit.com', 'bad ticket!'); $threw2 = false; } catch (Throwable $e) { $threw2 = true; }
 t('CMD rendering refuses a malformed ticket', $threw2);
 
+t('manifest response rejects a wrong same-host artifact path', id_manifest_response($key64, 'https://support.8westit.com/installer_manifest.php', hash('sha256', 'x'), 1234, 'lite', 'https://support.8westit.com', $cfg) === null);
+$cfgReq = id_delivery_config(['mode' => 'immutable', 'require_authenticode' => true, 'expected_publisher' => '8 West IT, LLC', 'allowed_thumbprints' => [str_repeat('a', 40)]]);
+t('manifest response allows required authenticode with complete policy', is_array(id_manifest_response($key64, 'https://support.8westit.com/installer_artifact.php', hash('sha256', 'x'), 10, 'lite', 'https://support.8westit.com', $cfgReq)));
+$cfgReqBad = id_delivery_config(['mode' => 'immutable', 'require_authenticode' => true, 'expected_publisher' => '', 'allowed_thumbprints' => []]);
+t('manifest response rejects required authenticode with empty policy', id_manifest_response($key64, 'https://support.8westit.com/installer_artifact.php', hash('sha256', 'x'), 10, 'lite', 'https://support.8westit.com', $cfgReqBad) === null);
+
+/* ── C5: app_secret validation, exclusive expiry, strict nonce ────────────────────────────────── */
+t('app_secret: sample placeholder rejected', !id_app_secret_ok('CHANGE_ME_64_HEX_CHARS'));
+t('app_secret: too short rejected', !id_app_secret_ok(str_repeat('a', 31)));
+t('app_secret: empty rejected', !id_app_secret_ok(''));
+t('app_secret: strong value accepted', id_app_secret_ok(bin2hex(random_bytes(32))));
+$tkExp = id_make_install_ticket($sub, 9, 1800, $now, str_repeat('a', 16));
+t('ticket at EXACT expiry is rejected (exclusive boundary)', id_verify_install_ticket($sub, $tkExp, $now + 1800) === null);
+t('ticket one second before expiry is accepted', id_verify_install_ticket($sub, $tkExp, $now + 1799) === 9);
+t('ticket with a wrong-length nonce is rejected', id_verify_install_ticket($sub, $forge(array_merge($base, ['nonce' => id_b64url_encode(str_repeat('a', 8))])), $now) === null);
+t('ticket with a correct 16-byte nonce is accepted', id_verify_install_ticket($sub, $forge(array_merge($base, ['nonce' => id_b64url_encode(str_repeat('a', 16))])), $now) === 5);
+
+/* ── C2: release artifact evidence chain ──────────────────────────────────────────────────────── */
+$goodSha = hash('sha256', 'FAKE-MSI-BYTES-0123456789');
+$mkRecord = static function (string $variant, int $size, string $sha) {
+    return ['variant' => $variant, 'filename' => "agent-template-$variant.msi", 'sizeBytes' => $size, 'sha256' => $sha,
+        'signature' => ['status' => 'Valid', 'signerSubject' => 'CN=8 West IT, LLC', 'thumbprint' => str_repeat('A', 40), 'digestAlgorithm' => 'SHA256', 'timestamp' => 'none']];
+};
+$liteRec = $mkRecord('lite', 25, $goodSha);
+$fullRec = $mkRecord('full', 99, hash('sha256', 'full'));
+t('a well-formed evidence record validates', id_validate_evidence_record($liteRec));
+t('record with wrong filename is invalid', !id_validate_evidence_record(array_merge($liteRec, ['filename' => 'evil.msi'])));
+t('record with zero size is invalid', !id_validate_evidence_record(array_merge($liteRec, ['sizeBytes' => 0])));
+t('record with non-int size is invalid', !id_validate_evidence_record(array_merge($liteRec, ['sizeBytes' => '25'])));
+t('record with uppercase sha is invalid', !id_validate_evidence_record(array_merge($liteRec, ['sha256' => strtoupper($goodSha)])));
+t('record missing signature is invalid', !id_validate_evidence_record(['variant' => 'lite', 'filename' => 'agent-template-lite.msi', 'sizeBytes' => 25, 'sha256' => $goodSha]));
+$evidenceOk = ['kind' => 'milepost-immutable-artifact-evidence', 'schemaVersion' => '1.0.0', 'artifacts' => [$liteRec, $fullRec]];
+t('lite record is selected', id_evidence_record_for_variant($evidenceOk, 'lite')['sizeBytes'] === 25);
+t('full record is selected', id_evidence_record_for_variant($evidenceOk, 'full')['sizeBytes'] === 99);
+t('duplicate variant records are rejected', id_evidence_record_for_variant(['artifacts' => [$liteRec, $liteRec]], 'lite') === null);
+t('missing variant record is rejected', id_evidence_record_for_variant(['artifacts' => [$fullRec]], 'lite') === null);
+t('evidence matches the actual file', id_evidence_matches_actual($liteRec, 'agent-template-lite.msi', 25, $goodSha));
+t('evidence mismatch on size fails', !id_evidence_matches_actual($liteRec, 'agent-template-lite.msi', 26, $goodSha));
+t('evidence mismatch on sha fails', !id_evidence_matches_actual($liteRec, 'agent-template-lite.msi', 25, hash('sha256', 'other')));
+t('evidence mismatch on filename fails', !id_evidence_matches_actual($liteRec, 'agent-template-full.msi', 25, $goodSha));
+// Evidence file reader: present+valid, malformed→null (fail closed), absent→null.
+$evDir = sys_get_temp_dir() . '/mp-ev-' . bin2hex(random_bytes(6));
+@mkdir($evDir, 0700, true);
+file_put_contents($evDir . '/immutable-artifact-evidence.json', json_encode($evidenceOk));
+t('evidence file reads back valid', is_array(id_read_artifact_evidence([$evDir . '/immutable-artifact-evidence.json'])));
+file_put_contents($evDir . '/bad.json', '{"kind":"wrong","artifacts":[]}');
+t('evidence file with wrong kind fails closed', id_read_artifact_evidence([$evDir . '/bad.json']) === null);
+t('absent evidence file yields null (fail closed)', id_read_artifact_evidence([$evDir . '/nope.json']) === null);
+@unlink($evDir . '/immutable-artifact-evidence.json'); @unlink($evDir . '/bad.json'); @rmdir($evDir);
+
+/* ── C1: real-bootstrap CMD reconstruction (non-cumulative, byte-for-byte, bounded lines) ──────── */
+$realPs1 = (string)file_get_contents(__DIR__ . '/../resources/immutable_installer_bootstrap.ps1');
+t('the real bootstrap file is non-trivial', strlen($realPs1) > 3000);
+$cmdReal = id_render_bootstrap_cmd($realPs1, 'https://support.8westit.com', $ticket);
+t('CMD does NOT use the cumulative %MP_B64% self-append', strpos($cmdReal, 'MP_B64=%MP_B64%') === false);
+$cmdLines = explode("\r\n", $cmdReal);
+// Worst-case expansion: substitute the env vars with pessimistic values and assert every line < 8191.
+$sub200 = str_repeat('X', 200);
+$maxExpanded = 0;
+foreach ($cmdLines as $ln) {
+    $ex = str_replace(['%MP_B64F%', '%MP_PS1%', '%MP_DIR%', '%TEMP%', '%ERRORLEVEL%', '%MP_RC%', '%MP_TICKET%', '%MP_PORTAL%'],
+        [$sub200 . '\\mp-ib-XXXXXXXX\\b.b64', $sub200 . '\\mp-ib-XXXXXXXX\\b.ps1', $sub200 . '\\mp-ib-XXXXXXXX', $sub200, '2147483647', '2147483647', $ticket, 'https://support.8westit.com'], $ln);
+    $maxExpanded = max($maxExpanded, strlen($ex));
+}
+t('every emitted CMD line stays under the 8191 expanded-command limit', $maxExpanded < 8191);
+// Reconstruct the base64 from the independent chunk lines and decode byte-for-byte back to the PS1.
+$reB64 = '';
+foreach ($cmdLines as $ln) {
+    if (preg_match('/^>>"%MP_B64F%" echo (.+)$/', $ln, $mm)) { $reB64 .= $mm[1]; }
+}
+t('the CMD reconstructs the bootstrap PS1 byte-for-byte', base64_decode($reB64) === $realPs1);
+t('the real-bootstrap CMD carries the ticket', strpos($cmdReal, $ticket) !== false);
+t('the real-bootstrap CMD contains no 64-hex key', !preg_match('/[a-f0-9]{64}/', $cmdReal));
+// A portal URL requiring CMD-safe handling: a path is fine; metacharacters are refused.
+$cmdPath = id_render_bootstrap_cmd($realPs1, 'https://support.8westit.com/webapp/portal', $ticket);
+t('CMD handles a portal URL with a path segment', strpos($cmdPath, 'https://support.8westit.com/webapp/portal') !== false);
+$threwMeta = false;
+try { id_render_bootstrap_cmd($realPs1, 'https://h/a&b', $ticket); } catch (Throwable $e) { $threwMeta = true; }
+t('CMD rendering refuses a portal URL with CMD metacharacters', $threwMeta);
+
 /* ── Legacy placeholder untouched (byte-patch length invariant) ───────────────────────────────── */
 t('legacy 64-char placeholder length is preserved', strlen('8WESTIT-ENROLLKEY-PLACEHOLDER-' . str_repeat('0', 64 - strlen('8WESTIT-ENROLLKEY-PLACEHOLDER-'))) === 64);
 

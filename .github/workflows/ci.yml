@@ -268,10 +268,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
-            Install-Module Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          # Pin Pester to an EXACT version (not a floating minimum) for reproducibility. 5.8.0 is
+          # preinstalled on windows-2022, so Import succeeds without a per-run PSGallery install; the
+          # install below is only a fallback if a future runner image drops it.
+          $pesterVersion = '5.8.0'
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -eq [version]$pesterVersion })) {
+            Install-Module Pester -RequiredVersion $pesterVersion -Force -SkipPublisherCheck -Scope CurrentUser
           }
-          Import-Module Pester -MinimumVersion 5.0.0 -Force
+          Import-Module Pester -RequiredVersion $pesterVersion -Force
           $result = Invoke-Pester -Path portal/tests/ImmutableInstallerBootstrap.Tests.ps1 -Output Detailed -PassThru
           if ($result.FailedCount -gt 0) { throw "Pester reported $($result.FailedCount) failure(s)." }
 

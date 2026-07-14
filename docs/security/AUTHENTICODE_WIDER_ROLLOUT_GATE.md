@@ -133,8 +133,9 @@ production signing and wider rollout do. The gate remains **CLOSED**.
 **Update (Phase 1D):** the **enrollment-delivery migration is now implemented** as an immutable MSI
 installation path behind a **DEFAULT-OFF** config switch — signed artifacts are delivered byte-for-byte
 identical (share token → short-lived install ticket → verbatim artifact stream → `msiexec ENROLLKEY=…`),
-signed artifacts must remain byte-identical during delivery, and the signing manifest is used as the
-authoritative artifact evidence. See [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](../PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
+signed artifacts must remain byte-identical during delivery. The signing manifest stays policy/
+classification only; a separate **release artifact evidence record** (size + SHA-256 + signature) is the
+runtime trust anchor the delivery endpoints verify against. See [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](../PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
 **Production remains in legacy mode, no production certificate exists, and the gate remains CLOSED.** This
 removes the *delivery* blocker; **public-certificate procurement and production signing (D1–D8) still block
 wider rollout.**

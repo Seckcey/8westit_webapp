@@ -43,18 +43,39 @@ Describe 'Ticket + URL shape validation' {
     }
 }
 
-Describe 'Manifest validation (Test-MpManifest)' {
-    It 'accepts a well-formed, same-origin manifest' { Test-MpManifest -Manifest (New-Manifest) -PortalBaseUrl $script:Portal | Should -BeTrue }
+Describe 'Manifest validation (Test-MpManifest) - trusted-base binding + strict JSON types' {
+    It 'accepts a well-formed manifest bound to the trusted base' { Test-MpManifest -Manifest (New-Manifest) -PortalBaseUrl $script:Portal | Should -BeTrue }
     It 'rejects a missing field' {
         $m = New-Manifest; $m.PSObject.Properties.Remove('sha256')
         Test-MpManifest -Manifest $m -PortalBaseUrl $script:Portal | Should -BeFalse
     }
     It 'rejects a non-64hex enrollment key' { Test-MpManifest -Manifest (New-Manifest @{ enrollment_key = 'short' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     It 'rejects a bad sha256' { Test-MpManifest -Manifest (New-Manifest @{ sha256 = 'nothex' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects a non-integer bytes (strict type)' { Test-MpManifest -Manifest (New-Manifest @{ bytes = '2048' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     It 'rejects non-positive bytes' { Test-MpManifest -Manifest (New-Manifest @{ bytes = 0 }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     It 'rejects an unknown variant' { Test-MpManifest -Manifest (New-Manifest @{ variant = 'server' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
-    It 'rejects a cross-origin artifact URL' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = 'https://evil.example/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    # Trusted-base binding
+    It 'rejects portal_url that is not the CMD-supplied base' { Test-MpManifest -Manifest (New-Manifest @{ portal_url = "$($script:Portal)/x" }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects artifact_url that is not exactly <base>/installer_artifact.php' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = "$($script:Portal)/installer_manifest.php" }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects both URLs pointing at an attacker host' { Test-MpManifest -Manifest (New-Manifest @{ portal_url = 'https://evil.example'; artifact_url = 'https://evil.example/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects a cross-host artifact URL' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = 'https://evil.example/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects an artifact URL with userinfo' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = 'https://u:p@support.8westit.com/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects an artifact URL with a query' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = "$($script:Portal)/installer_artifact.php?x=1" }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects an artifact URL with a fragment' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = "$($script:Portal)/installer_artifact.php#f" }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     It 'rejects a non-https artifact URL' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = 'http://support.8westit.com/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects when the manifest differs from the CMD-supplied base' { Test-MpManifest -Manifest (New-Manifest) -PortalBaseUrl 'https://other.example' | Should -BeFalse }
+    # Strict JSON types on the Authenticode policy
+    It 'rejects required as a "false" string (strict bool type)' { Test-MpManifest -Manifest (New-Manifest @{ authenticode = [pscustomobject]@{ required = 'false'; expected_publisher = 'x'; allowed_thumbprints = @(('C' * 40)) } }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects required with an empty allow-list' { Test-MpManifest -Manifest (New-Manifest @{ authenticode = [pscustomobject]@{ required = $true; expected_publisher = '8 West IT, LLC'; allowed_thumbprints = @() } }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects required with a blank publisher' { Test-MpManifest -Manifest (New-Manifest @{ authenticode = [pscustomobject]@{ required = $true; expected_publisher = '  '; allowed_thumbprints = @(('C' * 40)) } }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'accepts required with a complete policy' { Test-MpManifest -Manifest (New-Manifest @{ authenticode = [pscustomobject]@{ required = $true; expected_publisher = '8 West IT, LLC'; allowed_thumbprints = @(('C' * 40)) } }) -PortalBaseUrl $script:Portal | Should -BeTrue }
+}
+
+Describe 'Bootstrap network seams reject redirects' {
+    It 'both request seams use -MaximumRedirection 0' {
+        $src = Get-Content $script:Bootstrap -Raw
+        ([regex]::Matches($src, '-MaximumRedirection 0')).Count | Should -BeGreaterOrEqual 2
+    }
 }
 
 Describe 'Authenticode policy (Test-MpSignaturePolicy)' {
@@ -84,20 +105,24 @@ Describe 'Authenticode policy (Test-MpSignaturePolicy)' {
         $ac = [pscustomobject]@{ required = $true; expected_publisher = '8 West IT, LLC'; allowed_thumbprints = @(('D' * 40)) }
         Test-MpSignaturePolicy -Signature (New-Sig) -Authenticode $ac | Should -BeFalse
     }
+    It 'fails an EMPTY allow-list (genuine fail-closed)' {
+        $ac = [pscustomobject]@{ required = $true; expected_publisher = '8 West IT, LLC'; allowed_thumbprints = @() }
+        Test-MpSignaturePolicy -Signature (New-Sig) -Authenticode $ac | Should -BeFalse
+    }
+    It 'fails a blank publisher' {
+        $ac = [pscustomobject]@{ required = $true; expected_publisher = '   '; allowed_thumbprints = @(('C' * 40)) }
+        Test-MpSignaturePolicy -Signature (New-Sig) -Authenticode $ac | Should -BeFalse
+    }
 }
 
-Describe 'msiexec invocation (exact properties + switches)' {
-    It 'invokes msiexec with the exact immutable properties and switches' {
-        Mock Start-Process { $script:capturedArgs = $ArgumentList; [pscustomobject]@{ ExitCode = 0 } }
-        $code = Invoke-MpInstaller -MsiPath 'C:\tmp\a.msi' -EnrollKey $script:Key -PortalUrl $script:Portal
+Describe 'msiexec invocation (exact properties + switches, quoted path with spaces)' {
+    It 'invokes msiexec with the exact properties/switches and a QUOTED msi path that contains spaces' {
+        Mock Start-Process { $script:capturedArg = $ArgumentList; [pscustomobject]@{ ExitCode = 0 } }
+        $msi = 'C:\Temp Dir\has space\a.msi'
+        $code = Invoke-MpInstaller -MsiPath $msi -EnrollKey $script:Key -PortalUrl $script:Portal
         $code | Should -Be 0
-        $script:capturedArgs[0] | Should -Be '/i'
-        $script:capturedArgs[1] | Should -Be 'C:\tmp\a.msi'
-        $script:capturedArgs[2] | Should -Be "ENROLLKEY=$script:Key"
-        $script:capturedArgs[3] | Should -Be "PORTAL=$script:Portal"
-        $script:capturedArgs[4] | Should -Be '/qn'
-        $script:capturedArgs[5] | Should -Be '/norestart'
-        $script:capturedArgs.Count | Should -Be 6
+        # Exact command line: /i "<quoted path>" ENROLLKEY=<key> PORTAL=<url> /qn /norestart
+        $script:capturedArg | Should -Be ('/i "' + $msi + '" ENROLLKEY=' + $script:Key + ' PORTAL=' + $script:Portal + ' /qn /norestart')
     }
     It 'returns the installer exit code verbatim' {
         Mock Start-Process { [pscustomobject]@{ ExitCode = 1603 } }

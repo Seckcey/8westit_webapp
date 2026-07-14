@@ -211,8 +211,9 @@ This migration has since been implemented as **Phase 1D — Immutable Enrollment
 ([`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md)):
 `download.php` byte-patching is replaced (when `installer_delivery.mode = 'immutable'`) by a signed
 deployment-share token → short-lived install ticket → **verbatim** artifact stream → `msiexec
-ENROLLKEY=<key> PORTAL=<url>` contract (§8), which never touches the MSI bytes; SHA-256 pinning and the
-signing manifest as authoritative artifact evidence are kept. It ships **DEFAULT-OFF**: production remains
+ENROLLKEY=<key> PORTAL=<url>` contract (§8), which never touches the MSI bytes. The signing manifest
+remains **policy/classification only**; a separate **release artifact evidence record** supplies the
+release-specific size/SHA-256/signature that runtime delivery verifies against. It ships **DEFAULT-OFF**: production remains
 in **legacy** byte-patch mode until a separately-approved flip (Prompt 2). This removes the *delivery*
 blocker; **public-certificate procurement and production signing still block wider rollout, and the gate
 stays CLOSED.**
