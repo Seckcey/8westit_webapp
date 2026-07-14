@@ -1,0 +1,52 @@
+<?php
+/** Stable authenticated operator deep link for one Milepost client. */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/client_dashboard.php';
+enforce_https();
+
+$rawQuery = array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY_STRING'] : null;
+$clientId = client_dashboard_requested_id($_GET, $rawQuery);
+$returnTo = $clientId === null ? null : client_dashboard_return_path($clientId);
+
+// Authentication happens before any client lookup or neutral not-found response.
+$user = require_login($returnTo);
+
+/** Every invalid, missing, unknown, or deleted client receives the same response. */
+function render_client_unavailable(array $user): void
+{
+    http_response_code(404);
+    layout_header('Client unavailable', $user, false);
+    render_client_dashboard_unavailable_content();
+    layout_footer();
+    exit;
+}
+
+if ($clientId === null) render_client_unavailable($user);
+
+$client = client_dashboard_find_client(db(), $clientId);
+if ($client === null) render_client_unavailable($user);
+
+$groups = client_dashboard_group_agents(client_dashboard_find_agents(db(), $clientId), $clientId);
+$agentIds = client_dashboard_agent_ids($groups);
+$live = rt_enabled() ? rt_presence($agentIds) : [];
+$patchFleet = patch_fleet($clientId);
+$patchActive = !empty($patchFleet);
+
+$total = 0;
+$online = 0;
+foreach ($groups as &$agents) {
+    foreach ($agents as &$agent) {
+        $agent['_online'] = agent_is_online_with_presence($agent, $live);
+        $agent['_patch'] = $patchFleet[(int)$agent['id']] ?? null;
+        $total++;
+        if ($agent['_online']) $online++;
+    }
+    unset($agent);
+}
+unset($agents);
+layout_header((string)$client['name'], $user, false);
+render_client_dashboard_content($client, $groups, $online, $total, $patchActive);
+layout_footer();

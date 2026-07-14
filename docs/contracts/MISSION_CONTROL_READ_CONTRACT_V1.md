@@ -141,6 +141,28 @@ how to present a device with no client.
 | **Job status** | `ENUM('queued','running','done','error','expired')`. `expired` means the job was swept, **not** that it failed on the endpoint. |
 | **Completeness / pagination** | **UNKNOWN — no read API exists yet.** For direct DB reads, the consumer sets its own paging. When the signed summary API is built, pagination and completeness semantics must be defined **in that API**, not improvised by the consumer. |
 
+### 6.1 Authenticated operator source-navigation contract
+
+Milepost provides one stable, human-operator destination relative to the configured portal public URL:
+
+`client.php?id=<positive-client-id>`
+
+This is not a data API and does not replace or modify the existing read-only database integration described
+above. It is an authenticated navigation target for an existing Milepost operator session. The route:
+
+- accepts exactly one canonical positive integer client ID;
+- binds that ID in the client and agent queries;
+- renders only that client's non-archived agents and their existing site groups;
+- derives all real-time and patch lookups only from the already isolated agent set;
+- reuses Milepost's existing online, update-state, detail, and Remote In rules;
+- returns the same neutral not-found page for missing, malformed, zero, negative, unknown, or deleted IDs;
+- retains the requested destination through login only as the exact same-origin relative route; and
+- provides an explicit return to the full Milepost dashboard.
+
+Mission Control may open this operator route only after resolving its own trusted external-client mapping.
+No Mission Control value other than that validated positive integer belongs in the URL. This contract grants
+no Milepost API token, SSO identity, write permission, command path, or autonomous remediation capability.
+
 ---
 
 ## 7. THE CONTROLLED DEPENDENCY — what is missing and who must supply it

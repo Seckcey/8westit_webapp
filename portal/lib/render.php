@@ -26,6 +26,55 @@ function agent_is_online(array $a): bool
     return (time() - strtotime($a['last_seen_at'] . ' UTC')) <= $hb * 2.5;
 }
 
+/** Polling status plus additive real-time presence, shared by fleet and client dashboards. */
+function agent_is_online_with_presence(array $agent, array $presence): bool
+{
+    $live = $presence[(int)($agent['id'] ?? 0)] ?? null;
+    return ($live !== null && !empty($live['online'])) || agent_is_online($agent);
+}
+
+/** Render the shared patch-state language without exposing the stored patch payload. */
+function render_agent_patch_state(
+    ?array $patch,
+    bool $patchActive,
+    bool $compact = false,
+    bool $showUnavailable = true
+): void
+{
+    if ($patch !== null) {
+        $pending = (int)($patch['pending_count'] ?? 0);
+        $critical = (int)($patch['critical_count'] ?? 0);
+        if ($critical > 0) {
+            echo '<span class="tag tag-sev-critical" title="' . $critical
+                . ' critical/security updates pending">' . $critical
+                . ($compact ? '' : ' critical') . '</span>';
+        } elseif ($pending > 0) {
+            echo '<span class="tag tag-sev-warning" title="' . $pending
+                . ' updates pending">' . $pending . ($compact ? '' : ' pending') . '</span>';
+        } elseif ((int)($patch['reboot_pending'] ?? 0) === 1) {
+            echo '<span class="tag tag-sev-warning" title="Restart needed to finish updates">reboot</span>';
+        } else {
+            echo '<span class="tag tag-st-resolved" title="' . ($compact ? 'up to date' : 'Up to date') . '">&#10003;'
+                . ($compact ? '' : ' up to date') . '</span>';
+        }
+    } elseif ($patchActive) {
+        echo '<span class="tag" title="No update scan reported yet — update status unknown" style="opacity:.55">no scan</span>';
+    } elseif ($showUnavailable) {
+        echo '<span class="muted small">Not available</span>';
+    }
+}
+
+/** Render only the already-authorized existing agent-detail or Remote In destinations. */
+function render_agent_operator_action(array $agent, bool $online): void
+{
+    $agentId = (int)($agent['id'] ?? 0);
+    if ($online && !empty($agent['rustdesk_id'])) {
+        ?><a class="btn-sm btn-primary" href="remote.php?id=<?= $agentId ?>" title="Connect to this computer's screen.">Remote&nbsp;In</a><?php
+    } else {
+        ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $agentId ?>">View&nbsp;details</a><?php
+    }
+}
+
 function time_ago(?string $utc): string
 {
     if (!$utc) return 'never';
@@ -37,7 +86,7 @@ function time_ago(?string $utc): string
     return floor($diff / 86400) . 'd ago';
 }
 
-function layout_header(string $title, ?array $user): void
+function layout_header(string $title, ?array $user, bool $showGlobalAlertCount = true): void
 {
     $u = $user;
     ?><!doctype html>
@@ -67,7 +116,7 @@ function layout_header(string $title, ?array $user): void
   <nav class="topnav" id="topnav">
     <a href="index.php">Dashboard</a>
     <a href="clients.php">Clients</a>
-    <?php $openAlerts = $u ? alerts_open_count() : 0; ?>
+    <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
     <a href="alerts.php" class="nav-alerts">Alerts<?php if ($openAlerts > 0): ?><span class="nav-badge"><?= (int)$openAlerts ?></span><?php endif; ?></a>
     <a href="patches.php">Updates</a>
     <a href="software.php">Software</a>
