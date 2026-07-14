@@ -23,8 +23,7 @@ $live = rt_enabled() ? rt_presence($allIds) : [];
  *  the backend returns {online:false} for every agent that isn't currently RT-connected, so a
  *  plain "prefer RT" would wrongly gray out healthy poll-only / older agents. */
 function row_online(array $r, array $live): bool {
-    $p = $live[(int)$r['id']] ?? null;
-    return ($p !== null && !empty($p['online'])) || agent_is_online($r);
+    return agent_is_online_with_presence($r, $live);
 }
 
 $total = count($rows); $online = 0;
@@ -57,14 +56,9 @@ function agent_row(array $r): void {
       <td><span class="dot <?= $on ? 'dot-on' : 'dot-off' ?>"></span></td>
       <td><a href="agent.php?id=<?= (int)$r['id'] ?>"><?= e($r['display_name'] ?: $r['hostname']) ?></a><?php
         $p = $r['_patch'] ?? null;
-        if ($p) {
-            $pc = (int)$p['pending_count']; $cc = (int)$p['critical_count'];
-            if ($cc > 0)                            echo ' <span class="tag tag-sev-critical" title="' . $cc . ' critical/security updates pending">' . $cc . '</span>';
-            elseif ($pc > 0)                         echo ' <span class="tag tag-sev-warning" title="' . $pc . ' updates pending">' . $pc . '</span>';
-            elseif ((int)$p['reboot_pending'] === 1) echo ' <span class="tag tag-sev-warning" title="Restart needed to finish updates">reboot</span>';
-            else                                     echo ' <span class="tag tag-st-resolved" title="up to date">&#10003;</span>';
-        } elseif (!empty($r['_patchActive'])) {
-            echo ' <span class="tag" title="No update scan reported yet — update status unknown" style="opacity:.55">no scan</span>';
+        if ($p !== null || !empty($r['_patchActive'])) {
+            echo ' ';
+            render_agent_patch_state($p, !empty($r['_patchActive']), true, false);
         }
       ?></td>
       <td><?= e($r['last_user'] ?: '—') ?></td>
@@ -72,11 +66,7 @@ function agent_row(array $r): void {
       <td><?php foreach (array_filter(array_map('trim', explode(',', (string)($r['tags'] ?? '')))) as $t): ?><span class="tag"><?= e($t) ?></span> <?php endforeach; ?></td>
       <td><?= e($r['public_ip'] ?: '—') ?></td>
       <td class="muted cell-lastseen"><?= e(time_ago($r['last_seen_at'])) ?></td>
-      <td><?php if ($on && $r['rustdesk_id']): ?>
-            <a class="btn-sm btn-primary" href="remote.php?id=<?= (int)$r['id'] ?>" title="Connect to this computer's screen.">Remote&nbsp;In</a>
-          <?php else: ?>
-            <a class="btn-sm btn-ghost" href="agent.php?id=<?= (int)$r['id'] ?>">View&nbsp;details</a>
-          <?php endif; ?></td>
+      <td><?php render_agent_operator_action($r, $on); ?></td>
     </tr>
 <?php }
 

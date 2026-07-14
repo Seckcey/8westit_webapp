@@ -82,15 +82,31 @@ function patch_status(int $agentId): ?array
     } catch (Throwable $e) { return null; }
 }
 
-/** Fleet map agent_id => status row (no pending_json). Tolerant of a pre-migration DB. */
-function patch_fleet(): array
+/**
+ * Fleet map agent_id => status row (no pending_json). When a client is supplied,
+ * both the patch query and archive filter remain constrained to that client.
+ * Tolerant of a pre-migration DB.
+ */
+function patch_fleet(?int $clientId = null): array
 {
     try {
         $map = [];
-        foreach (db()->query(
-            'SELECT agent_id, last_scan_at, compliance_pct, pending_count, critical_count, reboot_pending
-               FROM agent_patch_status'
-        ) as $r) {
+        if ($clientId === null) {
+            $rows = db()->query(
+                'SELECT agent_id, last_scan_at, compliance_pct, pending_count, critical_count, reboot_pending
+                   FROM agent_patch_status'
+            );
+        } else {
+            $rows = db()->prepare(
+                'SELECT aps.agent_id, aps.last_scan_at, aps.compliance_pct, aps.pending_count,
+                        aps.critical_count, aps.reboot_pending
+                   FROM agent_patch_status aps
+                   JOIN agents a ON a.id = aps.agent_id
+                  WHERE a.client_id = ? AND a.is_archived = 0'
+            );
+            $rows->execute([$clientId]);
+        }
+        foreach ($rows as $r) {
             $map[(int)$r['agent_id']] = $r;
         }
         return $map;

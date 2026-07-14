@@ -521,6 +521,7 @@ test('the required test commands are actually present', () => {
     ['real-time backend tests', /npm test/],
     ['PHP syntax lint', /php -l/],
     ['tracked-file enumeration via git', /git ls-files/],
+    ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
     ['all 95 assertions', /ALL 95 ASSERTIONS PASSED/],

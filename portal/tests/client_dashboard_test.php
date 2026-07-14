@@ -1,0 +1,308 @@
+<?php
+/** DB-free contract tests for the Sprint 2.2 client dashboard boundary. */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require __DIR__ . '/../lib/client_dashboard.php';
+
+$pass = 0;
+$fail = 0;
+function check(bool $condition, string $name): void
+{
+    global $pass, $fail;
+    if ($condition) {
+        $pass++;
+        echo "  ok  $name\n";
+    } else {
+        $fail++;
+        echo "FAIL  $name\n";
+    }
+}
+
+/** Minimal PDO doubles: deterministic prepared-query proof without a DB driver or credentials. */
+final class ClientDashboardFakeStatement extends PDOStatement
+{
+    /** @var array<int,array<string,mixed>> */
+    private array $rows;
+    /** @var array<int,mixed> */
+    public array $boundParameters = [];
+
+    /** @param array<int,array<string,mixed>> $rows */
+    public function __construct(array $rows)
+    {
+        $this->rows = $rows;
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        $this->boundParameters = $params ?? [];
+        return true;
+    }
+
+    public function fetch(
+        int $mode = PDO::FETCH_DEFAULT,
+        int $cursorOrientation = PDO::FETCH_ORI_NEXT,
+        int $cursorOffset = 0
+    ): mixed {
+        return array_shift($this->rows) ?: false;
+    }
+
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
+    {
+        return $this->rows;
+    }
+}
+
+final class ClientDashboardFakePdo extends PDO
+{
+    /** @var array<int,array<int,array<string,mixed>>> */
+    private array $resultSets;
+    /** @var array<int,string> */
+    public array $queries = [];
+    /** @var array<int,ClientDashboardFakeStatement> */
+    public array $statements = [];
+
+    /** @param array<int,array<int,array<string,mixed>>> $resultSets */
+    public function __construct(array $resultSets)
+    {
+        $this->resultSets = $resultSets;
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        $statement = new ClientDashboardFakeStatement(array_shift($this->resultSets) ?? []);
+        $this->queries[] = $query;
+        $this->statements[] = $statement;
+        return $statement;
+    }
+}
+
+/* Pure-template seams used only by this DB-free CLI test. */
+function e(string $value): string
+{
+    return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+}
+
+function time_ago(?string $utc): string
+{
+    return $utc === null ? 'never' : 'recently';
+}
+
+function render_agent_patch_state(
+    ?array $patch,
+    bool $patchActive,
+    bool $compact = false,
+    bool $showUnavailable = true
+): void {
+    echo '<span class="test-patch">' . ($patch !== null ? 'available' : ($patchActive ? 'no scan' : 'not available')) . '</span>';
+}
+
+function render_agent_operator_action(array $agent, bool $online): void
+{
+    $id = (int)($agent['id'] ?? 0);
+    if ($online && !empty($agent['rustdesk_id'])) {
+        echo '<a href="remote.php?id=' . $id . '">Remote In</a>';
+    } else {
+        echo '<a href="agent.php?id=' . $id . '">View details</a>';
+    }
+}
+
+echo "== Canonical positive client IDs ==\n";
+check(client_dashboard_positive_id(1) === 1, 'positive integer accepted');
+check(client_dashboard_positive_id('42') === 42, 'canonical decimal string accepted');
+check(client_dashboard_positive_id(0) === null, 'zero integer rejected');
+check(client_dashboard_positive_id('0') === null, 'zero string rejected');
+check(client_dashboard_positive_id(-1) === null, 'negative integer rejected');
+check(client_dashboard_positive_id('-1') === null, 'negative string rejected');
+check(client_dashboard_positive_id('01') === null, 'leading zero rejected');
+check(client_dashboard_positive_id('+1') === null, 'signed positive rejected');
+check(client_dashboard_positive_id(' 1') === null, 'whitespace rejected');
+check(client_dashboard_positive_id('1.0') === null, 'decimal rejected');
+check(client_dashboard_positive_id('1e2') === null, 'exponent rejected');
+check(client_dashboard_positive_id(['1']) === null, 'array rejected');
+check(client_dashboard_positive_id('999999999999999999999999999999') === null, 'overflow rejected');
+
+echo "== Exact route query ==\n";
+check(client_dashboard_requested_id(['id' => '7'], 'id=7') === 7, 'one exact id accepted');
+check(client_dashboard_requested_id(['id' => 7], null) === 7, 'parsed integer accepted when raw query is unavailable');
+check(client_dashboard_requested_id([], '') === null, 'missing id rejected');
+check(client_dashboard_requested_id(['id' => '7', 'filter' => 'x'], 'id=7&filter=x') === null, 'extra filter rejected');
+check(client_dashboard_requested_id(['id' => '8'], 'id=7&id=8') === null, 'duplicate id rejected from raw query');
+check(client_dashboard_requested_id(['id' => '7'], 'id=%37') === null, 'encoded id rejected');
+check(client_dashboard_requested_id(['id' => ['7']], 'id[]=7') === null, 'array id rejected');
+check(client_dashboard_requested_id(['id' => '07'], 'id=07') === null, 'noncanonical route id rejected');
+
+echo "== Login return allow-list ==\n";
+check(client_dashboard_return_path(7) === 'client.php?id=7', 'canonical return path generated');
+$threw = false;
+try { client_dashboard_return_path(0); } catch (InvalidArgumentException $exception) { $threw = true; }
+check($threw, 'nonpositive return path cannot be generated');
+check(safe_login_return_path('client.php?id=7') === 'client.php?id=7', 'approved relative return accepted');
+$badReturns = [
+    '', '/client.php?id=7', '//evil.example/client.php?id=7', 'https://evil.example/client.php?id=7',
+    'client.php?id=07', 'client.php?id=0', 'client.php?id=-1', 'client.php?id=7&next=x',
+    'client.php?id=7#x', '../client.php?id=7', 'client.php/../index.php?id=7',
+    'client.php%3Fid%3D7', "client.php?id=7\r\nX-Test: bad", ['client.php?id=7'],
+];
+foreach ($badReturns as $index => $candidate) {
+    check(safe_login_return_path($candidate) === null, 'unsafe login return rejected #' . ($index + 1));
+}
+check(
+    client_dashboard_login_location('client.php?id=7') === 'login.php?return=client.php%3Fid%3D7',
+    'authenticated route is retained through login as one encoded relative destination'
+);
+foreach ($badReturns as $index => $candidate) {
+    check(client_dashboard_login_location($candidate) === 'login.php', 'unsafe return cannot alter login location #' . ($index + 1));
+}
+
+echo "== Authentication and neutral response contract ==\n";
+$routeSource = file_get_contents(__DIR__ . '/../public/client.php') ?: '';
+$authSource = file_get_contents(__DIR__ . '/../lib/auth.php') ?: '';
+$loginSource = file_get_contents(__DIR__ . '/../public/login.php') ?: '';
+$authPosition = strpos($routeSource, '$user = require_login($returnTo);');
+$lookupPosition = strpos($routeSource, 'client_dashboard_find_client(db(), $clientId)');
+check(
+    $authPosition !== false && $lookupPosition !== false && $authPosition < $lookupPosition,
+    'operator authentication is required before any client lookup'
+);
+check(
+    str_contains($authSource, "header('Location: ' . client_dashboard_login_location(\$returnTo))"),
+    'unauthenticated redirects use only the tested login-location allow-list'
+);
+check(
+    str_contains($loginSource, 'safe_login_return_path($returnCandidate)')
+        && str_contains($loginSource, "header('Location: ' . (\$returnTo ?? 'index.php'))"),
+    'login validates the destination again before redirecting'
+);
+ob_start();
+render_client_dashboard_unavailable_content();
+$unavailableHtml = (string)ob_get_clean();
+check(str_contains($unavailableHtml, 'Client unavailable'), 'missing-client body is neutral');
+check(str_contains($unavailableHtml, 'Back to full dashboard'), 'neutral response includes the full-dashboard return');
+check(!preg_match('/client(?:\s+|%20|=|\/)[0-9]+/i', $unavailableHtml), 'neutral response discloses no requested identifier');
+check(str_contains($routeSource, 'http_response_code(404)'), 'invalid and missing clients return HTTP 404');
+
+echo "== Client isolation and archive exclusion ==\n";
+$rows = [
+    ['id' => 11, 'client_id' => 7, 'is_archived' => 0, 'site' => 'HQ', 'hostname' => 'A'],
+    ['id' => 12, 'client_id' => 7, 'is_archived' => 0, 'site' => '', 'hostname' => '<script>x</script>'],
+    ['id' => 13, 'client_id' => 8, 'is_archived' => 0, 'site' => 'Other', 'hostname' => 'LEAK'],
+    ['id' => 14, 'client_id' => 7, 'is_archived' => 1, 'site' => 'HQ', 'hostname' => 'ARCHIVED'],
+    ['id' => 15, 'client_id' => 7, 'site' => 'HQ', 'hostname' => 'UNKNOWN-ARCHIVE-STATE'],
+    'not a row',
+];
+$groups = client_dashboard_group_agents($rows, 7);
+check(array_keys($groups) === ['HQ', ''], 'selected client grouped by its controlled sites only');
+check(count($groups['HQ']) === 1 && (int)$groups['HQ'][0]['id'] === 11, 'archived and unknown-state rows excluded');
+check(count($groups['']) === 1 && (int)$groups[''][0]['id'] === 12, 'active no-site row retained');
+$serialized = serialize($groups);
+check(!str_contains($serialized, 'LEAK'), 'other client row cannot enter rendered grouping');
+check(!str_contains($serialized, 'ARCHIVED'), 'archived row cannot enter rendered grouping');
+check(client_dashboard_agent_ids($groups) === [11, 12], 'downstream status lookups receive isolated IDs only');
+check(client_dashboard_agent_ids(['x' => [['id' => 11], ['id' => 11], ['id' => 0]]]) === [11], 'status IDs are positive and unique');
+
+echo "== Parameterized minimal queries ==\n";
+$clientDatabase = new ClientDashboardFakePdo([
+    [['id' => 7, 'name' => 'Selected Client']],
+    [],
+]);
+$selectedClient = client_dashboard_find_client($clientDatabase, 7);
+$missingClient = client_dashboard_find_client($clientDatabase, 999);
+check($selectedClient === ['id' => 7, 'name' => 'Selected Client'], 'valid client lookup returns controlled fields');
+check($missingClient === null, 'unknown or deleted client lookup returns null');
+check($clientDatabase->statements[0]->boundParameters === [7], 'valid client ID is bound as a parameter');
+check($clientDatabase->statements[1]->boundParameters === [999], 'missing client ID is bound as a parameter');
+
+$agentDatabase = new ClientDashboardFakePdo([[
+    ['id' => 11, 'client_id' => 7, 'site' => 'HQ', 'hostname' => 'A', 'display_name' => 'A',
+        'os_name' => 'Windows', 'last_user' => 'User', 'rustdesk_id' => '123',
+        'last_seen_at' => '2026-07-13 12:00:00', 'heartbeat_secs' => 60, 'is_archived' => 0],
+]]);
+$selectedAgents = client_dashboard_find_agents($agentDatabase, 7);
+check(count($selectedAgents) === 1 && (int)$selectedAgents[0]['id'] === 11, 'valid client agent lookup returns its controlled rows');
+check($agentDatabase->statements[0]->boundParameters === [7], 'agent lookup binds the selected client ID');
+
+$source = file_get_contents(__DIR__ . '/../lib/client_dashboard.php') ?: '';
+check(str_contains($source, 'SELECT id, name FROM clients WHERE id = ? LIMIT 1'), 'client lookup binds the exact ID');
+check(str_contains($source, 'WHERE client_id = ? AND is_archived = 0'), 'agent lookup binds client and excludes archived rows');
+check(str_contains($source, '$statement->execute([$clientId])'), 'lookups execute with a bound value');
+foreach (['auth_token_hash', 'rustdesk_pass', 'key_value', 'public_ip', 'local_ip'] as $sensitiveColumn) {
+    check(!preg_match('/SELECT[^;]*\b' . preg_quote($sensitiveColumn, '/') . '\b/is', $source),
+        $sensitiveColumn . ' is absent from selected route fields');
+}
+
+echo "== Escaped desktop and responsive rendering ==\n";
+$renderGroups = [
+    '<img src=x onerror=alert(1)>' => [[
+        'id' => 11,
+        'display_name' => '<script>agent()</script>',
+        'hostname' => 'SAFE-HOST',
+        'last_user' => 'Alice & Bob',
+        'os_name' => 'Windows "Enterprise"',
+        'rustdesk_id' => '123456',
+        'last_seen_at' => '2026-07-13 12:00:00',
+        '_online' => true,
+        '_patch' => ['pending_count' => 1],
+    ]],
+];
+ob_start();
+render_client_dashboard_content(
+    ['id' => 7, 'name' => '<script>Client & Co</script>'],
+    $renderGroups,
+    1,
+    1,
+    true
+);
+$renderedHtml = (string)ob_get_clean();
+check(!str_contains($renderedHtml, '<script>'), 'client and device script markup is not rendered');
+check(str_contains($renderedHtml, '&lt;script&gt;Client &amp; Co&lt;/script&gt;'), 'client name is HTML-escaped');
+check(str_contains($renderedHtml, '&lt;img src=x onerror=alert(1)&gt;'), 'site name is HTML-escaped');
+check(str_contains($renderedHtml, '&lt;script&gt;agent()&lt;/script&gt;'), 'agent name is HTML-escaped');
+check(str_contains($renderedHtml, 'Alice &amp; Bob'), 'last user is HTML-escaped');
+check(str_contains($renderedHtml, 'Windows &quot;Enterprise&quot;'), 'operating system is attribute-safe escaped text');
+check(substr_count($renderedHtml, '<th>') === 7, 'desktop table exposes the seven approved controlled columns');
+check(str_contains($renderedHtml, 'aria-label="Client computer summary"'), 'summary has an accessible name');
+check(str_contains($renderedHtml, 'Back to full dashboard'), 'valid view includes the accessible return link');
+check(str_contains($renderedHtml, 'href="remote.php?id=11"'), 'existing allowed Remote In action is retained');
+
+ob_start();
+render_client_dashboard_content(['name' => 'Empty'], [], 0, 0, false);
+$emptyHtml = (string)ob_get_clean();
+check(str_contains($emptyHtml, 'No active computers are assigned to this client.'), 'valid client with no agents has a controlled empty state');
+check(!str_contains($emptyHtml, '<table'), 'zero-device client renders no empty interactive table');
+
+$renderSource = file_get_contents(__DIR__ . '/../lib/render.php') ?: '';
+$indexSource = file_get_contents(__DIR__ . '/../public/index.php') ?: '';
+$cssSource = file_get_contents(__DIR__ . '/../public/assets/css/app.css') ?: '';
+check(
+    str_contains($renderSource, "href=\"remote.php?id=<?= \$agentId ?>\"")
+        && str_contains($renderSource, "href=\"agent.php?id=<?= \$agentId ?>\""),
+    'client view reuses the existing bounded detail and Remote In destinations'
+);
+check(str_contains($indexSource, 'render_agent_patch_state('), 'full and client dashboards share patch-state rendering logic');
+check(str_contains($indexSource, 'agent_is_online_with_presence('), 'full and client dashboards share online-state logic');
+check(
+    preg_match('/@media\s*\(max-width:780px\)\s*\{[\s\S]*?\.page-head\s*\{[^}]*flex-direction:column/i', $cssSource) === 1,
+    'mobile breakpoint stacks the client heading and back link'
+);
+check(
+    preg_match('/@media\s*\(max-width:780px\)\s*\{[\s\S]*?\.grid\s*\{[^}]*display:block[^}]*overflow-x:auto/i', $cssSource) === 1,
+    'mobile breakpoint contains the device table in its own horizontal scroll area'
+);
+check(
+    str_contains($renderSource, 'btn-ghost') && str_contains($cssSource, '.btn-ghost'),
+    'back and device controls use existing responsive button styles'
+);
+
+echo "== CI and stable-route documentation ==\n";
+$workflowSource = file_get_contents(__DIR__ . '/../../.github/workflows/ci.yml') ?: '';
+$routeContractSource = file_get_contents(__DIR__ . '/../../docs/contracts/MILEPOST_CLIENT_DASHBOARD_ROUTE_V1.md') ?: '';
+$contractSource = file_get_contents(__DIR__ . '/../../docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md') ?: '';
+check(str_contains($workflowSource, 'php portal/tests/client_dashboard_test.php'), 'focused route suite runs in Milepost CI');
+check(str_contains($routeContractSource, 'client.php?id=<positive-client-id>'), 'dedicated contract documents the stable authenticated route');
+check(str_contains($contractSource, 'client.php?id=<positive-client-id>'), 'Mission Control boundary contract documents the stable route');
+
+echo "\nAssertions: " . ($pass + $fail) . ", passed: $pass, failed: $fail\n";
+if ($fail > 0) exit(1);
+echo "ALL $pass ASSERTIONS PASSED\n";
