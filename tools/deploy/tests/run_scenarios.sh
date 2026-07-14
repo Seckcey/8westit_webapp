@@ -48,11 +48,14 @@ make_repo() {
 }
 
 populate_live_from() { # <commit>
-  local c="$1" p app
+  local c="$1" p app mode
   LIVE="$WORK/live/webapp/portal"; PUBLIC="$WORK/live"
   rm -rf "$LIVE/lib" "$LIVE/public" "$LIVE/resources" "$LIVE/cron"; mkdir -p "$LIVE/lib" "$LIVE/public" "$LIVE/resources" "$LIVE/cron" "$LIVE/config"
+  # Mirror production: extract each file AND apply its git mode's executable bit (git show does not).
   while IFS= read -r -d '' p; do
     app="${p#portal/}"; mkdir -p "$LIVE/$(dirname "$app")"; ( cd "$REPO" && git show "$c:$p" ) > "$LIVE/$app"
+    mode="$( cd "$REPO" && git ls-tree "$c" -- "$p" | awk '{print $1}' )"
+    if [[ "$mode" == "100755" ]]; then chmod 0755 "$LIVE/$app"; else chmod 0644 "$LIVE/$app"; fi
   done < <( cd "$REPO" && git ls-tree -r -z --name-only "$c" -- portal/lib portal/public portal/resources portal/cron )
   printf '<?php return ["db_pass"=>"SUPER-SECRET-DO-NOT-PRINT-0000"];\n' > "$LIVE/config/config.php"
 }
