@@ -107,19 +107,20 @@ function Test-MpManifest {
     if (@('lite', 'full') -notcontains [string]$Manifest.variant) { return $false }
 
     # Trust anchor: the base the CMD supplied. The manifest cannot redirect us to another origin/path.
-    $base = $PortalBaseUrl.TrimEnd('/')
+    $trustedBase = ([string]$PortalBaseUrl).TrimEnd('/')
     $baseUri = $null
-    try { $baseUri = Assert-MpHttpsUrl $base } catch { return $false }
-    if ([string]$Manifest.portal_url -ne $base) { return $false }
-    if ([string]$Manifest.artifact_url -ne ($base + '/installer_artifact.php')) { return $false }
+    try { $baseUri = Assert-MpHttpsUrl $trustedBase } catch { return $false }
+    $expectedArtifactUrl = $trustedBase + '/installer_artifact.php'
+    if (([string]$Manifest.portal_url) -ne $trustedBase) { return $false }
+    if (([string]$Manifest.artifact_url) -ne $expectedArtifactUrl) { return $false }
     # Defensive re-parse of the artifact URL: https, no userinfo/query/fragment, exact host/port.
     $au = $null
     try { $au = Assert-MpHttpsUrl ([string]$Manifest.artifact_url) } catch { return $false }
-    if ($au.UserInfo -ne '') { return $false }
-    if ($au.Query -ne '') { return $false }
-    if ($au.Fragment -ne '') { return $false }
-    if ($au.Host -ne $baseUri.Host) { return $false }
-    if ($au.Port -ne $baseUri.Port) { return $false }
+    if (($au.UserInfo) -ne '') { return $false }
+    if (($au.Query) -ne '') { return $false }
+    if (($au.Fragment) -ne '') { return $false }
+    if (($au.Host) -ne ($baseUri.Host)) { return $false }
+    if (($au.Port) -ne ($baseUri.Port)) { return $false }
 
     # Strict JSON types for the Authenticode policy (do NOT accept a "false" string as truthy).
     $ac = $Manifest.authenticode

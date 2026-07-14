@@ -176,9 +176,10 @@ test('bootstrap URLs are bound to the ORIGINAL trusted portal base', () => {
   const boot = read(BOOT);
   const tm = boot.slice(boot.indexOf('function Test-MpManifest'));
   const body = tm.slice(0, tm.indexOf("\n}"));
-  assert.ok(/portal_url -ne \$base/.test(body), 'portal_url must equal the CMD-supplied base');
-  assert.ok(/artifact_url -ne \(\$base \+ '\/installer_artifact\.php'\)/.test(body), 'artifact_url must equal exactly <base>/installer_artifact.php');
-  assert.ok(/UserInfo -ne ''/.test(body) && /Query -ne ''/.test(body) && /Fragment -ne ''/.test(body),
+  assert.ok(/portal_url\)? -ne \$trustedBase/.test(body), 'portal_url must equal the CMD-supplied trusted base');
+  assert.ok(/artifact_url\)? -ne \$expectedArtifactUrl/.test(body) && /\$expectedArtifactUrl = \$trustedBase \+ '\/installer_artifact\.php'/.test(body),
+    'artifact_url must equal exactly <trusted base>/installer_artifact.php');
+  assert.ok(/UserInfo\)? -ne ''/.test(body) && /Query\)? -ne ''/.test(body) && /Fragment\)? -ne ''/.test(body),
     'the artifact URL must reject userinfo/query/fragment');
 });
 

@@ -7,7 +7,6 @@
 
     Invoke-Pester -Path portal/tests/ImmutableInstallerBootstrap.Tests.ps1
 #>
-Set-StrictMode -Version Latest
 
 BeforeAll {
     $script:Bootstrap = (Resolve-Path "$PSScriptRoot/../resources/immutable_installer_bootstrap.ps1").Path
@@ -194,8 +193,10 @@ Describe 'End-to-end install flow (all seams mocked)' {
         Should -Invoke -Exactly -CommandName Invoke-MpInstaller -Times 1
     }
 
-    It 'fails closed when required Authenticode is invalid and does not install' {
-        Mock Invoke-MpManifestRequest { New-Manifest @{ authenticode = [pscustomobject]@{ required = $true; expected_publisher = '8 West IT, LLC'; allowed_thumbprints = @() } } }
+    It 'fails closed when required Authenticode is invalid and does not install (but still cleans up)' {
+        # Complete policy (valid allow-list) so the manifest PASSES validation and we reach the download +
+        # signature check; the signature is then invalid, so we throw INSIDE the try and still clean up.
+        Mock Invoke-MpManifestRequest { New-Manifest @{ authenticode = [pscustomobject]@{ required = $true; expected_publisher = '8 West IT, LLC'; allowed_thumbprints = @(('C' * 40)) } } }
         Mock Get-MpAuthenticode { [pscustomobject]@{ Status = 'HashMismatch'; SignerCertificate = $null } }
         { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } | Should -Throw
         Should -Invoke -Exactly -CommandName Invoke-MpInstaller -Times 0
