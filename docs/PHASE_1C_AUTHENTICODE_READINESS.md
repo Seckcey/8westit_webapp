@@ -205,14 +205,18 @@ in this repo. None of this is procured or configured here.
 3. **Authorize the enrollment-delivery migration** (§14) — required before any signed installer can ship.
 4. **Wire `ci-gate` into a branch-protection required check** — a separate GitHub-settings decision.
 
-## 14. Exact next sprint — enrollment-delivery migration (required before wider rollout)
+## 14. Enrollment-delivery migration — IMPLEMENTED in Phase 1D (behind a default-off switch)
 
-Migrate production enrollment from **byte-patching** (`download.php`) to the **immutable `ENROLLKEY`
-property** contract (§8). Concretely: serve a single signed, unmutated MSI and deliver the per-client key
-via the install command / a companion mechanism that does not touch the MSI bytes; retire the placeholder
-patch on the production path; keep SHA-256 pinning. This is a runtime change to the portal and enrollment
-flow, so it is its own approval-gated sprint. Until it lands, signed installers cannot ship and the gate
-stays closed.
+This migration has since been implemented as **Phase 1D — Immutable Enrollment Delivery**
+([`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md)):
+`download.php` byte-patching is replaced (when `installer_delivery.mode = 'immutable'`) by a signed
+deployment-share token → short-lived install ticket → **verbatim** artifact stream → `msiexec
+ENROLLKEY=<key> PORTAL=<url>` contract (§8), which never touches the MSI bytes. The signing manifest
+remains **policy/classification only**; a separate **release artifact evidence record** supplies the
+release-specific size/SHA-256/signature that runtime delivery verifies against. It ships **DEFAULT-OFF**: production remains
+in **legacy** byte-patch mode until a separately-approved flip (Prompt 2). This removes the *delivery*
+blocker; **public-certificate procurement and production signing still block wider rollout, and the gate
+stays CLOSED.**
 
 ## 15. Failure, rollback, compromise, rotation, timestamps
 

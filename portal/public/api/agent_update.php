@@ -41,6 +41,11 @@ audit(null, (int)$agent['id'], 'agent_update', 'variant=' . $variant);
 
 // Stream the exact bytes the resolver hashed. readfile() avoids loading the (up to 24 MB) MSI
 // into memory.
+//
+// Phase 1D note (COMMENT ONLY — no behavior change): this self-update path already streams the MSI
+// VERBATIM (readfile, no byte-patching), exactly as the new immutable enrollment-delivery artifact
+// endpoint does. It is unaffected by the delivery mode and must stay verbatim so the agent's SHA-256
+// check against the resolver's hash keeps matching.
 header('Content-Type: application/x-msi');
 header('Content-Length: ' . filesize($tpl));
 header('X-Content-Type-Options: nosniff');

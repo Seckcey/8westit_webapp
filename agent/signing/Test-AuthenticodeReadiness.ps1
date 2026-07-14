@@ -144,6 +144,56 @@ try {
   }
   Ok 'digest evidence parses as SHA256 from real signtool output (exe + MSI)'
 
+  # 8c. Emit + validate the RELEASE ARTIFACT EVIDENCE file in the EXACT schema the portal consumes
+  #     (kind + schemaVersion + per-variant filename/size/SHA-256 + signature evidence). The signing
+  #     manifest authorizes the classification (first-party installer filename); the evidence file carries
+  #     the release-specific size/SHA/signature that runtime delivery verifies against. This is additive,
+  #     does NOT weaken any Phase 1C rule, is ephemeral (temp dir, cleaned up), and carries no secret.
+  #     Only the Lite MSI is built here (no RustDesk); the Full record would be emitted identically.
+  Step 'Emitting + validating the immutable-delivery artifact evidence (portal schema, manifest-anchored)'
+  $manifestObj = Get-Content (Join-Path $signingDir 'signing-manifest.json') -Raw | ConvertFrom-Json
+  $liteEntry = $manifestObj.artifacts | Where-Object {
+    $_.party -eq 'first-party' -and $_.type -eq 'msi' -and (Split-Path -Leaf $_.pathTemplate) -eq 'agent-template-lite.msi'
+  } | Select-Object -First 1
+  if (-not $liteEntry) { throw 'signing manifest has no first-party agent-template-lite.msi installer entry' }
+
+  $sig = Get-AuthenticodeSignature -LiteralPath $liteMsi
+  $tsStatus = 'none'
+  $record = [ordered]@{
+    variant   = 'lite'
+    filename  = Split-Path -Leaf $liteMsi
+    sizeBytes = [int]((Get-Item -LiteralPath $liteMsi).Length)
+    sha256    = ((Get-FileHash -LiteralPath $liteMsi -Algorithm SHA256).Hash.ToLowerInvariant())
+    signature = [ordered]@{
+      status          = [string]$sig.Status
+      signerSubject   = [string]$sig.SignerCertificate.Subject
+      thumbprint      = [string]$sig.SignerCertificate.Thumbprint
+      digestAlgorithm = 'SHA256'
+      timestamp       = $tsStatus
+    }
+  }
+  $evidence = [ordered]@{
+    kind           = 'milepost-immutable-artifact-evidence'
+    schemaVersion  = '1.0.0'
+    generatedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+    artifacts      = @($record)
+  }
+  # Validate the exact rules the portal enforces (id_validate_evidence_record / id_read_artifact_evidence).
+  if ($record.filename -ne (Split-Path -Leaf $liteEntry.pathTemplate)) { throw 'evidence filename does not match the manifest entry' }
+  if ($record.sizeBytes -le 0) { throw 'evidence size is not positive' }
+  if ($record.sha256 -notmatch '^[a-f0-9]{64}$') { throw 'evidence SHA-256 is malformed' }
+  if ($record.signature.thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw 'evidence signer thumbprint is malformed' }
+  foreach ($k in @('status', 'signerSubject', 'thumbprint', 'digestAlgorithm', 'timestamp')) {
+    if (-not $record.signature.Contains($k)) { throw "evidence signature is missing '$k'" }
+  }
+  $evidencePath = Join-Path $work 'immutable-artifact-evidence.json'
+  ($evidence | ConvertTo-Json -Depth 6) | Set-Content -Path $evidencePath -Encoding UTF8
+  $rrjson = Get-Content $evidencePath -Raw
+  foreach ($needle in @('password', 'privatekey', 'pfx', 'BEGIN PRIVATE KEY', 'enrollkey', 'client_secret')) {
+    if ($rrjson -match [regex]::Escape($needle)) { throw "evidence record contains forbidden material: $needle" }
+  }
+  Ok 'artifact evidence matches the portal schema, is manifest-anchored, and is secret-free'
+
   # 9. Receipt sanity: exists, parses, and carries NO secret material.
   Step 'Validating the receipt'
   if (-not (Test-Path $receipt)) { throw 'receipt not written' }

@@ -1,10 +1,22 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/installer_delivery.php';
 enforce_https();
 $user = require_login();
 
 $baseUrl = rtrim((string)cfg('base_url', ''), '/');
+
+// Deployment link builder. In immutable mode the link carries a signed SHARE token derived from the
+// row id (NEVER the raw enrollment key); in legacy mode it carries the key as before.
+$immutableDelivery = id_mode_is_immutable(cfg('installer_delivery'));
+$deployShareSubkey = $immutableDelivery ? id_derive_subkey((string)cfg('app_secret', '')) : '';
+$deployLink = static function (int $rowId, string $keyValue) use ($baseUrl, $immutableDelivery, $deployShareSubkey): string {
+    if ($immutableDelivery) {
+        return $baseUrl . '/download.php?t=' . id_make_share_token($deployShareSubkey, $rowId);
+    }
+    return $baseUrl . '/download.php?k=' . $keyValue;
+};
 
 // PRG: read + clear the typed flash and any freshly-created key id stashed by the last POST.
 $flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);          // ['ok'|'err', msg] or null
@@ -65,13 +77,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
-// GET: re-fetch the freshly-created key (by id) for the "Deployment ready" card.
+// GET: prepare the "Deployment ready" card for a freshly-created deployment. In immutable mode the link
+// is built from the row id (a share token), so the raw key is NOT fetched here at all; in legacy mode the
+// raw key is needed for the ?k= link.
 $newKey = '';
+$newReady = false;
 if ($newKeyId > 0) {
-    $s = db()->prepare('SELECT key_value FROM enrollment_keys WHERE id=?');
-    $s->execute([$newKeyId]);
-    $newKey = (string)($s->fetchColumn() ?: '');
+    if ($immutableDelivery) {
+        $s = db()->prepare('SELECT id FROM enrollment_keys WHERE id=?');
+        $s->execute([$newKeyId]);
+        $newReady = (bool)$s->fetchColumn();
+    } else {
+        $s = db()->prepare('SELECT key_value FROM enrollment_keys WHERE id=?');
+        $s->execute([$newKeyId]);
+        $newKey = (string)($s->fetchColumn() ?: '');
+        $newReady = ($newKey !== '');
+    }
 }
+$newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 
 $clients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
 $keys = db()->query(
@@ -85,11 +108,17 @@ layout_header('Agent Deployment', $user);
 <div class="page-head"><h2>Agent Deployment</h2></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
-<?php if ($newKey): $url = $baseUrl . '/download.php?k=' . $newKey; ?>
+<?php if ($newReady): $url = $newUrl; ?>
 <section class="card deploy-ready">
   <h3>✅ Deployment ready</h3>
+  <?php if ($immutableDelivery): ?>
+  <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
+     Download &amp; run the single <code>.cmd</code> — it downloads the verified installer and enrolls under
+     the client. No extra steps.</p>
+  <?php else: ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
      Download &amp; run the single <code>.msi</code> — it installs and auto-enrolls under the client. No extra steps.</p>
+  <?php endif; ?>
   <p class="muted small">After the install finishes, the computer appears on your Dashboard within a minute.</p>
   <div class="deploy-share">
     <div class="qr" id="qr-new"></div>
@@ -152,7 +181,7 @@ layout_header('Agent Deployment', $user);
     <thead><tr><th>Client</th><th>Site</th><th>Options</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($keys as $k):
-        $url = $baseUrl . '/download.php?k=' . $k['key_value'];
+        $url = $deployLink((int)$k['id'], (string)$k['key_value']);
         $expd = !empty($k['expires_at']);
         $expired = $expd && strtotime($k['expires_at'] . ' UTC') < time(); ?>
       <tr class="<?= $k['is_active'] ? '' : 'row-off' ?>">
@@ -198,7 +227,7 @@ layout_header('Agent Deployment', $user);
 (function(){
   // Inline QR for a freshly-created deployment.
   var qn = document.getElementById('qr-new');
-  if (qn && window.QRCode) new QRCode(qn, { text: <?= json_encode($newKey ? ($baseUrl.'/download.php?k='.$newKey) : '') ?>, width:180, height:180 });
+  if (qn && window.QRCode) new QRCode(qn, { text: <?= json_encode($newUrl) ?>, width:180, height:180 });
 
   // QR modal for any row.
   var modal = document.getElementById('qr-modal');

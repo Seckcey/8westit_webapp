@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS clients (
 -- --------------------------------------------------------
 -- Enrollment keys — pre-shared secrets baked into an agent MSI.
 -- An agent presents this once to enroll and receives its own token.
+--
+-- Phase 1D (immutable enrollment delivery) requires NO schema change: it reuses this table as-is.
+-- The signed deployment-share token and short-lived install ticket carry only this row's id (never
+-- the raw key_value); is_active + expires_at remain the authoritative revocation/expiry controls;
+-- use_count is still incremented only by api/enroll.php on actual enrollment.
 -- --------------------------------------------------------
 CREATE TABLE IF NOT EXISTS enrollment_keys (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
