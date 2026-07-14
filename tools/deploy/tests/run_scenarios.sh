@@ -111,23 +111,48 @@ craft_tree() { # <dir>
   write_meta "$T" "$C0" "$C1"
 }
 
-setup_git_origin() {
-  local R="$WORK/gitrepo" O="$WORK/origin.git"
-  git init -q --bare "$O"
-  git init -q "$R"
-  ( cd "$R" && git config user.email a@b.invalid && git config user.name a && git config commit.gpgsign false
-    printf 'x\n' > f.txt && git add -A && git commit -q -m init && git branch -M main && git remote add origin "$O" && git push -q origin main )
-  GREPO="$R"; GSHA="$( cd "$R" && git rev-parse HEAD )"
-}
+# A fixed, valid-looking github.sha for the gate tests. The gate scripts no longer touch git for the tip
+# (they read it from the REST API), so no throwaway git repo is required.
+GSHA="1111111111111111111111111111111111111111"
+# Fake `gh` distinguishing the two API endpoints by the request path:
+#   .../git/ref/heads/main       -> the main-tip lookup. GH_MAIN_TIP controls the outcome:
+#                                     unset    => API error (non-zero, no output)
+#                                     EMPTY    => empty output (exit 0, nothing printed)
+#                                     <value>  => that value (a valid or malformed SHA)
+#   .../actions/workflows/ci.yml/runs... -> jq over $GH_RUNS_JSON (needs jq; present on ubuntu CI)
 gh_stub() {
   mkdir -p "$WORK/bin"
   cat > "$WORK/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-jqexpr=""
-for ((i=1;i<=$#;i++)); do if [[ "${!i}" == "--jq" ]]; then j=$((i+1)); jqexpr="${!j}"; fi; done
-if [[ -n "$jqexpr" ]]; then jq -r "$jqexpr" < "$GH_RUNS_JSON"; else cat "$GH_RUNS_JSON"; fi
+url=""; jqexpr=""
+for ((i=1;i<=$#;i++)); do
+  case "${!i}" in
+    --jq) j=$((i+1)); jqexpr="${!j}" ;;
+    repos/*) url="${!i}" ;;
+  esac
+done
+case "$url" in
+  */git/ref/heads/main)
+    case "${GH_MAIN_TIP:-__unset__}" in
+      __unset__) exit 1 ;;
+      EMPTY)     printf ''; exit 0 ;;
+      *)         printf '%s\n' "$GH_MAIN_TIP" ;;
+    esac ;;
+  */actions/workflows/ci.yml/runs*)
+    jq -r "$jqexpr" < "$GH_RUNS_JSON" ;;
+  *) exit 1 ;;
+esac
 STUB
   chmod +x "$WORK/bin/gh"
+}
+# Run a gate script with the fake gh on PATH and the given main-tip. GH_TOKEN and META_PATH may be set in
+# the caller's environment (e.g. `META_PATH=... run_gate revalidate_after_approval.sh <tip>`).
+run_gate() { # <script> <GH_MAIN_TIP-value>
+  local script="$1" tip="$2"
+  GH_MAIN_TIP="$tip" GH_RUNS_JSON="${GH_RUNS_JSON:-$WORK/runs.json}" PATH="$WORK/bin:$PATH" \
+    GITHUB_REF=refs/heads/main GITHUB_SHA="$GSHA" GITHUB_REPOSITORY=o/r GH_TOKEN="${GH_TOKEN:-x}" \
+    EXPECTED_SHA="$GSHA" EXPECTED_CURRENT_SHA=0000000000000000000000000000000000000000 META_PATH="${META_PATH:-}" \
+    bash "$DEPLOY/$script"
 }
 
 # Copy the deploy tooling into a temp "install" dir with a script-local receiver.conf (built-in acceptance).
@@ -404,30 +429,70 @@ case "$SCEN" in
     pass ;;
 
   # ---------------------------------------------------------------------------------------------- #
-  # C2 — CI gate + post-approval revalidation
+  # C2 + private-repo main-tip hotfix — the gate reads the main tip via the REST API (no git fetch)
   # ---------------------------------------------------------------------------------------------- #
   gate_pass)
     command -v jq >/dev/null 2>&1 || skip_pass "jq unavailable"
-    setup_git_origin; gh_stub
+    gh_stub
     printf '{"workflow_runs":[{"head_sha":"%s","event":"push","run_started_at":"2020-01-01T00:00:00Z","conclusion":"success"}]}\n' "$GSHA" > "$WORK/runs.json"
-    out="$( cd "$GREPO" && GH_RUNS_JSON="$WORK/runs.json" PATH="$WORK/bin:$PATH" GITHUB_REF=refs/heads/main GITHUB_SHA="$GSHA" GITHUB_REPOSITORY=o/r GH_TOKEN=x EXPECTED_SHA="$GSHA" EXPECTED_CURRENT_SHA=0000000000000000000000000000000000000000 bash "$DEPLOY/validate_gate.sh" 2>&1 )" || fail "gate should PASS: $out"
+    out="$(run_gate validate_gate.sh "$GSHA" 2>&1)" || fail "gate should PASS on a matching API tip + green CI: $out"
     echo "$out" | grep -q "GATE OK" || fail "no GATE OK: $out"
+    pass ;;
+
+  gate_main_moved)
+    # A valid API tip that DIFFERS from github.sha refuses (fails at the tip check, before the CI lookup).
+    gh_stub
+    out="$(run_gate validate_gate.sh 2222222222222222222222222222222222222222 2>&1)" && fail "gate accepted a moved main tip"
+    echo "$out" | grep -qi "not the current tip" || fail "moved-tip not reported: $out"
+    pass ;;
+
+  gate_api_failure)
+    gh_stub
+    out="$(run_gate validate_gate.sh "" 2>&1)" && fail "gate accepted an API failure"   # unset GH_MAIN_TIP -> gh exits 1
+    echo "$out" | grep -qi "could not resolve" || fail "API failure not reported: $out"
+    pass ;;
+
+  gate_malformed_tip)
+    gh_stub
+    out="$(run_gate validate_gate.sh "deadbeef" 2>&1)" && fail "gate accepted a malformed (non-40-hex) tip"
+    echo "$out" | grep -qi "could not resolve" || fail "malformed tip not reported: $out"
+    pass ;;
+
+  gate_empty_tip)
+    gh_stub
+    out="$(run_gate validate_gate.sh "EMPTY" 2>&1)" && fail "gate accepted empty API output"
+    echo "$out" | grep -qi "could not resolve" || fail "empty output not reported: $out"
+    pass ;;
+
+  gate_no_token_leak)
+    command -v jq >/dev/null 2>&1 || skip_pass "jq unavailable"
+    gh_stub
+    printf '{"workflow_runs":[{"head_sha":"%s","event":"push","run_started_at":"2020-01-01T00:00:00Z","conclusion":"success"}]}\n' "$GSHA" > "$WORK/runs.json"
+    out="$(GH_TOKEN="SECRET-TOKEN-DO-NOT-PRINT-9999" run_gate validate_gate.sh "$GSHA" 2>&1)" || fail "gate should PASS: $out"
+    echo "$out" | grep -q "SECRET-TOKEN-DO-NOT-PRINT" && fail "the GH token leaked into gate output"
+    pass ;;
+
+  no_git_fetch_in_gates)
+    # The gate scripts must not EXECUTE `git fetch` (checkout carries no credentials). Strip full-line
+    # comments so a comment that merely mentions git fetch does not count.
+    grep -vE '^[[:space:]]*#' "$DEPLOY/validate_gate.sh" | grep -q "git fetch" && fail "validate_gate.sh still runs git fetch"
+    grep -vE '^[[:space:]]*#' "$DEPLOY/revalidate_after_approval.sh" | grep -q "git fetch" && fail "revalidate_after_approval.sh still runs git fetch"
+    grep -q "mp_get_remote_main_tip" "$DEPLOY/validate_gate.sh" || fail "validate_gate.sh must use the REST main-tip helper"
+    grep -q "mp_get_remote_main_tip" "$DEPLOY/revalidate_after_approval.sh" || fail "revalidate must use the REST main-tip helper"
     pass ;;
 
   latest_ci_failed)
     command -v jq >/dev/null 2>&1 || skip_pass "jq unavailable"
-    setup_git_origin; gh_stub
+    gh_stub
     printf '{"workflow_runs":[{"head_sha":"%s","event":"push","run_started_at":"2020-01-01T00:00:00Z","conclusion":"success"},{"head_sha":"%s","event":"push","run_started_at":"2020-01-02T00:00:00Z","conclusion":"failure"}]}\n' "$GSHA" "$GSHA" > "$WORK/runs.json"
-    ( cd "$GREPO" && GH_RUNS_JSON="$WORK/runs.json" PATH="$WORK/bin:$PATH" GITHUB_REF=refs/heads/main GITHUB_SHA="$GSHA" GITHUB_REPOSITORY=o/r GH_TOKEN=x EXPECTED_SHA="$GSHA" EXPECTED_CURRENT_SHA=0000000000000000000000000000000000000000 bash "$DEPLOY/validate_gate.sh" >/dev/null 2>&1 ) && fail "gate accepted a newer FAILED run"
+    run_gate validate_gate.sh "$GSHA" >/dev/null 2>&1 && fail "gate accepted a newer FAILED run (tip ok, CI red)"
     pass ;;
 
   post_approval_drift)
-    command -v jq >/dev/null 2>&1 || skip_pass "jq unavailable"
-    setup_git_origin; gh_stub
-    printf '{"workflow_runs":[{"head_sha":"%s","event":"push","run_started_at":"2020-01-01T00:00:00Z","conclusion":"success"}]}\n' "$GSHA" > "$WORK/runs.json"
+    gh_stub
     printf '{ "targetSha":"%s","expectedCurrentSha":"0000000000000000000000000000000000000000" }\n' "$GSHA" > "$WORK/meta.json"
-    ( cd "$GREPO" && printf 'y\n' >> f.txt && git commit -qam more && git push -q origin main )
-    out="$( cd "$GREPO" && GH_RUNS_JSON="$WORK/runs.json" PATH="$WORK/bin:$PATH" GITHUB_REF=refs/heads/main GITHUB_SHA="$GSHA" GITHUB_REPOSITORY=o/r GH_TOKEN=x EXPECTED_SHA="$GSHA" EXPECTED_CURRENT_SHA=0000000000000000000000000000000000000000 META_PATH="$WORK/meta.json" bash "$DEPLOY/revalidate_after_approval.sh" 2>&1 )" && fail "revalidation accepted a stale tip"
+    # The API reports a DIFFERENT current main tip -> revalidation refuses before touching SSH.
+    out="$(META_PATH="$WORK/meta.json" run_gate revalidate_after_approval.sh 3333333333333333333333333333333333333333 2>&1)" && fail "revalidation accepted a stale tip"
     echo "$out" | grep -qi "no longer the tip" || fail "tip-drift not reported: $out"
     pass ;;
 

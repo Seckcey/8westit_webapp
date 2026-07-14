@@ -502,6 +502,26 @@ mp_validate_https_base_url() { # <url>
 }
 
 # ===================================================================================================
+# Private-repo main-tip lookup (hotfix). The workflow checks out with persist-credentials:false, so
+# `git fetch origin main` cannot authenticate to a PRIVATE repository. Resolve refs/heads/main through
+# the authenticated GitHub REST API instead, using the already-present read-only GH_TOKEN. This never
+# touches git remotes or credential config, and never prints the token.
+# ===================================================================================================
+
+# Echo the current tip commit SHA of refs/heads/main via `gh api`, or die. Fails closed on an invalid
+# repository name, a missing gh CLI, an API error, and empty/malformed/multi-value/non-SHA output.
+mp_get_remote_main_tip() { # <owner/repo>
+  local repo="$1" sha
+  [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || mp_die "main-tip lookup: invalid repository name '$repo'"
+  command -v gh >/dev/null 2>&1 || mp_die "main-tip lookup: gh CLI is required"
+  # Exact single-ref endpoint (GET /repos/{owner}/{repo}/git/ref/heads/main); .object.sha is the tip commit.
+  sha="$(gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)"
+  # Require EXACTLY one lowercase 40-hex SHA and nothing else (a multi-line/garbage value fails this).
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || mp_die "main-tip lookup: could not resolve refs/heads/main via the GitHub API (empty, malformed, or API error)"
+  printf '%s\n' "$sha"
+}
+
+# ===================================================================================================
 # C2 — CI-status gate (latest completed push run must be success)
 # ===================================================================================================
 

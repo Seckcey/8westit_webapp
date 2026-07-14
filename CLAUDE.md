@@ -187,8 +187,11 @@ stale.** Production installer template filenames are exactly `agent-template-ful
   `portal/config/config.php`.** Never point them at the live DB; always delete the temp config afterward.
 - **Production deployment is a SEPARATE, manual workflow** (`.github/workflows/deploy-production.yml`,
   Phase 1E) — `ci.yml` stays completely test-only. The deploy workflow is `workflow_dispatch`-only,
-  main-only, deploys `github.sha` behind the exact-SHA + green-push-CI gate and the protected
-  `milepost-production` environment (required reviewer, branch=main), and streams the release to a
+  main-only, deploys `github.sha` behind the exact-SHA + green-push-CI gate (the `main` tip is read via the
+  authenticated GitHub REST API, since the checkout uses `persist-credentials: false`) and the
+  `milepost-production` environment (secrets/variables scoped to the environment, deployment branch limited
+  to `main`; the current private-repo plan does **not** expose a required-reviewer rule, so there is no
+  independent reviewer gate), and streams the release to a
   **restricted SSH forced command** on HostGator. It deploys only `portal/{lib,public,resources,cron}`;
   it **never** touches `config.php`, installers, `db/`/migrations, the database, or a feature flag, and it
   auto-rolls-back on failure. Environment/secrets/SSH-key/receiver are configured by Frankie, not in the

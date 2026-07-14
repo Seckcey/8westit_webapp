@@ -20,9 +20,10 @@ source "$HERE/lib.sh"
 [[ "$EXPECTED_CURRENT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "REFUSED: expected_current_sha is not a 40-hex commit"; exit 1; }
 [[ "$EXPECTED_SHA" == "$GITHUB_SHA" ]] || { echo "REFUSED: expected_sha != github.sha"; exit 1; }
 
-# Re-confirm github.sha is STILL the current tip of origin/main (nobody pushed while we waited).
-git fetch --quiet origin main
-TIP="$(git rev-parse FETCH_HEAD)"
+# Re-confirm github.sha is STILL the current tip of origin/main (nobody pushed while we waited). Resolved
+# via the authenticated REST API — the checkout uses persist-credentials:false, so `git fetch` cannot
+# authenticate to a private repo. No git remotes/credentials are touched.
+TIP="$(mp_get_remote_main_tip "$GITHUB_REPOSITORY")" || { echo "REFUSED: could not resolve the current main tip via the GitHub API"; exit 1; }
 [[ "$TIP" == "$GITHUB_SHA" ]] || { echo "REFUSED: github.sha ($GITHUB_SHA) is no longer the tip of origin/main ($TIP) — main moved during approval"; exit 1; }
 
 # The LATEST completed push-CI run for this SHA must be success (a failure after an older success refuses).
