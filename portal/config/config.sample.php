@@ -194,12 +194,24 @@ return [
     ],
 
     // --- Automation & self-healing (Phase 4) ---
-    // HARD KILL-SWITCH — DEFAULT OFF. While false, cron/automation_run.php does nothing: an OPEN alert
-    // never auto-runs a script. Turn on ONLY after you've reviewed your automations (they run scripts
-    // as SYSTEM on the alerting device). Per-automation is_enabled + cooldown + daily-cap add further
-    // guardrails. Add the 1-min cron: * * * * * …/cron/automation_run.php
+    // TWO INDEPENDENT HARD KILL-SWITCHES — BOTH DEFAULT OFF, BOTH FAIL CLOSED (missing or malformed = off).
+    // They gate two different execution paths and neither implies the other:
+    //
+    //   'enabled'           → event-driven automatic fixes / self-healing (cron/automation_run.php).
+    //                         While false, an OPEN alert never auto-runs a script.
+    //   'scheduled_enabled' → scheduled-script dispatch ONLY (cron/script_dispatch.php). While false, that
+    //                         dispatcher exits before touching the database: no schedule is queried, claimed,
+    //                         stamped, or dispatched — even one whose own status shows On.
+    //
+    // Both run scripts as SYSTEM on the target device. TURNING EITHER ONE ON IS A RELEASE and requires Mary +
+    // Frankie approval — it ships a previously-unreviewed execution surface and is NOT a Phase 4A sign-off.
+    // Per-row is_enabled + cooldown + daily-cap are additional guardrails BELOW these gates, not substitutes:
+    // a row can never be turned on while its master gate is off (portal/lib/scripts.php). Crons (1-min):
+    //   * * * * * …/cron/automation_run.php      (needs 'enabled')
+    //   * * * * * …/cron/script_dispatch.php     (needs 'scheduled_enabled')
     'automation' => [
-        'enabled' => false,  // master gate for event-driven automations / self-healing
+        'enabled'           => false,  // master gate for event-driven automations / self-healing
+        'scheduled_enabled' => false,  // master gate for scheduled-script dispatch (Phase 4A.2)
     ],
 
     // --- Automation Assistant — AI-Assisted Scripting (Phase 4) ---

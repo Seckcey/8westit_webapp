@@ -208,10 +208,18 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 - **Single-developer repo.** Branch off `main`; commit; open a PR. **Commit and push only when asked.**
   End commit messages with a `Co-Authored-By: Claude …` line.
 - **Kill-switches are the safety model.** Advanced subsystems ship behind DEFAULT-OFF `config.php` switches
-  (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `ai.enabled`, `tools.enabled`,
-  `workspace.enabled`, `agent_update.enabled`, `realtime.enabled`). **Code presence ≠ running feature.**
-  **Flipping a switch is a release** — it ships a previously-unreviewed surface. Treat it as one, and get
-  approval first.
+  (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`,
+  `ai.enabled`, `tools.enabled`, `workspace.enabled`, `agent_update.enabled`, `realtime.enabled`).
+  **Code presence ≠ running feature.** **Flipping a switch is a release** — it ships a previously-unreviewed
+  surface. Treat it as one, and get approval first.
+- **Creating or editing a schedule or automation must NEVER activate it.** A new row always saves OFF
+  (whatever the form or a crafted POST submits), and an edit must never write `is_enabled`. Activation is a
+  **separate, explicit toggle**, and that toggle is refused server-side unless its master switch is on
+  (`automation.scheduled_enabled` for scheduled scripts, `automation.enabled` for event-driven fixes).
+  Turning something **OFF is always permitted**, regardless of the master switch — containment must never be
+  blocked. A browser confirmation is an operator speed bump, never the boundary. This rule exists because a
+  pre-checked "Enabled" box and an enabled-by-default save path put an unreviewed automation into production.
+  Rationale: [`docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`](docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md).
 - **Mary + Frankie approve** feature work, switch flips, identity/tenancy decisions, and rollout.
 - **A destructive or outward-facing action needs explicit approval**: production access, migrations,
   deploys, agent rollout, secret rotation, endpoint enrollment, remote commands.

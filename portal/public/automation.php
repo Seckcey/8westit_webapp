@@ -36,8 +36,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $sid = (int)($_POST['id'] ?? 0);
             if ($sid > 0) { schedule_delete($sid); audit((int)$user['id'], null, 'schedule_delete', "schedule#$sid"); $_SESSION['mp_flash'] = ['ok', 'Schedule deleted.']; }
         } elseif ($action === 'schedule_toggle') {
+            // Phase 4A.2: the ONLY activation path, and it is master-gated server-side. Audit only a
+            // transition that actually happened ($r['changed']); a same-state request is a confirmed no-op —
+            // truthful "already" copy, and NO audit entry, so the trail never claims a change that didn't occur.
             $sid = (int)($_POST['id'] ?? 0);
-            if ($sid > 0) { schedule_set_enabled($sid, !empty($_POST['on'])); $_SESSION['mp_flash'] = ['ok', 'Schedule updated.']; }
+            $on  = !empty($_POST['on']);
+            if ($sid > 0) {
+                $r = schedule_set_enabled($sid, $on);
+                if ($r['ok'] && !empty($r['changed'])) {
+                    audit((int)$user['id'], null, 'schedule_toggle', 'schedule#' . $sid . ($on ? ' enabled' : ' disabled'));
+                    $_SESSION['mp_flash'] = ['ok', $on ? 'Schedule turned on.' : 'Schedule turned off.'];
+                } elseif ($r['ok']) {
+                    $_SESSION['mp_flash'] = ['ok', $on ? 'Schedule was already on. No change was made.' : 'Schedule was already off. No change was made.'];
+                } else {
+                    $_SESSION['mp_flash'] = ['err', (string)($r['error'] ?? 'Update failed.')];
+                }
+            }
         } elseif ($action === 'automation_save') {
             $r = automation_save($_POST, (int)$user['id']);
             if ($r['ok']) { audit((int)$user['id'], null, 'automation_save', 'automation#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Automation saved.']; }
@@ -46,8 +60,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $aid = (int)($_POST['id'] ?? 0);
             if ($aid > 0) { automation_delete($aid); audit((int)$user['id'], null, 'automation_delete', "automation#$aid"); $_SESSION['mp_flash'] = ['ok', 'Automation deleted.']; }
         } elseif ($action === 'automation_toggle') {
+            // Phase 4A.2: the ONLY activation path, and it is master-gated server-side. Audit only a
+            // transition that actually happened ($r['changed']); a same-state request is a confirmed no-op —
+            // truthful "already" copy, and NO audit entry, so the trail never claims a change that didn't occur.
             $aid = (int)($_POST['id'] ?? 0);
-            if ($aid > 0) { automation_set_enabled($aid, !empty($_POST['on'])); $_SESSION['mp_flash'] = ['ok', 'Automation updated.']; }
+            $on  = !empty($_POST['on']);
+            if ($aid > 0) {
+                $r = automation_set_enabled($aid, $on);
+                if ($r['ok'] && !empty($r['changed'])) {
+                    audit((int)$user['id'], null, 'automation_toggle', 'automation#' . $aid . ($on ? ' enabled' : ' disabled'));
+                    $_SESSION['mp_flash'] = ['ok', $on ? 'Automatic fix turned on.' : 'Automatic fix turned off.'];
+                } elseif ($r['ok']) {
+                    $_SESSION['mp_flash'] = ['ok', $on ? 'Automatic fix was already on. No change was made.' : 'Automatic fix was already off. No change was made.'];
+                } else {
+                    $_SESSION['mp_flash'] = ['err', (string)($r['error'] ?? 'Update failed.')];
+                }
+            }
         } elseif ($action === 'playbook_add') {
             $key = (string)($_POST['key'] ?? '');
             $tpl = null;
@@ -69,9 +97,14 @@ $scripts     = scripts_list();
 $schedules   = schedules_list();
 $automations = automations_list();
 $templates   = automation_playbook_templates();
-// Read-only Phase 4A readiness view. Reads only the non-secret automation.enabled / ai.enabled gates;
-// touches no database, enables nothing, and contacts no AI provider (see lib/automation.php).
+// Read-only Phase 4A readiness view. Reads only the non-secret automation.enabled /
+// automation.scheduled_enabled / ai.enabled gates; touches no database, enables nothing, and contacts no AI
+// provider (see lib/automation.php). The two master gates also drive the banners below — the display is
+// informational, and the SERVER-SIDE gate in schedule_set_enabled()/automation_set_enabled() is what
+// actually refuses an activation.
 $readiness   = phase4_readiness_snapshot();
+$eventGateOn = automation_enabled();
+$schedGateOn = scheduled_scripts_enabled();
 $readyMeta   = [
     'audit_pending'      => ['Audit pending', 'tag-st-acked'],
     'gate_off'           => ['Switch off', ''],
@@ -127,7 +160,7 @@ layout_header('Automatic Fixes', $user);
   </table>
 </section>
 
-<?php if (automation_enabled()): ?>
+<?php if ($eventGateOn): ?>
   <div class="mp-panel is-warn">
     <div class="mp-panel-title">Event-driven automatic fixes: master switch is ON</div>
     <div class="mp-panel-sub">When an alert matches a rule below, Milepost can run a saved fix on its own. This switch is an operational control only — it is not a Phase 4A production sign-off (see the readiness panel above).</div>
@@ -135,10 +168,28 @@ layout_header('Automatic Fixes', $user);
 <?php else: ?>
   <div class="mp-panel is-warn">
     <div class="mp-panel-title">Event-driven automatic fixes: master switch is OFF</div>
-    <div class="mp-panel-sub">You can set up rules below and they'll be saved, but none run on their own until an administrator turns the switch on. Scheduled tasks use a separate mechanism; both are still pending Phase 4A review (see the readiness panel above).
+    <div class="mp-panel-sub">You can set up rules below and they'll be saved, but none run on their own — and while this switch is off, an automatic fix cannot even be turned on. Turning one off always works.
       <span class="muted small">Administrator: the switch is <code>automation.enabled</code>; enabling it is a release, not a Phase 4A sign-off.</span></div>
   </div>
 <?php endif; ?>
+
+<?php if ($schedGateOn): ?>
+  <div class="mp-panel is-warn">
+    <div class="mp-panel-title">Scheduled tasks: master switch is ON</div>
+    <div class="mp-panel-sub">The scheduled-task dispatcher can run saved scripts on the schedules below. This switch is an operational control only — the dispatcher is still Phase 4A-unverified and is not production-approved (see the readiness panel above).</div>
+  </div>
+<?php else: ?>
+  <div class="mp-panel is-warn">
+    <div class="mp-panel-title">Scheduled tasks: master switch is OFF</div>
+    <div class="mp-panel-sub">No schedule can run — not even one whose status below shows On — and while this switch is off, a schedule cannot be turned on. Turning one off always works.
+      <span class="muted small">Administrator: the switch is <code>automation.scheduled_enabled</code>; enabling it is a release, not a Phase 4A sign-off.</span></div>
+  </div>
+<?php endif; ?>
+
+<div class="mp-panel is-info">
+  <div class="mp-panel-title">Saving never turns anything on</div>
+  <div class="mp-panel-sub">Creating or editing a scheduled task or an automatic fix always leaves it Off, and editing an existing one never changes whether it is on. Turning something on is a separate, deliberate action — and it is refused while the matching master switch above is off.</div>
+</div>
 
 <section class="card">
   <div class="card-head"><h3>Reusable repair scripts</h3></div>
@@ -219,7 +270,10 @@ layout_header('Automatic Fixes', $user);
           <td>
             <span class="tag <?= $sc['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $sc['is_enabled'] ? 'On' : 'Off' ?></span>
             <?php if ($isAdmin): ?>
-            <form method="post" style="display:inline">
+            <!-- Turning ON asks for confirmation (it can run scripts as SYSTEM). Turning OFF is immediate.
+                 The confirm is a speed bump for the operator, NOT the security boundary — the master-gate
+                 check in schedule_set_enabled() is what actually refuses an activation. -->
+            <form method="post" style="display:inline"<?= $sc['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'scheduled task\')"' ?>>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="schedule_toggle"><input type="hidden" name="id" value="<?= (int)$sc['id'] ?>"><input type="hidden" name="on" value="<?= $sc['is_enabled'] ? '0' : '1' ?>">
               <button class="btn-sm btn-ghost"><?= $sc['is_enabled'] ? 'Turn off' : 'Turn on' ?></button>
             </form>
@@ -266,12 +320,11 @@ layout_header('Automatic Fixes', $user);
         <?php foreach ($DOW as $i => $d): ?><option value="<?= $i ?>"><?= $d ?></option><?php endforeach; ?>
       </select></label>
       <label id="sc-int-wrap" hidden>Every (min)<input type="number" name="interval_min" id="sc-int" value="60" min="1" style="width:90px"></label>
-      <input type="hidden" name="is_enabled" value="0">
-      <label class="chk"><input type="checkbox" name="is_enabled" id="sc-enabled" value="1" checked> Enabled</label>
     </div>
     <div class="rule-editor-actions">
       <button class="btn-sm btn-primary">Save schedule</button>
       <button type="button" class="btn-sm btn-ghost" onclick="scReset()">Clear</button>
+      <span class="muted small">New and edited schedules stay Off. Review the saved schedule, then use the separate Turn on action.</span>
     </div>
   </form>
   </details>
@@ -301,7 +354,9 @@ layout_header('Automatic Fixes', $user);
           <td>
             <span class="tag <?= $au['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $au['is_enabled'] ? 'On' : 'Off' ?></span>
             <?php if ($isAdmin): ?>
-            <form method="post" style="display:inline"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
+            <!-- Turning ON confirms; turning OFF is immediate. The server-side master gate in
+                 automation_set_enabled() is the real boundary — never this confirm. -->
+            <form method="post" style="display:inline"<?= $au['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'automatic fix\')"' ?>><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
             <?php endif; ?>
           </td>
           <?php if ($isAdmin): ?>
@@ -336,13 +391,11 @@ layout_header('Automatic Fixes', $user);
     <div class="rule-editor-row">
       <label>Wait between runs (min)<input type="number" name="cooldown_min" id="au-cool" value="60" min="0" style="width:90px"></label>
       <label>Max per day<input type="number" name="max_per_day" id="au-max" value="10" min="0" style="width:80px"></label>
-      <input type="hidden" name="is_enabled" value="0">
-      <label class="chk"><input type="checkbox" name="is_enabled" id="au-enabled" value="1" checked> Enabled</label>
     </div>
     <div class="rule-editor-actions">
       <button class="btn-sm btn-primary">Save automation</button>
       <button type="button" class="btn-sm btn-ghost" onclick="auReset()">Clear</button>
-      <span class="muted small">Runs at most once per alert. The wait time limits how often it can run again on the same computer.</span>
+      <span class="muted small">New and edited automatic fixes stay Off. Review the saved rule, then use the separate Turn on action. Runs at most once per alert; the wait time limits how often it can run again on the same computer.</span>
     </div>
   </form>
   </details>
@@ -396,11 +449,17 @@ var SCOPES = <?= json_encode($scopes, JSON_UNESCAPED_SLASHES) ?>;
 function scOpts(t){return {client:SCOPES.clients,site:SCOPES.sites,group:SCOPES.groups,device:SCOPES.agents}[t]||[];}
 function scFillTarget(sel){var t=document.getElementById('sc-scope-type').value,w=document.getElementById('sc-target-wrap'),s=document.getElementById('sc-scope-id');if(t==='global'){w.hidden=true;return;}w.hidden=false;s.innerHTML='';scOpts(t).forEach(function(o){var op=document.createElement('option');op.value=o.id;op.textContent=o.name;s.appendChild(op);});if(sel)s.value=sel;}
 function scToggle(){var r=document.getElementById('sc-rec').value;document.getElementById('sc-time-wrap').hidden=(r==='interval');document.getElementById('sc-dow-wrap').hidden=(r!=='weekly');document.getElementById('sc-int-wrap').hidden=(r!=='interval');}
-function editSched(s){var _a=document.getElementById('sched-adv');if(_a)_a.open=true;document.getElementById('sc-id').value=s.id;document.getElementById('sc-script').value=s.script_id;document.getElementById('sc-name').value=s.name||'';document.getElementById('sc-scope-type').value=s.scope_type;scFillTarget(s.scope_id||'');document.getElementById('sc-rec').value=s.recurrence;document.getElementById('sc-at').value=s.at_time||'02:00';document.getElementById('sc-dow').value=s.dow||0;document.getElementById('sc-int').value=s.interval_min||60;document.getElementById('sc-enabled').checked=!!s.is_enabled;scToggle();document.getElementById('sched-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
-function scReset(){document.getElementById('sc-id').value='';document.getElementById('sc-name').value='';document.getElementById('sc-scope-type').value='global';scFillTarget();document.getElementById('sc-rec').value='daily';document.getElementById('sc-at').value='02:00';document.getElementById('sc-enabled').checked=true;scToggle();}
+/* Phase 4A.2: enablement is NOT an editor field. The editors never read, set, or submit is_enabled — a
+   save cannot turn anything on, and Clear cannot default a new row to enabled. On/off is only ever the
+   separate, master-gated Turn on / Turn off action. */
+function editSched(s){var _a=document.getElementById('sched-adv');if(_a)_a.open=true;document.getElementById('sc-id').value=s.id;document.getElementById('sc-script').value=s.script_id;document.getElementById('sc-name').value=s.name||'';document.getElementById('sc-scope-type').value=s.scope_type;scFillTarget(s.scope_id||'');document.getElementById('sc-rec').value=s.recurrence;document.getElementById('sc-at').value=s.at_time||'02:00';document.getElementById('sc-dow').value=s.dow||0;document.getElementById('sc-int').value=s.interval_min||60;scToggle();document.getElementById('sched-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
+function scReset(){document.getElementById('sc-id').value='';document.getElementById('sc-name').value='';document.getElementById('sc-scope-type').value='global';scFillTarget();document.getElementById('sc-rec').value='daily';document.getElementById('sc-at').value='02:00';scToggle();}
 function auFillTarget(sel){var t=document.getElementById('au-scope-type').value,w=document.getElementById('au-target-wrap'),s=document.getElementById('au-scope-id');if(t==='global'){w.hidden=true;return;}w.hidden=false;s.innerHTML='';scOpts(t).forEach(function(o){var op=document.createElement('option');op.value=o.id;op.textContent=o.name;s.appendChild(op);});if(sel)s.value=sel;}
-function editAuto(a){var _a=document.getElementById('auto-adv');if(_a)_a.open=true;document.getElementById('au-id').value=a.id;document.getElementById('au-name').value=a.name||'';document.getElementById('au-rule').value=a.match_rule||'';document.getElementById('au-sev').value=a.match_severity||'any';document.getElementById('au-script').value=a.script_id;document.getElementById('au-scope-type').value=a.scope_type;auFillTarget(a.scope_id||'');document.getElementById('au-cool').value=a.cooldown_min;document.getElementById('au-max').value=a.max_per_day;document.getElementById('au-enabled').checked=!!a.is_enabled;document.getElementById('auto-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
-function auReset(){document.getElementById('au-id').value='';document.getElementById('au-name').value='';document.getElementById('au-rule').value='';document.getElementById('au-sev').value='any';document.getElementById('au-scope-type').value='global';auFillTarget();document.getElementById('au-cool').value=60;document.getElementById('au-max').value=10;document.getElementById('au-enabled').checked=true;}
+function editAuto(a){var _a=document.getElementById('auto-adv');if(_a)_a.open=true;document.getElementById('au-id').value=a.id;document.getElementById('au-name').value=a.name||'';document.getElementById('au-rule').value=a.match_rule||'';document.getElementById('au-sev').value=a.match_severity||'any';document.getElementById('au-script').value=a.script_id;document.getElementById('au-scope-type').value=a.scope_type;auFillTarget(a.scope_id||'');document.getElementById('au-cool').value=a.cooldown_min;document.getElementById('au-max').value=a.max_per_day;document.getElementById('auto-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
+function auReset(){document.getElementById('au-id').value='';document.getElementById('au-name').value='';document.getElementById('au-rule').value='';document.getElementById('au-sev').value='any';document.getElementById('au-scope-type').value='global';auFillTarget();document.getElementById('au-cool').value=60;document.getElementById('au-max').value=10;}
+/* Turning ON only. Turning OFF never asks. This is an operator speed bump, not a security boundary — the
+   server refuses an activation whose master switch is off, whatever the browser does. */
+function confirmEnable(kind){return confirm('Turn this '+kind+' on?\n\nIt can run a saved script as SYSTEM (full administrator rights) on every device in its scope, without anyone approving each run.\n\nIt still cannot run unless its master switch is on.');}
 if(document.getElementById('sc-rec'))scToggle();
 </script>
 <?php layout_footer();

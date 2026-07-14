@@ -269,26 +269,32 @@ test('the Phase 1E doc records the successful first controlled bootstrap', () =>
 
 /* ── 5. PR #9 non-overlap: this sprint's diff is self-contained ───────────────────────────────────── */
 
-test('Phase 4A.1 diff is self-contained and does not overlap PR #9 (scoped to this sprint)', (t) => {
+test('PR #9 (the preserved client-dashboard work) never leaks into an automation change set', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable — cannot determine the change set'); return; }
 
-  // This containment applies only while THIS sprint's own change is under evaluation (its audit doc is in
-  // the diff). On unrelated future PRs the audit doc is not in the diff, so this test is inert and cannot
-  // break them. It proves PR #9's client-dashboard files are not part of this sprint's diff.
-  const AUDIT_DOC = 'docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md';
-  if (!changed.includes(AUDIT_DOC)) { t.skip('not the Phase 4A.1 change set'); return; }
-
-  const ALLOWED = [
-    /^portal\/lib\/automation\.php$/,
-    /^portal\/public\/automation\.php$/,
-    /^portal\/tests\/phase4_readiness_test\.php$/,
-    /^tests\/repo\/phase4_readiness_audit\.test\.js$/,
-    /^docs\/PHASE_4A1_AUTOMATION_READINESS_AUDIT\.md$/,
-    /^docs\/MILEPOST_PRODUCT_ROADMAP\.md$/,
-    /^docs\/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT\.md$/,
+  // WHY THIS REPLACED A SPRINT-SCOPED ALLOW-LIST.
+  //
+  // This test used to assert "the change set contains ONLY Phase 4A.1's seven files", triggered by the
+  // presence of the 4A.1 audit doc. That framing is only ever satisfiable by the 4A.1 PR itself, and its
+  // trigger was a LIVING document that later slices must append to (Phase 4A.2 adds a post-release
+  // closeout). So on the very next sprint it fired and demanded that sprint's files appear in 4A.1's
+  // allow-list — a guaranteed false failure that says nothing about PR #9. Re-pointing the trigger at
+  // another 4A.1 file merely moves the problem to whichever sprint next touches that file.
+  //
+  // The DURABLE property this test actually exists to protect — stated in its own original name — is that
+  // PR #9's preserved client-dashboard work never gets dragged into an automation sprint's diff. That is
+  // sprint-agnostic, so it is asserted unconditionally here and can never false-fail honest work.
+  //
+  // These four files exist ONLY on PR #9's branch. Their appearance in any change set on this branch means
+  // PR #9 content has been pulled in.
+  const PR9_EXCLUSIVE = [
+    'portal/lib/client_dashboard.php',
+    'portal/public/client.php',
+    'portal/tests/client_dashboard_test.php',
+    'docs/contracts/MILEPOST_CLIENT_DASHBOARD_ROUTE_V1.md',
   ];
-  const outside = changed.filter((f) => !ALLOWED.some((re) => re.test(f)));
-  assert.deepEqual(outside, [],
-    'Phase 4A.1 must touch only its declared files; PR #9 / other content must not appear:\n  ' + outside.join('\n  '));
+  const leaked = changed.filter((f) => PR9_EXCLUSIVE.includes(f));
+  assert.deepEqual(leaked, [],
+    'PR #9 content must not appear in this change set (it is preserved, separate, approval-gated work):\n  ' + leaked.join('\n  '));
 });

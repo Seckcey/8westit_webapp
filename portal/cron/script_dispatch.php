@@ -20,6 +20,16 @@ if (PHP_SAPI !== 'cli') {
 require_once __DIR__ . '/../lib/scripts.php';
 
 $line  = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
+
+// Phase 4A.2 MASTER GATE — scheduled dispatch is DEFAULT OFF and fails closed (missing/malformed/false all
+// mean off). While it is off this dispatcher does NOTHING: it opens no database connection, queries no
+// schedule, claims no row, stamps no last_run_at, and enqueues no job — even for a schedule marked On.
+// Turning it on is a release requiring Mary + Frankie approval, not a Phase 4A sign-off.
+if (!scheduled_scripts_enabled()) {
+    $line('scheduled scripts are OFF (automation.scheduled_enabled) — no dispatch, no database access.');
+    exit(0);
+}
+
 $pdo   = db();
 $now   = gmdate('Y-m-d H:i:s');
 $nowTs = strtotime($now . ' UTC');
