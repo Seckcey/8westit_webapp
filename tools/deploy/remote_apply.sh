@@ -70,6 +70,8 @@ CUR_TMP=""
 
 # EXIT trap: remove our private staging and release the lock ONLY if we still own it. Never changes the
 # exit status (set +e, ignore rm failures, return 0).
+# This function is invoked exclusively by the EXIT trap registered immediately below it.
+# shellcheck disable=SC2329
 cleanup() {
   set +e
   local d; for d in "${CLEANUP_DIRS[@]:-}"; do [[ -n "${d:-}" && -e "$d" ]] && rm -rf "$d" 2>/dev/null; done

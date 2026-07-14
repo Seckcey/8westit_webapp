@@ -6,8 +6,9 @@ Prompt-2 operator runbook.
 
 Phase 1E adds a **separate, manual** GitHub Actions workflow
 (`.github/workflows/deploy-production.yml`) that can deploy Milepost **portal** updates to HostGator over a
-**restricted SSH** channel — only after a chain of fail-closed gates. The test-only `ci.yml` is unchanged
-and remains free of any deployment, secret, environment, or SSH reference.
+**restricted SSH** channel — only after a chain of fail-closed gates. The test-only `ci.yml` remains
+free of any deployment, secret, environment, or SSH capability; Phase 1E.1 adds only a required
+static-analysis job for these shell scripts.
 
 ---
 
@@ -252,7 +253,28 @@ public key, so a release is provably approved even if the CI/artifact path is co
 
 ---
 
-## 8. Roadmap decisions recorded
+## 8. Phase 1E.1 permanent ShellCheck gate
+
+The required test-only CI path includes a separate Linux `shellcheck` job. It downloads only the official
+ShellCheck 0.11.0 Linux x86_64 archive from
+`https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz`
+into a `RUNNER_TEMP` directory, permits HTTPS redirects only, and verifies SHA-256
+`8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198` with strict checksum checking
+**before extraction**. CI prints the tool's version and requires it to equal `0.11.0`.
+
+The job carries an explicit sorted array of all 11 tracked deployment shell scripts and compares that array
+exactly with a sorted, NUL-delimited `git ls-files` enumeration. Any added, removed, reordered, or stale
+entry fails before analysis. The final command clears inherited `SHELLCHECK_OPTS` and runs the verified
+binary directly with `--norc --external-sources --source-path=. --format=gcc`; there is no ignored-code list,
+severity downgrade, exclusion, baseline, alternate rc file, or exit-code masking. The `ci-gate` requires the
+ShellCheck job to conclude `success` along with every other substantive CI job.
+
+This is static analysis only. The job has no secret, protected environment, production coordinate, SSH
+access, or deployment permission, and none of the listed scripts is executed. The separate manual production
+workflow and its main-only, exact-SHA, latest-green-CI, environment-scoping, and deploy-confirmation gates
+remain unchanged; the current private-repository plan provides no independent required-reviewer gate.
+
+## 9. Roadmap decisions recorded
 
 See [`docs/MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md): Phase 3 (Patch & Software Management)
 is **implemented** with a hardening backlog (driver/no-KB targeting, machine-context winget limits, broader

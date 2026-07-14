@@ -512,11 +512,25 @@ test('docs and workflow no longer claim an unavailable required-reviewer rule', 
 
 test('the existing ci.yml remains test-only (no deploy, env, secret, ssh, or production)', () => {
   const ci = read(CI);
+  const shellcheck = jobBlock(ci, 'shellcheck');
+  assert.ok(shellcheck.length > 0, 'ci.yml must contain the separate test-only ShellCheck job');
   assert.ok(!/environment:/.test(ci), 'ci.yml must not reference an environment');
   assert.ok(!/\$\{\{\s*secrets\./.test(ci), 'ci.yml must not reference secrets');
   assert.ok(!/milepost-production/.test(ci), 'ci.yml must not reference the production environment');
+
+  // Phase 1E.1 names every deployment script as a literal static-analysis input. Permit only the two names
+  // this older guard previously rejected, only inside the ShellCheck job, and only as quoted array entries.
+  const withoutShellcheck = ci.replace(shellcheck, '');
   for (const bad of [/(^|\s)ssh\s/m, /(^|\s)scp\s/m, /ssh_setup|run_remote|deploy-production/]) {
-    assert.ok(!bad.test(ci), `ci.yml must contain no deployment reference: ${bad}`);
+    assert.ok(!bad.test(withoutShellcheck), `ci.yml must contain no deployment reference outside ShellCheck inputs: ${bad}`);
+  }
+  for (const staticInput of ['tools/deploy/run_remote.sh', 'tools/deploy/ssh_setup.sh']) {
+    const containingLines = shellcheck.split(/\r?\n/).filter((line) => line.includes(staticInput));
+    assert.deepEqual(
+      containingLines.map((line) => line.trim()),
+      [`'${staticInput}'`],
+      `${staticInput} may appear only once as an exact quoted ShellCheck array entry, never as a command`
+    );
   }
   // The deploy workflow is a SEPARATE file (ci.yml must not embed it).
   assert.ok(!/workflow_dispatch/.test(ci) || /pull_request/.test(ci), 'ci.yml stays test-only triggers');

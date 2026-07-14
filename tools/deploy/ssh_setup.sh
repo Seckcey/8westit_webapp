@@ -14,8 +14,14 @@ set -euo pipefail
   || { echo "REFUSED: MILEPOST_SSH_HOST has an invalid shape"; exit 1; }
 [[ "$MILEPOST_SSH_USER" =~ ^[A-Za-z0-9._-]{1,64}$ ]] \
   || { echo "REFUSED: MILEPOST_SSH_USER has an invalid shape"; exit 1; }
-[[ "$MILEPOST_SSH_PORT" =~ ^[0-9]{1,5}$ ]] && (( MILEPOST_SSH_PORT >= 1 && MILEPOST_SSH_PORT <= 65535 )) \
-  || { echo "REFUSED: MILEPOST_SSH_PORT must be an integer 1-65535"; exit 1; }
+if [[ ! "$MILEPOST_SSH_PORT" =~ ^[0-9]{1,5}$ ]]; then
+  echo "REFUSED: MILEPOST_SSH_PORT must be an integer 1-65535"
+  exit 1
+fi
+if (( MILEPOST_SSH_PORT < 1 || MILEPOST_SSH_PORT > 65535 )); then
+  echo "REFUSED: MILEPOST_SSH_PORT must be an integer 1-65535"
+  exit 1
+fi
 
 umask 077
 mkdir -p "$HOME/.ssh"

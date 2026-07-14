@@ -52,7 +52,7 @@ mp_approot_path_is_safe() { # <app-root-relative-path>
   [[ "$p" != *$'\n'* && "$p" != *$'\r'* ]] || return 1
   # reject ANY control character (0x01-0x1F) — belt-and-suspenders over the newline check above.
   [[ "$p" == *[$'\x01'-$'\x1f']* ]] && return 1
-  [[ "$p" != *'\'* ]] || return 1                   # no backslash
+  [[ "$p" != *\\* ]] || return 1                   # no backslash
   [[ "$p" != *:* ]] || return 1                     # no drive/colon
   case "$p" in
     ../*|*/../*|*/..|..) return 1 ;;                 # no traversal
@@ -250,7 +250,7 @@ mp_archive_entry_ok() { # <member-name-as-listed>
   local n="$1" isdir=0
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1                 # no absolute
-  [[ "$n" != *'\'* ]] || return 1              # backslash — also catches any escaped control char
+  [[ "$n" != *\\* ]] || return 1              # backslash — also catches any escaped control char
   case "$n" in */) isdir=1; n="${n%/}" ;; esac
   [[ -n "$n" ]] || return 1
   case "/$n/" in */../*|*/./*) return 1 ;; esac # no traversal / dot segments
@@ -319,7 +319,8 @@ mp_inspect_and_extract_archive() { # <archive> <staging-dir>
   if ! LC_ALL=C tar --quoting-style=escape -tf "$plain" > "$names" 2>/dev/null; then rm -rf "$work"; mp_die "archive name listing failed (corrupt or truncated archive)"; fi
 
   # 2) TYPE + size + member-count gate over the materialized verbose listing.
-  local line ch f1 f2 sz members=0 total=0
+  local line ch sz members=0 total=0
+  local -a tar_fields=()
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
     members=$((members+1))
@@ -328,7 +329,8 @@ mp_inspect_and_extract_archive() { # <archive> <staging-dir>
     case "$line" in *' -> '*|*' link to '*) rm -rf "$work"; mp_die "archive contains a link member" ;; esac
     case "$ch" in
       d) : ;;
-      -) read -r f1 f2 sz _ <<<"$line"
+      -) read -r -a tar_fields <<<"$line"
+         sz="${tar_fields[2]:-}"
          [[ "$sz" =~ ^[0-9]+$ ]] || { rm -rf "$work"; mp_die "cannot account for a member's size (unexpected listing format)"; }
          (( sz <= maxfile )) || { rm -rf "$work"; mp_die "archive member exceeds max file size ($maxfile)"; }
          total=$((total+sz))

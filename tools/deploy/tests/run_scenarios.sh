@@ -12,11 +12,174 @@
 # file / unix permission enforcement) self-skip-as-PASS only where the OS cannot create the fixture
 # (Windows dev). On the Linux CI runner they all execute for real.
 set -uo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+
+# Resolve both the repository root and the harness workspace before registering cleanup. A failed
+# command substitution must never leave either value empty and then allow the harness to continue.
+ROOT=""
+if ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"; then
+  :
+else
+  root_status=$?
+  printf 'REFUSED: could not resolve the repository root (status %s)\n' "$root_status" >&2
+  exit "$root_status"
+fi
+if [[ -z "$ROOT" || "$ROOT" != /* || ! -d "$ROOT/tools/deploy" ]]; then
+  printf 'REFUSED: resolved repository root is invalid\n' >&2
+  exit 70
+fi
+
 DEPLOY="$ROOT/tools/deploy"
 SCEN="${1:?usage: run_scenarios.sh <scenario>}"
-WORK="$(mktemp -d)"
-trap 'chmod -R u+rwx "$WORK" 2>/dev/null; rm -rf "$WORK" 2>/dev/null || true' EXIT
+APPROVED_TEMP_ROOT=""
+WORK=""
+
+# True when an absolute path contains an existing symlink component. This inspects the lexical path
+# before canonicalization so a symlink cannot silently redirect a removal into another tree.
+path_has_symlink_component() { # <absolute-path>
+  local candidate="${1-}" component current="/"
+  local -a components=()
+  [[ "$candidate" == /* ]] || return 0
+  IFS='/' read -r -a components <<< "${candidate#/}"
+  for component in "${components[@]}"; do
+    [[ -n "$component" ]] || continue
+    current="${current%/}/$component"
+    [[ ! -L "$current" ]] || return 0
+    [[ -e "$current" ]] || break
+  done
+  return 1
+}
+
+# Reject path spellings that could change meaning across shells or platforms. Canonicalization below
+# is a second, independent check; it is not used to make an unsafe lexical path acceptable.
+temp_removal_path_shape_is_unsafe() { # <path>
+  local candidate="${1-}"
+  [[ -n "$candidate" && "$candidate" == /* && "$candidate" != "/" ]] || return 0
+  [[ "$candidate" != *\\* && "$candidate" != *//* ]] || return 0
+  [[ ! "$candidate" =~ [[:cntrl:]] ]] || return 0
+  case "/${candidate#/}/" in
+    */../*|*/./*) return 0 ;;
+  esac
+  return 1
+}
+
+# Remove only the canonical harness workspace or one of its canonical descendants. Exact repository,
+# portal, public, backup, and state roots remain forbidden even though throwaway fixtures live below
+# WORK. The second argument is required only for the final removal of WORK itself.
+remove_approved_temp_tree() { # <target> [allow-work-root=0]
+  local target="${1-}" allow_work_root="${2:-0}" canonical_target="" protected="" state_root=""
+  if temp_removal_path_shape_is_unsafe "$target"; then
+    printf 'REFUSED: unsafe recursive-removal path shape\n' >&2
+    return 64
+  fi
+  if path_has_symlink_component "$target"; then
+    printf 'REFUSED: recursive-removal path contains a symlink component\n' >&2
+    return 65
+  fi
+  if canonical_target="$(realpath -m -- "$target" 2>/dev/null)"; then
+    :
+  else
+    removal_status=$?
+    printf 'REFUSED: recursive-removal path could not be canonicalized\n' >&2
+    return "$removal_status"
+  fi
+  if [[ -z "$canonical_target" || "$canonical_target" != "$target" ]]; then
+    printf 'REFUSED: recursive-removal path is not canonical\n' >&2
+    return 66
+  fi
+
+  case "$canonical_target" in
+    "$WORK")
+      [[ "$allow_work_root" == "1" ]] || {
+        printf 'REFUSED: harness workspace removal was not explicitly approved\n' >&2
+        return 67
+      }
+      ;;
+    "$WORK"/*) ;;
+    *)
+      printf 'REFUSED: recursive-removal path is outside the harness workspace\n' >&2
+      return 68
+      ;;
+  esac
+
+  if [[ -n "${STATE:-}" ]]; then state_root="$(dirname -- "$STATE")"; fi
+  for protected in "$APPROVED_TEMP_ROOT" "$ROOT" "$ROOT/portal" \
+                   "${REPO:-}" "${REPO:+$REPO/portal}" "${LIVE:-}" "${PUBLIC:-}" \
+                   "${BACKUP:-}" "$state_root" "${STATE:-}"; do
+    [[ -z "$protected" || "$canonical_target" != "$protected" ]] || {
+      printf 'REFUSED: recursive removal of a protected root\n' >&2
+      return 69
+    }
+  done
+
+  rm -rf -- "${canonical_target:?canonical removal target required}"
+}
+
+# This function is invoked indirectly by the EXIT trap registered after WORK is validated. The Node
+# probes below exercise both incoming-status preservation and cleanup-failure reporting.
+# shellcheck disable=SC2329
+cleanup_harness() {
+  local incoming_status=$? cleanup_status=0
+  trap - EXIT INT TERM
+  if [[ -n "${WORK:-}" ]]; then
+    if chmod -R u+rwx -- "$WORK" 2>/dev/null; then :; else
+      printf 'WARNING: could not normalize harness workspace permissions before cleanup\n' >&2
+    fi
+    if remove_approved_temp_tree "$WORK" 1; then :; else cleanup_status=$?; fi
+  fi
+  if (( cleanup_status != 0 )); then
+    printf 'REFUSED: harness workspace cleanup failed (status %s)\n' "$cleanup_status" >&2
+    if (( incoming_status == 0 )); then exit "$cleanup_status"; fi
+  fi
+  exit "$incoming_status"
+}
+
+temp_root_candidate="${TMPDIR:-/tmp}"
+if temp_removal_path_shape_is_unsafe "$temp_root_candidate" || path_has_symlink_component "$temp_root_candidate"; then
+  printf 'REFUSED: approved temporary root is unsafe\n' >&2
+  exit 71
+fi
+if APPROVED_TEMP_ROOT="$(realpath -e -- "$temp_root_candidate" 2>/dev/null)"; then
+  :
+else
+  temp_root_status=$?
+  printf 'REFUSED: approved temporary root could not be resolved (status %s)\n' "$temp_root_status" >&2
+  exit "$temp_root_status"
+fi
+if [[ -z "$APPROVED_TEMP_ROOT" || ! -d "$APPROVED_TEMP_ROOT" ]]; then
+  printf 'REFUSED: approved temporary root is not a directory\n' >&2
+  exit 72
+fi
+
+if WORK="$(mktemp -d "${APPROVED_TEMP_ROOT%/}/milepost-deploy-harness.XXXXXXXX")"; then
+  :
+else
+  mktemp_status=$?
+  printf 'REFUSED: could not create the harness workspace (status %s)\n' "$mktemp_status" >&2
+  exit "$mktemp_status"
+fi
+if [[ -z "$WORK" || ! -d "$WORK" || -L "$WORK" ]] || path_has_symlink_component "$WORK"; then
+  printf 'REFUSED: mktemp returned an unsafe harness workspace\n' >&2
+  exit 73
+fi
+if canonical_work="$(realpath -e -- "$WORK" 2>/dev/null)"; then
+  :
+else
+  canonical_work_status=$?
+  printf 'REFUSED: harness workspace could not be canonicalized (status %s)\n' "$canonical_work_status" >&2
+  exit "$canonical_work_status"
+fi
+case "$canonical_work" in
+  "$APPROVED_TEMP_ROOT"/milepost-deploy-harness.*) WORK="$canonical_work" ;;
+  *) printf 'REFUSED: harness workspace is outside the approved temporary root\n' >&2; exit 74 ;;
+esac
+
+# These validated anchors define the only recursive-removal authority in this process. They must not be
+# mutable after setup, or a later assignment could redirect the cleanup helper outside the approved root.
+readonly APPROVED_TEMP_ROOT WORK
+
+trap cleanup_harness EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 pass()      { echo "SCENARIO $SCEN: PASS"; exit 0; }
 skip_pass() { echo "SCENARIO $SCEN: PASS ($*; enforced on Linux CI)"; exit 0; }
@@ -50,7 +213,11 @@ make_repo() {
 populate_live_from() { # <commit>
   local c="$1" p app mode
   LIVE="$WORK/live/webapp/portal"; PUBLIC="$WORK/live"
-  rm -rf "$LIVE/lib" "$LIVE/public" "$LIVE/resources" "$LIVE/cron"; mkdir -p "$LIVE/lib" "$LIVE/public" "$LIVE/resources" "$LIVE/cron" "$LIVE/config"
+  remove_approved_temp_tree "$LIVE/lib" || fail "could not remove the throwaway live lib fixture"
+  remove_approved_temp_tree "$LIVE/public" || fail "could not remove the throwaway live public fixture"
+  remove_approved_temp_tree "$LIVE/resources" || fail "could not remove the throwaway live resources fixture"
+  remove_approved_temp_tree "$LIVE/cron" || fail "could not remove the throwaway live cron fixture"
+  mkdir -p "$LIVE/lib" "$LIVE/public" "$LIVE/resources" "$LIVE/cron" "$LIVE/config"
   # Mirror production: extract each file AND apply its git mode's executable bit (git show does not).
   while IFS= read -r -d '' p; do
     app="${p#portal/}"; mkdir -p "$LIVE/$(dirname "$app")"; ( cd "$REPO" && git show "$c:$p" ) > "$LIVE/$app"
@@ -83,7 +250,9 @@ apply() { # <mode> <archive> [test-http-stub]
 
 apply_expect_reject() { # <mode> <archive> [grep-pattern]
   local out; out="$(apply "$1" "$2" 2>&1)" && fail "not rejected: $out"
-  [[ -n "${3:-}" ]] && { echo "$out" | grep -qiE "$3" || fail "expected /$3/ in: $out"; }
+  if [[ -n "${3:-}" ]]; then
+    echo "$out" | grep -qiE "$3" || fail "expected /$3/ in: $out"
+  fi
   return 0
 }
 
@@ -103,7 +272,9 @@ J
 
 # Minimal VALID release tree (one file lib/a.php with a proper 4-field manifest, empty deletions/baseline).
 craft_tree() { # <dir>
-  local T="$1" sha sz; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+  local T="$1" sha sz
+  remove_approved_temp_tree "$T" || fail "could not reset the crafted release fixture"
+  mkdir -p "$T/files/lib" "$T/manifests"
   printf '<?php\n// a\n' > "$T/files/lib/a.php"
   sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
   printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$T/manifests/changed.tsv"
@@ -162,7 +333,93 @@ install_receiver() { # [extra-conf-line]
   { echo "MP_PORTAL_ROOT=\"$LIVE\""; echo "MP_PUBLIC_HTML_ROOT=\"$PUBLIC\""; echo "MP_BACKUP_ROOT=\"$BACKUP\""; echo "MP_STATE_FILE=\"$STATE\""; echo "MP_BASE_URL=\"https://milepost.invalid\""; [[ -n "${1:-}" ]] && echo "$1"; } > "$INSTALL/receiver.conf"
 }
 
+setup_ssh_fixture() {
+  SSH_TEST_HOME="$WORK/ssh-home"
+  SSH_TEST_BIN="$WORK/ssh-bin"
+  SSH_KEYGEN_LOG="$WORK/ssh-keygen.log"
+  mkdir -p "$SSH_TEST_HOME" "$SSH_TEST_BIN"
+  cat > "$SSH_TEST_BIN/ssh-keygen" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -y) exit "${SSH_KEYGEN_Y_STATUS:-0}" ;;
+  -F)
+    printf '%s\n' "${2:-}" >> "${SSH_KEYGEN_LOG:?}"
+    [[ "${2:-}" == "${SSH_EXPECT_QUERY:?}" ]] || exit 92
+    exit "${SSH_KEYGEN_F_STATUS:-0}"
+    ;;
+  *) exit 93 ;;
+esac
+STUB
+  chmod +x "$SSH_TEST_BIN/ssh-keygen"
+}
+
+run_ssh_setup() { # <port> [key-validation-status] [known-host-status]
+  local port="$1" key_status="${2:-0}" known_host_status="${3:-0}" expected_query="host.example"
+  [[ "$port" == "22" ]] || expected_query="[host.example]:$port"
+  HOME="$SSH_TEST_HOME" PATH="$SSH_TEST_BIN:$PATH" SSH_KEYGEN_LOG="$SSH_KEYGEN_LOG" \
+    SSH_EXPECT_QUERY="$expected_query" SSH_KEYGEN_Y_STATUS="$key_status" \
+    SSH_KEYGEN_F_STATUS="$known_host_status" SSH_PRIVATE_KEY="test-private-key" \
+    SSH_KNOWN_HOSTS="test-pinned-host-key" MILEPOST_SSH_HOST="host.example" \
+    MILEPOST_SSH_PORT="$port" MILEPOST_SSH_USER="deploy" bash "$DEPLOY/ssh_setup.sh"
+}
+
 case "$SCEN" in
+
+  # ---------------------------------------------------------------------------------------------- #
+  # Harness self-protection: canonical cleanup, exact status preservation, and fail-closed setup.
+  # ---------------------------------------------------------------------------------------------- #
+  cleanup_guard_success)
+    SAFE_TREE="$WORK/safe-removal/nested"; mkdir -p "$SAFE_TREE"; printf 'sentinel\n' > "$SAFE_TREE/file"
+    remove_approved_temp_tree "$WORK/safe-removal" || fail "approved child cleanup failed"
+    [[ ! -e "$WORK/safe-removal" ]] || fail "approved child cleanup left material behind"
+    pass ;;
+
+  cleanup_guard_adversarial)
+    REPO="$WORK/protected-repo"; LIVE="$WORK/protected-public/portal"; PUBLIC="$WORK/protected-public"
+    BACKUP="$WORK/protected-backup"; STATE="$WORK/protected-state/current.txt"
+    mkdir -p "$REPO/portal" "$LIVE" "$BACKUP" "$(dirname -- "$STATE")"
+    printf 'keep\n' > "$REPO/sentinel"; printf 'keep\n' > "$PUBLIC/sentinel"
+    printf 'keep\n' > "$BACKUP/sentinel"; printf 'keep\n' > "$STATE"
+    expect_cleanup_rejection() { # <target> <exact-status> <message-fragment>
+      local target="$1" expected_status="$2" expected_message="$3" output="" rejection_status=0
+      if output="$(remove_approved_temp_tree "$target" 2>&1)"; then
+        fail "cleanup guard accepted unsafe target '$target'"
+      else
+        rejection_status=$?
+      fi
+      [[ "$rejection_status" -eq "$expected_status" ]] \
+        || fail "cleanup guard rejected '$target' with $rejection_status, expected $expected_status: $output"
+      [[ "$output" == *"$expected_message"* ]] \
+        || fail "cleanup guard rejection for '$target' lacked '$expected_message': $output"
+    }
+    for unsafe_shape in "" "/" "." "relative" "$WORK/a/../b" "$WORK/./b"; do
+      expect_cleanup_rejection "$unsafe_shape" 64 "unsafe recursive-removal path shape"
+    done
+    expect_cleanup_rejection "$WORK" 67 "workspace removal was not explicitly approved"
+    for outside in "$APPROVED_TEMP_ROOT/outside-work" "$ROOT" "$ROOT/portal"; do
+      expect_cleanup_rejection "$outside" 68 "outside the harness workspace"
+    done
+    for protected in "$REPO" "$REPO/portal" "$PUBLIC" "$LIVE" "$BACKUP" "$(dirname -- "$STATE")" "$STATE"; do
+      expect_cleanup_rejection "$protected" 69 "protected root"
+    done
+    [[ -f "$REPO/sentinel" && -f "$PUBLIC/sentinel" && -f "$BACKUP/sentinel" && -f "$STATE" ]] \
+      || fail "cleanup guard changed a protected fixture"
+
+    SYMLINK_REAL="$WORK/symlink-real"; SYMLINK_PATH="$WORK/symlink-path"
+    mkdir -p "$SYMLINK_REAL/child"
+    ln -s "$SYMLINK_REAL" "$SYMLINK_PATH" 2>/dev/null || skip_pass "symlinks unsupported"
+    [[ -L "$SYMLINK_PATH" ]] || skip_pass "no real symlink created"
+    expect_cleanup_rejection "$SYMLINK_PATH" 65 "symlink component"
+    expect_cleanup_rejection "$SYMLINK_PATH/child" 65 "symlink component"
+    [[ -d "$SYMLINK_REAL/child" ]] || fail "symlink rejection changed the real target"
+    pass ;;
+
+  cleanup_exit_status_success)
+    pass ;;
+
+  cleanup_exit_status_failure)
+    printf 'intentional harness failure\n' >&2
+    exit 23 ;;
 
   # ---------------------------------------------------------------------------------------------- #
   # Core behaviors
@@ -178,6 +435,24 @@ case "$SCEN" in
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
     printf 'DRIFT\n' >> "$LIVE/lib/a.php"
     apply_expect_reject audit "$O/milepost-release.tar.gz" "MISMATCH|discrepanc"
+    pass ;;
+
+  remote_staging_cleanup)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    if out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)"; then :; else
+      audit_status=$?
+      fail "successful audit path returned $audit_status: $out"
+    fi
+    assert_staging_clean
+    printf 'DRIFT\n' >> "$LIVE/lib/a.php"
+    if out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)"; then
+      fail "drifted audit unexpectedly succeeded: $out"
+    else
+      audit_status=$?
+    fi
+    [[ "$audit_status" -eq 1 ]] || fail "drifted audit returned $audit_status, expected 1"
+    assert_staging_clean
     pass ;;
 
   noop_deploy)
@@ -204,7 +479,9 @@ case "$SCEN" in
   new_file_deploy)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
     printf '%s\n' "$C0" > "$STATE"; apply deploy "$O/milepost-release.tar.gz" >/dev/null 2>&1 || fail "deploy failed"
-    [ -f "$LIVE/public/e.php" ] && grep -q "new public e" "$LIVE/public/e.php" || fail "new file wrong"
+    if [[ ! -f "$LIVE/public/e.php" ]] || ! grep -q "new public e" "$LIVE/public/e.php"; then
+      fail "new file wrong"
+    fi
     pass ;;
 
   deletion_deploy)
@@ -267,7 +544,8 @@ case "$SCEN" in
   archive_hash_mismatch)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
     printf '%s\n' "$C0" > "$STATE"
-    T="$WORK/tam"; rm -rf "$T"; mkdir -p "$T"; tar -xzf "$O/milepost-release.tar.gz" -C "$T"
+    T="$WORK/tam"; remove_approved_temp_tree "$T" || fail "could not reset tamper fixture"
+    mkdir -p "$T"; tar -xzf "$O/milepost-release.tar.gz" -C "$T"
     printf 'TAMPERED EXTRA BYTES\n' >> "$T/files/public/b.php"
     A="$WORK/tampered.tar.gz"; tar_dir "$T" "$A"
     apply_expect_reject deploy "$A" "sha256 mismatch"
@@ -287,7 +565,8 @@ case "$SCEN" in
     assert_staging_clean; pass ;;
 
   archive_too_many_members)
-    setup_common; T="$WORK/mm"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    setup_common; T="$WORK/mm"; remove_approved_temp_tree "$T" || fail "could not reset member-cap fixture"
+    mkdir -p "$T/files/lib" "$T/manifests"
     for i in 1 2 3 4 5 6; do printf '<?php // %s\n' "$i" > "$T/files/lib/f$i.php"; done
     : > "$T/manifests/changed.tsv"
     for i in 1 2 3 4 5 6; do sha="$(sha256sum "$T/files/lib/f$i.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/f$i.php" | tr -d ' ')"; printf 'lib/f%s.php\t%s\t%s\t100644\n' "$i" "$sha" "$sz" >> "$T/manifests/changed.tsv"; done
@@ -566,7 +845,7 @@ case "$SCEN" in
     cat > "$WORK/tamper_lock.sh" <<STUB
 #!/usr/bin/env bash
 printf "tampered" >> "$LIVE/config/config.php"
-chmod 500 "$LIVE/public" 2>/dev/null || true
+if chmod 500 "$LIVE/public" 2>/dev/null; then :; else exit 91; fi
 exit 0
 STUB
     chmod +x "$WORK/tamper_lock.sh"
@@ -666,7 +945,8 @@ STUB
   live_symlink_dir_escape)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     OUTSIDE="$WORK/outside"; mkdir -p "$OUTSIDE"; printf 'sentinel\n' > "$OUTSIDE/a.php"; sb="$(sha256sum "$OUTSIDE/a.php" | awk '{print $1}')"
-    rm -rf "$LIVE/lib"; ln -s "$OUTSIDE" "$LIVE/lib" 2>/dev/null || skip_pass "symlinks unsupported"
+    remove_approved_temp_tree "$LIVE/lib" || fail "could not reset live symlink fixture"
+    ln -s "$OUTSIDE" "$LIVE/lib" 2>/dev/null || skip_pass "symlinks unsupported"
     [ -L "$LIVE/lib" ] || skip_pass "no real symlink created"
     out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit accepted a symlinked deployable dir"
     echo "$out" | grep -qi "SPECIAL\|symlink" || fail "symlink dir not reported: $out"
@@ -794,7 +1074,8 @@ STUB
   # C16 — race-safe lock ownership
   # ---------------------------------------------------------------------------------------------- #
   lock_ownership_race)
-    ( source "$DEPLOY/lib.sh"
+    ( # shellcheck source=tools/deploy/lib.sh
+      source "$DEPLOY/lib.sh"
       L="$WORK/lock.d"
       tA="$(mp_lock_acquire "$L")"                      # A acquires
       mp_lock_release "$L" "$tA"                          # A releases
@@ -842,12 +1123,28 @@ STUB
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     RECVTMP="$WORK/recvtmp"; mkdir -p "$RECVTMP"; install_receiver
     case "$SCEN" in
-      receiver_cleanup_audit) cmd=milepost-audit; input="$O/milepost-release.tar.gz" ;;
-      receiver_cleanup_deploy) cmd=milepost-deploy; input="$O/milepost-release.tar.gz" ;;
-      receiver_cleanup_validation_fail) cmd=milepost-audit; : > "$WORK/emptyarch"; input="$WORK/emptyarch" ;;
-      receiver_cleanup_apply_fail) cmd=milepost-audit; printf 'DRIFT\n' >> "$LIVE/lib/a.php"; input="$O/milepost-release.tar.gz" ;;
+      receiver_cleanup_audit) cmd=milepost-audit; input="$O/milepost-release.tar.gz"; expected_status=0 ;;
+      receiver_cleanup_deploy)
+        cmd=milepost-deploy; input="$O/milepost-release.tar.gz"; expected_status=0
+        CURL_BIN="$WORK/curl-bin"; mkdir -p "$CURL_BIN"
+        cat > "$CURL_BIN/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '200'
+exit 0
+STUB
+        chmod +x "$CURL_BIN/curl"
+        receiver_path="$CURL_BIN:$PATH"
+        ;;
+      receiver_cleanup_validation_fail) cmd=milepost-audit; : > "$WORK/emptyarch"; input="$WORK/emptyarch"; expected_status=4 ;;
+      receiver_cleanup_apply_fail) cmd=milepost-audit; printf 'DRIFT\n' >> "$LIVE/lib/a.php"; input="$O/milepost-release.tar.gz"; expected_status=1 ;;
     esac
-    TMPDIR="$RECVTMP" SSH_ORIGINAL_COMMAND="$cmd" bash "$INSTALL/receiver.sh" < "$input" >/dev/null 2>&1 || true
+    receiver_status=0
+    if TMPDIR="$RECVTMP" PATH="${receiver_path:-$PATH}" SSH_ORIGINAL_COMMAND="$cmd" bash "$INSTALL/receiver.sh" < "$input" >/dev/null 2>&1; then
+      receiver_status=0
+    else
+      receiver_status=$?
+    fi
+    [[ "$receiver_status" -eq "$expected_status" ]] || fail "receiver returned $receiver_status, expected $expected_status"
     find "$RECVTMP" -maxdepth 1 -name 'milepost-recv.*' 2>/dev/null | grep -q . && fail "receiver temp material not cleaned up"
     pass ;;
 
@@ -888,7 +1185,8 @@ STUB
 
   caps_hard_ceiling)
     # A configured value above the hard ceiling is clamped to the ceiling (mp_limit).
-    ( source "$DEPLOY/lib.sh"
+    ( # shellcheck source=tools/deploy/lib.sh
+      source "$DEPLOY/lib.sh"
       v="$(MP_MAX_FILE_BYTES=999999999999 mp_file_limit)"; [[ "$v" == "26214400" ]] || { echo "file cap not clamped: $v" >&2; exit 1; }
       v="$(MP_MAX_ARCHIVE_MEMBERS=999999 mp_members_limit)"; [[ "$v" == "50000" ]] || { echo "member cap not clamped: $v" >&2; exit 1; }
       v="$(MP_MAX_TOTAL_BYTES=999999999999 mp_total_limit)"; [[ "$v" == "209715200" ]] || { echo "total cap not clamped: $v" >&2; exit 1; }
@@ -896,13 +1194,97 @@ STUB
     ) || fail "hard ceiling not enforced"
     pass ;;
 
+  path_backslash_contracts)
+    ( # shellcheck source=tools/deploy/lib.sh
+      source "$DEPLOY/lib.sh"
+      expect_path_rejection() { # <predicate> <value>
+        local predicate="$1" value="$2" predicate_status=0
+        declare -F "$predicate" >/dev/null || { echo "missing path predicate: $predicate" >&2; exit 1; }
+        if "$predicate" "$value"; then
+          echo "unsafe path was accepted by $predicate: $value" >&2
+          exit 1
+        else
+          predicate_status=$?
+        fi
+        [[ "$predicate_status" -eq 1 ]] || {
+          echo "$predicate failed unexpectedly with status $predicate_status" >&2
+          exit 1
+        }
+      }
+      one_backslash='lib\one.php'
+      two_backslashes='lib\\two.php'
+      archive_backslash='files/lib\one.php'
+      mp_approot_path_is_safe 'lib/normal.php' || { echo "normal app path was rejected" >&2; exit 1; }
+      expect_path_rejection mp_approot_path_is_safe "$one_backslash"
+      expect_path_rejection mp_approot_path_is_safe "$two_backslashes"
+      expect_path_rejection mp_archive_entry_ok "$archive_backslash"
+      exit 0
+    ) || fail "literal backslash path contract was not enforced"
+    pass ;;
+
   # ---------------------------------------------------------------------------------------------- #
   # C7 — receiver/SSH hardening, detached checksum
   # ---------------------------------------------------------------------------------------------- #
+  ssh_setup_default_port|ssh_setup_custom_port)
+    setup_ssh_fixture
+    if [[ "$SCEN" == "ssh_setup_default_port" ]]; then port=22; expected_query='host.example'; else port=2222; expected_query='[host.example]:2222'; fi
+    if out="$(run_ssh_setup "$port" 2>&1)"; then :; else
+      ssh_status=$?
+      fail "valid SSH setup returned $ssh_status: $out"
+    fi
+    [[ "$(cat "$SSH_KEYGEN_LOG")" == "$expected_query" ]] || fail "known_hosts lookup did not use '$expected_query'"
+    CFG="$SSH_TEST_HOME/.ssh/milepost_config"
+    grep -qx "  Port $port" "$CFG" || fail "SSH config did not preserve port $port"
+    grep -qx '  StrictHostKeyChecking yes' "$CFG" || fail "strict host-key checking missing"
+    grep -qx '  ClearAllForwardings yes' "$CFG" || fail "forwarding prohibition missing"
+    [[ "$out" != *test-private-key* && "$out" != *test-pinned-host-key* ]] || fail "SSH setup leaked fixture credentials"
+    pass ;;
+
+  ssh_setup_key_validation_failure|ssh_setup_known_host_failure)
+    setup_ssh_fixture
+    if [[ "$SCEN" == "ssh_setup_key_validation_failure" ]]; then key_status=37; host_status=0; expected_text='private key'; else key_status=0; host_status=38; expected_text='known_hosts'; fi
+    if out="$(run_ssh_setup 22 "$key_status" "$host_status" 2>&1)"; then
+      fail "SSH setup accepted a failed validation branch"
+    else
+      ssh_status=$?
+    fi
+    [[ "$ssh_status" -eq 1 ]] || fail "validation refusal returned $ssh_status, expected 1"
+    echo "$out" | grep -q "$expected_text" || fail "validation refusal reason was not reported: $out"
+    [[ ! -e "$SSH_TEST_HOME/.ssh/milepost_config" ]] || fail "SSH config was written after validation failure"
+    pass ;;
+
+  ssh_setup_unexpected_failure_status)
+    setup_ssh_fixture
+    cat > "$SSH_TEST_BIN/mkdir" <<'STUB'
+#!/usr/bin/env bash
+exit 72
+STUB
+    chmod +x "$SSH_TEST_BIN/mkdir"
+    if out="$(run_ssh_setup 22 2>&1)"; then
+      fail "SSH setup ignored an unexpected mkdir failure"
+    else
+      ssh_status=$?
+    fi
+    [[ "$ssh_status" -eq 72 ]] || fail "unexpected setup failure returned $ssh_status, expected 72: $out"
+    [[ ! -e "$SSH_TEST_HOME/.ssh" ]] || fail "unexpected setup failure left SSH material behind"
+    pass ;;
+
   ssh_var_injection)
-    ( SSH_PRIVATE_KEY="x" SSH_KNOWN_HOSTS="x" MILEPOST_SSH_HOST="$(printf 'good\n  ProxyCommand evil')" MILEPOST_SSH_PORT=22 MILEPOST_SSH_USER=deploy bash "$DEPLOY/ssh_setup.sh" >/dev/null 2>&1 ) && fail "ssh_setup accepted a newline-injected host"
-    ( SSH_PRIVATE_KEY="x" SSH_KNOWN_HOSTS="x" MILEPOST_SSH_HOST="host.example" MILEPOST_SSH_PORT=70000 MILEPOST_SSH_USER=deploy bash "$DEPLOY/ssh_setup.sh" >/dev/null 2>&1 ) && fail "ssh_setup accepted an out-of-range port"
-    ( SSH_PRIVATE_KEY="x" SSH_KNOWN_HOSTS="x" MILEPOST_SSH_HOST="host.example" MILEPOST_SSH_PORT=22 MILEPOST_SSH_USER="ev il;rm" bash "$DEPLOY/ssh_setup.sh" >/dev/null 2>&1 ) && fail "ssh_setup accepted an invalid user"
+    setup_ssh_fixture
+    invalid_hosts=("$(printf 'good\n  ProxyCommand evil')" "host.example" "host.example")
+    invalid_ports=(22 70000 22)
+    invalid_users=(deploy deploy 'ev il;rm')
+    for index in 0 1 2; do
+      if HOME="$SSH_TEST_HOME" PATH="$SSH_TEST_BIN:$PATH" SSH_PRIVATE_KEY=x SSH_KNOWN_HOSTS=x \
+        MILEPOST_SSH_HOST="${invalid_hosts[$index]}" MILEPOST_SSH_PORT="${invalid_ports[$index]}" \
+        MILEPOST_SSH_USER="${invalid_users[$index]}" bash "$DEPLOY/ssh_setup.sh" >/dev/null 2>&1; then
+        fail "ssh_setup accepted invalid SSH input at index $index"
+      else
+        ssh_status=$?
+      fi
+      [[ "$ssh_status" -eq 1 ]] || fail "invalid SSH input returned $ssh_status, expected 1"
+      [[ ! -e "$SSH_TEST_HOME/.ssh" ]] || fail "invalid SSH input wrote SSH material"
+    done
     pass ;;
 
   archive_checksum_mismatch)
@@ -935,7 +1317,8 @@ STUB
   # Manifest-level attacks + original guards
   # ---------------------------------------------------------------------------------------------- #
   path_traversal|absolute_path|duplicate_path|case_collision|forbidden_dir|binary_reject)
-    setup_common; T="$WORK/mal"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    setup_common; T="$WORK/mal"; remove_approved_temp_tree "$T" || fail "could not reset malicious fixture"
+    mkdir -p "$T/files/lib" "$T/manifests"
     printf '<?php\n' > "$T/files/lib/a.php"; sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
     : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"
     case "$SCEN" in
@@ -951,7 +1334,8 @@ STUB
     pass ;;
 
   symlink_reject)
-    setup_common; T="$WORK/sl2"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    setup_common; T="$WORK/sl2"; remove_approved_temp_tree "$T" || fail "could not reset symlink fixture"
+    mkdir -p "$T/files/lib" "$T/manifests"
     printf '<?php\n' > "$T/files/lib/a.php"; sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
     ln -s /etc/passwd "$T/files/lib/link.php" 2>/dev/null || skip_pass "symlinks unsupported"
     [ -L "$T/files/lib/link.php" ] || skip_pass "no real symlink created"
@@ -961,7 +1345,8 @@ STUB
     pass ;;
 
   php_lint_fail)
-    setup_common; T="$WORK/pl"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    setup_common; T="$WORK/pl"; remove_approved_temp_tree "$T" || fail "could not reset PHP lint fixture"
+    mkdir -p "$T/files/lib" "$T/manifests"
     printf '<?php this is not valid php (((\n' > "$T/files/lib/a.php"; sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
     printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$T/manifests/changed.tsv"; : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"; write_meta "$T" "$C0" "$C1"
     A="$WORK/pl.tar.gz"; tar_dir "$T" "$A"; printf '%s\n' "$C0" > "$STATE"
@@ -987,15 +1372,23 @@ STUB
   forced_command_reject)
     setup_common; install_receiver
     for badcmd in "rm -rf /" "milepost-audit; rm -rf /" "bash" "" "milepost-deployX" "scp -t /tmp"; do
-      if SSH_ORIGINAL_COMMAND="$badcmd" bash "$INSTALL/receiver.sh" </dev/null >/dev/null 2>&1; then fail "receiver ACCEPTED a disallowed command: '$badcmd'"; fi
+      receiver_status=0
+      if SSH_ORIGINAL_COMMAND="$badcmd" bash "$INSTALL/receiver.sh" </dev/null >/dev/null 2>&1; then
+        fail "receiver ACCEPTED a disallowed command: '$badcmd'"
+      else
+        receiver_status=$?
+      fi
+      [[ "$receiver_status" -eq 2 ]] || fail "receiver rejected '$badcmd' with status $receiver_status, expected 2"
     done
     pass ;;
 
   no_secret_output)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
-    out_audit="$(apply audit "$O/milepost-release.tar.gz" 2>&1 || true)"
+    if out_audit="$(apply audit "$O/milepost-release.tar.gz" 2>&1)"; then :; else audit_status=$?; fi
     populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
-    out_deploy="$(apply deploy "$O/milepost-release.tar.gz" 2>&1 || true)"
+    if out_deploy="$(apply deploy "$O/milepost-release.tar.gz" 2>&1)"; then :; else deploy_status=$?; fi
+    [[ "${audit_status:-0}" -eq 0 ]] || fail "secret-scan audit unexpectedly failed with status $audit_status"
+    [[ "${deploy_status:-0}" -eq 0 ]] || fail "secret-scan deploy unexpectedly failed with status $deploy_status"
     if printf '%s\n%s\n' "$out_audit" "$out_deploy" | grep -q "SUPER-SECRET-DO-NOT-PRINT"; then fail "config.php secret content leaked into output"; fi
     pass ;;
 

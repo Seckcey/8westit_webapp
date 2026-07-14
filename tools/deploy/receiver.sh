@@ -46,7 +46,9 @@ export MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_U
 for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH \
           MP_MAX_ARCHIVE_BYTES MP_MAX_UNCOMPRESSED_BYTES MP_MAX_ARCHIVE_MEMBERS \
           MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES; do
-  [[ -n "${!_v:-}" ]] && export "$_v"
+  if [[ -n "${!_v:-}" ]]; then
+    export "${_v:?approved receiver configuration variable name required}"
+  fi
 done
 
 # ALLOWLIST: exactly two commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-influenceable, so it is
