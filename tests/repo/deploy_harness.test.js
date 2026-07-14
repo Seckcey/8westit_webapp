@@ -34,8 +34,9 @@ const SCENARIOS = [
   // C1 — malicious archives rejected before extraction (sentinel proves no outside write)
   'archive_member_traversal', 'archive_member_absolute', 'archive_symlink_member', 'archive_hardlink_member',
   'archive_empty', 'archive_unexpected_toplevel',
-  // C2 — CI gate (latest push run) + post-approval revalidation
-  'gate_pass', 'latest_ci_failed', 'post_approval_drift',
+  // C2 + private-repo main-tip hotfix — gate reads the main tip via the REST API (no git fetch)
+  'gate_pass', 'gate_main_moved', 'gate_api_failure', 'gate_malformed_tip', 'gate_empty_tip',
+  'gate_no_token_leak', 'no_git_fetch_in_gates', 'latest_ci_failed', 'post_approval_drift',
   // C3 — race-free gate, state validation, count-not-in-exit
   'live_drift_with_state', 'over_255_discrepancies', 'lock_before_baseline', 'state_extra_content',
   'state_multiple_shas', 'state_symlink',

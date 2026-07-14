@@ -84,7 +84,9 @@ test('the workflow refuses to run outside main and deploys github.sha only', () 
   assert.ok(/GITHUB_REF.*refs\/heads\/main/.test(gate), 'gate must require refs/heads/main');
   assert.ok(/\$EXPECTED_SHA.*==.*\$GITHUB_SHA|"\$EXPECTED_SHA" == "\$GITHUB_SHA"/.test(gate), 'gate must require expected_sha == github.sha');
   assert.ok(/\^\[0-9a-f\]\{40\}\$/.test(gate), 'gate must validate 40-hex SHAs');
-  assert.ok(/rev-parse FETCH_HEAD/.test(gate) && /\$TIP.*==.*\$GITHUB_SHA/.test(gate), 'gate must confirm github.sha is the current origin/main tip');
+  // The main tip is resolved via the REST API (private repo + persist-credentials:false), never git fetch.
+  assert.ok(/mp_get_remote_main_tip/.test(gate) && /\$TIP.*==.*\$GITHUB_SHA/.test(gate), 'gate must confirm github.sha is the current main tip (via the REST helper)');
+  assert.ok(!/git fetch/.test(gate.replace(/^\s*#.*$/gm, '')), 'gate must NOT execute git fetch (the checkout carries no credentials)');
   // The CI-status check lives in lib.sh and requires the LATEST completed push run to be success.
   assert.ok(/mp_require_green_latest_push_ci/.test(gate), 'gate must call the shared latest-run CI check');
   const lib = read(LIB);
@@ -107,7 +109,8 @@ test('the protected deploy job re-validates after approval, before SSH setup', (
   assert.ok(jobBlock(wf, 'validate').includes('validate_gate.sh'), 'validate job must run the pre-approval gate');
   // Revalidation re-checks tip, latest CI, and the artifact metadata.
   const rev = read(REVALIDATE);
-  assert.ok(/rev-parse FETCH_HEAD/.test(rev) && /no longer the tip/i.test(rev), 'revalidation must re-check the main tip');
+  assert.ok(/mp_get_remote_main_tip/.test(rev) && /no longer the tip/i.test(rev), 'revalidation must re-check the main tip (via the REST helper)');
+  assert.ok(!/git fetch/.test(rev.replace(/^\s*#.*$/gm, '')), 'revalidation must NOT execute git fetch');
   assert.ok(/mp_require_green_latest_push_ci/.test(rev), 'revalidation must re-check the latest green CI');
   assert.ok(/targetSha/.test(rev) && /expectedCurrentSha/.test(rev) && /META_PATH/.test(rev),
     'revalidation must re-check the downloaded artifact metadata');
@@ -455,6 +458,54 @@ test('the receiver clears inherited config and re-exports every cap from receive
   }
   assert.ok(/hard ceiling/i.test(read('docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md')),
     'the operator doc must document each cap default + hard ceiling');
+});
+
+/* ── private-repo main-tip hotfix: REST lookup, no git fetch, persist-credentials false ────────── */
+
+test('the main tip is resolved via the read-only REST API, never git fetch or persisted credentials', () => {
+  const wf = read(WF), lib = read(LIB), gate = read(GATE), rev = read(REVALIDATE);
+  // Checkout still refuses to persist credentials, and no token is embedded in a remote URL.
+  assert.ok(/persist-credentials:\s*false/.test(wf), 'checkout must keep persist-credentials: false');
+  assert.ok(!/x-access-token:|@github\.com/.test(wf), 'no token may be embedded in a git remote URL');
+  // Neither gate script shells out to git fetch (comments stripped); both use the REST helper.
+  for (const [name, s] of [[GATE, gate], [REVALIDATE, rev]]) {
+    assert.ok(!/git fetch/.test(s.replace(/^\s*#.*$/gm, '')), `${name} must not execute git fetch`);
+    assert.ok(/mp_get_remote_main_tip "\$GITHUB_REPOSITORY"/.test(s), `${name} must resolve the tip via the REST helper`);
+  }
+  // The helper queries the exact ref, validates the repo name, returns one 40-hex SHA, and fails closed.
+  assert.ok(/mp_get_remote_main_tip\(\)/.test(lib), 'lib.sh must define mp_get_remote_main_tip');
+  assert.ok(/git\/ref\/heads\/main/.test(lib) && /\.object\.sha/.test(lib), 'the helper must query the exact refs/heads/main ref');
+  assert.ok(/\[A-Za-z0-9._-\]\+\/\[A-Za-z0-9._-\]\+/.test(lib), 'the helper must validate the owner/repo name');
+  assert.ok(/\^\[0-9a-f\]\{40\}\$/.test(lib), 'the helper must return exactly one 40-hex SHA');
+  assert.ok(/could not resolve refs\/heads\/main/.test(lib), 'the helper must fail closed on API/empty/malformed output');
+  // The token is never echoed by the helper or the gate scripts.
+  assert.ok(!/echo[^\n]*GH_TOKEN|printf[^\n]*GH_TOKEN/.test(lib + gate + rev), 'the GH token must never be printed');
+  // The latest-green-push-CI requirement is still enforced.
+  assert.ok(/mp_require_green_latest_push_ci/.test(gate), 'the gate must still require the latest green push CI');
+});
+
+/* ── environment-protection documentation is accurate (no unavailable required-reviewer claim) ──── */
+
+test('docs and workflow no longer claim an unavailable required-reviewer rule', () => {
+  const files = ['.github/workflows/deploy-production.yml', 'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md',
+    'README.md', 'CLAUDE.md'];
+  const forbid = [/required\s+reviewer/i, /required\s+manual\s+reviewer/i, /administrators?\s+(may\s+not|cannot)\s+bypass/i,
+    /secrets?\s+become\s+available\s+\*{0,2}only\s+after\s+approval/i, /approved\s+by\s+a\s+required\s+reviewer/i];
+  // A line is allowed if it clearly DESCRIBES the ABSENCE of the rule (negation, conditional, or a quoted
+  // phrase being denied) rather than claiming it exists.
+  const allow = /not (available|exposed|configured|expose|rely)|does not|do not|no (independent|required)|and no|if the plan later|later gain|would|never|unavailable|absent|not be relied|no reviewer|no ["“]/i;
+  for (const f of files) {
+    const text = read(f);
+    for (const re of forbid) {
+      const bad = text.split(/\r?\n/).filter((l) => re.test(l) && !allow.test(l));
+      assert.deepEqual(bad, [], `${f} still claims an unavailable required-reviewer protection:\n  ${bad.join('\n  ')}`);
+    }
+  }
+  // The Phase 1E doc must state the actual, available protection accurately.
+  const doc = read('docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md');
+  assert.ok(/does not expose required-reviewer|no independent GitHub reviewer gate|not exposed on the current/i.test(doc),
+    'the doc must state that no required-reviewer gate is available on this plan');
+  assert.ok(/deployment branch (limited|restricted) to `?main`?/i.test(doc), 'the doc must state the branch restriction that IS available');
 });
 
 /* ── ci.yml stays completely test-only ────────────────────────────────────────────────────────── */

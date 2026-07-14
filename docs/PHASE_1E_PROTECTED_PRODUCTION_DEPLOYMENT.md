@@ -20,14 +20,29 @@ A production deployment happens only when **every** one of these holds:
 2. it is running from **`refs/heads/main`** and deploys **`github.sha`** (the current main tip), never an
    arbitrary input ref;
 3. `expected_sha` is valid 40-hex **and equals `github.sha`**, and `github.sha` is the **current tip of
-   `origin/main`**;
+   `refs/heads/main`** (resolved through the authenticated GitHub REST API — see the note below);
 4. an **exact push-event run of `ci.yml` for that SHA concluded `success`** (looked up with the read-only
    token, `actions: read`);
-5. the protected **`milepost-production`** environment is **approved by a required reviewer** — only then do
-   the SSH secrets become available;
+5. the **`milepost-production`** environment **scopes the SSH secrets** to this environment and **restricts
+   the deployment branch to `main`**;
 6. for `deploy` mode, the operator typed the exact phrase **`DEPLOY MILEPOST PRODUCTION`**;
 7. the remote **baseline/state agrees** with `expected_current_sha`; and
 8. the release package, manifests, paths, and hashes pass **fail-closed validation** on both ends.
+
+> **Environment protection — actual, not aspirational.** This repository is **private** on a GitHub plan
+> that exposes environment **secrets, variables, and the deployment-branch restriction**, but **does not
+> expose required-reviewer protection rules**. So there is **no independent GitHub reviewer gate**, no
+> "administrators cannot bypass" rule, and no "secrets released only after a reviewer approves" behavior.
+> A deployment is gated by: a human **manually** dispatching the workflow (audit is read-only; deploy needs
+> the exact confirmation phrase), `expected_sha` equalling the current `main` tip, the latest push CI being
+> green, and the environment scoping the secrets to `main`. The post-dispatch revalidation in the `deploy`
+> job (re-checking the tip, latest green CI, and the artifact) is retained as defense-in-depth and would
+> also enforce a reviewer pause if the plan ever gains one.
+
+> **Private-repo main-tip lookup.** The checkout uses `persist-credentials: false`, so `git fetch origin
+> main` cannot authenticate to a private repo. The gate resolves `refs/heads/main` through the authenticated
+> GitHub REST API (`gh api repos/<owner>/<repo>/git/ref/heads/main`) using the read-only `GH_TOKEN`; it
+> never persists checkout credentials, embeds a token in a git remote, or alters credential config.
 
 The workflow token is **read-only** (`contents: read`, `actions: read`). Untrusted inputs never reach a
 shell: they are passed through `env:` and validated (40-hex, exact phrase). The far side is a **restricted
@@ -37,7 +52,7 @@ forced command** that accepts only two literal subcommands.
 
 - **`validate`** (no environment, no secrets): checks the gates and builds the release package from
   **git-tracked files only**, then uploads it as an artifact.
-- **`deploy`** (`environment: milepost-production`): after approval it **re-runs the full gate**
+- **`deploy`** (`environment: milepost-production`): it **re-runs the full gate**
   (main tip, latest green push-CI, and artifact metadata) **before any SSH secret is written**, confirms
   the deploy phrase, **re-verifies the artifact against its detached SHA-256 sidecar**, sets up strict
   SSH, and streams the archive to the restricted receiver for `audit` or `deploy`.
@@ -60,9 +75,10 @@ forced command** that accepts only two literal subcommands.
   (a hard-linked file is refused and reported `SPECIAL`). Deploy applies the exact target mode and
   verifies it; rollback restores exact content, mode, and link count, and the previous state file
   byte-for-byte with its previous mode.
-- **Stale-approval protection.** The pre-approval gate and the post-approval gate both require the
-  **latest completed push-CI run** for the SHA to be success — a newer failing run after an older success
-  refuses.
+- **Stale-tip / stale-CI protection.** Both the `validate`-job gate and the `deploy`-job revalidation
+  re-check the current `main` tip and require the **latest completed push-CI run** for the SHA to be success
+  — a newer failing run after an older success refuses. The tip is read via the authenticated REST API
+  (no `git fetch`, since the checkout carries no credentials).
 - **Race-free baseline gate.** The remote acquires the exclusive lock **before** validating the state file
   and comparing the whole live tree to the baseline, and holds it through backup, apply, acceptance,
   receipt, and the atomic state update. Discrepancy counts are never encoded in an exit status.
@@ -126,11 +142,17 @@ manifest (added/modified, with sha256 + size), and a **deletions** manifest.
 
 > Do **not** place real values in the repository. These are configured in GitHub, not committed.
 
-Create the environment **`milepost-production`** with protection:
-- **required reviewer** (manual approval);
-- **deployment branch limited to `main`**;
-- **administrators may not bypass** protection;
-- environment secrets become available **only after approval**.
+Create the environment **`milepost-production`** with the protection this private-repository plan supports:
+- **deployment branch limited to `main`** (the environment can only be used by jobs running on `main`);
+- environment **secrets and variables scoped to `milepost-production`** (available only to the `deploy` job,
+  which targets this environment — not to the `validate` job).
+
+> **Not available on this plan:** a **required-reviewer** rule, an "administrators cannot bypass" rule, and
+> "secrets released only after a reviewer approves" behavior are **not** exposed on the current
+> private-repository GitHub plan, so they are **not** configured and must **not** be relied on. Deployment
+> is gated by the technical checks (manual dispatch, `expected_sha` == current `main` tip, latest push CI
+> green, and the exact deploy confirmation phrase). If the plan later gains required reviewers, add one
+> here — the workflow's post-dispatch revalidation already accommodates a reviewer pause.
 
 Environment **secrets**:
 - `MILEPOST_SSH_PRIVATE_KEY` — the Ed25519 deployment private key (below).

@@ -178,10 +178,14 @@ live server, or Mission Control): **[`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_
 
 **Production deployment is a separate, manual workflow** (Phase 1E,
 [`.github/workflows/deploy-production.yml`](.github/workflows/deploy-production.yml)): `workflow_dispatch`
-only, from `main`, deploying the current tip **only** after the exact-SHA + green-push-CI gate and approval
-of the protected `milepost-production` environment, then streaming the portal release to a **restricted SSH
-forced command** on HostGator with automatic rollback. It deploys only `portal/{lib,public,resources,cron}`
-and never touches `config.php`, installers, the database, or a feature flag. See
+only, from `main`, deploying the current tip **only** after the exact-SHA + green-push-CI gate (the `main`
+tip is read via the authenticated GitHub REST API, as the checkout carries no git credentials) and the
+`milepost-production` environment that scopes the SSH secrets and limits deployment to `main`, then
+streaming the portal release to a **restricted SSH forced command** on HostGator with automatic rollback.
+(The current private-repo GitHub plan does not expose a required-reviewer rule, so there is no independent
+reviewer gate — deployment is gated by manual dispatch, the exact-SHA/green-CI checks, and the deploy
+confirmation phrase.) It deploys only `portal/{lib,public,resources,cron}` and never touches `config.php`,
+installers, the database, or a feature flag. See
 **[`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`](docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md)** and
 the authoritative **[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**.
 

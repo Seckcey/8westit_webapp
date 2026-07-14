@@ -97,9 +97,12 @@ jobs:
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Protected environment: required manual reviewer, deployment branch limited to main, admins cannot
-    # bypass, and the environment secrets below become available ONLY after approval.
     environment: milepost-production
+    # The milepost-production environment SCOPES the SSH secrets to this environment and RESTRICTS the
+    # deployment branch to `main`. NOTE: the current private-repository GitHub plan does NOT expose
+    # required-reviewer protection rules, so there is no independent human reviewer gate and no
+    # "approval-only" secret release here — deployment is gated by the technical checks (expected_sha ==
+    # current main tip, latest push CI green, and the exact confirmation phrase for deploy mode).
     # Only the SSH connection coordinates come from GitHub. The APPROVED roots (portal/backup/state/base
     # URL) are the SERVER-SIDE receiver.conf's sole authority — they are NOT configured here.
     env:

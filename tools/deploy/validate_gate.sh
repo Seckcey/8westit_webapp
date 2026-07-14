@@ -17,8 +17,9 @@ source "$HERE/lib.sh"
 [[ "$EXPECTED_CURRENT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "REFUSED: expected_current_sha is not a 40-hex commit"; exit 1; }
 [[ "$EXPECTED_SHA" == "$GITHUB_SHA" ]] || { echo "REFUSED: expected_sha != github.sha (this workflow deploys github.sha only)"; exit 1; }
 
-git fetch --quiet origin main
-TIP="$(git rev-parse FETCH_HEAD)"
+# Resolve the current main tip via the authenticated REST API (the checkout uses persist-credentials:false,
+# so `git fetch` cannot authenticate to a private repo). No git remotes/credentials are touched.
+TIP="$(mp_get_remote_main_tip "$GITHUB_REPOSITORY")" || { echo "REFUSED: could not resolve the current main tip via the GitHub API"; exit 1; }
 [[ "$TIP" == "$GITHUB_SHA" ]] || { echo "REFUSED: github.sha ($GITHUB_SHA) is not the current tip of origin/main ($TIP)"; exit 1; }
 
 # The LATEST completed push-event ci.yml run for this SHA must be success.
