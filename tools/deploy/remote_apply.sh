@@ -1,0 +1,422 @@
+#!/usr/bin/env bash
+# Milepost deploy — remote audit / apply (Phase 1E). Runs on the HostGator side (invoked by the restricted
+# receiver), and locally in the test harness against temporary directories.
+#
+#   remote_apply.sh <audit|deploy> <archive.tar.gz>
+#
+# Configuration comes ONLY from the environment (the receiver / harness sets these to APPROVED roots):
+#   MP_PORTAL_ROOT        live portal application root (…/webapp/portal)        [required]
+#   MP_PUBLIC_HTML_ROOT   canonical public_html root (backups/state live OUTSIDE it) [required]
+#   MP_BACKUP_ROOT        backup root OUTSIDE public_html                        [required]
+#   MP_STATE_FILE         current-commit state file OUTSIDE public_html          [required]
+#   MP_BASE_URL           Milepost HTTPS base URL for acceptance                 [deploy]
+#   MP_ACCEPT_PATH        defined portal route to probe (default /login.php)     [optional]
+#   MP_LOCK_FILE          deployment lock path      [default: $MP_BACKUP_ROOT/.mp-deploy.lock]
+#   MP_PHP                php binary                 [default: php]
+#   Resource caps (server-configurable, hard-ceilinged): MP_MAX_ARCHIVE_BYTES, MP_MAX_UNCOMPRESSED_BYTES,
+#   MP_MAX_ARCHIVE_MEMBERS, MP_MAX_FILE_BYTES, MP_MAX_TOTAL_BYTES, MP_MAX_MANIFEST_BYTES.
+#
+#   MP_TEST_HTTP_CHECK    TEST-ONLY acceptance hook "<cmd>". The production receiver NEVER sets this; only
+#                         the local harness may, to stub the HTTPS acceptance probe.
+#
+# NEVER edits config.php, enables a flag, runs SQL/migrations, uploads installers, or touches endpoints.
+set -Eeuo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/deploy/lib.sh
+source "$HERE/lib.sh"
+
+MODE="${1:-}"; ARCHIVE="${2:-}"
+case "$MODE" in audit|deploy) : ;; *) mp_die "mode must be audit or deploy (got '$MODE')" ;; esac
+[[ -f "$ARCHIVE" ]] || mp_die "archive not found: $ARCHIVE"
+: "${MP_PORTAL_ROOT:?MP_PORTAL_ROOT required}"
+: "${MP_PUBLIC_HTML_ROOT:?MP_PUBLIC_HTML_ROOT required}"
+: "${MP_BACKUP_ROOT:?MP_BACKUP_ROOT required}"
+: "${MP_STATE_FILE:?MP_STATE_FILE required}"
+MP_LOCK_FILE="${MP_LOCK_FILE:-$MP_BACKUP_ROOT/.mp-deploy.lock}"
+MP_PHP="${MP_PHP:-php}"
+
+# --- C6: canonicalize every root and enforce containment ------------------------------------------
+[[ -d "$MP_PORTAL_ROOT" ]]      || mp_die "approved portal root does not exist: $MP_PORTAL_ROOT"
+[[ -d "$MP_BACKUP_ROOT" ]]      || mp_die "approved backup root does not exist: $MP_BACKUP_ROOT"
+[[ -d "$MP_PUBLIC_HTML_ROOT" ]] || mp_die "approved public_html root does not exist: $MP_PUBLIC_HTML_ROOT"
+
+PORTAL_C="$(mp_canon "$MP_PORTAL_ROOT")"
+PUBLIC_C="$(mp_canon "$MP_PUBLIC_HTML_ROOT")"
+BACKUP_C="$(mp_canon "$MP_BACKUP_ROOT")"
+STATE_C="$(mp_canon "$MP_STATE_FILE")"
+STATE_PARENT_C="$(mp_canon "$(dirname "$MP_STATE_FILE")")"
+LOCK_C="$(mp_canon "$MP_LOCK_FILE")"
+
+mp_path_under "$PORTAL_C" "$PUBLIC_C" || mp_die "portal root is not under the public_html root"
+for pair in "backup:$BACKUP_C" "state:$STATE_C" "state-parent:$STATE_PARENT_C" "lock:$LOCK_C"; do
+  name="${pair%%:*}"; p="${pair#*:}"
+  mp_path_under "$p" "$PUBLIC_C" && mp_die "$name path resolves inside public_html: $p"
+  mp_path_under "$p" "$PORTAL_C" && mp_die "$name path resolves inside the portal tree: $p"
+done
+HERE_C="$(mp_canon "$HERE")"
+mp_path_under "$HERE_C" "$PORTAL_C" && mp_die "deploy tooling must not live inside the portal tree"
+
+CONFIG_PHP="$MP_PORTAL_ROOT/config/config.php"
+
+# --- C1/C11: inspect + safely extract the archive (both modes) ------------------------------------
+STAGING="$(mktemp -d)"
+CLEANUP_DIRS=("$STAGING")     # the LOCK is NOT in here (C16: only its owner may remove it)
+LOCK_HELD=0
+LOCK_TOKEN=""
+DEPLOY_STARTED=0
+POST_STATE=0
+ABORTING=0
+CUR_TMP=""
+
+# EXIT trap: remove our private staging and release the lock ONLY if we still own it. Never changes the
+# exit status (set +e, ignore rm failures, return 0).
+cleanup() {
+  set +e
+  local d; for d in "${CLEANUP_DIRS[@]:-}"; do [[ -n "${d:-}" && -e "$d" ]] && rm -rf "$d" 2>/dev/null; done
+  [[ "${LOCK_HELD:-0}" == "1" ]] && mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"
+  return 0
+}
+trap cleanup EXIT
+
+mp_inspect_and_extract_archive "$ARCHIVE" "$STAGING"
+
+META="$STAGING/manifests/release-metadata.json"
+CHANGED="$STAGING/manifests/changed.tsv"
+DELETIONS="$STAGING/manifests/deletions.tsv"
+BASELINE="$STAGING/manifests/baseline.tsv"
+FILES="$STAGING/files"
+[[ -f "$META" && -f "$CHANGED" && -f "$BASELINE" ]] || mp_die "archive is missing required manifests"
+[[ -f "$DELETIONS" ]] || : > "$DELETIONS"
+[[ -d "$FILES" ]] || mkdir -p "$FILES"
+
+# C11: manifest sizes bounded; C14: baseline validated as strictly as changed/deletions.
+mp_check_manifest_sizes "$STAGING/manifests"
+mp_verify_changed_manifest "$CHANGED" "$FILES"
+mp_verify_deletions_manifest "$DELETIONS"
+mp_verify_baseline_manifest "$BASELINE"
+mp_check_changed_deleted_disjoint "$CHANGED" "$DELETIONS"
+
+# C11: no staged file under files/ may be absent from the changed manifest (no unexpected payload).
+while IFS= read -r -d '' f; do
+  rel="${f#"$FILES"/}"
+  grep -qxF -- "$rel" <(cut -f1 "$CHANGED") || mp_die "unexpected staged file not in the changed manifest: $rel"
+done < <(find "$FILES" -type f -print0 2>/dev/null)
+
+# --- C5: strict metadata validation (kind/schema/keys/types/SHAs/counts) --------------------------
+command -v "$MP_PHP" >/dev/null 2>&1 || mp_die "php is required: $MP_PHP"
+CHANGED_N=$(wc -l < "$CHANGED" | tr -d ' ')
+DELETED_N=$(wc -l < "$DELETIONS" | tr -d ' ')
+BASELINE_N=$(wc -l < "$BASELINE" | tr -d ' ')
+META_OUT="$("$MP_PHP" "$HERE/validate_release_metadata.php" "$META" "$CHANGED_N" "$DELETED_N" "$BASELINE_N")" \
+  || mp_die "release metadata failed strict validation"
+TGT_SHA="${META_OUT%% *}"; CUR_SHA="${META_OUT##* }"
+mp_require_sha "$TGT_SHA"; mp_require_sha "$CUR_SHA"
+
+# config.php must exist but is never read/printed — only its sha256 is observed.
+[[ -f "$CONFIG_PHP" ]] || mp_die "production config.php not found (expected at $CONFIG_PHP)"
+[[ -L "$CONFIG_PHP" ]] && mp_die "config.php is a symlink; refusing"
+CONFIG_SHA_BEFORE="$(mp_sha256 "$CONFIG_PHP")"
+
+# --- C13: compare the deployable live tree against the baseline manifest, enumerating symlinks/special --
+# Sets MP_DISC (count) and returns 0 — the count is NEVER encoded in an exit status (>255 would wrap).
+compare_baseline_to_live() {
+  MP_DISC=0
+  local path sha size mode live app d top entry
+  while IFS=$'\t' read -r path sha size mode; do
+    [[ -n "$path" ]] || continue
+    live="$MP_PORTAL_ROOT/$path"
+    if mp_live_has_symlinked_component "$MP_PORTAL_ROOT" "$path"; then mp_log "SPECIAL    $path (symlinked component)"; MP_DISC=$((MP_DISC+1)); continue; fi
+    if [[ -L "$live" ]]; then mp_log "SPECIAL    $path (symlink)"; MP_DISC=$((MP_DISC+1));
+    elif [[ ! -e "$live" ]]; then mp_log "MISSING    $path"; MP_DISC=$((MP_DISC+1));
+    elif [[ ! -f "$live" ]]; then mp_log "SPECIAL    $path (not a regular file)"; MP_DISC=$((MP_DISC+1));
+    elif mp_is_hardlinked "$live"; then mp_log "SPECIAL    $path (hard-linked, link count > 1)"; MP_DISC=$((MP_DISC+1));
+    elif [[ "$(mp_sha256 "$live")" != "$sha" ]]; then mp_log "MISMATCH   $path"; MP_DISC=$((MP_DISC+1));
+    elif ! mp_mode_matches "$live" "$mode"; then mp_log "MISMATCH   $path (mode $(mp_file_mode "$live") != $(mp_mode_perms "$mode"))"; MP_DISC=$((MP_DISC+1));
+    fi
+  done < "$BASELINE"
+  for d in lib public resources cron; do
+    top="$MP_PORTAL_ROOT/$d"
+    [[ -e "$top" || -L "$top" ]] || continue
+    if [[ -L "$top" ]]; then mp_log "SPECIAL    $d (symlinked directory)"; MP_DISC=$((MP_DISC+1)); continue; fi
+    [[ -d "$top" ]] || { mp_log "SPECIAL    $d (not a directory)"; MP_DISC=$((MP_DISC+1)); continue; }
+    while IFS= read -r -d '' entry; do
+      app="${entry#"$MP_PORTAL_ROOT"/}"
+      if [[ -L "$entry" ]]; then mp_log "SPECIAL    $app (symlink)"; MP_DISC=$((MP_DISC+1));
+      elif [[ -d "$entry" ]]; then :
+      elif [[ -f "$entry" ]]; then
+        if mp_is_hardlinked "$entry"; then mp_log "SPECIAL    $app (hard-linked, link count > 1)"; MP_DISC=$((MP_DISC+1));
+        else grep -qxF -- "$app" <(cut -f1 "$BASELINE") || { mp_log "UNEXPECTED $app"; MP_DISC=$((MP_DISC+1)); }; fi
+      else mp_log "SPECIAL    $app (special file)"; MP_DISC=$((MP_DISC+1)); fi
+    done < <(find "$top" -mindepth 1 -print0 2>/dev/null || true)
+  done
+  return 0
+}
+
+# --- C16: lock (ownership token) ------------------------------------------------------------------
+acquire_lock() { LOCK_TOKEN="$(mp_lock_acquire "$MP_LOCK_FILE")"; LOCK_HELD=1; }
+release_lock() { [[ "${LOCK_HELD:-0}" == "1" ]] && mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"; LOCK_HELD=0; return 0; }
+
+# =========================== AUDIT (read-only) ====================================================
+if [[ "$MODE" == "audit" ]]; then
+  mp_log "AUDIT target=$TGT_SHA expected_current=$CUR_SHA portal=$MP_PORTAL_ROOT"
+  for t in tar "$MP_PHP"; do command -v "$t" >/dev/null 2>&1 || mp_die "required tool missing: $t"; done
+  acquire_lock
+  compare_baseline_to_live
+  DISC=$MP_DISC
+  mp_log "config.php present; sha256=$CONFIG_SHA_BEFORE; untouched=true"
+  if [[ ! -f "$MP_STATE_FILE" ]]; then
+    mp_log "state file absent: baseline initialization AVAILABLE (not performed in audit mode)"
+  else
+    STATE_SHA="$(mp_read_state_file "$MP_STATE_FILE")"
+    if [[ "$STATE_SHA" == "$CUR_SHA" ]]; then mp_log "state matches expected_current ($CUR_SHA)";
+    else mp_log "state MISMATCH: state=$STATE_SHA expected_current=$CUR_SHA"; DISC=$((DISC+1)); fi
+  fi
+  release_lock
+  if [[ "$DISC" -eq 0 ]]; then mp_log "AUDIT OK: live deployable tree matches expected_current baseline"; exit 0;
+  else mp_die "AUDIT found $DISC discrepancy/discrepancies (see log). If production is a historical hybrid rather than an exact Git commit, do NOT bypass the baseline gate — escalate for an approved reconciliation plan."; fi
+fi
+
+# =========================== DEPLOY ================================================================
+: "${MP_BASE_URL:?MP_BASE_URL required for deploy}"
+mp_validate_https_base_url "$MP_BASE_URL"
+ACCEPT_PATH="${MP_ACCEPT_PATH:-/login.php}"
+[[ "$ACCEPT_PATH" == /* ]] || mp_die "MP_ACCEPT_PATH must be an absolute path beginning with /"
+[[ "$ACCEPT_PATH" != *[$' \t\n\r']* ]] || mp_die "MP_ACCEPT_PATH must not contain whitespace"
+ACCEPT_URL="${MP_BASE_URL%/}$ACCEPT_PATH"
+
+mp_log "DEPLOY target=$TGT_SHA expected_current=$CUR_SHA portal=$MP_PORTAL_ROOT"
+for t in tar "$MP_PHP"; do command -v "$t" >/dev/null 2>&1 || mp_die "required tool missing: $t"; done
+
+# C3 step 1: validate changed PHP locally in staging BEFORE taking the lock or touching anything live.
+while IFS=$'\t' read -r path _sha _size _mode; do
+  [[ "$path" == *.php ]] || continue
+  "$MP_PHP" -l "$FILES/$path" >/dev/null 2>&1 || mp_die "php -l failed for changed file: $path"
+done < "$CHANGED"
+
+# C3 step 2: acquire the exclusive lock BEFORE the state/baseline gate (race-free).
+acquire_lock
+
+# rollback / abort machinery (defined before the trap; used only once DEPLOY_STARTED=1) --------------
+BACKUP_DIR=""; CREATED_LIST=""; STATE_EXISTED=0
+
+restore_state() {
+  if [[ "$STATE_EXISTED" == "1" && -f "$BACKUP_DIR/state.prev" ]]; then
+    local t="$MP_STATE_FILE.mp-tmp.$$"; cp -p "$BACKUP_DIR/state.prev" "$t" 2>/dev/null && mv -f "$t" "$MP_STATE_FILE" 2>/dev/null || true
+  elif [[ "$STATE_EXISTED" == "0" ]]; then
+    rm -f "$MP_STATE_FILE" 2>/dev/null || true
+  fi
+}
+
+rollback() {
+  mp_err "ROLLBACK: restoring live portal from $BACKUP_DIR"
+  local p src
+  [[ -n "${CUR_TMP:-}" && -e "${CUR_TMP:-/nonexistent}" ]] && rm -f "$CUR_TMP" 2>/dev/null || true
+  if [[ -d "$BACKUP_DIR/replaced" ]]; then
+    while IFS= read -r -d '' src; do
+      p="${src#"$BACKUP_DIR"/replaced/}"; mkdir -p "$(dirname "$MP_PORTAL_ROOT/$p")"; cp -p "$src" "$MP_PORTAL_ROOT/$p" 2>/dev/null || true
+    done < <(find "$BACKUP_DIR/replaced" -type f -print0 2>/dev/null || true)
+  fi
+  if [[ -d "$BACKUP_DIR/deleted" ]]; then
+    while IFS= read -r -d '' src; do
+      p="${src#"$BACKUP_DIR"/deleted/}"; mkdir -p "$(dirname "$MP_PORTAL_ROOT/$p")"; cp -p "$src" "$MP_PORTAL_ROOT/$p" 2>/dev/null || true
+    done < <(find "$BACKUP_DIR/deleted" -type f -print0 2>/dev/null || true)
+  fi
+  if [[ -f "$CREATED_LIST" ]]; then
+    while IFS= read -r p; do [[ -n "$p" ]] && rm -f "$MP_PORTAL_ROOT/$p"; done < "$CREATED_LIST"
+  fi
+  # also sweep any leftover temp siblings created during apply
+  while IFS= read -r -d '' p; do rm -f "$p" 2>/dev/null || true; done < <(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print0 2>/dev/null || true)
+  restore_state
+}
+
+# C17/C19/C20: verify the rollback restored everything — exact content hash, exact mode, link count 1,
+# and the previous state file byte-for-byte with its previous mode. Returns 0 iff complete.
+verify_rollback() {
+  local ok=0 src p
+  while IFS= read -r -d '' src; do
+    p="${src#"$BACKUP_DIR"/replaced/}"
+    [[ -f "$MP_PORTAL_ROOT/$p" && ! -L "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: '$p' not restored"; ok=1; continue; }
+    [[ "$(mp_sha256 "$MP_PORTAL_ROOT/$p")" == "$(mp_sha256 "$src")" ]] || { mp_err "rollback: '$p' content mismatch"; ok=1; }
+    [[ "$(mp_file_mode "$MP_PORTAL_ROOT/$p")" == "$(mp_file_mode "$src")" ]] || { mp_err "rollback: '$p' exact mode not restored"; ok=1; }
+    ! mp_is_hardlinked "$MP_PORTAL_ROOT/$p" || { mp_err "rollback: '$p' restored with link count > 1"; ok=1; }
+  done < <(find "$BACKUP_DIR/replaced" -type f -print0 2>/dev/null || true)
+  while IFS= read -r -d '' src; do
+    p="${src#"$BACKUP_DIR"/deleted/}"
+    [[ -f "$MP_PORTAL_ROOT/$p" && ! -L "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: deleted '$p' not restored"; ok=1; continue; }
+    [[ "$(mp_sha256 "$MP_PORTAL_ROOT/$p")" == "$(mp_sha256 "$src")" ]] || { mp_err "rollback: deleted '$p' content mismatch"; ok=1; }
+    [[ "$(mp_file_mode "$MP_PORTAL_ROOT/$p")" == "$(mp_file_mode "$src")" ]] || { mp_err "rollback: deleted '$p' exact mode not restored"; ok=1; }
+    ! mp_is_hardlinked "$MP_PORTAL_ROOT/$p" || { mp_err "rollback: deleted '$p' restored with link count > 1"; ok=1; }
+  done < <(find "$BACKUP_DIR/deleted" -type f -print0 2>/dev/null || true)
+  if [[ -f "$CREATED_LIST" ]]; then
+    while IFS= read -r p; do [[ -n "$p" ]] || continue; [[ -e "$MP_PORTAL_ROOT/$p" ]] && { mp_err "rollback: created '$p' still present"; ok=1; }; done < "$CREATED_LIST"
+  fi
+  [[ -n "$(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print -quit 2>/dev/null || true)" ]] && { mp_err "rollback: a temp sibling remains"; ok=1; }
+  # State restoration: byte-for-byte (hash) AND exact previous mode, or absent if it never existed.
+  if [[ "$STATE_EXISTED" == "1" ]]; then
+    if [[ -f "$MP_STATE_FILE" && ! -L "$MP_STATE_FILE" ]]; then
+      [[ "$(mp_sha256 "$MP_STATE_FILE")" == "$(mp_sha256 "$BACKUP_DIR/state.prev")" ]] || { mp_err "rollback: prior state not restored byte-for-byte"; ok=1; }
+      [[ "$(mp_file_mode "$MP_STATE_FILE")" == "$(mp_file_mode "$BACKUP_DIR/state.prev")" ]] || { mp_err "rollback: prior state mode not restored"; ok=1; }
+    else
+      mp_err "rollback: prior state file not restored"; ok=1
+    fi
+  else
+    [[ -e "$MP_STATE_FILE" ]] && { mp_err "rollback: newly-created state not removed"; ok=1; }
+  fi
+  [[ "$(mp_sha256 "$CONFIG_PHP")" == "$CONFIG_SHA_BEFORE" ]] || { mp_err "rollback: config.php changed"; ok=1; }
+  return "$ok"
+}
+
+# C4/C17: single universal failure handler, kept active through finalization. Recursion-guarded.
+abort() { # [message]
+  local rc=$?
+  [[ "$ABORTING" == "1" ]] && return
+  ABORTING=1
+  set +e
+  trap - ERR INT TERM
+  [[ -n "${1:-}" ]] && mp_err "$1"
+  if [[ "$POST_STATE" == "1" ]]; then
+    # The state was already advanced atomically; do NOT roll back into a mixed state.
+    mp_err "Failure AFTER the state was advanced. The deploy likely applied; finalization checks did not complete."
+    mp_err "MANUAL VERIFICATION REQUIRED. Backup preserved at: ${BACKUP_DIR:-<none>}"
+    release_lock
+    (( rc == 0 )) && rc=1
+    exit "$rc"
+  fi
+  if [[ "$DEPLOY_STARTED" == "1" ]]; then
+    rollback
+    if ! verify_rollback; then
+      mp_err "ROLLBACK INCOMPLETE — the live portal may be in a mixed state."
+      mp_err "Backup preserved at: ${BACKUP_DIR:-<none>}"
+      mp_err "MANUAL RECOVERY: copy files from \$BACKUP_DIR/replaced and \$BACKUP_DIR/deleted back into $MP_PORTAL_ROOT, remove every path listed in \$BACKUP_DIR/created.list, delete any *.mp-tmp.* siblings, ensure the state file reads $CUR_SHA (or is absent if it never existed), and DO NOT advance the state. Investigate the cause before retrying."
+      release_lock
+      exit 3
+    fi
+  fi
+  release_lock
+  (( rc == 0 )) && rc=1
+  exit "$rc"
+}
+fail_deploy() { abort "$1"; }
+trap 'abort "unexpected error during deploy"' ERR
+trap 'abort "interrupted (INT)"'  INT
+trap 'abort "terminated (TERM)"'  TERM
+
+# C3 steps 3-6: while holding the lock, strictly validate the state file AND compare the whole live tree
+# to the baseline. When state exists, BOTH must agree. When no state exists, bootstrap only if the live
+# baseline is exact (a historical hybrid must be reconciled by Mary + Frankie, not bypassed).
+if [[ -f "$MP_STATE_FILE" ]]; then
+  STATE_SHA="$(mp_read_state_file "$MP_STATE_FILE")"
+  [[ "$STATE_SHA" == "$CUR_SHA" ]] || fail_deploy "deploy refused: state ($STATE_SHA) != expected_current ($CUR_SHA)"
+  compare_baseline_to_live
+  [[ "$MP_DISC" -eq 0 ]] || fail_deploy "deploy refused: state matches but the live tree drifted from the expected_current baseline ($MP_DISC discrepancies)"
+else
+  compare_baseline_to_live
+  [[ "$MP_DISC" -eq 0 ]] || fail_deploy "deploy refused: no state file and the live tree does not match the expected_current baseline ($MP_DISC discrepancies). Production may be a historical hybrid — escalate for an approved reconciliation plan instead of bypassing this gate."
+  mp_log "no state file; live matches baseline -> bootstrap accepted"
+fi
+
+# C13: validate every manifested live target (symlink/special/escape) BEFORE any mutation.
+while IFS=$'\t' read -r path _s _z _m; do [[ -n "$path" ]] && mp_safe_live_target "$MP_PORTAL_ROOT" "$path" >/dev/null; done < "$CHANGED"
+while IFS= read -r path; do [[ -n "$path" ]] && mp_safe_live_target "$MP_PORTAL_ROOT" "$path" >/dev/null; done < "$DELETIONS"
+
+# C4: collision-resistant backup directory (mktemp refuses to reuse an existing path).
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP_DIR="$(mktemp -d "$MP_BACKUP_ROOT/milepost-backup-$TS-$TGT_SHA.XXXXXX")" \
+  || fail_deploy "could not create a unique backup directory under $MP_BACKUP_ROOT"
+mkdir -p "$BACKUP_DIR/replaced" "$BACKUP_DIR/deleted"
+CREATED_LIST="$BACKUP_DIR/created.list"; : > "$CREATED_LIST"
+
+# C4: preserve the prior state so rollback can restore it (or remove a newly-created one).
+if [[ -f "$MP_STATE_FILE" ]]; then cp -p "$MP_STATE_FILE" "$BACKUP_DIR/state.prev"; STATE_EXISTED=1; fi
+
+# 1. Back up files that will be replaced or deleted; record newly created ones.
+while IFS=$'\t' read -r path _sha _size _mode; do
+  [[ -n "$path" ]] || continue
+  live="$MP_PORTAL_ROOT/$path"
+  if [[ -f "$live" ]]; then
+    mkdir -p "$(dirname "$BACKUP_DIR/replaced/$path")"; cp -p "$live" "$BACKUP_DIR/replaced/$path"
+  else
+    printf '%s\n' "$path" >> "$CREATED_LIST"
+  fi
+done < "$CHANGED"
+while IFS= read -r path; do
+  [[ -n "$path" ]] || continue
+  live="$MP_PORTAL_ROOT/$path"
+  [[ -f "$live" ]] && { mkdir -p "$(dirname "$BACKUP_DIR/deleted/$path")"; cp -p "$live" "$BACKUP_DIR/deleted/$path"; }
+done < "$DELETIONS"
+
+DEPLOY_STARTED=1   # from here, any failure rolls back
+
+# 2. Apply changed files via temp sibling + atomic rename, applying the EXACT target git mode (C15).
+while IFS=$'\t' read -r path _sha _size mode; do
+  [[ -n "$path" ]] || continue
+  live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$path")" || fail_deploy "live target became unsafe: $path"
+  src="$FILES/$path"; d="$(dirname "$live")"; perms="$(mp_mode_perms "$mode")"
+  mkdir -p "$d" || fail_deploy "cannot create dir $d"
+  CUR_TMP="$live.mp-tmp.$$"
+  cp "$src" "$CUR_TMP" || fail_deploy "copy failed for $path"
+  chmod "0$perms" "$CUR_TMP" || fail_deploy "chmod failed for $path"
+  mv -f "$CUR_TMP" "$live" || fail_deploy "rename-into-place failed for $path"
+  CUR_TMP=""
+  [[ "$(mp_sha256 "$live")" == "$_sha" ]] || fail_deploy "post-write sha mismatch for $path"
+  mp_mode_matches "$live" "$mode" || fail_deploy "post-write mode $(mp_file_mode "$live") != expected $(mp_mode_perms "$mode") for $path"
+  ! mp_is_hardlinked "$live" || fail_deploy "written file is unexpectedly hard-linked: $path"
+done < "$CHANGED"
+
+# 3. Explicitly manifested deletions only.
+while IFS= read -r path; do
+  [[ -n "$path" ]] || continue
+  rm -f "$MP_PORTAL_ROOT/$path" || fail_deploy "deletion failed for $path"
+done < "$DELETIONS"
+
+# 4. config.php must be byte-identical to before.
+[[ "$(mp_sha256 "$CONFIG_PHP")" == "$CONFIG_SHA_BEFORE" ]] || fail_deploy "config.php changed during deploy (must be byte-identical)"
+
+# 5. HTTP acceptance against a DEFINED portal route (C8): HTTPS only, no redirects, no body/secrets logged.
+#    MP_TEST_HTTP_CHECK is a TEST-ONLY hook; the production receiver never sets it.
+if [[ -n "${MP_TEST_HTTP_CHECK:-}" ]]; then
+  # shellcheck disable=SC2086
+  $MP_TEST_HTTP_CHECK "$ACCEPT_URL" || fail_deploy "HTTP acceptance failed for $ACCEPT_URL"
+else
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --proto '=https' --max-redirs 0 --max-time 20 "$ACCEPT_URL" || echo 000)"
+  [[ "$code" == "200" ]] || fail_deploy "HTTP acceptance got $code from $ACCEPT_URL (expected 200, no redirects)"
+fi
+
+# 5b. config.php must STILL be byte-identical after acceptance.
+[[ "$(mp_sha256 "$CONFIG_PHP")" == "$CONFIG_SHA_BEFORE" ]] || fail_deploy "config.php changed during deploy/acceptance (must be byte-identical)"
+
+# 6. Receipt (atomic write) — still BEFORE the state commit point, so a failure here rolls back cleanly.
+RECEIPT="$BACKUP_DIR/deploy-receipt.json"
+RECEIPT_TMP="$RECEIPT.mp-tmp.$$"
+cat > "$RECEIPT_TMP" <<JSON || fail_deploy "receipt write failed"
+{ "kind": "milepost-deploy-receipt", "targetSha": "$TGT_SHA", "expectedCurrentSha": "$CUR_SHA",
+  "appliedAtUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "changed": $CHANGED_N,
+  "deleted": $DELETED_N, "configSha256": "$CONFIG_SHA_BEFORE",
+  "backupDir": "$BACKUP_DIR" }
+JSON
+mv -f "$RECEIPT_TMP" "$RECEIPT" || fail_deploy "receipt rename failed"
+
+# 6b. Pre-state finalization checks (clean rollback still possible here).
+[[ "$(mp_sha256 "$CONFIG_PHP")" == "$CONFIG_SHA_BEFORE" ]] || fail_deploy "config.php changed before state commit"
+[[ -z "$(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print -quit 2>/dev/null || true)" ]] || fail_deploy "a temp sibling remained before state commit"
+grep -q '"targetSha": "'"$TGT_SHA"'"' "$RECEIPT" || fail_deploy "receipt is not readable/correct"
+
+# 7. STATE COMMIT POINT — atomic sibling + rename. This is the point of no return.
+STATE_TMP="$MP_STATE_FILE.mp-tmp.$$"
+printf '%s\n' "$TGT_SHA" > "$STATE_TMP" || fail_deploy "state write failed"
+mv -f "$STATE_TMP" "$MP_STATE_FILE" || fail_deploy "state rename failed"
+POST_STATE=1
+
+# 8. Post-state verification (traps still active; abort() will NOT roll back once POST_STATE=1).
+[[ "$(mp_read_state_file "$MP_STATE_FILE")" == "$TGT_SHA" ]] || fail_deploy "state file did not verify as $TGT_SHA after write"
+grep -q '"targetSha": "'"$TGT_SHA"'"' "$RECEIPT" || fail_deploy "receipt did not verify after state write"
+
+# 9. Release the lock by its owner, then confirm release + no temp remains — all still under the trap.
+release_lock
+{ [[ ! -d "$MP_LOCK_FILE" ]] || [[ "$(cat "$MP_LOCK_FILE/owner" 2>/dev/null || true)" != "$LOCK_TOKEN" ]]; } || fail_deploy "lock not released by owner"
+[[ -z "$(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print -quit 2>/dev/null || true)" ]] || fail_deploy "a deployment temporary remained after finalization"
+
+# 10. Only now, with state+receipt correct, the lock released, and no temp remaining, disable the traps.
+trap - ERR INT TERM
+mp_log "DEPLOY OK: now at $TGT_SHA. backup=$BACKUP_DIR receipt=$RECEIPT"
+exit 0

@@ -1,0 +1,938 @@
+#!/usr/bin/env bash
+# Milepost deploy — deterministic test harness (Phase 1E). Exercises build_release.sh + remote_apply.sh +
+# receiver.sh + validate_gate.sh + revalidate_after_approval.sh + ssh_setup.sh + verify_archive.sh + the
+# lib.sh helpers against THROWAWAY temp directories. No production network, no real SSH.
+#
+#   run_scenarios.sh <scenario>
+#
+# Exit 0 = the scenario passed; non-zero = failed (with a reason on stderr). The node wrapper
+# (tests/repo/deploy_harness.test.js) runs one scenario per test.
+#
+# Security scenarios that need a genuinely malicious on-disk fixture (real symlink / hard link / sparse
+# file / unix permission enforcement) self-skip-as-PASS only where the OS cannot create the fixture
+# (Windows dev). On the Linux CI runner they all execute for real.
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+DEPLOY="$ROOT/tools/deploy"
+SCEN="${1:?usage: run_scenarios.sh <scenario>}"
+WORK="$(mktemp -d)"
+trap 'chmod -R u+rwx "$WORK" 2>/dev/null; rm -rf "$WORK" 2>/dev/null || true' EXIT
+
+pass()      { echo "SCENARIO $SCEN: PASS"; exit 0; }
+skip_pass() { echo "SCENARIO $SCEN: PASS ($*; enforced on Linux CI)"; exit 0; }
+fail()      { echo "SCENARIO $SCEN: FAIL - $*" >&2; exit 1; }
+
+REPO="" C0="" C1="" LIVE="" PUBLIC="" BACKUP="" STATE="" HTTP_OK="" HTTP_FAIL="" HTTP_TAMPER="" RTMP=""
+
+# True only where the filesystem enforces the unix executable bit (Linux CI; not typical Windows dev).
+perms_enforced() { local f="$WORK/.perm.$$"; : > "$f"; chmod +x "$f" 2>/dev/null; local r=1; [[ -x "$f" ]] && r=0; rm -f "$f"; return $r; }
+
+make_repo() {
+  REPO="$WORK/repo"; mkdir -p "$REPO"
+  ( cd "$REPO" && git init -q && git config user.email t@example.invalid && git config user.name t && git config commit.gpgsign false )
+  mkdir -p "$REPO/portal/lib" "$REPO/portal/public" "$REPO/portal/resources" "$REPO/portal/cron" "$REPO/portal/config" "$REPO/portal/db"
+  printf '<?php\n// lib a\n' > "$REPO/portal/lib/a.php"
+  printf '<?php\n// public b\n' > "$REPO/portal/public/b.php"
+  printf 'resource c v1\n' > "$REPO/portal/resources/c.txt"
+  printf '<?php\n// cron d\n' > "$REPO/portal/cron/d.php"
+  printf '<?php\n// sample config (never deployed)\n' > "$REPO/portal/config/config.sample.php"
+  printf 'CREATE TABLE x();\n' > "$REPO/portal/db/schema.sql"
+  ( cd "$REPO" && git add -A && git commit -q -m c0 )
+  C0="$(cd "$REPO" && git rev-parse HEAD)"
+  printf '<?php\n// public b MODIFIED\n' > "$REPO/portal/public/b.php"
+  printf '<?php\n// new public e\n' > "$REPO/portal/public/e.php"
+  rm "$REPO/portal/cron/d.php"
+  printf '<?php\n// config sample changed (still never deployed)\n' > "$REPO/portal/config/config.sample.php"
+  ( cd "$REPO" && git add -A && git commit -q -m c1 )
+  C1="$(cd "$REPO" && git rev-parse HEAD)"
+}
+
+populate_live_from() { # <commit>
+  local c="$1" p app mode
+  LIVE="$WORK/live/webapp/portal"; PUBLIC="$WORK/live"
+  rm -rf "$LIVE/lib" "$LIVE/public" "$LIVE/resources" "$LIVE/cron"; mkdir -p "$LIVE/lib" "$LIVE/public" "$LIVE/resources" "$LIVE/cron" "$LIVE/config"
+  # Mirror production: extract each file AND apply its git mode's executable bit (git show does not).
+  while IFS= read -r -d '' p; do
+    app="${p#portal/}"; mkdir -p "$LIVE/$(dirname "$app")"; ( cd "$REPO" && git show "$c:$p" ) > "$LIVE/$app"
+    mode="$( cd "$REPO" && git ls-tree "$c" -- "$p" | awk '{print $1}' )"
+    if [[ "$mode" == "100755" ]]; then chmod 0755 "$LIVE/$app"; else chmod 0644 "$LIVE/$app"; fi
+  done < <( cd "$REPO" && git ls-tree -r -z --name-only "$c" -- portal/lib portal/public portal/resources portal/cron )
+  printf '<?php return ["db_pass"=>"SUPER-SECRET-DO-NOT-PRINT-0000"];\n' > "$LIVE/config/config.php"
+}
+
+setup_common() {
+  make_repo
+  populate_live_from "$C0"
+  BACKUP="$WORK/backups"; mkdir -p "$BACKUP"
+  STATE="$WORK/state/current.txt"; mkdir -p "$(dirname "$STATE")"
+  RTMP="$WORK/rtmp"; mkdir -p "$RTMP"
+  HTTP_OK="$WORK/http_ok.sh";    printf '#!/usr/bin/env bash\nexit 0\n' > "$HTTP_OK"; chmod +x "$HTTP_OK"
+  HTTP_FAIL="$WORK/http_fail.sh"; printf '#!/usr/bin/env bash\nexit 7\n' > "$HTTP_FAIL"; chmod +x "$HTTP_FAIL"
+  HTTP_TAMPER="$WORK/http_tamper.sh"; printf '#!/usr/bin/env bash\nprintf "tampered" >> "%s/config/config.php"\nexit 0\n' "$LIVE" > "$HTTP_TAMPER"; chmod +x "$HTTP_TAMPER"
+}
+
+build() { ( cd "$REPO" && bash "$DEPLOY/build_release.sh" "$1" "$2" "$3" ) ; }
+
+# Run remote_apply against the throwaway roots. TMPDIR is pinned so staging cleanup is observable.
+apply() { # <mode> <archive> [test-http-stub]
+  local http="${3:-$HTTP_OK}"
+  TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+  MP_BASE_URL="https://milepost.invalid" MP_TEST_HTTP_CHECK="bash $http" MP_PHP="php" \
+    bash "$DEPLOY/remote_apply.sh" "$1" "$2"
+}
+
+apply_expect_reject() { # <mode> <archive> [grep-pattern]
+  local out; out="$(apply "$1" "$2" 2>&1)" && fail "not rejected: $out"
+  [[ -n "${3:-}" ]] && { echo "$out" | grep -qiE "$3" || fail "expected /$3/ in: $out"; }
+  return 0
+}
+
+assert_staging_clean() { find "$RTMP" -maxdepth 1 -name 'tmp.*' 2>/dev/null | grep -q . && fail "staging temp dir was not removed"; return 0; }
+
+tar_dir() { tar --sort=name --owner=0 --group=0 --numeric-owner -C "$1" -czf "$2" files manifests 2>/dev/null || tar -C "$1" -czf "$2" files manifests; }
+
+write_meta() { # <dir> <cur> <tgt>
+  local d="$1" cur="$2" tgt="$3" cn dn bn
+  cn=$(wc -l < "$d/manifests/changed.tsv" 2>/dev/null | tr -d ' '); cn=${cn:-0}
+  dn=$(wc -l < "$d/manifests/deletions.tsv" 2>/dev/null | tr -d ' '); dn=${dn:-0}
+  bn=$(wc -l < "$d/manifests/baseline.tsv" 2>/dev/null | tr -d ' '); bn=${bn:-0}
+  cat > "$d/manifests/release-metadata.json" <<J
+{ "kind":"milepost-portal-release","schemaVersion":"1.0.0","targetSha":"$tgt","expectedCurrentSha":"$cur","generatedAtUtc":"2020-01-01T00:00:00Z","changedCount":$cn,"deletedCount":$dn,"baselineCount":$bn,"deployRootAppRelativeAreas":["lib","public","resources","cron"] }
+J
+}
+
+# Minimal VALID release tree (one file lib/a.php with a proper 4-field manifest, empty deletions/baseline).
+craft_tree() { # <dir>
+  local T="$1" sha sz; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+  printf '<?php\n// a\n' > "$T/files/lib/a.php"
+  sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
+  printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$T/manifests/changed.tsv"
+  : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"
+  write_meta "$T" "$C0" "$C1"
+}
+
+setup_git_origin() {
+  local R="$WORK/gitrepo" O="$WORK/origin.git"
+  git init -q --bare "$O"
+  git init -q "$R"
+  ( cd "$R" && git config user.email a@b.invalid && git config user.name a && git config commit.gpgsign false
+    printf 'x\n' > f.txt && git add -A && git commit -q -m init && git branch -M main && git remote add origin "$O" && git push -q origin main )
+  GREPO="$R"; GSHA="$( cd "$R" && git rev-parse HEAD )"
+}
+gh_stub() {
+  mkdir -p "$WORK/bin"
+  cat > "$WORK/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+jqexpr=""
+for ((i=1;i<=$#;i++)); do if [[ "${!i}" == "--jq" ]]; then j=$((i+1)); jqexpr="${!j}"; fi; done
+if [[ -n "$jqexpr" ]]; then jq -r "$jqexpr" < "$GH_RUNS_JSON"; else cat "$GH_RUNS_JSON"; fi
+STUB
+  chmod +x "$WORK/bin/gh"
+}
+
+# Copy the deploy tooling into a temp "install" dir with a script-local receiver.conf (built-in acceptance).
+install_receiver() { # [extra-conf-line]
+  INSTALL="$WORK/install"; mkdir -p "$INSTALL"
+  cp "$DEPLOY/lib.sh" "$DEPLOY/remote_apply.sh" "$DEPLOY/receiver.sh" "$DEPLOY/verify_archive.sh" "$DEPLOY/validate_release_metadata.php" "$INSTALL/"
+  { echo "MP_PORTAL_ROOT=\"$LIVE\""; echo "MP_PUBLIC_HTML_ROOT=\"$PUBLIC\""; echo "MP_BACKUP_ROOT=\"$BACKUP\""; echo "MP_STATE_FILE=\"$STATE\""; echo "MP_BASE_URL=\"https://milepost.invalid\""; [[ -n "${1:-}" ]] && echo "$1"; } > "$INSTALL/receiver.conf"
+}
+
+case "$SCEN" in
+
+  # ---------------------------------------------------------------------------------------------- #
+  # Core behaviors
+  # ---------------------------------------------------------------------------------------------- #
+  audit_success)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" || fail "audit should pass: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "no AUDIT OK: $out"
+    pass ;;
+
+  audit_drift)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf 'DRIFT\n' >> "$LIVE/lib/a.php"
+    apply_expect_reject audit "$O/milepost-release.tar.gz" "MISMATCH|discrepanc"
+    pass ;;
+
+  noop_deploy)
+    setup_common; O="$WORK/rel"; build "$C0" "$C0" "$O" || fail "no-op build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    before="$(cat "$LIVE/public/b.php")"
+    out="$(apply deploy "$O/milepost-release.tar.gz" 2>&1)" || fail "no-op deploy should pass: $out"
+    [ "$(cat "$LIVE/public/b.php")" = "$before" ] || fail "no-op changed a file"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "state should still be C0"
+    pass ;;
+
+  changed_deploy)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    out="$(apply deploy "$O/milepost-release.tar.gz" 2>&1)" || fail "deploy should pass: $out"
+    grep -q "MODIFIED" "$LIVE/public/b.php" || fail "changed file not applied"
+    [ -f "$LIVE/public/e.php" ] || fail "new file not created"
+    [ ! -f "$LIVE/cron/d.php" ] || fail "deleted file still present"
+    [ "$(cat "$STATE")" = "$C1" ] || fail "state not advanced to C1"
+    ls "$BACKUP"/milepost-backup-* >/dev/null 2>&1 || fail "no backup retained"
+    find "$LIVE" -name '*.mp-tmp.*' | grep -q . && fail "temp sibling left behind"
+    pass ;;
+
+  new_file_deploy)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"; apply deploy "$O/milepost-release.tar.gz" >/dev/null 2>&1 || fail "deploy failed"
+    [ -f "$LIVE/public/e.php" ] && grep -q "new public e" "$LIVE/public/e.php" || fail "new file wrong"
+    pass ;;
+
+  deletion_deploy)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"; apply deploy "$O/milepost-release.tar.gz" >/dev/null 2>&1 || fail "deploy failed"
+    [ ! -f "$LIVE/cron/d.php" ] || fail "deletion not applied"
+    find "$BACKUP" -path '*deleted*cron/d.php' | grep -q . || fail "deleted file not backed up"
+    pass ;;
+
+  config_preserved)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    csum_before="$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')"
+    apply deploy "$O/milepost-release.tar.gz" >/dev/null 2>&1 || fail "deploy failed"
+    csum_after="$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')"
+    [ "$csum_before" = "$csum_after" ] || fail "config.php was modified"
+    pass ;;
+
+  rollback_on_failure)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    out="$(apply deploy "$O/milepost-release.tar.gz" "$HTTP_TAMPER" 2>&1)" && fail "deploy should have failed"
+    echo "$out" | grep -qi "ROLLBACK" || fail "no rollback occurred: $out"
+    grep -q "MODIFIED" "$LIVE/public/b.php" && fail "b.php not restored (still shows MODIFIED)"
+    [ ! -f "$LIVE/public/e.php" ] || fail "newly-created e.php not removed on rollback"
+    [ -f "$LIVE/cron/d.php" ] || fail "deleted d.php not restored on rollback"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "state advanced despite failure"
+    find "$LIVE" -name '*.mp-tmp.*' | grep -q . && fail "temp sibling left behind on rollback"
+    pass ;;
+
+  acceptance_failure_rollback)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    out="$(apply deploy "$O/milepost-release.tar.gz" "$HTTP_FAIL" 2>&1)" && fail "deploy should fail on acceptance"
+    echo "$out" | grep -qi "acceptance" || fail "acceptance failure not reported: $out"
+    echo "$out" | grep -qi "ROLLBACK" || fail "no rollback: $out"
+    [ ! -f "$LIVE/public/e.php" ] || fail "e.php not rolled back"
+    [ -f "$LIVE/cron/d.php" ] || fail "d.php not restored"
+    pass ;;
+
+  state_mismatch)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "0000000000000000000000000000000000000000" > "$STATE"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "state"
+    pass ;;
+
+  missing_baseline)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    rm -f "$STATE"
+    out="$(apply deploy "$O/milepost-release.tar.gz" 2>&1)" || fail "deploy should bootstrap when live matches baseline: $out"
+    echo "$out" | grep -qi "bootstrap" || fail "no bootstrap message: $out"
+    [ "$(cat "$STATE")" = "$C1" ] || fail "state not written after bootstrap deploy"
+    pass ;;
+
+  malformed_sha)
+    setup_common
+    build "notahexsha" "$C1" "$WORK/rel" >/dev/null 2>&1 && fail "build accepted a malformed SHA"
+    pass ;;
+
+  archive_hash_mismatch)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    T="$WORK/tam"; rm -rf "$T"; mkdir -p "$T"; tar -xzf "$O/milepost-release.tar.gz" -C "$T"
+    printf 'TAMPERED EXTRA BYTES\n' >> "$T/files/public/b.php"
+    A="$WORK/tampered.tar.gz"; tar_dir "$T" "$A"
+    apply_expect_reject deploy "$A" "sha256 mismatch"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C11 — bounded archive resource use
+  # ---------------------------------------------------------------------------------------------- #
+  archive_decompression_bomb)
+    setup_common; craft_tree "$WORK/db"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    A="$WORK/db.tar.gz"; tar_dir "$WORK/db" "$A"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+      MP_MAX_UNCOMPRESSED_BYTES=1024 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "bomb not rejected"
+    echo "$out" | grep -qi "decompression bomb\|exceeds" || fail "bomb not reported: $out"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"
+    assert_staging_clean; pass ;;
+
+  archive_too_many_members)
+    setup_common; T="$WORK/mm"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    for i in 1 2 3 4 5 6; do printf '<?php // %s\n' "$i" > "$T/files/lib/f$i.php"; done
+    : > "$T/manifests/changed.tsv"
+    for i in 1 2 3 4 5 6; do sha="$(sha256sum "$T/files/lib/f$i.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/f$i.php" | tr -d ' ')"; printf 'lib/f%s.php\t%s\t%s\t100644\n' "$i" "$sha" "$sz" >> "$T/manifests/changed.tsv"; done
+    : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"; write_meta "$T" "$C0" "$C1"
+    A="$WORK/mm.tar.gz"; tar_dir "$T" "$A"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+      MP_MAX_ARCHIVE_MEMBERS=3 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "too-many-members not rejected"
+    echo "$out" | grep -qi "too many members" || fail "member cap not reported: $out"
+    assert_staging_clean; pass ;;
+
+  archive_member_too_large)
+    setup_common; craft_tree "$WORK/ml"; printf 'this file is definitely longer than ten bytes\n' > "$WORK/ml/files/lib/a.php"
+    sha="$(sha256sum "$WORK/ml/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$WORK/ml/files/lib/a.php" | tr -d ' ')"
+    printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$WORK/ml/manifests/changed.tsv"; write_meta "$WORK/ml" "$C0" "$C1"
+    A="$WORK/ml.tar.gz"; tar_dir "$WORK/ml" "$A"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+      MP_MAX_FILE_BYTES=10 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "oversized member not rejected"
+    echo "$out" | grep -qi "max file size" || fail "file cap not reported: $out"
+    assert_staging_clean; pass ;;
+
+  archive_total_too_large)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+      MP_MAX_TOTAL_BYTES=5 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "total cap not enforced"
+    echo "$out" | grep -qi "total" || fail "total cap not reported: $out"
+    assert_staging_clean; pass ;;
+
+  archive_sparse_entry)
+    setup_common; craft_tree "$WORK/sp"
+    command -v truncate >/dev/null 2>&1 || skip_pass "truncate unavailable"
+    truncate -s 200000 "$WORK/sp/files/lib/a.php" 2>/dev/null || skip_pass "sparse files unsupported"
+    sha="$(sha256sum "$WORK/sp/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$WORK/sp/files/lib/a.php" | tr -d ' ')"
+    printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$WORK/sp/manifests/changed.tsv"; write_meta "$WORK/sp" "$C0" "$C1"
+    A="$WORK/sp.tar.gz"; tar --sparse -C "$WORK/sp" -czf "$A" files manifests 2>/dev/null || tar -C "$WORK/sp" -czf "$A" files manifests
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+      MP_MAX_FILE_BYTES=1000 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "sparse member not rejected"
+    echo "$out" | grep -qi "max file size\|too large" || fail "sparse not bounded: $out"
+    assert_staging_clean; pass ;;
+
+  archive_truncated_listing)
+    setup_common; craft_tree "$WORK/tr"; A="$WORK/tr.tar.gz"; tar_dir "$WORK/tr" "$A"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    full="$(wc -c < "$A")"; head -c "$(( full / 2 ))" "$A" > "$A.cut"; mv "$A.cut" "$A"
+    apply_expect_reject audit "$A" "corrupt|truncated|decompress"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"
+    assert_staging_clean; pass ;;
+
+  archive_corrupt)
+    setup_common; A="$WORK/corrupt.tar.gz"; head -c 4096 /dev/urandom > "$A" 2>/dev/null || printf 'not a gzip archive at all, just text bytes here\n' > "$A"
+    apply_expect_reject audit "$A" "corrupt|decompress|listing"
+    assert_staging_clean; pass ;;
+
+  gzip_crc_corrupt)
+    # Valid tar contents, but a corrupted gzip CRC/trailer byte. gzip streams the (valid) tar then fails
+    # the CRC at the end -> we must refuse even though the partial bytes form a listable archive.
+    setup_common; craft_tree "$WORK/gc"; A="$WORK/gc.tar.gz"; tar_dir "$WORK/gc" "$A"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    sz="$(wc -c < "$A")"; printf '\xff' | dd of="$A" bs=1 seek="$(( sz - 5 ))" count=1 conv=notrunc 2>/dev/null
+    apply_expect_reject audit "$A" "decompress cleanly|crc|corrupt|did not decompress"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
+
+  gzip_truncated_footer)
+    setup_common; craft_tree "$WORK/gt"; A="$WORK/gt.tar.gz"; tar_dir "$WORK/gt" "$A"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    sz="$(wc -c < "$A")"; head -c "$(( sz - 6 ))" "$A" > "$A.cut"; mv "$A.cut" "$A"
+    apply_expect_reject audit "$A" "decompress cleanly|corrupt|truncated|did not decompress"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
+
+  gzip_partial_corrupt)
+    setup_common; craft_tree "$WORK/gp"; A="$WORK/gp.tar.gz"; tar_dir "$WORK/gp" "$A"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    sz="$(wc -c < "$A")"; printf '\xff' | dd of="$A" bs=1 seek="$(( sz / 2 ))" count=1 conv=notrunc 2>/dev/null
+    apply_expect_reject audit "$A" "decompress cleanly|corrupt|did not decompress|listing"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
+
+  uncompressed_at_limit)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    A="$O/milepost-release.tar.gz"; dsz="$(gzip -dc "$A" | wc -c | tr -d ' ')"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$dsz" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" || fail "archive exactly at the limit was rejected: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "at-limit archive not accepted: $out"
+    pass ;;
+
+  uncompressed_one_over)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    A="$O/milepost-release.tar.gz"; dsz="$(gzip -dc "$A" | wc -c | tr -d ' ')"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$(( dsz - 1 ))" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "archive one byte over the limit was accepted"
+    echo "$out" | grep -qiE "decompression bomb|exceeds" || fail "over-limit not reported: $out"
+    assert_staging_clean; pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C1 — malicious archives (rejected before extraction; sentinel + staging proofs)
+  # ---------------------------------------------------------------------------------------------- #
+  archive_member_traversal)
+    setup_common; craft_tree "$WORK/mt"
+    SENT="$WORK/SENTINEL"; printf 'do-not-touch\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    A="$WORK/mt.tar.gz"
+    tar --transform='s|^files/lib/a.php|../../SENTINEL|' -C "$WORK/mt" -czf "$A" files manifests 2>/dev/null || skip_pass "tar --transform unavailable"
+    apply_expect_reject audit "$A" "disallowed entry|traversal"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel modified"
+    assert_staging_clean; pass ;;
+
+  archive_member_absolute)
+    setup_common; craft_tree "$WORK/ma"
+    SENT="$WORK/SENTINEL"; printf 'do-not-touch\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    A="$WORK/ma.tar.gz"
+    tar -P --transform='s|^files/lib/a.php|/mp-evil-absolute|' -C "$WORK/ma" -czf "$A" files manifests 2>/dev/null || skip_pass "tar --transform/-P unavailable"
+    apply_expect_reject audit "$A" "disallowed entry|absolute"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel modified"
+    assert_staging_clean; pass ;;
+
+  archive_symlink_member)
+    setup_common; craft_tree "$WORK/sl"
+    SENT="$WORK/SENTINEL"; printf 'do-not-touch\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    ln -s /etc/passwd "$WORK/sl/files/lib/link.php" 2>/dev/null || skip_pass "symlinks unsupported"
+    [ -L "$WORK/sl/files/lib/link.php" ] || skip_pass "no real symlink created"
+    A="$WORK/sl.tar.gz"; tar_dir "$WORK/sl" "$A"
+    apply_expect_reject audit "$A" "link|regular"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel modified"
+    assert_staging_clean; pass ;;
+
+  archive_hardlink_member)
+    setup_common; craft_tree "$WORK/hl"
+    ln "$WORK/hl/files/lib/a.php" "$WORK/hl/files/lib/hard.php" 2>/dev/null || skip_pass "hard links unsupported"
+    links="$(stat -c '%h' "$WORK/hl/files/lib/a.php" 2>/dev/null || echo 1)"; [ "${links:-1}" -gt 1 ] 2>/dev/null || skip_pass "hard link not created"
+    printf 'lib/hard.php\t%s\t%s\t100644\n' "$(sha256sum "$WORK/hl/files/lib/hard.php" | awk '{print $1}')" "$(wc -c < "$WORK/hl/files/lib/hard.php" | tr -d ' ')" >> "$WORK/hl/manifests/changed.tsv"
+    write_meta "$WORK/hl" "$C0" "$C1"; A="$WORK/hl.tar.gz"; tar_dir "$WORK/hl" "$A"
+    apply_expect_reject audit "$A" "link|regular"
+    assert_staging_clean; pass ;;
+
+  archive_empty)
+    setup_common; : > "$WORK/empty.tar.gz"
+    apply_expect_reject audit "$WORK/empty.tar.gz" "empty"
+    pass ;;
+
+  archive_unexpected_toplevel)
+    setup_common; craft_tree "$WORK/ut"; mkdir -p "$WORK/ut/evil"; printf 'x\n' > "$WORK/ut/evil/x.php"
+    A="$WORK/ut.tar.gz"; tar --sort=name -C "$WORK/ut" -czf "$A" files manifests evil 2>/dev/null || tar -C "$WORK/ut" -czf "$A" files manifests evil
+    apply_expect_reject audit "$A" "disallowed entry"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C2 — CI gate + post-approval revalidation
+  # ---------------------------------------------------------------------------------------------- #
+  gate_pass)
+    command -v jq >/dev/null 2>&1 || skip_pass "jq unavailable"
+    setup_git_origin; gh_stub
+    printf '{"workflow_runs":[{"head_sha":"%s","event":"push","run_started_at":"2020-01-01T00:00:00Z","conclusion":"success"}]}\n' "$GSHA" > "$WORK/runs.json"
+    out="$( cd "$GREPO" && GH_RUNS_JSON="$WORK/runs.json" PATH="$WORK/bin:$PATH" GITHUB_REF=refs/heads/main GITHUB_SHA="$GSHA" GITHUB_REPOSITORY=o/r GH_TOKEN=x EXPECTED_SHA="$GSHA" EXPECTED_CURRENT_SHA=0000000000000000000000000000000000000000 bash "$DEPLOY/validate_gate.sh" 2>&1 )" || fail "gate should PASS: $out"
+    echo "$out" | grep -q "GATE OK" || fail "no GATE OK: $out"
+    pass ;;
+
+  latest_ci_failed)
+    command -v jq >/dev/null 2>&1 || skip_pass "jq unavailable"
+    setup_git_origin; gh_stub
+    printf '{"workflow_runs":[{"head_sha":"%s","event":"push","run_started_at":"2020-01-01T00:00:00Z","conclusion":"success"},{"head_sha":"%s","event":"push","run_started_at":"2020-01-02T00:00:00Z","conclusion":"failure"}]}\n' "$GSHA" "$GSHA" > "$WORK/runs.json"
+    ( cd "$GREPO" && GH_RUNS_JSON="$WORK/runs.json" PATH="$WORK/bin:$PATH" GITHUB_REF=refs/heads/main GITHUB_SHA="$GSHA" GITHUB_REPOSITORY=o/r GH_TOKEN=x EXPECTED_SHA="$GSHA" EXPECTED_CURRENT_SHA=0000000000000000000000000000000000000000 bash "$DEPLOY/validate_gate.sh" >/dev/null 2>&1 ) && fail "gate accepted a newer FAILED run"
+    pass ;;
+
+  post_approval_drift)
+    command -v jq >/dev/null 2>&1 || skip_pass "jq unavailable"
+    setup_git_origin; gh_stub
+    printf '{"workflow_runs":[{"head_sha":"%s","event":"push","run_started_at":"2020-01-01T00:00:00Z","conclusion":"success"}]}\n' "$GSHA" > "$WORK/runs.json"
+    printf '{ "targetSha":"%s","expectedCurrentSha":"0000000000000000000000000000000000000000" }\n' "$GSHA" > "$WORK/meta.json"
+    ( cd "$GREPO" && printf 'y\n' >> f.txt && git commit -qam more && git push -q origin main )
+    out="$( cd "$GREPO" && GH_RUNS_JSON="$WORK/runs.json" PATH="$WORK/bin:$PATH" GITHUB_REF=refs/heads/main GITHUB_SHA="$GSHA" GITHUB_REPOSITORY=o/r GH_TOKEN=x EXPECTED_SHA="$GSHA" EXPECTED_CURRENT_SHA=0000000000000000000000000000000000000000 META_PATH="$WORK/meta.json" bash "$DEPLOY/revalidate_after_approval.sh" 2>&1 )" && fail "revalidation accepted a stale tip"
+    echo "$out" | grep -qi "no longer the tip" || fail "tip-drift not reported: $out"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C3 — race-free gate, state validation, count-not-in-exit
+  # ---------------------------------------------------------------------------------------------- #
+  live_drift_with_state)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"; printf 'DRIFT\n' >> "$LIVE/lib/a.php"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "drift"
+    grep -q "MODIFIED" "$LIVE/public/b.php" && fail "a drifted deploy mutated the tree"
+    pass ;;
+
+  over_255_discrepancies)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    for i in $(seq 1 300); do printf 'x' > "$LIVE/lib/extra_$i.php"; done
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit passed despite 300 discrepancies"
+    echo "$out" | grep -qiE "300 discrep|discrepanc" || fail "count not reported (exit-code wrap?): $out"
+    pass ;;
+
+  lock_before_baseline)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"; mkdir -p "$BACKUP/.mp-deploy.lock"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "lock"
+    grep -q "MODIFIED" "$LIVE/public/b.php" && fail "mutated the tree despite lock contention"
+    pass ;;
+
+  state_extra_content)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\nEXTRA JUNK\n' "$C0" > "$STATE"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "state"
+    pass ;;
+
+  state_multiple_shas)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s %s\n' "$C0" "$C1" > "$STATE"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "state"
+    pass ;;
+
+  state_symlink)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    rm -f "$STATE"; printf '%s\n' "$C0" > "$WORK/realstate"
+    ln -s "$WORK/realstate" "$STATE" 2>/dev/null || skip_pass "symlinks unsupported"
+    [ -L "$STATE" ] || skip_pass "no real symlink created"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "symlink"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C4/C17 — universal + verified rollback
+  # ---------------------------------------------------------------------------------------------- #
+  state_write_failure_rollback)
+    perms_enforced || skip_pass "unix perms not enforced"
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    chmod 500 "$(dirname "$STATE")"
+    out="$(apply deploy "$O/milepost-release.tar.gz" 2>&1)" && { chmod 755 "$(dirname "$STATE")"; fail "deploy should fail when state cannot be written"; }
+    chmod 755 "$(dirname "$STATE")"
+    echo "$out" | grep -qi "ROLLBACK" || fail "no rollback on state-write failure: $out"
+    grep -q "MODIFIED" "$LIVE/public/b.php" && fail "b.php not restored after state-write failure"
+    [ ! -f "$LIVE/public/e.php" ] || fail "e.php not removed after rollback"
+    [ -f "$LIVE/cron/d.php" ] || fail "d.php not restored after rollback"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "prior state not restored (expected C0)"
+    pass ;;
+
+  rollback_incomplete)
+    perms_enforced || skip_pass "unix perms not enforced"
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    # Acceptance stub tampers config.php AND makes public/ read-only, so the rollback CANNOT restore
+    # public/b.php or remove the created public/e.php -> verify_rollback fails -> ROLLBACK INCOMPLETE.
+    cat > "$WORK/tamper_lock.sh" <<STUB
+#!/usr/bin/env bash
+printf "tampered" >> "$LIVE/config/config.php"
+chmod 500 "$LIVE/public" 2>/dev/null || true
+exit 0
+STUB
+    chmod +x "$WORK/tamper_lock.sh"
+    out="$(apply deploy "$O/milepost-release.tar.gz" "$WORK/tamper_lock.sh" 2>&1)" && { chmod -R u+rwx "$LIVE" 2>/dev/null; fail "deploy should have failed"; }
+    chmod -R u+rwx "$LIVE" 2>/dev/null
+    echo "$out" | grep -qi "ROLLBACK INCOMPLETE" || fail "ROLLBACK INCOMPLETE not reported: $out"
+    echo "$out" | grep -qi "MANUAL RECOVERY" || fail "no manual-recovery guidance: $out"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "state advanced despite incomplete rollback"
+    ls "$BACKUP"/milepost-backup-* >/dev/null 2>&1 || fail "backup not preserved for manual recovery"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C5 — rename/move/copy delta, git tree-mode rejection, strict metadata
+  # ---------------------------------------------------------------------------------------------- #
+  rename_deploy)
+    R="$WORK/rr"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib"; printf '<?php\n// old\n' > "$R/portal/lib/old.php"
+    ( cd "$R" && git add -A && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    ( cd "$R" && git mv portal/lib/old.php portal/lib/new.php && git commit -q -m ren ); A1="$( cd "$R" && git rev-parse HEAD )"
+    O="$WORK/rel"; ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$O" ) || fail "build failed"
+    grep -q '^lib/new.php	' "$O/manifests/changed.tsv" || fail "renamed new path not added"
+    grep -qx 'lib/old.php' "$O/manifests/deletions.tsv" || fail "renamed old path not deleted"
+    pass ;;
+
+  move_out_deploy)
+    R="$WORK/mo"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib" "$R/portal/config"; printf '<?php\n// x\n' > "$R/portal/lib/x.php"
+    ( cd "$R" && git add -A && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    ( cd "$R" && git mv portal/lib/x.php portal/config/x.php && git commit -q -m moveout ); A1="$( cd "$R" && git rev-parse HEAD )"
+    O="$WORK/rel"; ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$O" ) || fail "build failed"
+    grep -qx 'lib/x.php' "$O/manifests/deletions.tsv" || fail "move-out did not delete old deployable path"
+    [ -s "$O/manifests/changed.tsv" ] && fail "move-out should not add anything"
+    pass ;;
+
+  move_in_deploy)
+    R="$WORK/mi"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib" "$R/portal/config"; printf '<?php\n// y\n' > "$R/portal/config/y.php"
+    ( cd "$R" && git add -A && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    ( cd "$R" && git mv portal/config/y.php portal/lib/y.php && git commit -q -m movein ); A1="$( cd "$R" && git rev-parse HEAD )"
+    O="$WORK/rel"; ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$O" ) || fail "build failed"
+    grep -q '^lib/y.php	' "$O/manifests/changed.tsv" || fail "move-in did not add the new deployable path"
+    [ -s "$O/manifests/deletions.tsv" ] && fail "move-in should not delete anything"
+    pass ;;
+
+  copy_deploy)
+    R="$WORK/cp"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib"; printf '<?php\n// src identical content for copy detection\n' > "$R/portal/lib/src.php"
+    ( cd "$R" && git add -A && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    cp "$R/portal/lib/src.php" "$R/portal/lib/copy.php"
+    ( cd "$R" && git add -A && git commit -q -m copy ); A1="$( cd "$R" && git rev-parse HEAD )"
+    O="$WORK/rel"; ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$O" ) || fail "build failed"
+    grep -q '^lib/copy.php	' "$O/manifests/changed.tsv" || fail "copy destination not added"
+    grep -qx 'lib/src.php' "$O/manifests/deletions.tsv" && fail "copy must NOT delete the source"
+    pass ;;
+
+  git_symlink_reject)
+    R="$WORK/gs"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib"; printf '<?php\n// base\n' > "$R/portal/lib/base.php"
+    ( cd "$R" && git add -A && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    blob="$( cd "$R" && printf '/etc/passwd' | git hash-object -w --stdin )"
+    ( cd "$R" && git update-index --add --cacheinfo 120000,"$blob",portal/lib/link.php && git commit -q -m symlink ); A1="$( cd "$R" && git rev-parse HEAD )"
+    ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$WORK/rel" >/dev/null 2>&1 ) && fail "build accepted a git symlink-mode entry"
+    pass ;;
+
+  git_gitlink_reject)
+    R="$WORK/gl"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib"; printf '<?php\n// base\n' > "$R/portal/lib/base.php"
+    ( cd "$R" && git add -A && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    ( cd "$R" && git update-index --add --cacheinfo 160000,0000000000000000000000000000000000000001,portal/lib/sub && git commit -q -m gitlink ); A1="$( cd "$R" && git rev-parse HEAD )"
+    ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$WORK/rel" >/dev/null 2>&1 ) && fail "build accepted a gitlink/submodule entry"
+    pass ;;
+
+  metadata_count_mismatch)
+    setup_common; craft_tree "$WORK/mc"
+    sed 's/"changedCount":1/"changedCount":5/' "$WORK/mc/manifests/release-metadata.json" > "$WORK/mc/manifests/rm.tmp" && mv "$WORK/mc/manifests/rm.tmp" "$WORK/mc/manifests/release-metadata.json"
+    A="$WORK/mc.tar.gz"; tar_dir "$WORK/mc" "$A"
+    apply_expect_reject audit "$A" "changedCount|metadata"
+    pass ;;
+
+  metadata_malformed_json)
+    setup_common; craft_tree "$WORK/mj"
+    printf '{ this is not valid json ]\n' > "$WORK/mj/manifests/release-metadata.json"
+    A="$WORK/mj.tar.gz"; tar_dir "$WORK/mj" "$A"
+    apply_expect_reject audit "$A" "metadata"
+    pass ;;
+
+  metadata_duplicate_key)
+    setup_common; craft_tree "$WORK/dk"
+    printf '{ "kind":"milepost-portal-release","kind":"evil","schemaVersion":"1.0.0","targetSha":"%s","expectedCurrentSha":"%s","generatedAtUtc":"2020-01-01T00:00:00Z","changedCount":1,"deletedCount":0,"baselineCount":0,"deployRootAppRelativeAreas":["lib","public","resources","cron"] }\n' "$C1" "$C0" > "$WORK/dk/manifests/release-metadata.json"
+    A="$WORK/dk.tar.gz"; tar_dir "$WORK/dk" "$A"
+    apply_expect_reject audit "$A" "duplicate JSON key|metadata"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C13 — live-tree symlink/special escapes
+  # ---------------------------------------------------------------------------------------------- #
+  live_symlink_dir_escape)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    OUTSIDE="$WORK/outside"; mkdir -p "$OUTSIDE"; printf 'sentinel\n' > "$OUTSIDE/a.php"; sb="$(sha256sum "$OUTSIDE/a.php" | awk '{print $1}')"
+    rm -rf "$LIVE/lib"; ln -s "$OUTSIDE" "$LIVE/lib" 2>/dev/null || skip_pass "symlinks unsupported"
+    [ -L "$LIVE/lib" ] || skip_pass "no real symlink created"
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit accepted a symlinked deployable dir"
+    echo "$out" | grep -qi "SPECIAL\|symlink" || fail "symlink dir not reported: $out"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "symlink|SPECIAL|drift"
+    [ "$(sha256sum "$OUTSIDE/a.php" | awk '{print $1}')" = "$sb" ] || fail "outside sentinel changed"
+    pass ;;
+
+  live_special_fifo)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    command -v mkfifo >/dev/null 2>&1 || skip_pass "mkfifo unavailable"
+    mkfifo "$LIVE/public/pipe.php" 2>/dev/null || skip_pass "fifo unsupported"
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && { rm -f "$LIVE/public/pipe.php"; fail "audit ignored a FIFO in the tree"; }
+    rm -f "$LIVE/public/pipe.php"
+    echo "$out" | grep -qi "SPECIAL\|special" || fail "special file not reported: $out"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C19 — exact live Unix modes (only 644/755; other modes are drift)
+  # ---------------------------------------------------------------------------------------------- #
+  live_mode_0666|live_mode_0777)
+    perms_enforced || skip_pass "unix perms not enforced"
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    case "$SCEN" in live_mode_0666) chmod 0666 "$LIVE/lib/a.php" ;; live_mode_0777) chmod 0777 "$LIVE/lib/a.php" ;; esac
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit accepted a non-644 live mode"
+    echo "$out" | grep -qi "mode" || fail "exact-mode drift not reported: $out"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "mode|drift"
+    pass ;;
+
+  state_rollback_exact)
+    # A failed deploy must leave the state file byte-for-byte (including trailing newline) unchanged.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"; cp "$STATE" "$WORK/state.orig"
+    apply deploy "$O/milepost-release.tar.gz" "$HTTP_FAIL" >/dev/null 2>&1 && fail "deploy should fail on acceptance"
+    cmp -s "$STATE" "$WORK/state.orig" || fail "state file not restored byte-for-byte after rollback"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C20 — reject live hard links
+  # ---------------------------------------------------------------------------------------------- #
+  live_hardlink_reject)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    OUTSIDE="$WORK/outside_inode"; printf 'shared inode sentinel\n' > "$OUTSIDE"; sb="$(sha256sum "$OUTSIDE" | awk '{print $1}')"
+    rm -f "$LIVE/lib/a.php"; ln "$OUTSIDE" "$LIVE/lib/a.php" 2>/dev/null || skip_pass "hard links unsupported"
+    links="$(stat -c '%h' "$LIVE/lib/a.php" 2>/dev/null || echo 1)"; [ "${links:-1}" -gt 1 ] 2>/dev/null || skip_pass "hard link not created"
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit accepted a hard-linked live file"
+    echo "$out" | grep -qi "SPECIAL\|hard" || fail "hard-linked file not reported: $out"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "hard|SPECIAL|drift"
+    [ "$(sha256sum "$OUTSIDE" | awk '{print $1}')" = "$sb" ] || fail "outside inode/content changed"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C14 — strict baseline manifest
+  # ---------------------------------------------------------------------------------------------- #
+  baseline_bad_mode|baseline_dup_path|baseline_unsafe_path|baseline_bad_fields)
+    setup_common; craft_tree "$WORK/bl"
+    sha="$(sha256sum "$WORK/bl/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$WORK/bl/files/lib/a.php" | tr -d ' ')"
+    case "$SCEN" in
+      baseline_bad_mode)    printf 'lib/z.php\t%s\t%s\t100777\n' "$sha" "$sz" > "$WORK/bl/manifests/baseline.tsv" ;;
+      baseline_dup_path)    printf 'lib/z.php\t%s\t%s\t100644\nlib/z.php\t%s\t%s\t100644\n' "$sha" "$sz" "$sha" "$sz" > "$WORK/bl/manifests/baseline.tsv" ;;
+      baseline_unsafe_path) printf '../evil.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$WORK/bl/manifests/baseline.tsv" ;;
+      baseline_bad_fields)  printf 'lib/z.php\t%s\t%s\t100644\textra\n' "$sha" "$sz" > "$WORK/bl/manifests/baseline.tsv" ;;
+    esac
+    write_meta "$WORK/bl" "$C0" "$C1"; A="$WORK/bl.tar.gz"; tar_dir "$WORK/bl" "$A"
+    apply_expect_reject audit "$A" "baseline|duplicate"
+    pass ;;
+
+  changed_and_deleted_conflict)
+    # A single app path must never be both changed and deleted (incompatible manifest roles).
+    setup_common; craft_tree "$WORK/cd"
+    printf 'lib/a.php\n' > "$WORK/cd/manifests/deletions.tsv"   # lib/a.php is already in changed.tsv
+    write_meta "$WORK/cd" "$C0" "$C1"; A="$WORK/cd.tar.gz"; tar_dir "$WORK/cd" "$A"
+    apply_expect_reject audit "$A" "both changed and deleted"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C15 — git file modes
+  # ---------------------------------------------------------------------------------------------- #
+  mode_new_executable)
+    R="$WORK/mx"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib"; printf '<?php\n// base\n' > "$R/portal/lib/base.php"
+    ( cd "$R" && git add -A && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    printf '#!/bin/sh\necho hi\n' > "$R/portal/lib/tool.sh"
+    ( cd "$R" && git add portal/lib/tool.sh && git update-index --chmod=+x portal/lib/tool.sh && git commit -q -m execadd ); A1="$( cd "$R" && git rev-parse HEAD )"
+    O="$WORK/rel"; ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$O" ) || fail "build failed"
+    grep -q '^lib/tool.sh	.*	100755$' "$O/manifests/changed.tsv" || fail "executable mode not recorded in changed.tsv"
+    pass ;;
+
+  mode_644_to_755|mode_755_to_644|mode_only_change|mode_rollback_restore)
+    perms_enforced || skip_pass "unix perms not enforced"
+    R="$WORK/mm2"; mkdir -p "$R"; ( cd "$R" && git init -q && git config user.email a@b.c && git config user.name a && git config commit.gpgsign false )
+    mkdir -p "$R/portal/lib"
+    if [[ "$SCEN" == "mode_755_to_644" ]]; then
+      printf '#!/bin/sh\necho v0\n' > "$R/portal/lib/s.sh"; ( cd "$R" && git add portal/lib/s.sh && git update-index --chmod=+x portal/lib/s.sh )
+    else
+      printf '#!/bin/sh\necho v0\n' > "$R/portal/lib/s.sh"; ( cd "$R" && git add portal/lib/s.sh )
+    fi
+    ( cd "$R" && git commit -q -m c0 ); A0="$( cd "$R" && git rev-parse HEAD )"
+    case "$SCEN" in
+      mode_644_to_755)  printf '#!/bin/sh\necho v1\n' > "$R/portal/lib/s.sh"; ( cd "$R" && git add portal/lib/s.sh && git update-index --chmod=+x portal/lib/s.sh ) ;;
+      mode_755_to_644)  printf '#!/bin/sh\necho v1\n' > "$R/portal/lib/s.sh"; ( cd "$R" && git add portal/lib/s.sh && git update-index --chmod=-x portal/lib/s.sh ) ;;
+      mode_only_change) ( cd "$R" && git update-index --chmod=+x portal/lib/s.sh ) ;;
+      mode_rollback_restore) printf '#!/bin/sh\necho v1\n' > "$R/portal/lib/s.sh"; ( cd "$R" && git add portal/lib/s.sh && git update-index --chmod=+x portal/lib/s.sh ) ;;
+    esac
+    ( cd "$R" && git commit -q -m c1 ); A1="$( cd "$R" && git rev-parse HEAD )"
+    REPO="$R"; populate_live_from "$A0"
+    BACKUP="$WORK/backups"; mkdir -p "$BACKUP"; STATE="$WORK/state/current.txt"; mkdir -p "$(dirname "$STATE")"; RTMP="$WORK/rtmp"; mkdir -p "$RTMP"
+    HTTP_OK="$WORK/ok.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$HTTP_OK"; chmod +x "$HTTP_OK"
+    HTTP_FAIL="$WORK/f.sh"; printf '#!/usr/bin/env bash\nexit 7\n' > "$HTTP_FAIL"; chmod +x "$HTTP_FAIL"
+    O="$WORK/rel"; ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$O" ) || fail "build failed"
+    printf '%s\n' "$A0" > "$STATE"
+    if [[ "$SCEN" == "mode_rollback_restore" ]]; then
+      before_exec=1; [[ -x "$LIVE/lib/s.sh" ]] || before_exec=0
+      apply deploy "$O/milepost-release.tar.gz" "$HTTP_FAIL" >/dev/null 2>&1 && fail "deploy should have failed on acceptance"
+      if [[ "$before_exec" == "1" ]]; then [[ -x "$LIVE/lib/s.sh" ]] || fail "old exec mode not restored on rollback"; else [[ ! -x "$LIVE/lib/s.sh" ]] || fail "old non-exec mode not restored on rollback"; fi
+      pass
+    fi
+    apply deploy "$O/milepost-release.tar.gz" >/dev/null 2>&1 || fail "deploy failed"
+    case "$SCEN" in
+      mode_644_to_755|mode_only_change) [[ -x "$LIVE/lib/s.sh" ]] || fail "target executable mode not applied" ;;
+      mode_755_to_644)                  [[ ! -x "$LIVE/lib/s.sh" ]] || fail "target non-executable mode not applied" ;;
+    esac
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C16 — race-safe lock ownership
+  # ---------------------------------------------------------------------------------------------- #
+  lock_ownership_race)
+    ( source "$DEPLOY/lib.sh"
+      L="$WORK/lock.d"
+      tA="$(mp_lock_acquire "$L")"                      # A acquires
+      mp_lock_release "$L" "$tA"                          # A releases
+      [[ -d "$L" ]] && { echo "lock not released by A" >&2; exit 1; }
+      tB="$(mp_lock_acquire "$L")"                      # B acquires
+      mp_lock_release "$L" "$tA"                          # A's LATE cleanup with A's token — must NOT remove B's lock
+      [[ -d "$L" ]] || { echo "A's stale token removed B's lock" >&2; exit 1; }
+      [[ "$(cat "$L/owner")" == "$tB" ]] || { echo "lock owner changed" >&2; exit 1; }
+      mp_lock_release "$L" "$tB"                          # B releases its own
+      [[ -d "$L" ]] && { echo "B could not release its own lock" >&2; exit 1; }
+      exit 0
+    ) || fail "lock ownership race not handled"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C6 — canonical roots + script-local receiver config
+  # ---------------------------------------------------------------------------------------------- #
+  backup_inside_public_html)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    BAD="$PUBLIC/inside-backups"; mkdir -p "$BAD"; printf '%s\n' "$C0" > "$STATE"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BAD" MP_STATE_FILE="$STATE" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "backup root inside public_html accepted"
+    echo "$out" | grep -qi "public_html" || fail "containment violation not reported: $out"
+    pass ;;
+
+  state_inside_public_html)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    BADSTATE="$PUBLIC/inside-state/current.txt"; mkdir -p "$(dirname "$BADSTATE")"; printf '%s\n' "$C0" > "$BADSTATE"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$BADSTATE" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "state file inside public_html accepted"
+    echo "$out" | grep -qi "public_html" || fail "state containment violation not reported: $out"
+    pass ;;
+
+  receiver_config_override_rejected)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver
+    { echo "MP_PORTAL_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_PUBLIC_HTML_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_BACKUP_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_STATE_FILE=\"$WORK/nonexistent-evil/s\""; echo "MP_BASE_URL=\"https://evil.invalid\""; } > "$WORK/evil.conf"
+    out="$(MILEPOST_RECEIVER_CONF="$WORK/evil.conf" SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "receiver failed with its own conf: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "receiver did not use its script-local conf: $out"
+    echo "$out" | grep -qi "evil" && fail "evil override path leaked: $out"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C12 — receiver temp cleanup + C17 no acceptance override
+  # ---------------------------------------------------------------------------------------------- #
+  receiver_cleanup_audit|receiver_cleanup_deploy|receiver_cleanup_validation_fail|receiver_cleanup_apply_fail)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    RECVTMP="$WORK/recvtmp"; mkdir -p "$RECVTMP"; install_receiver
+    case "$SCEN" in
+      receiver_cleanup_audit) cmd=milepost-audit; input="$O/milepost-release.tar.gz" ;;
+      receiver_cleanup_deploy) cmd=milepost-deploy; input="$O/milepost-release.tar.gz" ;;
+      receiver_cleanup_validation_fail) cmd=milepost-audit; : > "$WORK/emptyarch"; input="$WORK/emptyarch" ;;
+      receiver_cleanup_apply_fail) cmd=milepost-audit; printf 'DRIFT\n' >> "$LIVE/lib/a.php"; input="$O/milepost-release.tar.gz" ;;
+    esac
+    TMPDIR="$RECVTMP" SSH_ORIGINAL_COMMAND="$cmd" bash "$INSTALL/receiver.sh" < "$input" >/dev/null 2>&1 || true
+    find "$RECVTMP" -maxdepth 1 -name 'milepost-recv.*' 2>/dev/null | grep -q . && fail "receiver temp material not cleaned up"
+    pass ;;
+
+  receiver_no_http_override)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver 'export MP_TEST_HTTP_CHECK="bash '"$HTTP_OK"'"'
+    # If the receiver forwarded the override, deploy would pass acceptance. It must NOT: the built-in HTTPS
+    # probe runs against an unreachable host and the deploy fails at acceptance (then rolls back).
+    out="$(SSH_ORIGINAL_COMMAND="milepost-deploy" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" && fail "deploy succeeded — receiver honored a test acceptance override"
+    echo "$out" | grep -qi "acceptance" || fail "built-in acceptance did not run (override honored?): $out"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "state advanced despite failed acceptance"
+    pass ;;
+
+  receiver_env_cleared)
+    # A hostile cap inherited from the SSH environment (NOT set in receiver.conf) must be cleared, so a
+    # normal archive is accepted. If it leaked, remote_apply would reject on the tiny file cap.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver
+    out="$(MP_MAX_FILE_BYTES=5 SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "hostile inherited env cap leaked through: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "receiver did not clear the inherited env cap: $out"
+    pass ;;
+
+  receiver_cap_reaches_remote)
+    # A cap SET in receiver.conf must reach remote_apply. A tiny per-file cap rejects a normal archive.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver 'MP_MAX_FILE_BYTES=10'
+    out="$(SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" && fail "receiver.conf cap did not reach remote_apply"
+    echo "$out" | grep -qi "max file size" || fail "conf-provided cap not enforced: $out"
+    pass ;;
+
+  receiver_cap_default_when_omitted)
+    # An omitted cap uses the documented default; a normal archive passes.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver
+    out="$(SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "default caps rejected a normal archive: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "default cap path did not audit ok: $out"
+    pass ;;
+
+  caps_hard_ceiling)
+    # A configured value above the hard ceiling is clamped to the ceiling (mp_limit).
+    ( source "$DEPLOY/lib.sh"
+      v="$(MP_MAX_FILE_BYTES=999999999999 mp_file_limit)"; [[ "$v" == "26214400" ]] || { echo "file cap not clamped: $v" >&2; exit 1; }
+      v="$(MP_MAX_ARCHIVE_MEMBERS=999999 mp_members_limit)"; [[ "$v" == "50000" ]] || { echo "member cap not clamped: $v" >&2; exit 1; }
+      v="$(MP_MAX_TOTAL_BYTES=999999999999 mp_total_limit)"; [[ "$v" == "209715200" ]] || { echo "total cap not clamped: $v" >&2; exit 1; }
+      exit 0
+    ) || fail "hard ceiling not enforced"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C7 — receiver/SSH hardening, detached checksum
+  # ---------------------------------------------------------------------------------------------- #
+  ssh_var_injection)
+    ( SSH_PRIVATE_KEY="x" SSH_KNOWN_HOSTS="x" MILEPOST_SSH_HOST="$(printf 'good\n  ProxyCommand evil')" MILEPOST_SSH_PORT=22 MILEPOST_SSH_USER=deploy bash "$DEPLOY/ssh_setup.sh" >/dev/null 2>&1 ) && fail "ssh_setup accepted a newline-injected host"
+    ( SSH_PRIVATE_KEY="x" SSH_KNOWN_HOSTS="x" MILEPOST_SSH_HOST="host.example" MILEPOST_SSH_PORT=70000 MILEPOST_SSH_USER=deploy bash "$DEPLOY/ssh_setup.sh" >/dev/null 2>&1 ) && fail "ssh_setup accepted an out-of-range port"
+    ( SSH_PRIVATE_KEY="x" SSH_KNOWN_HOSTS="x" MILEPOST_SSH_HOST="host.example" MILEPOST_SSH_PORT=22 MILEPOST_SSH_USER="ev il;rm" bash "$DEPLOY/ssh_setup.sh" >/dev/null 2>&1 ) && fail "ssh_setup accepted an invalid user"
+    pass ;;
+
+  archive_checksum_mismatch)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; A="$O/milepost-release.tar.gz"
+    printf '%s  %s\n' "0000000000000000000000000000000000000000000000000000000000000000" "milepost-release.tar.gz" > "$A.sha256"
+    bash "$DEPLOY/verify_archive.sh" "$A" >/dev/null 2>&1 && fail "verify accepted a wrong checksum"
+    printf '%s  %s\n' "$(sha256sum "$A" | awk '{print $1}')" "not-the-archive.tar.gz" > "$A.sha256"
+    bash "$DEPLOY/verify_archive.sh" "$A" >/dev/null 2>&1 && fail "verify accepted a wrong filename"
+    printf '%s  %s extra\n' "$(sha256sum "$A" | awk '{print $1}')" "milepost-release.tar.gz" > "$A.sha256"
+    bash "$DEPLOY/verify_archive.sh" "$A" >/dev/null 2>&1 && fail "verify accepted extra fields"
+    { printf '%s  %s\n' "$(sha256sum "$A" | awk '{print $1}')" "milepost-release.tar.gz"; echo junk; } > "$A.sha256"
+    bash "$DEPLOY/verify_archive.sh" "$A" >/dev/null 2>&1 && fail "verify accepted multiple lines"
+    printf '%s  %s\n' "$(sha256sum "$A" | awk '{print $1}')" "milepost-release.tar.gz" > "$A.sha256"
+    bash "$DEPLOY/verify_archive.sh" "$A" >/dev/null 2>&1 || fail "verify rejected a correct sidecar"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C8 — acceptance URL safety
+  # ---------------------------------------------------------------------------------------------- #
+  unsafe_acceptance_url)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    for bad in "http://milepost.invalid" "https://user@milepost.invalid" "https://milepost.invalid/?x=1" "https://milepost.invalid/#f"; do
+      out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_BASE_URL="$bad" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" deploy "$O/milepost-release.tar.gz" 2>&1)" && fail "deploy accepted an unsafe acceptance URL: $bad"
+      echo "$out" | grep -qi "https\|credential\|query\|fragment" || fail "URL rejection not reported for $bad: $out"
+    done
+    grep -q "MODIFIED" "$LIVE/public/b.php" && fail "an unsafe-URL deploy mutated the tree"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # Manifest-level attacks + original guards
+  # ---------------------------------------------------------------------------------------------- #
+  path_traversal|absolute_path|duplicate_path|case_collision|forbidden_dir|binary_reject)
+    setup_common; T="$WORK/mal"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    printf '<?php\n' > "$T/files/lib/a.php"; sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
+    : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"
+    case "$SCEN" in
+      path_traversal)  printf '%s\t%s\t%s\t100644\n' "../evil.php" "$sha" "$sz" > "$T/manifests/changed.tsv" ;;
+      absolute_path)   printf '%s\t%s\t%s\t100644\n' "/etc/evil.php" "$sha" "$sz" > "$T/manifests/changed.tsv" ;;
+      duplicate_path)  printf 'lib/a.php\t%s\t%s\t100644\nlib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" "$sha" "$sz" > "$T/manifests/changed.tsv" ;;
+      case_collision)  cp "$T/files/lib/a.php" "$T/files/lib/A.php"; printf 'lib/a.php\t%s\t%s\t100644\nlib/A.php\t%s\t%s\t100644\n' "$sha" "$sz" "$sha" "$sz" > "$T/manifests/changed.tsv" ;;
+      forbidden_dir)   mkdir -p "$T/files/config"; cp "$T/files/lib/a.php" "$T/files/config/x.php"; printf 'config/x.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$T/manifests/changed.tsv" ;;
+      binary_reject)   cp "$T/files/lib/a.php" "$T/files/lib/x.msi"; printf 'lib/x.msi\t%s\t%s\t100644\n' "$sha" "$sz" > "$T/manifests/changed.tsv" ;;
+    esac
+    write_meta "$T" "$C0" "$C1"; A="$WORK/mal.tar.gz"; tar_dir "$T" "$A"
+    apply_expect_reject audit "$A"
+    pass ;;
+
+  symlink_reject)
+    setup_common; T="$WORK/sl2"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    printf '<?php\n' > "$T/files/lib/a.php"; sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
+    ln -s /etc/passwd "$T/files/lib/link.php" 2>/dev/null || skip_pass "symlinks unsupported"
+    [ -L "$T/files/lib/link.php" ] || skip_pass "no real symlink created"
+    printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$T/manifests/changed.tsv"; : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"; write_meta "$T" "$C0" "$C1"
+    A="$WORK/sl2.tar.gz"; tar_dir "$T" "$A"
+    apply_expect_reject audit "$A" "link|regular|symlink"
+    pass ;;
+
+  php_lint_fail)
+    setup_common; T="$WORK/pl"; rm -rf "$T"; mkdir -p "$T/files/lib" "$T/manifests"
+    printf '<?php this is not valid php (((\n' > "$T/files/lib/a.php"; sha="$(sha256sum "$T/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/a.php" | tr -d ' ')"
+    printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$T/manifests/changed.tsv"; : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"; write_meta "$T" "$C0" "$C1"
+    A="$WORK/pl.tar.gz"; tar_dir "$T" "$A"; printf '%s\n' "$C0" > "$STATE"
+    before="$(cat "$LIVE/lib/a.php")"
+    out="$(apply deploy "$A" 2>&1)" && fail "deploy accepted a php-lint failure"
+    echo "$out" | grep -qi "php -l" || fail "php -l failure not reported: $out"
+    [ "$(cat "$LIVE/lib/a.php")" = "$before" ] || fail "live changed despite php-lint failure"
+    pass ;;
+
+  lock_contention)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"; mkdir -p "$BACKUP/.mp-deploy.lock"
+    apply_expect_reject audit "$O/milepost-release.tar.gz" "lock"
+    pass ;;
+
+  forced_command_allow)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver
+    out="$(SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "receiver rejected a valid milepost-audit: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "receiver did not run audit: $out"
+    pass ;;
+
+  forced_command_reject)
+    setup_common; install_receiver
+    for badcmd in "rm -rf /" "milepost-audit; rm -rf /" "bash" "" "milepost-deployX" "scp -t /tmp"; do
+      if SSH_ORIGINAL_COMMAND="$badcmd" bash "$INSTALL/receiver.sh" </dev/null >/dev/null 2>&1; then fail "receiver ACCEPTED a disallowed command: '$badcmd'"; fi
+    done
+    pass ;;
+
+  no_secret_output)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    out_audit="$(apply audit "$O/milepost-release.tar.gz" 2>&1 || true)"
+    populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
+    out_deploy="$(apply deploy "$O/milepost-release.tar.gz" 2>&1 || true)"
+    if printf '%s\n%s\n' "$out_audit" "$out_deploy" | grep -q "SUPER-SECRET-DO-NOT-PRINT"; then fail "config.php secret content leaked into output"; fi
+    pass ;;
+
+  *) fail "unknown scenario: $SCEN" ;;
+esac
