@@ -3,13 +3,18 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 enforce_https();
 
-if (current_user()) { header('Location: index.php'); exit; }
+$returnCandidate = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+    ? ($_POST['return'] ?? null)
+    : ($_GET['return'] ?? null);
+$returnTo = safe_login_return_path($returnCandidate);
+
+if (current_user()) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
 
 $error = '';
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $u = login_attempt(trim((string)($_POST['username'] ?? '')), (string)($_POST['password'] ?? ''));
-    if ($u) { header('Location: index.php'); exit; }
+    if ($u) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
     $error = 'Invalid username or password.';
 }
 $csrf = csrf_token();
@@ -35,6 +40,7 @@ $csrf = csrf_token();
   <?php if ($error): ?><div class="alert"><?= e($error) ?></div><?php endif; ?>
   <form method="post" autocomplete="off">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <?php if ($returnTo !== null): ?><input type="hidden" name="return" value="<?= e($returnTo) ?>"><?php endif; ?>
     <label>Username<input name="username" required autofocus></label>
     <label>Password<input name="password" type="password" required></label>
     <button class="btn-primary" type="submit">Sign in</button>

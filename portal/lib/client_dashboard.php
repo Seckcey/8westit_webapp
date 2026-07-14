@@ -1,0 +1,203 @@
+<?php
+/**
+ * Read-only helpers for the authenticated, client-scoped operator dashboard.
+ *
+ * This file deliberately has no bootstrap dependency so its identifier, redirect,
+ * and isolation rules can be exercised without credentials or a database.
+ */
+declare(strict_types=1);
+
+/** Return a canonical positive integer, rejecting coercible or ambiguous values. */
+function client_dashboard_positive_id($value): ?int
+{
+    if (is_int($value)) return $value > 0 ? $value : null;
+    if (!is_string($value) || !preg_match('/^[1-9][0-9]*$/D', $value)) return null;
+
+    $id = (int)$value;
+    return $id > 0 && (string)$id === $value ? $id : null;
+}
+
+/**
+ * Parse the route contract. Exactly one canonical `id` query parameter is accepted.
+ * When the server exposes the raw query string, encoded, duplicate, or extra fields
+ * are rejected before PHP's query parsing can collapse them.
+ */
+function client_dashboard_requested_id(array $query, ?string $rawQuery = null): ?int
+{
+    if (count($query) !== 1 || !array_key_exists('id', $query)) return null;
+
+    $id = client_dashboard_positive_id($query['id']);
+    if ($id === null) return null;
+
+    if ($rawQuery !== null && $rawQuery !== 'id=' . $id) return null;
+    return $id;
+}
+
+/** The sole post-login destination this feature is permitted to create. */
+function client_dashboard_return_path(int $clientId): string
+{
+    if ($clientId < 1) throw new InvalidArgumentException('Client ID must be positive.');
+    return 'client.php?id=' . $clientId;
+}
+
+/**
+ * Allow-list a same-directory relative login destination. Absolute, protocol-relative,
+ * encoded, traversing, fragmented, duplicate, and free-form destinations all fail closed.
+ */
+function safe_login_return_path($candidate): ?string
+{
+    if (!is_string($candidate) || strlen($candidate) > 64) return null;
+    if (!preg_match('/^client\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
+
+    $id = client_dashboard_positive_id($match[1]);
+    return $id === null ? null : client_dashboard_return_path($id);
+}
+
+/** Build the only login location that may retain a client-dashboard destination. */
+function client_dashboard_login_location($returnTo): string
+{
+    $safeReturn = safe_login_return_path($returnTo);
+    return $safeReturn === null
+        ? 'login.php'
+        : 'login.php?return=' . rawurlencode($safeReturn);
+}
+
+/** Fetch only the requested client with a bound identifier. */
+function client_dashboard_find_client(PDO $pdo, int $clientId): ?array
+{
+    $statement = $pdo->prepare('SELECT id, name FROM clients WHERE id = ? LIMIT 1');
+    $statement->execute([$clientId]);
+    return $statement->fetch() ?: null;
+}
+
+/**
+ * Fetch the minimum controlled device fields for this client. Sensitive agent fields
+ * are intentionally absent, and both tenancy and archive state are constrained in SQL.
+ */
+function client_dashboard_find_agents(PDO $pdo, int $clientId): array
+{
+    $statement = $pdo->prepare(
+        "SELECT id, client_id, site, hostname, display_name, os_name, last_user,
+                rustdesk_id, last_seen_at, heartbeat_secs, is_archived
+           FROM agents
+          WHERE client_id = ? AND is_archived = 0
+          ORDER BY CASE WHEN site = '' THEN 1 ELSE 0 END, site,
+                   CASE WHEN display_name = '' THEN hostname ELSE display_name END, id"
+    );
+    $statement->execute([$clientId]);
+    return $statement->fetchAll();
+}
+
+/**
+ * Defense in depth: never group a row unless it still belongs to the selected client
+ * and is still non-archived, even if a future query change returns an unexpected row.
+ */
+function client_dashboard_group_agents(array $rows, int $clientId): array
+{
+    $groups = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)
+            || (int)($row['client_id'] ?? 0) !== $clientId
+            || (int)($row['is_archived'] ?? 1) !== 0) {
+            continue;
+        }
+
+        $site = (string)($row['site'] ?? '');
+        $groups[$site][] = $row;
+    }
+    return $groups;
+}
+
+/** Agent IDs derived only from the already isolated groups. */
+function client_dashboard_agent_ids(array $groups): array
+{
+    $ids = [];
+    foreach ($groups as $agents) {
+        foreach ($agents as $agent) {
+            $id = (int)($agent['id'] ?? 0);
+            if ($id > 0) $ids[] = $id;
+        }
+    }
+    return array_values(array_unique($ids));
+}
+
+/** Render the same neutral body for every invalid, missing, unknown, or deleted client. */
+function render_client_dashboard_unavailable_content(): void
+{
+    ?>
+    <div class="page-head client-dashboard-head">
+      <h2>Client unavailable</h2>
+      <a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a>
+    </div>
+    <div class="mp-panel is-info" role="status">
+      <div class="mp-panel-title">This client dashboard is not available.</div>
+      <div class="mp-panel-sub">Check the link or return to the full Milepost dashboard.</div>
+    </div>
+    <?php
+}
+
+/**
+ * Render the selected client's read-only content. Authentication, lookup, and status
+ * acquisition stay in the route; keeping the template here makes its escaping and
+ * responsive markup independently testable without credentials or production data.
+ */
+function render_client_dashboard_content(
+    array $client,
+    array $groups,
+    int $online,
+    int $total,
+    bool $patchActive
+): void {
+    $offline = max(0, $total - $online);
+    ?>
+    <div class="page-head client-dashboard-head">
+      <div>
+        <p class="muted small">Client dashboard</p>
+        <h2><?= e((string)($client['name'] ?? '')) ?></h2>
+      </div>
+      <a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a>
+    </div>
+
+    <div class="stat-pills" aria-label="Client computer summary">
+      <span class="pill pill-on"><b><?= $online ?></b> online</span>
+      <span class="pill pill-off"><b><?= $offline ?></b> offline</span>
+      <span class="pill"><b><?= $total ?></b> total</span>
+    </div>
+
+    <?php if ($total === 0): ?>
+      <div class="mp-empty">
+        <span class="mp-empty-ico" aria-hidden="true">&#128187;</span>
+        No active computers are assigned to this client.
+      </div>
+    <?php else: ?>
+      <?php foreach ($groups as $site => $agents): ?>
+        <section class="card client-dashboard-site">
+          <div class="card-head">
+            <h3><?= $site === '' ? 'No site assigned' : e((string)$site) ?></h3>
+            <span class="muted small"><?= count($agents) ?> computer<?= count($agents) === 1 ? '' : 's' ?></span>
+          </div>
+          <table class="grid agents-grid">
+            <thead>
+              <tr><th>Status</th><th>Computer</th><th>User</th><th>OS</th><th>Updates</th><th>Last seen</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+            <?php foreach ($agents as $agent): $isOnline = !empty($agent['_online']); ?>
+              <tr>
+                <td><span class="dot <?= $isOnline ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span> <?= $isOnline ? 'Online' : 'Offline' ?></td>
+                <td><a href="agent.php?id=<?= (int)($agent['id'] ?? 0) ?>"><?= e((string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? ''))) ?></a></td>
+                <td><?= e((string)(($agent['last_user'] ?? '') ?: '—')) ?></td>
+                <td><?= e((string)(($agent['os_name'] ?? '') ?: '—')) ?></td>
+                <td><?php render_agent_patch_state($agent['_patch'] ?? null, $patchActive); ?></td>
+                <td class="muted cell-lastseen"><?= e(time_ago($agent['last_seen_at'] ?? null)) ?></td>
+                <td><?php render_agent_operator_action($agent, $isOnline); ?></td>
+              </tr>
+            <?php endforeach; ?>
+            </tbody>
+          </table>
+        </section>
+      <?php endforeach; ?>
+    <?php endif; ?>
+
+    <p class="muted small">This read-only operator view uses the same online and update-state rules as the full Milepost dashboard.</p>
+    <?php
+}
