@@ -15,6 +15,112 @@ function automation_enabled(): bool
     return is_array($a) && !empty($a['enabled']);
 }
 
+/**
+ * Phase 4A readiness — is a config gate section switched ON?
+ *
+ * Deliberately strict and presentation-safe: a section is ON only when it is an array carrying a truthy
+ * `enabled`. A MISSING, non-array (malformed), or falsey section is interpreted as OFF. This reads only the
+ * boolean gate — it never returns, copies, or inspects any other key (API keys, secrets, endpoints, …).
+ */
+function phase4_gate_is_on($section): bool
+{
+    return is_array($section) && !empty($section['enabled']);
+}
+
+/**
+ * Phase 4A production-readiness snapshot — a fixed, deterministic, presentation-safe view of every Phase 4
+ * automation surface, for the read-only readiness panel on automation.php.
+ *
+ * HONEST BY CONSTRUCTION:
+ *   - It performs NO database query or mutation and calls NO external service.
+ *   - It inspects only two NON-SECRET boolean gates (automation.enabled, ai.enabled). A master switch that
+ *     is ON is reported as `gate_on_unverified` — enabled but NOT production-approved — never as ready.
+ *   - `production_ready` is hard-coded false for this sprint: a switch state is informational only and can
+ *     never, on its own, mean a surface passed the Phase 4A audit + controlled activation.
+ *   - The returned structure contains only booleans, known keys, and safe English — never a secret, key,
+ *     script body, command payload, or raw config array.
+ *
+ * $config is injectable for tests; when null the live config is read via cfg(). Only the two gate sections
+ * are ever read. Item statuses are one of: audit_pending | gate_off | gate_on_unverified.
+ */
+function phase4_readiness_snapshot(?array $config = null): array
+{
+    if ($config === null) {
+        $config = ['automation' => cfg('automation'), 'ai' => cfg('ai')];
+    }
+    $automationOn = phase4_gate_is_on($config['automation'] ?? null);
+    $aiOn         = phase4_gate_is_on($config['ai'] ?? null);
+
+    // A gated surface: ON => enabled-but-unverified; OFF => switch off. Neither is ever "approved".
+    $gatedStatus = static fn (bool $on): string => $on ? 'gate_on_unverified' : 'gate_off';
+
+    $items = [
+        [
+            'key'       => 'script_library',
+            'label'     => 'Script library',
+            'status'    => 'audit_pending',
+            'gate'      => null,
+            'switch_on' => false,
+            'detail'    => 'Reusable repair scripts exist in code. Still requires a Phase 4A production-safety review.',
+        ],
+        [
+            'key'       => 'scheduled_scripts',
+            'label'     => 'Scheduled scripts',
+            'status'    => 'audit_pending',
+            'gate'      => null,
+            'switch_on' => false,
+            'detail'    => 'Scheduled dispatch exists in code. Still requires Phase 4A review; whether it should sit behind a master gate is an open Phase 4A follow-up.',
+        ],
+        [
+            'key'       => 'event_automations',
+            'label'     => 'Event-driven automatic fixes',
+            'status'    => $gatedStatus($automationOn),
+            'gate'      => 'automation.enabled',
+            'switch_on' => $automationOn,
+            'detail'    => $automationOn
+                ? 'The master switch is on, but production readiness is unverified until the Phase 4A audit and controlled activation.'
+                : 'The master switch is off, so nothing runs on its own.',
+        ],
+        [
+            'key'       => 'self_healing_playbooks',
+            'label'     => 'Self-healing playbooks',
+            'status'    => 'audit_pending',
+            'gate'      => null,
+            'switch_on' => false,
+            'detail'    => 'Ready-made fix templates exist in code. Still requires Phase 4A review before any playbook is wired to run on its own.',
+        ],
+        [
+            'key'       => 'ai_assistant',
+            'label'     => 'AI Automation Assistant',
+            'status'    => $gatedStatus($aiOn),
+            'gate'      => 'ai.enabled',
+            'switch_on' => $aiOn,
+            'detail'    => $aiOn
+                ? 'The separate AI switch is on, but the assistant is activation-pending and unverified for production.'
+                : 'The separate AI switch is off; the assistant is activation-pending.',
+        ],
+        [
+            'key'       => 'activity_history',
+            'label'     => 'Automation activity history',
+            'status'    => 'audit_pending',
+            'gate'      => null,
+            'switch_on' => false,
+            'detail'    => 'The activity view exists in code. Still requires Phase 4A verification.',
+        ],
+    ];
+
+    return [
+        'phase'            => '4A',
+        'production_ready' => false,   // ALWAYS false this sprint — a switch state never means Phase 4A-approved.
+        'summary'          => 'Phase 4 is installed in code but is not yet approved for production automation. The items below are reviewed and activated one controlled step at a time.',
+        'gates'            => [
+            'automation.enabled' => $automationOn,
+            'ai.enabled'         => $aiOn,
+        ],
+        'items'            => $items,
+    ];
+}
+
 function automations_list(): array
 {
     try {

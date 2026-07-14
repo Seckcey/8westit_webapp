@@ -69,6 +69,14 @@ $scripts     = scripts_list();
 $schedules   = schedules_list();
 $automations = automations_list();
 $templates   = automation_playbook_templates();
+// Read-only Phase 4A readiness view. Reads only the non-secret automation.enabled / ai.enabled gates;
+// touches no database, enables nothing, and contacts no AI provider (see lib/automation.php).
+$readiness   = phase4_readiness_snapshot();
+$readyMeta   = [
+    'audit_pending'      => ['Audit pending', 'tag-st-acked'],
+    'gate_off'           => ['Switch off', ''],
+    'gate_on_unverified' => ['Switch on · unverified', 'tag-st-acked'],
+];
 $editing   = (($eid = (int)($_GET['edit'] ?? 0)) > 0 && $isAdmin) ? script_get($eid) : null;
 $scopes    = [
     'clients' => db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll(),
@@ -98,16 +106,37 @@ layout_header('Automatic Fixes', $user);
 <div class="page-head"><h2>Automatic Fixes</h2></div>
 <p class="muted small">Let Milepost fix common problems on its own — save a repair script, then run it on a schedule or automatically when an alert happens.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<section class="mp-panel is-info" aria-label="Phase 4 production-readiness">
+  <div class="mp-panel-title"><?= e('Phase 4A readiness — automation is not yet approved for production') ?></div>
+  <div class="mp-panel-sub"><?= e($readiness['summary']) ?></div>
+  <div class="mp-panel-sub"><?= e('This panel is informational only. It reports the current state and changes nothing: it enables no feature, queues no work, and contacts no AI provider. A switch being on is an operational state — it is not the same as reviewed and approved for production.') ?></div>
+  <table class="grid mini" style="margin-top:10px">
+    <thead><tr><th>Automation surface</th><th>Readiness</th><th>What this means</th></tr></thead>
+    <tbody>
+    <?php foreach ($readiness['items'] as $it):
+      [$stLabel, $stClass] = $readyMeta[$it['status']] ?? ['Unknown', ''];
+    ?>
+      <tr>
+        <td><b><?= e($it['label']) ?></b><?php if ($it['gate']): ?> <span class="muted small"><?= e('switch: ' . $it['gate']) ?></span><?php endif; ?></td>
+        <td><span class="tag <?= e($stClass) ?>"><?= e($stLabel) ?></span></td>
+        <td class="muted small"><?= e($it['detail']) ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+</section>
+
 <?php if (automation_enabled()): ?>
-  <div class="mp-panel is-ok">
-    <div class="mp-panel-title">Automatic fixes are ON</div>
-    <div class="mp-panel-sub">Milepost can run approved fixes on its own when an alert matches a rule below.</div>
+  <div class="mp-panel is-warn">
+    <div class="mp-panel-title">Event-driven automatic fixes: master switch is ON</div>
+    <div class="mp-panel-sub">When an alert matches a rule below, Milepost can run a saved fix on its own. This switch is an operational control only — it is not a Phase 4A production sign-off (see the readiness panel above).</div>
   </div>
 <?php else: ?>
   <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Automatic fixes are OFF</div>
-    <div class="mp-panel-sub">You can set up rules below and they'll be saved, but none will run on their own until an administrator turns them on. Scheduled tasks are separate and still run.
-      <span class="muted small">Administrator: enable <code>automation.enabled</code> in <code>config.php</code>.</span></div>
+    <div class="mp-panel-title">Event-driven automatic fixes: master switch is OFF</div>
+    <div class="mp-panel-sub">You can set up rules below and they'll be saved, but none run on their own until an administrator turns the switch on. Scheduled tasks use a separate mechanism; both are still pending Phase 4A review (see the readiness panel above).
+      <span class="muted small">Administrator: the switch is <code>automation.enabled</code>; enabling it is a release, not a Phase 4A sign-off.</span></div>
   </div>
 <?php endif; ?>
 

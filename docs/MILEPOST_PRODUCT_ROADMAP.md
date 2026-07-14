@@ -4,7 +4,7 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: Sprint 1E.
+Last revised: Sprint 4A.1.
 
 ---
 
@@ -16,10 +16,12 @@ Last revised: Sprint 1E.
 | 1B | CI baseline | implemented (CI green on `main`) |
 | 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
-| **1E** | **Protected GitHub production deployment** | **this sprint (implementation + tests + docs)** |
+| **1E** | **Protected GitHub production deployment** | **implemented, configured, and successfully used for the first controlled production bootstrap** (run `29347326080`; accepted SHA `596a2906447de0b465c7e665d7930adce124a591`) |
 | 2 | Telemetry / time-series | implemented |
 | **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
 | **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
+| **4A** | **Automation production audit & controlled activation** | **current priority — in progress; NOT complete** |
+| **4A.1** | **Automation production-readiness audit surface** | **this sprint — read-only visibility slice (no activation)** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
 | 5 (remaining) | — | not started |
@@ -71,16 +73,32 @@ AI Automation Assistant, or activity history are production-ready until Phase 4A
 4A completes its audit + controlled activation, these features remain code-present but not
 production-activated. Flipping any of these switches is a release and requires Mary + Frankie approval.
 
+**Phase 4A is in progress and is NOT complete.** Its first slice, **Phase 4A.1**, added a read-only
+production-readiness surface on the *Automatic Fixes* page (`portal/public/automation.php`, driven by
+`phase4_readiness_snapshot()` in `portal/lib/automation.php`). It changes no configuration, enables nothing,
+enqueues no work, contacts no AI provider, and reports overall production-readiness as **false**. It does not
+complete Phase 4A. See `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`, which also records the open
+scheduled-script master-gate question as an explicit follow-up.
+
 ---
 
 ## Current priority order (authoritative)
 
-1. **Phase 1E** — protected deployment automation (this sprint);
-2. **Phase 4A** — Phase 4 production audit and controlled activation;
-3. **Phase 5.1** — Technician Workspace review and activation;
-4. **Phase 5.2** — live background terminal;
-5. **remaining Phase 5**;
-6. **Phases 6, 7, 8, and 9.**
+**Phase 1E is implemented, configured, and has been successfully used for the first controlled production
+bootstrap** (GitHub Actions run `29347326080`; accepted production SHA
+`596a2906447de0b465c7e665d7930adce124a591`; bootstrap baseline
+`5432d572232aef300be20e2a9beeb84886e4b08e`). Future production deployments start with
+`expected_current_sha=596a2906447de0b465c7e665d7930adce124a591`. See
+`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`.
+
+1. **Phase 4A** — Phase 4 production audit and controlled activation (**current priority; NOT complete**).
+   **Phase 4A.1** (this sprint) added the read-only automation readiness surface; it activates nothing. Each
+   remaining slice — and any controlled activation, which is a switch flip and therefore a release — needs
+   separate Mary + Frankie approval. See `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
+2. **Phase 5.1** — Technician Workspace review and activation;
+3. **Phase 5.2** — live background terminal;
+4. **remaining Phase 5**;
+5. **Phases 6, 7, 8, and 9.**
 
 ---
 
