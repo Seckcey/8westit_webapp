@@ -14,6 +14,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -21,6 +22,8 @@ const { REPO_ROOT } = require('./_helpers');
 const HARNESS = 'tools/deploy/tests/run_scenarios.sh';
 
 const SCENARIOS = [
+  // Harness self-protection - checked setup, canonical recursive removal, and exact cleanup status
+  'cleanup_guard_success', 'cleanup_guard_adversarial', 'cleanup_exit_status_success',
   // core behaviors
   'audit_success', 'audit_drift', 'noop_deploy', 'changed_deploy', 'new_file_deploy', 'deletion_deploy',
   'config_preserved', 'rollback_on_failure', 'acceptance_failure_rollback', 'state_mismatch',
@@ -28,6 +31,7 @@ const SCENARIOS = [
   // C11 — bounded archive resource use (bomb/members/file/total/sparse/truncated/corrupt)
   'archive_decompression_bomb', 'archive_too_many_members', 'archive_member_too_large',
   'archive_total_too_large', 'archive_sparse_entry', 'archive_truncated_listing', 'archive_corrupt',
+  'remote_staging_cleanup',
   // C18 — complete/valid gzip decompression
   'gzip_crc_corrupt', 'gzip_truncated_footer', 'gzip_partial_corrupt', 'uncompressed_at_limit',
   'uncompressed_one_over',
@@ -65,9 +69,11 @@ const SCENARIOS = [
   'receiver_cleanup_apply_fail', 'receiver_no_http_override',
   // C21 — receiver.conf is the sole source for every optional cap
   'receiver_env_cleared', 'receiver_cap_reaches_remote', 'receiver_cap_default_when_omitted',
-  'caps_hard_ceiling',
+  'caps_hard_ceiling', 'path_backslash_contracts',
   // C7 — receiver/SSH hardening + detached checksum
-  'ssh_var_injection', 'archive_checksum_mismatch',
+  'ssh_setup_default_port', 'ssh_setup_custom_port', 'ssh_setup_key_validation_failure',
+  'ssh_setup_known_host_failure', 'ssh_setup_unexpected_failure_status', 'ssh_var_injection',
+  'archive_checksum_mismatch',
   // C8 — acceptance URL safety
   'unsafe_acceptance_url',
   // manifest-level attacks + original guards
@@ -78,9 +84,83 @@ const SCENARIOS = [
 
 const haveBash = spawnSync('bash', ['-c', 'exit 0'], { encoding: 'utf8' }).status === 0;
 
+function makeProbeDirectory(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-harness-probe-'));
+  t.after(() => {
+    for (const entry of fs.readdirSync(directory)) {
+      const target = path.join(directory, entry);
+      assert.ok(!fs.lstatSync(target).isDirectory(), `unexpected probe subdirectory: ${target}`);
+      fs.unlinkSync(target);
+    }
+    fs.rmdirSync(directory);
+  });
+  return directory;
+}
+
+function writeExecutable(file, contents) {
+  fs.writeFileSync(file, contents, 'utf8');
+  fs.chmodSync(file, 0o755);
+}
+
+function runHarnessProbe(scenario, environment = {}) {
+  return spawnSync('bash', [HARNESS, scenario], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    timeout: 120000,
+    env: { ...process.env, ...environment },
+  });
+}
+
 test('the deployment harness script exists', () => {
   assert.ok(fs.existsSync(path.join(REPO_ROOT, HARNESS)), `${HARNESS} must exist`);
 });
+
+test('deploy harness: repository-root resolution failure preserves the exact status', (t) => {
+  if (!haveBash) { t.skip('bash not available'); return; }
+  const directory = makeProbeDirectory(t);
+  const bashEnv = path.join(directory, 'root-failure.sh');
+  writeExecutable(bashEnv, '#!/usr/bin/env bash\ncd() { return 75; }\n');
+  const r = runHarnessProbe('cleanup_exit_status_success', { BASH_ENV: bashEnv });
+  const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+  assert.equal(r.status, 75, `root-resolution failure status was not preserved:\n${out}`);
+  assert.match(out, /repository root \(status 75\)/, `root-resolution refusal was not reported:\n${out}`);
+});
+
+test('deploy harness: mktemp failure preserves the exact status and creates no workspace', (t) => {
+  if (!haveBash) { t.skip('bash not available'); return; }
+  const directory = makeProbeDirectory(t);
+  const bashEnv = path.join(directory, 'mktemp-failure.sh');
+  writeExecutable(bashEnv, '#!/usr/bin/env bash\nmktemp() { return 76; }\n');
+  const r = runHarnessProbe('cleanup_exit_status_success', { BASH_ENV: bashEnv });
+  const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+  assert.equal(r.status, 76, `mktemp failure status was not preserved:\n${out}`);
+  assert.match(out, /harness workspace \(status 76\)/, `mktemp refusal was not reported:\n${out}`);
+});
+
+test('deploy harness: successful cleanup preserves an incoming failure status', (t) => {
+  if (!haveBash) { t.skip('bash not available'); return; }
+  const r = runHarnessProbe('cleanup_exit_status_failure');
+  const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+  assert.equal(r.status, 23, `incoming failure status was not preserved:\n${out}`);
+  assert.match(out, /intentional harness failure/, `intentional failure was not reported:\n${out}`);
+  assert.doesNotMatch(out, /cleanup failed/, `successful cleanup was reported as failed:\n${out}`);
+});
+
+for (const [name, scenario, expectedStatus] of [
+  ['success', 'cleanup_exit_status_success', 77],
+  ['pre-existing failure', 'cleanup_exit_status_failure', 23],
+]) {
+  test(`deploy harness: cleanup failure is reported after ${name}`, (t) => {
+    if (!haveBash) { t.skip('bash not available'); return; }
+    const directory = makeProbeDirectory(t);
+    const bashEnv = path.join(directory, 'cleanup-failure.sh');
+    writeExecutable(bashEnv, '#!/usr/bin/env bash\nrm() { return 77; }\n');
+    const r = runHarnessProbe(scenario, { BASH_ENV: bashEnv });
+    const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+    assert.equal(r.status, expectedStatus, `final status was not preserved correctly:\n${out}`);
+    assert.match(out, /cleanup failed \(status 77\)/, `cleanup failure was not reported:\n${out}`);
+  });
+}
 
 for (const scenario of [...new Set(SCENARIOS)]) {
   test(`deploy harness: ${scenario}`, (t) => {

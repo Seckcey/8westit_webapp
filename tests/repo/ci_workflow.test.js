@@ -215,8 +215,141 @@ const ALL_COMMANDS = DANGEROUS_COMMANDS.concat(BUILD_TOOL_COMMANDS);
 
 /** Isolate a named job's block from the workflow, or '' if absent. */
 function jobBlock(code, jobId) {
-  const m = code.match(new RegExp(`^ {2}${jobId}:\\s*$([\\s\\S]*?)(?=^ {2}[a-z-]+:\\s*$|\\Z)`, 'm'));
+  const m = code.match(new RegExp(`^ {2}${jobId}:\\s*$([\\s\\S]*?)(?=^ {2}[a-z-]+:\\s*$|(?![\\s\\S]))`, 'm'));
   return m ? m[1] : '';
+}
+
+const CI_GATE_RESULTS = Object.freeze([
+  ['repo-guards', 'R_REPO_GUARDS'],
+  ['shellcheck', 'R_SHELLCHECK'],
+  ['realtime-backend', 'R_REALTIME'],
+  ['php-lint', 'R_PHP_LINT'],
+  ['agent-windows', 'R_AGENT'],
+  ['authenticode-readiness', 'R_AUTHENTICODE'],
+]);
+
+/** Require every ci-gate dependency to be bound to, and checked through, its exact job result. */
+function ciGateResultViolations(block) {
+  const code = stripComments(block);
+  const violations = [];
+  const envSection = code.match(/^\s{8}env:\s*$([\s\S]*?)^\s{8}run:\s*\|\s*$/m);
+  const runSection = code.match(/^\s{8}run:\s*\|\s*$([\s\S]*)$/m);
+  const loopSection = runSection && runSection[1].match(/^\s*for entry in\s*\\\s*$([\s\S]*?)^\s*do\s*$/m);
+  const bindings = envSection
+    ? envSection[1].split(/\r?\n/).map((line) =>
+      line.match(/^\s+(R_[A-Z_]+):\s*\$\{\{\s*needs\.([a-z-]+)\.result\s*\}\}\s*$/)).filter(Boolean)
+    : [];
+  const statusChecks = loopSection
+    ? loopSection[1].split(/\r?\n/).map((line) =>
+      line.match(/^\s*"([a-z-]+):\$\{(R_[A-Z_]+):-<did-not-run>\}"\s*\\?\s*$/)).filter(Boolean)
+    : [];
+
+  for (const [jobId, variable] of CI_GATE_RESULTS) {
+    const exactBindings = bindings.filter((match) => match[1] === variable && match[2] === jobId);
+    const exactStatusChecks = statusChecks.filter((match) => match[1] === jobId && match[2] === variable);
+    if (exactBindings.length !== 1) violations.push(`result-binding:${jobId}`);
+    if (exactStatusChecks.length !== 1) violations.push(`status-check:${jobId}`);
+  }
+  return violations;
+}
+
+const SHELLCHECK_VERSION = '0.11.0';
+const SHELLCHECK_SHA256 = '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198';
+const SHELLCHECK_URL =
+  'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz';
+const SHELLCHECK_SCRIPTS = Object.freeze([
+  'tools/deploy/build_release.sh',
+  'tools/deploy/confirm_deploy.sh',
+  'tools/deploy/lib.sh',
+  'tools/deploy/receiver.sh',
+  'tools/deploy/remote_apply.sh',
+  'tools/deploy/revalidate_after_approval.sh',
+  'tools/deploy/run_remote.sh',
+  'tools/deploy/ssh_setup.sh',
+  'tools/deploy/tests/run_scenarios.sh',
+  'tools/deploy/validate_gate.sh',
+  'tools/deploy/verify_archive.sh',
+]);
+
+/** Extract the literal, single-quoted entries in the ShellCheck job's expected_scripts array. */
+function extractShellcheckScripts(block) {
+  const match = block.match(/expected_scripts=\(\s*\n([\s\S]*?)^\s*\)/m);
+  if (!match) return null;
+  const scripts = [];
+  for (const line of match[1].split(/\r?\n/)) {
+    if (line.trim() === '') continue;
+    const entry = line.trim().match(/^'([^']+)'$/);
+    if (!entry) return null;
+    scripts.push(entry[1]);
+  }
+  return scripts;
+}
+
+/**
+ * Evaluate the reproducible ShellCheck job as a security contract. This same detector is exercised against
+ * deliberate mutations below so the guard cannot become a collection of unproved regular expressions.
+ */
+function shellcheckGateViolations(block) {
+  const violations = [];
+  const add = (name) => { if (!violations.includes(name)) violations.push(name); };
+
+  if (!block.includes(`shellcheck_version='${SHELLCHECK_VERSION}'`) ||
+      !block.includes(`shellcheck_url='${SHELLCHECK_URL}'`)) add('version-pin');
+  if (!block.includes(`shellcheck_sha256='${SHELLCHECK_SHA256}'`) ||
+      !/sha256sum --check --strict/.test(block)) add('checksum');
+  if (!/curl[\s\S]*?--proto '=https'[\s\S]*?--proto-redir '=https'[\s\S]*?"\$shellcheck_url"/.test(block)) {
+    add('https-only-download');
+  }
+  if (!/mktemp -d "\$\{RUNNER_TEMP:\?\}\/milepost-shellcheck\.XXXXXX"/.test(block) ||
+      /\brm\s+(?:-[A-Za-z]*r[A-Za-z]*|--recursive)\b/.test(block)) add('ephemeral-temp');
+
+  const downloadAt = block.indexOf('curl \\');
+  const checksumAt = block.indexOf('sha256sum --check --strict');
+  const extractAt = block.indexOf('tar -xJf');
+  const versionAt = block.indexOf('version_output=');
+  const lintAt = block.indexOf('env -u SHELLCHECK_OPTS');
+  if (!(downloadAt >= 0 && downloadAt < checksumAt && checksumAt < extractAt && extractAt < versionAt && versionAt < lintAt)) {
+    add('verification-order');
+  }
+
+  if (!/version_output=\$\("\$shellcheck_binary" --version\)/.test(block) ||
+      !/printf '%s\\n' "\$version_output"/.test(block) ||
+      !/"\$installed_version" != "\$shellcheck_version"/.test(block)) add('version-assertion');
+
+  const scripts = extractShellcheckScripts(block);
+  if (!scripts || JSON.stringify(scripts) !== JSON.stringify(SHELLCHECK_SCRIPTS)) add('script-list');
+  if (!/git ls-files -z 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
+      !/LC_ALL=C sort -z/.test(block) ||
+      !/if \[ "\$\{#tracked_scripts\[@\]\}" -ne "\$\{#expected_scripts\[@\]\}" \]; then/.test(block) ||
+      !/"\$\{tracked_scripts\[\$index\]\}" != "\$\{expected_scripts\[\$index\]\}"/.test(block)) {
+    add('tracked-list-parity');
+  }
+
+  const continuation = String.fromCharCode(92);
+  const normalizedBlock = block.split(/\r?\n/).map((line) => line.trim()).join('\n').trimEnd();
+  const requiredInvocation = [
+    'env -u SHELLCHECK_OPTS "$shellcheck_binary" ' + continuation,
+    '--norc ' + continuation,
+    '--external-sources ' + continuation,
+    '--source-path=. ' + continuation,
+    '--format=gcc ' + continuation,
+    '"${expected_scripts[@]}"',
+  ].join('\n');
+  if (!normalizedBlock.endsWith(requiredInvocation)) add('unmasked-invocation');
+  if (/continue-on-error|\|\|\s*(?:true|exit\s+0)|set\s+\+e|--severity(?:=|\s)|--exclude(?:=|\s)|--enable(?:=|\s)|--include(?:=|\s)/i.test(block)) {
+    add('lint-masking');
+  }
+
+  const directDeploymentScript = block.split(/\r?\n/).some((line) => {
+    const command = line.trim();
+    if (/^'tools\/deploy\/(?:tests\/)?[A-Za-z0-9_.-]+\.sh'$/.test(command)) return false;
+    return /(?:^|[;&|]\s*)["']?(?:\.\/)?tools\/deploy\/(?:tests\/)?[A-Za-z0-9_.-]+\.sh["']?(?:\s|$)/.test(command);
+  });
+  if (/^\s*environment:|\$\{\{\s*secrets\.|milepost-production/m.test(block) ||
+      /(^|[;&|]\s*|\brun:\s*)\s*(?:bash|sh|source|\.)\s+["']?tools\/deploy\//m.test(block) ||
+      directDeploymentScript || /(^|[\s;&|])(?:ssh|scp|sftp|rsync)\s/m.test(block)) add('deployment-capability');
+
+  return violations;
 }
 
 /** 8 West infrastructure. None of it may appear in a file GitHub executes. */
@@ -477,8 +610,8 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the five substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'realtime-backend', 'php-lint', 'agent-windows', 'authenticode-readiness']) {
+test('the six substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'shellcheck', 'realtime-backend', 'php-lint', 'agent-windows', 'authenticode-readiness']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
 });
@@ -486,12 +619,15 @@ test('the five substantive jobs exist', () => {
 test('ci-gate exists, depends on every substantive job, and cannot be bypassed by a skip', () => {
   assert.ok(/^\s{2}ci-gate:\s*$/m.test(CODE), 'the ci-gate job must exist');
 
+  const gate = jobBlock(CODE, 'ci-gate');
+  assert.ok(gate.length > 0, 'the ci-gate job block must be readable');
+
   const needs = CODE.match(/ci-gate:[\s\S]*?needs:\s*\[([^\]]+)\]/);
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-windows', 'authenticode-readiness', 'php-lint', 'realtime-backend', 'repo-guards'],
-    'ci-gate must depend on ALL five substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-windows', 'authenticode-readiness', 'php-lint', 'realtime-backend', 'repo-guards', 'shellcheck'],
+    'ci-gate must depend on ALL six substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.
@@ -512,6 +648,25 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
     /ci-gate:[\s\S]*?"success"|ci-gate:[\s\S]*?'success'|ci-gate:[\s\S]*?=\s*success/.test(CODE),
     'ci-gate must explicitly require each dependency to have concluded `success`'
   );
+
+  assert.deepEqual(
+    ciGateResultViolations(gate),
+    [],
+    'ci-gate result contract violations: ' + ciGateResultViolations(gate).join(', ')
+  );
+
+  for (const [jobId, variable] of CI_GATE_RESULTS) {
+    const binding = `${variable}: ` + '${{ needs.' + jobId + '.result }}';
+    const statusEntry = `"${jobId}:` + '${' + variable + ':-<did-not-run>}"';
+    assert.ok(
+      ciGateResultViolations(gate.replace(binding, `# ${binding}`)).includes(`result-binding:${jobId}`),
+      `ci-gate guard must catch removal of the ${jobId} result binding`
+    );
+    assert.ok(
+      ciGateResultViolations(gate.replace(statusEntry, `# ${statusEntry}`)).includes(`status-check:${jobId}`),
+      `ci-gate guard must catch removal of the ${jobId} status check`
+    );
+  }
 });
 
 test('the required test commands are actually present', () => {
@@ -521,6 +676,7 @@ test('the required test commands are actually present', () => {
     ['real-time backend tests', /npm test/],
     ['PHP syntax lint', /php -l/],
     ['tracked-file enumeration via git', /git ls-files/],
+    ['official ShellCheck execution', /env -u SHELLCHECK_OPTS "\$shellcheck_binary"/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
     ['all 95 assertions', /ALL 95 ASSERTIONS PASSED/],
@@ -530,6 +686,57 @@ test('the required test commands are actually present', () => {
 });
 
 /* ── 19. Untrusted input must never reach a shell ───────────────────────────────────────────────── */
+
+test('the ShellCheck job is reproducible, exhaustive, unmasked, and test-only', () => {
+  const block = jobBlock(CODE, 'shellcheck');
+  assert.ok(block.length > 0, 'the separate shellcheck job must exist');
+  assert.ok(/runs-on:\s*ubuntu-24\.04/.test(block), 'ShellCheck must run on the fixed Linux runner');
+  assert.deepEqual(
+    SHELLCHECK_SCRIPTS,
+    [...SHELLCHECK_SCRIPTS].sort(),
+    'the explicit deployment-script list must remain sorted'
+  );
+  assert.deepEqual(
+    shellcheckGateViolations(block),
+    [],
+    'ShellCheck gate contract violations: ' + shellcheckGateViolations(block).join(', ')
+  );
+});
+
+test('ShellCheck guard self-test catches pin, checksum, order, list, masking, and deploy mutations', () => {
+  const safe = jobBlock(CODE, 'shellcheck');
+  assert.ok(safe.length > 0, 'the separate shellcheck job must exist before its mutations can be tested');
+
+  const mutations = [
+    ['floating or wrong version', safe.replace("shellcheck_version='0.11.0'", "shellcheck_version='latest'"), 'version-pin'],
+    ['wrong checksum', safe.replace(SHELLCHECK_SHA256, '0'.repeat(64)), 'checksum'],
+    ['checksum after extraction', safe.replace('sha256sum --check --strict',
+      'tar -xJf "$archive" -C "$work_dir"; sha256sum --check --strict'), 'verification-order'],
+    ['HTTPS redirect restriction removed', safe.replace("--proto-redir '=https'", '--proto-redir =all'), 'https-only-download'],
+    ['one script omitted', safe.replace("            'tools/deploy/verify_archive.sh'\n", ''), 'script-list'],
+    ['git parity check removed', safe.replace('git ls-files -z', 'printf'), 'tracked-list-parity'],
+    ['tracked count comparison weakened', safe.replace(
+      'if [ "${#tracked_scripts[@]}" -ne "${#expected_scripts[@]}" ]; then',
+      'if [ "${#tracked_scripts[@]}" -eq "${#expected_scripts[@]}" ]; then'), 'tracked-list-parity'],
+    ['lint exit masked', safe.replace('"${expected_scripts[@]}"', '"${expected_scripts[@]}" || true'), 'lint-masking'],
+    ['severity downgraded', safe.replace('env -u SHELLCHECK_OPTS', 'env -u SHELLCHECK_OPTS --severity=error'), 'lint-masking'],
+    ['deployment script executed', safe.replace('env -u SHELLCHECK_OPTS',
+      'bash tools/deploy/run_remote.sh\n          env -u SHELLCHECK_OPTS'), 'deployment-capability'],
+    ['deployment script executed directly', safe.replace('env -u SHELLCHECK_OPTS',
+      './tools/deploy/remote_apply.sh\n          env -u SHELLCHECK_OPTS'), 'deployment-capability'],
+    ['recursive cleanup introduced', safe.replace('env -u SHELLCHECK_OPTS',
+      'rm -rf "$work_dir"\n          env -u SHELLCHECK_OPTS'), 'ephemeral-temp'],
+  ];
+
+  const missed = mutations
+    .filter(([, candidate, expected]) => !shellcheckGateViolations(candidate).includes(expected))
+    .map(([name, , expected]) => `${name} (expected ${expected})`);
+  assert.deepEqual(
+    missed,
+    [],
+    'The ShellCheck guard failed to catch these deliberate weakenings:\n  ' + missed.join('\n  ')
+  );
+});
 
 test('no untrusted pull-request text is interpolated anywhere', () => {
   const hits = UNTRUSTED_CONTEXTS.filter((d) => d.re.test(CODE)).map((d) => d.name);
