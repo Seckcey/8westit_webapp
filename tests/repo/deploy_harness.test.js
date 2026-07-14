@@ -28,6 +28,9 @@ const SCENARIOS = [
   // C11 — bounded archive resource use (bomb/members/file/total/sparse/truncated/corrupt)
   'archive_decompression_bomb', 'archive_too_many_members', 'archive_member_too_large',
   'archive_total_too_large', 'archive_sparse_entry', 'archive_truncated_listing', 'archive_corrupt',
+  // C18 — complete/valid gzip decompression
+  'gzip_crc_corrupt', 'gzip_truncated_footer', 'gzip_partial_corrupt', 'uncompressed_at_limit',
+  'uncompressed_one_over',
   // C1 — malicious archives rejected before extraction (sentinel proves no outside write)
   'archive_member_traversal', 'archive_member_absolute', 'archive_symlink_member', 'archive_hardlink_member',
   'archive_empty', 'archive_unexpected_toplevel',
@@ -43,6 +46,10 @@ const SCENARIOS = [
   'git_gitlink_reject', 'metadata_count_mismatch', 'metadata_malformed_json', 'metadata_duplicate_key',
   // C13 — live-tree symlink/special escapes
   'live_symlink_dir_escape', 'live_special_fifo',
+  // C19 — exact live Unix modes + byte-for-byte state restoration
+  'live_mode_0666', 'live_mode_0777', 'state_rollback_exact',
+  // C20 — reject live hard links
+  'live_hardlink_reject',
   // C14 — strict baseline manifest
   'baseline_bad_mode', 'baseline_dup_path', 'baseline_unsafe_path', 'baseline_bad_fields',
   'changed_and_deleted_conflict',
@@ -55,6 +62,9 @@ const SCENARIOS = [
   // C12/C17 — receiver temp cleanup + no acceptance override
   'receiver_cleanup_audit', 'receiver_cleanup_deploy', 'receiver_cleanup_validation_fail',
   'receiver_cleanup_apply_fail', 'receiver_no_http_override',
+  // C21 — receiver.conf is the sole source for every optional cap
+  'receiver_env_cleared', 'receiver_cap_reaches_remote', 'receiver_cap_default_when_omitted',
+  'caps_hard_ceiling',
   // C7 — receiver/SSH hardening + detached checksum
   'ssh_var_injection', 'archive_checksum_mismatch',
   // C8 — acceptance URL safety

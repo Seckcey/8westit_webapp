@@ -129,9 +129,9 @@ compare_baseline_to_live() {
     if [[ -L "$live" ]]; then mp_log "SPECIAL    $path (symlink)"; MP_DISC=$((MP_DISC+1));
     elif [[ ! -e "$live" ]]; then mp_log "MISSING    $path"; MP_DISC=$((MP_DISC+1));
     elif [[ ! -f "$live" ]]; then mp_log "SPECIAL    $path (not a regular file)"; MP_DISC=$((MP_DISC+1));
+    elif mp_is_hardlinked "$live"; then mp_log "SPECIAL    $path (hard-linked, link count > 1)"; MP_DISC=$((MP_DISC+1));
     elif [[ "$(mp_sha256 "$live")" != "$sha" ]]; then mp_log "MISMATCH   $path"; MP_DISC=$((MP_DISC+1));
-    elif { mp_mode_is_exec "$mode" && [[ ! -x "$live" ]]; } || { ! mp_mode_is_exec "$mode" && [[ -x "$live" ]]; }; then
-      mp_log "MISMATCH   $path (mode)"; MP_DISC=$((MP_DISC+1));
+    elif ! mp_mode_matches "$live" "$mode"; then mp_log "MISMATCH   $path (mode $(mp_file_mode "$live") != $(mp_mode_perms "$mode"))"; MP_DISC=$((MP_DISC+1));
     fi
   done < "$BASELINE"
   for d in lib public resources cron; do
@@ -143,7 +143,9 @@ compare_baseline_to_live() {
       app="${entry#"$MP_PORTAL_ROOT"/}"
       if [[ -L "$entry" ]]; then mp_log "SPECIAL    $app (symlink)"; MP_DISC=$((MP_DISC+1));
       elif [[ -d "$entry" ]]; then :
-      elif [[ -f "$entry" ]]; then grep -qxF -- "$app" <(cut -f1 "$BASELINE") || { mp_log "UNEXPECTED $app"; MP_DISC=$((MP_DISC+1)); }
+      elif [[ -f "$entry" ]]; then
+        if mp_is_hardlinked "$entry"; then mp_log "SPECIAL    $app (hard-linked, link count > 1)"; MP_DISC=$((MP_DISC+1));
+        else grep -qxF -- "$app" <(cut -f1 "$BASELINE") || { mp_log "UNEXPECTED $app"; MP_DISC=$((MP_DISC+1)); }; fi
       else mp_log "SPECIAL    $app (special file)"; MP_DISC=$((MP_DISC+1)); fi
     done < <(find "$top" -mindepth 1 -print0 2>/dev/null || true)
   done
@@ -227,27 +229,36 @@ rollback() {
   restore_state
 }
 
-# C17: verify the rollback actually restored everything. Returns 0 iff complete.
+# C17/C19/C20: verify the rollback restored everything — exact content hash, exact mode, link count 1,
+# and the previous state file byte-for-byte with its previous mode. Returns 0 iff complete.
 verify_rollback() {
   local ok=0 src p
   while IFS= read -r -d '' src; do
     p="${src#"$BACKUP_DIR"/replaced/}"
-    [[ -f "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: '$p' not restored"; ok=1; continue; }
+    [[ -f "$MP_PORTAL_ROOT/$p" && ! -L "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: '$p' not restored"; ok=1; continue; }
     [[ "$(mp_sha256 "$MP_PORTAL_ROOT/$p")" == "$(mp_sha256 "$src")" ]] || { mp_err "rollback: '$p' content mismatch"; ok=1; }
-    if [[ -x "$src" ]]; then [[ -x "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: '$p' mode not restored"; ok=1; };
-    else [[ ! -x "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: '$p' mode not restored"; ok=1; }; fi
+    [[ "$(mp_file_mode "$MP_PORTAL_ROOT/$p")" == "$(mp_file_mode "$src")" ]] || { mp_err "rollback: '$p' exact mode not restored"; ok=1; }
+    ! mp_is_hardlinked "$MP_PORTAL_ROOT/$p" || { mp_err "rollback: '$p' restored with link count > 1"; ok=1; }
   done < <(find "$BACKUP_DIR/replaced" -type f -print0 2>/dev/null || true)
   while IFS= read -r -d '' src; do
     p="${src#"$BACKUP_DIR"/deleted/}"
-    [[ -f "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: deleted '$p' not restored"; ok=1; continue; }
+    [[ -f "$MP_PORTAL_ROOT/$p" && ! -L "$MP_PORTAL_ROOT/$p" ]] || { mp_err "rollback: deleted '$p' not restored"; ok=1; continue; }
     [[ "$(mp_sha256 "$MP_PORTAL_ROOT/$p")" == "$(mp_sha256 "$src")" ]] || { mp_err "rollback: deleted '$p' content mismatch"; ok=1; }
+    [[ "$(mp_file_mode "$MP_PORTAL_ROOT/$p")" == "$(mp_file_mode "$src")" ]] || { mp_err "rollback: deleted '$p' exact mode not restored"; ok=1; }
+    ! mp_is_hardlinked "$MP_PORTAL_ROOT/$p" || { mp_err "rollback: deleted '$p' restored with link count > 1"; ok=1; }
   done < <(find "$BACKUP_DIR/deleted" -type f -print0 2>/dev/null || true)
   if [[ -f "$CREATED_LIST" ]]; then
     while IFS= read -r p; do [[ -n "$p" ]] || continue; [[ -e "$MP_PORTAL_ROOT/$p" ]] && { mp_err "rollback: created '$p' still present"; ok=1; }; done < "$CREATED_LIST"
   fi
   [[ -n "$(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print -quit 2>/dev/null || true)" ]] && { mp_err "rollback: a temp sibling remains"; ok=1; }
+  # State restoration: byte-for-byte (hash) AND exact previous mode, or absent if it never existed.
   if [[ "$STATE_EXISTED" == "1" ]]; then
-    [[ -f "$MP_STATE_FILE" && "$(cat "$MP_STATE_FILE" 2>/dev/null || true)" == "$CUR_SHA" ]] || { mp_err "rollback: prior state not restored"; ok=1; }
+    if [[ -f "$MP_STATE_FILE" && ! -L "$MP_STATE_FILE" ]]; then
+      [[ "$(mp_sha256 "$MP_STATE_FILE")" == "$(mp_sha256 "$BACKUP_DIR/state.prev")" ]] || { mp_err "rollback: prior state not restored byte-for-byte"; ok=1; }
+      [[ "$(mp_file_mode "$MP_STATE_FILE")" == "$(mp_file_mode "$BACKUP_DIR/state.prev")" ]] || { mp_err "rollback: prior state mode not restored"; ok=1; }
+    else
+      mp_err "rollback: prior state file not restored"; ok=1
+    fi
   else
     [[ -e "$MP_STATE_FILE" ]] && { mp_err "rollback: newly-created state not removed"; ok=1; }
   fi
@@ -348,8 +359,8 @@ while IFS=$'\t' read -r path _sha _size mode; do
   mv -f "$CUR_TMP" "$live" || fail_deploy "rename-into-place failed for $path"
   CUR_TMP=""
   [[ "$(mp_sha256 "$live")" == "$_sha" ]] || fail_deploy "post-write sha mismatch for $path"
-  if mp_mode_is_exec "$mode"; then [[ -x "$live" ]] || fail_deploy "post-write mode not applied (expected executable) for $path";
-  else [[ ! -x "$live" ]] || fail_deploy "post-write mode not applied (expected non-executable) for $path"; fi
+  mp_mode_matches "$live" "$mode" || fail_deploy "post-write mode $(mp_file_mode "$live") != expected $(mp_mode_perms "$mode") for $path"
+  ! mp_is_hardlinked "$live" || fail_deploy "written file is unexpectedly hard-linked: $path"
 done < "$CHANGED"
 
 # 3. Explicitly manifested deletions only.

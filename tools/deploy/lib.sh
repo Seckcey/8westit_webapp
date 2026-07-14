@@ -81,6 +81,35 @@ mp_mode_is_valid() { case "${1:-}" in 100644|100755) return 0 ;; *) return 1 ;; 
 mp_mode_is_exec()  { [[ "${1:-}" == "100755" ]]; }
 mp_mode_perms()    { case "${1:-}" in 100644) printf '644\n' ;; 100755) printf '755\n' ;; *) mp_die "bad git mode: ${1:-}" ;; esac; }
 
+# C19 — read a regular file's EXACT permission mode, normalized to three octal digits (e.g. 644, 755, 666).
+# Portable across GNU stat (-c '%a') and BSD stat (-f '%Lp'). Strips a single leading zero; leaves any
+# special-bit prefix (e.g. setuid 4755) intact so it can never be mistaken for a plain 755.
+mp_file_mode() { # <file>
+  local f="$1" m=""
+  m="$(stat -c '%a' "$f" 2>/dev/null)" || m="$(stat -f '%Lp' "$f" 2>/dev/null)" || return 1
+  [[ -n "$m" ]] || return 1
+  [[ "$m" == 0[0-7][0-7][0-7] ]] && m="${m#0}"
+  printf '%s\n' "$m"
+}
+# True iff <file>'s exact mode equals the perms of the approved git <mode> (only 644 or 755 are approved).
+mp_mode_matches() { # <file> <100644|100755>
+  local perm expected
+  perm="$(mp_file_mode "$1")" || return 1
+  expected="$(mp_mode_perms "$2")"
+  [[ "$perm" == "$expected" ]]
+}
+
+# C20 — a regular file's hard-link count (portable across GNU/BSD stat). A deployable file must have
+# exactly one link; any higher count is treated as drift and refused.
+mp_file_nlink() { # <file>
+  local f="$1" n=""
+  n="$(stat -c '%h' "$f" 2>/dev/null)" || n="$(stat -f '%l' "$f" 2>/dev/null)" || { printf '1\n'; return 0; }
+  [[ "$n" =~ ^[0-9]+$ ]] || n=1
+  printf '%s\n' "$n"
+}
+mp_is_hardlinked() { # <file> -> 0 (true) if link count > 1
+  local n; n="$(mp_file_nlink "$1")"; (( n > 1 )); }
+
 # Verify a staged tree against a changed-file manifest (TSV path\tsha256\tsize\tmode). Fails on any
 # mismatch, missing file, unsafe path, forbidden extension, bad mode, or a stray field/control char.
 mp_verify_changed_manifest() { # <manifest.tsv> <staged-files-root>
@@ -269,12 +298,21 @@ mp_inspect_and_extract_archive() { # <archive> <staging-dir>
   local work plain listing names
   work="$(mktemp -d)"; plain="$work/plain.tar"; listing="$work/listing.txt"; names="$work/names.txt"
 
-  # 0) Decompress to a CAPPED plain tar on disk. `head -c` stops reading once the cap+1 is hit, so a
-  #    gzip bomb cannot fill the disk; a decompressed size over the cap is rejected as a bomb.
-  ( gzip -dc "$archive" 2>/dev/null | head -c "$(( uncap + 1 ))" > "$plain" ) 2>/dev/null || true
-  local psz; psz="$(wc -c < "$plain" | tr -d ' ')"
-  (( psz > 0 ))     || { rm -rf "$work"; mp_die "archive did not decompress (corrupt or not gzip)"; }
+  # 0) Decompress to a CAPPED plain tar on disk while CAPTURING every pipeline status (C18). `head -c`
+  #    stops reading at cap+1 bytes so a gzip bomb cannot fill the disk. We then evaluate:
+  #      - oversized output (> cap) is rejected as a bomb EVEN IF gzip took SIGPIPE from the bounded head;
+  #      - otherwise gzip MUST have exited 0 — a truncated stream, bad CRC/trailer, malformed concatenated
+  #        member, or any partial output from a failed decompression is rejected, even if the partial
+  #        bytes happen to form a listable tar.
+  #    The pipeline runs as an `if` condition so `set -e` does not fire before we read PIPESTATUS.
+  local psz gzs heads; local -a ps=()
+  if gzip -dc "$archive" 2>/dev/null | head -c "$(( uncap + 1 ))" > "$plain"; then ps=("${PIPESTATUS[@]}"); else ps=("${PIPESTATUS[@]}"); fi
+  gzs="${ps[0]:-1}"; heads="${ps[1]:-1}"
+  psz="$(wc -c < "$plain" | tr -d ' ')"
   (( psz <= uncap )) || { rm -rf "$work"; mp_die "decompressed size exceeds $uncap bytes (possible decompression bomb)"; }
+  (( psz > 0 ))      || { rm -rf "$work"; mp_die "archive did not decompress (corrupt or not gzip)"; }
+  (( gzs == 0 ))     || { rm -rf "$work"; mp_die "gzip did not decompress cleanly — truncated, bad CRC/trailer, or corrupt (status $gzs); refusing a partially-decompressed archive"; }
+  (( heads == 0 ))   || { rm -rf "$work"; mp_die "bounded reader failed while capturing the decompressed stream (status $heads)"; }
 
   # 1) MATERIALIZE the verbose + name listings from the bounded plain tar; check each tar exit code.
   if ! LC_ALL=C tar --numeric-owner -tvf "$plain" > "$listing" 2>/dev/null; then rm -rf "$work"; mp_die "archive listing failed (corrupt or truncated archive)"; fi
@@ -410,6 +448,7 @@ mp_safe_live_target() { # <portal-root> <app-rel>
   if [[ -e "$live" ]]; then
     [[ -L "$live" ]] && mp_die "live target is a symlink: '$rel'"
     [[ -f "$live" ]] || mp_die "live target exists and is not a regular file: '$rel'"
+    mp_is_hardlinked "$live" && mp_die "live target is hard-linked (link count > 1): '$rel'"   # C20
   fi
   parent="$(dirname "$live")"; existing="$parent"
   while [[ ! -e "$existing" && "$existing" != "/" && "$existing" != "." ]]; do existing="$(dirname "$existing")"; done

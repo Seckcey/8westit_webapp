@@ -315,6 +315,43 @@ case "$SCEN" in
     apply_expect_reject audit "$A" "corrupt|decompress|listing"
     assert_staging_clean; pass ;;
 
+  gzip_crc_corrupt)
+    # Valid tar contents, but a corrupted gzip CRC/trailer byte. gzip streams the (valid) tar then fails
+    # the CRC at the end -> we must refuse even though the partial bytes form a listable archive.
+    setup_common; craft_tree "$WORK/gc"; A="$WORK/gc.tar.gz"; tar_dir "$WORK/gc" "$A"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    sz="$(wc -c < "$A")"; printf '\xff' | dd of="$A" bs=1 seek="$(( sz - 5 ))" count=1 conv=notrunc 2>/dev/null
+    apply_expect_reject audit "$A" "decompress cleanly|crc|corrupt|did not decompress"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
+
+  gzip_truncated_footer)
+    setup_common; craft_tree "$WORK/gt"; A="$WORK/gt.tar.gz"; tar_dir "$WORK/gt" "$A"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    sz="$(wc -c < "$A")"; head -c "$(( sz - 6 ))" "$A" > "$A.cut"; mv "$A.cut" "$A"
+    apply_expect_reject audit "$A" "decompress cleanly|corrupt|truncated|did not decompress"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
+
+  gzip_partial_corrupt)
+    setup_common; craft_tree "$WORK/gp"; A="$WORK/gp.tar.gz"; tar_dir "$WORK/gp" "$A"
+    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    sz="$(wc -c < "$A")"; printf '\xff' | dd of="$A" bs=1 seek="$(( sz / 2 ))" count=1 conv=notrunc 2>/dev/null
+    apply_expect_reject audit "$A" "decompress cleanly|corrupt|did not decompress|listing"
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
+
+  uncompressed_at_limit)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    A="$O/milepost-release.tar.gz"; dsz="$(gzip -dc "$A" | wc -c | tr -d ' ')"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$dsz" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" || fail "archive exactly at the limit was rejected: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "at-limit archive not accepted: $out"
+    pass ;;
+
+  uncompressed_one_over)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    A="$O/milepost-release.tar.gz"; dsz="$(gzip -dc "$A" | wc -c | tr -d ' ')"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$(( dsz - 1 ))" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "archive one byte over the limit was accepted"
+    echo "$out" | grep -qiE "decompression bomb|exceeds" || fail "over-limit not reported: $out"
+    assert_staging_clean; pass ;;
+
   # ---------------------------------------------------------------------------------------------- #
   # C1 — malicious archives (rejected before extraction; sentinel + staging proofs)
   # ---------------------------------------------------------------------------------------------- #
@@ -582,6 +619,40 @@ STUB
     pass ;;
 
   # ---------------------------------------------------------------------------------------------- #
+  # C19 — exact live Unix modes (only 644/755; other modes are drift)
+  # ---------------------------------------------------------------------------------------------- #
+  live_mode_0666|live_mode_0777)
+    perms_enforced || skip_pass "unix perms not enforced"
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    case "$SCEN" in live_mode_0666) chmod 0666 "$LIVE/lib/a.php" ;; live_mode_0777) chmod 0777 "$LIVE/lib/a.php" ;; esac
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit accepted a non-644 live mode"
+    echo "$out" | grep -qi "mode" || fail "exact-mode drift not reported: $out"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "mode|drift"
+    pass ;;
+
+  state_rollback_exact)
+    # A failed deploy must leave the state file byte-for-byte (including trailing newline) unchanged.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"; cp "$STATE" "$WORK/state.orig"
+    apply deploy "$O/milepost-release.tar.gz" "$HTTP_FAIL" >/dev/null 2>&1 && fail "deploy should fail on acceptance"
+    cmp -s "$STATE" "$WORK/state.orig" || fail "state file not restored byte-for-byte after rollback"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # C20 — reject live hard links
+  # ---------------------------------------------------------------------------------------------- #
+  live_hardlink_reject)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    OUTSIDE="$WORK/outside_inode"; printf 'shared inode sentinel\n' > "$OUTSIDE"; sb="$(sha256sum "$OUTSIDE" | awk '{print $1}')"
+    rm -f "$LIVE/lib/a.php"; ln "$OUTSIDE" "$LIVE/lib/a.php" 2>/dev/null || skip_pass "hard links unsupported"
+    links="$(stat -c '%h' "$LIVE/lib/a.php" 2>/dev/null || echo 1)"; [ "${links:-1}" -gt 1 ] 2>/dev/null || skip_pass "hard link not created"
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit accepted a hard-linked live file"
+    echo "$out" | grep -qi "SPECIAL\|hard" || fail "hard-linked file not reported: $out"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "hard|SPECIAL|drift"
+    [ "$(sha256sum "$OUTSIDE" | awk '{print $1}')" = "$sb" ] || fail "outside inode/content changed"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
   # C14 — strict baseline manifest
   # ---------------------------------------------------------------------------------------------- #
   baseline_bad_mode|baseline_dup_path|baseline_unsafe_path|baseline_bad_fields)
@@ -723,6 +794,41 @@ STUB
     out="$(SSH_ORIGINAL_COMMAND="milepost-deploy" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" && fail "deploy succeeded — receiver honored a test acceptance override"
     echo "$out" | grep -qi "acceptance" || fail "built-in acceptance did not run (override honored?): $out"
     [ "$(cat "$STATE")" = "$C0" ] || fail "state advanced despite failed acceptance"
+    pass ;;
+
+  receiver_env_cleared)
+    # A hostile cap inherited from the SSH environment (NOT set in receiver.conf) must be cleared, so a
+    # normal archive is accepted. If it leaked, remote_apply would reject on the tiny file cap.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver
+    out="$(MP_MAX_FILE_BYTES=5 SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "hostile inherited env cap leaked through: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "receiver did not clear the inherited env cap: $out"
+    pass ;;
+
+  receiver_cap_reaches_remote)
+    # A cap SET in receiver.conf must reach remote_apply. A tiny per-file cap rejects a normal archive.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver 'MP_MAX_FILE_BYTES=10'
+    out="$(SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" && fail "receiver.conf cap did not reach remote_apply"
+    echo "$out" | grep -qi "max file size" || fail "conf-provided cap not enforced: $out"
+    pass ;;
+
+  receiver_cap_default_when_omitted)
+    # An omitted cap uses the documented default; a normal archive passes.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver
+    out="$(SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "default caps rejected a normal archive: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "default cap path did not audit ok: $out"
+    pass ;;
+
+  caps_hard_ceiling)
+    # A configured value above the hard ceiling is clamped to the ceiling (mp_limit).
+    ( source "$DEPLOY/lib.sh"
+      v="$(MP_MAX_FILE_BYTES=999999999999 mp_file_limit)"; [[ "$v" == "26214400" ]] || { echo "file cap not clamped: $v" >&2; exit 1; }
+      v="$(MP_MAX_ARCHIVE_MEMBERS=999999 mp_members_limit)"; [[ "$v" == "50000" ]] || { echo "member cap not clamped: $v" >&2; exit 1; }
+      v="$(MP_MAX_TOTAL_BYTES=999999999999 mp_total_limit)"; [[ "$v" == "209715200" ]] || { echo "total cap not clamped: $v" >&2; exit 1; }
+      exit 0
+    ) || fail "hard ceiling not enforced"
     pass ;;
 
   # ---------------------------------------------------------------------------------------------- #

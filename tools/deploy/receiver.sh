@@ -11,6 +11,21 @@
 # on stdin (no SCP, no unrestricted shell), size-capped before it is fully accepted. No secrets printed.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# C21: the SCRIPT-LOCAL receiver.conf is the SOLE source for every deployment value (roots + optional
+# caps). Before sourcing it, CLEAR every deployment configuration variable that could have been inherited
+# from the SSH environment (SetEnv/AcceptEnv) or the account profile, so a hostile inherited value can
+# never leak through. MP_TEST_HTTP_CHECK / MP_HTTP_CHECK (the test-only acceptance override) are always
+# prohibited in the production receiver.
+MP_CONFIG_VARS=(
+  MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
+  MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH
+  MP_MAX_ARCHIVE_BYTES MP_MAX_UNCOMPRESSED_BYTES MP_MAX_ARCHIVE_MEMBERS
+  MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES
+  MP_ARCHIVE_HARD_CEILING MP_TEST_HTTP_CHECK MP_HTTP_CHECK
+)
+for _v in "${MP_CONFIG_VARS[@]}"; do unset "$_v" 2>/dev/null || true; done
+
 # shellcheck source=tools/deploy/lib.sh
 source "$HERE/lib.sh"
 
@@ -19,13 +34,20 @@ CONF="$HERE/receiver.conf"
 [[ -f "$CONF" ]] || { echo "milepost receiver is not configured" >&2; exit 3; }
 # shellcheck disable=SC1090
 source "$CONF"
-# Export the approved roots so remote_apply.sh inherits them (the conf may set them unexported).
-# The receiver deliberately does NOT expose MP_TEST_HTTP_CHECK — production acceptance is the built-in
-# HTTPS probe only. It never forwards an arbitrary acceptance-command override.
+
+# Re-prohibit the test-only acceptance override even if the conf tried to set it: production acceptance is
+# the built-in HTTPS probe only.
 unset MP_TEST_HTTP_CHECK MP_HTTP_CHECK 2>/dev/null || true
+
+# Explicitly EXPORT the approved values so remote_apply.sh inherits them. The five roots are required; the
+# optional caps + MP_LOCK_FILE/MP_PHP/MP_ACCEPT_PATH are exported only when the conf set them (an omitted
+# value falls back to the documented default inside remote_apply / lib.sh — the hard ceilings still apply).
 export MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
-export MP_LOCK_FILE="${MP_LOCK_FILE:-}" MP_PHP="${MP_PHP:-php}"
-export MP_ACCEPT_PATH="${MP_ACCEPT_PATH:-}" MP_MAX_ARCHIVE_BYTES="${MP_MAX_ARCHIVE_BYTES:-}"
+for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH \
+          MP_MAX_ARCHIVE_BYTES MP_MAX_UNCOMPRESSED_BYTES MP_MAX_ARCHIVE_MEMBERS \
+          MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES; do
+  [[ -n "${!_v:-}" ]] && export "$_v"
+done
 
 # ALLOWLIST: exactly two commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-influenceable, so it is
 # matched EXACTLY against the two literals and is never expanded, split, or passed to a shell.
@@ -51,6 +73,12 @@ head -c "$(( LIMIT + 1 ))" > "$ARCHIVE"
 SZ="$(wc -c < "$ARCHIVE" | tr -d ' ')"
 (( SZ > 0 ))      || { echo "rejected: empty archive stream" >&2; exit 4; }
 (( SZ <= LIMIT )) || { echo "rejected: archive stream exceeds the $LIMIT-byte limit" >&2; exit 4; }
+
+# Restore a normal umask before remote_apply. The private temp dir is already 0700 (mktemp) and the
+# archive 0600, so nothing sensitive is loosened; remote_apply sets its own umask 077 inside the
+# extraction subshell and applies exact file modes explicitly. (A lingering restrictive umask would also
+# skew mode inspection on filesystems that derive a file's reported mode from the current umask.)
+umask 022
 
 # Hand off to the audit/apply logic with the SERVER's approved roots. All release parameters (target SHA,
 # expected-current SHA) live inside the archive metadata and are strictly validated there. Run as a CHILD

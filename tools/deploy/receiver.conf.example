@@ -35,8 +35,28 @@ MP_BASE_URL="https://support.8westit.com"
 # Milepost route that returns HTTP 200 — never an arbitrary hosting-provider page.
 # MP_ACCEPT_PATH="/login.php"
 
-# Optional: compressed-archive byte ceiling (default 25 MiB; hard cap 100 MiB).
-# MP_MAX_ARCHIVE_BYTES="26214400"
-
 # Optional: php binary if not on PATH.
 # MP_PHP="/usr/local/bin/php"
+
+# Optional: deployment lock path (default: <MP_BACKUP_ROOT>/.mp-deploy.lock, outside public_html).
+# MP_LOCK_FILE="/home/<acct>/milepost-deploy-state/.mp-deploy.lock"
+
+# --------------------------------------------------------------------------------------------------
+# Optional archive resource caps. receiver.conf is the SOLE source for these; any value inherited from
+# the SSH environment or account profile is cleared at receiver startup. Each value is clamped to a HARD
+# CEILING it can never exceed; an omitted value uses the documented DEFAULT.
+#
+#   variable                     default        hard ceiling     meaning
+#   MP_MAX_ARCHIVE_BYTES         25 MiB         100 MiB          max compressed archive size
+#   MP_MAX_UNCOMPRESSED_BYTES    60 MiB         220 MiB          max decompressed tar bytes (bomb bound)
+#   MP_MAX_ARCHIVE_MEMBERS       5000           50000            max number of archive members
+#   MP_MAX_FILE_BYTES            5 MiB          25 MiB           max size of any single regular file
+#   MP_MAX_TOTAL_BYTES           50 MiB         200 MiB          max total uncompressed regular-file bytes
+#   MP_MAX_MANIFEST_BYTES        5 MiB          25 MiB           max size of any single manifest file
+# --------------------------------------------------------------------------------------------------
+# MP_MAX_ARCHIVE_BYTES="26214400"
+# MP_MAX_UNCOMPRESSED_BYTES="62914560"
+# MP_MAX_ARCHIVE_MEMBERS="5000"
+# MP_MAX_FILE_BYTES="5242880"
+# MP_MAX_TOTAL_BYTES="52428800"
+# MP_MAX_MANIFEST_BYTES="5242880"

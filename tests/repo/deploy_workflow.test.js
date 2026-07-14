@@ -361,7 +361,7 @@ test('the baseline manifest is validated strictly and git file modes are carried
   // Build records a 4th (mode) column; remote applies the exact mode and verifies it.
   assert.ok(/printf '%s\\t%s\\t%s\\t%s\\n'/.test(build), 'changed.tsv + baseline.tsv must carry the git mode');
   assert.ok(/mp_mode_perms/.test(apply) && /chmod "0\$perms"/.test(apply), 'deploy must apply the exact target git mode');
-  assert.ok(/post-write mode not applied/.test(apply), 'deploy must verify the applied mode');
+  assert.ok(/post-write mode .* != expected/.test(apply), 'deploy must verify the applied mode');
 });
 
 /* ── C16: race-safe lock ownership ─────────────────────────────────────────────────────────────── */
@@ -395,6 +395,66 @@ test('rollback is verified, finalization is trap-protected, and the receiver has
   // First-run historical-hybrid honesty is documented and enforced.
   assert.ok(/historical hybrid/i.test(read('docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md')),
     'the historical-hybrid first-run reality must be documented');
+});
+
+/* ── C18: complete/valid gzip decompression ────────────────────────────────────────────────────── */
+
+test('the inspector requires a complete, valid gzip stream (no partial/suppressed decompression)', () => {
+  const lib = read(LIB);
+  assert.ok(/PIPESTATUS/.test(lib), 'the decompression pipeline status must be captured, not suppressed');
+  assert.ok(/gzs="\$\{ps\[0\]/.test(lib), 'gzip exit status must be evaluated');
+  assert.ok(/gzip did not decompress cleanly/.test(lib), 'a truncated/bad-CRC/corrupt gzip must be rejected');
+  // The old suppress-everything form must be gone.
+  assert.ok(!/head -c[^\n]*> "\$plain" \) 2>\/dev\/null \|\| true/.test(lib), 'the decompression result must no longer be suppressed with || true');
+});
+
+/* ── C19: exact live Unix modes ────────────────────────────────────────────────────────────────── */
+
+test('audit/deploy/rollback enforce EXACT live Unix modes (only 644/755)', () => {
+  const lib = read(LIB), apply = read(APPLY);
+  assert.ok(/mp_file_mode\(\)/.test(lib) && /mp_mode_matches\(\)/.test(lib), 'lib.sh must provide exact-mode helpers');
+  assert.ok(/mp_mode_matches "\$live" "\$mode"/.test(apply), 'the baseline compare must require the exact live mode');
+  assert.ok(!/\[\[ ! -x "\$live" \]\]/.test(apply), 'the mode check must be exact, not just the executable bit');
+  assert.ok(/exact mode not restored/.test(apply), 'rollback must verify the exact restored mode');
+  assert.ok(/prior state not restored byte-for-byte/.test(apply) && /prior state mode not restored/.test(apply),
+    'rollback must verify the state file byte-for-byte and its previous mode');
+});
+
+/* ── C20: reject live hard links ───────────────────────────────────────────────────────────────── */
+
+test('deployable live files must have link count 1 (hard links refused everywhere)', () => {
+  const lib = read(LIB), apply = read(APPLY);
+  assert.ok(/mp_file_nlink\(\)/.test(lib) && /mp_is_hardlinked\(\)/.test(lib), 'lib.sh must provide a hard-link helper');
+  assert.ok(/is hard-linked \(link count > 1\)/.test(lib), 'mp_safe_live_target must refuse a hard-linked target');
+  assert.ok(/hard-linked, link count > 1/.test(apply), 'the full-tree audit must report hard-linked files as SPECIAL');
+  assert.ok(/restored with link count > 1/.test(apply), 'rollback verification must require link count 1');
+});
+
+/* ── C21: receiver.conf is the sole source for every optional cap ──────────────────────────────── */
+
+test('the receiver clears inherited config and re-exports every cap from receiver.conf only', () => {
+  const recv = read(RECV);
+  const code = recv.replace(/^\s*#.*$/gm, '');
+  // Every deployment var (roots + all six caps + the test hook) is cleared before sourcing the conf.
+  for (const v of ['MP_PORTAL_ROOT', 'MP_MAX_ARCHIVE_BYTES', 'MP_MAX_UNCOMPRESSED_BYTES', 'MP_MAX_ARCHIVE_MEMBERS',
+    'MP_MAX_FILE_BYTES', 'MP_MAX_TOTAL_BYTES', 'MP_MAX_MANIFEST_BYTES', 'MP_TEST_HTTP_CHECK']) {
+    assert.ok(new RegExp(`MP_CONFIG_VARS=\\([\\s\\S]*?${v}[\\s\\S]*?\\)`).test(code), `${v} must be in the cleared set`);
+  }
+  assert.ok(/for _v in "\$\{MP_CONFIG_VARS\[@\]\}"; do unset/.test(code), 'inherited config vars must be unset before sourcing the conf');
+  // The clearing happens BEFORE sourcing receiver.conf.
+  assert.ok(code.indexOf('unset "$_v"') < code.indexOf('source "$CONF"'), 'vars must be cleared before the conf is sourced');
+  // Every optional cap is exported to remote_apply.
+  for (const v of ['MP_MAX_ARCHIVE_BYTES', 'MP_MAX_UNCOMPRESSED_BYTES', 'MP_MAX_ARCHIVE_MEMBERS',
+    'MP_MAX_FILE_BYTES', 'MP_MAX_TOTAL_BYTES', 'MP_MAX_MANIFEST_BYTES']) {
+    assert.ok(new RegExp(`for _v in[\\s\\S]*?${v}`).test(code), `${v} must be exported to remote_apply`);
+  }
+  // The caps table is documented (example + operator doc).
+  const example = read('tools/deploy/receiver.conf.example');
+  for (const v of ['MP_MAX_UNCOMPRESSED_BYTES', 'MP_MAX_ARCHIVE_MEMBERS', 'MP_MAX_TOTAL_BYTES', 'MP_MAX_MANIFEST_BYTES']) {
+    assert.ok(example.includes(v), `receiver.conf.example must document ${v}`);
+  }
+  assert.ok(/hard ceiling/i.test(read('docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md')),
+    'the operator doc must document each cap default + hard ceiling');
 });
 
 /* ── ci.yml stays completely test-only ────────────────────────────────────────────────────────── */

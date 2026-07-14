@@ -44,12 +44,22 @@ forced command** that accepts only two literal subcommands.
 
 ### Defense-in-depth added after Mary's first review
 
-- **Archive is fully inspected before extraction.** The remote enforces a compressed-size ceiling, then
-  validates every archive member's **type** (only regular files/directories — symlinks, hard links,
-  devices, FIFOs, and sockets are rejected) and **name** (only `files/{lib,public,resources,cron}/**` and
-  the four manifest files; no absolute paths, traversal, backslash/control characters, duplicates, or
-  case collisions) **before a single member is written**, then extracts with ownership and permissions
-  neutralized into a private staging directory.
+- **Archive is fully inspected before extraction.** The remote enforces a compressed-size ceiling and
+  decompresses to a **size-capped plain tar** while checking the full gzip pipeline status — a truncated
+  stream, bad CRC/trailer, malformed concatenated member, or any partial output is rejected (an oversized
+  decompression is a bomb; a listable tar from partial bytes is never accepted). It then bounds member
+  count, per-file size, and total uncompressed bytes, validates every member's **type** (only regular
+  files/directories — symlinks, hard links, devices, FIFOs, sockets, and sparse files rejected) and
+  **name** (only `files/{lib,public,resources,cron}/**` and the four manifest files; no absolute paths,
+  traversal, backslash/control characters, duplicates, or case collisions) **before a single member is
+  written**, then extracts with ownership and permissions neutralized into private staging and
+  independently re-confirms the extracted counts/sizes.
+- **Exact Unix modes and no hard links on live files.** Audit/baseline require each live file's **exact**
+  permission mode (only `644`/`755`, matching the approved git mode — `600/640/664/666/700/744/775/777`
+  and any special-bit mode are drift), and every deployable live file must have **link count exactly 1**
+  (a hard-linked file is refused and reported `SPECIAL`). Deploy applies the exact target mode and
+  verifies it; rollback restores exact content, mode, and link count, and the previous state file
+  byte-for-byte with its previous mode.
 - **Stale-approval protection.** The pre-approval gate and the post-approval gate both require the
   **latest completed push-CI run** for the SHA to be success — a newer failing run after an older success
   refuses.
@@ -157,6 +167,23 @@ Environment **variables** (SSH connection coordinates only):
    other command**. There is no interactive shell, no SCP, and no password authentication.
 4. **Pin the host key:** capture the server's host key line for `MILEPOST_SSH_KNOWN_HOSTS` from a trusted
    source (not trust-on-first-use inside CI).
+
+### Optional archive resource caps (receiver.conf is the sole source)
+
+`receiver.conf` is the **only** source for these caps. At startup the receiver **clears** every deployment
+variable that could have been inherited from the SSH environment or the account profile, sources only the
+script-local `receiver.conf`, and exports the approved values. Each cap is **clamped to a hard ceiling** it
+can never exceed; an omitted value uses the default. The **test-only** `MP_TEST_HTTP_CHECK` acceptance hook
+is **never** honored by the production receiver — acceptance is always the built-in HTTPS probe.
+
+| variable | default | hard ceiling | meaning |
+|---|---|---|---|
+| `MP_MAX_ARCHIVE_BYTES` | 25 MiB | 100 MiB | max compressed archive size |
+| `MP_MAX_UNCOMPRESSED_BYTES` | 60 MiB | 220 MiB | max decompressed tar bytes (decompression-bomb bound) |
+| `MP_MAX_ARCHIVE_MEMBERS` | 5000 | 50000 | max number of archive members |
+| `MP_MAX_FILE_BYTES` | 5 MiB | 25 MiB | max size of any single regular file |
+| `MP_MAX_TOTAL_BYTES` | 50 MiB | 200 MiB | max total uncompressed regular-file bytes |
+| `MP_MAX_MANIFEST_BYTES` | 5 MiB | 25 MiB | max size of any single manifest file |
 
 ---
 
