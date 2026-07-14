@@ -2,51 +2,36 @@
 (function () {
   'use strict';
 
-  // Mobile navigation: hamburger toggle. Keyboard-operable (it is a real <button>, so Enter
-  // and Space come free), closes on Escape / link click, and resets when the viewport grows
-  // back to desktop. Null-safe: pages that render no topbar (login.php, setup.php) simply
-  // skip the whole block. No innerHTML, no inline handlers, no server data touches the DOM.
+  // Mobile navigation: hamburger toggle with keyboard + resize cleanup.
   var navToggle = document.getElementById('nav-toggle');
   var topnav = document.getElementById('topnav');
   if (navToggle && topnav) {
     var mqNav = window.matchMedia('(max-width: 780px)');
-
-    function isNavOpen() { return navToggle.getAttribute('aria-expanded') === 'true'; }
-
-    function closeNav(refocus) {
+    function closeNav() {
       navToggle.setAttribute('aria-expanded', 'false');
       navToggle.setAttribute('aria-label', 'Open menu');
       topnav.classList.remove('is-open');
-      // Escape must not strand focus inside a menu that is now hidden.
-      if (refocus) navToggle.focus();
     }
-
     function openNav() {
       navToggle.setAttribute('aria-expanded', 'true');
       navToggle.setAttribute('aria-label', 'Close menu');
       topnav.classList.add('is-open');
     }
-
     navToggle.addEventListener('click', function () {
-      if (isNavOpen()) closeNav(false);
+      if (navToggle.getAttribute('aria-expanded') === 'true') closeNav();
       else openNav();
     });
-
     topnav.addEventListener('click', function (ev) {
-      var t = ev.target;
-      // Guard: a click target is not guaranteed to be an Element with .closest().
-      if (t && typeof t.closest === 'function' && t.closest('a')) closeNav(false);
+      if (ev.target.closest('a')) closeNav();
     });
-
     document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && isNavOpen()) closeNav(true);
+      if (ev.key === 'Escape') closeNav();
     });
-
-    // Back at desktop the nav is always visible and the toggle is hidden, so the open state
-    // must be cleared — otherwise aria-expanded stays "true" on a control nobody can see.
-    function syncToViewport() { if (!mqNav.matches && isNavOpen()) closeNav(false); }
-    if (mqNav.addEventListener) mqNav.addEventListener('change', syncToViewport);
-    else if (mqNav.addListener) mqNav.addListener(syncToViewport); // Safari < 14
+    if (mqNav.addEventListener) {
+      mqNav.addEventListener('change', function () { if (!mqNav.matches) closeNav(); });
+    } else if (mqNav.addListener) {
+      mqNav.addListener(function () { if (!mqNav.matches) closeNav(); });
+    }
   }
 
   // Appearance: light / dark / system (persisted in localStorage as 'mp-theme').
