@@ -636,11 +636,117 @@ case "$SCEN" in
     [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
 
   gzip_partial_corrupt)
-    setup_common; craft_tree "$WORK/gp"; A="$WORK/gp.tar.gz"; tar_dir "$WORK/gp" "$A"
-    SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
-    sz="$(wc -c < "$A")"; printf '\xff' | dd of="$A" bs=1 seek="$(( sz / 2 ))" count=1 conv=notrunc 2>/dev/null
-    apply_expect_reject audit "$A" "decompress cleanly|corrupt|did not decompress|listing"
-    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
+    # Exercise the complete fixture construction in fresh harness workspaces. This keeps the Linux CI
+    # proof at the same 50-iteration strength as an explicit local repetition without changing a workflow.
+    repeat_count="${MILEPOST_GZIP_PARTIAL_REPEAT_COUNT:-}"
+    if [[ -z "$repeat_count" && "${GITHUB_ACTIONS:-false}" == "true" ]]; then repeat_count=50; fi
+    if [[ "${MILEPOST_GZIP_PARTIAL_SINGLE_ITERATION:-0}" != "1" && -n "$repeat_count" ]]; then
+      [[ "$repeat_count" =~ ^[0-9]+$ ]] || fail "partial-gzip repeat count is not a positive integer"
+      (( repeat_count >= 1 && repeat_count <= 50 )) || fail "partial-gzip repeat count must be from 1 through 50"
+      iteration=1
+      while (( iteration <= repeat_count )); do
+        if repeat_output="$(MILEPOST_GZIP_PARTIAL_SINGLE_ITERATION=1 bash "$0" "$SCEN" 2>&1)"; then :; else
+          repeat_status=$?
+          fail "deterministic partial-gzip iteration $iteration failed (status $repeat_status): $repeat_output"
+        fi
+        [[ "$repeat_output" == *"SCENARIO $SCEN: PASS"* ]] \
+          || fail "deterministic partial-gzip iteration $iteration did not report PASS: $repeat_output"
+        iteration=$(( iteration + 1 ))
+      done
+      echo "SCENARIO $SCEN: $repeat_count consecutive deterministic iterations passed"
+      pass
+    fi
+
+    setup_common; craft_tree "$WORK/gp"
+    FIRST_MEMBER="$WORK/gp-first.tar.gz"
+    tar_dir "$WORK/gp" "$FIRST_MEMBER" || fail "could not create the valid first gzip member"
+    SECOND_PAYLOAD="$WORK/gp-second-payload.txt"
+    SECOND_MEMBER="$WORK/gp-second-member.gz"; SECOND_TRUNCATED="$WORK/gp-second-member-truncated.gz"
+    printf '%s\n' \
+      'MILEPOST deterministic partial-gzip fixture' \
+      'This controlled second member must emit bytes before its truncated trailer is rejected.' \
+      '0123456789abcdef0123456789abcdef' > "$SECOND_PAYLOAD"
+    gzip -n -c -- "$SECOND_PAYLOAD" > "$SECOND_MEMBER" || fail "could not create the controlled second gzip member"
+    SECOND_MEMBER_SIZE="$(wc -c < "$SECOND_MEMBER" | tr -d ' ')"
+    (( SECOND_MEMBER_SIZE > 8 )) || fail "controlled second gzip member is too small to have a trailer"
+    head -c "$(( SECOND_MEMBER_SIZE - 4 ))" -- "$SECOND_MEMBER" > "$SECOND_TRUNCATED" \
+      || fail "could not truncate the controlled second gzip member trailer"
+    SECOND_TRUNCATED_SIZE="$(wc -c < "$SECOND_TRUNCATED" | tr -d ' ')"
+    (( SECOND_TRUNCATED_SIZE == SECOND_MEMBER_SIZE - 4 )) || fail "second gzip member trailer was not truncated exactly"
+
+    FIRST_PLAIN="$WORK/gp-first.tar"; FIRST_ERROR="$WORK/gp-first-gzip.stderr"
+    if gzip -dc -- "$FIRST_MEMBER" > "$FIRST_PLAIN" 2> "$FIRST_ERROR"; then :; else
+      first_gzip_status=$?
+      fail "complete first gzip member did not decompress successfully (status $first_gzip_status)"
+    fi
+    [[ -s "$FIRST_PLAIN" ]] || fail "complete first gzip member emitted no decompressed bytes"
+    tar -tf "$FIRST_PLAIN" >/dev/null 2>&1 || fail "complete first gzip member did not contain a valid tar"
+
+    A="$WORK/gp.tar.gz"
+    cat -- "$FIRST_MEMBER" "$SECOND_TRUNCATED" > "$A" || fail "could not concatenate the controlled gzip members"
+    COMBINED_PLAIN="$WORK/gp-combined-output"; COMBINED_ERROR="$WORK/gp-combined-gzip.stderr"
+    if gzip -dc -- "$A" > "$COMBINED_PLAIN" 2> "$COMBINED_ERROR"; then
+      fail "concatenated archive with a truncated second member decompressed successfully"
+    else
+      combined_gzip_status=$?
+    fi
+    (( combined_gzip_status != 0 )) || fail "concatenated archive did not return a nonzero gzip status"
+    [[ -s "$COMBINED_PLAIN" ]] || fail "failed concatenated decompression emitted no output"
+
+    FIRST_PLAIN_SIZE="$(wc -c < "$FIRST_PLAIN" | tr -d ' ')"
+    COMBINED_PLAIN_SIZE="$(wc -c < "$COMBINED_PLAIN" | tr -d ' ')"
+    (( COMBINED_PLAIN_SIZE > FIRST_PLAIN_SIZE )) || fail "failed concatenated decompression emitted no second-member bytes"
+    FIRST_PREFIX="$WORK/gp-combined-first-prefix"
+    head -c "$FIRST_PLAIN_SIZE" -- "$COMBINED_PLAIN" > "$FIRST_PREFIX" \
+      || fail "could not isolate the first-member decompressed output"
+    cmp -s -- "$FIRST_PLAIN" "$FIRST_PREFIX" || fail "failed concatenated output did not contain the complete first member"
+    SECOND_EMITTED="$WORK/gp-combined-second-output"
+    dd if="$COMBINED_PLAIN" of="$SECOND_EMITTED" bs=1 skip="$FIRST_PLAIN_SIZE" 2>/dev/null
+    [[ -s "$SECOND_EMITTED" ]] || fail "failed concatenated output contained no partial second-member bytes"
+    SECOND_EMITTED_SIZE="$(wc -c < "$SECOND_EMITTED" | tr -d ' ')"
+    SECOND_PAYLOAD_SIZE="$(wc -c < "$SECOND_PAYLOAD" | tr -d ' ')"
+    (( SECOND_EMITTED_SIZE <= SECOND_PAYLOAD_SIZE )) || fail "failed concatenated output exceeded the controlled second payload"
+    SECOND_EXPECTED_PREFIX="$WORK/gp-second-expected-prefix"
+    head -c "$SECOND_EMITTED_SIZE" -- "$SECOND_PAYLOAD" > "$SECOND_EXPECTED_PREFIX" \
+      || fail "could not isolate the controlled second-member prefix"
+    cmp -s -- "$SECOND_EXPECTED_PREFIX" "$SECOND_EMITTED" || fail "failed concatenated output was not the controlled second-member prefix"
+
+    SENT="$WORK/SENTINEL"; printf 'outside-write-sentinel\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
+    LIVE_BEFORE="$WORK/live-before"; cp -a "$LIVE" "$LIVE_BEFORE" || fail "could not snapshot the live portal fixture"
+    [[ ! -e "$STATE" ]] || fail "partial-gzip fixture unexpectedly began with deployment state"
+    [[ -z "$(find "$BACKUP" -mindepth 1 -print -quit 2>/dev/null)" ]] || fail "partial-gzip fixture unexpectedly began with backup material"
+    ACCEPTANCE_MARKER="$WORK/gp-acceptance.marker"
+    {
+      printf '#!/usr/bin/env bash\n'
+      printf ': > %q\n' "$ACCEPTANCE_MARKER"
+      printf 'exit 0\n'
+    } > "$HTTP_OK" || fail "could not install the acceptance marker stub"
+    chmod +x "$HTTP_OK" || fail "could not make the acceptance marker stub executable"
+    if out="$(apply audit "$A" 2>&1)"; then
+      fail "remote_apply accepted partial output from failed gzip decompression: $out"
+    else
+      apply_status=$?
+    fi
+    (( apply_status == 1 )) || fail "remote_apply rejection returned $apply_status instead of fail-closed status 1: $out"
+    [[ "$out" == *"gzip did not decompress cleanly"* && "$out" == *"refusing a partially-decompressed archive"* ]] \
+      || fail "rejection was not specifically a gzip decompression failure: $out"
+    if printf '%s\n' "$out" | grep -qiE 'AUDIT target=|AUDIT OK'; then
+      fail "audit comparison branch ran after gzip decompression failure: $out"
+    fi
+    if printf '%s\n' "$out" | grep -qiE 'UNEXPECTED|MISMATCH|drift|discrepanc'; then
+      fail "rejection relied on an audit drift diagnostic instead of gzip failure: $out"
+    fi
+    if printf '%s\n' "$out" | grep -qiE 'DEPLOY target=|DEPLOY OK|milepost-backup-|backup=|bootstrap|acceptance|deploy-receipt|state (write|commit)|ROLLBACK'; then
+      fail "a mutation-capable marker appeared after gzip decompression failure: $out"
+    fi
+    [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "outside sentinel changed"
+    diff -r "$LIVE_BEFORE" "$LIVE" >/dev/null || fail "live portal fixture changed after gzip decompression failure"
+    [[ ! -e "$STATE" ]] || fail "deployment state was written after gzip decompression failure"
+    [[ ! -e "$ACCEPTANCE_MARKER" ]] || fail "HTTP acceptance ran after gzip decompression failure"
+    [[ -z "$(find "$BACKUP" -mindepth 1 -print -quit 2>/dev/null)" ]] || fail "backup, receipt, or lock material was created after gzip decompression failure"
+    assert_staging_clean
+    [[ -z "$(find "$RTMP" -mindepth 1 -print -quit 2>/dev/null)" ]] || fail "decompression staging remained after rejection"
+    pass ;;
 
   uncompressed_at_limit)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
