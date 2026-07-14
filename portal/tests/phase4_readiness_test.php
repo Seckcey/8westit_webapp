@@ -139,11 +139,24 @@ t('automation ON, ai OFF: event on-unverified, assistant off',
     item($autoOnly, 'event_automations')['status'] === 'gate_on_unverified'
     && item($autoOnly, 'ai_assistant')['status'] === 'gate_off');
 
-/* ── The always-audit-pending surfaces never depend on a switch ────────────────────────────────────── */
-foreach (['script_library', 'scheduled_scripts', 'self_healing_playbooks', 'activity_history'] as $k) {
+/* ── The always-audit-pending surfaces never depend on a switch ──────────────────────────────────────
+   `scheduled_scripts` was in this list until Phase 4A.2 gave scheduled dispatch its own master gate
+   (automation.scheduled_enabled). It is now a GATED surface, so it belongs with the gated ones below —
+   asserting it is "audit_pending regardless of switches" would now assert the very default that put an
+   unreviewed automation into production. Its gated behaviour is proven exhaustively in
+   portal/tests/phase4a2_containment_test.php. */
+foreach (['script_library', 'self_healing_playbooks', 'activity_history'] as $k) {
     t("$k is audit_pending regardless of switches (all on)",  item($allOn, $k)['status'] === 'audit_pending');
     t("$k is audit_pending regardless of switches (all off)", item($allOff, $k)['status'] === 'audit_pending');
 }
+
+/* ── Scheduled scripts follow their OWN gate (Phase 4A.2) and fail closed ──────────────────────────── */
+t('missing config => scheduled gate_off', item($empty, 'scheduled_scripts')['status'] === 'gate_off');
+t('scheduled_enabled absent => gate_off',  item($allOff, 'scheduled_scripts')['status'] === 'gate_off');
+t('scheduled_enabled=true => gate_on_unverified',
+    item(phase4_readiness_snapshot(['automation' => ['scheduled_enabled' => true]]), 'scheduled_scripts')['status'] === 'gate_on_unverified');
+t('automation.enabled=true alone leaves scheduled gate_off',
+    item($allOn, 'scheduled_scripts')['status'] === 'gate_off');
 
 /* ── Every required Phase 4 surface is represented ─────────────────────────────────────────────────── */
 $required = ['script_library', 'scheduled_scripts', 'event_automations', 'self_healing_playbooks', 'ai_assistant', 'activity_history'];
