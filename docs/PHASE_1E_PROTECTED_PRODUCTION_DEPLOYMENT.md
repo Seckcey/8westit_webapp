@@ -1,8 +1,16 @@
 # Phase 1E — Protected GitHub Production Deployment
 
-**Status: IMPLEMENTED (workflow + tooling + tests + docs). The GitHub environment, secrets, SSH key, and
-HostGator receiver are NOT configured, and no deployment has run.** This document is the design and the
-Prompt-2 operator runbook.
+**Status: IMPLEMENTED, CONFIGURED, and SUCCESSFULLY USED for the first controlled production bootstrap
+(post-release verified).** The GitHub environment, secrets, SSH key, and HostGator receiver have been
+configured (by Frankie, outside the repo), and a controlled deployment has run and been verified:
+
+> **First controlled bootstrap.** GitHub Actions run **`29347326080`** deployed and post-release-verified
+> accepted production SHA **`596a2906447de0b465c7e665d7930adce124a591`** (historical bootstrap baseline
+> **`5432d572232aef300be20e2a9beeb84886e4b08e`**). Future production deployments start with
+> **`expected_current_sha=596a2906447de0b465c7e665d7930adce124a591`**.
+
+This document remains the design and the operator runbook; the security design, historical limitations, and
+runbook below are unchanged.
 
 Phase 1E adds a **separate, manual** GitHub Actions workflow
 (`.github/workflows/deploy-production.yml`) that can deploy Milepost **portal** updates to HostGator over a
