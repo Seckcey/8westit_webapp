@@ -55,7 +55,7 @@ Describe 'Manifest validation (Test-MpManifest) - trusted-base binding + strict 
     It 'rejects an unknown variant' { Test-MpManifest -Manifest (New-Manifest @{ variant = 'server' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     # Trusted-base binding
     It 'rejects portal_url that is not the CMD-supplied base' { Test-MpManifest -Manifest (New-Manifest @{ portal_url = "$($script:Portal)/x" }) -PortalBaseUrl $script:Portal | Should -BeFalse }
-    It 'rejects artifact_url that is not exactly <base>/installer_artifact.php' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = "$($script:Portal)/installer_manifest.php" }) -PortalBaseUrl $script:Portal | Should -BeFalse }
+    It 'rejects an artifact_url that is not exactly the trusted-base installer_artifact.php' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = "$($script:Portal)/installer_manifest.php" }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     It 'rejects both URLs pointing at an attacker host' { Test-MpManifest -Manifest (New-Manifest @{ portal_url = 'https://evil.example'; artifact_url = 'https://evil.example/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     It 'rejects a cross-host artifact URL' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = 'https://evil.example/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
     It 'rejects an artifact URL with userinfo' { Test-MpManifest -Manifest (New-Manifest @{ artifact_url = 'https://u:p@support.8westit.com/installer_artifact.php' }) -PortalBaseUrl $script:Portal | Should -BeFalse }
