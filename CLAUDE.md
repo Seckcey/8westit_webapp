@@ -185,6 +185,18 @@ stale.** Production installer template filenames are exactly `agent-template-ful
   passing suite. A guard that never executes protects nothing.
 - Portal tests (`portal/tests/`) **require a local throwaway MariaDB/MySQL and a temporary
   `portal/config/config.php`.** Never point them at the live DB; always delete the temp config afterward.
+- **Production deployment is a SEPARATE, manual workflow** (`.github/workflows/deploy-production.yml`,
+  Phase 1E) — `ci.yml` stays completely test-only. The deploy workflow is `workflow_dispatch`-only,
+  main-only, deploys `github.sha` behind the exact-SHA + green-push-CI gate and the protected
+  `milepost-production` environment (required reviewer, branch=main), and streams the release to a
+  **restricted SSH forced command** on HostGator. It deploys only `portal/{lib,public,resources,cron}`;
+  it **never** touches `config.php`, installers, `db/`/migrations, the database, or a feature flag, and it
+  auto-rolls-back on failure. Environment/secrets/SSH-key/receiver are configured by Frankie, not in the
+  repo. Design + operator runbook:
+  [`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`](docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md).
+- **The authoritative product roadmap is [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**
+  (phase status, priority order, Phase 3 hardening backlog, Phase 4 activation-pending). Status prose lives
+  there, not in this file.
 
 ---
 

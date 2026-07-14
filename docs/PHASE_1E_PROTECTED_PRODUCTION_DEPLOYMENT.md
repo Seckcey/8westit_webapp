@@ -1,0 +1,157 @@
+# Phase 1E — Protected GitHub Production Deployment
+
+**Status: IMPLEMENTED (workflow + tooling + tests + docs). The GitHub environment, secrets, SSH key, and
+HostGator receiver are NOT configured, and no deployment has run.** This document is the design and the
+Prompt-2 operator runbook.
+
+Phase 1E adds a **separate, manual** GitHub Actions workflow
+(`.github/workflows/deploy-production.yml`) that can deploy Milepost **portal** updates to HostGator over a
+**restricted SSH** channel — only after a chain of fail-closed gates. The test-only `ci.yml` is unchanged
+and remains free of any deployment, secret, environment, or SSH reference.
+
+---
+
+## 1. Trust model (why this is safe)
+
+A production deployment happens only when **every** one of these holds:
+
+1. the workflow was **manually** dispatched (`workflow_dispatch`; there is no push/PR/schedule/release/
+   `workflow_run`/`pull_request_target` trigger, so deployment code never runs in a PR context);
+2. it is running from **`refs/heads/main`** and deploys **`github.sha`** (the current main tip), never an
+   arbitrary input ref;
+3. `expected_sha` is valid 40-hex **and equals `github.sha`**, and `github.sha` is the **current tip of
+   `origin/main`**;
+4. an **exact push-event run of `ci.yml` for that SHA concluded `success`** (looked up with the read-only
+   token, `actions: read`);
+5. the protected **`milepost-production`** environment is **approved by a required reviewer** — only then do
+   the SSH secrets become available;
+6. for `deploy` mode, the operator typed the exact phrase **`DEPLOY MILEPOST PRODUCTION`**;
+7. the remote **baseline/state agrees** with `expected_current_sha`; and
+8. the release package, manifests, paths, and hashes pass **fail-closed validation** on both ends.
+
+The workflow token is **read-only** (`contents: read`, `actions: read`). Untrusted inputs never reach a
+shell: they are passed through `env:` and validated (40-hex, exact phrase). The far side is a **restricted
+forced command** that accepts only two literal subcommands.
+
+### Two-job split
+
+- **`validate`** (no environment, no secrets): checks the gates and builds the release package from
+  **git-tracked files only**, then uploads it as an artifact.
+- **`deploy`** (`environment: milepost-production`): after approval, downloads the artifact, sets up strict
+  SSH, and streams the archive to the restricted receiver for `audit` or `deploy`.
+
+---
+
+## 2. What the workflow can and cannot deploy
+
+**Deployable (portal application code only):** `portal/lib/**`, `portal/public/**`, `portal/resources/**`,
+`portal/cron/**` — mapped to app-root-relative `lib/ public/ resources/ cron/` under the approved
+application root `public_html/8westit/webapp/portal`.
+
+**Never packaged or modified — by construction and by guard:** `portal/config/**` (including production
+`config.php`), `portal/installers/**`, `portal/db/**` and migrations, tests, MSI/EXE/binary artifacts,
+signing manifests / evidence / keys / certificates / receipts, repository metadata, and everything outside
+the four deployable areas. The deployment **never** edits `config.php`, enables a feature flag, runs SQL or
+a migration, uploads an installer, installs on an endpoint, or changes the database. It leaves
+`installer_delivery.mode` in `legacy` and does not touch the Authenticode wider-rollout gate.
+
+---
+
+## 3. Audit-first bootstrap, deploy, and rollback
+
+The release carries a **baseline manifest** of the deployable tree at `expected_current_sha`, a **changed**
+manifest (added/modified, with sha256 + size), and a **deletions** manifest.
+
+- **Audit mode (read-only):** validates the archive/manifests, verifies the approved live + backup roots,
+  compares the baseline against live production (reports MISSING / MISMATCH / UNEXPECTED), confirms
+  `config.php` exists and reports **only its SHA-256** (never its contents), verifies tools + the lock, and
+  acquires/releases the lock **without changing anything**. If no remote state file exists, audit reports
+  that **baseline initialization is available** but does **not** initialize it.
+- **Deploy mode:** refuses unless the remote state equals `expected_current_sha` **or** (no state file yet)
+  the live tree matches the baseline exactly (audit-first bootstrap). Then: take an exclusive lock →
+  timestamped backup **outside `public_html`** of every replaced/deleted file (recording newly-created
+  ones) → verify hashes/paths → `php -l` every changed PHP file → copy via temp sibling + atomic rename →
+  perform only the manifested deletions → confirm `config.php` is byte-identical → HTTP acceptance against
+  the base URL → re-confirm `config.php` byte-identical → write a receipt + the new state (outside
+  `public_html`). **Any failure triggers automatic rollback** (restore backups, delete newly-created
+  files); the backup + receipt are retained on success.
+
+---
+
+## 4. GitHub environment contract (Prompt 2 — Frankie configures)
+
+> Do **not** place real values in the repository. These are configured in GitHub, not committed.
+
+Create the environment **`milepost-production`** with protection:
+- **required reviewer** (manual approval);
+- **deployment branch limited to `main`**;
+- **administrators may not bypass** protection;
+- environment secrets become available **only after approval**.
+
+Environment **secrets**:
+- `MILEPOST_SSH_PRIVATE_KEY` — the Ed25519 deployment private key (below).
+- `MILEPOST_SSH_KNOWN_HOSTS` — the pinned `known_hosts` line(s) for the HostGator host.
+
+Environment **variables**:
+- `MILEPOST_SSH_HOST`, `MILEPOST_SSH_PORT`, `MILEPOST_SSH_USER`
+- `MILEPOST_PORTAL_ROOT` (…/webapp/portal), `MILEPOST_BACKUP_ROOT` (a directory **outside `public_html`**),
+  `MILEPOST_BASE_URL` (e.g. `https://support.8westit.com`).
+
+---
+
+## 5. HostGator restricted-key installation (Prompt 2)
+
+1. **Generate a dedicated key** (no passphrase needed for automation; keep the private key only in the
+   GitHub environment secret — never in the repo, never on a laptop long-term):
+   `ssh-keygen -t ed25519 -C milepost-deploy -f milepost_deploy`
+2. **Install the deploy tooling** on HostGator (copy `tools/deploy/` to e.g. `~/milepost-deploy/`) and write
+   a server-side `receiver.conf` there setting `MP_PORTAL_ROOT`, `MP_BACKUP_ROOT`, `MP_STATE_FILE`, and
+   `MP_BASE_URL` to the **approved** values (backup + state **outside `public_html`**).
+3. **Restrict the key** in `~/.ssh/authorized_keys` with a forced command and hardening options:
+   ```
+   command="/home/<acct>/milepost-deploy/receiver.sh",no-pty,no-agent-forwarding,no-port-forwarding,no-X11-forwarding,no-user-rc ssh-ed25519 AAAA...deploy-public-key... milepost-deploy
+   ```
+   The receiver accepts only `milepost-audit` and `milepost-deploy` (archive on stdin) and **rejects every
+   other command**. There is no interactive shell, no SCP, and no password authentication.
+4. **Pin the host key:** capture the server's host key line for `MILEPOST_SSH_KNOWN_HOSTS` from a trusted
+   source (not trust-on-first-use inside CI).
+
+---
+
+## 6. Secret rotation & key revocation
+
+- **Rotate the deploy key:** generate a new Ed25519 pair, update the `authorized_keys` forced-command line
+  on HostGator, then update `MILEPOST_SSH_PRIVATE_KEY`. Remove the old key line.
+- **Revoke immediately** on suspected compromise: delete the key's `authorized_keys` line on HostGator (the
+  key can no longer connect), then rotate the GitHub secret. Because the key is forced-command-restricted,
+  even a leaked key can only invoke the two audit/deploy subcommands against the approved roots — it cannot
+  get a shell.
+- **Rotate `MILEPOST_SSH_KNOWN_HOSTS`** if the server's host key changes.
+- The GitHub token used by the workflow is the ephemeral, read-only `GITHUB_TOKEN`; there is nothing to
+  rotate there.
+
+---
+
+## 7. Recovery if GitHub Actions or HostGator is unavailable
+
+- **GitHub Actions down:** deployment simply does not happen (there is no other automatic path). The
+  green merge commit and the code-only deployment package (Phase 1D-style) remain the source of truth; a
+  deploy can be run later once Actions is back.
+- **HostGator/SSH unreachable:** the deploy job fails closed (strict host-key checking + batch mode) and
+  changes nothing. Retry after connectivity returns; audit mode first.
+- **A deploy fails mid-flight:** the remote automatically rolls back from the timestamped backup and the
+  state file is not advanced. If a rollback itself is interrupted, the backup directory under
+  `MILEPOST_BACKUP_ROOT` holds every replaced/deleted file for manual restoration; `config.php` is never in
+  scope.
+
+---
+
+## 8. Roadmap decisions recorded
+
+See [`docs/MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md): Phase 3 (Patch & Software Management)
+is **implemented** with a hardening backlog (driver/no-KB targeting, machine-context winget limits, broader
+rollout evidence, rollback limits); Phase 4 (Automation & Self-Healing) is **code-complete but not
+production-activated** (a Phase 4A audit will safely activate it behind its kill-switches). Production
+Authenticode continues separately and still blocks wider agent rollout.
+
+**Nothing in Prompt 1 configured the environment, secrets, SSH key, or receiver, and no deployment ran.**

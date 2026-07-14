@@ -1,0 +1,147 @@
+name: Milepost Production Deployment
+
+# =====================================================================================================
+# MANUAL-ONLY production deployment (Phase 1E). This is the ONLY place a Milepost portal deployment
+# happens, and it is deliberately SEPARATE from the test-only .github/workflows/ci.yml.
+#
+# There is intentionally NO push, pull_request, pull_request_target, schedule, release, or workflow_run
+# trigger: production is never deployed automatically, and deployment code never runs in a pull-request
+# context. The job deploys github.sha (the current main tip), never an arbitrary input ref.
+# =====================================================================================================
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact 40-hex commit to deploy. MUST equal the current main tip (github.sha).'
+        required: true
+        type: string
+      expected_current_sha:
+        description: 'Exact 40-hex commit believed to be live in production right now.'
+        required: true
+        type: string
+      mode:
+        description: 'audit (read-only) or deploy.'
+        required: true
+        type: choice
+        options:
+          - audit
+          - deploy
+        default: audit
+      confirmation:
+        description: "For deploy mode, type exactly: DEPLOY MILEPOST PRODUCTION"
+        required: false
+        type: string
+
+# Read-only token. `actions: read` is used ONLY to look up the push-CI status of the target commit.
+permissions:
+  contents: read
+  actions: read
+
+# Never run two production deployments at once, and never cancel one in flight.
+concurrency:
+  group: milepost-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  # ── Job 1: validate + build. NO environment, NO production secrets. ─────────────────────────────
+  validate:
+    name: Validate + build release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Refuse to run outside refs/heads/main
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "REFUSED: this workflow may run only from refs/heads/main (got ${GITHUB_REF})."
+            exit 1
+          fi
+
+      - name: Checkout the exact commit (github.sha)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Fail-closed gate (main tip + green push CI)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_CURRENT_SHA: ${{ inputs.expected_current_sha }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/validate_gate.sh
+
+      - name: Build the release package (git-tracked deployable files only)
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_CURRENT_SHA: ${{ inputs.expected_current_sha }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/build_release.sh "$EXPECTED_CURRENT_SHA" "$EXPECTED_SHA" "$RUNNER_TEMP/release"
+
+      - name: Upload the release artifact
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: milepost-release
+          path: ${{ runner.temp }}/release
+          retention-days: 1
+          if-no-files-found: error
+
+  # ── Job 2: deploy over restricted SSH. Protected environment gates the secrets. ─────────────────
+  deploy:
+    name: Deploy (audit/apply) over restricted SSH
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Protected environment: required manual reviewer, deployment branch limited to main, admins cannot
+    # bypass, and the environment secrets below become available ONLY after approval.
+    environment: milepost-production
+    env:
+      MILEPOST_SSH_HOST: ${{ vars.MILEPOST_SSH_HOST }}
+      MILEPOST_SSH_PORT: ${{ vars.MILEPOST_SSH_PORT }}
+      MILEPOST_SSH_USER: ${{ vars.MILEPOST_SSH_USER }}
+      MILEPOST_PORTAL_ROOT: ${{ vars.MILEPOST_PORTAL_ROOT }}
+      MILEPOST_BACKUP_ROOT: ${{ vars.MILEPOST_BACKUP_ROOT }}
+      MILEPOST_BASE_URL: ${{ vars.MILEPOST_BASE_URL }}
+    steps:
+      - name: Checkout the client-side deploy scripts
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Download the validated release artifact
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: milepost-release
+          path: ${{ runner.temp }}/release
+
+      - name: Confirm the deploy phrase (deploy mode only)
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/confirm_deploy.sh
+
+      - name: Set up restricted SSH (pinned known_hosts, batch, publickey-only)
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.MILEPOST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.MILEPOST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/ssh_setup.sh
+
+      - name: Stream the release to the restricted receiver (audit/deploy)
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/run_remote.sh "$RUNNER_TEMP/release/milepost-release.tar.gz"

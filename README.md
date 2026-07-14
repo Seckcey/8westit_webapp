@@ -176,6 +176,15 @@ merging is not deployment.** Design,
 rationale, exact commands, and what is deliberately excluded (anything needing a database, credentials, a
 live server, or Mission Control): **[`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_1B_CI_BASELINE.md)**.
 
+**Production deployment is a separate, manual workflow** (Phase 1E,
+[`.github/workflows/deploy-production.yml`](.github/workflows/deploy-production.yml)): `workflow_dispatch`
+only, from `main`, deploying the current tip **only** after the exact-SHA + green-push-CI gate and approval
+of the protected `milepost-production` environment, then streaming the portal release to a **restricted SSH
+forced command** on HostGator with automatic rollback. It deploys only `portal/{lib,public,resources,cron}`
+and never touches `config.php`, installers, the database, or a feature flag. See
+**[`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`](docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md)** and
+the authoritative **[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**.
+
 ## Local development / verification
 PHP isn't required to *edit* this, but to run the portal locally you'd need PHP + MySQL
 (e.g. XAMPP). In production it runs on HostGator's PHP/MySQL. The agent needs the .NET SDK
