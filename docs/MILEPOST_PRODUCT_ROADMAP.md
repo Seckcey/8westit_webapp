@@ -4,7 +4,7 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: Sprint 4A.3 (release-readiness documentation correction).
+Last revised: Sprint 4A.3 (production release + visual-acceptance closeout).
 
 ---
 
@@ -16,14 +16,14 @@ Last revised: Sprint 4A.3 (release-readiness documentation correction).
 | 1B | CI baseline | implemented (CI green on `main`) |
 | 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
-| **1E** | **Protected GitHub production deployment** | **implemented, configured, and in ongoing controlled production use.** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical). **Current accepted production SHA `f89a31e944fc1a3a58f3990fbef3f2d3da68875b`; next `expected_current_sha=f89a31e944fc1a3a58f3990fbef3f2d3da68875b`** |
+| **1E** | **Protected GitHub production deployment** | **implemented, configured, and in ongoing controlled production use.** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). **Current accepted production SHA `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; next `expected_current_sha=28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** |
 | 2 | Telemetry / time-series | implemented |
 | **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
 | **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
 | **4A** | **Automation production audit & controlled activation** | **current priority — in progress; NOT complete** |
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
-| **4A.3** | **Automation safety inventory & review packet** | **current isolated development slice — read-only review surface; NOT deployed, no activation** |
+| **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
 | 5 (remaining) | — | not started |
@@ -97,17 +97,25 @@ truthfully, the contained rule remained Off, and no activation occurred. It **ac
 completes neither Phase 4 nor Phase 4A. See `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md` and
 `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
 
-**Phase 4A.3 — the current isolated development slice (review packet).** A read-only Automation Safety
-Inventory (`portal/public/automation_review.php`, driven by the pure `automation_review_snapshot()` in
-`portal/lib/automation_review.php`) that lets an operator understand the current automation posture —
-contained, execution-capable, broad, or unreviewed — before any future controlled activation. It changes
-nothing, runs nothing, and approves nothing; `production_ready` is always false. **Milepost's Mission Control
-dependency is frozen at the accepted client route `/client.php?id=<canonical-positive-client-id>`
-(`f89a31e944fc1a3a58f3990fbef3f2d3da68875b`)**, which this slice leaves byte-identical. **The Mission
-Control dependency hold — Mission Control Sprint 2.2 crossing its own protected production deployment and
-acceptance gate — has been satisfied on founder-supplied acceptance evidence; this authorizes no merge,
-deployment, or activation. Phase 4A.3 must remain unmerged and undeployed until Mary and Frankie separately
-authorize it.** See `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`.
+**Phase 4A.3 — released and visually accepted (automation safety inventory / review packet).** A read-only
+Automation Safety Inventory (`portal/public/automation_review.php`, driven by the pure
+`automation_review_snapshot()` in `portal/lib/automation_review.php`) that lets an operator understand the
+current automation posture — contained, execution-capable, broad, or unreviewed — before any future
+controlled activation. It changes nothing, runs nothing, and approves nothing; `production_ready` is always
+false. It was **merged as PR #15 (merge commit `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`) and deployed to
+production through the protected Phase 1E workflow**, advancing production from the prior
+`f89a31e944fc1a3a58f3990fbef3f2d3da68875b` to `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` (merge push CI
+`29446616605`, read-only production audit `29447507663`, protected production deployment `29447870277`;
+`config.php` unchanged, no rollback). **Frankie confirmed authenticated visual acceptance ("all green")** —
+Automatic Fixes operational, *Review automation safety* loaded, gate states truthful, the inventory
+read-only, `production_ready` false, no editable fields / forms / toggles / save / delete / activation
+controls, navigation back to Automatic Fixes working, and the accepted client-dashboard route operational;
+this is founder-supplied authenticated acceptance evidence. The release **activated nothing**: no schedule,
+automation, event rule, AI feature, or tool gate was enabled, and no script, job, playbook, AI request, or
+endpoint action ran. The accepted Mission Control client route
+`/client.php?id=<canonical-positive-client-id>` remains byte-identical and operational. Historical
+successful automation runs do **not** constitute approval, and enabling any event rule or schedule requires a
+separate future release authorization. See `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`.
 
 **No automation is approved for unrestricted production use, and Phase 4A remains NOT complete.** Until Phase
 4A completes, no event rule or scheduled task should be re-enabled, and flipping either master gate remains a
@@ -120,24 +128,26 @@ release requiring Mary + Frankie approval.
 **Phase 1E is implemented, configured, and in ongoing controlled production use.** The first controlled
 production bootstrap was GitHub Actions run `29347326080` at SHA
 `596a2906447de0b465c7e665d7930adce124a591`, with bootstrap baseline snapshot commit
-`5432d572232aef300be20e2a9beeb84886e4b08e` — these remain **historical evidence only**. The **current
-accepted production SHA is `f89a31e944fc1a3a58f3990fbef3f2d3da68875b`** (the combined Sprint 2.2 + Phase 4A.2
-release), so the **next production deployment must use
-`expected_current_sha=f89a31e944fc1a3a58f3990fbef3f2d3da68875b`** — the historical bootstrap SHA
-`596a2906447de0b465c7e665d7930adce124a591` is no longer the current expected production state, and the
-snapshot commit `5432d572232aef300be20e2a9beeb84886e4b08e` is evidence-only and must never be merged. See
+`5432d572232aef300be20e2a9beeb84886e4b08e` — these remain **historical evidence only**. The prior accepted
+production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (the combined Sprint 2.2 + Phase 4A.2 release) is now
+also **historical release evidence only**. The **current accepted production SHA is
+`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** (the Phase 4A.3 release — merge push CI `29446616605`, read-only
+production audit `29447507663`, protected deployment `29447870277`), so the **next production deployment must
+use `expected_current_sha=28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`**. The snapshot commit
+`5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must never be merged. Merging a
+documentation-only closeout PR does **not** deploy production or change `expected_current_sha`. See
 `docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`.
 
 1. **Phase 4A** — Phase 4 production audit and controlled activation (**current priority; NOT complete**).
    **Phase 4A.1** added the read-only automation readiness surface (released; visually accepted).
    **Phase 4A.2** contains execution: a DEFAULT-OFF scheduled-script master gate, safe-by-default saves, and
    server-side gated toggles (released and visually accepted at `f89a31e…`).
-   **Phase 4A.3** (current isolated slice) adds a read-only Automation Safety Inventory / review packet; it
-   activates nothing and is **not deployed**. Its Mission Control dependency hold (Sprint 2.2 crossing its
-   own release gate) is now **satisfied on founder-supplied acceptance evidence**, but it must remain
-   **unmerged and undeployed** until Mary and Frankie separately authorize merge and deployment. Each
-   remaining slice — and any controlled activation, which is a switch flip and therefore a release — needs
-   separate Mary + Frankie approval. See
+   **Phase 4A.3** adds a read-only Automation Safety Inventory / review packet; it activates nothing. It is
+   **released and visually accepted** — merged (PR #15, merge commit
+   `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`) and deployed to production via the protected Phase 1E workflow,
+   with Frankie's founder-supplied "all green" authenticated visual acceptance; `production_ready` stays
+   false and it activated nothing. Each remaining slice — and any controlled activation, which is a switch
+   flip and therefore a release — needs separate Mary + Frankie approval. See
    `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
    `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
 2. **Phase 5.1** — Technician Workspace review and activation;

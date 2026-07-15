@@ -9,13 +9,19 @@ the repo), and controlled deployments have run and been verified:
 > bootstrap baseline **`5432d572232aef300be20e2a9beeb84886e4b08e`**). This is **historical evidence only**;
 > it is **no longer** the current expected production state.
 
-> **Current accepted production (per founder-supplied release evidence).** Production has since advanced to
-> accepted SHA **`f89a31e944fc1a3a58f3990fbef3f2d3da68875b`** — the combined Sprint 2.2 + Phase 4A.2 release.
-> Founder-supplied release evidence: push CI run **`29389948848`**, production audit run **`29390078385`**,
-> and production deployment run **`29390192045`**. **The next production deployment must therefore use
-> `expected_current_sha=f89a31e944fc1a3a58f3990fbef3f2d3da68875b`.** These run IDs and the accepted SHA are
-> recorded from founder-supplied release evidence; the live remote production state file was **not** read or
-> re-read during this documentation correction.
+> **Prior release (historical).** The combined Sprint 2.2 + Phase 4A.2 release advanced production to
+> **`f89a31e944fc1a3a58f3990fbef3f2d3da68875b`** (push CI run **`29389948848`**, production audit run
+> **`29390078385`**, production deployment run **`29390192045`**). This is **historical release evidence
+> only**; it is **no longer** the current expected production state.
+
+> **Current accepted production (per founder-supplied release evidence).** The Phase 4A.3 release advanced
+> production to accepted SHA **`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** (PR #15 merge commit) — merge
+> push CI run **`29446616605`**, read-only production audit run **`29447507663`**, and protected production
+> deployment run **`29447870277`**; `config.php` remained unchanged and no rollback occurred. **The next
+> production deployment must therefore use `expected_current_sha=28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`.**
+> These run IDs and the accepted SHA are recorded from founder-supplied release evidence; the live remote
+> production state file was **not** read or re-read during this documentation closeout. Merging this
+> documentation-only closeout PR would **not** change production or `expected_current_sha`.
 
 This document remains the design and the operator runbook; the security design, historical limitations, and
 runbook below are unchanged.
