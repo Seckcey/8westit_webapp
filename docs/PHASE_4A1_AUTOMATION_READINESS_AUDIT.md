@@ -156,3 +156,33 @@ passed, or that scheduled scripts have already completed a production-safety aud
   unit test, statically verifies the page renders the read-only message and adds no new POST action or
   configuration-changing control while preserving the existing forms and CSRF fields, and verifies this
   documentation and the roadmap make no completed-or-production-ready claim about Phase 4 or Phase 4A.
+
+---
+
+## 8. Post-release closeout (added in Phase 4A.2)
+
+**Released and visually accepted.** Phase 4A.1 was merged and deployed to production through the protected
+Phase 1E workflow. Production advanced to `d699c26e3a02fd0698bf45975408a6b2046cb1cf`, the deployment applied
+exactly the two approved portal files, `config.php` stayed byte-identical, and the login route returned HTTP
+200. Frankie then performed the **authenticated visual check** that this document's original report listed as
+an outstanding limitation — the readiness panel renders correctly on the live Automatic Fixes page.
+
+**What the panel surfaced.** The visual check found a pre-existing condition that the panel was not built to
+hunt for but did reveal: `automation.enabled` was **ON** in production, there were no scheduled tasks, and one
+event rule (*Low disk → clear temp*) was **ON** and had **already executed successfully several times**. An
+automation surface that Phase 4A had not yet reviewed or approved was live and running a repair script as
+SYSTEM on a real endpoint, and had been before Phase 4A began.
+
+**Containment.** Frankie **manually turned that individual rule OFF**. It was **not deleted and not edited**,
+so the evidence remains reviewable. No other production setting was changed. This is founder-supplied
+authenticated visual evidence — **not a complete database inventory**; no production database was queried to
+produce it.
+
+**Resulting follow-up.** The finding is the direct cause of **Phase 4A.2 — Automation Execution Containment
+and Safe Defaults**, which closes the open **scheduled-script master gate** question recorded in §6 above (a
+new DEFAULT-OFF `automation.scheduled_enabled` gate), forces new schedules and rules to save OFF, prevents an
+edit from activating anything, and enforces both master gates server-side on the toggles. See
+`docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`.
+
+Phase 4A.1 remains what it always was — a read-only visibility slice. It **does not complete Phase 4A**, and
+the next slice remains **separately approved** work.

@@ -9,6 +9,121 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 
+/* ── Phase 4A.2 — execution containment: master gates, safe-by-default saves, gated toggles ───────────
+   These helpers are PURE (no database, no I/O) so they are exhaustively testable without a DB, and they are
+   the single source of truth for the containment rules. The DB functions below call them; they never
+   re-implement the policy. mp_set_row_enabled() is the one exception — it must touch the DB — but it defers
+   the verdict to the PURE mp_classify_toggle(): it CONFIRMS the resulting state instead of swallowing
+   failure, and it DISTINGUISHES a real on/off transition from a same-state no-op so the page can audit only
+   changes that actually happened. */
+
+/**
+ * Scheduled-script master gate (`automation.scheduled_enabled`). DEFAULT OFF, FAIL-CLOSED.
+ *
+ * A MISSING, non-array (malformed), or falsey `automation` section means OFF, as does a missing or falsey
+ * `scheduled_enabled` key. This governs scheduled-script dispatch ONLY; event-driven automations keep their
+ * own independent `automation.enabled` gate (see automation_enabled()).
+ *
+ * Called with NO argument it reads the live config (the runtime call in cron/script_dispatch.php). Called
+ * with one argument it uses that injected value verbatim, so tests need no config file and no database.
+ */
+function scheduled_scripts_enabled($section = null): bool
+{
+    if (func_num_args() === 0) $section = cfg('automation', []);
+    return is_array($section) && !empty($section['scheduled_enabled']);
+}
+
+/**
+ * PURE save-time enablement policy: a save NEVER activates anything.
+ *
+ * Returns 0 for a NEW row (always saved OFF, whatever the form/POST said) and null for an EDIT, where null
+ * means "do not touch is_enabled at all". $in is deliberately IGNORED: a crafted `is_enabled=1` in the POST
+ * body therefore cannot activate a schedule or an automation through a save path. Activation is only ever
+ * the separate, master-gated toggle.
+ */
+function saved_is_enabled_value(int $id, array $in): ?int
+{
+    return $id > 0 ? null : 0;
+}
+
+/**
+ * PURE toggle policy, evaluated BEFORE any mutation.
+ *
+ * Turning OFF is ALWAYS permitted — containment must never be blocked, whatever the master gate says.
+ * Turning ON is refused unless the corresponding master gate is on. The refusal message names the switch
+ * and its on/off meaning only; it never carries a config value, secret, path, or any other config content.
+ *
+ * $kind: 'schedule' (gated by automation.scheduled_enabled) | 'automation' (gated by automation.enabled).
+ */
+function mp_toggle_decision(string $kind, bool $on, bool $gateOn): array
+{
+    if (!$on)    return ['ok' => true, 'error' => null];   // turning OFF is always allowed
+    if ($gateOn) return ['ok' => true, 'error' => null];
+    $msg = $kind === 'schedule'
+        ? 'Scheduled tasks cannot be turned on while the scheduled-script master switch is off. An administrator must turn that switch on first — doing so is a release, not a Phase 4A sign-off.'
+        : 'Automatic fixes cannot be turned on while the event-automation master switch is off. An administrator must turn that switch on first — doing so is a release, not a Phase 4A sign-off.';
+    return ['ok' => false, 'error' => $msg];
+}
+
+/**
+ * PURE verdict for a toggle outcome, evaluated AFTER the DB work so it is exhaustively testable without a
+ * database. This is the single source of truth for the transition / no-op / failure distinction; the DB
+ * function below only gathers the raw facts and hands them here.
+ *
+ *   $affected   — rows changed by the conditional `UPDATE … WHERE id=? AND is_enabled <> ?`. For a single id
+ *                 this is only ever 0 (row already in the requested state) or 1 (a real transition); any
+ *                 other value is IMPOSSIBLE and is treated as failure, never as success.
+ *   $rowFound   — whether the row still exists on read-back. A missing row is a failure.
+ *   $finalState — the is_enabled value read back (0/1), or null when the row is missing.
+ *   $want       — the requested final state (0/1).
+ *
+ *   changed=true  ⟺ exactly one row was affected AND the confirmed final state equals $want (real change).
+ *   changed=false ⟺ zero rows were affected AND the row is confirmed already at $want (a confirmed no-op).
+ *   otherwise     → ['ok'=>false,'changed'=>false,'error'=>'Update failed.'] (impossible count, missing row,
+ *                   or an unconfirmed final state). Never a driver message.
+ */
+function mp_classify_toggle(int $affected, bool $rowFound, ?int $finalState, int $want): array
+{
+    $fail = ['ok' => false, 'changed' => false, 'error' => 'Update failed.'];
+    if ($affected !== 0 && $affected !== 1) return $fail;   // impossible affected-row count
+    if (!$rowFound || $finalState === null) return $fail;   // row missing on read-back
+    if ($finalState !== $want)              return $fail;   // final state not confirmed
+    return ['ok' => true, 'changed' => $affected === 1, 'error' => null];
+}
+
+/**
+ * Set is_enabled on ONE existing row, CONFIRM the resulting state, and DISTINGUISH a real transition from a
+ * same-state no-op. Returns ['ok'=>bool,'changed'=>bool,'error'=>?string]:
+ *   • real transition → ['ok'=>true,  'changed'=>true,  'error'=>null]
+ *   • confirmed no-op → ['ok'=>true,  'changed'=>false, 'error'=>null]   (row already in the requested state)
+ *   • failure         → ['ok'=>false, 'changed'=>false, 'error'=>'Update failed.']
+ * A missing row, an impossible affected-row count, an unconfirmed final state, or a database error returns
+ * the GENERIC failure — never a driver message. $table is whitelisted (never interpolated from caller input).
+ *
+ * The mutation is an ATOMIC conditional update (`… WHERE id=? AND is_enabled <> ?`), so the affected-row
+ * count itself proves whether a transition occurred: a same-state request matches zero rows and changes
+ * nothing. The verdict is delegated to the PURE mp_classify_toggle().
+ */
+function mp_set_row_enabled(string $table, int $id, bool $on): array
+{
+    $fail = ['ok' => false, 'changed' => false, 'error' => 'Update failed.'];
+    if ($id <= 0 || !in_array($table, ['script_schedules', 'automations'], true)) return $fail;
+    $want = $on ? 1 : 0;
+    try {
+        // Only a row NOT already in the requested state matches, so rowCount() is 1 for a real transition
+        // and 0 for a same-state no-op — never an ambiguous "matched-but-unchanged" count.
+        $upd = db()->prepare("UPDATE $table SET is_enabled=? WHERE id=? AND is_enabled <> ?");
+        $upd->execute([$want, $id, $want]);
+        $affected = $upd->rowCount();
+        // Confirm the final state rather than assume it: a missing row must never report success.
+        $chk = db()->prepare("SELECT is_enabled FROM $table WHERE id=?");
+        $chk->execute([$id]);
+        $row = $chk->fetch();
+        $found = !empty($row);
+        return mp_classify_toggle($affected, $found, $found ? (int)$row['is_enabled'] : null, $want);
+    } catch (Throwable $e) { return $fail; }
+}
+
 function scripts_list(): array
 {
     try {
@@ -171,15 +286,18 @@ function schedule_save(array $in, ?int $uid): array
         $atTime = preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $t) ? (strlen($t) === 5 ? $t . ':00' : $t) : '00:00:00';
         if ($rec === 'weekly') $dow = max(0, min(6, (int)($in['dow'] ?? 0)));
     }
-    $enabled = array_key_exists('is_enabled', $in) ? (int)!!$in['is_enabled'] : 1;
     $id = (int)($in['id'] ?? 0);
+    // Phase 4A.2 — a save NEVER activates: new rows are forced OFF and an edit leaves is_enabled untouched.
+    $newEnabled = saved_is_enabled_value($id, $in);
     try {
         if ($id > 0) {
-            db()->prepare('UPDATE script_schedules SET script_id=?,name=?,scope_type=?,scope_id=?,recurrence=?,at_time=?,dow=?,interval_min=?,is_enabled=? WHERE id=?')
-                ->execute([$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $enabled, $id]);
+            // is_enabled is deliberately ABSENT from this UPDATE, so editing a schedule cannot enable or
+            // disable it. Its on/off state changes only through schedule_set_enabled() (a gated toggle).
+            db()->prepare('UPDATE script_schedules SET script_id=?,name=?,scope_type=?,scope_id=?,recurrence=?,at_time=?,dow=?,interval_min=? WHERE id=?')
+                ->execute([$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $id]);
         } else {
             db()->prepare('INSERT INTO script_schedules (script_id,name,scope_type,scope_id,recurrence,at_time,dow,interval_min,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $enabled, $uid]);
+                ->execute([$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, (int)$newEnabled, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
@@ -191,7 +309,16 @@ function schedule_delete(int $id): void
     try { db()->prepare('DELETE FROM script_schedules WHERE id=?')->execute([$id]); } catch (Throwable $e) {}
 }
 
-function schedule_set_enabled(int $id, bool $on): void
+/**
+ * The ONLY way a schedule becomes enabled (Phase 4A.2). Returns ['ok'=>bool,'error'=>?string] — truthful,
+ * never a silent swallow, so the caller can only report success when the row really reached that state.
+ *
+ * Turning ON is REFUSED before any mutation unless the scheduled-script master gate is on. Turning OFF is
+ * always permitted, regardless of the gate.
+ */
+function schedule_set_enabled(int $id, bool $on): array
 {
-    try { db()->prepare('UPDATE script_schedules SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); } catch (Throwable $e) {}
+    $d = mp_toggle_decision('schedule', $on, scheduled_scripts_enabled());
+    if (!$d['ok']) return $d;                       // refused — the row is NOT touched
+    return mp_set_row_enabled('script_schedules', $id, $on);
 }

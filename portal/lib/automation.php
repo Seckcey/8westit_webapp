@@ -33,15 +33,16 @@ function phase4_gate_is_on($section): bool
  *
  * HONEST BY CONSTRUCTION:
  *   - It performs NO database query or mutation and calls NO external service.
- *   - It inspects only two NON-SECRET boolean gates (automation.enabled, ai.enabled). A master switch that
- *     is ON is reported as `gate_on_unverified` — enabled but NOT production-approved — never as ready.
+ *   - It inspects only three NON-SECRET boolean gates (automation.enabled, automation.scheduled_enabled,
+ *     ai.enabled). A master switch that is ON is reported as `gate_on_unverified` — enabled but NOT
+ *     production-approved — never as ready.
  *   - `production_ready` is hard-coded false for this sprint: a switch state is informational only and can
  *     never, on its own, mean a surface passed the Phase 4A audit + controlled activation.
  *   - The returned structure contains only booleans, known keys, and safe English — never a secret, key,
  *     script body, command payload, or raw config array.
  *
  * $config is injectable for tests; when null the live config is read via cfg(). Only the two gate sections
- * are ever read. Item statuses are one of: audit_pending | gate_off | gate_on_unverified.
+ * (automation, ai) are ever read. Item statuses are one of: audit_pending | gate_off | gate_on_unverified.
  */
 function phase4_readiness_snapshot(?array $config = null): array
 {
@@ -50,6 +51,9 @@ function phase4_readiness_snapshot(?array $config = null): array
     }
     $automationOn = phase4_gate_is_on($config['automation'] ?? null);
     $aiOn         = phase4_gate_is_on($config['ai'] ?? null);
+    // Phase 4A.2: scheduled dispatch has its own INDEPENDENT master gate in the same section. Missing or
+    // malformed => OFF (the helper is fail-closed); injected here so the panel stays database-free.
+    $scheduledOn  = scheduled_scripts_enabled($config['automation'] ?? null);
 
     // A gated surface: ON => enabled-but-unverified; OFF => switch off. Neither is ever "approved".
     $gatedStatus = static fn (bool $on): string => $on ? 'gate_on_unverified' : 'gate_off';
@@ -66,10 +70,12 @@ function phase4_readiness_snapshot(?array $config = null): array
         [
             'key'       => 'scheduled_scripts',
             'label'     => 'Scheduled scripts',
-            'status'    => 'audit_pending',
-            'gate'      => null,
-            'switch_on' => false,
-            'detail'    => 'Scheduled dispatch exists in code. Still requires Phase 4A review; whether it should sit behind a master gate is an open Phase 4A follow-up.',
+            'status'    => $gatedStatus($scheduledOn),
+            'gate'      => 'automation.scheduled_enabled',
+            'switch_on' => $scheduledOn,
+            'detail'    => $scheduledOn
+                ? 'The scheduled-script master switch is on, so the dispatcher can run — but it is still Phase 4A-unverified, and being on is not a production sign-off.'
+                : 'The scheduled-script master switch is off, so no schedule can dispatch — not even one whose own status shows On.',
         ],
         [
             'key'       => 'event_automations',
@@ -114,8 +120,9 @@ function phase4_readiness_snapshot(?array $config = null): array
         'production_ready' => false,   // ALWAYS false this sprint — a switch state never means Phase 4A-approved.
         'summary'          => 'Phase 4 is installed in code but is not yet approved for production automation. The items below are reviewed and activated one controlled step at a time.',
         'gates'            => [
-            'automation.enabled' => $automationOn,
-            'ai.enabled'         => $aiOn,
+            'automation.enabled'           => $automationOn,
+            'automation.scheduled_enabled' => $scheduledOn,
+            'ai.enabled'                   => $aiOn,
         ],
         'items'            => $items,
     ];
@@ -141,15 +148,18 @@ function automation_save(array $in, ?int $uid): array
     $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 160);
     $cool = max(0, (int)($in['cooldown_min'] ?? 60));
     $maxd = max(0, (int)($in['max_per_day'] ?? 10));
-    $en   = array_key_exists('is_enabled', $in) ? (int)!!$in['is_enabled'] : 1;
     $id   = (int)($in['id'] ?? 0);
+    // Phase 4A.2 — a save NEVER activates: new rules are forced OFF and an edit leaves is_enabled untouched.
+    $newEnabled = saved_is_enabled_value($id, $in);
     try {
         if ($id > 0) {
-            db()->prepare('UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=?,is_enabled=? WHERE id=?')
-                ->execute([$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $en, $id]);
+            // is_enabled is deliberately ABSENT from this UPDATE, so editing a rule cannot enable or disable
+            // it. Its on/off state changes only through automation_set_enabled() (a gated toggle).
+            db()->prepare('UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=?')
+                ->execute([$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $id]);
         } else {
             db()->prepare('INSERT INTO automations (name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $en, $uid]);
+                ->execute([$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, (int)$newEnabled, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
@@ -161,9 +171,19 @@ function automation_delete(int $id): void
     try { db()->prepare('DELETE FROM automations WHERE id=?')->execute([$id]); } catch (Throwable $e) {}
 }
 
-function automation_set_enabled(int $id, bool $on): void
+/**
+ * The ONLY way an event automation becomes enabled (Phase 4A.2). Returns ['ok'=>bool,'error'=>?string] —
+ * truthful, never a silent swallow, so the caller can only report success when the row really reached that
+ * state.
+ *
+ * Turning ON is REFUSED before any mutation unless the event-automation master gate (automation.enabled) is
+ * on. Turning OFF is always permitted, regardless of the gate.
+ */
+function automation_set_enabled(int $id, bool $on): array
 {
-    try { db()->prepare('UPDATE automations SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); } catch (Throwable $e) {}
+    $d = mp_toggle_decision('automation', $on, automation_enabled());
+    if (!$d['ok']) return $d;                       // refused — the row is NOT touched
+    return mp_set_row_enabled('automations', $id, $on);
 }
 
 /** Recent automation firings (self-heal activity log), joined for display. Tolerant of a pre-migration DB. */
