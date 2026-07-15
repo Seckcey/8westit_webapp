@@ -121,12 +121,20 @@ documents, and `ci.yml` — remain **byte-identical to current main** throughout
 repository guard proves none of them enters the Phase 4A.3 diff, and the existing authenticated
 client-dashboard contract test continues to pass in full.
 
-## 8. Deployment is prohibited for now
+## 8. Mission Control dependency satisfied; merge and deployment still require separate authorization
 
-This branch and its draft PR must remain **undeployed** until Mary and Frankie confirm that **Mission Control
-Sprint 2.2 has safely crossed its own release gate** and that this Milepost change cannot disturb the accepted
-integration. Milepost's Mission Control dependency is frozen at
-`f89a31e944fc1a3a58f3990fbef3f2d3da68875b`.
+**Mission Control dependency condition — satisfied.** The hold that parked this slice was that **Mission
+Control Sprint 2.2 must safely cross its own protected production deployment and acceptance gate** before this
+Milepost change could be considered releasable. **Frankie has now supplied acceptance evidence that Sprint 2.2
+has crossed that gate**, so the dependency condition is **satisfied**. Milepost's Mission Control dependency
+remains frozen at `f89a31e944fc1a3a58f3990fbef3f2d3da68875b`, and the accepted read contract and client route
+stay byte-identical.
+
+**Satisfying this condition authorizes nothing further on its own.** This branch and its draft PR still **must
+remain unmerged and undeployed** until Mary and Frankie give separate, explicit authorization to merge and
+deploy. Clearing the dependency hold does **not** merge the PR, deploy production, activate automation, flip a
+gate, or enable any schedule or event rule. `production_ready` stays **false**, the surface stays
+**read-only**, no production inventory was performed, and nothing was activated.
 
 ## 9. Phase 4A remains incomplete
 

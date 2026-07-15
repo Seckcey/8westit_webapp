@@ -1,6 +1,20 @@
 # Milepost — Phase 1A Verified Current State
 
-**Status:** AUTHORITATIVE for current state.
+> ## ⚠️ SUPERSEDED FOR CURRENT STATUS — HISTORICAL PHASE 1A BASELINE
+>
+> **This document is a historical Phase 1A baseline, produced 2026-07-12 during a documentation-and-test-only
+> sprint. It is preserved as historical evidence and is NO LONGER AUTHORITATIVE for current Git, CI, PR,
+> phase, deployment, or production state.** Every "current" fact recorded below — the baseline commit
+> `5a468f5…`, the repository-visibility label, the "no CI exists" note, version numbers, and the Git
+> ahead/behind counts — reflects the repository **as it stood on 2026-07-12** and must not be read as current
+> truth.
+>
+> **For current phase, release, CI, PR, and production status, read
+> [`MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md)** — the authoritative source for current
+> status. (The live repository is now **private**; the permanent secret-handling rules remain strict
+> regardless of repository visibility.)
+
+**Status:** HISTORICAL Phase 1A baseline — **superseded for current status** (see the banner above).
 **Produced:** 2026-07-12, Phase 1A documentation-and-test-only sprint.
 **Repository:** `Seckcey/8westit_webapp` (public).
 **Baseline commit:** `5a468f5972da8eb3075fa858b44f7b9016da08af` — *"Fix RustDesk credential provisioning and controlled updates"*.

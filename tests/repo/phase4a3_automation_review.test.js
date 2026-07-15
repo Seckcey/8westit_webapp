@@ -13,8 +13,13 @@
  *   5. the page authenticates BEFORE it gathers any data, using the existing boundary;
  *   6. the Automatic Fixes page adds only the read-only navigation link;
  *   7. no execution-engine file changes;
- *   8. the diff is exactly the eight expected paths — no migration/cron/agent/realtime/deploy/workflow file;
- *   9. every frozen Mission Control dependency path stays OUT of this sprint's diff (byte-identical to main).
+ *   8. the diff is exactly the eleven expected paths (the 4A.3 slice plus the release-readiness
+ *      documentation/guard correction) — no migration/cron/agent/realtime/deploy/workflow file;
+ *   9. every frozen Mission Control dependency path stays OUT of this sprint's diff (byte-identical to main);
+ *  10. the release-readiness correction is truthful: f89a31e is the current accepted + next expected
+ *      production SHA, the old bootstrap SHA is not presented as current, CLAUDE.md calls the repo private,
+ *      the Phase 1A doc is superseded, and the Mission Control dependency hold is recorded satisfied without
+ *      authorizing any merge, deployment, or activation.
  */
 
 const test = require('node:test');
@@ -252,6 +257,7 @@ test('the Automatic Fixes page adds exactly the read-only review link, nothing e
 /* ── 7/8/9. Scope, engine freeze, and the Mission Control freeze. ─────────────────────────────────── */
 
 const EXPECTED = [
+  // Original Phase 4A.3 automation-safety-inventory slice.
   'docs/MILEPOST_PRODUCT_ROADMAP.md',
   'docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md',
   'docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md',
@@ -260,6 +266,10 @@ const EXPECTED = [
   'portal/public/automation_review.php',
   'portal/tests/phase4a3_automation_review_test.php',
   'tests/repo/phase4a3_automation_review.test.js',
+  // Release-readiness documentation correction added to the same draft PR (docs only, no runtime).
+  'CLAUDE.md',
+  'docs/PHASE_1A_VERIFIED_CURRENT_STATE.md',
+  'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md',
 ];
 
 // The frozen Mission Control dependency + accepted client-route paths. None may enter this sprint's diff.
@@ -277,13 +287,13 @@ const FROZEN = [
   '.github/workflows/ci.yml',
 ];
 
-test('Phase 4A.3 touches exactly the eight expected paths, and nothing forbidden', (t) => {
+test('Phase 4A.3 touches exactly the eleven expected paths, and nothing forbidden', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable — cannot determine the change set'); return; }
   if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 4A.3 change set'); return; }
 
   const outside = changed.filter((f) => !EXPECTED.includes(f));
-  assert.deepEqual(outside, [], 'Phase 4A.3 must touch only its eight declared files:\n  ' + outside.join('\n  '));
+  assert.deepEqual(outside, [], 'Phase 4A.3 must touch only its eleven declared files:\n  ' + outside.join('\n  '));
 
   const FORBIDDEN = [
     [/^portal\/db\//, 'migration / schema'],
@@ -357,4 +367,78 @@ test('the Phase 4A.2 doc records the deployment/acceptance closeout', () => {
   assert.match(lower, /deploy/, 'must record the production deployment');
   assert.match(lower, /scheduled.{0,30}off|master switch.{0,30}off/, 'must record the scheduled gate displayed Off');
   assert.match(lower, /no activation|nothing.{0,20}activated/, 'must state no activation occurred');
+});
+
+/* ── Release-readiness documentation correction (Phase 4A.3 draft-PR closeout). ───────────────────────
+ *
+ * These guards make the documentation-drift correction deterministic. Current accepted production and the
+ * next protected-deployment expected_current_sha are f89a31e; the historical bootstrap SHA 596a290 and the
+ * evidence-only snapshot commit 5432d57 are preserved but must NOT be presented as the current expected
+ * state. Clearing the Mission Control dependency hold authorizes no merge, deployment, or activation.
+ */
+
+const ACCEPTED_SHA = 'f89a31e944fc1a3a58f3990fbef3f2d3da68875b';
+const BOOTSTRAP_SHA = '596a2906447de0b465c7e665d7930adce124a591';
+const SNAPSHOT_SHA = '5432d572232aef300be20e2a9beeb84886e4b08e';
+const RELEASE_DOCS = ['docs/MILEPOST_PRODUCT_ROADMAP.md', 'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md'];
+
+test('the roadmap and Phase 1E doc name f89a31e as the current accepted AND next expected production SHA', () => {
+  for (const rel of RELEASE_DOCS) {
+    const text = readN(rel);
+    assert.ok(text.includes(ACCEPTED_SHA), `${rel} must record the current accepted production SHA ${ACCEPTED_SHA}`);
+    assert.match(text, new RegExp('expected_current_sha=' + ACCEPTED_SHA),
+      `${rel} must set the next expected_current_sha to ${ACCEPTED_SHA}`);
+    // The historical bootstrap commit is preserved (not erased) as evidence.
+    assert.ok(text.includes(BOOTSTRAP_SHA), `${rel} must preserve the historical bootstrap SHA as evidence`);
+  }
+  // The evidence-only snapshot commit is preserved in the roadmap and flagged never-merge.
+  const roadmap = readN('docs/MILEPOST_PRODUCT_ROADMAP.md');
+  assert.ok(roadmap.includes(SNAPSHOT_SHA), 'the roadmap must preserve the evidence-only snapshot commit');
+  assert.match(roadmap.toLowerCase(), /never be merged|must never.{0,20}merge/,
+    'the roadmap must record that the snapshot commit is evidence-only and must never be merged');
+});
+
+test('the old bootstrap SHA is never presented as the current next expected_current_sha', () => {
+  for (const rel of RELEASE_DOCS) {
+    const text = readN(rel);
+    assert.ok(!text.includes('expected_current_sha=' + BOOTSTRAP_SHA),
+      `${rel} must not set expected_current_sha to the historical bootstrap SHA`);
+    assert.ok(!new RegExp('expected[_ ]current[_ ]sha[\\s`:=]*' + BOOTSTRAP_SHA, 'i').test(text),
+      `${rel} must not present the historical bootstrap SHA as the next expected_current_sha`);
+  }
+});
+
+test('CLAUDE.md no longer identifies the live repository as public, and states it is private', () => {
+  const md = readN('CLAUDE.md');
+  assert.ok(!/repo(?:sitory)?\s+is\s+(?:currently\s+)?public/i.test(md),
+    'CLAUDE.md must not describe the live repository as public');
+  assert.ok(!/This GitHub repo is PUBLIC/i.test(md), 'the old "This GitHub repo is PUBLIC" claim must be gone');
+  assert.match(md, /currently\s+private/i, 'CLAUDE.md must state the repository is currently private');
+  // The permanent secret-handling rule survives and stays visibility-independent.
+  assert.match(md, /never commit `?config\.php`? or any secret/i, 'the never-commit-secrets rule must remain');
+  assert.match(md, /regardless of (?:repository )?visibility/i, 'the secret rule must hold regardless of visibility');
+});
+
+test('the Phase 1A verified-current-state doc is visibly superseded for current status', () => {
+  const text = readN('docs/PHASE_1A_VERIFIED_CURRENT_STATE.md');
+  assert.match(text, /superseded/i, 'the 1A doc must announce it is superseded');
+  assert.match(text, /historical/i, 'the 1A doc must announce it is a historical baseline');
+  assert.match(text, /no longer.{0,40}authoritative/i, 'the 1A doc must state it is no longer authoritative for current status');
+  assert.ok(!/AUTHORITATIVE for current state/.test(text),
+    'the 1A doc must not still claim to be authoritative for current state');
+  assert.ok(text.includes('MILEPOST_PRODUCT_ROADMAP.md'), 'the 1A doc must point readers to the roadmap for current status');
+});
+
+test('the Phase 4A.3 doc records the Mission Control dependency hold satisfied — without authorizing merge/deploy/activation', () => {
+  const lower = readN('docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md').toLowerCase();
+  assert.match(lower, /dependency condition is \*{0,2}satisfied/,
+    'the doc must record the Mission Control dependency condition as satisfied');
+  assert.match(lower, /founder-supplied|acceptance evidence/,
+    'satisfaction must rest on founder-supplied acceptance evidence');
+  // Satisfying the hold authorizes nothing further: merge + deploy still need separate Frankie authorization.
+  assert.match(lower, /unmerged/, 'the doc must still require the PR to remain unmerged');
+  assert.match(lower, /separate.{0,30}authoriz|separately authorize/,
+    'merge/deploy must still require separate authorization');
+  assert.match(lower, /authorizes nothing|does \*{0,2}not\*{0,2} merge|authorizes no /,
+    'clearing the hold must authorize no merge, deployment, or activation');
 });
