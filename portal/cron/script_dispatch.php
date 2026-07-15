@@ -18,6 +18,11 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../lib/scripts.php';
+// Phase 4A.4 — version-bound approval library (defense-in-depth for autonomous dispatch). Loaded with an
+// is_file() guard so the hermetic containment tests, which copy this dispatcher WITHOUT the approval
+// library, do not fail at include time; when it is absent every due schedule fails closed below.
+$mpApprovalLib = __DIR__ . '/../lib/automation_approval.php';
+if (is_file($mpApprovalLib)) require_once $mpApprovalLib;
 
 $line  = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
@@ -37,9 +42,21 @@ $nowTs = strtotime($now . ' UTC');
 $scheds = $pdo->query('SELECT * FROM script_schedules WHERE is_enabled=1')->fetchAll();
 $line('enabled schedules: ' . count($scheds));
 
+$blocked = [];   // safe aggregate: reason bucket => count (never names/bodies/fingerprints/SQL)
+
 foreach ($scheds as $s) {
     try {
         if (!schedule_is_due($s, $nowTs)) continue;
+
+        // Phase 4A.4 — VERSION-BOUND APPROVAL, reconfirmed INDEPENDENTLY and IMMEDIATELY BEFORE any job is
+        // created. is_enabled and any prior UI check are NOT trusted: an enabled-but-unapproved schedule
+        // (e.g. edited since approval → stale, rejected, or with an unapproved/AI-unreviewed script) is
+        // skipped here. A skipped schedule is NOT claimed and its last_run_at is NOT stamped (it is simply
+        // re-evaluated next tick), creates NO job, and increments NO run count. Fail closed when the approval
+        // library or approval storage is unavailable.
+        if (!function_exists('automation_approval_can_enable')) { $blocked['storage_unavailable'] = ($blocked['storage_unavailable'] ?? 0) + 1; continue; }
+        $ap = automation_approval_can_enable('schedule', (int)$s['id']);
+        if (empty($ap['ok'])) { $b = (string)($ap['reason'] ?? 'approval_blocked'); $blocked[$b] = ($blocked[$b] ?? 0) + 1; continue; }
 
         // Claim this schedule atomically BEFORE dispatching: stamp last_run_at only if it still holds
         // the value we read. A concurrent/overlapping cron tick that saw the same last_run_at loses the
@@ -61,7 +78,13 @@ foreach ($scheds as $s) {
         }
         $line("schedule {$s['id']} ({$s['recurrence']}) fired on $n agent(s)");
     } catch (Throwable $e) {
-        $line("schedule {$s['id']} error: " . $e->getMessage());
+        // Safe, bounded output only — never a raw driver/PDO/SQL message or stack trace.
+        $line("schedule {$s['id']} skipped (internal error).");
     }
+}
+if ($blocked) {
+    $parts = [];
+    foreach ($blocked as $reason => $count) $parts[] = $reason . '=' . (int)$count;
+    $line('skipped, not production-approved: ' . implode(', ', $parts));
 }
 $line('done.');

@@ -19,6 +19,11 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../lib/automation.php';
+// Phase 4A.4 — version-bound approval library (defense-in-depth for autonomous dispatch). Loaded with an
+// is_file() guard so any hermetic copy of this engine without the approval library does not fail at include
+// time; when it is absent every enabled automation fails closed below.
+$mpApprovalLib = __DIR__ . '/../lib/automation_approval.php';
+if (is_file($mpApprovalLib)) require_once $mpApprovalLib;
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 if (!automation_enabled()) { $line('automation disabled — nothing to do.'); exit(0); }
@@ -42,8 +47,19 @@ $alerts = $pdo->query(
 )->fetchAll();
 $line('enabled automations: ' . count($autos) . ', open alerts: ' . count($alerts));
 
+$blocked = [];   // safe aggregate: reason bucket => count (never names/bodies/fingerprints/SQL)
+
 foreach ($autos as $a) {
     $aid = (int)$a['id'];
+
+    // Phase 4A.4 — VERSION-BOUND APPROVAL reconfirmed INDEPENDENTLY, BEFORE this automation reserves any
+    // (automation, alert) slot or creates any job. is_enabled is not trusted. A blocked automation is skipped
+    // entirely (no slot reserved, no job, no run count), leaving its alerts free to fire once it is approved.
+    // Fail closed when the approval library or approval storage is unavailable.
+    if (!function_exists('automation_approval_can_enable')) { $blocked['storage_unavailable'] = ($blocked['storage_unavailable'] ?? 0) + 1; continue; }
+    $ap = automation_approval_can_enable('automation', $aid);
+    if (empty($ap['ok'])) { $b = (string)($ap['reason'] ?? 'approval_blocked'); $blocked[$b] = ($blocked[$b] ?? 0) + 1; continue; }
+
     $cap = (int)$a['max_per_day'];
     $today = 0;
     if ($cap > 0) {
@@ -78,5 +94,10 @@ foreach ($autos as $a) {
         $today++;
         $line("automation $aid fired on agent {$al['agent_id']} for alert {$al['id']} ({$al['rule_key']}) -> job $jobId");
     }
+}
+if ($blocked) {
+    $parts = [];
+    foreach ($blocked as $reason => $count) $parts[] = $reason . '=' . (int)$count;
+    $line('skipped, not production-approved: ' . implode(', ', $parts));
 }
 $line('done.');

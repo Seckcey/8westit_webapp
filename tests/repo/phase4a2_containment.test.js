@@ -472,6 +472,12 @@ test('the event engine (matching, cooldown, cap, reservation, dispatch) is byte-
 test('the cooldown / daily-cap / reservation engine file is not modified at all', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable — cannot determine the change set'); return; }
+  // This freeze was written WITHOUT the sprint-marker gate its sibling scope tests use, so it false-failed
+  // every LATER sprint that legitimately modifies automation_run.php (e.g. Phase 4A.4's mandated
+  // event-dispatch approval enforcement). Gate it on the Phase 4A.2 marker: it still fully forbids an
+  // automation_run.php change WITHIN a Phase 4A.2 diff, but self-skips on other sprints instead of imposing a
+  // permanent repository-wide freeze. (Authorized narrow correction — Phase 4A.4.)
+  if (!changed.includes('portal/tests/phase4a2_containment_test.php')) { t.skip('not the Phase 4A.2 change set'); return; }
   assert.ok(!changed.includes('portal/cron/automation_run.php'),
     'portal/cron/automation_run.php holds the cooldown, daily-cap, and duplicate-reservation logic — it must not change in this sprint');
 });

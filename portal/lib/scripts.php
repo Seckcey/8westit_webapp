@@ -124,6 +124,22 @@ function mp_set_row_enabled(string $table, int $id, bool $on): array
     } catch (Throwable $e) { return $fail; }
 }
 
+/**
+ * Phase 4A.4 — version-bound approval gate for a schedule/automation ON toggle (and for autonomous dispatch,
+ * via the crons). Defense-in-depth: the approval library is required by the pages and crons, but scripts.php
+ * deliberately does NOT hard-require it (the hermetic containment tests copy scripts.php WITHOUT it), so this
+ * helper resolves it by function_exists and FAILS CLOSED when it is absent. Turning OFF never calls this.
+ * Returns ['ok'=>bool,'error'=>?string] with only safe, deterministic messaging.
+ */
+function mp_toggle_approval_gate(string $kind, int $id): array
+{
+    if (!function_exists('automation_approval_can_enable')) {
+        return ['ok' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
+    }
+    $r = automation_approval_can_enable($kind, $id);
+    return ['ok' => !empty($r['ok']), 'error' => empty($r['ok']) ? (string)($r['error'] ?? 'Turning this on is refused.') : null];
+}
+
 function scripts_list(): array
 {
     try {
@@ -310,15 +326,23 @@ function schedule_delete(int $id): void
 }
 
 /**
- * The ONLY way a schedule becomes enabled (Phase 4A.2). Returns ['ok'=>bool,'error'=>?string] — truthful,
- * never a silent swallow, so the caller can only report success when the row really reached that state.
+ * The ONLY way a schedule becomes enabled (Phase 4A.2 + Phase 4A.4). Returns ['ok'=>bool,'changed'=>bool,
+ * 'error'=>?string] — truthful, never a silent swallow, so the caller can only report success when the row
+ * really reached that state.
  *
- * Turning ON is REFUSED before any mutation unless the scheduled-script master gate is on. Turning OFF is
- * always permitted, regardless of the gate.
+ * Turning ON is REFUSED before any mutation unless (1) the scheduled-script master gate is on AND (2) the
+ * exact current schedule and its referenced script are production-approved (version-bound, Phase 4A.4).
+ * A same-state ON still runs both checks, so a stale/rejected/unapproved row can never report "already on".
+ * Turning OFF is ALWAYS permitted and consults neither the master gate meaningfully nor approval storage —
+ * containment must never be blocked.
  */
 function schedule_set_enabled(int $id, bool $on): array
 {
     $d = mp_toggle_decision('schedule', $on, scheduled_scripts_enabled());
-    if (!$d['ok']) return $d;                       // refused — the row is NOT touched
+    if (!$d['ok']) return $d;                       // refused (master gate off) — the row is NOT touched
+    if ($on) {
+        $a = mp_toggle_approval_gate('schedule', $id);   // version-bound approval — OFF never reaches here
+        if (!$a['ok']) return ['ok' => false, 'changed' => false, 'error' => $a['error']];
+    }
     return mp_set_row_enabled('script_schedules', $id, $on);
 }

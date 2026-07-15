@@ -172,17 +172,23 @@ function automation_delete(int $id): void
 }
 
 /**
- * The ONLY way an event automation becomes enabled (Phase 4A.2). Returns ['ok'=>bool,'error'=>?string] —
- * truthful, never a silent swallow, so the caller can only report success when the row really reached that
- * state.
+ * The ONLY way an event automation becomes enabled (Phase 4A.2 + Phase 4A.4). Returns ['ok'=>bool,
+ * 'changed'=>bool,'error'=>?string] — truthful, never a silent swallow.
  *
- * Turning ON is REFUSED before any mutation unless the event-automation master gate (automation.enabled) is
- * on. Turning OFF is always permitted, regardless of the gate.
+ * Turning ON is REFUSED before any mutation unless (1) the event-automation master gate (automation.enabled)
+ * is on AND (2) the exact current automation and its referenced script are production-approved (version-
+ * bound, Phase 4A.4). A same-state ON still runs both checks, so a stale/rejected/unapproved row can never
+ * report "already on". Turning OFF is ALWAYS permitted and never queries approval storage — containment must
+ * never be blocked.
  */
 function automation_set_enabled(int $id, bool $on): array
 {
     $d = mp_toggle_decision('automation', $on, automation_enabled());
-    if (!$d['ok']) return $d;                       // refused — the row is NOT touched
+    if (!$d['ok']) return $d;                       // refused (master gate off) — the row is NOT touched
+    if ($on) {
+        $a = mp_toggle_approval_gate('automation', $id);   // version-bound approval — OFF never reaches here
+        if (!$a['ok']) return ['ok' => false, 'changed' => false, 'error' => $a['error']];
+    }
     return mp_set_row_enabled('automations', $id, $on);
 }
 

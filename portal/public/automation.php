@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/automation.php';
+require_once __DIR__ . '/../lib/automation_approval.php';   // Phase 4A.4 — version-bound approval states (display only here)
 enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
@@ -133,10 +134,18 @@ $fmtCadence = static function (array $s) use ($DOW): string {
     $t = substr((string)($s['at_time'] ?? '00:00:00'), 0, 5);
     return $s['recurrence'] === 'weekly' ? ('weekly ' . ($DOW[(int)$s['dow']] ?? '?') . ' ' . $t . ' UTC') : ('daily ' . $t . ' UTC');
 };
+// Phase 4A.4 — a safe, display-only approval-state badge. Only "Approved" is positive; everything else is a
+// fail-closed state. The badge distinguishes row Off / On-but-blocked / approved / stale / rejected /
+// unreviewed / storage-unavailable. It NEVER means "safe", "healthy", or "production-ready".
+$approvalBadge = static function (string $kind, int $id): string {
+    $state = automation_approval_state($kind, $id)['state'];
+    $cls   = $state === MP_APPROVAL_APPROVED ? 'tag-st-resolved' : ($state === MP_APPROVAL_REJECTED ? 'tag-st-open' : 'tag-st-acked');
+    return '<span class="tag ' . e($cls) . '" title="Version-bound production approval">' . e('approval: ' . automation_approval_label($state)) . '</span>';
+};
 
 layout_header('Automatic Fixes', $user);
 ?>
-<div class="page-head"><h2>Automatic Fixes</h2><a class="btn-sm btn-ghost" href="automation_review.php">Review automation safety</a></div>
+<div class="page-head"><h2>Automatic Fixes</h2><a class="btn-sm btn-ghost" href="automation_review.php">Review automation safety</a> <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="automation_approvals.php">Automation approvals</a><?php endif; ?></div>
 <p class="muted small">Let Milepost fix common problems on its own — save a repair script, then run it on a schedule or automatically when an alert happens.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
@@ -144,6 +153,7 @@ layout_header('Automatic Fixes', $user);
   <div class="mp-panel-title"><?= e('Phase 4A readiness — automation is not yet approved for production') ?></div>
   <div class="mp-panel-sub"><?= e($readiness['summary']) ?></div>
   <div class="mp-panel-sub"><?= e('This panel is informational only. It reports the current state and changes nothing: it enables no feature, queues no work, and contacts no AI provider. A switch being on is an operational state — it is not the same as reviewed and approved for production.') ?></div>
+  <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code (Phase 4A.4): before a schedule or automatic fix can be turned on or run on its own, its exact current revision must be production-approved on the Automation Approvals page, and the background dispatchers re-check that approval before every run. Approval is one prerequisite — not authorization to activate. The master switches remain separate release controls. No automation has been approved or activated by this change, and nothing here is production-ready.') ?></div>
   <table class="grid mini" style="margin-top:10px">
     <thead><tr><th>Automation surface</th><th>Readiness</th><th>What this means</th></tr></thead>
     <tbody>
@@ -202,7 +212,7 @@ layout_header('Automatic Fixes', $user);
       <tbody>
       <?php foreach ($scripts as $s): ?>
         <tr>
-          <td><b><?= e($s['name']) ?></b></td>
+          <td><b><?= e($s['name']) ?></b> <?= $approvalBadge('script', (int)$s['id']) ?></td>
           <td class="muted small"><?= e($s['language']) ?></td>
           <td class="muted small"><?= e($s['description']) ?></td>
           <td class="muted small">v<?= (int)$s['version'] ?></td>
@@ -269,6 +279,7 @@ layout_header('Automatic Fixes', $user);
           <td class="muted small"><?= $sc['last_run_at'] ? e(time_ago($sc['last_run_at'])) : 'never' ?></td>
           <td>
             <span class="tag <?= $sc['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $sc['is_enabled'] ? 'On' : 'Off' ?></span>
+            <?= $approvalBadge('schedule', (int)$sc['id']) ?>
             <?php if ($isAdmin): ?>
             <!-- Turning ON asks for confirmation (it can run scripts as SYSTEM). Turning OFF is immediate.
                  The confirm is a speed bump for the operator, NOT the security boundary — the master-gate
@@ -353,6 +364,7 @@ layout_header('Automatic Fixes', $user);
           <td class="muted small"><?= (int)$au['cooldown_min'] ?> min between runs<?= (int)$au['max_per_day'] > 0 ? (' · max ' . (int)$au['max_per_day'] . '/day') : '' ?></td>
           <td>
             <span class="tag <?= $au['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $au['is_enabled'] ? 'On' : 'Off' ?></span>
+            <?= $approvalBadge('automation', (int)$au['id']) ?>
             <?php if ($isAdmin): ?>
             <!-- Turning ON confirms; turning OFF is immediate. The server-side master gate in
                  automation_set_enabled() is the real boundary — never this confirm. -->

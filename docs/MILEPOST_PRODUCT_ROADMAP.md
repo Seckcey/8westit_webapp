@@ -4,7 +4,7 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: Sprint 4A.3 (production release + visual-acceptance closeout).
+Last revised: Sprint 4A.4 (version-bound automation approval gate — installed in code, activates nothing).
 
 ---
 
@@ -24,6 +24,7 @@ Last revised: Sprint 4A.3 (production release + visual-acceptance closeout).
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
+| **4A.4** | **Version-bound automation approval gate** | **installed in code; activates nothing; `production_ready`=false. Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions; migration NOT applied (separate Frankie-authorized DB change). Accepted production stays `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
 | 5 (remaining) | — | not started |
@@ -117,6 +118,20 @@ endpoint action ran. The accepted Mission Control client route
 successful automation runs do **not** constitute approval, and enabling any event rule or schedule requires a
 separate future release authorization. See `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`.
 
+**Phase 4A.4 — installed in code; activates nothing (version-bound automation approval gate).** A separate,
+explicit, version-bound production-approval layer (`portal/lib/automation_approval.php`,
+`portal/public/automation_approvals.php`, and an append-only `automation_approval_decisions` migration).
+Approval is bound to the **exact current revision** via a canonical SHA-256 fingerprint over whitelisted
+material fields (the script fingerprint binds a hash of the body; the schedule/automation fingerprint binds
+the script fingerprint), so a material edit invalidates a prior approval automatically. The schedule and
+event-automation ON toggles — **and both autonomous dispatchers** — now require the master gate **and**
+version-bound approval of the exact current subject and its referenced script (AI-generated scripts also
+require `ai_review_status = approved`); everything else fails closed, and turning OFF stays unconditional.
+Only `approved` satisfies the gate. This slice **turns nothing on** — it approves nothing, enables nothing,
+runs nothing, keeps `production_ready` false, and does not apply the migration (a separate Frankie-authorized
+database change). Manual technician/admin script execution is unchanged. Accepted production stays
+`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`.
+
 **No automation is approved for unrestricted production use, and Phase 4A remains NOT complete.** Until Phase
 4A completes, no event rule or scheduled task should be re-enabled, and flipping either master gate remains a
 release requiring Mary + Frankie approval.
@@ -146,8 +161,12 @@ documentation-only closeout PR does **not** deploy production or change `expecte
    **released and visually accepted** — merged (PR #15, merge commit
    `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`) and deployed to production via the protected Phase 1E workflow,
    with Frankie's founder-supplied "all green" authenticated visual acceptance; `production_ready` stays
-   false and it activated nothing. Each remaining slice — and any controlled activation, which is a switch
-   flip and therefore a release — needs separate Mary + Frankie approval. See
+   false and it activated nothing.
+   **Phase 4A.4** installed the version-bound automation approval gate (approval bound to the exact current
+   revision; the ON toggle and both autonomous dispatchers require approval of the exact subject + referenced
+   script; append-only decisions; migration not applied). It activates nothing and keeps `production_ready`
+   false. Each remaining slice — and any controlled activation, which is a switch flip and therefore a
+   release — needs separate Mary + Frankie approval. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`,
    `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
    `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
 2. **Phase 5.1** — Technician Workspace review and activation;
