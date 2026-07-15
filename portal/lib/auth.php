@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/client_dashboard.php';
 
 function session_start_secure(): void
 {
@@ -36,11 +37,11 @@ function current_user(): ?array
 }
 
 /** Redirect to login if not authenticated. Returns the user row otherwise. */
-function require_login(): array
+function require_login(?string $returnTo = null): array
 {
     $u = current_user();
     if (!$u) {
-        header('Location: login.php');
+        header('Location: ' . client_dashboard_login_location($returnTo));
         exit;
     }
     return $u;

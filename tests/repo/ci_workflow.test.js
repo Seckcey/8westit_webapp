@@ -709,12 +709,41 @@ test('the required test commands are actually present', () => {
     ['PHP syntax lint', /php -l/],
     ['tracked-file enumeration via git', /git ls-files/],
     ['official ShellCheck execution', /env -u SHELLCHECK_OPTS "\$shellcheck_binary"/],
+    ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
     ['all 95 assertions', /ALL 95 ASSERTIONS PASSED/],
   ];
   const missing = REQUIRED.filter(([, re]) => !re.test(CODE)).map(([n]) => n);
   assert.deepEqual(missing, [], 'Required CI command(s) missing: ' + missing.join(', '));
+
+  const dashboardCommand = 'php portal/tests/client_dashboard_test.php';
+  const phpLintBlock = jobBlock(CODE, 'php-lint');
+  const activeDashboardCommands = phpLintBlock
+    .split(/\r?\n/)
+    .filter((line) => line.trim() === dashboardCommand);
+  assert.equal(
+    activeDashboardCommands.length,
+    1,
+    'the client-dashboard contract command must appear exactly once inside the php-lint job'
+  );
+  assert.ok(
+    phpLintBlock.indexOf(dashboardCommand) > phpLintBlock.indexOf('php portal/tests/immutable_delivery_test.php'),
+    'the client-dashboard contract command must run after immutable delivery inside php-lint'
+  );
+
+  const removed = RAW.replace(/^\s*php portal\/tests\/client_dashboard_test\.php\s*$/m, '');
+  const commented = RAW.replace(
+    /^(\s*)php portal\/tests\/client_dashboard_test\.php\s*$/m,
+    '$1# php portal/tests/client_dashboard_test.php'
+  );
+  for (const [mutation, candidate] of [['removed', removed], ['commented out', commented]]) {
+    const mutatedPhpLintBlock = jobBlock(stripComments(candidate), 'php-lint');
+    assert.ok(
+      !/^\s*php portal\/tests\/client_dashboard_test\.php\s*$/m.test(mutatedPhpLintBlock),
+      `the client-dashboard guard must catch the command when it is ${mutation}`
+    );
+  }
 });
 
 /* ── 19. Untrusted input must never reach a shell ───────────────────────────────────────────────── */
