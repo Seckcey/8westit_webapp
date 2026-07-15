@@ -136,7 +136,7 @@ $fmtCadence = static function (array $s) use ($DOW): string {
 
 layout_header('Automatic Fixes', $user);
 ?>
-<div class="page-head"><h2>Automatic Fixes</h2></div>
+<div class="page-head"><h2>Automatic Fixes</h2><a class="btn-sm btn-ghost" href="automation_review.php">Review automation safety</a></div>
 <p class="muted small">Let Milepost fix common problems on its own — save a repair script, then run it on a schedule or automatically when an alert happens.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
