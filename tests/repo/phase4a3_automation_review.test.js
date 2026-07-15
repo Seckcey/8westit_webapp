@@ -13,13 +13,16 @@
  *   5. the page authenticates BEFORE it gathers any data, using the existing boundary;
  *   6. the Automatic Fixes page adds only the read-only navigation link;
  *   7. no execution-engine file changes;
- *   8. the diff is exactly the eleven expected paths (the 4A.3 slice plus the release-readiness
- *      documentation/guard correction) — no migration/cron/agent/realtime/deploy/workflow file;
- *   9. every frozen Mission Control dependency path stays OUT of this sprint's diff (byte-identical to main);
- *  10. the release-readiness correction is truthful: f89a31e is the current accepted + next expected
- *      production SHA, the old bootstrap SHA is not presented as current, CLAUDE.md calls the repo private,
- *      the Phase 1A doc is superseded, and the Mission Control dependency hold is recorded satisfied without
- *      authorizing any merge, deployment, or activation.
+ *   8. the ORIGINAL implementation PR touched exactly its eleven expected paths (the 4A.3 slice plus the
+ *      release-readiness documentation correction) — no migration/cron/agent/realtime/deploy/workflow file;
+ *   9. every frozen Mission Control dependency path stays OUT of the diff (byte-identical to main);
+ *  10. the release-closeout is truthful: 28b7b8c is the current accepted + next expected production SHA,
+ *      f89a31e is preserved only as historical prior-production evidence (never current/next), CLAUDE.md
+ *      calls the repo private, the Phase 1A doc is superseded, and the Phase 4A.3 docs record the slice as
+ *      merged, deployed, and founder-supplied visually accepted — read-only, production_ready=false, with no
+ *      activation and Phase 4A still incomplete;
+ *  11. the four-file release-closeout change set is exactly its authorized documentation/guard files and
+ *      touches no runtime, workflow, deployment-tooling, Mission Control contract, or client-route file.
  */
 
 const test = require('node:test');
@@ -343,9 +346,79 @@ test('every frozen Mission Control / client-route path stays byte-identical (abs
   }
 });
 
+/* ── Release-closeout scope guard (the four-file documentation/guard closeout). ───────────────────────
+ *
+ * The production-release + visual-acceptance closeout is a SEPARATE branch/PR from the implementation PR. It
+ * changes exactly four documentation/guard files and — unlike the implementation PR — does NOT touch the
+ * portal PHP behavioural test (SPRINT_MARKER) or any runtime file. The eleven-file implementation guard above
+ * self-skips on this change set (SPRINT_MARKER is absent), so it cannot falsely fail here.
+ */
+const CLOSEOUT_EXPECTED = [
+  'docs/MILEPOST_PRODUCT_ROADMAP.md',
+  'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md',
+  'docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md',
+  'tests/repo/phase4a3_automation_review.test.js',
+];
+
+// Runtime + integration paths that must remain byte-identical to main across the closeout (the 4A.3
+// implementation files, the frozen client-route/Mission Control set, and both production workflows).
+const CLOSEOUT_FROZEN = FROZEN.concat([
+  'portal/lib/automation_review.php',
+  'portal/public/automation.php',
+  'portal/public/automation_review.php',
+  'portal/tests/phase4a3_automation_review_test.php',
+  '.github/workflows/deploy-production.yml',
+]);
+
+/** True when the change set is the release-closeout (all four docs/guard files, and NOT the impl PHP test). */
+function isCloseoutChangeSet(changed) {
+  return !changed.includes(SPRINT_MARKER) && CLOSEOUT_EXPECTED.every((f) => changed.includes(f));
+}
+
+test('the release-closeout change set is exactly the four authorized documentation/guard files', (t) => {
+  const changed = changedFiles();
+  if (changed === null) { t.skip('git unavailable'); return; }
+  if (!isCloseoutChangeSet(changed)) { t.skip('not the Phase 4A.3 release-closeout change set'); return; }
+
+  const outside = changed.filter((f) => !CLOSEOUT_EXPECTED.includes(f));
+  assert.deepEqual(outside, [], 'the closeout must touch only its four documentation/guard files:\n  ' + outside.join('\n  '));
+
+  const FORBIDDEN_CLOSEOUT = [
+    [/^portal\/(lib|public|cron|db|config)\//, 'portal runtime / config / migration'],
+    [/^portal\/tests\//, 'portal integration test'],
+    [/^agent\//, 'agent or installer'],
+    [/^realtime\//, 'real-time backend'],
+    [/^tools\/deploy\//, 'deployment tooling'],
+    [/^\.github\/workflows\//, 'workflow'],
+    [/^docs\/contracts\//, 'Mission Control / client-route contract'],
+  ];
+  const hits = [];
+  for (const f of changed) for (const [re, why] of FORBIDDEN_CLOSEOUT) if (re.test(f)) hits.push(`${f} (${why})`);
+  assert.deepEqual(hits, [], 'the closeout must not touch runtime/workflow/deploy/contract files:\n  ' + hits.join('\n  '));
+});
+
+test('the release-closeout keeps every runtime and integration file byte-identical to main', (t) => {
+  const changed = changedFiles();
+  if (changed === null) { t.skip('git unavailable'); return; }
+  if (!isCloseoutChangeSet(changed)) { t.skip('not the Phase 4A.3 release-closeout change set'); return; }
+  const violated = CLOSEOUT_FROZEN.filter((f) => changed.includes(f));
+  assert.deepEqual(violated, [], 'these runtime/integration paths must not change in the closeout:\n  ' + violated.join('\n  '));
+
+  let base = null;
+  try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
+  if (base) {
+    for (const f of CLOSEOUT_FROZEN) {
+      let mainBlob;
+      try { mainBlob = execFileSync('git', ['show', `${base}:${f}`], { cwd: REPO_ROOT, encoding: 'utf8' }); }
+      catch { continue; }
+      assert.equal(sha256(readN(f)), sha256(mainBlob.replace(/\r\n/g, '\n')), `${f} must be byte-identical to origin/main`);
+    }
+  }
+});
+
 /* ── Documentation honesty. ───────────────────────────────────────────────────────────────────────── */
 
-test('the Phase 4A.3 doc is honest: read-only, no activation, frozen route, undeployed, phase incomplete', () => {
+test('the Phase 4A.3 doc is honest: released, deployed, visually accepted, read-only, no activation, phase incomplete', () => {
   const text = readN('docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md');
   const lower = text.toLowerCase();
   assert.match(lower, /read-only/, 'must state the surface is read-only');
@@ -353,9 +426,14 @@ test('the Phase 4A.3 doc is honest: read-only, no activation, frozen route, unde
   assert.match(lower, /production_ready.{0,40}false|always false/, 'must state production_ready is always false');
   assert.match(lower, /no migration/, 'must state no migration/schema change');
   assert.match(lower, /byte-identical|frozen/, 'must state the client route is frozen/byte-identical');
-  assert.match(lower, /undeployed|must remain undeployed|not.{0,10}deployed/, 'must state it stays undeployed until approved');
+  assert.match(lower, /deployed to production|deployed at|deployed through|released and.{0,40}accepted/, 'must state it is released/deployed');
+  assert.match(lower, /visually accepted|visual acceptance|all green/, 'must record the authenticated visual acceptance');
+  assert.match(lower, /founder-supplied|founder supplied/, 'the visual acceptance must be founder-supplied');
   assert.match(lower, /phase 4a remains incomplete|remains incomplete/, 'must state Phase 4A remains incomplete');
-  assert.match(text, /f89a31e944fc1a3a58f3990fbef3f2d3da68875b/, 'must name the frozen Mission Control dependency SHA');
+  assert.match(text, /28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3/, 'must record the production release SHA');
+  assert.match(text, /f89a31e944fc1a3a58f3990fbef3f2d3da68875b/, 'must preserve the prior-production SHA as historical evidence');
+  // Stale pre-release "undeployed/unmerged" language must be gone.
+  assert.ok(!/must remain unmerged|unmerged and undeployed/i.test(text), 'stale "unmerged/undeployed" language must be gone');
   // No sensitive material in the doc.
   assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text), 'the doc must not contain an IP address');
   assert.ok(!/password|api_key|secret\s*=/i.test(text), 'the doc must not contain credential material');
@@ -369,27 +447,34 @@ test('the Phase 4A.2 doc records the deployment/acceptance closeout', () => {
   assert.match(lower, /no activation|nothing.{0,20}activated/, 'must state no activation occurred');
 });
 
-/* ── Release-readiness documentation correction (Phase 4A.3 draft-PR closeout). ───────────────────────
+/* ── Production-release + visual-acceptance closeout (Phase 4A.3). ─────────────────────────────────────
  *
- * These guards make the documentation-drift correction deterministic. Current accepted production and the
- * next protected-deployment expected_current_sha are f89a31e; the historical bootstrap SHA 596a290 and the
- * evidence-only snapshot commit 5432d57 are preserved but must NOT be presented as the current expected
- * state. Clearing the Mission Control dependency hold authorizes no merge, deployment, or activation.
+ * These guards make the release-closeout truth deterministic. Current accepted production and the next
+ * protected-deployment expected_current_sha are 28b7b8c (the Phase 4A.3 release). The prior production
+ * f89a31e, the first bootstrap 596a290, and the evidence-only snapshot 5432d57 are preserved ONLY as
+ * historical evidence and must NOT be presented as the current/next expected production state. Phase 4A.3 is
+ * merged, deployed, and founder-supplied visually accepted; it activated nothing and Phase 4A stays
+ * incomplete.
  */
 
-const ACCEPTED_SHA = 'f89a31e944fc1a3a58f3990fbef3f2d3da68875b';
-const BOOTSTRAP_SHA = '596a2906447de0b465c7e665d7930adce124a591';
-const SNAPSHOT_SHA = '5432d572232aef300be20e2a9beeb84886e4b08e';
+const PRODUCTION_SHA = '28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3';  // current accepted production (4A.3 release)
+const PRIOR_PROD_SHA = 'f89a31e944fc1a3a58f3990fbef3f2d3da68875b';  // historical prior production (Sprint 2.2 + 4A.2)
+const BOOTSTRAP_SHA = '596a2906447de0b465c7e665d7930adce124a591';   // historical first controlled bootstrap
+const SNAPSHOT_SHA = '5432d572232aef300be20e2a9beeb84886e4b08e';    // evidence-only snapshot commit (never merge)
+const RELEASE_RUNS = ['29446616605', '29447507663', '29447870277']; // merge push CI, production audit, deployment
 const RELEASE_DOCS = ['docs/MILEPOST_PRODUCT_ROADMAP.md', 'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md'];
 
-test('the roadmap and Phase 1E doc name f89a31e as the current accepted AND next expected production SHA', () => {
+test('the roadmap and Phase 1E doc name 28b7b8c as the current accepted AND next expected production SHA', () => {
   for (const rel of RELEASE_DOCS) {
     const text = readN(rel);
-    assert.ok(text.includes(ACCEPTED_SHA), `${rel} must record the current accepted production SHA ${ACCEPTED_SHA}`);
-    assert.match(text, new RegExp('expected_current_sha=' + ACCEPTED_SHA),
-      `${rel} must set the next expected_current_sha to ${ACCEPTED_SHA}`);
-    // The historical bootstrap commit is preserved (not erased) as evidence.
+    assert.ok(text.includes(PRODUCTION_SHA), `${rel} must record the current accepted production SHA ${PRODUCTION_SHA}`);
+    assert.match(text, new RegExp('expected_current_sha=' + PRODUCTION_SHA),
+      `${rel} must set the next expected_current_sha to ${PRODUCTION_SHA}`);
+    // Prior production and the first bootstrap are preserved (not erased) as historical evidence.
+    assert.ok(text.includes(PRIOR_PROD_SHA), `${rel} must preserve the prior-production SHA as historical evidence`);
     assert.ok(text.includes(BOOTSTRAP_SHA), `${rel} must preserve the historical bootstrap SHA as evidence`);
+    // The three release run IDs are recorded.
+    for (const run of RELEASE_RUNS) assert.ok(text.includes(run), `${rel} must record release run ${run}`);
   }
   // The evidence-only snapshot commit is preserved in the roadmap and flagged never-merge.
   const roadmap = readN('docs/MILEPOST_PRODUCT_ROADMAP.md');
@@ -398,13 +483,17 @@ test('the roadmap and Phase 1E doc name f89a31e as the current accepted AND next
     'the roadmap must record that the snapshot commit is evidence-only and must never be merged');
 });
 
-test('the old bootstrap SHA is never presented as the current next expected_current_sha', () => {
+test('no prior/bootstrap SHA is presented as the current production or next expected_current_sha', () => {
   for (const rel of RELEASE_DOCS) {
     const text = readN(rel);
-    assert.ok(!text.includes('expected_current_sha=' + BOOTSTRAP_SHA),
-      `${rel} must not set expected_current_sha to the historical bootstrap SHA`);
-    assert.ok(!new RegExp('expected[_ ]current[_ ]sha[\\s`:=]*' + BOOTSTRAP_SHA, 'i').test(text),
-      `${rel} must not present the historical bootstrap SHA as the next expected_current_sha`);
+    for (const [label, sha] of [['prior-production', PRIOR_PROD_SHA], ['bootstrap', BOOTSTRAP_SHA]]) {
+      assert.ok(!text.includes('expected_current_sha=' + sha),
+        `${rel} must not set expected_current_sha to the ${label} SHA`);
+      assert.ok(!new RegExp('expected[_ ]current[_ ]sha[\\s`:=]*' + sha, 'i').test(text),
+        `${rel} must not present the ${label} SHA as the next expected_current_sha`);
+      assert.ok(!new RegExp('current accepted production( sha)?[\\s`:=]*' + sha, 'i').test(text),
+        `${rel} must not present the ${label} SHA as current accepted production`);
+    }
   }
 });
 
@@ -429,16 +518,20 @@ test('the Phase 1A verified-current-state doc is visibly superseded for current 
   assert.ok(text.includes('MILEPOST_PRODUCT_ROADMAP.md'), 'the 1A doc must point readers to the roadmap for current status');
 });
 
-test('the Phase 4A.3 doc records the Mission Control dependency hold satisfied — without authorizing merge/deploy/activation', () => {
-  const lower = readN('docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md').toLowerCase();
-  assert.match(lower, /dependency condition is \*{0,2}satisfied/,
-    'the doc must record the Mission Control dependency condition as satisfied');
-  assert.match(lower, /founder-supplied|acceptance evidence/,
-    'satisfaction must rest on founder-supplied acceptance evidence');
-  // Satisfying the hold authorizes nothing further: merge + deploy still need separate Frankie authorization.
-  assert.match(lower, /unmerged/, 'the doc must still require the PR to remain unmerged');
-  assert.match(lower, /separate.{0,30}authoriz|separately authorize/,
-    'merge/deploy must still require separate authorization');
-  assert.match(lower, /authorizes nothing|does \*{0,2}not\*{0,2} merge|authorizes no /,
-    'clearing the hold must authorize no merge, deployment, or activation');
+test('the Phase 4A.3 doc records the slice merged, deployed, and founder-supplied visually accepted', () => {
+  const text = readN('docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md');
+  const lower = text.toLowerCase();
+  assert.match(lower, /\bmerged\b/, 'must record the slice as merged');
+  assert.match(lower, /deployed to production|deployed at|deployed through/, 'must record the production deployment');
+  assert.match(lower, /visually accepted|visual acceptance|all green/, 'must record the authenticated visual acceptance');
+  assert.match(lower, /founder-supplied|founder supplied/, 'the acceptance must be founder-supplied, not an automated test');
+  assert.match(lower, /not an automated authenticated test|not an automated/, 'must state acceptance is not an automated authenticated test');
+  assert.match(text, new RegExp(PRODUCTION_SHA), 'must record the production release SHA');
+  for (const run of RELEASE_RUNS) assert.ok(text.includes(run), `must record release run ${run}`);
+  // The release activated nothing; enabling anything needs a separate future authorization.
+  assert.match(lower, /activated nothing|no activation|nothing.{0,20}activated/, 'must state the release activated nothing');
+  assert.match(lower, /do(?:es)? not constitute approval/, 'historical successful runs must not constitute approval');
+  assert.match(lower, /separate future release authoriz|separate.{0,40}authoriz/, 'enabling a rule/schedule needs a separate future authorization');
+  // Stale pre-release "unmerged/undeployed" language must be gone.
+  assert.ok(!/must remain unmerged|unmerged and undeployed/i.test(text), 'stale "unmerged/undeployed" language must be gone');
 });

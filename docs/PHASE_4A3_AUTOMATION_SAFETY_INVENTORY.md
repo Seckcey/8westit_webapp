@@ -1,9 +1,12 @@
 # Phase 4A.3 — Automation Safety Inventory and Review Packet
 
-**Status: implemented in code, undeployed, activates nothing.** This slice adds a **read-only** review
-surface so an authenticated Milepost operator can understand the *current* automation configuration before
-any future, separately-approved controlled activation. It turns nothing on, completes no Phase 4A step, and
-approves no automation. **Phase 4A remains incomplete.**
+**Status: released, deployed to production, and authenticated-visually accepted; read-only;
+`production_ready` is always false; activates nothing.** This slice adds a **read-only** review surface so an
+authenticated Milepost operator can understand the *current* automation configuration before any future,
+separately-approved controlled activation. It was merged (PR #15) and deployed to production at
+`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`, and Frankie confirmed it by authenticated visual check
+("all green"). It turns nothing on, completes no Phase 4A step, and approves no automation. **Phase 4A
+remains incomplete.**
 
 ---
 
@@ -121,20 +124,33 @@ documents, and `ci.yml` — remain **byte-identical to current main** throughout
 repository guard proves none of them enters the Phase 4A.3 diff, and the existing authenticated
 client-dashboard contract test continues to pass in full.
 
-## 8. Mission Control dependency satisfied; merge and deployment still require separate authorization
+## 8. Released, deployed, and authenticated-visually accepted
 
-**Mission Control dependency condition — satisfied.** The hold that parked this slice was that **Mission
-Control Sprint 2.2 must safely cross its own protected production deployment and acceptance gate** before this
-Milepost change could be considered releasable. **Frankie has now supplied acceptance evidence that Sprint 2.2
-has crossed that gate**, so the dependency condition is **satisfied**. Milepost's Mission Control dependency
-remains frozen at `f89a31e944fc1a3a58f3990fbef3f2d3da68875b`, and the accepted read contract and client route
-stay byte-identical.
+**Merged and deployed.** The Mission Control dependency hold — Mission Control Sprint 2.2 crossing its own
+protected production deployment and acceptance gate — was satisfied on founder-supplied acceptance evidence,
+after which Mary and Frankie authorized the merge and the controlled production release. This slice was
+**merged as PR #15 (merge commit `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`)** and **deployed to production
+through the protected Phase 1E workflow**, advancing production from the prior
+`f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical prior-production evidence) to
+`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`. Release evidence: merge push CI run **`29446616605`**, read-only
+production audit run **`29447507663`**, and protected production deployment run **`29447870277`**; exactly the
+three deployable portal files changed, zero deletions, `config.php` unchanged (SHA-256
+`0ea32d1c991fa40b2d67ce64f695aeb7dfd8422e05066bc5fda00d487123e5b3`), and **no rollback** occurred.
 
-**Satisfying this condition authorizes nothing further on its own.** This branch and its draft PR still **must
-remain unmerged and undeployed** until Mary and Frankie give separate, explicit authorization to merge and
-deploy. Clearing the dependency hold does **not** merge the PR, deploy production, activate automation, flip a
-gate, or enable any schedule or event rule. `production_ready` stays **false**, the surface stays
-**read-only**, no production inventory was performed, and nothing was activated.
+**Authenticated visual acceptance — founder-supplied.** Frankie reported **"all green"** after an
+authenticated visual check: Automatic Fixes remained operational, *Review automation safety* loaded
+correctly, the gate states were truthful, the review inventory was read-only, `production_ready` remained
+**false**, there were **no editable fields, forms, toggles, save controls, delete controls, or activation
+buttons**, navigation back to Automatic Fixes worked, and the accepted client-dashboard route remained
+operational. This is **founder-supplied authenticated acceptance evidence**, not an automated authenticated
+test.
+
+**The release activated nothing.** No schedule, automation, event rule, AI feature, or tool gate was enabled;
+no script, job, playbook, AI request, or endpoint action ran. `production_ready` stays **false** and the
+surface stays **read-only**. **Historical successful automation runs do not constitute approval**, and
+**enabling any event rule or schedule requires a separate future release authorization** from Mary and
+Frankie. Accepted production remains `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` until another separately
+approved production release.
 
 ## 9. Phase 4A remains incomplete
 
