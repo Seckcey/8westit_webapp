@@ -1,17 +1,20 @@
 # Milepost Core — an 8 West IT, LLC product
 
 Open-source-first RMM (remote monitoring & management) SaaS for the MSP **8 West IT**.
-Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo is PUBLIC.**
+Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo is currently PRIVATE.** The
+secret-handling rules below are absolute regardless of repository visibility — treat every commit as if the
+repository were public.
 
 > **This file contains only permanent rules, boundaries, and gates.**
 > It deliberately contains **no status narrative**. Status claims go stale and were being read as
 > current truth, so they were split out.
 >
-> - **Current verified state → [`docs/PHASE_1A_VERIFIED_CURRENT_STATE.md`](docs/PHASE_1A_VERIFIED_CURRENT_STATE.md)** (authoritative)
+> - **Current phase / release / CI / PR / production status → [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)** (authoritative for current status)
+> - **Historical Phase 1A verified baseline (produced 2026-07-12 — historical evidence, NOT current status) → [`docs/PHASE_1A_VERIFIED_CURRENT_STATE.md`](docs/PHASE_1A_VERIFIED_CURRENT_STATE.md)**
 > - **Historical status (stale, audit only) → [`docs/archive/CLAUDE_STATUS_HISTORY_PRE_PHASE_1A.md`](docs/archive/CLAUDE_STATUS_HISTORY_PRE_PHASE_1A.md)**
 >
-> **Do not add "DONE / LIVE / DEPLOYED" status claims to this file.** Record state in the current-state
-> document, with evidence, using its labels.
+> **Do not add "DONE / LIVE / DEPLOYED" status claims to this file.** Record current status in
+> [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), with evidence, using its labels.
 
 ---
 
@@ -131,7 +134,9 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 ## Hard engineering rules (read before changing code)
 
 - **Never commit `config.php` or any secret** (DB creds, `app_secret`, `service_secret`, RustDesk relay key,
-  AI `api_key`). The repo is PUBLIC. `.gitignore` covers `config.php`, `bin/obj`, `agent/dist`, `*.zip`.
+  AI `api_key`). The repo is currently PRIVATE, but this rule is absolute regardless of repository
+  visibility — treat every commit as if the repository were public. `.gitignore` covers `config.php`,
+  `bin/obj`, `agent/dist`, `*.zip`.
 - **Never commit binaries or installers** — no `.msi`, `.exe`, `.pfx`, `.snk`, DB dumps, logs, or backups.
 - **SQL must be MySQL 8.0.46 (Percona) compatible.** No `ADD COLUMN IF NOT EXISTS` (MariaDB-only — fails live).
   `CREATE TABLE IF NOT EXISTS` is fine. **FK constraint names must be UNIQUE per database** (MySQL 8 enforces

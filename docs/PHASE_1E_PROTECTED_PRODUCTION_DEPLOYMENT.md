@@ -1,13 +1,21 @@
 # Phase 1E — Protected GitHub Production Deployment
 
-**Status: IMPLEMENTED, CONFIGURED, and SUCCESSFULLY USED for the first controlled production bootstrap
-(post-release verified).** The GitHub environment, secrets, SSH key, and HostGator receiver have been
-configured (by Frankie, outside the repo), and a controlled deployment has run and been verified:
+**Status: IMPLEMENTED, CONFIGURED, and used for controlled production deployments (post-release verified).**
+The GitHub environment, secrets, SSH key, and HostGator receiver have been configured (by Frankie, outside
+the repo), and controlled deployments have run and been verified:
 
-> **First controlled bootstrap.** GitHub Actions run **`29347326080`** deployed and post-release-verified
-> accepted production SHA **`596a2906447de0b465c7e665d7930adce124a591`** (historical bootstrap baseline
-> **`5432d572232aef300be20e2a9beeb84886e4b08e`**). Future production deployments start with
-> **`expected_current_sha=596a2906447de0b465c7e665d7930adce124a591`**.
+> **First controlled bootstrap (historical).** GitHub Actions run **`29347326080`** deployed and
+> post-release-verified accepted production SHA **`596a2906447de0b465c7e665d7930adce124a591`** (historical
+> bootstrap baseline **`5432d572232aef300be20e2a9beeb84886e4b08e`**). This is **historical evidence only**;
+> it is **no longer** the current expected production state.
+
+> **Current accepted production (per founder-supplied release evidence).** Production has since advanced to
+> accepted SHA **`f89a31e944fc1a3a58f3990fbef3f2d3da68875b`** — the combined Sprint 2.2 + Phase 4A.2 release.
+> Founder-supplied release evidence: push CI run **`29389948848`**, production audit run **`29390078385`**,
+> and production deployment run **`29390192045`**. **The next production deployment must therefore use
+> `expected_current_sha=f89a31e944fc1a3a58f3990fbef3f2d3da68875b`.** These run IDs and the accepted SHA are
+> recorded from founder-supplied release evidence; the live remote production state file was **not** read or
+> re-read during this documentation correction.
 
 This document remains the design and the operator runbook; the security design, historical limitations, and
 runbook below are unchanged.

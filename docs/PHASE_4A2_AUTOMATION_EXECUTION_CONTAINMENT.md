@@ -166,3 +166,23 @@ Until Phase 4A completes, **no event rule or scheduled task should be re-enabled
 The next Phase 4A slice — reviewing what automation should legitimately be approved for production, and under
 what controls — **requires separate approval** from Mary and Frankie. It is not authorized by this slice, and
 no part of it is started here.
+
+## 8. Release closeout (deployed and visually accepted)
+
+Phase 4A.2 was merged and deployed to production as part of the **combined Sprint 2.2 + Phase 4A.2 release**:
+
+- **Combined release merge / accepted production SHA:** `f89a31e944fc1a3a58f3990fbef3f2d3da68875b`.
+- **Production deployment succeeded** through the protected `deploy-production.yml` path (main-tip +
+  green-push-CI gates, restricted forced-command SSH), applying only the authorized deployable files with a
+  rollback backup and a verified receipt; `config.php` remained byte-identical (SHA-256 unchanged) and
+  `current.sha` advanced atomically to the release SHA.
+- **Automation-containment visual acceptance (founder-supplied):**
+  - the **scheduled-script master switch displayed Off** — the new `automation.scheduled_enabled` key is
+    absent in production and therefore fails closed;
+  - the **event-automation master switch state was displayed truthfully**;
+  - the previously-discovered event rule **remained Off** (contained by hand in Phase 4A.2, not re-enabled);
+  - the schedule and automation **editors contained no Enabled checkbox**, and saves stated the item stays Off;
+  - **no activation occurred** — nothing was switched on during acceptance.
+
+This closeout records a *deployment and visual acceptance*; it is **not** a Phase 4A completion. The follow-on
+review packet is Phase 4A.3 (`docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`).
