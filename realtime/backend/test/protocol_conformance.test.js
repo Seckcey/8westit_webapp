@@ -54,71 +54,169 @@ async function connectAndHello(be, token = 'tok-good') {
   return { agent, welcome };
 }
 
+const SUBPROTOCOL_REPEAT_COUNT = (() => {
+  const configured = process.env.MILEPOST_SUBPROTOCOL_REPEAT_COUNT;
+  const raw = configured === undefined
+    ? (process.env.GITHUB_ACTIONS === 'true' && process.platform === 'linux' ? '100' : '1')
+    : configured;
+  if (!/^[1-9][0-9]*$/.test(raw)) {
+    throw new Error('MILEPOST_SUBPROTOCOL_REPEAT_COUNT must be an integer from 1 through 100');
+  }
+  const count = Number(raw);
+  if (!Number.isSafeInteger(count) || count > 100) {
+    throw new Error('MILEPOST_SUBPROTOCOL_REPEAT_COUNT must be an integer from 1 through 100');
+  }
+  return count;
+})();
+
+async function repeatSubprotocolCase(t, label, run) {
+  for (let iteration = 1; iteration <= SUBPROTOCOL_REPEAT_COUNT; iteration += 1) {
+    await run(iteration);
+  }
+  t.diagnostic(
+    `${label}: ${SUBPROTOCOL_REPEAT_COUNT} consecutive iteration(s) passed with fresh backend instances`
+  );
+}
+
 /**
- * Try to connect with the given subprotocol list and report the outcome.
- * "Rejected" = the handshake failed OR the server closed the socket instead of serving it.
+ * Probe only a missing or unsupported subprotocol. The timer is a failure guard, never an acceptance
+ * criterion: a conformant result is either a handshake failure before open or an opened unsupported
+ * socket closed by the server with protocol-error code 1002.
  */
-function probeSubprotocol(wsUrl, protocols) {
+function probeRejectedSubprotocol(wsUrl, protocols) {
   return new Promise((resolve) => {
     const ws = protocols === undefined ? new WebSocket(wsUrl) : new WebSocket(wsUrl, protocols);
-    const done = (outcome) => {
+    const outcome = {
+      opened: false,
+      negotiated: null,
+      responseProtocol: null,
+      closeCode: null,
+      errorMessage: null,
+      timedOut: false,
+      how: null,
+    };
+    let settled = false;
+    let guard = null;
+    const done = (how) => {
+      if (settled) return;
+      settled = true;
+      if (guard) clearTimeout(guard);
+      outcome.how = how;
       try {
         ws.removeAllListeners();
-        ws.terminate();
+        ws.on('error', () => {});
+        if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) ws.terminate();
       } catch (_) {
         /* ignore */
       }
-      resolve(outcome);
+      resolve(Object.assign({}, outcome));
     };
-    ws.on('error', (err) => done({ rejected: true, how: 'handshake_error', message: err.message }));
-    ws.on('close', (code) => done({ rejected: true, how: 'closed', code }));
+    guard = setTimeout(() => {
+      outcome.timedOut = true;
+      done('guard_timeout');
+    }, 2000);
+    ws.on('upgrade', (response) => {
+      const selected = response.headers['sec-websocket-protocol'];
+      outcome.responseProtocol = Array.isArray(selected) ? selected.join(', ') : (selected || null);
+    });
     ws.on('open', () => {
-      // The handshake succeeded. It is only conformant if the server then closes it.
-      const timer = setTimeout(
-        () => done({ rejected: false, how: 'stayed_open', negotiated: ws.protocol }),
-        1000
-      );
-      ws.on('close', (code) => {
-        clearTimeout(timer);
-        done({ rejected: true, how: 'closed_after_open', code });
-      });
+      outcome.opened = true;
+      outcome.negotiated = ws.protocol || '';
+      if (
+        outcome.negotiated === protocol.SUBPROTOCOL ||
+        outcome.responseProtocol === protocol.SUBPROTOCOL
+      ) {
+        done('supported_protocol_negotiated');
+      }
+    });
+    ws.on('error', (err) => {
+      outcome.errorMessage = err && err.message ? err.message : String(err);
+      if (!outcome.opened) done('handshake_error');
+    });
+    ws.on('close', (code) => {
+      outcome.closeCode = code;
+      if (!outcome.opened && outcome.errorMessage) done('handshake_error');
+      else done(outcome.opened ? 'closed_after_open' : 'closed_before_open');
     });
   });
+}
+
+function assertRejectedSubprotocol(outcome, requestedProtocols, iteration) {
+  const diagnostic = JSON.stringify({ iteration, requestedProtocols, outcome });
+  assert.equal(outcome.timedOut, false, `unsupported socket reached the failure guard: ${diagnostic}`);
+  assert.notEqual(
+    outcome.negotiated,
+    protocol.SUBPROTOCOL,
+    `milepost.v1 was negotiated when it was not requested: ${diagnostic}`
+  );
+  assert.notEqual(
+    outcome.responseProtocol,
+    protocol.SUBPROTOCOL,
+    `the handshake selected milepost.v1 when it was not requested: ${diagnostic}`
+  );
+  assert.notEqual(
+    outcome.closeCode,
+    4408,
+    `subprotocol rejection waited for the unrelated hello deadline: ${diagnostic}`
+  );
+
+  const handshakeFailed = !outcome.opened && Boolean(outcome.errorMessage);
+  const protocolErrorClose =
+    outcome.opened && outcome.negotiated !== protocol.SUBPROTOCOL && outcome.closeCode === 1002;
+  assert.equal(
+    handshakeFailed || protocolErrorClose,
+    true,
+    `unsupported subprotocol produced neither handshake failure nor close 1002: ${diagnostic}`
+  );
 }
 
 // ---------------------------------------------------------------------------
 // 1. The subprotocol is REQUIRED
 // ---------------------------------------------------------------------------
 
-test('the milepost.v1 subprotocol is negotiated and echoed on a good connection', async () => {
-  const be = await bootBackend({ portalHandlers: OK_PORTAL });
-  try {
-    const out = await probeSubprotocol(be.wsUrl, [protocol.SUBPROTOCOL]);
-    assert.equal(out.rejected, false, 'a correct subprotocol must be accepted');
-    assert.equal(out.negotiated, 'milepost.v1', 'the server must echo the pinned subprotocol');
-  } finally {
-    await be.close();
-  }
+test('the milepost.v1 subprotocol is negotiated and echoed on a good connection', async (t) => {
+  await repeatSubprotocolCase(t, 'correct milepost.v1 connection', async (iteration) => {
+    const be = await bootBackend({ portalHandlers: OK_PORTAL });
+    let agent = null;
+    try {
+      ({ agent } = await connectAndHello(be));
+      assert.equal(
+        agent.ws.protocol,
+        protocol.SUBPROTOCOL,
+        `iteration ${iteration}: the server must echo the pinned subprotocol on a usable session`
+      );
+      agent.close();
+      await agent.waitClose();
+    } finally {
+      if (agent) agent.close();
+      await be.close();
+    }
+  });
 });
 
-test('a connection with NO subprotocol is not served (protocol is version-pinned at the handshake)', async () => {
-  const be = await bootBackend({ portalHandlers: OK_PORTAL });
-  try {
-    const out = await probeSubprotocol(be.wsUrl, undefined);
-    assert.equal(out.rejected, true, 'a client that omits milepost.v1 must not get a usable socket');
-  } finally {
-    await be.close();
-  }
+test('a connection with NO subprotocol is not served (protocol is version-pinned at the handshake)', async (t) => {
+  await repeatSubprotocolCase(t, 'missing subprotocol rejection', async (iteration) => {
+    const be = await bootBackend({ portalHandlers: OK_PORTAL });
+    try {
+      const outcome = await probeRejectedSubprotocol(be.wsUrl, undefined);
+      assertRejectedSubprotocol(outcome, [], iteration);
+    } finally {
+      await be.close();
+    }
+  });
 });
 
-test('a connection with the WRONG subprotocol is rejected (a future milepost.v2 must not be served by a v1 server)', async () => {
-  const be = await bootBackend({ portalHandlers: OK_PORTAL });
-  try {
-    const out = await probeSubprotocol(be.wsUrl, ['milepost.v2']);
-    assert.equal(out.rejected, true, 'an unknown protocol version must not be served');
-  } finally {
-    await be.close();
-  }
+test('a connection with the WRONG subprotocol is rejected (a future milepost.v2 must not be served by a v1 server)', async (t) => {
+  await repeatSubprotocolCase(t, 'wrong subprotocol rejection', async (iteration) => {
+    const be = await bootBackend({ portalHandlers: OK_PORTAL });
+    try {
+      const requested = ['milepost.v2'];
+      const outcome = await probeRejectedSubprotocol(be.wsUrl, requested);
+      assertRejectedSubprotocol(outcome, requested, iteration);
+    } finally {
+      await be.close();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

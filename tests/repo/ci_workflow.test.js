@@ -285,6 +285,38 @@ function extractShellcheckScripts(block) {
   return scripts;
 }
 
+/** Remove exactly one complete, single-quoted expected_scripts entry without assuming LF line endings. */
+function removeExpectedShellcheckScriptEntry(source, scriptPath) {
+  assert.equal(typeof source, 'string', 'the ShellCheck mutation source must be text');
+  assert.equal(typeof scriptPath, 'string', 'the ShellCheck mutation path must be text');
+
+  const escapedScriptPath = scriptPath.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+  const exactEntryLine = new RegExp(
+    "^[ \\t]*'" + escapedScriptPath + "'[ \\t]*\\r?\\n",
+    'gm'
+  );
+  const matches = [...source.matchAll(exactEntryLine)];
+  assert.equal(
+    matches.length,
+    1,
+    'expected exactly one complete quoted array-entry line for ' + scriptPath
+  );
+
+  const mutated = source.replace(exactEntryLine, '');
+  assert.notEqual(mutated, source, 'the ShellCheck script-list mutation must alter its fixture');
+  assert.equal(
+    source.length - mutated.length,
+    matches[0][0].length,
+    'the ShellCheck script-list mutation must remove exactly one intended line'
+  );
+  assert.equal(
+    [...mutated.matchAll(exactEntryLine)].length,
+    0,
+    'the exact ShellCheck script-list entry must be absent after mutation'
+  );
+  return mutated;
+}
+
 /**
  * Evaluate the reproducible ShellCheck job as a security contract. This same detector is exercised against
  * deliberate mutations below so the guard cannot become a collection of unproved regular expressions.
@@ -707,13 +739,62 @@ test('ShellCheck guard self-test catches pin, checksum, order, list, masking, an
   const safe = jobBlock(CODE, 'shellcheck');
   assert.ok(safe.length > 0, 'the separate shellcheck job must exist before its mutations can be tested');
 
+  const omittedScript = 'tools/deploy/verify_archive.sh';
+  const normalizedLfSafe = safe.replace(/\r\n/g, '\n');
+  const normalizedCrlfSafe = normalizedLfSafe.replace(/\n/g, '\r\n');
+  const exactLfEntry = "            '" + omittedScript + "'\n";
+  const similarlyNamedLfEntry = "            '" + omittedScript + ".bak'\n";
+
+  assert.ok(!normalizedLfSafe.includes('\r\n'), 'the LF mutation fixture must contain only LF line endings');
+  assert.equal(
+    normalizedCrlfSafe.replace(/\r\n/g, '\n'),
+    normalizedLfSafe,
+    'the CRLF mutation fixture must be the same ShellCheck block with normalized CRLF line endings'
+  );
+
+  const omittedFromLf = removeExpectedShellcheckScriptEntry(normalizedLfSafe, omittedScript);
+  const omittedFromCrlf = removeExpectedShellcheckScriptEntry(normalizedCrlfSafe, omittedScript);
+  assert.notEqual(omittedFromLf, normalizedLfSafe, 'the LF mutation must alter the safe fixture');
+  assert.notEqual(omittedFromCrlf, normalizedCrlfSafe, 'the CRLF mutation must alter the safe fixture');
+  assert.ok(
+    shellcheckGateViolations(omittedFromLf).includes('script-list'),
+    'the real ShellCheck detector must reject the LF script-list mutation'
+  );
+  assert.ok(
+    shellcheckGateViolations(omittedFromCrlf).includes('script-list'),
+    'the real ShellCheck detector must reject the CRLF script-list mutation'
+  );
+
+  assert.throws(
+    () => removeExpectedShellcheckScriptEntry(normalizedLfSafe, 'tools/deploy/not-present.sh'),
+    /expected exactly one complete quoted array-entry line/,
+    'a missing expected-script entry must be rejected'
+  );
+  const duplicateEntryFixture = normalizedLfSafe.replace(exactLfEntry, exactLfEntry + exactLfEntry);
+  assert.notEqual(duplicateEntryFixture, normalizedLfSafe, 'the duplicate-entry fixture must be synthetic');
+  assert.throws(
+    () => removeExpectedShellcheckScriptEntry(duplicateEntryFixture, omittedScript),
+    /expected exactly one complete quoted array-entry line/,
+    'duplicate expected-script entries must be rejected'
+  );
+  const similarlyNamedFixture = normalizedLfSafe.replace(
+    exactLfEntry,
+    similarlyNamedLfEntry + exactLfEntry
+  );
+  const similarlyNamedMutation = removeExpectedShellcheckScriptEntry(similarlyNamedFixture, omittedScript);
+  assert.ok(
+    similarlyNamedMutation.includes(similarlyNamedLfEntry),
+    'a similarly named script entry must remain untouched'
+  );
+
   const mutations = [
     ['floating or wrong version', safe.replace("shellcheck_version='0.11.0'", "shellcheck_version='latest'"), 'version-pin'],
     ['wrong checksum', safe.replace(SHELLCHECK_SHA256, '0'.repeat(64)), 'checksum'],
     ['checksum after extraction', safe.replace('sha256sum --check --strict',
       'tar -xJf "$archive" -C "$work_dir"; sha256sum --check --strict'), 'verification-order'],
     ['HTTPS redirect restriction removed', safe.replace("--proto-redir '=https'", '--proto-redir =all'), 'https-only-download'],
-    ['one script omitted', safe.replace("            'tools/deploy/verify_archive.sh'\n", ''), 'script-list'],
+    ['one script omitted from normalized LF', omittedFromLf, 'script-list'],
+    ['one script omitted from normalized CRLF', omittedFromCrlf, 'script-list'],
     ['git parity check removed', safe.replace('git ls-files -z', 'printf'), 'tracked-list-parity'],
     ['tracked count comparison weakened', safe.replace(
       'if [ "${#tracked_scripts[@]}" -ne "${#expected_scripts[@]}" ]; then',
