@@ -124,6 +124,56 @@ function mp_set_row_enabled(string $table, int $id, bool $on): array
     } catch (Throwable $e) { return $fail; }
 }
 
+/**
+ * PURE pre-flight validation for an autonomous enqueue from a locked, approved script snapshot. No database,
+ * no I/O — so it is exhaustively testable. Returns ['ok'=>true] when the snapshot + target are runnable, or
+ * ['ok'=>false,'reason'=>'malformed'] for a non-positive locked script id, a non-positive agent id, a
+ * non-runnable platform or language (only powershell/cmd run on the Windows agent), or a missing body field.
+ * mp_enqueue_locked_script() defers to this so a single source of truth governs runnability.
+ */
+function mp_enqueue_precheck(array $script, int $agentId): array
+{
+    $bad = ['ok' => false, 'reason' => 'malformed'];
+    if ((int)($script['id'] ?? 0) <= 0) return $bad;                                  // require a positive locked script id
+    if ($agentId <= 0)                  return $bad;                                  // require a positive agent id
+    $platform = (string)($script['platform'] ?? ($script['language'] ?? ''));
+    if (!in_array($platform, ['powershell', 'cmd'], true))                           return $bad;   // runnable platform
+    if (!in_array((string)($script['language'] ?? ''), ['powershell', 'cmd'], true)) return $bad;   // runnable language
+    if (!array_key_exists('body', $script)) return $bad;                             // the body field must exist
+    return ['ok' => true, 'reason' => null];
+}
+
+/**
+ * Phase 4A.4 — AUTONOMOUS-ONLY job enqueue from an ALREADY-LOCKED, ALREADY-APPROVED script snapshot, using the
+ * PDO supplied by the guarded transaction (never db(), never a refetch), so the exact approved revision is the
+ * one dispatched. It validates the snapshot + target via mp_enqueue_precheck(), inserts the job with the
+ * snapshot's language + body, REQUIRES a positive job id, then increments run_count and CONFIRMS the update
+ * affected the locked script row. Returns a STRUCTURED result — never 0, never a partial commit:
+ *   • success → ['ok'=>true,  'job_id'=><positive id>]
+ *   • failure → ['ok'=>false, 'reason'=>'malformed'|'internal_error']
+ * Every invalid or incomplete case returns failure; the caller rolls the whole transaction back so no job,
+ * run_count increment, schedule claim, or reservation survives a failed enqueue. No database detail is ever
+ * exposed. The MANUAL runner script_run_on_agent() below is unchanged (byte-identical to main) and is what
+ * human "Run saved script" actions use.
+ */
+function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
+{
+    $pre = mp_enqueue_precheck($script, $agentId);
+    if (empty($pre['ok'])) return ['ok' => false, 'reason' => (string)($pre['reason'] ?? 'malformed')];
+    try {
+        $ins = $pdo->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
+        $ins->execute([$agentId, null, (string)$script['language'], (string)($script['body'] ?? '')]);
+        $jid = (int)$pdo->lastInsertId();
+        if ($jid <= 0) return ['ok' => false, 'reason' => 'internal_error'];             // require a positive job id
+        $upd = $pdo->prepare('UPDATE scripts SET run_count=run_count+1 WHERE id=?');
+        $upd->execute([(int)$script['id']]);
+        if ($upd->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error']; // run-count update must hit the locked row
+        return ['ok' => true, 'job_id' => $jid];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'reason' => 'internal_error'];   // never a driver/PDO message
+    }
+}
+
 function scripts_list(): array
 {
     try {
@@ -310,15 +360,30 @@ function schedule_delete(int $id): void
 }
 
 /**
- * The ONLY way a schedule becomes enabled (Phase 4A.2). Returns ['ok'=>bool,'error'=>?string] — truthful,
- * never a silent swallow, so the caller can only report success when the row really reached that state.
+ * The ONLY way a schedule becomes enabled (Phase 4A.2 + Phase 4A.4). Returns ['ok'=>bool,'changed'=>bool,
+ * 'error'=>?string] — truthful, never a silent swallow, so the caller can only report success when the row
+ * really reached that state.
  *
- * Turning ON is REFUSED before any mutation unless the scheduled-script master gate is on. Turning OFF is
- * always permitted, regardless of the gate.
+ * Turning ON is REFUSED before any mutation unless (1) the scheduled-script master gate is on AND (2) the
+ * exact current schedule and its referenced script are production-approved (version-bound, Phase 4A.4).
+ * A same-state ON still runs both checks, so a stale/rejected/unapproved row can never report "already on".
+ * Turning OFF is ALWAYS permitted and consults neither the master gate meaningfully nor approval storage —
+ * containment must never be blocked.
  */
 function schedule_set_enabled(int $id, bool $on): array
 {
     $d = mp_toggle_decision('schedule', $on, scheduled_scripts_enabled());
-    if (!$d['ok']) return $d;                       // refused — the row is NOT touched
-    return mp_set_row_enabled('script_schedules', $id, $on);
+    if (!$d['ok']) return $d;                       // refused (master gate off) — the row is NOT touched
+    if (!$on) return mp_set_row_enabled('script_schedules', $id, false);   // OFF: unconditional containment
+    // ON: Phase 4A.4 ATOMICITY — lock the exact current schedule + referenced script + decisions, confirm
+    // BOTH approved UNDER LOCK, and apply the conditional enable + read-back INSIDE the SAME transaction (via
+    // the transactionally-stable approval context), so no edit or rejection can slip between the approval
+    // check and the enablement. A same-state ON still revalidates under lock. Fail closed if the approval
+    // library is unavailable.
+    if (!function_exists('automation_approval_guarded')) {
+        return ['ok' => false, 'changed' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
+    }
+    return automation_approval_guarded('schedule', $id, static function (array $ctx): array {
+        return mp_set_row_enabled('script_schedules', (int)$ctx['subject']['id'], true);
+    });
 }

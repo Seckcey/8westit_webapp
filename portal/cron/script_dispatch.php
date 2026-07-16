@@ -2,9 +2,11 @@
 /**
  * Milepost — Phase 4 (Automation), increment 2: scheduled-script dispatcher (CLI-only, every 1 min).
  *
- * Fires each enabled, DUE script_schedule → enqueues one job per in-scope agent (via
- * script_run_on_agent, created_by NULL = system), then stamps last_run_at. Reuses the increment-1
- * script library + the existing agent job pipeline — no agent change.
+ * Fires each enabled, DUE script_schedule → enqueues one job per in-scope agent from the APPROVED, LOCKED
+ * script snapshot (mp_enqueue_locked_script, created_by NULL = system) and claims last_run_at, all inside one
+ * transactional approval context per schedule (Phase 4A.4), so the exact approved revision is the one
+ * dispatched. Reuses the existing agent job pipeline — no agent change. The manual "Run saved script" path
+ * (script_run_on_agent) is separate and unchanged.
  *
  * cPanel cron (every minute):
  *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/cron/script_dispatch.php >/dev/null 2>&1
@@ -18,6 +20,11 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../lib/scripts.php';
+// Phase 4A.4 — version-bound approval library (defense-in-depth for autonomous dispatch). Loaded with an
+// is_file() guard so the hermetic containment tests, which copy this dispatcher WITHOUT the approval
+// library, do not fail at include time; when it is absent every due schedule fails closed below.
+$mpApprovalLib = __DIR__ . '/../lib/automation_approval.php';
+if (is_file($mpApprovalLib)) require_once $mpApprovalLib;
 
 $line  = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
@@ -30,38 +37,68 @@ if (!scheduled_scripts_enabled()) {
     exit(0);
 }
 
-$pdo   = db();
-$now   = gmdate('Y-m-d H:i:s');
-$nowTs = strtotime($now . ' UTC');
+// SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, rule key,
+// fingerprint, note, payload, SQL/PDO error, or stack trace.
+$counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
+           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'internal_error' => 0];
+$bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
+$hadError = false;
 
-$scheds = $pdo->query('SELECT * FROM script_schedules WHERE is_enabled=1')->fetchAll();
-$line('enabled schedules: ' . count($scheds));
+try {
+    $pdo   = db();
+    $nowTs = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
+    // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
+    $scheds = $pdo->query('SELECT * FROM script_schedules WHERE is_enabled=1')->fetchAll();
 
-foreach ($scheds as $s) {
-    try {
-        if (!schedule_is_due($s, $nowTs)) continue;
+    foreach ($scheds as $listRow) {
+        if (!schedule_is_due($listRow, $nowTs)) continue;                 // cheap pre-filter (list row, non-authoritative)
+        if (!function_exists('automation_approval_guarded')) { $bump('storage_unavailable'); continue; }
 
-        // Claim this schedule atomically BEFORE dispatching: stamp last_run_at only if it still holds
-        // the value we read. A concurrent/overlapping cron tick that saw the same last_run_at loses the
-        // race (rowCount 0) and skips, so the schedule dispatches exactly once per due window.
-        $prev = $s['last_run_at'];
-        if ($prev === null) {
-            $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL');
-            $claim->execute([$now, (int)$s['id']]);
-        } else {
-            $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=?');
-            $claim->execute([$now, (int)$s['id'], $prev]);
-        }
-        if ($claim->rowCount() !== 1) { $line("schedule {$s['id']} already claimed by another tick — skip"); continue; }
-
-        $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
-        $n = 0;
-        foreach ($agents as $aid) {
-            if (script_run_on_agent((int)$s['script_id'], $aid, null) > 0) $n++;
-        }
-        $line("schedule {$s['id']} ({$s['recurrence']}) fired on $n agent(s)");
-    } catch (Throwable $e) {
-        $line("schedule {$s['id']} error: " . $e->getMessage());
+        // Phase 4A.4 ATOMICITY — one transactionally-stable approval context per due schedule. It re-fetches
+        // and LOCKS the current schedule + referenced script + decisions, confirms BOTH approved UNDER LOCK,
+        // and runs the claim + dispatch INSIDE the same transaction so the exact approved revision is the one
+        // dispatched. On any refusal or failure the whole transaction rolls back — NO last_run_at claim, NO
+        // job, NO run_count. The claim, all jobs, and run_count updates commit together.
+        $res = automation_approval_guarded('schedule', (int)$listRow['id'], static function (array $ctx) use ($nowTs): array {
+            $pdo = $ctx['pdo'];
+            $s   = $ctx['subject'];                                       // locked current row
+            if (empty($s['is_enabled']))      return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
+            if (!scheduled_scripts_enabled()) return ['ok' => false, 'reason' => 'storage_unavailable']; // master gate flipped off
+            if (!schedule_is_due($s, $nowTs)) return ['ok' => false, 'reason' => 'skipped'];             // no longer due (edited)
+            // Resolve the current in-scope, non-archived targets from the LOCKED schedule row BEFORE claiming.
+            // A zero-target schedule must NOT claim last_run_at and must NOT be counted as fired: return skipped
+            // so the whole transaction rolls back (no claim, no job, no run_count, last_run_at unchanged).
+            $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
+            if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
+            // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
+            $now  = gmdate('Y-m-d H:i:s', $nowTs);
+            $prev = $s['last_run_at'];
+            if ($prev === null) { $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL'); $claim->execute([$now, (int)$s['id']]); }
+            else                { $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=?');       $claim->execute([$now, (int)$s['id'], $prev]); }
+            if ($claim->rowCount() !== 1)     return ['ok' => false, 'reason' => 'skipped'];             // claimed by another tick
+            // Dispatch to every target using the LOCKED script snapshot (no refetch), all inside this txn, and
+            // COUNT the confirmed successful enqueues. Every enqueue must SUCCEED: a non-runnable locked snapshot
+            // or any insert/run-count failure returns a failed protected result, so automation_approval_guarded
+            // rolls the ENTIRE transaction back — the last_run_at claim, every job already inserted this tick, and
+            // every run_count increment. Atomic all-or-nothing for a multi-agent schedule; the schedule is
+            // reported fired ONLY when at least one autonomous job was actually created.
+            $made = 0;
+            foreach ($agents as $aid) {
+                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid);
+                if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
+                $made++;
+            }
+            if ($made < 1) return ['ok' => false, 'reason' => 'skipped'];                                  // no job created → never fired
+            return ['ok' => true, 'reason' => 'fired'];
+        });
+        $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
     }
+} catch (Throwable $e) {
+    $bump('internal_error');   // safe aggregate only — no driver/PDO message or stack trace is ever printed
+    $hadError = true;
 }
-$line('done.');
+
+$parts = [];
+foreach ($counts as $k => $v) { if ($v > 0) $parts[] = $k . '=' . $v; }
+$line('done. ' . ($parts ? implode(', ', $parts) : 'nothing due'));
+exit($hadError ? 1 : 0);   // a top-level failure (e.g. DB unreachable) exits non-zero, without leaking details

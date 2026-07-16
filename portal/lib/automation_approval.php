@@ -1,0 +1,727 @@
+<?php
+/**
+ * Milepost — Phase 4A.4: Version-Bound Automation Approval Gate.
+ *
+ * A separate, EXPLICIT, VERSION-BOUND production-approval layer for autonomous automation. Approval is one
+ * prerequisite among several (master switch, individual enablement, AI review); it never, on its own, turns
+ * anything on, creates a job, runs a script, invokes AI, contacts an endpoint, or makes anything
+ * production_ready.
+ *
+ * SAFETY MODEL (fail closed):
+ *   - Approval is bound to the EXACT current material revision via a canonical, deterministic SHA-256
+ *     fingerprint over an explicitly-ordered whitelist of material fields. Editing any material field
+ *     changes the fingerprint, so a decision recorded for an older fingerprint can NEVER authorize the new
+ *     revision. Approval never survives a changed script body — the script fingerprint binds a hash of the
+ *     body, and the schedule/automation fingerprint binds the script fingerprint.
+ *   - Only the state `approved` (newest decision for the current fingerprint is 'approved') satisfies the
+ *     prerequisite. Missing storage, query failure, malformed data, a missing reference, a stale fingerprint,
+ *     an unknown decision value, or an AI script still awaiting AI review ALL fail closed for turning ON and
+ *     for autonomous dispatch.
+ *   - The raw script body NEVER enters a fingerprint input verbatim, the decision record, an audit line, or
+ *     a returned snapshot — only its normalized SHA-256.
+ *
+ * This library requires ONLY bootstrap.php (db/cfg/e). It deliberately does NOT require scripts.php or
+ * automation.php: the hermetic containment tests copy those files WITHOUT this one, so they must never hard-
+ * require it. The pure helpers take injected arrays and are exhaustively testable without a database; the DB
+ * wrappers fetch subject/decision rows with self-contained generic queries and fail closed on any error.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/bootstrap.php';
+
+/* ── Fixed, safe approval-state model. Only APPROVED satisfies the production-approval prerequisite. ─── */
+const MP_APPROVAL_APPROVED          = 'approved';
+const MP_APPROVAL_REJECTED          = 'rejected';
+const MP_APPROVAL_UNREVIEWED        = 'unreviewed';
+const MP_APPROVAL_STALE             = 'stale';
+const MP_APPROVAL_MISSING_REFERENCE = 'missing_reference';
+const MP_APPROVAL_AI_REVIEW         = 'ai_review_required';
+const MP_APPROVAL_STORAGE           = 'storage_unavailable';
+const MP_APPROVAL_MALFORMED         = 'malformed';
+
+/** The complete, fixed set of approval states. */
+function automation_approval_states(): array
+{
+    return [
+        MP_APPROVAL_APPROVED, MP_APPROVAL_REJECTED, MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE,
+        MP_APPROVAL_MISSING_REFERENCE, MP_APPROVAL_AI_REVIEW, MP_APPROVAL_STORAGE, MP_APPROVAL_MALFORMED,
+    ];
+}
+
+/* ── Canonical fingerprints (PURE, deterministic across PHP processes). ────────────────────────────── */
+
+/**
+ * Hash an EXPLICITLY ORDERED list of [key, scalar] pairs to a lowercase SHA-256. Determinism is guaranteed
+ * by: the fixed order built by the caller (never the input array's insertion order), explicit scalar casts
+ * (no locale/number formatting), and JSON encoding that escapes newlines/unicode so no CRLF/LF or encoding
+ * difference can perturb the structure. Returns '' if the structure cannot be encoded (→ treated as
+ * malformed / fail-closed by the state layer). Never emits a raw script body — callers pass a body HASH.
+ */
+function mp_approval_canon(array $orderedPairs): string
+{
+    $out = [];
+    foreach ($orderedPairs as $pair) {
+        $k = (string)$pair[0];
+        $v = $pair[1];
+        if (is_bool($v))       $v = $v ? '1' : '0';
+        elseif ($v === null)   $v = "\x00null";        // unambiguous, stable null marker
+        elseif (is_int($v))    $v = (string)$v;
+        else                   $v = (string)$v;
+        $out[] = [$k, $v];
+    }
+    $json = json_encode($out, JSON_UNESCAPED_SLASHES);
+    if ($json === false) return '';
+    return hash('sha256', $json);
+}
+
+/** SHA-256 of a script body with line endings normalized to LF, so a pure CRLF/LF re-encoding is not material. */
+function mp_approval_body_hash(string $body): string
+{
+    return hash('sha256', str_replace(["\r\n", "\r"], "\n", $body));
+}
+
+/**
+ * Script fingerprint — binds identity, version, language, platform, risk, AI/review provenance, and a HASH
+ * of the exact body. Returns '' (→ malformed) when the row lacks an id or a body key.
+ */
+function automation_approval_script_fingerprint(array $s): string
+{
+    if ((int)($s['id'] ?? 0) <= 0)   return '';
+    if (!array_key_exists('body', $s)) return '';
+    return mp_approval_canon([
+        ['t', 'script'],
+        ['id', (int)$s['id']],
+        ['version', (int)($s['version'] ?? 0)],
+        ['language', (string)($s['language'] ?? '')],
+        ['platform', (string)($s['platform'] ?? ($s['language'] ?? ''))],
+        ['risk_level', (!isset($s['risk_level']) || $s['risk_level'] === null) ? '' : (string)$s['risk_level']],
+        ['generated_by_ai', !empty($s['generated_by_ai']) ? 1 : 0],
+        ['review_required', !empty($s['review_required']) ? 1 : 0],
+        ['ai_review_status', (string)($s['ai_review_status'] ?? 'none')],
+        ['body_sha256', mp_approval_body_hash((string)$s['body'])],
+    ]);
+}
+
+/** Schedule fingerprint — binds the schedule's material fields AND the exact current script fingerprint. */
+function automation_approval_schedule_fingerprint(array $sc, string $scriptFp): string
+{
+    if ((int)($sc['id'] ?? 0) <= 0) return '';
+    if ($scriptFp === '')           return '';
+    return mp_approval_canon([
+        ['t', 'schedule'],
+        ['id', (int)$sc['id']],
+        ['script_id', (int)($sc['script_id'] ?? 0)],
+        ['script_fp', $scriptFp],
+        ['name', (string)($sc['name'] ?? '')],
+        ['scope_type', (string)($sc['scope_type'] ?? '')],
+        ['scope_id', (!isset($sc['scope_id']) || $sc['scope_id'] === null) ? '' : (string)(int)$sc['scope_id']],
+        ['recurrence', (string)($sc['recurrence'] ?? '')],
+        ['interval_min', (!isset($sc['interval_min']) || $sc['interval_min'] === null) ? '' : (string)(int)$sc['interval_min']],
+        ['at_time', (!isset($sc['at_time']) || $sc['at_time'] === null) ? '' : (string)$sc['at_time']],
+        ['dow', (!isset($sc['dow']) || $sc['dow'] === null) ? '' : (string)(int)$sc['dow']],
+    ]);
+}
+
+/** Automation fingerprint — binds the automation's material fields AND the exact current script fingerprint. */
+function automation_approval_automation_fingerprint(array $au, string $scriptFp): string
+{
+    if ((int)($au['id'] ?? 0) <= 0) return '';
+    if ($scriptFp === '')           return '';
+    return mp_approval_canon([
+        ['t', 'automation'],
+        ['id', (int)$au['id']],
+        ['script_id', (int)($au['script_id'] ?? 0)],
+        ['script_fp', $scriptFp],
+        ['name', (string)($au['name'] ?? '')],
+        ['match_rule', (string)($au['match_rule'] ?? '')],
+        ['match_severity', (string)($au['match_severity'] ?? '')],
+        ['scope_type', (string)($au['scope_type'] ?? '')],
+        ['scope_id', (!isset($au['scope_id']) || $au['scope_id'] === null) ? '' : (string)(int)$au['scope_id']],
+        ['cooldown_min', (string)(int)($au['cooldown_min'] ?? 0)],
+        ['max_per_day', (string)(int)($au['max_per_day'] ?? 0)],
+    ]);
+}
+
+/* ── Decision resolution + state (PURE, injected). ────────────────────────────────────────────────── */
+
+/**
+ * Resolve the newest decision for the EXACT current fingerprint. $decisions is the subject's full decision
+ * list (each an array with id/fingerprint/decision); null means storage is unavailable. Returns one of
+ * approved | rejected | unreviewed | stale | malformed | storage_unavailable. An unknown decision value on
+ * the newest matching row fails closed as malformed.
+ */
+function automation_approval_resolve(?array $decisions, string $currentFp): string
+{
+    if ($decisions === null) return MP_APPROVAL_STORAGE;
+    if ($currentFp === '')   return MP_APPROVAL_MALFORMED;
+    if (count($decisions) === 0) return MP_APPROVAL_UNREVIEWED;
+
+    $bestId = -1;
+    $bestDecision = null;
+    foreach ($decisions as $d) {
+        if (!is_array($d)) return MP_APPROVAL_MALFORMED;
+        $fp = (string)($d['fingerprint'] ?? '');
+        if ($fp === '' || !hash_equals($currentFp, $fp)) continue;
+        $id = (int)($d['id'] ?? 0);
+        if ($id > $bestId) { $bestId = $id; $bestDecision = (string)($d['decision'] ?? ''); }
+    }
+    if ($bestId < 0) return MP_APPROVAL_STALE;              // decisions exist, but none for the current revision
+    if ($bestDecision === 'approved') return MP_APPROVAL_APPROVED;
+    if ($bestDecision === 'rejected') return MP_APPROVAL_REJECTED;
+    return MP_APPROVAL_MALFORMED;                           // unknown decision value → fail closed
+}
+
+/** PURE: an AI-generated script that requires AI review and is NOT yet AI-approved (fails closed). */
+function automation_approval_ai_blocked(array $s): bool
+{
+    return !empty($s['generated_by_ai'])
+        && !empty($s['review_required'])
+        && (string)($s['ai_review_status'] ?? 'none') !== 'approved';
+}
+
+/**
+ * PURE script approval STATE. Priority (most specific / most blocking first): missing reference → malformed
+ * fingerprint → storage unavailable → an explicit current-fingerprint 'rejected' → an AI script still
+ * awaiting AI review (ai_review_required, which can never be 'approved') → otherwise the decision state
+ * (approved | unreviewed | stale). Only MP_APPROVAL_APPROVED permits use.
+ */
+function automation_approval_script_state(?array $script, ?array $decisions): string
+{
+    if ($script === null) return MP_APPROVAL_MISSING_REFERENCE;
+    $fp = automation_approval_script_fingerprint($script);
+    if ($fp === '')        return MP_APPROVAL_MALFORMED;
+    if ($decisions === null) return MP_APPROVAL_STORAGE;
+
+    $state = automation_approval_resolve($decisions, $fp);
+    if ($state === MP_APPROVAL_MALFORMED) return MP_APPROVAL_MALFORMED;
+    if ($state === MP_APPROVAL_REJECTED)  return MP_APPROVAL_REJECTED;
+    if (automation_approval_ai_blocked($script)) return MP_APPROVAL_AI_REVIEW;
+    return $state;                                          // approved | unreviewed | stale
+}
+
+/**
+ * PURE schedule/automation approval STATE — the SUBJECT'S OWN decision state (the referenced-script state is
+ * checked separately by the gate). Missing subject or missing referenced script → missing_reference.
+ */
+function automation_approval_subject_state(string $kind, ?array $subject, ?array $script, ?array $subjectDecisions): string
+{
+    if ($subject === null) return MP_APPROVAL_MISSING_REFERENCE;
+    if ($script === null)  return MP_APPROVAL_MISSING_REFERENCE;
+    $scriptFp = automation_approval_script_fingerprint($script);
+    if ($scriptFp === '') return MP_APPROVAL_MALFORMED;
+    $subjFp = $kind === 'schedule'
+        ? automation_approval_schedule_fingerprint($subject, $scriptFp)
+        : automation_approval_automation_fingerprint($subject, $scriptFp);
+    if ($subjFp === '') return MP_APPROVAL_MALFORMED;
+    if ($subjectDecisions === null) return MP_APPROVAL_STORAGE;
+
+    $state = automation_approval_resolve($subjectDecisions, $subjFp);
+    if ($state === MP_APPROVAL_MALFORMED) return MP_APPROVAL_MALFORMED;
+    return $state;                                          // approved | rejected | unreviewed | stale
+}
+
+/* ── Enable/dispatch gate + safe messaging (PURE). ─────────────────────────────────────────────────── */
+
+/** PURE: map a state to a safe aggregate reason bucket for cron output and refusal messaging. */
+function automation_approval_reason_bucket(string $state): string
+{
+    switch ($state) {
+        case MP_APPROVAL_APPROVED:          return 'approved';
+        case MP_APPROVAL_STORAGE:           return 'storage_unavailable';
+        case MP_APPROVAL_MISSING_REFERENCE: return 'missing_reference';
+        case MP_APPROVAL_STALE:             return 'stale';
+        case MP_APPROVAL_MALFORMED:         return 'malformed';
+        default:                            return 'approval_blocked';  // rejected | unreviewed | ai_review_required | unknown
+    }
+}
+
+/** PURE safe operator refusal message for a reason bucket — never a fingerprint, body, config, or DB detail. */
+function automation_approval_refusal(string $bucket): string
+{
+    switch ($bucket) {
+        case 'stale':
+            return 'This item changed since it was last approved. An administrator must approve the exact current revision on the Automation Approvals page before it can be turned on.';
+        case 'missing_reference':
+            return 'This item or its referenced script is missing, so it cannot be turned on.';
+        case 'storage_unavailable':
+            return 'Approval status is currently unavailable, so turning this on is refused. Try again once approval storage is reachable.';
+        case 'malformed':
+            return 'This item could not be validated for approval, so turning it on is refused.';
+        default: // approval_blocked
+            return "This item's current revision is not production-approved. An administrator must approve the exact current revision on the Automation Approvals page before it can be turned on.";
+    }
+}
+
+/**
+ * PURE enable/dispatch gate. Permitted ONLY when BOTH the subject and its referenced script are 'approved';
+ * everything else fails closed. The master switch is enforced SEPARATELY by the caller (mp_toggle_decision
+ * for the toggle, the top-of-cron master gate for dispatch), so this governs the version-bound approval
+ * prerequisites only. Returns ['ok'=>bool,'reason'=>bucket,'error'=>?string].
+ */
+function automation_approval_gate(string $subjectState, string $scriptState): array
+{
+    if ($subjectState === MP_APPROVAL_APPROVED && $scriptState === MP_APPROVAL_APPROVED) {
+        return ['ok' => true, 'reason' => 'approved', 'error' => null];
+    }
+    $blocking = $subjectState !== MP_APPROVAL_APPROVED ? $subjectState : $scriptState;
+    $bucket   = automation_approval_reason_bucket($blocking);
+    return ['ok' => false, 'reason' => $bucket, 'error' => automation_approval_refusal($bucket)];
+}
+
+/**
+ * PURE: the EFFECTIVE approval prerequisite of a schedule/automation, combining its OWN state with its
+ * referenced-script state. It is 'approved' ONLY when BOTH are approved; otherwise it surfaces the blocking
+ * state (the subject's if the subject is not approved, else the script's). The UI uses this so an "Approved"
+ * badge can never appear while the referenced script is rejected/unreviewed/stale/AI-blocked/missing/etc.
+ */
+function automation_approval_effective_state(string $subjectState, string $scriptState): string
+{
+    if ($subjectState === MP_APPROVAL_APPROVED && $scriptState === MP_APPROVAL_APPROVED) return MP_APPROVAL_APPROVED;
+    return $subjectState !== MP_APPROVAL_APPROVED ? $subjectState : $scriptState;
+}
+
+/** PURE: a short, safe human label for a state (badges/history) — no sensitive content. */
+function automation_approval_label(string $state): string
+{
+    switch ($state) {
+        case MP_APPROVAL_APPROVED:          return 'Approved';
+        case MP_APPROVAL_REJECTED:          return 'Rejected';
+        case MP_APPROVAL_UNREVIEWED:        return 'Not reviewed';
+        case MP_APPROVAL_STALE:             return 'Changed since approval';
+        case MP_APPROVAL_MISSING_REFERENCE: return 'Reference missing';
+        case MP_APPROVAL_AI_REVIEW:         return 'AI review required';
+        case MP_APPROVAL_STORAGE:           return 'Approval status unavailable';
+        case MP_APPROVAL_MALFORMED:         return 'Cannot be validated';
+        default:                            return 'Unknown';
+    }
+}
+
+/* ── Approval-vs-activation separation + truthful success copy (PURE). ─────────────────────────────── */
+
+/**
+ * PURE activation-safety guard for a decision. An approval must NEVER itself be the step that completes the
+ * prerequisites for an already-live item; recording it is one prerequisite, never the activation. Returns a
+ * SAFE refusal message when an APPROVAL must be refused, or null when the decision may proceed.
+ *
+ *   - REJECTION ($decision !== 'approved') is ALWAYS permitted — it safely blocks execution, so it is allowed
+ *     even while the subject is On.
+ *   - Approving a schedule/automation is refused while the subject row is On ($subjectEnabled === 1): turn it
+ *     Off, review it, approve it, then use the separate Turn on action.
+ *   - Approving a SCRIPT is refused while any enabled schedule/automation still references it
+ *     ($enabledReferencingCount > 0): those referencing items must be turned Off first.
+ *
+ * The caller evaluates this from LOCKED rows (the subject's is_enabled, a COUNT of enabled referencing rows),
+ * so a concurrent ON toggle — which needs the same locked script row through automation_approval_guarded —
+ * either waits for this transaction and then performs its own fully-revalidated activation, or fails closed.
+ */
+function mp_approval_activation_guard(string $kind, string $decision, int $subjectEnabled, int $enabledReferencingCount): ?string
+{
+    if ($decision !== 'approved') return null;   // rejection safely blocks execution — always allowed
+    if ($kind === 'script') {
+        if ($enabledReferencingCount > 0) {
+            return 'This script is referenced by a schedule or automatic fix that is currently On. Turn those Off first, then approve this script — approving must not be the step that lets a live item run.';
+        }
+        return null;
+    }
+    // schedule | automation
+    if ($subjectEnabled === 1) {
+        return 'This item is currently On. Turn it Off, review it, approve it, then use the separate Turn on action — approving must not itself make a live item executable.';
+    }
+    return null;
+}
+
+/**
+ * PURE: a safe human phrase for the EFFECTIVE state shown in a success flash. It is the state's own label,
+ * plus — for a schedule/automation whose OWN decision is approved but whose referenced script is not — an
+ * explicit ", because the referenced script is not approved" so the copy never implies the item can run.
+ */
+function mp_approval_effective_label(string $effectiveState, bool $referencedScriptBlocks): string
+{
+    $label = automation_approval_label($effectiveState);
+    if ($referencedScriptBlocks && $effectiveState !== MP_APPROVAL_APPROVED) {
+        $label .= ', because the referenced script is not approved';
+    }
+    return $label;
+}
+
+/**
+ * PURE truthful success copy for a committed decision. It states the recorded decision, the ACTUAL effective
+ * state, and — always — that nothing was turned on. It never claims the item is runnable, enabled, activated,
+ * safe, healthy, or production-ready.
+ */
+function mp_approval_success_flash(string $decision, string $effectiveLabel): string
+{
+    return 'Decision recorded: ' . $decision . '. Effective state: ' . $effectiveLabel . '. Nothing was turned on.';
+}
+
+/* ── DB-backed wrappers (self-contained; fail closed on any error). ────────────────────────────────── */
+
+/**
+ * The subject's full append-only decision history, newest first, or null when approval storage is
+ * unavailable (the table is absent — migration not applied — or the query fails). Exposes only
+ * id/fingerprint/decision/note/decided_by/decided_at; never a script body.
+ */
+function automation_approval_decisions_for(string $subjectType, int $subjectId): ?array
+{
+    if (!in_array($subjectType, ['script', 'schedule', 'automation'], true) || $subjectId <= 0) return null;
+    try {
+        $st = db()->prepare(
+            'SELECT id, fingerprint, decision, note, decided_by, decided_at
+               FROM automation_approval_decisions
+              WHERE subject_type=? AND subject_id=? ORDER BY id DESC'
+        );
+        $st->execute([$subjectType, $subjectId]);
+        return $st->fetchAll();
+    } catch (Throwable $e) {
+        return null;   // fail closed — never a driver message
+    }
+}
+
+/** Fetch one subject row (script/schedule/automation) by id, or null. Self-contained (no scripts.php). */
+function automation_approval_fetch_subject(string $kind, int $id): ?array
+{
+    $table = ['script' => 'scripts', 'schedule' => 'script_schedules', 'automation' => 'automations'][$kind] ?? null;
+    if ($table === null || $id <= 0) return null;
+    try {
+        $st = db()->prepare("SELECT * FROM $table WHERE id=?");   // $table whitelisted above, never caller input
+        $st->execute([$id]);
+        return $st->fetch() ?: null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * Current approval STATE + canonical fingerprint of a subject. For a schedule/automation this reports the
+ * SUBJECT'S OWN state (the referenced-script state is applied by the enable/dispatch gate). Fail closed.
+ * Returns ['state'=>string, 'fingerprint'=>string, 'script_state'=>string] (script_state is '' for a script).
+ */
+function automation_approval_state(string $kind, int $id): array
+{
+    if ($kind === 'script') {
+        $script    = automation_approval_fetch_subject('script', $id);
+        $decisions = $script === null ? null : automation_approval_decisions_for('script', $id);
+        $fp        = $script === null ? '' : automation_approval_script_fingerprint($script);
+        return ['state' => automation_approval_script_state($script, $decisions), 'fingerprint' => $fp, 'script_state' => ''];
+    }
+    $subject  = automation_approval_fetch_subject($kind, $id);
+    $scriptId = $subject !== null ? (int)($subject['script_id'] ?? 0) : 0;
+    $script   = $scriptId > 0 ? automation_approval_fetch_subject('script', $scriptId) : null;
+    $subjDec  = $subject === null ? null : automation_approval_decisions_for($kind, $id);
+    $scrDec   = $script === null ? null : automation_approval_decisions_for('script', $scriptId);
+
+    $fp = '';
+    if ($subject !== null && $script !== null) {
+        $sfp = automation_approval_script_fingerprint($script);
+        $fp  = $kind === 'schedule'
+            ? automation_approval_schedule_fingerprint($subject, $sfp)
+            : automation_approval_automation_fingerprint($subject, $sfp);
+    }
+    return [
+        'state'        => automation_approval_subject_state($kind, $subject, $script, $subjDec),
+        'fingerprint'  => $fp,
+        'script_state' => automation_approval_script_state($script, $scrDec),
+    ];
+}
+
+/**
+ * The version-bound ENABLE/DISPATCH decision for a schedule or automation — the SINGLE approval check shared
+ * by the ON toggle and BOTH autonomous dispatchers, so they enforce identical prerequisites. Fetches the
+ * subject, its referenced script, and both decision lists; applies the PURE gate. Fail closed on any DB
+ * error. Returns ['ok'=>bool,'reason'=>bucket,'error'=>?string,'subject_state'=>…,'script_state'=>…].
+ */
+function automation_approval_can_enable(string $kind, int $id): array
+{
+    if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) {
+        return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference'),
+                'subject_state' => MP_APPROVAL_MISSING_REFERENCE, 'script_state' => MP_APPROVAL_MISSING_REFERENCE];
+    }
+    $subject  = automation_approval_fetch_subject($kind, $id);
+    $scriptId = $subject !== null ? (int)($subject['script_id'] ?? 0) : 0;
+    $script   = $scriptId > 0 ? automation_approval_fetch_subject('script', $scriptId) : null;
+    $subjDec  = $subject === null ? null : automation_approval_decisions_for($kind, $id);
+    $scrDec   = $script === null ? null : automation_approval_decisions_for('script', $scriptId);
+
+    $subjectState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
+    $scriptState  = automation_approval_script_state($script, $scrDec);
+    $gate = automation_approval_gate($subjectState, $scriptState);
+    return $gate + ['subject_state' => $subjectState, 'script_state' => $scriptState];
+}
+
+/** Current server-recomputed canonical fingerprint of a subject (never trust a browser-submitted one), or ''. */
+function automation_approval_current_fingerprint(string $kind, int $id): string
+{
+    return (string)(automation_approval_state($kind, $id)['fingerprint'] ?? '');
+}
+
+/**
+ * ONE internally-consistent review context for the admin approval page. It fetches the CURRENT subject row,
+ * the CURRENT referenced script row (== the subject for a script), and both decision lists in a single pass,
+ * then derives the canonical current fingerprint and the subject/script/effective states FROM THOSE SAME rows.
+ * The page renders EVERY operator-visible material field (title/version/language/platform/risk/AI flags/body
+ * for a script; name/scope/cadence/enabled/referenced-script for a schedule/automation), the badges, the
+ * append-only decision 'history', AND the review token's expected fingerprint — all from this ONE context, so
+ * the revision the administrator sees and the fingerprint the decision is later bound to cannot diverge, and no
+ * potentially-stale collection-row value is ever shown. Read-only; never writes. ok=false (with fingerprint '')
+ * when the subject or its referenced script is missing or malformed, so the page issues no usable token for an
+ * unreviewable item. 'history' is the subject's own append-only decision list (newest first), or null when
+ * approval storage is unavailable — the badge's "matches current revision?" label compares each history row's
+ * fingerprint against this same 'fingerprint', with NO separate current-fingerprint fetch. Fingerprint drift
+ * between GET and POST is still caught under lock inside automation_approval_record().
+ */
+function automation_approval_review_context(string $kind, int $id): array
+{
+    $blank = ['ok' => false, 'kind' => $kind, 'id' => $id, 'subject' => null, 'script' => null, 'fingerprint' => '',
+              'subject_state' => MP_APPROVAL_MISSING_REFERENCE, 'script_state' => MP_APPROVAL_MISSING_REFERENCE,
+              'effective_state' => MP_APPROVAL_MISSING_REFERENCE, 'history' => null];
+    if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return $blank;
+
+    if ($kind === 'script') {
+        $script = automation_approval_fetch_subject('script', $id);
+        if ($script === null) return $blank;
+        $dec   = automation_approval_decisions_for('script', $id);
+        $state = automation_approval_script_state($script, $dec);
+        $fp    = automation_approval_script_fingerprint($script);
+        return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $script, 'script' => $script,
+                'fingerprint' => $fp, 'subject_state' => $state, 'script_state' => $state, 'effective_state' => $state,
+                'history' => $dec];
+    }
+
+    $subject = automation_approval_fetch_subject($kind, $id);
+    if ($subject === null) return $blank;
+    $scriptId = (int)($subject['script_id'] ?? 0);
+    $script   = $scriptId > 0 ? automation_approval_fetch_subject('script', $scriptId) : null;
+    $subjDec  = automation_approval_decisions_for($kind, $id);
+    $scrDec   = $script === null ? null : automation_approval_decisions_for('script', $scriptId);
+    $subjState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
+    $scrState  = automation_approval_script_state($script, $scrDec);
+    $eff       = automation_approval_effective_state($subjState, $scrState);
+    $fp = '';
+    if ($script !== null) {
+        $sfp = automation_approval_script_fingerprint($script);
+        if ($sfp !== '') {
+            $fp = $kind === 'schedule'
+                ? automation_approval_schedule_fingerprint($subject, $sfp)
+                : automation_approval_automation_fingerprint($subject, $sfp);
+        }
+    }
+    return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $subject, 'script' => $script,
+            'fingerprint' => $fp, 'subject_state' => $subjState, 'script_state' => $scrState, 'effective_state' => $eff,
+            'history' => $subjDec];
+}
+
+/* ── Transactionally-stable approval context (closes the approve/edit → execute race). ─────────────── */
+
+/**
+ * Run $protected(ctx) inside ONE database transaction that holds row + decision-range locks on the EXACT
+ * current subject and its referenced script, having confirmed BOTH are 'approved' from the LOCKED rows. No
+ * script, subject, or decision can change between the approval check and the protected enablement/dispatch,
+ * so the exact approved revision is the one used.
+ *
+ * Deterministic, deadlock-safe lock order — subject row → referenced script row → subject decision range →
+ * script decision range — used by EVERY approval-governed mutation path.
+ *
+ * $protected receives ['pdo'=>PDO,'subject'=>lockedSubjectRow,'script'=>lockedScriptRow] and returns
+ * ['ok'=>bool, ...]. COMMIT happens only when both states are approved AND $protected returns ok; otherwise
+ * (refusal, missing/malformed row, missing table, query/lock failure, write failure, or any exception) the
+ * transaction ROLLS BACK. Fail-closed; never leaks a driver/lock error to the caller.
+ */
+function automation_approval_guarded(string $kind, int $id, callable $protected): array
+{
+    if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) {
+        return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')];
+    }
+    $subjTable = $kind === 'schedule' ? 'script_schedules' : 'automations';
+    try {
+        $pdo = db();
+    } catch (Throwable $e) {
+        return ['ok' => false, 'reason' => 'storage_unavailable', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+    if ($pdo->inTransaction()) {   // never nest — fail closed rather than disturb an outer transaction
+        return ['ok' => false, 'reason' => 'storage_unavailable', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+    try {
+        $pdo->beginTransaction();
+    } catch (Throwable $e) {
+        return ['ok' => false, 'reason' => 'storage_unavailable', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+    try {
+        $subject = mp_lock_row($pdo, $subjTable, $id);
+        if ($subject === null) { $pdo->rollBack(); return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')]; }
+        $scriptId = (int)($subject['script_id'] ?? 0);
+        $script = $scriptId > 0 ? mp_lock_row($pdo, 'scripts', $scriptId) : null;
+        if ($script === null) { $pdo->rollBack(); return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')]; }
+        $subjDec = mp_lock_decisions($pdo, $kind, $id);
+        $scrDec  = mp_lock_decisions($pdo, 'script', $scriptId);
+
+        // Recompute BOTH states from the LOCKED rows + decisions (never a detached earlier snapshot).
+        $subjectState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
+        $scriptState  = automation_approval_script_state($script, $scrDec);
+        if ($subjectState !== MP_APPROVAL_APPROVED || $scriptState !== MP_APPROVAL_APPROVED) {
+            $pdo->rollBack();
+            return automation_approval_gate($subjectState, $scriptState) + ['subject_state' => $subjectState, 'script_state' => $scriptState];
+        }
+        // Both approved under lock — run the protected mutation INSIDE the transaction.
+        $res = $protected(['pdo' => $pdo, 'subject' => $subject, 'script' => $script]);
+        if (!is_array($res) || empty($res['ok'])) { $pdo->rollBack(); return is_array($res) ? $res : ['ok' => false, 'reason' => 'internal_error']; }
+        $pdo->commit();
+        return $res + ['reason' => $res['reason'] ?? 'approved'];
+    } catch (Throwable $e) {
+        try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
+        return ['ok' => false, 'reason' => 'internal_error', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+}
+
+/** Lock ONE row FOR UPDATE (whitelisted table). Returns the locked row, or null if absent. Must run in a txn. */
+function mp_lock_row(PDO $pdo, string $table, int $id): ?array
+{
+    if (!in_array($table, ['scripts', 'script_schedules', 'automations'], true) || $id <= 0) return null;
+    $st = $pdo->prepare("SELECT * FROM $table WHERE id=? FOR UPDATE");   // $table whitelisted above, never caller input
+    $st->execute([$id]);
+    return $st->fetch() ?: null;
+}
+
+/**
+ * Lock the append-only decision RANGE for (type, id) FOR UPDATE via the covering index. InnoDB next-key
+ * locking gap-locks the range, so a concurrent approve/reject INSERT for the same subject blocks until this
+ * transaction commits — the no-existing-row case is serialized safely, never a silent race. Must run in a txn.
+ */
+function mp_lock_decisions(PDO $pdo, string $type, int $id): array
+{
+    if (!in_array($type, ['script', 'schedule', 'automation'], true) || $id <= 0) return [];
+    $st = $pdo->prepare('SELECT id, fingerprint, decision FROM automation_approval_decisions WHERE subject_type=? AND subject_id=? ORDER BY id FOR UPDATE');
+    $st->execute([$type, $id]);
+    return $st->fetchAll();
+}
+
+/** Canonical fingerprint of a locked subject (+ its locked referenced script for schedule/automation), or ''. */
+function mp_locked_fingerprint(string $kind, array $subject, ?array $script): string
+{
+    if ($kind === 'script') return automation_approval_script_fingerprint($subject);
+    if ($script === null)   return '';
+    $sfp = automation_approval_script_fingerprint($script);
+    if ($sfp === '') return '';
+    return $kind === 'schedule'
+        ? automation_approval_schedule_fingerprint($subject, $sfp)
+        : automation_approval_automation_fingerprint($subject, $sfp);
+}
+
+/**
+ * APPEND a decision (approve/reject) TRANSACTIONALLY. Within one transaction it locks the material subject
+ * row (and, for a schedule/automation, its referenced script row) and the subject decision range FOR UPDATE,
+ * computes the fingerprint from the LOCKED rows, inserts the append-only decision, reads it back and confirms
+ * every field, recomputes the fingerprint while the rows remain locked and confirms it is unchanged, confirms
+ * the inserted row is the newest decision for that fingerprint, computes the SAFE EFFECTIVE state, and commits
+ * ONLY after all confirmation succeeds. Any mismatch / concurrent-state anomaly / failure rolls the insert
+ * back, returns a generic safe error, writes no audit, and reports no success. Rejection needs a bounded
+ * reason. Never stores a script body. The returned 'state' is the EFFECTIVE state — an approved decision may
+ * still be blocked by AI review or an unapproved referenced script — so the caller must not imply it can run.
+ *
+ * $expectedFp BINDS the decision to the exact revision the administrator reviewed: it is the server-stored
+ * fingerprint issued with the review token when the page was rendered (never a browser value). It is MANDATORY
+ * — a missing or malformed value (not a 64-hex fingerprint) is refused BEFORE any database work, so no
+ * decision-recording path can operate without a reviewed-revision fingerprint. Under lock it is ALWAYS compared
+ * against the fingerprint recomputed from the locked rows; if they differ the revision changed since review, so
+ * the transaction rolls back and the administrator is told to reload and review the current revision. The
+ * fingerprint INSERTED into the decision table is ALWAYS the recomputed locked fingerprint — never $expectedFp
+ * and never any browser value. An APPROVAL is also refused, under lock, when it would complete the final
+ * prerequisites for an already-live item (mp_approval_activation_guard): approving is never itself the
+ * activation. The result additionally carries 'subject_state'/'script_state' so the caller can compose truthful
+ * success copy. ($expectedFp keeps a '' default only so obviously-invalid callers fail closed identically.)
+ */
+function automation_approval_record(string $kind, int $id, string $decision, string $note, ?int $uid, string $expectedFp = ''): array
+{
+    if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return ['ok' => false, 'error' => 'Unknown item.'];
+    if (!in_array($decision, ['approved', 'rejected'], true))                      return ['ok' => false, 'error' => 'Unknown decision.'];
+    if ($decision === 'rejected' && trim($note) === '') return ['ok' => false, 'error' => 'A reason is required to reject.'];
+    // FAIL CLOSED without a reviewed-revision fingerprint. Every production decision-recording path must carry
+    // the server-stored expected fingerprint from a review token; a missing or malformed value is refused before
+    // any DB work, so a decision can never be recorded that is not bound to a reviewed revision.
+    if (preg_match('/^[0-9a-f]{64}$/', $expectedFp) !== 1) {
+        return ['ok' => false, 'error' => 'No reviewed revision was supplied, so no decision was recorded. Reload the Automation Approvals page and review the current revision before deciding.'];
+    }
+
+    $fail = ['ok' => false, 'error' => 'The decision could not be recorded (approval storage unavailable or the item changed).'];
+    try { $pdo = db(); } catch (Throwable $e) { return $fail; }
+    if ($pdo->inTransaction()) return $fail;
+    try { $pdo->beginTransaction(); } catch (Throwable $e) { return $fail; }
+    try {
+        $subjTable = ['script' => 'scripts', 'schedule' => 'script_schedules', 'automation' => 'automations'][$kind];
+        // Lock order: subject -> referenced script -> subject decision range (-> script decision range).
+        $subject = mp_lock_row($pdo, $subjTable, $id);
+        if ($subject === null) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item no longer exists.']; }
+        $script = $kind === 'script' ? $subject : mp_lock_row($pdo, 'scripts', (int)($subject['script_id'] ?? 0));
+        if ($kind !== 'script' && $script === null) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The referenced script is missing.']; }
+        mp_lock_decisions($pdo, $kind, $id);                       // gap-lock the range we insert into
+        $scrDec = $kind === 'script' ? null : mp_lock_decisions($pdo, 'script', (int)$script['id']);
+
+        $fp = mp_locked_fingerprint($kind, $subject, $script);
+        if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item could not be validated, so no decision was recorded.']; }
+        // Bind the decision to the EXACT revision the administrator reviewed. $expectedFp is the server-stored
+        // fingerprint from the review token (validated 64-hex above, so this comparison ALWAYS runs); if the
+        // locked revision no longer matches it, the item changed since review — roll back and require a fresh
+        // review. The inserted fingerprint is ALWAYS $fp (recomputed from the locked rows), never a browser value.
+        if (!hash_equals($fp, $expectedFp)) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'This item changed since you opened it for review. Reload the Automation Approvals page and review the current revision before deciding.'];
+        }
+        // Approval must never itself complete the prerequisites for an already-live item. Evaluate from the
+        // LOCKED subject (its is_enabled) and, for a script, a COUNT of enabled schedules/automations that
+        // reference it (a plain read — the referencing rows sit outside this path's lock order, but a concurrent
+        // ON toggle needs this same locked script row through automation_approval_guarded, so it cannot enable a
+        // referencing item while this transaction holds the lock). Rejection is always allowed.
+        if ($decision === 'approved') {
+            $refEnabled = 0;
+            if ($kind === 'script') {
+                $rc = $pdo->prepare('SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1)');
+                $rc->execute([$id, $id]);
+                $refEnabled = (int)$rc->fetchColumn();
+            }
+            $block = mp_approval_activation_guard($kind, $decision, (int)($subject['is_enabled'] ?? 0), $refEnabled);
+            if ($block !== null) { $pdo->rollBack(); return ['ok' => false, 'error' => $block]; }
+        }
+        $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a body); reached only when the DB is available
+
+        $pdo->prepare('INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
+            ->execute([$kind, $id, $fp, $decision, $noteVal, $uid]);
+        $newId = (int)$pdo->lastInsertId();
+
+        // Read the inserted row back and confirm every field.
+        $rb = $pdo->prepare('SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
+        $rb->execute([$newId]);
+        $row = $rb->fetch();
+        if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== $kind || (int)$row['subject_id'] !== $id
+            || !hash_equals($fp, (string)$row['fingerprint']) || (string)$row['decision'] !== $decision
+            || (int)($row['decided_by'] ?? 0) !== (int)($uid ?? 0)) {
+            $pdo->rollBack(); return ['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.'];
+        }
+        // Recompute the fingerprint while the material rows remain locked and confirm it is unchanged.
+        if (!hash_equals($fp, mp_locked_fingerprint($kind, $subject, $script))) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The item changed while recording; no decision was applied.']; }
+
+        // Confirm the inserted row is the NEWEST decision for this fingerprint (no concurrent later decision).
+        $bestId = -1;
+        foreach (mp_lock_decisions($pdo, $kind, $id) as $d) {
+            if (hash_equals($fp, (string)($d['fingerprint'] ?? '')) && (int)$d['id'] > $bestId) $bestId = (int)$d['id'];
+        }
+        if ($bestId !== $newId) { $pdo->rollBack(); return ['ok' => false, 'error' => 'A newer decision was recorded concurrently; please retry.']; }
+
+        // Compute the SAFE EFFECTIVE state from the locked data (subject + referenced-script, incl. AI review),
+        // and surface the subject + script states so the caller can compose truthful copy (which side blocks).
+        $decNow = mp_lock_decisions($pdo, $kind, $id);
+        if ($kind === 'script') {
+            $effective   = automation_approval_script_state($script, $decNow);
+            $subjStateOut = $effective;
+            $scrStateOut  = $effective;
+        } else {
+            $subjStateOut = automation_approval_subject_state($kind, $subject, $script, $decNow);
+            $scrStateOut  = automation_approval_script_state($script, $scrDec);
+            $effective    = automation_approval_effective_state($subjStateOut, $scrStateOut);
+        }
+        $pdo->commit();
+        return ['ok' => true, 'error' => null, 'decision_id' => $newId, 'fingerprint' => $fp,
+                'decision' => $decision, 'state' => $effective, 'effective_state' => $effective,
+                'subject_state' => $subjStateOut, 'script_state' => $scrStateOut];
+    } catch (Throwable $e) {
+        try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
+        return $fail;
+    }
+}

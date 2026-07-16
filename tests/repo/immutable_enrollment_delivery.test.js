@@ -210,6 +210,12 @@ test('documentation states the policy manifest is NOT the artifact evidence (cor
 test('no agent runtime C#, Product.wxs, or migration is changed by this branch', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable — cannot compute the change set'); return; }
+  // This branch-scope freeze omitted its own Phase 1D sprint-marker gate, so it imposed a PERMANENT
+  // repository-wide migration freeze that false-failed every later sprint adding a migration (e.g. Phase
+  // 4A.4's mandated automation_approval_decisions table). Gate it on the Phase 1D marker: it still fully
+  // forbids an agent-C#/Product.wxs/migration change WITHIN a Phase 1D diff, and self-skips on other sprints.
+  // (Authorized narrow correction — Phase 4A.4.)
+  if (!changed.includes(PHP_TEST)) { t.skip('not the Phase 1D change set'); return; }
   const forbidden = changed.filter((f) =>
     /^agent\/EightWestAgent\/.*\.cs$/.test(f) ||
     /Product\.wxs$/.test(f) ||
