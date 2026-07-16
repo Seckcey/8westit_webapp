@@ -10,10 +10,12 @@ ARCHIVE="${1:?usage: run_remote.sh <archive.tar.gz>}"
 [[ -f "$ARCHIVE" ]] || { echo "archive not found: $ARCHIVE"; exit 1; }
 
 case "$MODE" in
-  audit)         RCMD=milepost-audit ;;
-  deploy)        RCMD=milepost-deploy ;;
-  migrate-audit) RCMD=milepost-migrate-audit ;;
-  migrate-apply) RCMD=milepost-migrate ;;
+  audit)            RCMD=milepost-audit ;;
+  deploy)           RCMD=milepost-deploy ;;
+  migrate-audit)    RCMD=milepost-migrate-audit ;;
+  migrate-apply)    RCMD=milepost-migrate ;;
+  # One-shot, incident-bound recovery for failed run 29515119556. Fixed literal, no arguments.
+  migrate-recover)  RCMD=milepost-migrate-recover-29515119556 ;;
   *) echo "bad mode: $MODE"; exit 1 ;;
 esac
 
