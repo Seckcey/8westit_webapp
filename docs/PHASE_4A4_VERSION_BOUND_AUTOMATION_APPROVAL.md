@@ -185,10 +185,21 @@ This sprint adds those mechanics and **turns nothing on**.
   production and under what controls, and the controlled activation itself — requires a **separate Mary +
   Frankie product and architecture decision** and is not started here.
 
-## 5. Applying the migration and activating later — both separately authorized
+## 5. Migration-application boundary — the artifact is unapplied and this sprint authorizes no procedure
 
-Applying `automation_approval_decisions` to the production database is a **separate, Frankie-authorized
-database change**. Until then, the approval library reads the absent table as `storage_unavailable` and every
-autonomous path stays **fail-closed** (nothing runs on its own). Even after the table exists and revisions are
-approved, turning anything on remains a master-gated, approval-gated release requiring Mary + Frankie
-approval, and no CLAUDE.md kill-switch is flipped by this sprint.
+The SQL artifact `automation_approval_decisions` is **implemented in the repository but remains unapplied.**
+**Phase 4A.4 authorizes no production database procedure** — this doc and the migration file deliberately
+define no runner, workflow, shell command, hosting-control-panel step, browser-database-console step, direct
+database session, or manual SQL process, and none is authorized by merging this work.
+
+**Migration application, and the protected mechanism by which it is ever applied, remain a separate Mary +
+Frankie architecture and release decision.** Any future application must go through a separately approved,
+**protected and auditable** migration mechanism; no ad hoc path is sanctioned here.
+
+Until the table exists, the approval library reads it as `storage_unavailable`, so **runtime behavior fails
+closed while approval storage is absent** — every autonomous path refuses to run on its own, and the approval
+posture is never reported as ready. Even once the table exists and revisions are approved, turning anything on
+remains a master-gated, approval-gated release; no CLAUDE.md kill-switch is flipped by this sprint.
+
+**Merge, migration application, deployment, approval, and activation remain five separate decisions.** None of
+them is taken by this sprint, and completing any one of them never implies the next.

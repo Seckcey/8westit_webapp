@@ -124,6 +124,66 @@ test('the migration creates one append-only table, inserts no approval, and alte
   assert.ok(!/FOREIGN KEY\s*\(subject_id\)/i.test(MIG), 'the heterogeneous subject_id must carry no foreign key');
 });
 
+/* ── 2b. The migration's LEADING OPERATIONAL COMMENT carries no manual-import / hosting-panel / production-DB
+      procedure, states the artifact is unapplied and needs a protected mechanism, and its EXECUTABLE SQL
+      section stays byte-frozen to prior head 7979513. Only the leading comment may change. ─────────────── */
+
+// SHA-256 of the migration's EXECUTABLE section — from `SET NAMES utf8mb4;` through EOF, LF-normalized — at
+// prior exact head 7979513ae8ab2855c3932ab13ee2632349668701. The Phase 4A.4 migration-instruction correction
+// may rewrite ONLY the leading operational comment above `SET NAMES utf8mb4;`; every executable byte (SQL
+// statements, ordering, table name, columns, types, enums, defaults, indexes, constraints, foreign keys,
+// storage engine, character set, whitespace, and comments INSIDE the executable section) must remain
+// identical. This guard fails if any executable byte moves.
+const MIG_EXEC_SHA256_PRIOR_HEAD = 'e59d32363046493874454adeedf2042a862a101d04ce5c72407e3bb4b119db1b';
+
+function migExecutableSection() {
+  const idx = MIG.indexOf('SET NAMES utf8mb4;');
+  assert.ok(idx >= 0, 'the migration must retain its executable section beginning at "SET NAMES utf8mb4;"');
+  return MIG.slice(idx);
+}
+
+test('the migration leading comment carries no manual-import / hosting-panel / production-DB / execution recipe', () => {
+  const forbidden = [
+    [/cPanel/i, 'a cPanel reference'],
+    [/phpMyAdmin/i, 'a phpMyAdmin reference'],
+    [/qygiabte/i, 'the production database name (qygiabte_8westit_webapp)'],
+    [/\/home1\//i, 'a HostGator /home1/ host-specific path'],
+    [/\bssh\b/i, 'an interactive SSH reference'],
+    [/\bimport\b/i, 'a manual "import this SQL" instruction'],
+    [/\bpaste\b/i, 'a manual "paste this SQL" instruction'],
+    [/HOW TO RUN/i, 'a HOW TO RUN recipe'],
+    [/Import\s*>/i, 'a phpMyAdmin "Import >" step'],
+    [/>\s*Go\b/i, 'a phpMyAdmin "> Go" step'],
+    [/\bmysql\s+-/i, 'a mysql CLI command'],
+    [/mysqldump/i, 'a mysqldump command'],
+    [/mysqli?:\/\//i, 'a DB connection string'],
+    [/DB_(?:HOST|USER|PASS|PASSWORD|NAME)/i, 'connection credentials'],
+    [/\bpassword\b/i, 'a credential value/procedure'],
+  ];
+  for (const [re, why] of forbidden) {
+    assert.ok(!re.test(MIG), `the migration comment must not carry ${why} (${re})`);
+  }
+  // No production database name, host, or IP anywhere in the migration.
+  assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(MIG), 'the migration must contain no IP address');
+});
+
+test('the migration comment states it is unapplied, defines no production execution path, and needs a protected mechanism', () => {
+  assert.match(MIG, /does NOT apply it/, 'the comment must state Phase 4A.4 adds the artifact but does not apply it');
+  assert.match(MIG, /does not authorize or define a production execution procedure/i, 'the comment must state it authorizes/defines no production execution procedure');
+  assert.match(MIG, /separately approved, protected, and auditable migration mechanism/i, 'the comment must require a separately approved, protected, and auditable migration mechanism');
+  assert.match(MIG, /no hosting control[\s\S]{0,160}manually pasted SQL[\s\S]{0,80}authorized/i, 'the comment must state no hosting-panel/console/shell/direct-session/manual-SQL path is authorized');
+  assert.match(MIG, /approval storage remains[\s\S]{0,20}unavailable and the Phase 4A\.4 runtime fails closed/i, 'the comment must state the runtime fails closed while the table is absent');
+});
+
+test('the migration executable SQL section is byte-identical to prior head 7979513 — only the leading comment may change', () => {
+  const exec = migExecutableSection();
+  assert.equal(sha256(exec), MIG_EXEC_SHA256_PRIOR_HEAD,
+    'the executable SQL section (SET NAMES utf8mb4; … EOF) must be byte-identical to prior head 7979513 — no executable byte may change');
+  // The executable contract still holds structurally after the comment-only edit.
+  assert.match(exec, /^SET NAMES utf8mb4;/, 'the executable section must begin at SET NAMES utf8mb4;');
+  assert.match(exec, /CREATE TABLE IF NOT EXISTS\s+automation_approval_decisions/, 'the executable section must still CREATE TABLE IF NOT EXISTS the decision table');
+});
+
 /* ── 3. Fingerprints bind whitelisted material fields only; the raw body is never present. ──────────── */
 
 test('fingerprint helpers never serialize a whole row and never bind runtime-only fields', () => {

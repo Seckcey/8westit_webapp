@@ -22,8 +22,13 @@
   MySQL 8.0.46 / Percona compatible: CREATE TABLE IF NOT EXISTS; no MariaDB-only ADD COLUMN IF NOT EXISTS.
   The users foreign key is uniquely named (fk_aad_decided_by) per the repo's per-database FK-name rule.
 
-  HOW TO RUN (separate, Frankie-authorized DB change — NOT part of this repo-only sprint):
-  cPanel > phpMyAdmin > select the DB (qygiabte_8westit_webapp) > Import > this file > Go.
+  APPLICATION BOUNDARY — Phase 4A.4 adds this migration artifact to the repository but does NOT apply it.
+  This file does not authorize or define a production execution procedure. Applying it is a separate
+  Mary + Frankie product, architecture, database-safety, and release decision, and any future application
+  must go through a separately approved, protected, and auditable migration mechanism. No hosting control
+  panel, browser database console, interactive shell, direct database session, manually pasted SQL, or
+  other ad hoc procedure is authorized here. While this table is absent, approval storage remains
+  unavailable and the Phase 4A.4 runtime fails closed.
 */
 
 SET NAMES utf8mb4;
