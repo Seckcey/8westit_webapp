@@ -8,7 +8,7 @@
  * config.php automation.enabled — self-healing runs scripts, so it stays OFF until an admin enables it.
  *
  * cPanel cron (every minute):
- *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/cron/automation_run.php >/dev/null 2>&1
+ *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/automation_run.php >/dev/null 2>&1
  */
 declare(strict_types=1);
 

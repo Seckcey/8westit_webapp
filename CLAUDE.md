@@ -95,12 +95,17 @@ the live vhost root, or the cPanel vhost config) — see `U10` in
 stale.** Production installer template filenames are exactly `agent-template-full.msi` and
 `agent-template-lite.msi`.
 
-> Several **runtime files** (cron script header comments, `config.sample.php`, some migration comments,
-> `agent/build-templates.ps1`, `portal/installers/README.txt`) still carry the **old, stale** path in
-> comments. They were not corrected during the Phase 1A documentation sprint because runtime files were
-> out of scope. They are tracked in
+> Several **runtime files** (`config.sample.php`, some migration comments, `agent/build-templates.ps1`,
+> `portal/installers/README.txt`) still carry the **old, stale** path in comments. They were not corrected
+> during the Phase 1A documentation sprint because runtime files were out of scope. They are tracked in
 > [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md) and must be corrected
 > in a runtime sprint. **Trust this table, not those comments.**
+>
+> The **two automation cron headers** (`portal/cron/script_dispatch.php`, `portal/cron/automation_run.php`)
+> **have been corrected**: they now point at the `cron/` directory beneath the **approved Milepost production
+> portal path** (first row of the table above), which is the **only** approved automation-cron execution
+> root. This is operational, not editorial — a live crontab was found executing stale duplicate copies under
+> `public_html/8westit/cron`, not the deployed portal, so a misleading header becomes a real execution path. <!-- allow-stale-path -->
 
 ---
 
@@ -113,7 +118,10 @@ stale.** Production installer template filenames are exactly `agent-template-ful
   - `portal/config/` — `config.sample.php` only; the real `config.php` is **gitignored** (secrets).
   - `portal/public/api/` — machine endpoints; `api/svc/*` = backend-only (HMAC service-signed).
   - `portal/cron/` — CLI-only maintenance scripts.
-  - `portal/db/migrations/` — dated SQL migrations, run by hand via phpMyAdmin.
+  - `portal/db/migrations/` — dated SQL migrations. **Applying one in production requires a separately
+    approved, protected, and auditable migration mechanism.** Manual phpMyAdmin, pasted SQL, hosting-panel
+    procedures, and direct database sessions are **not authorized**. A migration artifact existing in this
+    repo is **not** authorization to apply it — the artifact and its application are separate decisions.
 - `agent/EightWestAgent/` — C#/.NET Framework 4.8 Windows service; `agent/installer/Product.wxs` = WiX 5 MSI.
 - `realtime/backend/` — Node + `ws` real-time backend. **Has NO DB driver** — it persists only by calling
   the portal's signed `/api/svc/*` endpoints.
