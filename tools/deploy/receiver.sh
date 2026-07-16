@@ -51,17 +51,20 @@ for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP \
   fi
 done
 
-# ALLOWLIST: exactly the four Milepost protocol commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-
+# ALLOWLIST: exactly the five Milepost protocol commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-
 # influenceable, so it is matched EXACTLY against the literals and is never expanded, split, or passed to a
 # shell. The two deploy commands run remote_apply.sh; the two migration commands run remote_migrate.sh (the
-# single pinned, checksum-verified Phase 4A.4 migration — never arbitrary SQL).
+# single pinned, checksum-verified Phase 4A.4 migration — never arbitrary SQL). The fifth is a ONE-SHOT,
+# INCIDENT-BOUND recovery for failed run 29515119556 — it takes no arguments, runs no SQL, and every
+# parameter of the incident is compiled into its script.
 cmd="${SSH_ORIGINAL_COMMAND:-}"
 case "$cmd" in
   milepost-audit)         RUNNER=apply;   MODE=audit ;;
   milepost-deploy)        RUNNER=apply;   MODE=deploy ;;
   milepost-migrate-audit) RUNNER=migrate; MODE=audit ;;
   milepost-migrate)       RUNNER=migrate; MODE=apply ;;
-  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-deploy', 'milepost-migrate-audit', and 'milepost-migrate'" >&2; exit 2 ;;
+  milepost-migrate-recover-29515119556) RUNNER=recover; MODE=recover ;;
+  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-deploy', 'milepost-migrate-audit', 'milepost-migrate', and 'milepost-migrate-recover-29515119556'" >&2; exit 2 ;;
 esac
 
 # Read the release archive from stdin into a PRIVATE, permission-restricted temp dir (never a client name).
@@ -92,8 +95,15 @@ umask 022
 case "$RUNNER" in
   apply)   RUNNER_SCRIPT="remote_apply.sh" ;;
   migrate) RUNNER_SCRIPT="remote_migrate.sh" ;;
+  recover) RUNNER_SCRIPT="recover_phase4a4_failed_verification_29515119556.sh" ;;
   *)       echo "rejected: internal dispatch error" >&2; exit 2 ;;
 esac
 rc=0
-bash "$HERE/$RUNNER_SCRIPT" "$MODE" "$ARCHIVE" || rc=$?
+if [[ "$RUNNER" == "recover" ]]; then
+  # The incident-bound recovery takes ONLY the archive: it has no modes, and every incident parameter is
+  # compiled into it. Passing $MODE would imply a choice that deliberately does not exist.
+  bash "$HERE/$RUNNER_SCRIPT" "$ARCHIVE" || rc=$?
+else
+  bash "$HERE/$RUNNER_SCRIPT" "$MODE" "$ARCHIVE" || rc=$?
+fi
 exit "$rc"

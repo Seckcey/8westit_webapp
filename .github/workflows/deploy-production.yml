@@ -47,6 +47,22 @@ on:
         description: "To apply a migration in deploy mode, type exactly: APPLY MILEPOST PHASE4A4 MIGRATION"
         required: false
         type: string
+      # ONE-SHOT, INCIDENT-BOUND recovery. Not a generic adoption path: the only non-'none' option resolves
+      # to a single script whose failed-run id, original target, table, checksum, and preserved-backup
+      # name/size/hash are all compiled in. It runs read-only verification + writes one bounded receipt; it
+      # executes no SQL and mutates no database object. Deploy mode only; refused in audit mode.
+      migration_recovery:
+        description: 'Incident-bound migration recovery (fixed selection; deploy mode only).'
+        required: false
+        type: choice
+        options:
+          - none
+          - phase4a4_failed_verifier_29515119556
+        default: none
+      migration_recovery_confirmation:
+        description: "For recovery, type exactly: ADOPT VERIFIED EMPTY PHASE4A4 TABLE FROM FAILED RUN 29515119556"
+        required: false
+        type: string
 
 # Read-only token. `actions: read` is used ONLY to look up the push-CI status of the target commit.
 permissions:
@@ -206,6 +222,44 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/deploy/verify_archive.sh "$RUNNER_TEMP/release/migration/milepost-migration.tar.gz"
+
+      # ── INCIDENT-BOUND RECOVERY, strictly BEFORE the normal migration step. It re-verifies the live table
+      #    read-only through the corrected applier, re-verifies the preserved backup byte-for-byte, and
+      #    writes the one bounded receipt that the UNCHANGED existing-table guard in remote_migrate.sh is
+      #    already looking for. It runs no SQL. If it fails, the job stops here: the normal migration and the
+      #    portal deploy never run. ────────────────────────────────────────────────────────────────────────
+      - name: Gate the incident-bound recovery (deploy mode + exact selection + exact phrase)
+        if: ${{ inputs.migration_recovery != 'none' }}
+        shell: bash
+        env:
+          MP_MODE: ${{ inputs.mode }}
+          MP_MIGRATION: ${{ inputs.migration }}
+          MP_RECOVERY: ${{ inputs.migration_recovery }}
+          MP_RECOVERY_CONFIRMATION: ${{ inputs.migration_recovery_confirmation }}
+        run: |
+          set -euo pipefail
+          # Recovery is deploy-only: there is no read-only rehearsal that writes a receipt.
+          [[ "$MP_MODE" == "deploy" ]] \
+            || { echo "refused: migration_recovery requires mode=deploy" >&2; exit 1; }
+          # It may only ever accompany the exact migration it recovers.
+          [[ "$MP_MIGRATION" == "phase4a4_approval_table" ]] \
+            || { echo "refused: migration_recovery requires migration=phase4a4_approval_table" >&2; exit 1; }
+          # Exactly one recovery is known; anything else fails closed.
+          [[ "$MP_RECOVERY" == "phase4a4_failed_verifier_29515119556" ]] \
+            || { echo "refused: unknown migration_recovery selection" >&2; exit 1; }
+          # Exact phrase, compared in full. No prefix/suffix/case tolerance.
+          [[ "$MP_RECOVERY_CONFIRMATION" == "ADOPT VERIFIED EMPTY PHASE4A4 TABLE FROM FAILED RUN 29515119556" ]] \
+            || { echo "refused: migration_recovery_confirmation phrase does not match exactly" >&2; exit 1; }
+          echo "recovery confirmation accepted"
+
+      - name: Run the incident-bound recovery (read-only verify + receipt; no SQL)
+        if: ${{ inputs.migration_recovery != 'none' }}
+        shell: bash
+        env:
+          MODE: migrate-recover
+        run: |
+          set -euo pipefail
+          bash tools/deploy/run_remote.sh "$RUNNER_TEMP/release/migration/milepost-migration.tar.gz"
 
       - name: Apply/audit the protected migration (before the portal deploy)
         if: ${{ inputs.migration != 'none' }}

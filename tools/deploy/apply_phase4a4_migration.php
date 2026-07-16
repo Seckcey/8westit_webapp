@@ -70,6 +70,13 @@ function mp_expected_signature(): array {
             'PRIMARY'              => ['id'],
             'idx_aad_subject_fp'   => ['subject_type', 'subject_id', 'fingerprint', 'id'],
             'idx_aad_subject_hist' => ['subject_type', 'subject_id', 'id'],
+            // InnoDB REQUIRES an index on a foreign key's referencing column and creates one automatically
+            // when the DDL declares none, naming it after the constraint. The migration declares
+            // `CONSTRAINT fk_aad_decided_by FOREIGN KEY (decided_by)` and no such KEY, so a live
+            // information_schema.STATISTICS read always reports this backing index. It is part of the exact
+            // expected schema, not drift. Omitting it made post-apply verification fail against a correctly
+            // created table (run 29515119556) — the stubbed scenarios never introspected a real MySQL table.
+            'fk_aad_decided_by'    => ['decided_by'],
         ],
         // fk name => [column, ref_table, ref_column, delete_rule]
         'foreign_keys' => [
@@ -280,6 +287,12 @@ function mp_arg(array $argv, string $name): ?string {
     if ($i === false || !isset($argv[$i + 1])) return null;
     return (string)$argv[$i + 1];
 }
+
+// A hermetic unit test may load this file for its PURE functions only by defining this constant first
+// (tools/deploy/tests/signature_fixture_tests.php). It is deliberately a CONSTANT and not an environment
+// variable: nothing an SSH client, receiver.conf, or the account profile can set may ever neuter the CLI.
+// When the file is executed normally the constant is undefined and the dispatch below always runs.
+if (defined('MP_APPLIER_PURE_TESTS')) { return; }
 
 $argv = $_SERVER['argv'] ?? [];
 $sub  = $argv[1] ?? '';
