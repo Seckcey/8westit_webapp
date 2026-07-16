@@ -9,7 +9,7 @@
  * (script_run_on_agent) is separate and unchanged.
  *
  * cPanel cron (every minute):
- *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/cron/script_dispatch.php >/dev/null 2>&1
+ *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/script_dispatch.php >/dev/null 2>&1
  */
 declare(strict_types=1);
 
