@@ -125,24 +125,53 @@ function mp_set_row_enabled(string $table, int $id, bool $on): array
 }
 
 /**
- * Phase 4A.4 — AUTONOMOUS-ONLY job enqueue from an ALREADY-LOCKED, ALREADY-APPROVED script snapshot. Used
- * ONLY by the scheduled + event dispatchers INSIDE their transactional approval context, so it NEVER
- * refetches the script — the exact approved revision is the one dispatched. It validates platform + language
- * from the snapshot, inserts the job with the snapshot's language + body, and increments run_count only after
- * the insert succeeds. Returns the new job id, or 0. The MANUAL runner script_run_on_agent() below is
- * unchanged (byte-identical to main) and is what human "Run saved script" actions use.
+ * PURE pre-flight validation for an autonomous enqueue from a locked, approved script snapshot. No database,
+ * no I/O — so it is exhaustively testable. Returns ['ok'=>true] when the snapshot + target are runnable, or
+ * ['ok'=>false,'reason'=>'malformed'] for a non-positive locked script id, a non-positive agent id, a
+ * non-runnable platform or language (only powershell/cmd run on the Windows agent), or a missing body field.
+ * mp_enqueue_locked_script() defers to this so a single source of truth governs runnability.
  */
-function mp_enqueue_locked_script(array $script, int $agentId): int
+function mp_enqueue_precheck(array $script, int $agentId): array
 {
-    if ($agentId <= 0) return 0;
+    $bad = ['ok' => false, 'reason' => 'malformed'];
+    if ((int)($script['id'] ?? 0) <= 0) return $bad;                                  // require a positive locked script id
+    if ($agentId <= 0)                  return $bad;                                  // require a positive agent id
     $platform = (string)($script['platform'] ?? ($script['language'] ?? ''));
-    if (!in_array($platform, ['powershell', 'cmd'], true))                          return 0;
-    if (!in_array((string)($script['language'] ?? ''), ['powershell', 'cmd'], true)) return 0;
-    db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)')
-        ->execute([$agentId, null, (string)$script['language'], (string)($script['body'] ?? '')]);
-    $jid = (int)db()->lastInsertId();
-    db()->prepare('UPDATE scripts SET run_count=run_count+1 WHERE id=?')->execute([(int)($script['id'] ?? 0)]);
-    return $jid;
+    if (!in_array($platform, ['powershell', 'cmd'], true))                           return $bad;   // runnable platform
+    if (!in_array((string)($script['language'] ?? ''), ['powershell', 'cmd'], true)) return $bad;   // runnable language
+    if (!array_key_exists('body', $script)) return $bad;                             // the body field must exist
+    return ['ok' => true, 'reason' => null];
+}
+
+/**
+ * Phase 4A.4 — AUTONOMOUS-ONLY job enqueue from an ALREADY-LOCKED, ALREADY-APPROVED script snapshot, using the
+ * PDO supplied by the guarded transaction (never db(), never a refetch), so the exact approved revision is the
+ * one dispatched. It validates the snapshot + target via mp_enqueue_precheck(), inserts the job with the
+ * snapshot's language + body, REQUIRES a positive job id, then increments run_count and CONFIRMS the update
+ * affected the locked script row. Returns a STRUCTURED result — never 0, never a partial commit:
+ *   • success → ['ok'=>true,  'job_id'=><positive id>]
+ *   • failure → ['ok'=>false, 'reason'=>'malformed'|'internal_error']
+ * Every invalid or incomplete case returns failure; the caller rolls the whole transaction back so no job,
+ * run_count increment, schedule claim, or reservation survives a failed enqueue. No database detail is ever
+ * exposed. The MANUAL runner script_run_on_agent() below is unchanged (byte-identical to main) and is what
+ * human "Run saved script" actions use.
+ */
+function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
+{
+    $pre = mp_enqueue_precheck($script, $agentId);
+    if (empty($pre['ok'])) return ['ok' => false, 'reason' => (string)($pre['reason'] ?? 'malformed')];
+    try {
+        $ins = $pdo->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
+        $ins->execute([$agentId, null, (string)$script['language'], (string)($script['body'] ?? '')]);
+        $jid = (int)$pdo->lastInsertId();
+        if ($jid <= 0) return ['ok' => false, 'reason' => 'internal_error'];             // require a positive job id
+        $upd = $pdo->prepare('UPDATE scripts SET run_count=run_count+1 WHERE id=?');
+        $upd->execute([(int)$script['id']]);
+        if ($upd->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error']; // run-count update must hit the locked row
+        return ['ok' => true, 'job_id' => $jid];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'reason' => 'internal_error'];   // never a driver/PDO message
+    }
 }
 
 function scripts_list(): array

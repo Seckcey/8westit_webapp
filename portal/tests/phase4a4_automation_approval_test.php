@@ -53,7 +53,9 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exists after the process exits.
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'automation_approval.php'] as $f) {
+// scripts.php is copied too so the PURE autonomous-enqueue precheck (mp_enqueue_precheck) can be proven here
+// without a database; its DB-touching sibling mp_enqueue_locked_script() is never called in this DB-free test.
+foreach (['bootstrap.php', 'automation_approval.php', 'scripts.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 
@@ -66,6 +68,7 @@ if (file_put_contents($root . '/portal/config/config.php', $php) === false) { fw
 if (!function_exists('mb_internal_encoding')) { function mb_internal_encoding($encoding = null) { return true; } }
 
 require_once $root . '/portal/lib/automation_approval.php';   // the COPY, confined to the private temp tree
+require_once $root . '/portal/lib/scripts.php';               // the COPY — for the PURE mp_enqueue_precheck only
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -292,6 +295,77 @@ t('record: unknown kind refused purely (Unknown item.)', automation_approval_rec
 t('record: unknown decision refused purely (Unknown decision.)', automation_approval_record('script', 1, 'weird', '', 5)['error'] === 'Unknown decision.');
 t('record: rejecting with an empty reason refused purely (reason required)',
     automation_approval_record('script', 1, 'rejected', '   ', 5)['error'] === 'A reason is required to reject.');
+
+/* ── 13. Correction 1 — the PURE autonomous-enqueue precheck: a job is enqueued only from a runnable locked
+      snapshot to a valid agent; every invalid/incomplete case is 'malformed' (the dispatchers turn that into a
+      failed protected result → full rollback → never counted as fired). ─────────────────────────────────── */
+$okScript = ['id' => 7, 'language' => 'powershell', 'platform' => 'powershell', 'body' => "Write-Output ok"];
+t('precheck: a runnable powershell snapshot to a valid agent => ok', !empty(mp_enqueue_precheck($okScript, 3)['ok']));
+t('precheck: a runnable cmd snapshot => ok', !empty(mp_enqueue_precheck(['id' => 7, 'language' => 'cmd', 'platform' => 'cmd', 'body' => 'echo hi'], 3)['ok']));
+t('precheck: platform defaults to language when absent (still runnable) => ok', !empty(mp_enqueue_precheck(['id' => 7, 'language' => 'powershell', 'body' => 'x'], 3)['ok']));
+t('precheck: unsupported platform => malformed (no enqueue)', mp_enqueue_precheck(['id' => 7, 'language' => 'powershell', 'platform' => 'terraform', 'body' => 'x'], 3) === ['ok' => false, 'reason' => 'malformed']);
+t('precheck: unsupported language => malformed (no enqueue)', mp_enqueue_precheck(['id' => 7, 'language' => 'bash', 'platform' => 'bash', 'body' => 'x'], 3) === ['ok' => false, 'reason' => 'malformed']);
+t('precheck: missing body field => malformed (no enqueue)', mp_enqueue_precheck(['id' => 7, 'language' => 'powershell', 'platform' => 'powershell'], 3) === ['ok' => false, 'reason' => 'malformed']);
+t('precheck: non-positive agent => malformed (no enqueue)', empty(mp_enqueue_precheck($okScript, 0)['ok']));
+t('precheck: non-positive locked script id => malformed (no enqueue)', empty(mp_enqueue_precheck(['id' => 0, 'language' => 'powershell', 'platform' => 'powershell', 'body' => 'x'], 3)['ok']));
+
+/* ── 14. Correction 3 — the PURE approval-vs-activation guard: an APPROVAL never completes prerequisites for an
+      an already-live item; REJECTION is always allowed. ─────────────────────────────────────────────────── */
+t('activation guard: approving an On schedule is refused', mp_approval_activation_guard('schedule', 'approved', 1, 0) !== null);
+t('activation guard: approving an On automation is refused', mp_approval_activation_guard('automation', 'approved', 1, 0) !== null);
+t('activation guard: approving an Off schedule is allowed', mp_approval_activation_guard('schedule', 'approved', 0, 0) === null);
+t('activation guard: approving an Off automation is allowed', mp_approval_activation_guard('automation', 'approved', 0, 0) === null);
+t('activation guard: approving a script referenced by an On item is refused', mp_approval_activation_guard('script', 'approved', 0, 1) !== null);
+t('activation guard: approving a script referenced only by Off items is allowed', mp_approval_activation_guard('script', 'approved', 0, 0) === null);
+t('activation guard: rejecting an On schedule is allowed (containment)', mp_approval_activation_guard('schedule', 'rejected', 1, 0) === null);
+t('activation guard: rejecting an On automation is allowed (containment)', mp_approval_activation_guard('automation', 'rejected', 1, 0) === null);
+t('activation guard: rejecting a script referenced by an On item is allowed', mp_approval_activation_guard('script', 'rejected', 0, 5) === null);
+foreach (['schedule' => [1, 0], 'automation' => [1, 0], 'script' => [0, 3]] as $k => $args) {
+    $m = mp_approval_activation_guard($k, 'approved', $args[0], $args[1]);
+    t("activation-guard refusal for '$k' is safe (no path/secret/sql/fingerprint)",
+        is_string($m) && $m !== '' && strpos($m, '/') === false && stripos($m, 'password') === false
+        && stripos($m, 'sqlstate') === false && stripos($m, 'pdo') === false && !preg_match('/[0-9a-f]{32}/', $m));
+}
+
+/* ── 15. Correction 4 — truthful success copy: the flash reports the ACTUAL effective state, names a
+      script-side block, and always states nothing was turned on; it never implies activation. ───────────── */
+$flashApproved = mp_approval_success_flash('approved', mp_approval_effective_label(MP_APPROVAL_APPROVED, false));
+$flashAi       = mp_approval_success_flash('approved', mp_approval_effective_label(MP_APPROVAL_AI_REVIEW, false));
+$flashScrBlock = mp_approval_success_flash('approved', mp_approval_effective_label(MP_APPROVAL_UNREVIEWED, true));
+$flashReject   = mp_approval_success_flash('rejected', mp_approval_effective_label(MP_APPROVAL_REJECTED, false));
+t('success copy (approved/Approved) matches the documented example',
+    $flashApproved === 'Decision recorded: approved. Effective state: Approved. Nothing was turned on.');
+t('success copy (approved/AI review required) matches the documented example',
+    $flashAi === 'Decision recorded: approved. Effective state: AI review required. Nothing was turned on.');
+t('success copy (approved but referenced script not approved) matches the documented example',
+    $flashScrBlock === 'Decision recorded: approved. Effective state: Not reviewed, because the referenced script is not approved. Nothing was turned on.');
+t('success copy (rejected/Rejected) matches the documented example',
+    $flashReject === 'Decision recorded: rejected. Effective state: Rejected. Nothing was turned on.');
+t('effective label adds the script-block clause only when the script blocks AND state is not approved',
+    mp_approval_effective_label(MP_APPROVAL_APPROVED, true) === 'Approved'
+    && strpos(mp_approval_effective_label(MP_APPROVAL_UNREVIEWED, true), 'because the referenced script is not approved') !== false
+    && strpos(mp_approval_effective_label(MP_APPROVAL_UNREVIEWED, false), 'because') === false);
+foreach ([$flashApproved, $flashAi, $flashScrBlock, $flashReject] as $msg) {
+    t('success copy never implies activation/production-readiness',
+        stripos($msg, 'turned on') !== false && stripos($msg, 'runnable') === false && stripos($msg, 'enabled') === false
+        && stripos($msg, 'activated') === false && stripos($msg, 'production-ready') === false && stripos($msg, 'healthy') === false);
+}
+
+/* ── 16. Corrections 2 + 3 — the DB-backed review context + expected-fingerprint-bound recorder FAIL CLOSED
+      against the unreachable fixture DB: no reviewable context (so no token can be minted) and no decision is
+      recorded. The under-lock fingerprint comparison + activation guard are proven structurally by the repo
+      guard; behaviour against a real DB is out of scope for this DB-free test. ─────────────────────────── */
+foreach (['script', 'schedule', 'automation'] as $k) {
+    $rc = automation_approval_review_context($k, 1);
+    t("review context ($k) on an unreachable DB => not ok, empty fingerprint (no token issuable)",
+        empty($rc['ok']) && ($rc['fingerprint'] ?? 'x') === '');
+}
+t('review context: invalid kind => not ok', empty(automation_approval_review_context('device', 1)['ok']));
+t('review context: non-positive id => not ok', empty(automation_approval_review_context('script', 0)['ok']));
+t('record with an expected fingerprint still fails closed on an unreachable DB (no unvalidated decision)',
+    empty(automation_approval_record('schedule', 1, 'approved', '', 5, str_repeat('a', 64))['ok']));
+t('record still rejects an unknown decision purely even when an expected fingerprint is supplied',
+    automation_approval_record('script', 1, 'weird', '', 5, str_repeat('a', 64))['error'] === 'Unknown decision.');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 4A.4 APPROVAL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }

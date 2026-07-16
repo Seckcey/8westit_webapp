@@ -96,31 +96,60 @@ This sprint adds those mechanics and **turns nothing on**.
   `portal/cron/automation_run.php`) reconfirm the **same** approval prerequisites **inside one transaction per
   candidate** (the shared guarded context) that locks the exact schedule/automation and its referenced script
   `FOR UPDATE`, and then create the job from that **locked, approved script snapshot** — never a re-fetch, via
-  a dedicated autonomous-only enqueue helper (`mp_enqueue_locked_script`). The claim/reservation, the job
-  insert, and the `run_count` increment all commit together or not at all. A non-approved row is skipped and
-  the transaction rolls back: no job, no `run_count` increment, no schedule claim, no reservation. The manual
-  `script_run_on_agent()` runner is not called by either engine and stays byte-identical to `main`. Cron
-  output reports only bounded aggregate counts by safe reason (`approval_blocked`, `stale`, `missing_reference`,
-  `storage_unavailable`, `malformed`, `internal_error`) — never names, bodies, fingerprints, payloads, secrets,
-  SQL, PDO errors, or stack traces — and a top-level failure exits non-zero without leaking detail. Cooldown,
-  daily cap, alert matching, scope, idempotency, and claim behaviour are preserved.
+  a dedicated autonomous-only enqueue helper (`mp_enqueue_locked_script`, which now takes the guarded
+  transaction's own PDO and returns a **structured result**, never `0`). **A dispatch is counted as fired only
+  when the job was actually inserted from the locked snapshot and the run-count and claim/reservation updates
+  all committed.** A failed enqueue — a non-runnable locked snapshot (wrong platform/language or a missing
+  body), no positive job id, or a run-count update that did not affect the locked row — returns a failed
+  protected result, so the **whole transaction rolls back**: no job, no `run_count` increment, no schedule
+  claim, no reservation, and it is **not** counted as fired. A multi-agent schedule is all-or-nothing (any one
+  agent's enqueue failure rolls back the claim and every job already inserted that tick). The event engine
+  additionally **re-reads the candidate alert under the transaction** before reserving — it must still exist,
+  still be `open`, and its agent still be non-archived — and matches and targets that current row, so a stale
+  candidate never fires; it then binds the confirmed positive job id to the `automation_runs` reservation and
+  confirms that binding update landed before reporting fired. The manual `script_run_on_agent()` runner is not
+  called by either engine and stays byte-identical to `main`. Cron output reports only bounded aggregate counts
+  by safe reason (`approval_blocked`, `stale`, `missing_reference`, `storage_unavailable`, `malformed`,
+  `internal_error`) — never names, bodies, fingerprints, payloads, secrets, SQL, PDO errors, or stack traces —
+  and a top-level failure exits non-zero without leaking detail. Cooldown, daily cap, alert matching, scope,
+  idempotency, and claim behaviour are preserved.
 - **Admin approval page** — `portal/public/automation_approvals.php`: admin-only, behind the existing
   HTTPS + session boundary. GET renders the current approval posture and the append-only decision history;
   POST supports only **approve** or **reject** of the exact current revision. It is CSRF-protected, uses
   Post/Redirect/Get, issues no JavaScript network request, and has no master-switch, enable/disable,
   execution, history-delete/edit, AI, or job-creation control. Approval requires the typed phrase
-  `APPROVE CURRENT REVISION`; rejection requires `REJECT CURRENT REVISION` and a non-empty reason. The whole
-  decision is recorded **inside one locked transaction**: the fingerprint is **recomputed server-side** from
-  the locked subject (and referenced-script) rows (a browser-submitted fingerprint is never trusted), the
-  append-only row is inserted and then read back and confirmed field-by-field, the fingerprint is recomputed
-  while the rows stay locked and confirmed unchanged, and the inserted row is confirmed to be the newest
-  decision for that fingerprint — only then does it commit. Any mismatch or concurrent-state anomaly rolls the
-  insert back with a generic message; success is reported and audited only **after** the commit. The audit line
-  records only subject type, subject id, and the decision. The success message states the **actual effective
-  state** (an approved decision may still be blocked by AI review or an unapproved referenced script), never
-  implying the item can now run. The exact script body may be shown to the administrator for informed review,
-  **escaped** in a non-editable `<pre>` — it never enters approval history, audit text, logs, or query
-  parameters.
+  `APPROVE CURRENT REVISION`; rejection requires `REJECT CURRENT REVISION` and a non-empty reason.
+  **The decision is bound to the exact revision the administrator was shown, not to whatever is current at
+  POST.** When a subject is rendered for review, GET builds **one internally-consistent review context** — the
+  current subject row, the current referenced-script row, the canonical fingerprint, and the subject/script
+  states all derived from the *same* fetched revision — and mints a cryptographically-random, **single-use,
+  opaque review token** whose expected fingerprint, subject type/id, issuing admin, and short expiry are stored
+  **server-side**; only the opaque token is submitted with the form (the expected fingerprint never travels to
+  the browser, and a browser-submitted fingerprint is never trusted). On POST the token is validated (right
+  admin, matching subject, unexpired) and **consumed** (single-use), and its server-stored expected fingerprint
+  is passed into the recorder. The whole decision is then recorded **inside one locked transaction**: the
+  fingerprint is **recomputed server-side** from the locked subject (and referenced-script) rows, **compared
+  under lock against the expected fingerprint** — if the revision changed since review the transaction rolls
+  back and the administrator is told to reload and review the current revision — the append-only row (carrying
+  the recomputed locked fingerprint, never a browser value) is inserted and read back and confirmed
+  field-by-field, the fingerprint is recomputed while the rows stay locked and confirmed unchanged, and the
+  inserted row is confirmed to be the newest decision for that fingerprint — only then does it commit. The
+  server-side token store is pruned of expired tokens and capped so it cannot grow without bound.
+  **Recording an approval can never itself make an already-live item executable.** Under lock, an *approval*
+  (never a rejection — rejection safely blocks execution and stays allowed) is refused when the schedule or
+  automation being approved is already On (turn it Off, review, approve, then use the separate Turn on action),
+  and a *script* approval is refused while any enabled schedule or automation still references it (those must be
+  turned Off first). Because turning ON needs the same locked script row through the guarded context, a
+  concurrent ON toggle either waits for the approval transaction and then performs its own fully-revalidated
+  activation, or fails closed. Any mismatch or concurrent-state anomaly rolls the insert back with a generic
+  message; success is reported and audited only **after** the commit. The audit line records only subject type,
+  subject id, and the decision — never the token, fingerprint, note, body, or effective-state internals. The
+  success message states the **actual effective state** and explicitly that **nothing was turned on** (e.g.
+  *“Decision recorded: approved. Effective state: Not reviewed, because the referenced script is not approved.
+  Nothing was turned on.”*) — an approved decision may still be blocked by AI review or an unapproved referenced
+  script, so the copy never implies the item can now run, is enabled, is activated, is safe, or is
+  production-ready. The exact script body may be shown to the administrator for informed review, **escaped** in
+  a non-editable `<pre>` — it never enters approval history, audit text, logs, or query parameters.
 - **Automatic Fixes page** — a link to the approvals page and safe approval-state badges beside scripts,
   schedules, and automations. A schedule/automation badge shows the **effective** state — approved only when
   **both** the subject and its referenced script are approved — so it can never read "Approved" while the

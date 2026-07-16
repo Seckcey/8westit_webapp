@@ -295,6 +295,64 @@ function automation_approval_label(string $state): string
     }
 }
 
+/* ── Approval-vs-activation separation + truthful success copy (PURE). ─────────────────────────────── */
+
+/**
+ * PURE activation-safety guard for a decision. An approval must NEVER itself be the step that completes the
+ * prerequisites for an already-live item; recording it is one prerequisite, never the activation. Returns a
+ * SAFE refusal message when an APPROVAL must be refused, or null when the decision may proceed.
+ *
+ *   - REJECTION ($decision !== 'approved') is ALWAYS permitted — it safely blocks execution, so it is allowed
+ *     even while the subject is On.
+ *   - Approving a schedule/automation is refused while the subject row is On ($subjectEnabled === 1): turn it
+ *     Off, review it, approve it, then use the separate Turn on action.
+ *   - Approving a SCRIPT is refused while any enabled schedule/automation still references it
+ *     ($enabledReferencingCount > 0): those referencing items must be turned Off first.
+ *
+ * The caller evaluates this from LOCKED rows (the subject's is_enabled, a COUNT of enabled referencing rows),
+ * so a concurrent ON toggle — which needs the same locked script row through automation_approval_guarded —
+ * either waits for this transaction and then performs its own fully-revalidated activation, or fails closed.
+ */
+function mp_approval_activation_guard(string $kind, string $decision, int $subjectEnabled, int $enabledReferencingCount): ?string
+{
+    if ($decision !== 'approved') return null;   // rejection safely blocks execution — always allowed
+    if ($kind === 'script') {
+        if ($enabledReferencingCount > 0) {
+            return 'This script is referenced by a schedule or automatic fix that is currently On. Turn those Off first, then approve this script — approving must not be the step that lets a live item run.';
+        }
+        return null;
+    }
+    // schedule | automation
+    if ($subjectEnabled === 1) {
+        return 'This item is currently On. Turn it Off, review it, approve it, then use the separate Turn on action — approving must not itself make a live item executable.';
+    }
+    return null;
+}
+
+/**
+ * PURE: a safe human phrase for the EFFECTIVE state shown in a success flash. It is the state's own label,
+ * plus — for a schedule/automation whose OWN decision is approved but whose referenced script is not — an
+ * explicit ", because the referenced script is not approved" so the copy never implies the item can run.
+ */
+function mp_approval_effective_label(string $effectiveState, bool $referencedScriptBlocks): string
+{
+    $label = automation_approval_label($effectiveState);
+    if ($referencedScriptBlocks && $effectiveState !== MP_APPROVAL_APPROVED) {
+        $label .= ', because the referenced script is not approved';
+    }
+    return $label;
+}
+
+/**
+ * PURE truthful success copy for a committed decision. It states the recorded decision, the ACTUAL effective
+ * state, and — always — that nothing was turned on. It never claims the item is runnable, enabled, activated,
+ * safe, healthy, or production-ready.
+ */
+function mp_approval_success_flash(string $decision, string $effectiveLabel): string
+{
+    return 'Decision recorded: ' . $decision . '. Effective state: ' . $effectiveLabel . '. Nothing was turned on.';
+}
+
 /* ── DB-backed wrappers (self-contained; fail closed on any error). ────────────────────────────────── */
 
 /**
@@ -393,6 +451,56 @@ function automation_approval_can_enable(string $kind, int $id): array
 function automation_approval_current_fingerprint(string $kind, int $id): string
 {
     return (string)(automation_approval_state($kind, $id)['fingerprint'] ?? '');
+}
+
+/**
+ * ONE internally-consistent review context for the admin approval page. It fetches the CURRENT subject row,
+ * the CURRENT referenced script row (== the subject for a script), and both decision lists in a single pass,
+ * then derives the canonical current fingerprint and the subject/script/effective states FROM THOSE SAME rows.
+ * The page renders the visible body and operational fields, AND mints the review token's expected fingerprint,
+ * from this one context — so the revision the administrator sees and the fingerprint the decision is later
+ * bound to cannot diverge. Read-only; never writes. ok=false (with fingerprint '') when the subject or its
+ * referenced script is missing or malformed, so the page issues no usable token for an unreviewable item.
+ * Fingerprint drift between GET and POST is caught under lock inside automation_approval_record(); this
+ * context only guarantees the rendered revision and the token fingerprint match at issue time.
+ */
+function automation_approval_review_context(string $kind, int $id): array
+{
+    $blank = ['ok' => false, 'kind' => $kind, 'id' => $id, 'subject' => null, 'script' => null, 'fingerprint' => '',
+              'subject_state' => MP_APPROVAL_MISSING_REFERENCE, 'script_state' => MP_APPROVAL_MISSING_REFERENCE,
+              'effective_state' => MP_APPROVAL_MISSING_REFERENCE];
+    if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return $blank;
+
+    if ($kind === 'script') {
+        $script = automation_approval_fetch_subject('script', $id);
+        if ($script === null) return $blank;
+        $dec   = automation_approval_decisions_for('script', $id);
+        $state = automation_approval_script_state($script, $dec);
+        $fp    = automation_approval_script_fingerprint($script);
+        return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $script, 'script' => $script,
+                'fingerprint' => $fp, 'subject_state' => $state, 'script_state' => $state, 'effective_state' => $state];
+    }
+
+    $subject = automation_approval_fetch_subject($kind, $id);
+    if ($subject === null) return $blank;
+    $scriptId = (int)($subject['script_id'] ?? 0);
+    $script   = $scriptId > 0 ? automation_approval_fetch_subject('script', $scriptId) : null;
+    $subjDec  = automation_approval_decisions_for($kind, $id);
+    $scrDec   = $script === null ? null : automation_approval_decisions_for('script', $scriptId);
+    $subjState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
+    $scrState  = automation_approval_script_state($script, $scrDec);
+    $eff       = automation_approval_effective_state($subjState, $scrState);
+    $fp = '';
+    if ($script !== null) {
+        $sfp = automation_approval_script_fingerprint($script);
+        if ($sfp !== '') {
+            $fp = $kind === 'schedule'
+                ? automation_approval_schedule_fingerprint($subject, $sfp)
+                : automation_approval_automation_fingerprint($subject, $sfp);
+        }
+    }
+    return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $subject, 'script' => $script,
+            'fingerprint' => $fp, 'subject_state' => $subjState, 'script_state' => $scrState, 'effective_state' => $eff];
 }
 
 /* ── Transactionally-stable approval context (closes the approve/edit → execute race). ─────────────── */
@@ -501,8 +609,18 @@ function mp_locked_fingerprint(string $kind, array $subject, ?array $script): st
  * back, returns a generic safe error, writes no audit, and reports no success. Rejection needs a bounded
  * reason. Never stores a script body. The returned 'state' is the EFFECTIVE state — an approved decision may
  * still be blocked by AI review or an unapproved referenced script — so the caller must not imply it can run.
+ *
+ * $expectedFp BINDS the decision to the exact revision the administrator reviewed: it is the server-stored
+ * fingerprint issued with the review token when the page was rendered (never a browser value). When non-empty
+ * it is compared, UNDER LOCK, against the fingerprint recomputed from the locked rows; if they differ the
+ * revision changed since review, so the transaction rolls back and the administrator is told to reload and
+ * review the current revision. The fingerprint INSERTED into the decision table is ALWAYS the recomputed
+ * locked fingerprint — never $expectedFp and never any browser value. An APPROVAL is also refused, under lock,
+ * when it would complete the final prerequisites for an already-live item (mp_approval_activation_guard):
+ * approving is never itself the activation. The result additionally carries 'subject_state'/'script_state' so
+ * the caller can compose truthful success copy.
  */
-function automation_approval_record(string $kind, int $id, string $decision, string $note, ?int $uid): array
+function automation_approval_record(string $kind, int $id, string $decision, string $note, ?int $uid, string $expectedFp = ''): array
 {
     if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return ['ok' => false, 'error' => 'Unknown item.'];
     if (!in_array($decision, ['approved', 'rejected'], true))                      return ['ok' => false, 'error' => 'Unknown decision.'];
@@ -524,6 +642,29 @@ function automation_approval_record(string $kind, int $id, string $decision, str
 
         $fp = mp_locked_fingerprint($kind, $subject, $script);
         if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item could not be validated, so no decision was recorded.']; }
+        // Bind the decision to the EXACT revision the administrator reviewed. $expectedFp is the server-stored
+        // fingerprint from the review token; if the locked revision no longer matches it, the item changed since
+        // review — roll back and require a fresh review. The inserted fingerprint is ALWAYS $fp (recomputed from
+        // the locked rows), never a browser value.
+        if ($expectedFp !== '' && !hash_equals($fp, $expectedFp)) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'This item changed since you opened it for review. Reload the Automation Approvals page and review the current revision before deciding.'];
+        }
+        // Approval must never itself complete the prerequisites for an already-live item. Evaluate from the
+        // LOCKED subject (its is_enabled) and, for a script, a COUNT of enabled schedules/automations that
+        // reference it (a plain read — the referencing rows sit outside this path's lock order, but a concurrent
+        // ON toggle needs this same locked script row through automation_approval_guarded, so it cannot enable a
+        // referencing item while this transaction holds the lock). Rejection is always allowed.
+        if ($decision === 'approved') {
+            $refEnabled = 0;
+            if ($kind === 'script') {
+                $rc = $pdo->prepare('SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1)');
+                $rc->execute([$id, $id]);
+                $refEnabled = (int)$rc->fetchColumn();
+            }
+            $block = mp_approval_activation_guard($kind, $decision, (int)($subject['is_enabled'] ?? 0), $refEnabled);
+            if ($block !== null) { $pdo->rollBack(); return ['ok' => false, 'error' => $block]; }
+        }
         $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a body); reached only when the DB is available
 
         $pdo->prepare('INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
@@ -549,18 +690,22 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         }
         if ($bestId !== $newId) { $pdo->rollBack(); return ['ok' => false, 'error' => 'A newer decision was recorded concurrently; please retry.']; }
 
-        // Compute the SAFE EFFECTIVE state from the locked data (subject + referenced-script, incl. AI review).
+        // Compute the SAFE EFFECTIVE state from the locked data (subject + referenced-script, incl. AI review),
+        // and surface the subject + script states so the caller can compose truthful copy (which side blocks).
         $decNow = mp_lock_decisions($pdo, $kind, $id);
         if ($kind === 'script') {
-            $effective = automation_approval_script_state($script, $decNow);
+            $effective   = automation_approval_script_state($script, $decNow);
+            $subjStateOut = $effective;
+            $scrStateOut  = $effective;
         } else {
-            $subjState  = automation_approval_subject_state($kind, $subject, $script, $decNow);
-            $scrState   = automation_approval_script_state($script, $scrDec);
-            $effective  = automation_approval_effective_state($subjState, $scrState);
+            $subjStateOut = automation_approval_subject_state($kind, $subject, $script, $decNow);
+            $scrStateOut  = automation_approval_script_state($script, $scrDec);
+            $effective    = automation_approval_effective_state($subjStateOut, $scrStateOut);
         }
         $pdo->commit();
         return ['ok' => true, 'error' => null, 'decision_id' => $newId, 'fingerprint' => $fp,
-                'decision' => $decision, 'state' => $effective, 'effective_state' => $effective];
+                'decision' => $decision, 'state' => $effective, 'effective_state' => $effective,
+                'subject_state' => $subjStateOut, 'script_state' => $scrStateOut];
     } catch (Throwable $e) {
         try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
         return $fail;

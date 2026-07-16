@@ -69,6 +69,15 @@ try {
                 $id  = (int)$a['id'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
                 if (!automation_enabled())         return ['ok' => false, 'reason' => 'storage_unavailable']; // master gate flipped off
+                // Phase 4A.4 candidate hardening — re-read the candidate alert from CURRENT state before any
+                // reservation or job, so a stale list entry cannot fire: require it to still exist, still be
+                // open, and its agent still non-archived, then match + target the CURRENT row. A plain
+                // (non-locking) read — alerts sit OUTSIDE the deterministic subject/script lock order, so
+                // locking them here would risk a deadlock; the uq_autorun reservation still guarantees fire-once.
+                $alSt = $pdo->prepare("SELECT a.id, a.agent_id, a.rule_key, a.severity FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id=? AND a.status='open' AND ag.is_archived=0");
+                $alSt->execute([(int)$al['id']]);
+                $al = $alSt->fetch();
+                if (!$al)                          return ['ok' => false, 'reason' => 'skipped'];             // closed/gone alert or archived agent
                 if (!automation_matches($a, $al))  return ['ok' => false, 'reason' => 'skipped'];             // no longer matches (edited)
                 $cap = (int)$a['max_per_day'];                               // authoritative cap, under lock
                 if ($cap > 0) {
@@ -89,9 +98,17 @@ try {
                 try { $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')->execute([$id, (int)$al['id'], (int)$al['agent_id']]); }
                 catch (Throwable $e) { return ['ok' => false, 'reason' => 'skipped']; }   // uq_autorun: another tick claimed it
                 $runId = (int)$pdo->lastInsertId();
-                // Enqueue using the LOCKED script snapshot (no refetch), inside the same transaction.
-                $jobId = mp_enqueue_locked_script($ctx['script'], (int)$al['agent_id']);
-                if ($jobId > 0) $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?')->execute([$jobId, $runId]);
+                // Enqueue using the LOCKED script snapshot (no refetch), inside the same transaction. A failed
+                // enqueue (non-runnable snapshot, no positive job id, or run-count miss) returns a failed
+                // protected result, so the WHOLE transaction rolls back — the automation_runs reservation, the
+                // job insert, and the run_count update. "fired" is never reported when no job exists.
+                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$al['agent_id']);
+                if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
+                // Bind the confirmed positive job id to the reservation, and CONFIRM the update landed before
+                // reporting fired (only for a confirmed positive job id).
+                $bind = $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?');
+                $bind->execute([(int)$enq['job_id'], $runId]);
+                if ($bind->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error'];
                 return ['ok' => true, 'reason' => 'fired'];
             });
             if (!empty($res['ok'])) $firedForAuto++;

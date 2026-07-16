@@ -220,12 +220,15 @@ test('both autonomous dispatchers gate every job through the atomic approval con
     // Fails closed when the approval context is unavailable, and reserves/dispatches ONLY through it.
     assert.match(cron, /function_exists\('automation_approval_guarded'\)/, `${name} must fail closed if the approval context is absent`);
     assert.match(cron, /automation_approval_guarded\(/, `${name} must gate dispatch through the atomic guarded context`);
-    // The autonomous job is enqueued from the LOCKED script snapshot, INSIDE the guarded callback. The cron
-    // NEVER calls the manual runner script_run_on_agent (that path stays human-only and byte-identical).
-    assert.match(cron, /mp_enqueue_locked_script\(\$ctx\['script'\],/, `${name} must enqueue the LOCKED script snapshot`);
+    // The autonomous job is enqueued from the LOCKED script snapshot, using the GUARDED transaction PDO, INSIDE
+    // the guarded callback. The cron NEVER calls the manual runner script_run_on_agent (human-only, byte-identical).
+    assert.match(cron, /mp_enqueue_locked_script\(\$ctx\['pdo'\], \$ctx\['script'\],/, `${name} must enqueue the LOCKED snapshot through the guarded transaction PDO`);
     assert.ok(!/script_run_on_agent\s*\(/.test(cron), `${name} must NOT call the manual runner script_run_on_agent`);
+    // Correction 1 — the enqueue RESULT is inspected: a failed enqueue returns a failed protected result, so the
+    // whole guarded transaction rolls back (claim/reservation + every job + run_count) and it is never "fired".
+    assert.match(cron, /empty\(\$enq\['ok'\]\)\)\s*return \['ok' => false/, `${name} must fail the protected result when an enqueue fails (full rollback)`);
     // The enqueue happens AFTER the guarded context opens (i.e. after the approval revalidation), never before.
-    // Match the precise CALL (…($ctx['script']…) so a header comment that merely names the helper can't skew it.
+    // Match the precise CALL (…($ctx['pdo']…) so a header comment that merely names the helper can't skew it.
     assert.ok(cron.indexOf('automation_approval_guarded') < cron.indexOf("mp_enqueue_locked_script($ctx"), `${name}: the approval context must precede the enqueue`);
     // Safe aggregate output ONLY: bounded reason counts via $bump, no raw driver/PDO/exception message, and
     // never the approval error text / fingerprint / per-state detail (the cron reads only $res ok/reason).
@@ -241,6 +244,100 @@ test('both autonomous dispatchers gate every job through the atomic approval con
   assert.ok(CRON1.indexOf('automation_approval_guarded') < CRON1.indexOf('last_run_at=?'), 'script_dispatch: the approval context must precede the last_run_at claim');
   // The event dispatcher reserves the automation_runs row INSIDE the guarded transaction, before the job.
   assert.ok(CRON2.indexOf('automation_approval_guarded') < CRON2.indexOf('INSERT INTO automation_runs'), 'automation_run: the approval context must precede the reservation');
+  // Correction 1 — the event dispatcher binds the CONFIRMED positive job id to the reservation and confirms the
+  // binding update landed before reporting fired (so a reservation without a real job can never read as fired).
+  assert.match(CRON2, /UPDATE automation_runs SET job_id=\? WHERE id=\?/, 'automation_run must bind the job id to the reservation');
+  assert.match(CRON2, /\$bind->rowCount\(\) !== 1\)\s*return \['ok' => false/, 'automation_run must confirm the job-id binding landed before fired');
+  assert.ok(CRON2.indexOf("mp_enqueue_locked_script($ctx") < CRON2.indexOf('SET job_id=?'), 'automation_run: the job id is bound only after a confirmed enqueue');
+  // Approved candidate-alert hardening — the alert is re-read (still open, agent still non-archived) inside the
+  // protected transaction BEFORE the reservation, so a stale list entry cannot fire.
+  assert.match(CRON2, /FROM alerts a JOIN agents ag[^;]*a\.status='open' AND ag\.is_archived=0/, 'automation_run must re-read the candidate alert (open, non-archived) under the transaction');
+  assert.ok(CRON2.indexOf("a.status='open' AND ag.is_archived=0") < CRON2.indexOf('INSERT INTO automation_runs'), 'automation_run: the alert re-read must precede the reservation');
+  // Both engines still enqueue with the ARRAY-returning helper and read its structured result (never a 0).
+  assert.match(CRON1, /\$enq = mp_enqueue_locked_script\(/, 'script_dispatch must capture the structured enqueue result');
+  assert.match(CRON2, /\$enq = mp_enqueue_locked_script\(/, 'automation_run must capture the structured enqueue result');
+});
+
+test('the autonomous enqueue helper takes the guarded PDO, returns a structured result, and confirms job id + run-count', () => {
+  const enq = phpFunction(SCR, 'mp_enqueue_locked_script');
+  assert.match(enq, /function mp_enqueue_locked_script\(PDO \$pdo, array \$script, int \$agentId\): array/, 'must take the guarded PDO and return an array');
+  assert.ok(!/\bdb\(\)/.test(enq), 'must use the injected PDO, never db()');
+  assert.match(enq, /mp_enqueue_precheck\(/, 'must validate the snapshot + target via the pure precheck');
+  assert.match(enq, /\$jid <= 0\)\s*return \['ok' => false/, 'must require a positive job id (never return 0)');
+  assert.match(enq, /run_count=run_count\+1/, 'must increment run_count after the insert');
+  assert.match(enq, /\$upd->rowCount\(\) !== 1\)\s*return \['ok' => false/, 'must confirm the run-count update affected the locked script row');
+  assert.ok(!/getMessage\s*\(/.test(enq), 'must not surface a driver message');
+  // The pure precheck enumerates the runnable contract with no database access.
+  const pre = phpFunction(SCR, 'mp_enqueue_precheck');
+  assert.match(pre, /in_array\(\$platform, \['powershell', 'cmd'\], true\)/, 'precheck must require a runnable platform');
+  assert.match(pre, /in_array\(\(string\)\(\$script\['language'\] \?\? ''\), \['powershell', 'cmd'\], true\)/, 'precheck must require a runnable language');
+  assert.match(pre, /array_key_exists\('body', \$script\)/, 'precheck must require the body field');
+  assert.match(pre, /\$agentId <= 0/, 'precheck must require a positive agent id');
+  assert.ok(!/->prepare\(|\bdb\(\)/.test(pre), 'precheck must be pure (no DB)');
+  // The scheduled dispatcher rolls last_run_at + earlier jobs back on any enqueue failure (returns a failed
+  // protected result rather than "fired").
+  assert.match(CRON1, /if \(empty\(\$enq\['ok'\]\)\) return \['ok' => false/, 'script_dispatch must fail the protected result (and roll back the claim + earlier jobs) on an enqueue failure');
+});
+
+/* ── 7b. Corrections 2/3/4 — reviewed-revision binding, approval-cannot-activate, truthful effective copy. ── */
+
+test('a decision is bound to a server-side single-use review token, never to whatever is current at POST', () => {
+  // A server-side, single-use, opaque review token bound to (subject, expected fingerprint, admin, expiry).
+  assert.match(PAGE, /mp_review_tokens/, 'the page must keep a server-side review-token store');
+  assert.match(PAGE, /random_bytes\(/, 'the review token must be cryptographically random');
+  assert.match(PAGE, /\$_POST\['review_token'\]/, 'the POST must carry only the opaque review token');
+  assert.match(PAGE, /unset\(\$_SESSION\['mp_review_tokens'\]\[\$token\]\)/, 'the review token must be single-use (consumed on a decision attempt)');
+  // Validated against THIS admin + subject type + id + expiry before recording.
+  assert.match(PAGE, /\(string\)\(\$tmeta\['t'\] \?\? ''\) === \$kind/, 'the token must match the subject type');
+  assert.match(PAGE, /\(int\)\(\$tmeta\['id'\] \?\? 0\) === \$id/, 'the token must match the subject id');
+  assert.match(PAGE, /\(int\)\(\$tmeta\['uid'\] \?\? -1\) === \(int\)\$user\['id'\]/, 'the token must belong to the deciding admin');
+  assert.match(PAGE, /\(int\)\(\$tmeta\['exp'\] \?\? 0\) > time\(\)/, 'the token must be unexpired');
+  // The server-stored expected fingerprint (never a browser value) is passed into the recorder.
+  assert.match(PAGE, /automation_approval_record\(\$kind, \$id, \$want, \$note, \(int\)\$user\['id'\], \(string\)\(\$tmeta\['fp'\] \?\? ''\)\)/, 'the expected fingerprint must be passed from the server-side token, not the browser');
+  assert.ok(!/\$_POST\[['"]fingerprint/.test(PAGE), 'the page must never read a fingerprint from the browser');
+  // Bounded store: pruned of expired tokens and capped.
+  assert.match(PAGE, /\(int\)\(\$meta\['exp'\] \?\? 0\) <= \$nowTs\)\s*unset/, 'the token store must prune expired tokens');
+  assert.match(PAGE, /array_slice\(\$_SESSION\['mp_review_tokens'\]/, 'the token store must be capped (oldest dropped)');
+  // GET renders the body + the token expected fingerprint from ONE review context, so they cannot diverge.
+  assert.match(PAGE, /automation_approval_review_context\(/, 'the page must build one internally-consistent review context');
+  assert.match(PAGE, /\$issueReviewToken\(\$ctx\)/, 'the token expected fingerprint must come from the review context');
+});
+
+test('record binds the reviewed revision under lock and refuses to be the activation of an already-live item', () => {
+  const rec = phpFunction(LIB, 'automation_approval_record');
+  // Correction 2: the decision is bound to the server-stored expected fingerprint, compared UNDER LOCK; a
+  // changed revision rolls back. The inserted fingerprint is always the recomputed locked $fp (never a browser value).
+  assert.match(rec, /string \$expectedFp = ''/, 'record must accept a server-stored expected fingerprint');
+  assert.match(rec, /\$expectedFp !== '' && !hash_equals\(\$fp, \$expectedFp\)/, 'record must compare the locked fingerprint to the expected one and roll back on drift');
+  assert.ok(rec.indexOf('$expectedFp') < rec.indexOf('INSERT INTO automation_approval_decisions'), 'the expected-fingerprint check must precede the insert');
+  assert.ok(!/\$_POST/.test(rec), 'record must never read a browser value directly');
+  // Correction 3: an APPROVAL is refused (under lock) when it would complete prerequisites for a live item.
+  assert.match(rec, /mp_approval_activation_guard\(\$kind, \$decision, \(int\)\(\$subject\['is_enabled'\] \?\? 0\), \$refEnabled\)/, 'an approval must run the activation guard from the locked subject');
+  assert.match(rec, /COUNT\(\*\) FROM script_schedules WHERE script_id=\? AND is_enabled=1/, 'a script approval must count enabled referencing schedules');
+  assert.match(rec, /COUNT\(\*\) FROM automations WHERE script_id=\? AND is_enabled=1/, 'a script approval must count enabled referencing automations');
+  assert.ok(rec.indexOf('mp_approval_activation_guard') < rec.indexOf('INSERT INTO automation_approval_decisions'), 'the activation guard must precede the insert');
+  // Correction 4: the recorder surfaces the effective + subject/script states so the caller can be truthful.
+  assert.match(rec, /'effective_state' => \$effective/, 'record must return the effective state');
+  assert.match(rec, /'subject_state' => \$subjStateOut/, 'record must return the subject state');
+  // Still append-only, still no browser-fingerprint authority, still no driver message.
+  assert.ok(!/\bUPDATE\b/.test(rec) && !/\bDELETE\b/.test(rec), 'recording stays append-only — no UPDATE/DELETE of a decision');
+});
+
+test('the pure activation guard blocks a live-item approval, and the success copy never implies activation', () => {
+  const g = phpFunction(LIB, 'mp_approval_activation_guard');
+  assert.match(g, /\$decision !== 'approved'\) return null/, 'rejection is always allowed (safe containment)');
+  assert.match(g, /\$enabledReferencingCount > 0/, 'a script referenced by an enabled item blocks its approval');
+  assert.match(g, /\$subjectEnabled === 1/, 'an On schedule/automation blocks its own approval');
+  // Truthful success copy lives in the pure composer + the page uses it with the returned effective state.
+  const flash = phpFunction(LIB, 'mp_approval_success_flash');
+  assert.match(flash, /Nothing was turned on\./, 'the success copy must state nothing was turned on');
+  for (const claim of [/\brunnable\b/i, /\bactivated\b/i, /production-ready/i, /\bhealthy\b/i]) {
+    assert.doesNotMatch(flash, claim, `the success copy must not imply ${claim}`);
+  }
+  assert.match(PAGE, /mp_approval_success_flash\(\$want, mp_approval_effective_label\(\$eff,/, 'the page flash must use the returned effective state');
+  assert.match(PAGE, /\$r\['effective_state'\]/, 'the page must read the recorded effective state for the flash');
+  // The old copy that ignored the effective state is gone.
+  assert.ok(!/This does not turn anything on\./.test(PAGE), 'the page must no longer use the effective-state-blind success copy');
 });
 
 /* ── 7. The admin approval page contract. ─────────────────────────────────────────────────────────── */
