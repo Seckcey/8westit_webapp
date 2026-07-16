@@ -686,6 +686,10 @@ test('the inherited Phase 4A.2 engine-file freeze is corrected: marker-gated, st
   assert.ok(block.includes(freeze), 'the Phase 4A.2 freeze of automation_run.php must remain');
   // ...and the gate precedes the freeze, so a 4A.2-marked diff still fails closed while others self-skip.
   assert.ok(block.indexOf(markerGate) < block.indexOf(freeze), 'the marker gate must precede the automation_run.php freeze assertion');
+  // Enduring merged invariant (independent of origin/main): the marker gate and its self-skip each appear
+  // exactly once in the block, so the gating is present and unduplicated on PR commits AND on merged main.
+  assert.equal(block.split(markerGate).length - 1, 1, 'the Phase 4A.2 marker gate must appear exactly once in the block');
+  assert.equal(block.split(skip).length - 1, 1, 'the Phase 4A.2 self-skip must appear exactly once in the block');
 
   // (5) The ENGINE_FROZEN function-hash checks remain present and are not globally skipped.
   assert.match(src, /const ENGINE_FROZEN\s*=\s*\{/, 'ENGINE_FROZEN must remain');
@@ -701,10 +705,11 @@ test('the inherited Phase 4A.2 engine-file freeze is corrected: marker-gated, st
     const grabEngine = (s) => { const a = s.indexOf('const ENGINE_FROZEN'); const b = s.indexOf('};', a); return a >= 0 && b >= 0 ? s.slice(a, b + 2) : null; };
     assert.equal(grabEngine(src), grabEngine(mainSrc), 'ENGINE_FROZEN must be byte-identical to main (no re-pinned/removed hashes)');
     assert.equal(mainSrc.includes(freeze), src.includes(freeze), 'the automation_run.php freeze assertion must be preserved');
-    // main lacked the marker gate on this test; the correction adds it (proving the change is exactly this).
-    assert.ok(!mainSrc.slice(mainSrc.indexOf('the cooldown / daily-cap / reservation engine file is not modified at all'),
-      mainSrc.indexOf('});', mainSrc.indexOf('the cooldown / daily-cap / reservation engine file is not modified at all')) + 3).includes(markerGate),
-      'sanity: main did not already gate this test (the correction is genuinely additive)');
+    // A former "sanity" assertion here required origin/main NOT to already contain the marker gate — a
+    // pre-merge-only fact about a moving branch relationship. Once this guard is on main it inverts and
+    // false-fails (PR-green, then push-to-main-red). It is intentionally removed. This test now enforces the
+    // PERMANENT merged invariant — marker gate present exactly once, self-skip once, freeze preserved, and
+    // ENGINE_FROZEN byte-identical to main — never whether origin/main predates the correction.
   }
 });
 
@@ -725,6 +730,10 @@ test('the inherited Phase 1D branch-scope freeze is corrected: marker-gated, pre
   const assertAt = block.indexOf('assert.deepEqual(forbidden');
   assert.ok(filterAt >= 0 && block.indexOf(markerGate) < filterAt, 'the PHP_TEST marker check must precede the forbidden-path filter');
   assert.ok(assertAt > filterAt, 'the deepEqual assertion must follow the forbidden filter');
+  // Enduring merged invariant (independent of origin/main): the PHP_TEST marker gate and its self-skip each
+  // appear exactly once in the block, so the gating is present and unduplicated on PR commits AND merged main.
+  assert.equal(block.split(markerGate).length - 1, 1, 'the Phase 1D marker gate must appear exactly once in the block');
+  assert.equal(block.split(skip).length - 1, 1, 'the Phase 1D self-skip must appear exactly once in the block');
   // (d/e/f) The three forbidden predicates and the original deepEqual failure behaviour are retained.
   assert.ok(block.includes('EightWestAgent') && block.includes('.cs'), 'the agent-C# predicate must remain');
   assert.ok(block.includes('Product') && block.includes('wxs'), 'the Product.wxs predicate must remain');
@@ -739,9 +748,12 @@ test('the inherited Phase 1D branch-scope freeze is corrected: marker-gated, pre
   if (base) {
     let mainSrc;
     try { mainSrc = execFileSync('git', ['show', `${base}:tests/repo/immutable_enrollment_delivery.test.js`], { cwd: REPO_ROOT, encoding: 'utf8' }).replace(/\r\n/g, '\n'); } catch { return; }
-    const grabBlock = (s) => { const a = s.indexOf('no agent runtime C#, Product.wxs, or migration is changed by this branch'); return s.slice(a, s.indexOf('});', a) + 3); };
-    assert.ok(!grabBlock(mainSrc).includes(markerGate), 'sanity: main did not already gate this test (the correction is genuinely additive)');
-    // Every line present on main must still be present (only additive marker gating + a comment were added).
+    // A former "sanity" assertion here required origin/main NOT to already contain the PHP_TEST marker gate —
+    // a pre-merge-only fact that inverts and false-fails once this guard is on main (PR-green, then
+    // push-to-main-red). It is intentionally removed. The permanent structural invariants above (marker gate
+    // present exactly once, self-skip once, predicates + deepEqual intact) plus the preservation check below
+    // enforce enduring behaviour, never whether origin/main predates the correction.
+    // Every pre-existing line present on main must still be present (no guard line removed or altered).
     const removed = mainSrc.split('\n').filter((ln) => ln.trim() !== '' && !src.includes(ln));
     assert.deepEqual(removed, [], 'no pre-existing line of the Phase 1D guard may be removed or altered:\n  ' + removed.join('\n  '));
   }
