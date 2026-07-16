@@ -237,6 +237,7 @@ cat > "$RECEIPT_TMP" <<JSON
 }
 JSON
 chmod 0600 "$RECEIPT_TMP" || mp_die "could not set receipt mode: refused"
+# shellcheck disable=SC2016  # single-quoted PHP code (PHP variables, not shell) passed to php -r
 "$MP_PHP" -r 'exit(json_decode(file_get_contents($argv[1]),true)===null?1:0);' "$RECEIPT_TMP" \
   || mp_die "receipt is not valid JSON: refused"
 

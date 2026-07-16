@@ -150,11 +150,13 @@ case "$SCEN" in
       echo "  [note] receipt-mode assertion skipped: this filesystem cannot express POSIX modes"
     fi
     # Receipt must be discoverable by the UNCHANGED guard predicate in remote_migrate.sh.
+    # shellcheck disable=SC2016  # single-quoted PHP code (PHP variables, not shell) passed to php -r
     php -r '$j=json_decode(file_get_contents($argv[1]),true);
             exit(($j && $j["migrationId"]==="phase4a4_approval_table"
                   && $j["verification"]==="ok" && strlen($j["checksum"])===64) ? 0 : 1);' "$R" \
       || fail "receipt is not discoverable by the existing guard predicate"
     # Bounded fields, exact incident binding, and NO invented appliedAtUtc.
+    # shellcheck disable=SC2016  # single-quoted PHP code (PHP variables, not shell) passed to php -r
     php -r '$j=json_decode(file_get_contents($argv[1]),true);
             $need=["kind","migrationId","table","checksum","targetSha","recoveryBySha","failedRunId",
                    "recoveryReason","recoveredAtUtc","backupFile","backupSha256","schemaVerification",
