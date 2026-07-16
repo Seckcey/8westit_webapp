@@ -66,6 +66,7 @@ STAGING="$(mktemp -d)"
 LOCK_HELD=0
 LOCK_TOKEN=""
 DEFAULTS_FILE=""
+# shellcheck disable=SC2329  # invoked indirectly via the EXIT/INT/TERM trap below
 cleanup() {
   local rc=$?
   if [[ -n "$DEFAULTS_FILE" && -f "$DEFAULTS_FILE" ]]; then rm -f "$DEFAULTS_FILE" 2>/dev/null || true; fi
