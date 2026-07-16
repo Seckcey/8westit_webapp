@@ -51,10 +51,13 @@ test('the deploy workflow triggers ONLY on workflow_dispatch', () => {
   for (const banned of ['push', 'pull_request', 'pull_request_target', 'schedule', 'release', 'workflow_run', 'repository_dispatch', 'deployment']) {
     assert.ok(!new RegExp(`^\\s{2,4}${banned}:\\s*$`, 'm').test(wf), `banned trigger present: ${banned}`);
   }
-  for (const inp of ['expected_sha', 'expected_current_sha', 'mode', 'confirmation']) {
+  for (const inp of ['expected_sha', 'expected_current_sha', 'mode', 'confirmation', 'migration', 'migration_confirmation']) {
     assert.ok(wf.includes(`${inp}:`), `input ${inp} must be declared`);
   }
   assert.ok(/mode:[\s\S]*?type:\s*choice[\s\S]*?default:\s*audit/.test(wf), 'mode must be a choice defaulting to audit');
+  // The optional migration is a FIXED choice (no free-form path/SQL/command/database input) defaulting to none.
+  assert.ok(/migration:[\s\S]*?type:\s*choice[\s\S]*?phase4a4_approval_table[\s\S]*?default:\s*none/.test(wf),
+    'migration must be a fixed choice (none | phase4a4_approval_table) defaulting to none');
 });
 
 /* ── permissions: read-only ───────────────────────────────────────────────────────────────────── */
@@ -260,12 +263,16 @@ test('HTTP acceptance is HTTPS-only, refuses redirects, and probes a defined rou
     'the base URL validator must reject credentials, query, and fragment');
 });
 
-test('the restricted receiver allows ONLY the two Milepost commands and rejects everything else', () => {
+test('the restricted receiver allows ONLY the four Milepost commands and rejects everything else', () => {
   const r = read(RECV);
-  assert.ok(/milepost-audit\)\s*MODE=audit/.test(r) && /milepost-deploy\)\s*MODE=deploy/.test(r),
-    'receiver must allow milepost-audit and milepost-deploy');
+  assert.ok(/milepost-audit\)\s*RUNNER=apply;\s*MODE=audit/.test(r) && /milepost-deploy\)\s*RUNNER=apply;\s*MODE=deploy/.test(r),
+    'receiver must allow milepost-audit and milepost-deploy (deploy runner)');
+  assert.ok(/milepost-migrate-audit\)\s*RUNNER=migrate;\s*MODE=audit/.test(r) && /milepost-migrate\)\s*RUNNER=migrate;\s*MODE=apply/.test(r),
+    'receiver must allow the two migration commands (migrate runner)');
   assert.ok(/\*\)\s*echo "rejected/.test(r), 'receiver must reject every other SSH_ORIGINAL_COMMAND');
   assert.ok(/SSH_ORIGINAL_COMMAND/.test(r), 'receiver must gate on SSH_ORIGINAL_COMMAND');
+  // The migration commands dispatch to the dedicated remote_migrate.sh (never remote_apply.sh).
+  assert.ok(/migrate\)\s*RUNNER_SCRIPT="remote_migrate\.sh"/.test(r), 'migration must dispatch to remote_migrate.sh');
   // The client command is matched EXACTLY (case with literal patterns), never eval/exec of the raw string.
   assert.ok(!/eval .*SSH_ORIGINAL_COMMAND/.test(r), 'receiver must never eval SSH_ORIGINAL_COMMAND');
 });
@@ -296,11 +303,15 @@ test('deployment never edits config.php, runs SQL/migrations, or uploads install
   assert.ok(/CONFIG_SHA_BEFORE/.test(applyCode), 'apply must snapshot config.php sha');
   assert.ok(!/>\s*"\$CONFIG_PHP"|>>\s*"\$CONFIG_PHP"|tee[^\n]*CONFIG_PHP/.test(applyCode), 'apply must never write config.php');
   assert.ok(/byte-identical/.test(read(APPLY)), 'apply must assert config.php stays byte-identical');
+  // The PORTAL deploy path (remote_apply.sh) NEVER runs SQL or a migration — that invariant is unchanged.
   for (const bad of [/\bmysql\b/i, /\bmigrat/i, /ENROLLKEY=/, /\.msi\b/, /installers\//]) {
     assert.ok(!bad.test(applyCode), `apply code must not reference ${bad}`);
   }
+  // The deploy WORKFLOW may orchestrate the CONSTRAINED, fixed-selection migration (delegated to the
+  // dedicated tooling), but must never run a mysql client, arbitrary/inline SQL, installers, scp, or rsync.
   const wfCode = stripComments(read(WF));
-  for (const bad of [/\bmysql\b/i, /migrat/i, /installers\//, /scp\b/, /rsync\b/]) {
+  for (const bad of [/\bmysql\b/i, /installers\//, /\bscp\b/, /\brsync\b/,
+                     /CREATE\s+TABLE/i, /INSERT\s+INTO/i, /\bDROP\s+TABLE\b/i, /--defaults-extra-file/]) {
     assert.ok(!bad.test(wfCode), `deploy workflow code must not reference ${bad}`);
   }
   // Build packages only the deployable areas, never config/db/installers.
@@ -309,6 +320,23 @@ test('deployment never edits config.php, runs SQL/migrations, or uploads install
     'deployable areas must be lib/public/resources/cron only');
   assert.ok(!/portal\/config|portal\/db|portal\/installers/.test(build.replace(/#.*$/gm, '')),
     'build must not package config/db/installers (outside comments)');
+});
+
+test('the workflow migration is a FIXED selection with a DISTINCT phrase, applied before the deploy', () => {
+  const wf = read(WF);
+  // Only the pinned id is selectable — no free-form path/SQL/command/database input.
+  assert.ok(/options:\s*\n\s*-\s*none\s*\n\s*-\s*phase4a4_approval_table/.test(wf),
+    'migration options must be exactly none + the pinned id');
+  // A migration is gated by its OWN phrase, distinct from the deploy phrase.
+  assert.ok(/APPLY MILEPOST PHASE4A4 MIGRATION/.test(wf), 'migration must require its distinct phrase');
+  assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
+  // Delegated entirely to the dedicated, pinned migration tooling.
+  assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),
+    'the workflow must use the dedicated migration packaging + confirmation tooling');
+  // Migration-first: the migration is applied BEFORE the portal deploy stream.
+  const applyIdx = wf.indexOf('Apply/audit the protected migration');
+  const deployIdx = wf.indexOf('Stream the release to the restricted receiver');
+  assert.ok(applyIdx > 0 && deployIdx > applyIdx, 'the migration must be applied before the portal deploy stream');
 });
 
 /* ── C11: bounded archive resource use + materialized listings ─────────────────────────────────── */
@@ -338,8 +366,11 @@ test('the receiver preserves its EXIT cleanup (no exec) and removes its temp mat
   const recv = read(RECV);
   const code = recv.replace(/^\s*#.*$/gm, '');
   assert.ok(!/exec\s+bash/.test(code), 'receiver must NOT exec away its cleanup');
-  assert.ok(/bash "\$HERE\/remote_apply\.sh"[^\n]*\|\| rc=\$\?/.test(code) && /exit "\$rc"/.test(code),
-    'receiver must run remote_apply as a child and preserve its exact exit status');
+  assert.ok(/bash "\$HERE\/\$RUNNER_SCRIPT"[^\n]*\|\| rc=\$\?/.test(code) && /exit "\$rc"/.test(code),
+    'receiver must run the selected runner as a child and preserve its exact exit status');
+  // The runner is one of exactly two server-pinned scripts — never a client-controlled path.
+  assert.ok(/RUNNER_SCRIPT="remote_apply\.sh"/.test(code) && /RUNNER_SCRIPT="remote_migrate\.sh"/.test(code),
+    'the runner must resolve to remote_apply.sh or remote_migrate.sh only');
   assert.ok(/trap 'rm -rf "\$TMPD"[^\n]*' EXIT/.test(code), 'receiver must remove its private temp dir on EXIT');
 });
 

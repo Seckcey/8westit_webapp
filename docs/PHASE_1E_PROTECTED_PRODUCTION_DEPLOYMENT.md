@@ -124,9 +124,17 @@ application root `public_html/8westit/webapp/portal`.
 **Never packaged or modified — by construction and by guard:** `portal/config/**` (including production
 `config.php`), `portal/installers/**`, `portal/db/**` and migrations, tests, MSI/EXE/binary artifacts,
 signing manifests / evidence / keys / certificates / receipts, repository metadata, and everything outside
-the four deployable areas. The deployment **never** edits `config.php`, enables a feature flag, runs SQL or
-a migration, uploads an installer, installs on an endpoint, or changes the database. It leaves
-`installer_delivery.mode` in `legacy` and does not touch the Authenticode wider-rollout gate.
+the four deployable areas. The **portal-deploy path** (`remote_apply.sh`) **never** edits `config.php`,
+enables a feature flag, runs SQL or a migration, uploads an installer, installs on an endpoint, or changes
+the database. It leaves `installer_delivery.mode` in `legacy` and does not touch the Authenticode
+wider-rollout gate.
+
+> **Migrations are a SEPARATE, constrained action — not the portal deploy.** Phase 4A.4 adds a fail-closed,
+> fixed-selection migration mechanism (`remote_migrate.sh`, its own confirmation phrase, a verified backup,
+> and an exact schema check) for the **one** pinned `automation_approval_decisions` migration. It never
+> becomes an arbitrary-SQL console. The portal deploy above still runs no SQL. See
+> [`PHASE_4A4_PROTECTED_MIGRATION_DEPLOYMENT.md`](PHASE_4A4_PROTECTED_MIGRATION_DEPLOYMENT.md), including the
+> one-time server-side install it requires.
 
 ---
 

@@ -283,8 +283,11 @@ mp_archive_entry_ok() { # <member-name-as-listed>
 # truncated archive. `tar` listings are MATERIALIZED to private temp files and each tar exit is checked
 # (never hidden inside a process substitution). After extraction it INDEPENDENTLY re-confirms member
 # count, total bytes, and every file's size.
-mp_inspect_and_extract_archive() { # <archive> <staging-dir>
-  local archive="$1" staging="$2"
+mp_inspect_and_extract_archive() { # <archive> <staging-dir> [entry-validator-fn]
+  # The entry-validator defaults to the portal-release allow-list (mp_archive_entry_ok); a caller may pass
+  # a different fail-closed validator (e.g. the Phase 4A.4 migration package's two-file allow-list). Every
+  # other defense — size, decompression-bomb, type, count, duplicates, extraction, post-verify — is shared.
+  local archive="$1" staging="$2" entry_ok="${3:-mp_archive_entry_ok}"
   [[ -f "$archive" ]] || mp_die "archive not found: $archive"
   [[ -d "$staging" ]] || mp_die "staging dir missing: $staging"
 
@@ -344,7 +347,7 @@ mp_inspect_and_extract_archive() { # <archive> <staging-dir>
   local n normalized="$work/normalized.txt"; : > "$normalized"
   while IFS= read -r n; do
     [[ -n "$n" ]] || continue
-    mp_archive_entry_ok "$n" || { rm -rf "$work"; mp_die "archive contains a disallowed entry: '$n'"; }
+    "$entry_ok" "$n" || { rm -rf "$work"; mp_die "archive contains a disallowed entry: '$n'"; }
     printf '%s\n' "${n%/}" >> "$normalized"
   done < "$names"
   mp_check_no_dupes_or_case_collisions "$normalized" || { rm -rf "$work"; mp_die "duplicate/case-colliding archive entries"; }

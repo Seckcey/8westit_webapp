@@ -258,14 +258,19 @@ const SHELLCHECK_SHA256 = '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b
 const SHELLCHECK_URL =
   'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz';
 const SHELLCHECK_SCRIPTS = Object.freeze([
+  'tools/deploy/build_migration.sh',
   'tools/deploy/build_release.sh',
   'tools/deploy/confirm_deploy.sh',
+  'tools/deploy/confirm_migration.sh',
   'tools/deploy/lib.sh',
+  'tools/deploy/migration_lib.sh',
   'tools/deploy/receiver.sh',
   'tools/deploy/remote_apply.sh',
+  'tools/deploy/remote_migrate.sh',
   'tools/deploy/revalidate_after_approval.sh',
   'tools/deploy/run_remote.sh',
   'tools/deploy/ssh_setup.sh',
+  'tools/deploy/tests/run_migration_scenarios.sh',
   'tools/deploy/tests/run_scenarios.sh',
   'tools/deploy/validate_gate.sh',
   'tools/deploy/verify_archive.sh',
