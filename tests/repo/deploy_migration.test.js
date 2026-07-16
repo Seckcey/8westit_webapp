@@ -1,0 +1,160 @@
+'use strict';
+
+/**
+ * PHASE 4A.4 — PROTECTED MIGRATION MECHANISM guard (test-only). Runs in CI via
+ * `node --test "tests/repo/*.test.js"`. It proves, without a database, a network, production, or Mission
+ * Control:
+ *
+ *   1. every hermetic migration scenario passes (package build/verify, extraction allow-list, manifest
+ *      validation, backup-defaults, apply+verify, receipt, idempotent retry, failed-backup abort,
+ *      checksum-mismatch refusal, unexpected-existing-table refusal, no credential leak);
+ *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
+ *   3. the mechanism is a FIXED single-selection with a DISTINCT confirmation phrase and no arbitrary
+ *      SQL / path / command / database input, and never prints credentials.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+
+const { REPO_ROOT } = require('./_helpers');
+const IN_CI = process.env.GITHUB_ACTIONS === 'true';
+
+function read(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'); }
+function readN(rel) { return read(rel).replace(/\r\n/g, '\n'); }
+function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+
+const MIG_REL = 'portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql';
+const PIN_FULL = '9508a1c2c2b818dca02e46443fbebdf5f407de25aa4dd6eb6c3adcecb4413f3c';
+const PIN_EXEC = 'e59d32363046493874454adeedf2042a862a101d04ce5c72407e3bb4b119db1b';
+
+const LIBM = readN('tools/deploy/migration_lib.sh');
+const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
+const REMOTE = readN('tools/deploy/remote_migrate.sh');
+const RECEIVER = readN('tools/deploy/receiver.sh');
+const CONFIRM = readN('tools/deploy/confirm_migration.sh');
+const RUNREMOTE = readN('tools/deploy/run_remote.sh');
+const BUILDM = readN('tools/deploy/build_migration.sh');
+
+/* ── 1. Hermetic scenarios (bash). ───────────────────────────────────────────────────────────────────── */
+
+const SCENARIOS = [
+  'migrate_audit',
+  'migrate_apply_success',
+  'failed_backup',
+  'checksum_mismatch',
+  'unexpected_existing_table',
+  'already_applied_retry',
+  'apply_verify_fail',
+  'no_credential_leak',
+];
+
+for (const scen of SCENARIOS) {
+  test(`migration scenario: ${scen}`, (t) => {
+    let out;
+    try {
+      out = execFileSync('bash', ['tools/deploy/tests/run_migration_scenarios.sh', scen],
+        { cwd: REPO_ROOT, encoding: 'utf8' });
+    } catch (e) {
+      if (e && e.code === 'ENOENT') {
+        if (IN_CI) assert.fail('bash is unavailable in CI — migration scenarios must not skip');
+        t.skip('bash not available locally');
+        return;
+      }
+      assert.fail(`scenario ${scen} failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+    }
+    assert.match(out, new RegExp(`MIGRATION SCENARIO ${scen}: PASS`), out);
+  });
+}
+
+/* ── 2. No drift: migration file ⇄ shell catalog ⇄ PHP applier. ──────────────────────────────────────── */
+
+test('the migration file matches the pinned full + executable-section SHA-256', () => {
+  const buf = fs.readFileSync(path.join(REPO_ROOT, MIG_REL));
+  const lf = Buffer.from(buf.toString('binary').replace(/\r\n/g, '\n'), 'binary');
+  assert.equal(sha256(lf), PIN_FULL, 'full-file SHA-256 drift');
+  const marker = 'SET NAMES utf8mb4;';
+  const idx = lf.indexOf(marker);
+  assert.ok(idx >= 0, 'the migration must retain its executable section');
+  assert.equal(sha256(lf.subarray(idx)), PIN_EXEC, 'executable-section SHA-256 drift');
+});
+
+test('the shell catalog and PHP applier pin the SAME migration values (no drift)', () => {
+  // migration_lib.sh
+  assert.ok(LIBM.includes(`MPM_FULL_SHA256_PHASE4A4="${PIN_FULL}"`), 'migration_lib full SHA pin drift');
+  assert.ok(LIBM.includes(`MPM_EXEC_SHA256_PHASE4A4="${PIN_EXEC}"`), 'migration_lib exec SHA pin drift');
+  assert.ok(LIBM.includes('MPM_REPO_PATH_PHASE4A4="' + MIG_REL + '"'), 'migration_lib path pin drift');
+  assert.ok(LIBM.includes('MPM_MODE_PHASE4A4="100644"'), 'migration_lib mode pin drift');
+  assert.ok(LIBM.includes('MPM_TABLE_PHASE4A4="automation_approval_decisions"'), 'migration_lib table pin drift');
+  // apply_phase4a4_migration.php
+  assert.ok(PHPA.includes(`MP_MIG_FULL_SHA256      = '${PIN_FULL}'`), 'php full SHA pin drift');
+  assert.ok(PHPA.includes(`MP_MIG_EXEC_SHA256      = '${PIN_EXEC}'`), 'php exec SHA pin drift');
+  assert.ok(PHPA.includes("MP_MIG_MODE             = '100644'"), 'php mode pin drift');
+  assert.ok(PHPA.includes("MP_MIG_TABLE            = 'automation_approval_decisions'"), 'php table pin drift');
+  assert.ok(PHPA.includes("MP_MIG_ID               = 'phase4a4_approval_table'"), 'php id pin drift');
+});
+
+test('php -l passes on the applier', (t) => {
+  let ok = false;
+  try { execFileSync('php', ['-l', 'tools/deploy/apply_phase4a4_migration.php'], { cwd: REPO_ROOT }); ok = true; }
+  catch (e) {
+    if (e && e.code === 'ENOENT') { if (IN_CI) assert.fail('php unavailable in CI'); t.skip('php not available'); return; }
+    assert.fail(`php -l failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+  assert.ok(ok);
+});
+
+/* ── 3. Fixed selection, distinct phrase, no arbitrary SQL, no credential output. ─────────────────────── */
+
+test('the catalog is a fixed single selection with no arbitrary path/SQL/command input', () => {
+  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \]\]/.test(LIBM),
+    'mpm_is_known_id must accept only the single pinned identifier');
+  // The only allow-listed id string appears; no free-form SQL/path input surface.
+  assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the single migration id must be pinned');
+  // build + remote refuse an unknown id up front.
+  assert.match(BUILDM, /mpm_is_known_id "\$MIG_ID" \|\| mp_die/, 'build_migration must refuse an unknown id');
+});
+
+test('the migration confirmation phrase is distinct from the deploy phrase', () => {
+  assert.match(CONFIRM, /APPLY MILEPOST PHASE4A4 MIGRATION/, 'migration must require its distinct phrase');
+  assert.ok(!CONFIRM.includes('DEPLOY MILEPOST PRODUCTION'), 'the migration gate must not reuse the deploy phrase');
+  const deployConfirm = readN('tools/deploy/confirm_deploy.sh');
+  assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE4A4 MIGRATION'), 'the deploy gate must not accept the migration phrase');
+});
+
+test('the receiver allow-lists exactly the four commands and dispatches migration to remote_migrate.sh', () => {
+  assert.match(RECEIVER, /milepost-audit\)\s*RUNNER=apply;\s*MODE=audit/, 'milepost-audit');
+  assert.match(RECEIVER, /milepost-deploy\)\s*RUNNER=apply;\s*MODE=deploy/, 'milepost-deploy');
+  assert.match(RECEIVER, /milepost-migrate-audit\)\s*RUNNER=migrate;\s*MODE=audit/, 'milepost-migrate-audit');
+  assert.match(RECEIVER, /milepost-migrate\)\s*RUNNER=migrate;\s*MODE=apply/, 'milepost-migrate');
+  assert.match(RECEIVER, /\*\)\s*echo "rejected/, 'receiver must reject every other command');
+  assert.match(RECEIVER, /migrate\)\s*RUNNER_SCRIPT="remote_migrate\.sh"/, 'migration dispatches to remote_migrate.sh');
+  assert.match(RUNREMOTE, /migrate-apply\)\s*RCMD=milepost-migrate\b/, 'run_remote maps migrate-apply to milepost-migrate');
+});
+
+test('the migration runner executes no arbitrary SQL and never prints credentials', () => {
+  // No shelling out to a mysql client for statements; DDL runs only through the pinned PHP applier.
+  assert.ok(!/\bmysql\b\s+-/.test(REMOTE), 'remote_migrate must not invoke a mysql client for statements');
+  assert.ok(!/mp_die[^\n]*\$\{?MP_MIGRATION_CONFIRMATION/.test(REMOTE), 'never echo the confirmation into an error');
+  // The password reaches mysqldump ONLY via the mode-0600 --defaults-extra-file (never on the command line).
+  assert.match(REMOTE, /--defaults-extra-file=/, 'mysqldump must read credentials from a defaults file');
+  assert.ok(!/-p\$|--password=/.test(REMOTE), 'the password must never appear on the mysqldump command line');
+  // The applier builds its PDO from config.php in-process and never echoes the password variable.
+  assert.ok(!/(?:echo|print|printf|fwrite|var_dump)[^;\n]*\$d\s*\[\s*['"]pass/i.test(PHPA),
+    'the applier must never output the password variable');
+  assert.match(PHPA, /mp_fail\('database connection failed'\)/, 'connection errors must not surface the driver message');
+});
+
+test('the applier writes receipts/backups OUTSIDE public_html via MP_BACKUP_ROOT only', () => {
+  assert.match(REMOTE, /mp_path_under "\$p" "\$PUBLIC_C" && mp_die/, 'backup/lock paths must be rejected inside public_html');
+  assert.match(REMOTE, /RECEIPT_FILE="\$MP_BACKUP_ROOT\/milepost-migration-receipt-/, 'receipt lives under MP_BACKUP_ROOT');
+  assert.match(REMOTE, /BACKUP_FILE="\$MP_BACKUP_ROOT\/milepost-dbbackup-/, 'backup lives under MP_BACKUP_ROOT');
+  // The receipt carries no secret/SQL/connection fields.
+  const receiptBlock = REMOTE.slice(REMOTE.indexOf('"kind": "milepost-migration-receipt"'));
+  for (const bad of [/pass/i, /connection/i, /dsn/i, /host=/i, /\bsql\b/i]) {
+    assert.ok(!bad.test(receiptBlock.slice(0, 400)), `receipt must not contain ${bad}`);
+  }
+});

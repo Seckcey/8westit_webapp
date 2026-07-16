@@ -19,7 +19,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # prohibited in the production receiver.
 MP_CONFIG_VARS=(
   MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
-  MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH
+  MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP
   MP_MAX_ARCHIVE_BYTES MP_MAX_UNCOMPRESSED_BYTES MP_MAX_ARCHIVE_MEMBERS
   MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES
   MP_ARCHIVE_HARD_CEILING MP_TEST_HTTP_CHECK MP_HTTP_CHECK
@@ -43,7 +43,7 @@ unset MP_TEST_HTTP_CHECK MP_HTTP_CHECK 2>/dev/null || true
 # optional caps + MP_LOCK_FILE/MP_PHP/MP_ACCEPT_PATH are exported only when the conf set them (an omitted
 # value falls back to the documented default inside remote_apply / lib.sh — the hard ceilings still apply).
 export MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
-for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH \
+for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP \
           MP_MAX_ARCHIVE_BYTES MP_MAX_UNCOMPRESSED_BYTES MP_MAX_ARCHIVE_MEMBERS \
           MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES; do
   if [[ -n "${!_v:-}" ]]; then
@@ -51,13 +51,17 @@ for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH \
   fi
 done
 
-# ALLOWLIST: exactly two commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-influenceable, so it is
-# matched EXACTLY against the two literals and is never expanded, split, or passed to a shell.
+# ALLOWLIST: exactly the four Milepost protocol commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-
+# influenceable, so it is matched EXACTLY against the literals and is never expanded, split, or passed to a
+# shell. The two deploy commands run remote_apply.sh; the two migration commands run remote_migrate.sh (the
+# single pinned, checksum-verified Phase 4A.4 migration — never arbitrary SQL).
 cmd="${SSH_ORIGINAL_COMMAND:-}"
 case "$cmd" in
-  milepost-audit)  MODE=audit ;;
-  milepost-deploy) MODE=deploy ;;
-  *) echo "rejected: this key permits only 'milepost-audit' and 'milepost-deploy'" >&2; exit 2 ;;
+  milepost-audit)         RUNNER=apply;   MODE=audit ;;
+  milepost-deploy)        RUNNER=apply;   MODE=deploy ;;
+  milepost-migrate-audit) RUNNER=migrate; MODE=audit ;;
+  milepost-migrate)       RUNNER=migrate; MODE=apply ;;
+  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-deploy', 'milepost-migrate-audit', and 'milepost-migrate'" >&2; exit 2 ;;
 esac
 
 # Read the release archive from stdin into a PRIVATE, permission-restricted temp dir (never a client name).
@@ -85,6 +89,11 @@ umask 022
 # Hand off to the audit/apply logic with the SERVER's approved roots. All release parameters (target SHA,
 # expected-current SHA) live inside the archive metadata and are strictly validated there. Run as a CHILD
 # (not exec) so the EXIT trap above removes the private temp dir + archive on every path.
+case "$RUNNER" in
+  apply)   RUNNER_SCRIPT="remote_apply.sh" ;;
+  migrate) RUNNER_SCRIPT="remote_migrate.sh" ;;
+  *)       echo "rejected: internal dispatch error" >&2; exit 2 ;;
+esac
 rc=0
-bash "$HERE/remote_apply.sh" "$MODE" "$ARCHIVE" || rc=$?
+bash "$HERE/$RUNNER_SCRIPT" "$MODE" "$ARCHIVE" || rc=$?
 exit "$rc"

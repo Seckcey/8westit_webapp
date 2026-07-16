@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# Milepost deploy — HERMETIC migration-runner scenarios (Phase 4A.4). One scenario per invocation, against
+# throwaway temp dirs. The DB-touching applier subcommands (introspect/apply) and mysqldump are STUBBED so
+# no database is required; the real remote_migrate.sh orchestration, package verification, manifest
+# validation, backup-defaults writer, receipt logic, and idempotency run for real. On success prints
+# "MIGRATION SCENARIO <name>: PASS" and exits 0; any failure prints FAIL and exits non-zero.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+DEPLOY="$ROOT/tools/deploy"
+SCEN="${1:?usage: run_migration_scenarios.sh <scenario>}"
+
+FAILED=0
+fail() { echo "  [FAIL] $*"; FAILED=1; }
+pass() { echo "MIGRATION SCENARIO $SCEN: PASS"; }
+finish() { if (( FAILED )); then echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; fi; pass; exit 0; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK" 2>/dev/null || true' EXIT INT TERM
+
+# ── fixture: a public_html/portal/config tree + a backups dir OUTSIDE public_html + a built package. ──────
+PUB="$WORK/public_html"; PORTAL="$PUB/8westit/webapp/portal"; BK="$WORK/backups"
+mkdir -p "$PORTAL/config" "$BK"
+SENTINEL_PW='S3ntinel_Pw!x9'
+cat > "$PORTAL/config/config.php" <<PHP
+<?php return ['db'=>['host'=>'localhost','port'=>'','name'=>'acct_rmm','user'=>'acct_u','pass'=>'$SENTINEL_PW','charset'=>'utf8mb4']];
+PHP
+
+PKG="$WORK/pkg"; mkdir -p "$PKG"
+bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase4a4_approval_table "$PKG" >/dev/null 2>&1 \
+  || { echo "  [FAIL] could not build the migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+ARCHIVE="$PKG/milepost-migration.tar.gz"
+
+# ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
+INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
+INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
+INTRO_BAD='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"mismatches":["engine mismatch"]}'
+APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
+APPLY_BAD='{"action":"apply","ok":false,"table_exists":true,"schema_ok":false,"row_count":0,"mismatches":["engine mismatch"]}'
+
+STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
+STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
+
+# ── MP_PHP stub: pass -r snippets and the DB-free subcommands (validate-manifest / backup-defaults) to REAL
+#    php; serve introspect/apply from the canned files. ───────────────────────────────────────────────────
+PHP_STUB="$WORK/php_stub.sh"
+cat > "$PHP_STUB" <<STUB
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "-r" ]]; then exec php "\$@"; fi
+case "\${2:-}" in
+  introspect) cat "$STUB_INTROSPECT" ;;
+  apply)      cat "$STUB_APPLY" ;;
+  validate-manifest|backup-defaults) exec php "\$@" ;;
+  *) echo "php-stub: unexpected subcommand \${2:-}" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$PHP_STUB"
+
+# ── mysqldump stub: writes a non-empty fake dump (default) unless MP_STUB_DUMP_FAIL=1. ───────────────────
+DUMP_STUB="$WORK/mysqldump_stub.sh"
+cat > "$DUMP_STUB" <<'STUB'
+#!/usr/bin/env bash
+# args include --defaults-extra-file=<file> ... --databases <name>; we only simulate a dump on stdout.
+if [[ "${MP_STUB_DUMP_FAIL:-0}" == "1" ]]; then echo "mysqldump: simulated failure" >&2; exit 2; fi
+echo "-- fake logical backup (hermetic stub)"
+echo "CREATE DATABASE IF NOT EXISTS acct_rmm;"
+STUB
+chmod +x "$DUMP_STUB"
+
+run_migrate() { # <mode>  -> captures combined output in $OUT, status in $RC
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVE" 2>&1)"; RC=$?
+}
+
+seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one
+  local sha; sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase4a4_approval_table exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-20260716T000000Z-$(cd "$ROOT" && git rev-parse HEAD).json" <<JSON
+{ "kind":"milepost-migration-receipt","migrationId":"phase4a4_approval_table","table":"automation_approval_decisions",
+  "checksum":"$sha","targetSha":"$(cd "$ROOT" && git rev-parse HEAD)","appliedAtUtc":"20260716T000000Z",
+  "backupFile":"milepost-dbbackup-prev.sql","backupSha256":"deadbeef","verification":"ok" }
+JSON
+}
+
+case "$SCEN" in
+
+  migrate_audit)
+    # audit uses REAL php (DB-free) — override MP_PHP to real php for this read-only plan.
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVE" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" || fail "audit did not state it does not connect"
+    grep -qi "automation_approval_decisions" <<<"$OUT" || fail "audit did not name the table"
+    # audit must not create any backup/receipt.
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "audit wrote a file under the backup root"
+    finish ;;
+
+  migrate_apply_success)
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_OK" > "$STUB_APPLY"
+    run_migrate apply
+    (( RC == 0 )) || fail "apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "apply did not report success"
+    [[ -n "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "no backup file written"
+    [[ -n "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "no receipt written"
+    # the transient defaults file must be gone.
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] || fail "the backup credentials file was left behind"
+    finish ;;
+
+  failed_backup)
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVE" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "apply should have failed when the backup failed"
+    grep -qi "backup failed" <<<"$OUT" || fail "did not report a backup failure"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "must not apply after a failed backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "wrote a receipt despite a failed backup"
+    finish ;;
+
+  checksum_mismatch)
+    # Craft a package whose migration payload has been altered — extraction succeeds but the pinned full/exec
+    # SHA verification must refuse it before any DB or backup action.
+    BAD="$WORK/badpkg"; mkdir -p "$BAD/pkg/migration" "$BAD/pkg/manifests"
+    base="$(basename "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase4a4_approval_table path')")"
+    tar -xzf "$ARCHIVE" -C "$BAD/pkg"
+    printf '\n-- tampered\n' >> "$BAD/pkg/migration/$base"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "apply should refuse a tampered payload"
+    grep -qi "checksum mismatch" <<<"$OUT" || fail "did not report a checksum mismatch: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "a tampered payload wrote a file under the backup root"
+    finish ;;
+
+  unexpected_existing_table)
+    # Table exists but the schema does not match (and no receipt) -> refuse, no backup, no apply.
+    printf '%s' "$INTRO_BAD" > "$STUB_INTROSPECT"
+    run_migrate apply
+    (( RC != 0 )) || fail "apply should refuse an unexpected existing table"
+    grep -qi "already exists" <<<"$OUT" || fail "did not report the unexpected existing table: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "took a backup despite refusing"
+    finish ;;
+
+  already_applied_retry)
+    # Table exists with the exact schema, empty, AND a matching receipt exists -> report already applied,
+    # exit 0, and take NO new backup.
+    printf '%s' "$INTRO_OK" > "$STUB_INTROSPECT"
+    seed_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null | wc -l | tr -d ' ')"
+    run_migrate apply
+    (( RC == 0 )) || fail "already-applied retry should succeed: $OUT"
+    grep -qi "ALREADY APPLIED" <<<"$OUT" || fail "did not report already-applied: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "already-applied retry created a new backup"
+    finish ;;
+
+  apply_verify_fail)
+    # Backup succeeds, apply runs, but the post-apply schema verification fails -> abort, preserve backup,
+    # write NO receipt.
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate apply
+    (( RC != 0 )) || fail "apply should fail when post-apply verification fails"
+    grep -qi "verification failed" <<<"$OUT" || fail "did not report a verification failure: $OUT"
+    [[ -n "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "backup must be preserved after a verify failure"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "receipt written despite a verify failure"
+    finish ;;
+
+  no_credential_leak)
+    # A full apply must never surface the DB password on stdout/stderr, in the receipt, or in the backup.
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_OK" > "$STUB_APPLY"
+    run_migrate apply
+    (( RC == 0 )) || fail "apply exited $RC: $OUT"
+    grep -qF "$SENTINEL_PW" <<<"$OUT" && fail "the DB password leaked to stdout/stderr"
+    if grep -rqF "$SENTINEL_PW" "$BK" 2>/dev/null; then fail "the DB password leaked into a backup-root artifact"; fi
+    finish ;;
+
+  *)
+    echo "unknown migration scenario: $SCEN" >&2; exit 2 ;;
+esac

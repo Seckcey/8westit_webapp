@@ -31,6 +31,22 @@ on:
         description: "For deploy mode, type exactly: DEPLOY MILEPOST PRODUCTION"
         required: false
         type: string
+      # Optional protected DB migration, applied BEFORE the portal deploy. FIXED single selection only —
+      # there is no arbitrary path/SQL/command/database input. The pinned migration is verified against its
+      # compiled-in checksums server-side and applied by tools/deploy/remote_migrate.sh after a verified
+      # backup. In audit mode the migration is planned only (no database connection).
+      migration:
+        description: 'Optional protected migration to apply before deploy (fixed selection).'
+        required: false
+        type: choice
+        options:
+          - none
+          - phase4a4_approval_table
+        default: none
+      migration_confirmation:
+        description: "To apply a migration in deploy mode, type exactly: APPLY MILEPOST PHASE4A4 MIGRATION"
+        required: false
+        type: string
 
 # Read-only token. `actions: read` is used ONLY to look up the push-CI status of the target commit.
 permissions:
@@ -82,6 +98,18 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/deploy/build_release.sh "$EXPECTED_CURRENT_SHA" "$EXPECTED_SHA" "$RUNNER_TEMP/release"
+
+      # Package the FIXED, pinned migration (only when one is selected). It is built from the exact
+      # github.sha tree and verified against its compiled-in checksums; it is NOT arbitrary SQL.
+      - name: Package the selected protected migration
+        if: ${{ inputs.migration != 'none' }}
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SELECTED_MIGRATION: ${{ inputs.migration }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/build_migration.sh "$EXPECTED_SHA" "$SELECTED_MIGRATION" "$RUNNER_TEMP/release/migration"
 
       - name: Upload the release artifact
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
@@ -158,6 +186,35 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/deploy/ssh_setup.sh
+
+      # ── Protected migration FIRST (only when selected). The old production code does not depend on the
+      #    new additive table, so applying it before the code deploy is safe and keeps the existing portal
+      #    rollback recoverable. In audit mode this only plans the migration (no database connection). ──────
+      - name: Confirm the migration phrase (migration apply only)
+        if: ${{ inputs.migration != 'none' }}
+        shell: bash
+        env:
+          MP_MIGRATION_MODE: ${{ inputs.mode == 'deploy' && 'apply' || 'audit' }}
+          MP_MIGRATION_CONFIRMATION: ${{ inputs.migration_confirmation }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/confirm_migration.sh
+
+      - name: Verify the migration package against its detached checksum
+        if: ${{ inputs.migration != 'none' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/deploy/verify_archive.sh "$RUNNER_TEMP/release/migration/milepost-migration.tar.gz"
+
+      - name: Apply/audit the protected migration (before the portal deploy)
+        if: ${{ inputs.migration != 'none' }}
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode == 'deploy' && 'migrate-apply' || 'migrate-audit' }}
+        run: |
+          set -euo pipefail
+          bash tools/deploy/run_remote.sh "$RUNNER_TEMP/release/migration/milepost-migration.tar.gz"
 
       - name: Stream the release to the restricted receiver (audit/deploy)
         shell: bash
