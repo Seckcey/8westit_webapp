@@ -11,10 +11,16 @@
  *   3. the fingerprint helpers bind only whitelisted material fields (never a whole row, never runtime-only
  *      fields) and fold the body to a hash — the raw body never enters a fingerprint, decision, or audit;
  *   4. only `approved` satisfies the gate; every other state / storage failure / malformed input fails closed;
- *   5. the ON toggle requires master gate + version-bound approval; OFF never consults approval storage;
- *   6. BOTH autonomous dispatchers reconfirm approval before creating a job, skip on any non-approved state,
- *      and print only safe aggregate reasons (no names/bodies/fingerprints/SQL);
+ *   5. the ON toggle runs the master gate then the ATOMIC guarded approval context — locking subject +
+ *      referenced script + both decision ranges (deterministic order), recomputing both states under lock,
+ *      enabling only when BOTH are approved, INSIDE one transaction; OFF is unconditional and never consults
+ *      approval storage; the decision recorder is likewise transactional (locked-row fingerprint, read-back,
+ *      recompute-under-lock, newest-decision + effective-state confirmation) before it commits;
+ *   6. BOTH autonomous dispatchers dispatch ONLY through that atomic context, from the LOCKED script snapshot
+ *      (never the manual runner script_run_on_agent, never a refetch), and print only safe aggregate reason
+ *      counts (no names/ids/bodies/fingerprints/SQL/driver text), exiting non-zero on a top-level failure;
  *   7. the admin approval page is admin-only, CSRF+PRG, typed-phrase, server-side-fingerprint, append-only,
+ *      badges the EFFECTIVE state (subject AND referenced script) and flags an enabled-but-unapproved row,
  *      with no activation/master/execution/AI/job/history-mutation control and no JS network request;
  *   8. production_ready stays false, nothing is approved or activated, no feature switch changes;
  *   9. the diff is exactly the fourteen expected paths (twelve implementation files + two authorized inherited
@@ -156,51 +162,85 @@ test('the pure gate permits ON only when BOTH states are approved, and fails clo
   assert.ok(!/production_ready['"]?\s*(=>|[:=])\s*true/i.test(LIB), 'the library must never set production_ready true');
 });
 
-/* ── 5. Toggle enforcement: ON requires approval; OFF never consults approval storage. ─────────────── */
+/* ── 5. Toggle enforcement: ON runs master gate + the ATOMIC version-bound approval context; OFF is
+      unconditional and never consults approval storage. ─────────────────────────────────────────────── */
 
-test('schedule/automation ON toggles require the version-bound approval gate; OFF does not', () => {
+test('schedule/automation ON toggles apply the version-bound approval gate ATOMICALLY; OFF is unconditional', () => {
   const s = phpFunction(SCR, 'schedule_set_enabled');
   const a = phpFunction(AUTO, 'automation_set_enabled');
-  for (const [name, fn] of [['schedule_set_enabled', s], ['automation_set_enabled', a]]) {
-    // The master gate stays first (Phase 4A.2), then the approval gate is applied ONLY on the ON path.
-    assert.match(fn, /mp_toggle_decision\(/, `${name} must keep the Phase 4A.2 master-gate check`);
-    assert.match(fn, /if\s*\(\s*\$on\s*\)\s*\{[\s\S]*mp_toggle_approval_gate\(/, `${name} must apply the approval gate on the ON path only`);
-    // The approval gate is guarded so it is reached only when turning ON (never for OFF/containment).
-    assert.ok(fn.indexOf('mp_toggle_approval_gate') > fn.indexOf('if ($on)'), `${name}: OFF must not reach the approval gate`);
+  for (const [name, fn, table] of [['schedule_set_enabled', s, 'script_schedules'], ['automation_set_enabled', a, 'automations']]) {
+    // The Phase 4A.2 master gate stays FIRST and returns its refusal before any mutation.
+    assert.match(fn, /mp_toggle_decision\(/, `${name} must keep the Phase 4A.2 master-gate check first`);
+    assert.match(fn, /if\s*\(\s*!\$d\['ok'\]\s*\)\s*return \$d;/, `${name} must return the master-gate refusal before touching the row`);
+    // OFF is unconditional containment: mp_set_row_enabled(...false), returned BEFORE the approval context.
+    assert.match(fn, new RegExp(`if\\s*\\(\\s*!\\$on\\s*\\)\\s*return mp_set_row_enabled\\('${table}', \\$id, false\\)`), `${name}: OFF must be an unconditional mp_set_row_enabled(false)`);
+    // ON path: fail closed if the approval library is absent, then enter the ATOMIC guarded context, and
+    // enable INSIDE its callback from the LOCKED subject — so approval never writes is_enabled outside it.
+    assert.match(fn, /function_exists\('automation_approval_guarded'\)/, `${name} must fail closed when the approval library is absent`);
+    assert.match(fn, /automation_approval_guarded\(/, `${name} must apply the approval gate via the atomic guarded context`);
+    assert.ok(fn.indexOf('automation_approval_guarded') > fn.indexOf('if (!$on)'), `${name}: OFF must not reach the approval context`);
+    assert.match(fn.slice(fn.indexOf('automation_approval_guarded')),
+      new RegExp(`mp_set_row_enabled\\('${table}', \\(int\\)\\$ctx\\['subject'\\]\\['id'\\], true\\)`),
+      `${name}: the ON enable must run inside the guarded callback, from the LOCKED subject row`);
   }
-  // mp_toggle_approval_gate fails closed if the approval library is unavailable, and never writes is_enabled.
-  const gate = phpFunction(SCR, 'mp_toggle_approval_gate');
-  assert.match(gate, /function_exists\('automation_approval_can_enable'\)/, 'must fail closed when the approval library is absent');
-  assert.ok(!/is_enabled/.test(gate), 'the approval gate must never touch is_enabled');
-  // Approval decisions never modify is_enabled (the approval library issues no UPDATE of is_enabled).
-  assert.ok(!/UPDATE[^;]*is_enabled/i.test(LIB), 'the approval library must never UPDATE is_enabled');
+  // The transactionally-stable context: opens a transaction, locks subject + referenced script + BOTH decision
+  // ranges in a deterministic order, recomputes BOTH states from the LOCKED rows, permits ONLY when both are
+  // approved, and commits ONLY after the protected op succeeds (else rolls back). Never nests; leaks no error.
+  const guarded = phpFunction(LIB, 'automation_approval_guarded');
+  assert.match(guarded, /beginTransaction\s*\(/, 'the guarded context must open a transaction');
+  assert.match(guarded, /mp_lock_row\(\$pdo, \$subjTable, \$id\)/, 'must lock the subject row FOR UPDATE');
+  assert.match(guarded, /mp_lock_row\(\$pdo, 'scripts', \$scriptId\)/, 'must lock the referenced script row FOR UPDATE');
+  assert.match(guarded, /mp_lock_decisions\(\$pdo, \$kind, \$id\)/, 'must lock the subject decision range');
+  assert.match(guarded, /mp_lock_decisions\(\$pdo, 'script', \$scriptId\)/, 'must lock the script decision range');
+  assert.match(guarded, /automation_approval_subject_state\(/, 'must recompute the subject state from locked data');
+  assert.match(guarded, /automation_approval_script_state\(/, 'must recompute the script state from locked data');
+  assert.match(guarded, /\$subjectState !== MP_APPROVAL_APPROVED \|\| \$scriptState !== MP_APPROVAL_APPROVED/, 'must permit ONLY when BOTH are approved');
+  assert.match(guarded, /rollBack\s*\(/, 'must roll back on refusal / failure');
+  assert.match(guarded, /->commit\s*\(\)/, 'must commit only after the protected op succeeds');
+  assert.match(guarded, /inTransaction\s*\(\)/, 'must refuse to nest inside an existing transaction');
+  assert.ok(!/getMessage\s*\(/.test(guarded), 'the guarded context must not surface a driver/lock message');
+  // Deterministic, deadlock-safe lock order: subject row → script row → subject decisions → script decisions.
+  assert.ok(guarded.indexOf("mp_lock_row($pdo, $subjTable") < guarded.indexOf("mp_lock_row($pdo, 'scripts'"), 'lock order: subject row before script row');
+  assert.ok(guarded.indexOf("mp_lock_row($pdo, 'scripts'") < guarded.indexOf('mp_lock_decisions($pdo, $kind'), 'lock order: script row before subject decisions');
+  // The lock helpers use FOR UPDATE on whitelisted tables/ranges only.
+  assert.match(phpFunction(LIB, 'mp_lock_row'), /FOR UPDATE/, 'mp_lock_row must SELECT ... FOR UPDATE');
+  assert.match(phpFunction(LIB, 'mp_lock_row'), /in_array\(\$table, \['scripts', 'script_schedules', 'automations'\], true\)/, 'mp_lock_row must whitelist the table');
+  assert.match(phpFunction(LIB, 'mp_lock_decisions'), /ORDER BY id FOR UPDATE/, 'mp_lock_decisions must lock the ordered decision range FOR UPDATE');
+  // The approval library never DIRECTLY writes is_enabled (the enable happens only via the injected callback).
+  assert.ok(!/UPDATE[^;]*is_enabled/i.test(LIB), 'the approval library must never directly UPDATE is_enabled');
 });
 
-/* ── 6. Dispatch enforcement: both engines reconfirm approval before creating a job. ──────────────── */
+/* ── 6. Dispatch enforcement: both engines run the ATOMIC guarded context before any job, dispatch the
+      LOCKED script snapshot, never call the manual runner, and print only safe aggregate reasons. ────── */
 
-test('both autonomous dispatchers reconfirm approval before any job, skip on non-approved, and print safe reasons', () => {
+test('both autonomous dispatchers gate every job through the atomic approval context and print safe reasons', () => {
   for (const [name, cron] of [['script_dispatch.php', CRON1], ['automation_run.php', CRON2]]) {
     // Loads the approval library defensively (is_file guard so the hermetic containment tests do not break).
     assert.match(cron, /is_file\(\$mpApprovalLib\)\s*\)\s*require_once/, `${name} must load the approval library with an is_file guard`);
-    // Calls the SAME shared approval check the ON toggle uses, and fails closed when it is unavailable.
-    assert.match(cron, /automation_approval_can_enable\(/, `${name} must reconfirm approval via automation_approval_can_enable`);
-    assert.match(cron, /function_exists\('automation_approval_can_enable'\)/, `${name} must fail closed if the approval library is absent`);
-    // The approval check comes BEFORE any job is created (the script_run_on_agent CALL, not the header
-    // comment that merely names it) or slot reserved.
-    const gateAt = cron.indexOf('automation_approval_can_enable');
-    const runAt = cron.indexOf('script_run_on_agent(');
-    assert.ok(gateAt >= 0 && runAt >= 0 && gateAt < runAt, `${name}: the approval check must precede script_run_on_agent`);
-    // A blocked row is skipped (continue) — no job, no run count. Reason buckets only, never sensitive text.
-    assert.match(cron, /\$blocked\[[^\]]+\]\s*=\s*\(\$blocked\[[^\]]+\]\s*\?\?\s*0\)\s*\+\s*1;\s*continue;/, `${name}: a blocked row must be counted and skipped`);
-    // No raw driver/PDO/exception message is printed, and the cron reads ONLY $ap['ok'] / $ap['reason']
-    // (a safe bucket) — never the approval error text, fingerprint, or per-state detail.
+    // Fails closed when the approval context is unavailable, and reserves/dispatches ONLY through it.
+    assert.match(cron, /function_exists\('automation_approval_guarded'\)/, `${name} must fail closed if the approval context is absent`);
+    assert.match(cron, /automation_approval_guarded\(/, `${name} must gate dispatch through the atomic guarded context`);
+    // The autonomous job is enqueued from the LOCKED script snapshot, INSIDE the guarded callback. The cron
+    // NEVER calls the manual runner script_run_on_agent (that path stays human-only and byte-identical).
+    assert.match(cron, /mp_enqueue_locked_script\(\$ctx\['script'\],/, `${name} must enqueue the LOCKED script snapshot`);
+    assert.ok(!/script_run_on_agent\s*\(/.test(cron), `${name} must NOT call the manual runner script_run_on_agent`);
+    // The enqueue happens AFTER the guarded context opens (i.e. after the approval revalidation), never before.
+    // Match the precise CALL (…($ctx['script']…) so a header comment that merely names the helper can't skew it.
+    assert.ok(cron.indexOf('automation_approval_guarded') < cron.indexOf("mp_enqueue_locked_script($ctx"), `${name}: the approval context must precede the enqueue`);
+    // Safe aggregate output ONLY: bounded reason counts via $bump, no raw driver/PDO/exception message, and
+    // never the approval error text / fingerprint / per-state detail (the cron reads only $res ok/reason).
+    assert.match(cron, /\$bump\(/, `${name} must count safe aggregate reason buckets`);
     assert.ok(!/getMessage\s*\(/.test(cron), `${name} must not print a raw exception/PDO message`);
-    assert.ok(!/\$ap\['(?:error|fingerprint|subject_state|script_state)'\]/.test(cron), `${name} must not surface the approval error/fingerprint/state`);
+    assert.ok(!/\$res\['(?:error|fingerprint|subject_state|script_state)'\]/.test(cron), `${name} must not surface the approval error/fingerprint/state`);
+    // A top-level failure exits non-zero WITHOUT leaking details (safe aggregate line + exit code only).
+    assert.match(cron, /catch\s*\(\s*Throwable[^)]*\)\s*\{\s*\$bump\('internal_error'\)/, `${name} must catch a top-level Throwable into a safe bucket`);
+    assert.match(cron, /exit\(\$hadError \? 1 : 0\)/, `${name} must exit non-zero on a top-level failure, without detail`);
   }
-  // The blocked path in the scheduled dispatcher precedes the atomic claim (no last_run_at stamp on a skip).
-  const claimAt = CRON1.indexOf('last_run_at=? WHERE id=? AND last_run_at IS NULL');
-  const gateAt1 = CRON1.indexOf('automation_approval_can_enable');
-  assert.ok(gateAt1 >= 0 && claimAt >= 0 && gateAt1 < claimAt, 'script_dispatch: the approval check must precede the claim (no stamp on a skip)');
+  // The scheduled dispatcher claims last_run_at INSIDE the guarded transaction (a non-approved schedule is
+  // never stamped): the claim UPDATE appears after the guarded context opens.
+  assert.ok(CRON1.indexOf('automation_approval_guarded') < CRON1.indexOf('last_run_at=?'), 'script_dispatch: the approval context must precede the last_run_at claim');
+  // The event dispatcher reserves the automation_runs row INSIDE the guarded transaction, before the job.
+  assert.ok(CRON2.indexOf('automation_approval_guarded') < CRON2.indexOf('INSERT INTO automation_runs'), 'automation_run: the approval context must precede the reservation');
 });
 
 /* ── 7. The admin approval page contract. ─────────────────────────────────────────────────────────── */
@@ -236,22 +276,53 @@ test('the approval page is admin-only, CSRF+PRG, typed-phrase, server-side-finge
     'the audit line must not include the body, fingerprint, or note');
 });
 
-test('automation_approval_record recomputes the fingerprint server-side and confirms the insert before success', () => {
+test('automation_approval_record records append-only INSIDE a locked transaction and confirms before success', () => {
   const rec = phpFunction(LIB, 'automation_approval_record');
-  assert.match(rec, /automation_approval_current_fingerprint\(/, 'must recompute the fingerprint server-side');
+  // Transactional: opens a transaction, locks the material subject row + decision range, computes the
+  // fingerprint from the LOCKED rows (never a browser value), and inserts append-only.
+  assert.match(rec, /beginTransaction\s*\(/, 'must record inside a transaction');
+  assert.match(rec, /mp_lock_row\(\$pdo, \$subjTable, \$id\)/, 'must lock the subject row FOR UPDATE');
+  assert.match(rec, /mp_lock_decisions\(\$pdo, \$kind, \$id\)/, 'must gap-lock the decision range it inserts into');
+  assert.match(rec, /mp_locked_fingerprint\(\$kind, \$subject, \$script\)/, 'must compute the fingerprint from the LOCKED rows');
   assert.match(rec, /preg_match\('\/\^\[0-9a-f\]\{64\}\$\/'/, 'must validate the fingerprint shape');
-  assert.match(rec, /rejected['"]\s*&&\s*\$note === ''/, 'rejection must require a non-empty reason');
+  assert.match(rec, /rejected['"]\s*&&\s*trim\(\$note\) === ''/, 'rejection must require a non-empty reason');
   assert.match(rec, /INSERT INTO automation_approval_decisions/, 'a decision is an append-only INSERT');
   assert.match(rec, /SELECT[^;]*FROM automation_approval_decisions WHERE id=\?/, 'must read the inserted row back');
-  assert.match(rec, /hash_equals\(\$fp,\s*\(string\)\$row\['fingerprint'\]\)/, 'must confirm the stored fingerprint before success');
+  assert.match(rec, /hash_equals\(\$fp,\s*\(string\)\$row\['fingerprint'\]\)/, 'must confirm the stored fingerprint on read-back');
+  // Recompute the fingerprint while the rows remain locked and confirm it is UNCHANGED (no concurrent edit),
+  // and confirm the inserted row is the NEWEST decision for that fingerprint.
+  assert.match(rec, /hash_equals\(\$fp,\s*mp_locked_fingerprint\(/, 'must recompute + confirm the fingerprint under lock');
+  assert.match(rec, /\$bestId !== \$newId/, 'must confirm the inserted row is the newest decision for the fingerprint');
+  // COMMIT only after all confirmation; any anomaly rolls back (no success, no audit — the caller audits only
+  // a returned ok). Append-only: no UPDATE/DELETE of a decision; never surfaces a driver message.
+  assert.match(rec, /->commit\s*\(\)/, 'must commit only after confirmation');
+  assert.match(rec, /rollBack\s*\(/, 'any mismatch/failure must roll back');
   assert.ok(!/\bUPDATE\b/.test(rec) && !/\bDELETE\b/.test(rec), 'recording is append-only — no UPDATE/DELETE');
+  assert.ok(!/getMessage\s*\(/.test(rec), 'must not surface a driver message');
+});
+
+test('the approval page badges the EFFECTIVE state and flags an enabled-but-unapproved subject', () => {
+  // The schedule/automation headline badge combines subject + referenced-script state, so it cannot read
+  // "Approved" while the referenced script is not approved; the separate "script:" badge stays for detail.
+  assert.match(PAGE, /automation_approval_effective_state\(/, 'the page must badge the effective (subject + script) state');
+  assert.match(PAGE, /'script: '/, 'the page must keep the separate referenced-script badge');
+  assert.match(PAGE, /On but blocked by approval/, 'an enabled-but-unapproved subject must be flagged');
+  assert.match(PAGE, /the referenced script is not approved/, 'the page must attribute a block to the referenced script when applicable');
+  // The page still activates nothing (no enablement writer anywhere on it).
+  assert.ok(!/mp_set_row_enabled\s*\(/.test(stripPhpComments(PAGE)), 'the approval page must not enable anything');
 });
 
 /* ── 8. Truthful readiness: production_ready stays false; nothing approved/activated. ──────────────── */
 
-test('the Automatic Fixes page links to approvals, shows approval badges, and stays truthful', () => {
+test('the Automatic Fixes page shows the EFFECTIVE approval state, names the blocking side, and stays truthful', () => {
   assert.match(HUB, /href="automation_approvals\.php"/, 'the hub must link to the approval page');
   assert.match(HUB, /\$approvalBadge\(/, 'the hub must show version-bound approval badges');
+  // Truthful combined state: a schedule/automation badge is the EFFECTIVE state (subject AND referenced
+  // script), so it can never read "Approved" while the referenced script is not approved; an enabled-but-
+  // unapproved row is plainly labelled and the blocking side is named.
+  assert.match(HUB, /automation_approval_effective_state\(/, 'the hub must combine subject + script into an effective state');
+  assert.match(HUB, /On but blocked by approval/, 'an enabled-but-unapproved row must be labelled "On but blocked by approval"');
+  assert.match(HUB, /the referenced script/, 'the hub must be able to attribute a block to the referenced script');
   assert.match(HUB, /Version-bound approval enforcement is installed in code/, 'the readiness copy must state approval enforcement is installed');
   assert.match(HUB, /Approval is one prerequisite/, 'the copy must state approval is one prerequisite, not authorization');
   assert.match(HUB, /No automation has been approved or activated/, 'the copy must state nothing was approved or activated');
@@ -270,6 +341,7 @@ test('the Phase 4A.4 doc + roadmap are honest: installed, activates nothing, pro
   assert.match(doc, /production_ready.{0,20}false|production_ready` remains false|always false/, 'the doc must state production_ready stays false');
   assert.match(doc, /append-only/, 'the doc must describe the append-only decision model');
   assert.match(doc, /fail closed|fail-closed/, 'the doc must describe fail-closed behaviour');
+  assert.match(doc, /atomic|transaction|under lock|for update/, 'the doc must describe the atomic/transactional approval boundary that closes the approve→execute race');
   assert.match(doc, /migration.{0,40}(not|separate).{0,40}(applied|authoriz)|not run the migration|applying it/, 'the doc must state the migration is not applied by this sprint');
   assert.match(doc, /phase 4a remains incomplete|remains incomplete/, 'the doc must state Phase 4A remains incomplete');
   // No sensitive material in the doc.

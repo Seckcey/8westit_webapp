@@ -267,6 +267,18 @@ function automation_approval_gate(string $subjectState, string $scriptState): ar
     return ['ok' => false, 'reason' => $bucket, 'error' => automation_approval_refusal($bucket)];
 }
 
+/**
+ * PURE: the EFFECTIVE approval prerequisite of a schedule/automation, combining its OWN state with its
+ * referenced-script state. It is 'approved' ONLY when BOTH are approved; otherwise it surfaces the blocking
+ * state (the subject's if the subject is not approved, else the script's). The UI uses this so an "Approved"
+ * badge can never appear while the referenced script is rejected/unreviewed/stale/AI-blocked/missing/etc.
+ */
+function automation_approval_effective_state(string $subjectState, string $scriptState): string
+{
+    if ($subjectState === MP_APPROVAL_APPROVED && $scriptState === MP_APPROVAL_APPROVED) return MP_APPROVAL_APPROVED;
+    return $subjectState !== MP_APPROVAL_APPROVED ? $subjectState : $scriptState;
+}
+
 /** PURE: a short, safe human label for a state (badges/history) — no sensitive content. */
 function automation_approval_label(string $state): string
 {
@@ -383,44 +395,174 @@ function automation_approval_current_fingerprint(string $kind, int $id): string
     return (string)(automation_approval_state($kind, $id)['fingerprint'] ?? '');
 }
 
+/* ── Transactionally-stable approval context (closes the approve/edit → execute race). ─────────────── */
+
 /**
- * APPEND a decision (approve/reject) for the subject's EXACT current fingerprint (recomputed here), then READ
- * IT BACK and confirm subject/fingerprint/decision before reporting success — never claim a decision that
- * did not land. Rejection requires a non-empty bounded reason. Never stores a script body. Returns
- * ['ok'=>bool,'error'=>?string,'decision_id'=>?int,'fingerprint'=>?string,'state'=>?string].
+ * Run $protected(ctx) inside ONE database transaction that holds row + decision-range locks on the EXACT
+ * current subject and its referenced script, having confirmed BOTH are 'approved' from the LOCKED rows. No
+ * script, subject, or decision can change between the approval check and the protected enablement/dispatch,
+ * so the exact approved revision is the one used.
+ *
+ * Deterministic, deadlock-safe lock order — subject row → referenced script row → subject decision range →
+ * script decision range — used by EVERY approval-governed mutation path.
+ *
+ * $protected receives ['pdo'=>PDO,'subject'=>lockedSubjectRow,'script'=>lockedScriptRow] and returns
+ * ['ok'=>bool, ...]. COMMIT happens only when both states are approved AND $protected returns ok; otherwise
+ * (refusal, missing/malformed row, missing table, query/lock failure, write failure, or any exception) the
+ * transaction ROLLS BACK. Fail-closed; never leaks a driver/lock error to the caller.
+ */
+function automation_approval_guarded(string $kind, int $id, callable $protected): array
+{
+    if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) {
+        return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')];
+    }
+    $subjTable = $kind === 'schedule' ? 'script_schedules' : 'automations';
+    try {
+        $pdo = db();
+    } catch (Throwable $e) {
+        return ['ok' => false, 'reason' => 'storage_unavailable', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+    if ($pdo->inTransaction()) {   // never nest — fail closed rather than disturb an outer transaction
+        return ['ok' => false, 'reason' => 'storage_unavailable', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+    try {
+        $pdo->beginTransaction();
+    } catch (Throwable $e) {
+        return ['ok' => false, 'reason' => 'storage_unavailable', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+    try {
+        $subject = mp_lock_row($pdo, $subjTable, $id);
+        if ($subject === null) { $pdo->rollBack(); return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')]; }
+        $scriptId = (int)($subject['script_id'] ?? 0);
+        $script = $scriptId > 0 ? mp_lock_row($pdo, 'scripts', $scriptId) : null;
+        if ($script === null) { $pdo->rollBack(); return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')]; }
+        $subjDec = mp_lock_decisions($pdo, $kind, $id);
+        $scrDec  = mp_lock_decisions($pdo, 'script', $scriptId);
+
+        // Recompute BOTH states from the LOCKED rows + decisions (never a detached earlier snapshot).
+        $subjectState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
+        $scriptState  = automation_approval_script_state($script, $scrDec);
+        if ($subjectState !== MP_APPROVAL_APPROVED || $scriptState !== MP_APPROVAL_APPROVED) {
+            $pdo->rollBack();
+            return automation_approval_gate($subjectState, $scriptState) + ['subject_state' => $subjectState, 'script_state' => $scriptState];
+        }
+        // Both approved under lock — run the protected mutation INSIDE the transaction.
+        $res = $protected(['pdo' => $pdo, 'subject' => $subject, 'script' => $script]);
+        if (!is_array($res) || empty($res['ok'])) { $pdo->rollBack(); return is_array($res) ? $res : ['ok' => false, 'reason' => 'internal_error']; }
+        $pdo->commit();
+        return $res + ['reason' => $res['reason'] ?? 'approved'];
+    } catch (Throwable $e) {
+        try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
+        return ['ok' => false, 'reason' => 'internal_error', 'error' => automation_approval_refusal('storage_unavailable')];
+    }
+}
+
+/** Lock ONE row FOR UPDATE (whitelisted table). Returns the locked row, or null if absent. Must run in a txn. */
+function mp_lock_row(PDO $pdo, string $table, int $id): ?array
+{
+    if (!in_array($table, ['scripts', 'script_schedules', 'automations'], true) || $id <= 0) return null;
+    $st = $pdo->prepare("SELECT * FROM $table WHERE id=? FOR UPDATE");   // $table whitelisted above, never caller input
+    $st->execute([$id]);
+    return $st->fetch() ?: null;
+}
+
+/**
+ * Lock the append-only decision RANGE for (type, id) FOR UPDATE via the covering index. InnoDB next-key
+ * locking gap-locks the range, so a concurrent approve/reject INSERT for the same subject blocks until this
+ * transaction commits — the no-existing-row case is serialized safely, never a silent race. Must run in a txn.
+ */
+function mp_lock_decisions(PDO $pdo, string $type, int $id): array
+{
+    if (!in_array($type, ['script', 'schedule', 'automation'], true) || $id <= 0) return [];
+    $st = $pdo->prepare('SELECT id, fingerprint, decision FROM automation_approval_decisions WHERE subject_type=? AND subject_id=? ORDER BY id FOR UPDATE');
+    $st->execute([$type, $id]);
+    return $st->fetchAll();
+}
+
+/** Canonical fingerprint of a locked subject (+ its locked referenced script for schedule/automation), or ''. */
+function mp_locked_fingerprint(string $kind, array $subject, ?array $script): string
+{
+    if ($kind === 'script') return automation_approval_script_fingerprint($subject);
+    if ($script === null)   return '';
+    $sfp = automation_approval_script_fingerprint($script);
+    if ($sfp === '') return '';
+    return $kind === 'schedule'
+        ? automation_approval_schedule_fingerprint($subject, $sfp)
+        : automation_approval_automation_fingerprint($subject, $sfp);
+}
+
+/**
+ * APPEND a decision (approve/reject) TRANSACTIONALLY. Within one transaction it locks the material subject
+ * row (and, for a schedule/automation, its referenced script row) and the subject decision range FOR UPDATE,
+ * computes the fingerprint from the LOCKED rows, inserts the append-only decision, reads it back and confirms
+ * every field, recomputes the fingerprint while the rows remain locked and confirms it is unchanged, confirms
+ * the inserted row is the newest decision for that fingerprint, computes the SAFE EFFECTIVE state, and commits
+ * ONLY after all confirmation succeeds. Any mismatch / concurrent-state anomaly / failure rolls the insert
+ * back, returns a generic safe error, writes no audit, and reports no success. Rejection needs a bounded
+ * reason. Never stores a script body. The returned 'state' is the EFFECTIVE state — an approved decision may
+ * still be blocked by AI review or an unapproved referenced script — so the caller must not imply it can run.
  */
 function automation_approval_record(string $kind, int $id, string $decision, string $note, ?int $uid): array
 {
     if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return ['ok' => false, 'error' => 'Unknown item.'];
     if (!in_array($decision, ['approved', 'rejected'], true))                      return ['ok' => false, 'error' => 'Unknown decision.'];
+    if ($decision === 'rejected' && trim($note) === '') return ['ok' => false, 'error' => 'A reason is required to reject.'];
 
-    $fp = automation_approval_current_fingerprint($kind, $id);
-    if (!preg_match('/^[0-9a-f]{64}$/', $fp)) {
-        return ['ok' => false, 'error' => 'This item could not be validated, so no decision was recorded.'];
-    }
-    $note = mb_substr(trim($note), 0, 500);
-    if ($decision === 'rejected' && $note === '') return ['ok' => false, 'error' => 'A reason is required to reject.'];
-
+    $fail = ['ok' => false, 'error' => 'The decision could not be recorded (approval storage unavailable or the item changed).'];
+    try { $pdo = db(); } catch (Throwable $e) { return $fail; }
+    if ($pdo->inTransaction()) return $fail;
+    try { $pdo->beginTransaction(); } catch (Throwable $e) { return $fail; }
     try {
-        db()->prepare('INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
-            ->execute([$kind, $id, $fp, $decision, $note, $uid]);
-        $newId = (int)db()->lastInsertId();
+        $subjTable = ['script' => 'scripts', 'schedule' => 'script_schedules', 'automation' => 'automations'][$kind];
+        // Lock order: subject -> referenced script -> subject decision range (-> script decision range).
+        $subject = mp_lock_row($pdo, $subjTable, $id);
+        if ($subject === null) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item no longer exists.']; }
+        $script = $kind === 'script' ? $subject : mp_lock_row($pdo, 'scripts', (int)($subject['script_id'] ?? 0));
+        if ($kind !== 'script' && $script === null) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The referenced script is missing.']; }
+        mp_lock_decisions($pdo, $kind, $id);                       // gap-lock the range we insert into
+        $scrDec = $kind === 'script' ? null : mp_lock_decisions($pdo, 'script', (int)$script['id']);
 
-        $rb = db()->prepare('SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
+        $fp = mp_locked_fingerprint($kind, $subject, $script);
+        if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item could not be validated, so no decision was recorded.']; }
+        $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a body); reached only when the DB is available
+
+        $pdo->prepare('INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
+            ->execute([$kind, $id, $fp, $decision, $noteVal, $uid]);
+        $newId = (int)$pdo->lastInsertId();
+
+        // Read the inserted row back and confirm every field.
+        $rb = $pdo->prepare('SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
         $rb->execute([$newId]);
         $row = $rb->fetch();
-        if (!$row
-            || (int)$row['id'] !== $newId
-            || (string)$row['subject_type'] !== $kind
-            || (int)$row['subject_id'] !== $id
-            || !hash_equals($fp, (string)$row['fingerprint'])
-            || (string)$row['decision'] !== $decision
+        if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== $kind || (int)$row['subject_id'] !== $id
+            || !hash_equals($fp, (string)$row['fingerprint']) || (string)$row['decision'] !== $decision
             || (int)($row['decided_by'] ?? 0) !== (int)($uid ?? 0)) {
-            return ['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.'];
+            $pdo->rollBack(); return ['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.'];
         }
+        // Recompute the fingerprint while the material rows remain locked and confirm it is unchanged.
+        if (!hash_equals($fp, mp_locked_fingerprint($kind, $subject, $script))) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The item changed while recording; no decision was applied.']; }
+
+        // Confirm the inserted row is the NEWEST decision for this fingerprint (no concurrent later decision).
+        $bestId = -1;
+        foreach (mp_lock_decisions($pdo, $kind, $id) as $d) {
+            if (hash_equals($fp, (string)($d['fingerprint'] ?? '')) && (int)$d['id'] > $bestId) $bestId = (int)$d['id'];
+        }
+        if ($bestId !== $newId) { $pdo->rollBack(); return ['ok' => false, 'error' => 'A newer decision was recorded concurrently; please retry.']; }
+
+        // Compute the SAFE EFFECTIVE state from the locked data (subject + referenced-script, incl. AI review).
+        $decNow = mp_lock_decisions($pdo, $kind, $id);
+        if ($kind === 'script') {
+            $effective = automation_approval_script_state($script, $decNow);
+        } else {
+            $subjState  = automation_approval_subject_state($kind, $subject, $script, $decNow);
+            $scrState   = automation_approval_script_state($script, $scrDec);
+            $effective  = automation_approval_effective_state($subjState, $scrState);
+        }
+        $pdo->commit();
         return ['ok' => true, 'error' => null, 'decision_id' => $newId, 'fingerprint' => $fp,
-                'state' => automation_approval_state($kind, $id)['state']];
+                'decision' => $decision, 'state' => $effective, 'effective_state' => $effective];
     } catch (Throwable $e) {
-        return ['ok' => false, 'error' => 'Approval storage is unavailable; the decision was not recorded.'];
+        try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
+        return $fail;
     }
 }

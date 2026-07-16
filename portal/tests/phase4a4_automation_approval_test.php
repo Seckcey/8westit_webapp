@@ -243,6 +243,56 @@ $rec = automation_approval_record('schedule', 1, 'approved', '', 5);
 t('record() on an unreachable DB refuses (no unvalidated decision)', empty($rec['ok']));
 t('record() rejects an unknown decision value', empty(automation_approval_record('script', 1, 'weird', '', 5)['ok']));
 
+/* ── 11. EFFECTIVE combined approval state (pure) — the truthful-UI helper. "Approved" ONLY when the
+      subject AND its referenced script are both approved; otherwise the blocking state is surfaced (the
+      subject's first). This is what the hub + approvals page badge, so a badge can never over-report. ──── */
+t('effective: both approved => approved', automation_approval_effective_state(MP_APPROVAL_APPROVED, MP_APPROVAL_APPROVED) === MP_APPROVAL_APPROVED);
+t('effective: subject approved, script unreviewed => script blocks (unreviewed)',
+    automation_approval_effective_state(MP_APPROVAL_APPROVED, MP_APPROVAL_UNREVIEWED) === MP_APPROVAL_UNREVIEWED);
+t('effective: subject approved, script rejected => script blocks (rejected)',
+    automation_approval_effective_state(MP_APPROVAL_APPROVED, MP_APPROVAL_REJECTED) === MP_APPROVAL_REJECTED);
+t('effective: subject approved, script ai_review_required => script blocks',
+    automation_approval_effective_state(MP_APPROVAL_APPROVED, MP_APPROVAL_AI_REVIEW) === MP_APPROVAL_AI_REVIEW);
+t('effective: subject approved, script stale => script blocks (stale)',
+    automation_approval_effective_state(MP_APPROVAL_APPROVED, MP_APPROVAL_STALE) === MP_APPROVAL_STALE);
+t('effective: subject stale, script approved => subject blocks (stale)',
+    automation_approval_effective_state(MP_APPROVAL_STALE, MP_APPROVAL_APPROVED) === MP_APPROVAL_STALE);
+t('effective: subject rejected, script approved => subject blocks (rejected)',
+    automation_approval_effective_state(MP_APPROVAL_REJECTED, MP_APPROVAL_APPROVED) === MP_APPROVAL_REJECTED);
+t('effective: subject storage_unavailable => surfaced (fail closed)',
+    automation_approval_effective_state(MP_APPROVAL_STORAGE, MP_APPROVAL_APPROVED) === MP_APPROVAL_STORAGE);
+t('effective: neither approved => the SUBJECT blocking state is surfaced first',
+    automation_approval_effective_state(MP_APPROVAL_STALE, MP_APPROVAL_REJECTED) === MP_APPROVAL_STALE);
+// The effective state reads "approved" IFF the pure enable/dispatch gate permits — the UI and the gate agree.
+foreach ([[MP_APPROVAL_APPROVED, MP_APPROVAL_APPROVED], [MP_APPROVAL_APPROVED, MP_APPROVAL_UNREVIEWED],
+          [MP_APPROVAL_STALE, MP_APPROVAL_APPROVED], [MP_APPROVAL_REJECTED, MP_APPROVAL_REJECTED],
+          [MP_APPROVAL_APPROVED, MP_APPROVAL_AI_REVIEW]] as $pair) {
+    $eff    = automation_approval_effective_state($pair[0], $pair[1]);
+    $gateOk = automation_approval_gate($pair[0], $pair[1])['ok'];
+    t("effective 'approved' iff the gate permits (subject={$pair[0]}, script={$pair[1]})", ($eff === MP_APPROVAL_APPROVED) === $gateOk);
+}
+
+/* ── 12. Atomic guarded context + decision recorder: invalid input rejected PURELY; against the unreachable
+      DB the context fails closed and the protected mutation is NEVER invoked (no enable/dispatch can occur
+      when approval cannot be confirmed under lock). The transactional locking itself is proven structurally
+      by the repo guard; behaviour against a real DB is out of scope for this DB-free test. ─────────────── */
+$ran  = false;
+$prot = static function (array $ctx) use (&$ran): array { $ran = true; return ['ok' => true]; };
+t('guarded: invalid kind refused purely (protected NOT run)', empty(automation_approval_guarded('device', 1, $prot)['ok']) && $ran === false);
+t('guarded: non-positive id refused purely (protected NOT run)', empty(automation_approval_guarded('schedule', 0, $prot)['ok']) && $ran === false);
+$ran = false;
+$g   = automation_approval_guarded('schedule', 1, $prot);
+t('guarded: unreachable DB => refused (fail closed)', empty($g['ok']));
+t('guarded: the protected mutation is NEVER invoked when approval is unconfirmed', $ran === false);
+t('guarded: the refusal is safe English (no path/secret/sql/fingerprint)',
+    !isset($g['error']) || (is_string($g['error']) && strpos($g['error'], '/') === false && stripos($g['error'], 'sqlstate') === false
+        && stripos($g['error'], 'pdo') === false && !preg_match('/[0-9a-f]{32}/', $g['error'])));
+// The recorder rejects invalid input PURELY (before any DB work), with a specific, safe message.
+t('record: unknown kind refused purely (Unknown item.)', automation_approval_record('device', 1, 'approved', 'x', 5)['error'] === 'Unknown item.');
+t('record: unknown decision refused purely (Unknown decision.)', automation_approval_record('script', 1, 'weird', '', 5)['error'] === 'Unknown decision.');
+t('record: rejecting with an empty reason refused purely (reason required)',
+    automation_approval_record('script', 1, 'rejected', '   ', 5)['error'] === 'A reason is required to reject.');
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 4A.4 APPROVAL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 4A.4 APPROVAL TESTS PASSED: all $PASS checks passed.\n";

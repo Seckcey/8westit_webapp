@@ -125,19 +125,24 @@ function mp_set_row_enabled(string $table, int $id, bool $on): array
 }
 
 /**
- * Phase 4A.4 — version-bound approval gate for a schedule/automation ON toggle (and for autonomous dispatch,
- * via the crons). Defense-in-depth: the approval library is required by the pages and crons, but scripts.php
- * deliberately does NOT hard-require it (the hermetic containment tests copy scripts.php WITHOUT it), so this
- * helper resolves it by function_exists and FAILS CLOSED when it is absent. Turning OFF never calls this.
- * Returns ['ok'=>bool,'error'=>?string] with only safe, deterministic messaging.
+ * Phase 4A.4 — AUTONOMOUS-ONLY job enqueue from an ALREADY-LOCKED, ALREADY-APPROVED script snapshot. Used
+ * ONLY by the scheduled + event dispatchers INSIDE their transactional approval context, so it NEVER
+ * refetches the script — the exact approved revision is the one dispatched. It validates platform + language
+ * from the snapshot, inserts the job with the snapshot's language + body, and increments run_count only after
+ * the insert succeeds. Returns the new job id, or 0. The MANUAL runner script_run_on_agent() below is
+ * unchanged (byte-identical to main) and is what human "Run saved script" actions use.
  */
-function mp_toggle_approval_gate(string $kind, int $id): array
+function mp_enqueue_locked_script(array $script, int $agentId): int
 {
-    if (!function_exists('automation_approval_can_enable')) {
-        return ['ok' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
-    }
-    $r = automation_approval_can_enable($kind, $id);
-    return ['ok' => !empty($r['ok']), 'error' => empty($r['ok']) ? (string)($r['error'] ?? 'Turning this on is refused.') : null];
+    if ($agentId <= 0) return 0;
+    $platform = (string)($script['platform'] ?? ($script['language'] ?? ''));
+    if (!in_array($platform, ['powershell', 'cmd'], true))                          return 0;
+    if (!in_array((string)($script['language'] ?? ''), ['powershell', 'cmd'], true)) return 0;
+    db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)')
+        ->execute([$agentId, null, (string)$script['language'], (string)($script['body'] ?? '')]);
+    $jid = (int)db()->lastInsertId();
+    db()->prepare('UPDATE scripts SET run_count=run_count+1 WHERE id=?')->execute([(int)($script['id'] ?? 0)]);
+    return $jid;
 }
 
 function scripts_list(): array
@@ -340,9 +345,16 @@ function schedule_set_enabled(int $id, bool $on): array
 {
     $d = mp_toggle_decision('schedule', $on, scheduled_scripts_enabled());
     if (!$d['ok']) return $d;                       // refused (master gate off) — the row is NOT touched
-    if ($on) {
-        $a = mp_toggle_approval_gate('schedule', $id);   // version-bound approval — OFF never reaches here
-        if (!$a['ok']) return ['ok' => false, 'changed' => false, 'error' => $a['error']];
+    if (!$on) return mp_set_row_enabled('script_schedules', $id, false);   // OFF: unconditional containment
+    // ON: Phase 4A.4 ATOMICITY — lock the exact current schedule + referenced script + decisions, confirm
+    // BOTH approved UNDER LOCK, and apply the conditional enable + read-back INSIDE the SAME transaction (via
+    // the transactionally-stable approval context), so no edit or rejection can slip between the approval
+    // check and the enablement. A same-state ON still revalidates under lock. Fail closed if the approval
+    // library is unavailable.
+    if (!function_exists('automation_approval_guarded')) {
+        return ['ok' => false, 'changed' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
     }
-    return mp_set_row_enabled('script_schedules', $id, $on);
+    return automation_approval_guarded('schedule', $id, static function (array $ctx): array {
+        return mp_set_row_enabled('script_schedules', (int)$ctx['subject']['id'], true);
+    });
 }

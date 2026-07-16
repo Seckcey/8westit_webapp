@@ -185,11 +185,17 @@ function automation_set_enabled(int $id, bool $on): array
 {
     $d = mp_toggle_decision('automation', $on, automation_enabled());
     if (!$d['ok']) return $d;                       // refused (master gate off) — the row is NOT touched
-    if ($on) {
-        $a = mp_toggle_approval_gate('automation', $id);   // version-bound approval — OFF never reaches here
-        if (!$a['ok']) return ['ok' => false, 'changed' => false, 'error' => $a['error']];
+    if (!$on) return mp_set_row_enabled('automations', $id, false);   // OFF: unconditional containment
+    // ON: Phase 4A.4 ATOMICITY — lock the exact current automation + referenced script + decisions, confirm
+    // BOTH approved UNDER LOCK, and apply the conditional enable + read-back INSIDE the SAME transaction, so
+    // no edit or rejection can slip between the approval check and the enablement. Same-state ON revalidates
+    // under lock. Fail closed if the approval library is unavailable.
+    if (!function_exists('automation_approval_guarded')) {
+        return ['ok' => false, 'changed' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
     }
-    return mp_set_row_enabled('automations', $id, $on);
+    return automation_approval_guarded('automation', $id, static function (array $ctx): array {
+        return mp_set_row_enabled('automations', (int)$ctx['subject']['id'], true);
+    });
 }
 
 /** Recent automation firings (self-heal activity log), joined for display. Tolerant of a pre-migration DB. */

@@ -192,7 +192,11 @@ layout_header('Automation Approvals', $user);
   <?php else: foreach ($schedules as $sc):
     $scid = (int)$sc['id'];
     $info = automation_approval_state('schedule', $scid);
-    [$lbl, $cls] = $badge($info['state']);
+    // The headline badge is the EFFECTIVE prerequisite — approved ONLY when BOTH the schedule and its
+    // referenced script are approved — so it can never read "Approved" while the script is not. The separate
+    // "script:" badge still shows the referenced script's own state for detail.
+    $eff  = automation_approval_effective_state((string)$info['state'], (string)$info['script_state']);
+    [$lbl, $cls] = $badge($eff);
     [$slbl, $scls] = $badge($info['script_state']);
   ?>
     <div class="mp-panel" style="margin-top:10px">
@@ -200,7 +204,7 @@ layout_header('Automation Approvals', $user);
       <div class="mp-panel-sub muted small">
         script: <?= e((string)($sc['script_name'] ?? '')) ?> <span class="tag <?= e($scls) ?>"><?= e('script: ' . $slbl) ?></span>
         · <?= e($fmtScope($sc)) ?> · <?= e($fmtCadence($sc)) ?> · currently <?= !empty($sc['is_enabled']) ? 'On' : 'Off' ?>
-        <?php if (!empty($sc['is_enabled']) && $info['state'] !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (the dispatcher will not run it)<?php endif; ?>
+        <?php if (!empty($sc['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$info['state'] !== MP_APPROVAL_APPROVED ? 'this schedule is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
       <?= $decisionUi('schedule', $scid) ?>
     </div>
@@ -215,7 +219,10 @@ layout_header('Automation Approvals', $user);
   <?php else: foreach ($automations as $au):
     $auid = (int)$au['id'];
     $info = automation_approval_state('automation', $auid);
-    [$lbl, $cls] = $badge($info['state']);
+    // EFFECTIVE prerequisite for the headline badge (this automatic fix AND its referenced script); the
+    // separate "script:" badge keeps the referenced script's own state visible for detail.
+    $eff  = automation_approval_effective_state((string)$info['state'], (string)$info['script_state']);
+    [$lbl, $cls] = $badge($eff);
     [$slbl, $scls] = $badge($info['script_state']);
     $trig = ($au['match_rule'] !== '' ? ('alert contains “' . $au['match_rule'] . '”') : 'any alert') . ($au['match_severity'] !== 'any' ? (' · ' . $au['match_severity']) : '');
   ?>
@@ -224,7 +231,7 @@ layout_header('Automation Approvals', $user);
       <div class="mp-panel-sub muted small">
         script: <?= e((string)($au['script_name'] ?? '')) ?> <span class="tag <?= e($scls) ?>"><?= e('script: ' . $slbl) ?></span>
         · <?= e($trig) ?> · <?= e($fmtScope($au)) ?> · cooldown <?= (int)$au['cooldown_min'] ?> min · max/day <?= (int)$au['max_per_day'] ?> · currently <?= !empty($au['is_enabled']) ? 'On' : 'Off' ?>
-        <?php if (!empty($au['is_enabled']) && $info['state'] !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (the dispatcher will not run it)<?php endif; ?>
+        <?php if (!empty($au['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$info['state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
       <?= $decisionUi('automation', $auid) ?>
     </div>

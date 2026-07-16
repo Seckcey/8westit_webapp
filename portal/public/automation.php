@@ -134,13 +134,20 @@ $fmtCadence = static function (array $s) use ($DOW): string {
     $t = substr((string)($s['at_time'] ?? '00:00:00'), 0, 5);
     return $s['recurrence'] === 'weekly' ? ('weekly ' . ($DOW[(int)$s['dow']] ?? '?') . ' ' . $t . ' UTC') : ('daily ' . $t . ' UTC');
 };
-// Phase 4A.4 — a safe, display-only approval-state badge. Only "Approved" is positive; everything else is a
-// fail-closed state. The badge distinguishes row Off / On-but-blocked / approved / stale / rejected /
-// unreviewed / storage-unavailable. It NEVER means "safe", "healthy", or "production-ready".
-$approvalBadge = static function (string $kind, int $id): string {
-    $state = automation_approval_state($kind, $id)['state'];
-    $cls   = $state === MP_APPROVAL_APPROVED ? 'tag-st-resolved' : ($state === MP_APPROVAL_REJECTED ? 'tag-st-open' : 'tag-st-acked');
-    return '<span class="tag ' . e($cls) . '" title="Version-bound production approval">' . e('approval: ' . automation_approval_label($state)) . '</span>';
+// Phase 4A.4 — safe, display-only approval state. For a schedule/automation the badge shows the EFFECTIVE
+// prerequisite: its OWN state combined with its referenced-script state, so it can NEVER read "Approved" while
+// the referenced script is rejected/unreviewed/stale/AI-blocked/missing/malformed/unavailable. A script reports
+// its own state. Only "Approved" is positive; every other state fails closed. It NEVER means "safe", "healthy",
+// "activated", or "production-ready".
+$approvalStateOf = static function (string $kind, int $id): string {
+    $info = automation_approval_state($kind, $id);
+    return $kind === 'script'
+        ? (string)$info['state']
+        : automation_approval_effective_state((string)$info['state'], (string)$info['script_state']);
+};
+$approvalBadge = static function (string $state): string {
+    $cls = $state === MP_APPROVAL_APPROVED ? 'tag-st-resolved' : ($state === MP_APPROVAL_REJECTED ? 'tag-st-open' : 'tag-st-acked');
+    return '<span class="tag ' . e($cls) . '" title="Version-bound production approval (effective: this item + its referenced script)">' . e('approval: ' . automation_approval_label($state)) . '</span>';
 };
 
 layout_header('Automatic Fixes', $user);
@@ -212,7 +219,7 @@ layout_header('Automatic Fixes', $user);
       <tbody>
       <?php foreach ($scripts as $s): ?>
         <tr>
-          <td><b><?= e($s['name']) ?></b> <?= $approvalBadge('script', (int)$s['id']) ?></td>
+          <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id'])) ?></td>
           <td class="muted small"><?= e($s['language']) ?></td>
           <td class="muted small"><?= e($s['description']) ?></td>
           <td class="muted small">v<?= (int)$s['version'] ?></td>
@@ -278,8 +285,18 @@ layout_header('Automatic Fixes', $user);
           <td class="muted small"><?= e($fmtCadence($sc)) ?></td>
           <td class="muted small"><?= $sc['last_run_at'] ? e(time_ago($sc['last_run_at'])) : 'never' ?></td>
           <td>
+            <?php
+              // Truthful combined state: On / Off, plus the EFFECTIVE approval badge (this schedule AND its
+              // referenced script). When it is On but not effectively approved, say so plainly and name which
+              // side blocks it — a running-looking row that a dispatcher will refuse must never read as ready.
+              $scInfo = automation_approval_state('schedule', (int)$sc['id']);
+              $scEff  = automation_approval_effective_state((string)$scInfo['state'], (string)$scInfo['script_state']);
+            ?>
             <span class="tag <?= $sc['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $sc['is_enabled'] ? 'On' : 'Off' ?></span>
-            <?= $approvalBadge('schedule', (int)$sc['id']) ?>
+            <?= $approvalBadge($scEff) ?>
+            <?php if ($sc['is_enabled'] && $scEff !== MP_APPROVAL_APPROVED): ?>
+              <span class="muted small">· On but blocked by approval (<?= e((string)$scInfo['state'] !== MP_APPROVAL_APPROVED ? 'this schedule' : 'the referenced script') ?>)</span>
+            <?php endif; ?>
             <?php if ($isAdmin): ?>
             <!-- Turning ON asks for confirmation (it can run scripts as SYSTEM). Turning OFF is immediate.
                  The confirm is a speed bump for the operator, NOT the security boundary — the master-gate
@@ -363,8 +380,18 @@ layout_header('Automatic Fixes', $user);
           <td class="muted small"><?= e($fmtScope($au)) ?></td>
           <td class="muted small"><?= (int)$au['cooldown_min'] ?> min between runs<?= (int)$au['max_per_day'] > 0 ? (' · max ' . (int)$au['max_per_day'] . '/day') : '' ?></td>
           <td>
+            <?php
+              // Truthful combined state (mirrors the scheduled-task cell): On / Off + the EFFECTIVE approval
+              // badge (this automatic fix AND its referenced script), and a plain "blocked" note naming the
+              // side that blocks it whenever it is On but not effectively approved.
+              $auInfo = automation_approval_state('automation', (int)$au['id']);
+              $auEff  = automation_approval_effective_state((string)$auInfo['state'], (string)$auInfo['script_state']);
+            ?>
             <span class="tag <?= $au['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $au['is_enabled'] ? 'On' : 'Off' ?></span>
-            <?= $approvalBadge('automation', (int)$au['id']) ?>
+            <?= $approvalBadge($auEff) ?>
+            <?php if ($au['is_enabled'] && $auEff !== MP_APPROVAL_APPROVED): ?>
+              <span class="muted small">· On but blocked by approval (<?= e((string)$auInfo['state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix' : 'the referenced script') ?>)</span>
+            <?php endif; ?>
             <?php if ($isAdmin): ?>
             <!-- Turning ON confirms; turning OFF is immediate. The server-side master gate in
                  automation_set_enabled() is the real boundary — never this confirm. -->

@@ -28,76 +28,82 @@ if (is_file($mpApprovalLib)) require_once $mpApprovalLib;
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 if (!automation_enabled()) { $line('automation disabled — nothing to do.'); exit(0); }
 
-$pdo   = db();
-$now   = gmdate('Y-m-d H:i:s');
-$nowTs = strtotime($now . ' UTC');
+// SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, alert id,
+// job id, rule key, fingerprint, note, payload, SQL/PDO error, or stack trace.
+$counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
+           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'internal_error' => 0];
+$bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
+$hadError = false;
 
-$autos = $pdo->query('SELECT * FROM automations WHERE is_enabled=1')->fetchAll();
-if (!$autos) { $line('no enabled automations.'); exit(0); }
+try {
+    $pdo   = db();
+    $nowTs = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
+    $autos = $pdo->query('SELECT * FROM automations WHERE is_enabled=1')->fetchAll();
+    // ALL currently-open alerts on NON-archived agents — no age window; uq_autorun prevents re-firing, and a
+    // chronically-open alert must still trigger. Archived devices are excluded so a decommissioned endpoint
+    // never gets a self-heal job. (Cheap candidate list; the automation is re-fetched and LOCKED per fire.)
+    $alerts = $pdo->query(
+        "SELECT a.id, a.agent_id, a.rule_key, a.severity
+           FROM alerts a JOIN agents ag ON ag.id = a.agent_id
+          WHERE a.status='open' AND ag.is_archived=0"
+    )->fetchAll();
 
-// ALL currently-open alerts on NON-archived agents — NO age window. `status='open'` is naturally
-// bounded (alerts resolve), and uq_autorun prevents re-firing on the same alert. A chronically-open
-// alert (e.g. a disk that has been full for days — the prime self-heal case) MUST still be able to
-// trigger, so it is intentionally not limited to recently-opened alerts. Archived devices are excluded
-// so a decommissioned endpoint never has a self-heal job enqueued for it.
-$alerts = $pdo->query(
-    "SELECT a.id, a.agent_id, a.rule_key, a.severity
-       FROM alerts a JOIN agents ag ON ag.id = a.agent_id
-      WHERE a.status='open' AND ag.is_archived=0"
-)->fetchAll();
-$line('enabled automations: ' . count($autos) . ', open alerts: ' . count($alerts));
+    foreach ($autos as $listAuto) {
+        $aid          = (int)$listAuto['id'];
+        $capListRow   = (int)$listAuto['max_per_day'];   // for the local early-break only; the authoritative cap is re-read UNDER LOCK
+        $firedForAuto = 0;
+        foreach ($alerts as $al) {
+            if ($capListRow > 0 && $firedForAuto >= $capListRow) break;   // local early-break (optimization)
+            if (!automation_matches($listAuto, $al)) continue;            // cheap pre-filter on the list row
+            if (!function_exists('automation_approval_guarded')) { $bump('storage_unavailable'); continue; }
 
-$blocked = [];   // safe aggregate: reason bucket => count (never names/bodies/fingerprints/SQL)
-
-foreach ($autos as $a) {
-    $aid = (int)$a['id'];
-
-    // Phase 4A.4 — VERSION-BOUND APPROVAL reconfirmed INDEPENDENTLY, BEFORE this automation reserves any
-    // (automation, alert) slot or creates any job. is_enabled is not trusted. A blocked automation is skipped
-    // entirely (no slot reserved, no job, no run count), leaving its alerts free to fire once it is approved.
-    // Fail closed when the approval library or approval storage is unavailable.
-    if (!function_exists('automation_approval_can_enable')) { $blocked['storage_unavailable'] = ($blocked['storage_unavailable'] ?? 0) + 1; continue; }
-    $ap = automation_approval_can_enable('automation', $aid);
-    if (empty($ap['ok'])) { $b = (string)($ap['reason'] ?? 'approval_blocked'); $blocked[$b] = ($blocked[$b] ?? 0) + 1; continue; }
-
-    $cap = (int)$a['max_per_day'];
-    $today = 0;
-    if ($cap > 0) {
-        $c = $pdo->prepare('SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND created_at >= ?');
-        $c->execute([$aid, gmdate('Y-m-d 00:00:00', $nowTs)]);
-        $today = (int)$c->fetchColumn();
-    }
-    foreach ($alerts as $al) {
-        if ($cap > 0 && $today >= $cap) break;
-        if (!automation_matches($a, $al)) continue;
-
-        $ex = $pdo->prepare('SELECT 1 FROM automation_runs WHERE automation_id=? AND alert_id=?');
-        $ex->execute([$aid, (int)$al['id']]);
-        if ($ex->fetchColumn()) continue;                      // already fired for this alert
-
-        if ((int)$a['cooldown_min'] > 0) {
-            $lr = $pdo->prepare('SELECT MAX(created_at) FROM automation_runs WHERE automation_id=? AND agent_id=?');
-            $lr->execute([$aid, (int)$al['agent_id']]);
-            $last = $lr->fetchColumn();
-            if ($last && ($nowTs - strtotime($last . ' UTC')) < (int)$a['cooldown_min'] * 60) continue;
+            // Phase 4A.4 ATOMICITY — one transactionally-stable approval context per (automation, alert)
+            // candidate, IMMEDIATELY before reservation + job creation. It re-fetches and LOCKS the CURRENT
+            // automation + referenced script + decisions, confirms BOTH approved UNDER LOCK, re-evaluates
+            // match/cap/duplicate/cooldown from the LOCKED row, and performs the reservation, exact-snapshot
+            // job insert, run_count update, and automation_runs.job_id update INSIDE the same transaction. On
+            // any refusal or failure the whole transaction rolls back — NO reservation, NO job, NO run_count.
+            $res = automation_approval_guarded('automation', $aid, static function (array $ctx) use ($al, $nowTs): array {
+                $pdo = $ctx['pdo'];
+                $a   = $ctx['subject'];                                       // locked current automation row
+                $id  = (int)$a['id'];
+                if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
+                if (!automation_enabled())         return ['ok' => false, 'reason' => 'storage_unavailable']; // master gate flipped off
+                if (!automation_matches($a, $al))  return ['ok' => false, 'reason' => 'skipped'];             // no longer matches (edited)
+                $cap = (int)$a['max_per_day'];                               // authoritative cap, under lock
+                if ($cap > 0) {
+                    $c = $pdo->prepare('SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND created_at >= ?');
+                    $c->execute([$id, gmdate('Y-m-d 00:00:00', $nowTs)]);
+                    if ((int)$c->fetchColumn() >= $cap) return ['ok' => false, 'reason' => 'skipped'];        // daily cap reached
+                }
+                $ex = $pdo->prepare('SELECT 1 FROM automation_runs WHERE automation_id=? AND alert_id=?');
+                $ex->execute([$id, (int)$al['id']]);
+                if ($ex->fetchColumn()) return ['ok' => false, 'reason' => 'skipped'];                         // already fired for this alert
+                if ((int)$a['cooldown_min'] > 0) {
+                    $lr = $pdo->prepare('SELECT MAX(created_at) FROM automation_runs WHERE automation_id=? AND agent_id=?');
+                    $lr->execute([$id, (int)$al['agent_id']]);
+                    $last = $lr->fetchColumn();
+                    if ($last && ($nowTs - strtotime($last . ' UTC')) < (int)$a['cooldown_min'] * 60) return ['ok' => false, 'reason' => 'skipped'];  // within cooldown
+                }
+                // Reserve (uq_autorun) INSIDE the txn — rolled back with everything on any later failure.
+                try { $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')->execute([$id, (int)$al['id'], (int)$al['agent_id']]); }
+                catch (Throwable $e) { return ['ok' => false, 'reason' => 'skipped']; }   // uq_autorun: another tick claimed it
+                $runId = (int)$pdo->lastInsertId();
+                // Enqueue using the LOCKED script snapshot (no refetch), inside the same transaction.
+                $jobId = mp_enqueue_locked_script($ctx['script'], (int)$al['agent_id']);
+                if ($jobId > 0) $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?')->execute([$jobId, $runId]);
+                return ['ok' => true, 'reason' => 'fired'];
+            });
+            if (!empty($res['ok'])) $firedForAuto++;
+            $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
         }
-
-        // RESERVE the (automation, alert) slot FIRST — uq_autorun blocks a concurrent/overlapping tick
-        // here, BEFORE we enqueue any job, so two ticks can't orphan a duplicate self-heal run.
-        try {
-            $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')
-                ->execute([$aid, (int)$al['id'], (int)$al['agent_id']]);
-        } catch (Throwable $e) { continue; }   // uq_autorun: another tick already claimed this alert
-        $runId = (int)$pdo->lastInsertId();
-        $jobId = script_run_on_agent((int)$a['script_id'], (int)$al['agent_id'], null);
-        if ($jobId > 0) $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?')->execute([$jobId, $runId]);
-        $today++;
-        $line("automation $aid fired on agent {$al['agent_id']} for alert {$al['id']} ({$al['rule_key']}) -> job $jobId");
     }
+} catch (Throwable $e) {
+    $bump('internal_error');   // safe aggregate only — no driver/PDO message or stack trace is ever printed
+    $hadError = true;
 }
-if ($blocked) {
-    $parts = [];
-    foreach ($blocked as $reason => $count) $parts[] = $reason . '=' . (int)$count;
-    $line('skipped, not production-approved: ' . implode(', ', $parts));
-}
-$line('done.');
+
+$parts = [];
+foreach ($counts as $k => $v) { if ($v > 0) $parts[] = $k . '=' . $v; }
+$line('done. ' . ($parts ? implode(', ', $parts) : 'nothing to do'));
+exit($hadError ? 1 : 0);   // a top-level failure (e.g. DB unreachable) exits non-zero, without leaking details
