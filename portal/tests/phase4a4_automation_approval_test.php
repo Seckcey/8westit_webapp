@@ -367,6 +367,37 @@ t('record with an expected fingerprint still fails closed on an unreachable DB (
 t('record still rejects an unknown decision purely even when an expected fingerprint is supplied',
     automation_approval_record('script', 1, 'weird', '', 5, str_repeat('a', 64))['error'] === 'Unknown decision.');
 
+/* ── 17. Closeout Correction 3 — a reviewed-revision fingerprint is MANDATORY: a missing or malformed expected
+      fingerprint fails closed BEFORE any DB work, so no decision-recording path operates without one. ─────── */
+$noFp = automation_approval_record('script', 1, 'approved', 'ctx', 5, '');
+t('record: an empty expected fingerprint fails closed before any DB work (reviewed-revision message)',
+    empty($noFp['ok']) && stripos((string)($noFp['error'] ?? ''), 'reviewed revision') !== false);
+t('record: a malformed (non-hex) expected fingerprint fails closed',
+    empty(automation_approval_record('script', 1, 'approved', 'ctx', 5, 'not-a-fingerprint')['ok']));
+t('record: a too-short expected fingerprint fails closed',
+    empty(automation_approval_record('schedule', 1, 'approved', '', 5, str_repeat('a', 63))['ok']));
+t('record: an uppercase expected fingerprint fails closed (must be lowercase 64-hex)',
+    empty(automation_approval_record('automation', 1, 'approved', '', 5, str_repeat('A', 64))['ok']));
+// The kind/decision/reason validation still PRECEDES the fingerprint gate (specific safe messages preserved).
+t('record: unknown kind still refused as "Unknown item." even with a bad fingerprint',
+    automation_approval_record('device', 1, 'approved', 'x', 5, 'bad')['error'] === 'Unknown item.');
+t('record: reject with an empty reason still refused before the fingerprint gate',
+    automation_approval_record('script', 1, 'rejected', '   ', 5, str_repeat('a', 64))['error'] === 'A reason is required to reject.');
+
+/* ── 18. Closeout Correction 2 — the review context carries its OWN append-only decision history so the badge,
+      history, visible fields, and token are built from ONE fetched context (never a separate fetch, never a
+      collection row). ─────────────────────────────────────────────────────────────────────────────────── */
+foreach (['script', 'schedule', 'automation'] as $k) {
+    $rc = automation_approval_review_context($k, 1);
+    t("review context ($k) exposes a 'history' key", array_key_exists('history', $rc));
+    t("review context ($k) on an unreachable DB => not ok, empty fingerprint, null history (no token issuable)",
+        empty($rc['ok']) && ($rc['fingerprint'] ?? 'x') === '' && $rc['history'] === null);
+}
+// review_context takes ONLY (kind,id): it cannot be influenced by any caller-supplied collection row, so the
+// page's rendered fields necessarily come from the fetched context, never a stale list row.
+$ctxRef = new ReflectionFunction('automation_approval_review_context');
+t('review_context signature is exactly (kind,id) — it cannot read a collection row', $ctxRef->getNumberOfParameters() === 2);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 4A.4 APPROVAL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 4A.4 APPROVAL TESTS PASSED: all $PASS checks passed.\n";

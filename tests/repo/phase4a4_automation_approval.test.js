@@ -279,6 +279,46 @@ test('the autonomous enqueue helper takes the guarded PDO, returns a structured 
   assert.match(CRON1, /if \(empty\(\$enq\['ok'\]\)\) return \['ok' => false/, 'script_dispatch must fail the protected result (and roll back the claim + earlier jobs) on an enqueue failure');
 });
 
+test('a scheduled dispatch fires only when at least one job was created (zero-target schedules never fire)', () => {
+  const cb = CRON1;
+  // Closeout Correction 1 — targets are resolved from the LOCKED row BEFORE the last_run_at claim; a zero-target
+  // schedule returns skipped before claiming, so the whole transaction rolls back (no claim, no job, not fired).
+  assert.ok(cb.indexOf('schedule_scope_agents(') < cb.indexOf('last_run_at=?'), 'targets must be resolved before the last_run_at claim');
+  assert.match(cb, /if \(!\$agents\) return \['ok' => false, 'reason' => 'skipped'\]/, 'a zero-target schedule must return skipped');
+  assert.ok(cb.indexOf('if (!$agents)') < cb.indexOf('last_run_at=?'), 'the zero-target check must precede the claim (leaving last_run_at unchanged)');
+  // Confirmed successful enqueues are counted, and "fired" requires the count to be greater than zero.
+  assert.match(cb, /\$made\+\+;/, 'the dispatcher must count confirmed successful enqueues');
+  assert.match(cb, /if \(\$made < 1\) return \['ok' => false, 'reason' => 'skipped'\]/, 'fired requires at least one job created');
+  assert.ok(cb.indexOf('if ($made < 1)') < cb.indexOf("['ok' => true, 'reason' => 'fired']"), 'the made>0 check must precede the fired return');
+  // Still no leak of target ids, schedule ids, names, SQL, or driver text.
+  assert.ok(!/getMessage\s*\(/.test(cb), 'script_dispatch must not surface a driver message');
+});
+
+test('every operator-visible material field is rendered from the review context, never from a collection list row', () => {
+  // Closeout Correction 2 — the collection lists may establish iteration order + subject id ONLY; every material
+  // field comes from the one automation_approval_review_context() result behind the token.
+  assert.ok(!/\$s\['(?:name|version|language|platform|risk_level|generated_by_ai|review_required|ai_review_status|body)'\]/.test(PAGE),
+    'no script material field may be read from the $s list row');
+  assert.ok(!/\$sc\['(?:name|script_name|scope_type|scope_id|recurrence|at_time|dow|interval_min|is_enabled)'\]/.test(PAGE),
+    'no schedule material field may be read from the $sc list row');
+  assert.ok(!/\$au\['(?:name|script_name|match_rule|match_severity|scope_type|scope_id|cooldown_min|max_per_day|is_enabled)'\]/.test(PAGE),
+    'no automation material field may be read from the $au list row');
+  // The rendered subject/script/referenced-script come from the fetched context.
+  assert.match(PAGE, /\$sub\s*=\s*\$ctx\['script'\]/, 'the script renderer takes its subject from $ctx[script]');
+  assert.match(PAGE, /\$sub\s*=\s*\$ctx\['subject'\]/, 'the schedule/automation renderer takes its subject from $ctx[subject]');
+  assert.match(PAGE, /\$scr\s*=\s*\$ctx\['script'\]/, 'the referenced-script name comes from $ctx[script]');
+  // History + the "matches current revision" comparison use the SAME context — no separate current-fingerprint fetch.
+  assert.ok(!/automation_approval_current_fingerprint\s*\(/.test(PAGE), 'the page must not perform a separate current-fingerprint fetch');
+  assert.match(PAGE, /\$decisionUi\(\$ctx, \$token\)/, 'the decision UI + history are built from the review context');
+  const dui = PAGE.slice(PAGE.indexOf('$decisionUi = static'), PAGE.indexOf('$issueReviewToken'));
+  assert.match(dui, /\$ctx\['history'\]/, 'the history table must use $ctx[history]');
+  assert.match(dui, /\$ctx\['fingerprint'\]/, 'the "matches current" label must use $ctx[fingerprint]');
+  // A non-reviewable subject renders a neutral unavailable state (no fall-back to a stale collection-row field).
+  assert.match(PAGE, /Current revision unavailable/, 'a non-reviewable subject must render a neutral unavailable state');
+  // The review context exposes its own decision history so badge/history/fields/token share ONE fetch.
+  assert.match(phpFunction(LIB, 'automation_approval_review_context'), /'history' =>/, 'review_context must return the subject decision history');
+});
+
 /* ── 7b. Corrections 2/3/4 — reviewed-revision binding, approval-cannot-activate, truthful effective copy. ── */
 
 test('a decision is bound to a server-side single-use review token, never to whatever is current at POST', () => {
@@ -292,6 +332,8 @@ test('a decision is bound to a server-side single-use review token, never to wha
   assert.match(PAGE, /\(int\)\(\$tmeta\['id'\] \?\? 0\) === \$id/, 'the token must match the subject id');
   assert.match(PAGE, /\(int\)\(\$tmeta\['uid'\] \?\? -1\) === \(int\)\$user\['id'\]/, 'the token must belong to the deciding admin');
   assert.match(PAGE, /\(int\)\(\$tmeta\['exp'\] \?\? 0\) > time\(\)/, 'the token must be unexpired');
+  // Closeout Correction 3: the POST also requires the server-stored token fingerprint to be well-formed 64-hex.
+  assert.match(PAGE, /preg_match\('\/\^\[0-9a-f\]\{64\}\$\/', \(string\)\(\$tmeta\['fp'\] \?\? ''\)\) === 1/, 'the POST must require the stored token fingerprint to be 64-hex');
   // The server-stored expected fingerprint (never a browser value) is passed into the recorder.
   assert.match(PAGE, /automation_approval_record\(\$kind, \$id, \$want, \$note, \(int\)\$user\['id'\], \(string\)\(\$tmeta\['fp'\] \?\? ''\)\)/, 'the expected fingerprint must be passed from the server-side token, not the browser');
   assert.ok(!/\$_POST\[['"]fingerprint/.test(PAGE), 'the page must never read a fingerprint from the browser');
@@ -307,9 +349,13 @@ test('record binds the reviewed revision under lock and refuses to be the activa
   const rec = phpFunction(LIB, 'automation_approval_record');
   // Correction 2: the decision is bound to the server-stored expected fingerprint, compared UNDER LOCK; a
   // changed revision rolls back. The inserted fingerprint is always the recomputed locked $fp (never a browser value).
-  assert.match(rec, /string \$expectedFp = ''/, 'record must accept a server-stored expected fingerprint');
-  assert.match(rec, /\$expectedFp !== '' && !hash_equals\(\$fp, \$expectedFp\)/, 'record must compare the locked fingerprint to the expected one and roll back on drift');
-  assert.ok(rec.indexOf('$expectedFp') < rec.indexOf('INSERT INTO automation_approval_decisions'), 'the expected-fingerprint check must precede the insert');
+  assert.match(rec, /string \$expectedFp = ''/, 'record must take a server-stored expected fingerprint');
+  // Closeout Correction 3: a reviewed-revision fingerprint is MANDATORY — a missing/malformed expectedFp fails
+  // closed BEFORE any DB work, and the under-lock comparison is UNCONDITIONAL (no "!== ''" bypass).
+  assert.match(rec, /preg_match\('\/\^\[0-9a-f\]\{64\}\$\/', \$expectedFp\) !== 1/, 'record must require a valid 64-hex expected fingerprint before any DB work');
+  assert.match(rec, /if \(!hash_equals\(\$fp, \$expectedFp\)\)/, 'record must ALWAYS compare the locked fingerprint to the expected one');
+  assert.ok(!/\$expectedFp !== ''/.test(rec), 'record must not skip revision binding when the expected fingerprint is empty');
+  assert.ok(rec.indexOf('$expectedFp') < rec.indexOf('INSERT INTO automation_approval_decisions'), 'the expected-fingerprint gate must precede the insert');
   assert.ok(!/\$_POST/.test(rec), 'record must never read a browser value directly');
   // Correction 3: an APPROVAL is refused (under lock) when it would complete prerequisites for a live item.
   assert.match(rec, /mp_approval_activation_guard\(\$kind, \$decision, \(int\)\(\$subject\['is_enabled'\] \?\? 0\), \$refEnabled\)/, 'an approval must run the activation guard from the locked subject');
@@ -364,8 +410,8 @@ test('the approval page is admin-only, CSRF+PRG, typed-phrase, server-side-finge
   for (const net of [/fetch\s*\(/, /XMLHttpRequest/, /navigator\.sendBeacon/, /<script/i]) {
     assert.doesNotMatch(PAGE, net, `the page must issue no JS network request (${net})`);
   }
-  // The body is shown ESCAPED in a non-editable <pre> (no <textarea> for the body), and audit carries no body.
-  assert.match(PAGE, /<pre[^>]*>[^<]*<\?= e\(\(string\)\$full\['body'\]\)/, 'the body must be shown escaped in a read-only <pre>');
+  // The body is shown ESCAPED in a non-editable <pre> (no <textarea> for the body), from the review context.
+  assert.match(PAGE, /<pre[^>]*>[^<]*<\?= e\(\(string\)\$sub\['body'\]\)/, 'the body must be shown escaped in a read-only <pre> from $ctx');
   assert.ok(!/<textarea/i.test(PAGE), 'the page must not make the body editable');
   const auditLine = PAGE.match(/audit\([^;]*;/);
   assert.ok(auditLine, 'the page must audit a decision');

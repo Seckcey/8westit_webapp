@@ -65,23 +65,30 @@ try {
             if (empty($s['is_enabled']))      return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
             if (!scheduled_scripts_enabled()) return ['ok' => false, 'reason' => 'storage_unavailable']; // master gate flipped off
             if (!schedule_is_due($s, $nowTs)) return ['ok' => false, 'reason' => 'skipped'];             // no longer due (edited)
+            // Resolve the current in-scope, non-archived targets from the LOCKED schedule row BEFORE claiming.
+            // A zero-target schedule must NOT claim last_run_at and must NOT be counted as fired: return skipped
+            // so the whole transaction rolls back (no claim, no job, no run_count, last_run_at unchanged).
+            $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
+            if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);
             $prev = $s['last_run_at'];
             if ($prev === null) { $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL'); $claim->execute([$now, (int)$s['id']]); }
             else                { $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=?');       $claim->execute([$now, (int)$s['id'], $prev]); }
             if ($claim->rowCount() !== 1)     return ['ok' => false, 'reason' => 'skipped'];             // claimed by another tick
-            // Dispatch to scope agents using the LOCKED script snapshot (no refetch), all inside this txn. Every
-            // enqueue must SUCCEED: a non-runnable locked snapshot or any insert/run-count failure returns a
-            // failed protected result, so automation_approval_guarded rolls the ENTIRE transaction back — the
-            // last_run_at claim, every job already inserted this tick, and every run_count increment. Atomic
-            // all-or-nothing for a multi-agent schedule; the schedule is never counted as fired when a job it
-            // required was not actually created.
-            $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
+            // Dispatch to every target using the LOCKED script snapshot (no refetch), all inside this txn, and
+            // COUNT the confirmed successful enqueues. Every enqueue must SUCCEED: a non-runnable locked snapshot
+            // or any insert/run-count failure returns a failed protected result, so automation_approval_guarded
+            // rolls the ENTIRE transaction back — the last_run_at claim, every job already inserted this tick, and
+            // every run_count increment. Atomic all-or-nothing for a multi-agent schedule; the schedule is
+            // reported fired ONLY when at least one autonomous job was actually created.
+            $made = 0;
             foreach ($agents as $aid) {
                 $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
+                $made++;
             }
+            if ($made < 1) return ['ok' => false, 'reason' => 'skipped'];                                  // no job created → never fired
             return ['ok' => true, 'reason' => 'fired'];
         });
         $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));

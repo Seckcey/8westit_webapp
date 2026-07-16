@@ -103,8 +103,13 @@ This sprint adds those mechanics and **turns nothing on**.
   body), no positive job id, or a run-count update that did not affect the locked row — returns a failed
   protected result, so the **whole transaction rolls back**: no job, no `run_count` increment, no schedule
   claim, no reservation, and it is **not** counted as fired. A multi-agent schedule is all-or-nothing (any one
-  agent's enqueue failure rolls back the claim and every job already inserted that tick). The event engine
-  additionally **re-reads the candidate alert under the transaction** before reserving — it must still exist,
+  agent's enqueue failure rolls back the claim and every job already inserted that tick). **A scheduled dispatch
+  is reported and committed as fired only when at least one autonomous job was actually created:** the scheduled
+  engine resolves the in-scope, non-archived targets from the locked schedule row **before** claiming
+  `last_run_at`, and a **zero-target schedule returns skipped before the claim** — so it creates no job,
+  increments no `run_count`, leaves `last_run_at` unchanged (via rollback), and is never counted as fired; for a
+  non-empty target list it counts the confirmed successful enqueues and returns fired only when that count is
+  greater than zero. The event engine additionally **re-reads the candidate alert under the transaction** before reserving — it must still exist,
   still be `open`, and its agent still be non-archived — and matches and targets that current row, so a stale
   candidate never fires; it then binds the confirmed positive job id to the `automation_runs` reservation and
   confirms that binding update landed before reporting fired. The manual `script_run_on_agent()` runner is not
@@ -121,13 +126,23 @@ This sprint adds those mechanics and **turns nothing on**.
   `APPROVE CURRENT REVISION`; rejection requires `REJECT CURRENT REVISION` and a non-empty reason.
   **The decision is bound to the exact revision the administrator was shown, not to whatever is current at
   POST.** When a subject is rendered for review, GET builds **one internally-consistent review context** — the
-  current subject row, the current referenced-script row, the canonical fingerprint, and the subject/script
-  states all derived from the *same* fetched revision — and mints a cryptographically-random, **single-use,
-  opaque review token** whose expected fingerprint, subject type/id, issuing admin, and short expiry are stored
-  **server-side**; only the opaque token is submitted with the form (the expected fingerprint never travels to
-  the browser, and a browser-submitted fingerprint is never trusted). On POST the token is validated (right
-  admin, matching subject, unexpired) and **consumed** (single-use), and its server-stored expected fingerprint
-  is passed into the recorder. The whole decision is then recorded **inside one locked transaction**: the
+  current subject row, the current referenced-script row, the canonical fingerprint, the subject/script states,
+  **and the append-only decision history** — all derived from the *same* fetched revision. **Every operator-
+  visible material field renders exclusively from that context** (the script's name/version/language/platform/
+  risk/AI flags/body; the schedule/automation's name/referenced-script/scope/cadence/limits/enabled state; the
+  badges; the history and its “matches current revision?” label, which compares against the *same* context
+  fingerprint with no separate fetch). The collection lists are used **only** to establish iteration order and
+  subject ids — never to display a possibly-stale field. When the context is not reviewable, the row shows a
+  neutral “current revision unavailable” state, mints **no token**, and offers **no decision form** (it never
+  falls back to a collection-row value). GET mints a cryptographically-random, **single-use, opaque review
+  token** whose expected fingerprint, subject type/id, issuing admin, and short expiry are stored **server-
+  side**; only the opaque token is submitted with the form (the expected fingerprint never travels to the
+  browser, and a browser-submitted fingerprint is never trusted). On POST the token is validated (right admin,
+  matching subject, unexpired, **and a well-formed 64-hex stored fingerprint**) and **consumed** (single-use),
+  and its server-stored expected fingerprint is passed into the recorder. **The recorder fails closed without a
+  valid reviewed-revision fingerprint** — a missing or malformed expected fingerprint is refused before any
+  database work, and the under-lock comparison against it is unconditional — so no decision-recording path can
+  operate without a reviewed revision. The whole decision is then recorded **inside one locked transaction**: the
   fingerprint is **recomputed server-side** from the locked subject (and referenced-script) rows, **compared
   under lock against the expected fingerprint** — if the revision changed since review the transaction rolls
   back and the administrator is told to reload and review the current revision — the append-only row (carrying

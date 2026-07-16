@@ -457,18 +457,22 @@ function automation_approval_current_fingerprint(string $kind, int $id): string
  * ONE internally-consistent review context for the admin approval page. It fetches the CURRENT subject row,
  * the CURRENT referenced script row (== the subject for a script), and both decision lists in a single pass,
  * then derives the canonical current fingerprint and the subject/script/effective states FROM THOSE SAME rows.
- * The page renders the visible body and operational fields, AND mints the review token's expected fingerprint,
- * from this one context — so the revision the administrator sees and the fingerprint the decision is later
- * bound to cannot diverge. Read-only; never writes. ok=false (with fingerprint '') when the subject or its
- * referenced script is missing or malformed, so the page issues no usable token for an unreviewable item.
- * Fingerprint drift between GET and POST is caught under lock inside automation_approval_record(); this
- * context only guarantees the rendered revision and the token fingerprint match at issue time.
+ * The page renders EVERY operator-visible material field (title/version/language/platform/risk/AI flags/body
+ * for a script; name/scope/cadence/enabled/referenced-script for a schedule/automation), the badges, the
+ * append-only decision 'history', AND the review token's expected fingerprint — all from this ONE context, so
+ * the revision the administrator sees and the fingerprint the decision is later bound to cannot diverge, and no
+ * potentially-stale collection-row value is ever shown. Read-only; never writes. ok=false (with fingerprint '')
+ * when the subject or its referenced script is missing or malformed, so the page issues no usable token for an
+ * unreviewable item. 'history' is the subject's own append-only decision list (newest first), or null when
+ * approval storage is unavailable — the badge's "matches current revision?" label compares each history row's
+ * fingerprint against this same 'fingerprint', with NO separate current-fingerprint fetch. Fingerprint drift
+ * between GET and POST is still caught under lock inside automation_approval_record().
  */
 function automation_approval_review_context(string $kind, int $id): array
 {
     $blank = ['ok' => false, 'kind' => $kind, 'id' => $id, 'subject' => null, 'script' => null, 'fingerprint' => '',
               'subject_state' => MP_APPROVAL_MISSING_REFERENCE, 'script_state' => MP_APPROVAL_MISSING_REFERENCE,
-              'effective_state' => MP_APPROVAL_MISSING_REFERENCE];
+              'effective_state' => MP_APPROVAL_MISSING_REFERENCE, 'history' => null];
     if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return $blank;
 
     if ($kind === 'script') {
@@ -478,7 +482,8 @@ function automation_approval_review_context(string $kind, int $id): array
         $state = automation_approval_script_state($script, $dec);
         $fp    = automation_approval_script_fingerprint($script);
         return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $script, 'script' => $script,
-                'fingerprint' => $fp, 'subject_state' => $state, 'script_state' => $state, 'effective_state' => $state];
+                'fingerprint' => $fp, 'subject_state' => $state, 'script_state' => $state, 'effective_state' => $state,
+                'history' => $dec];
     }
 
     $subject = automation_approval_fetch_subject($kind, $id);
@@ -500,7 +505,8 @@ function automation_approval_review_context(string $kind, int $id): array
         }
     }
     return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $subject, 'script' => $script,
-            'fingerprint' => $fp, 'subject_state' => $subjState, 'script_state' => $scrState, 'effective_state' => $eff];
+            'fingerprint' => $fp, 'subject_state' => $subjState, 'script_state' => $scrState, 'effective_state' => $eff,
+            'history' => $subjDec];
 }
 
 /* ── Transactionally-stable approval context (closes the approve/edit → execute race). ─────────────── */
@@ -611,20 +617,28 @@ function mp_locked_fingerprint(string $kind, array $subject, ?array $script): st
  * still be blocked by AI review or an unapproved referenced script — so the caller must not imply it can run.
  *
  * $expectedFp BINDS the decision to the exact revision the administrator reviewed: it is the server-stored
- * fingerprint issued with the review token when the page was rendered (never a browser value). When non-empty
- * it is compared, UNDER LOCK, against the fingerprint recomputed from the locked rows; if they differ the
- * revision changed since review, so the transaction rolls back and the administrator is told to reload and
- * review the current revision. The fingerprint INSERTED into the decision table is ALWAYS the recomputed
- * locked fingerprint — never $expectedFp and never any browser value. An APPROVAL is also refused, under lock,
- * when it would complete the final prerequisites for an already-live item (mp_approval_activation_guard):
- * approving is never itself the activation. The result additionally carries 'subject_state'/'script_state' so
- * the caller can compose truthful success copy.
+ * fingerprint issued with the review token when the page was rendered (never a browser value). It is MANDATORY
+ * — a missing or malformed value (not a 64-hex fingerprint) is refused BEFORE any database work, so no
+ * decision-recording path can operate without a reviewed-revision fingerprint. Under lock it is ALWAYS compared
+ * against the fingerprint recomputed from the locked rows; if they differ the revision changed since review, so
+ * the transaction rolls back and the administrator is told to reload and review the current revision. The
+ * fingerprint INSERTED into the decision table is ALWAYS the recomputed locked fingerprint — never $expectedFp
+ * and never any browser value. An APPROVAL is also refused, under lock, when it would complete the final
+ * prerequisites for an already-live item (mp_approval_activation_guard): approving is never itself the
+ * activation. The result additionally carries 'subject_state'/'script_state' so the caller can compose truthful
+ * success copy. ($expectedFp keeps a '' default only so obviously-invalid callers fail closed identically.)
  */
 function automation_approval_record(string $kind, int $id, string $decision, string $note, ?int $uid, string $expectedFp = ''): array
 {
     if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return ['ok' => false, 'error' => 'Unknown item.'];
     if (!in_array($decision, ['approved', 'rejected'], true))                      return ['ok' => false, 'error' => 'Unknown decision.'];
     if ($decision === 'rejected' && trim($note) === '') return ['ok' => false, 'error' => 'A reason is required to reject.'];
+    // FAIL CLOSED without a reviewed-revision fingerprint. Every production decision-recording path must carry
+    // the server-stored expected fingerprint from a review token; a missing or malformed value is refused before
+    // any DB work, so a decision can never be recorded that is not bound to a reviewed revision.
+    if (preg_match('/^[0-9a-f]{64}$/', $expectedFp) !== 1) {
+        return ['ok' => false, 'error' => 'No reviewed revision was supplied, so no decision was recorded. Reload the Automation Approvals page and review the current revision before deciding.'];
+    }
 
     $fail = ['ok' => false, 'error' => 'The decision could not be recorded (approval storage unavailable or the item changed).'];
     try { $pdo = db(); } catch (Throwable $e) { return $fail; }
@@ -643,10 +657,10 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         $fp = mp_locked_fingerprint($kind, $subject, $script);
         if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item could not be validated, so no decision was recorded.']; }
         // Bind the decision to the EXACT revision the administrator reviewed. $expectedFp is the server-stored
-        // fingerprint from the review token; if the locked revision no longer matches it, the item changed since
-        // review — roll back and require a fresh review. The inserted fingerprint is ALWAYS $fp (recomputed from
-        // the locked rows), never a browser value.
-        if ($expectedFp !== '' && !hash_equals($fp, $expectedFp)) {
+        // fingerprint from the review token (validated 64-hex above, so this comparison ALWAYS runs); if the
+        // locked revision no longer matches it, the item changed since review — roll back and require a fresh
+        // review. The inserted fingerprint is ALWAYS $fp (recomputed from the locked rows), never a browser value.
+        if (!hash_equals($fp, $expectedFp)) {
             $pdo->rollBack();
             return ['ok' => false, 'error' => 'This item changed since you opened it for review. Reload the Automation Approvals page and review the current revision before deciding.'];
         }

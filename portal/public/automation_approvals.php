@@ -66,7 +66,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             && (string)($tmeta['t'] ?? '') === $kind
             && (int)($tmeta['id'] ?? 0) === $id
             && (int)($tmeta['uid'] ?? -1) === (int)$user['id']
-            && (int)($tmeta['exp'] ?? 0) > time();
+            && (int)($tmeta['exp'] ?? 0) > time()
+            && preg_match('/^[0-9a-f]{64}$/', (string)($tmeta['fp'] ?? '')) === 1;   // stored fingerprint must be well-formed
         if ($phrase !== $expect) {
             // A speed bump AND an explicit confirmation of intent — the boundary is the server, never JS.
             $_SESSION['mp_flash'] = ['err', 'To ' . $action . ', type the exact phrase: ' . $expect];
@@ -112,17 +113,17 @@ $badge = static function (string $state): array {
     return [$label, 'tag-st-acked'];
 };
 
-/** Decision history rows for a subject (append-only, newest first); null => storage unavailable. */
-$history = static function (string $kind, int $id): ?array {
-    return automation_approval_decisions_for($kind, $id);
-};
-
-/** Render the approve + reject forms and the append-only decision history for one subject. $token is the
-    opaque, single-use review token bound server-side to the exact revision shown here; it is submitted with
-    each decision so the POST can prove the administrator reviewed this revision. When '' the item cannot be
-    reviewed right now (its details did not validate), so no decision form is offered. */
-$decisionUi = static function (string $kind, int $id, string $token) use ($csrf, $history, $badge): string {
-    $rows = $history($kind, $id);
+/** Render the approve + reject forms and the append-only decision history for one subject, ALL from the one
+    review context $ctx (its 'history' + 'fingerprint' — never a separate fetch), so the badge, history, visible
+    fields, and token are built from the same fetched data. $token is the opaque, single-use review token bound
+    server-side to the exact revision shown here; it is submitted with each decision so the POST can prove the
+    administrator reviewed this revision. When '' the item cannot be reviewed right now (its current revision did
+    not validate), so no decision form is offered. */
+$decisionUi = static function (array $ctx, string $token) use ($csrf, $badge): string {
+    $kind  = (string)$ctx['kind'];
+    $id    = (int)$ctx['id'];
+    $rows  = $ctx['history'] ?? null;                 // subject decision history from the SAME context
+    $curFp = (string)($ctx['fingerprint'] ?? '');     // the reviewed-revision fingerprint (no separate fetch)
     ob_start(); ?>
     <details class="mp-adv">
       <summary>Review &amp; decide</summary>
@@ -162,9 +163,8 @@ $decisionUi = static function (string $kind, int $id, string $token) use ($csrf,
             <thead><tr><th>When</th><th>Decision</th><th>Matches current?</th><th>Note</th></tr></thead>
             <tbody>
             <?php
-              // The current fingerprint (recomputed server-side) tells the reviewer which historical
-              // decisions still apply to the exact current revision and which have gone stale.
-              $curFp = automation_approval_current_fingerprint($kind, $id);
+              // $curFp is the reviewed-revision fingerprint from THIS context (no separate current-fingerprint
+              // fetch), so the "matches" label is consistent with the badge, the visible fields, and the token.
               foreach ($rows as $d):
                 $matches = $curFp !== '' && hash_equals($curFp, (string)($d['fingerprint'] ?? ''));
                 [$dl, $dc] = $badge($d['decision'] === 'approved' ? MP_APPROVAL_APPROVED : MP_APPROVAL_REJECTED);
@@ -202,14 +202,14 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
 };
 
 $DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-$fmtScope = static function (array $s): string {
-    if (($s['scope_type'] ?? 'global') === 'global') return 'All devices';
-    return ucfirst((string)$s['scope_type']) . ' #' . (int)($s['scope_id'] ?? 0);
+$fmtScope = static function (array $row): string {
+    if (($row['scope_type'] ?? 'global') === 'global') return 'All devices';
+    return ucfirst((string)$row['scope_type']) . ' #' . (int)($row['scope_id'] ?? 0);
 };
-$fmtCadence = static function (array $s) use ($DOW): string {
-    if (($s['recurrence'] ?? '') === 'interval') return 'every ' . (int)($s['interval_min'] ?? 0) . ' min';
-    $t = substr((string)($s['at_time'] ?? '00:00:00'), 0, 5);
-    return ($s['recurrence'] ?? '') === 'weekly' ? ('weekly ' . ($DOW[(int)($s['dow'] ?? 0)] ?? '?') . ' ' . $t . ' UTC') : ('daily ' . $t . ' UTC');
+$fmtCadence = static function (array $row) use ($DOW): string {
+    if (($row['recurrence'] ?? '') === 'interval') return 'every ' . (int)($row['interval_min'] ?? 0) . ' min';
+    $t = substr((string)($row['at_time'] ?? '00:00:00'), 0, 5);
+    return ($row['recurrence'] ?? '') === 'weekly' ? ('weekly ' . ($DOW[(int)($row['dow'] ?? 0)] ?? '?') . ' ' . $t . ' UTC') : ('daily ' . $t . ' UTC');
 };
 
 layout_header('Automation Approvals', $user);
@@ -224,29 +224,33 @@ layout_header('Automation Approvals', $user);
   <?php if (!$scripts): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📄</span>No scripts to review.</div>
   <?php else: foreach ($scripts as $s):
-    $sid = (int)$s['id'];
-    // ONE internally-consistent review context: the badge state, the body shown, and the review token's
-    // expected fingerprint all come from the same fetched revision, so they cannot diverge.
+    $sid = (int)$s['id'];             // list row used ONLY for iteration order + subject id
+    // ONE internally-consistent review context. EVERY material field, the badge, the body, the history, and the
+    // review token's expected fingerprint come from this fetched revision — never from the $s list row.
     $ctx = automation_approval_review_context('script', $sid);
-    $st  = (string)$ctx['script_state'];
-    [$lbl, $cls] = $badge($st);
-    $full  = $ctx['script'];         // full row incl. body — shown ESCAPED, never stored/audited/logged
+    $sub = $ctx['script'];            // the fetched script revision (== subject) — all material fields + body
+    [$lbl, $cls] = $badge((string)$ctx['script_state']);
     $token = $issueReviewToken($ctx);
   ?>
     <div class="mp-panel" style="margin-top:10px">
-      <div class="mp-panel-title"><?= e((string)$s['name']) ?> <span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></div>
+      <?php if ($sub === null): ?>
+      <div class="mp-panel-title">#<?= $sid ?> <span class="tag tag-st-acked">Current revision unavailable</span></div>
+      <div class="mp-panel-sub muted small">This script's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
+      <?php else: ?>
+      <div class="mp-panel-title"><?= e((string)($sub['name'] ?? '')) ?> <span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></div>
       <div class="mp-panel-sub muted small">
-        v<?= (int)$s['version'] ?> · <?= e((string)($s['language'] ?? '')) ?>
-        <?php if (!empty($s['platform']) && $s['platform'] !== ($s['language'] ?? '')): ?> · platform <?= e((string)$s['platform']) ?><?php endif; ?>
-        <?php if (!empty($s['risk_level'])): ?> · risk <?= e((string)$s['risk_level']) ?><?php endif; ?>
-        <?php if (!empty($s['generated_by_ai'])): ?> · AI-generated · AI review: <?= e((string)($s['ai_review_status'] ?? 'none')) ?><?php endif; ?>
+        v<?= (int)($sub['version'] ?? 0) ?> · <?= e((string)($sub['language'] ?? '')) ?>
+        <?php if (!empty($sub['platform']) && $sub['platform'] !== ($sub['language'] ?? '')): ?> · platform <?= e((string)$sub['platform']) ?><?php endif; ?>
+        <?php if (!empty($sub['risk_level'])): ?> · risk <?= e((string)$sub['risk_level']) ?><?php endif; ?>
+        <?php if (!empty($sub['generated_by_ai'])): ?> · AI-generated · AI review: <?= e((string)($sub['ai_review_status'] ?? 'none')) ?><?php endif; ?>
       </div>
-      <?php if ($full && isset($full['body'])): ?>
+      <?php if (isset($sub['body'])): ?>
       <details class="mp-adv"><summary>Show script body</summary>
-        <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:340px;border:1px solid var(--border,#ccc);padding:8px;border-radius:6px"><?= e((string)$full['body']) ?></pre>
+        <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:340px;border:1px solid var(--border,#ccc);padding:8px;border-radius:6px"><?= e((string)$sub['body']) ?></pre>
       </details>
       <?php endif; ?>
-      <?= $decisionUi('script', $sid, $token) ?>
+      <?= $decisionUi($ctx, $token) ?>
+      <?php endif; ?>
     </div>
   <?php endforeach; endif; ?>
 </section>
@@ -257,9 +261,12 @@ layout_header('Automation Approvals', $user);
   <?php if (!$schedules): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks to review.</div>
   <?php else: foreach ($schedules as $sc):
-    $scid = (int)$sc['id'];
-    // ONE consistent review context feeds both badges and the review token's expected fingerprint.
+    $scid = (int)$sc['id'];           // list row used ONLY for iteration order + subject id
+    // ONE consistent review context. EVERY material field, both badges, the history, and the token fingerprint
+    // come from the fetched schedule row ($ctx['subject']) and referenced script ($ctx['script']) — never $sc.
     $ctx  = automation_approval_review_context('schedule', $scid);
+    $sub  = $ctx['subject'];          // fetched schedule row
+    $scr  = $ctx['script'];           // fetched referenced script row (may be null if missing)
     // The headline badge is the EFFECTIVE prerequisite — approved ONLY when BOTH the schedule and its
     // referenced script are approved — so it can never read "Approved" while the script is not. The separate
     // "script:" badge still shows the referenced script's own state for detail.
@@ -269,13 +276,18 @@ layout_header('Automation Approvals', $user);
     $token = $issueReviewToken($ctx);
   ?>
     <div class="mp-panel" style="margin-top:10px">
-      <div class="mp-panel-title"><?= e($sc['name'] !== '' ? (string)$sc['name'] : ('#' . $scid)) ?> <span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></div>
+      <?php if ($sub === null): ?>
+      <div class="mp-panel-title">#<?= $scid ?> <span class="tag tag-st-acked">Current revision unavailable</span></div>
+      <div class="mp-panel-sub muted small">This scheduled task's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
+      <?php else: ?>
+      <div class="mp-panel-title"><?= e(($sub['name'] ?? '') !== '' ? (string)$sub['name'] : ('#' . $scid)) ?> <span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></div>
       <div class="mp-panel-sub muted small">
-        script: <?= e((string)($sc['script_name'] ?? '')) ?> <span class="tag <?= e($scls) ?>"><?= e('script: ' . $slbl) ?></span>
-        · <?= e($fmtScope($sc)) ?> · <?= e($fmtCadence($sc)) ?> · currently <?= !empty($sc['is_enabled']) ? 'On' : 'Off' ?>
-        <?php if (!empty($sc['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this schedule is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
+        script: <?= e($scr !== null ? (string)($scr['name'] ?? '') : ('#' . (int)($sub['script_id'] ?? 0) . ' (missing)')) ?> <span class="tag <?= e($scls) ?>"><?= e('script: ' . $slbl) ?></span>
+        · <?= e($fmtScope($sub)) ?> · <?= e($fmtCadence($sub)) ?> · currently <?= !empty($sub['is_enabled']) ? 'On' : 'Off' ?>
+        <?php if (!empty($sub['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this schedule is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
-      <?= $decisionUi('schedule', $scid, $token) ?>
+      <?= $decisionUi($ctx, $token) ?>
+      <?php endif; ?>
     </div>
   <?php endforeach; endif; ?>
 </section>
@@ -286,25 +298,33 @@ layout_header('Automation Approvals', $user);
   <?php if (!$automations): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes to review.</div>
   <?php else: foreach ($automations as $au):
-    $auid = (int)$au['id'];
-    // ONE consistent review context feeds both badges and the review token's expected fingerprint.
+    $auid = (int)$au['id'];           // list row used ONLY for iteration order + subject id
+    // ONE consistent review context. EVERY material field, both badges, the history, and the token fingerprint
+    // come from the fetched automation row ($ctx['subject']) and referenced script ($ctx['script']) — never $au.
     $ctx  = automation_approval_review_context('automation', $auid);
+    $sub  = $ctx['subject'];          // fetched automation row
+    $scr  = $ctx['script'];           // fetched referenced script row (may be null if missing)
     // EFFECTIVE prerequisite for the headline badge (this automatic fix AND its referenced script); the
     // separate "script:" badge keeps the referenced script's own state visible for detail.
     $eff  = automation_approval_effective_state((string)$ctx['subject_state'], (string)$ctx['script_state']);
     [$lbl, $cls] = $badge($eff);
     [$slbl, $scls] = $badge((string)$ctx['script_state']);
     $token = $issueReviewToken($ctx);
-    $trig = ($au['match_rule'] !== '' ? ('alert contains “' . $au['match_rule'] . '”') : 'any alert') . ($au['match_severity'] !== 'any' ? (' · ' . $au['match_severity']) : '');
+    $trig = $sub === null ? '' : ((((string)($sub['match_rule'] ?? '')) !== '' ? ('alert contains “' . (string)$sub['match_rule'] . '”') : 'any alert') . (((string)($sub['match_severity'] ?? 'any')) !== 'any' ? (' · ' . (string)$sub['match_severity']) : ''));
   ?>
     <div class="mp-panel" style="margin-top:10px">
-      <div class="mp-panel-title"><?= e($au['name'] !== '' ? (string)$au['name'] : ('#' . $auid)) ?> <span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></div>
+      <?php if ($sub === null): ?>
+      <div class="mp-panel-title">#<?= $auid ?> <span class="tag tag-st-acked">Current revision unavailable</span></div>
+      <div class="mp-panel-sub muted small">This automatic fix's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
+      <?php else: ?>
+      <div class="mp-panel-title"><?= e(($sub['name'] ?? '') !== '' ? (string)$sub['name'] : ('#' . $auid)) ?> <span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></div>
       <div class="mp-panel-sub muted small">
-        script: <?= e((string)($au['script_name'] ?? '')) ?> <span class="tag <?= e($scls) ?>"><?= e('script: ' . $slbl) ?></span>
-        · <?= e($trig) ?> · <?= e($fmtScope($au)) ?> · cooldown <?= (int)$au['cooldown_min'] ?> min · max/day <?= (int)$au['max_per_day'] ?> · currently <?= !empty($au['is_enabled']) ? 'On' : 'Off' ?>
-        <?php if (!empty($au['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
+        script: <?= e($scr !== null ? (string)($scr['name'] ?? '') : ('#' . (int)($sub['script_id'] ?? 0) . ' (missing)')) ?> <span class="tag <?= e($scls) ?>"><?= e('script: ' . $slbl) ?></span>
+        · <?= e($trig) ?> · <?= e($fmtScope($sub)) ?> · cooldown <?= (int)($sub['cooldown_min'] ?? 0) ?> min · max/day <?= (int)($sub['max_per_day'] ?? 0) ?> · currently <?= !empty($sub['is_enabled']) ? 'On' : 'Off' ?>
+        <?php if (!empty($sub['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
-      <?= $decisionUi('automation', $auid, $token) ?>
+      <?= $decisionUi($ctx, $token) ?>
+      <?php endif; ?>
     </div>
   <?php endforeach; endif; ?>
 </section>
