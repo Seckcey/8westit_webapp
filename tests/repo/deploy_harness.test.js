@@ -63,7 +63,10 @@ const SCENARIOS = [
   // C16 — race-safe lock ownership
   'lock_ownership_race',
   // C6 — canonical roots + script-local receiver config
-  'backup_inside_public_html', 'state_inside_public_html', 'receiver_config_override_rejected',
+  'backup_inside_app_root', 'state_inside_app_root', 'receiver_config_override_rejected',
+  // Phase 1E.2 — EC2 root retargeting (DocumentRoot relationship + broad-root denylist) + adopt bootstrap
+  'ec2_docroot_relationship_wrong', 'ec2_broad_root_rejected',
+  'adopt_success', 'adopt_state_exists', 'adopt_mismatch', 'adopt_target_not_current',
   // C12/C17 — receiver temp cleanup + no acceptance override
   'receiver_cleanup_audit', 'receiver_cleanup_deploy', 'receiver_cleanup_validation_fail',
   'receiver_cleanup_apply_fail', 'receiver_no_http_override',

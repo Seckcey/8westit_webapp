@@ -29,7 +29,7 @@
 # path would be a standing hazard; this is bound to one run id, one target, one backup hash, one table.
 #
 # Config comes only from the server's receiver.conf (exported by receiver.sh):
-#   MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT   (required)
+#   MP_PORTAL_ROOT MP_DOCROOT MP_BACKUP_ROOT   (required)
 #   MP_PHP [php]   MP_LOCK_FILE [$MP_BACKUP_ROOT/.mp-deploy.lock]
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -75,25 +75,18 @@ mp_require_sha "$MPR_ORIGINAL_TARGET_SHA"
 [[ "$MPR_BACKUP_SHA256" =~ ^[0-9a-f]{64}$ ]] || mp_die "compiled-in backup checksum is malformed: refused"
 
 : "${MP_PORTAL_ROOT:?receiver.conf must set MP_PORTAL_ROOT}"
-: "${MP_PUBLIC_HTML_ROOT:?receiver.conf must set MP_PUBLIC_HTML_ROOT}"
+: "${MP_DOCROOT:?receiver.conf must set MP_DOCROOT}"
 : "${MP_BACKUP_ROOT:?receiver.conf must set MP_BACKUP_ROOT}"
 MP_PHP="${MP_PHP:-php}"
 MP_LOCK_FILE="${MP_LOCK_FILE:-$MP_BACKUP_ROOT/.mp-deploy.lock}"
 
-# ── Root containment (identical model to remote_migrate.sh). ─────────────────────────────────────────────
+# ── Root containment (Phase 1E.2, identical model to remote_migrate.sh): DocumentRoot is exactly
+#    <app-root>/public; neither is a broad/critical path; backups + lock + tooling live OUTSIDE the
+#    application root (hence outside the served DocumentRoot). ─────────────────────────────────────────────
+[[ -d "$MP_BACKUP_ROOT" ]] || mp_die "backup root does not exist"
+mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" "" "" "$MP_BACKUP_ROOT" "$MP_LOCK_FILE" "$HERE"
 PORTAL_C="$(mp_canon "$MP_PORTAL_ROOT")"
-PUBLIC_C="$(mp_canon "$MP_PUBLIC_HTML_ROOT")"
 BACKUP_C="$(mp_canon "$MP_BACKUP_ROOT")"
-LOCK_C="$(mp_canon "$MP_LOCK_FILE")"
-HERE_C="$(mp_canon "$HERE")"
-mp_path_under "$PORTAL_C" "$PUBLIC_C" || mp_die "portal root is not under the public_html root"
-for pair in "backup:$BACKUP_C" "lock:$LOCK_C"; do
-  name="${pair%%:*}"; p="${pair#*:}"
-  mp_path_under "$p" "$PUBLIC_C" && mp_die "$name path resolves inside public_html: refused"
-  mp_path_under "$p" "$PORTAL_C" && mp_die "$name path resolves inside the portal tree: refused"
-done
-mp_path_under "$HERE_C" "$PORTAL_C" && mp_die "recovery tooling must not live inside the portal tree"
-[[ -d "$BACKUP_C" ]] || mp_die "backup root does not exist"
 
 CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$CONFIG_PORTAL/config/config.php" ]] || mp_die "portal config.php not found under MP_PORTAL_ROOT"
@@ -189,8 +182,7 @@ mp_log "  introspection: table_exists=$I_EXISTS schema_ok=$I_SCHEMA row_count=$I
 BACKUP_FILE="$MP_BACKUP_ROOT/$MPR_BACKUP_BASENAME"
 BACKUP_FC="$(mp_canon "$BACKUP_FILE")"
 mp_path_under "$BACKUP_FC" "$BACKUP_C" || mp_die "preserved backup does not resolve beneath the backup root: refused"
-mp_path_under "$BACKUP_FC" "$PUBLIC_C" && mp_die "preserved backup resolves inside public_html: refused"
-mp_path_under "$BACKUP_FC" "$PORTAL_C" && mp_die "preserved backup resolves inside the portal tree: refused"
+mp_path_under "$BACKUP_FC" "$PORTAL_C" && mp_die "preserved backup resolves inside the application root: refused"
 [[ -e "$BACKUP_FILE" ]] || mp_die "preserved backup is missing: refused"
 [[ ! -L "$BACKUP_FILE" ]] || mp_die "preserved backup is a symlink: refused"
 [[ -f "$BACKUP_FILE" ]] || mp_die "preserved backup is not a regular file: refused"

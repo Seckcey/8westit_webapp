@@ -1,13 +1,68 @@
-# Milepost — EC2 migration inventory
+# Milepost — EC2 migration inventory (CLOSEOUT)
 
-**Produced 2026-07-17 from measured production facts.** Secret-free by construction: no credentials, IP
-addresses, private keys, tokens, client identities, or agent identities appear here. Database and account
-**names are deliberately withheld** — only shapes, counts and sizes are recorded.
+**Produced 2026-07-17 from measured production facts; closed out on migration completion (2026-07-17).**
+Secret-free by construction: no credentials, IP addresses, private keys, tokens, client identities, or agent
+identities appear here. Database and account **names are deliberately withheld** — only shapes, counts and
+sizes are recorded.
 
-This is an **inventory**, not a cutover plan and not an authorization. Nothing here has been migrated.
+**Migration status: COMPLETE (founder-confirmed 2026-07-17).** Production runs on **AWS EC2 — Ubuntu 24.04
+LTS, Apache, PHP, MySQL 8.0.46 — at `https://support.8westit.com`**; there is no cPanel and no LiteSpeed. The
+EC2 data volume is mounted beneath `/srv/8west`; MySQL and operational logs use the data-volume design. The
+migrated application content derives from accepted production
+`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. Mission Control's read-only database connection to the EC2 MySQL
+service is operational.
 
-**Baseline:** repository `main` at the closeout SHA; accepted deployed portal
-`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.
+**This closeout does NOT make EC2 an accepted protected-deployment baseline.** That requires a **read-only
+post-cutover audit** and a **controlled adoption** (Phase 1E.2, Prompt 2). The sections below are now the
+**measured HostGator source facts (historical)** plus their EC2 migration notes; they are preserved as the
+record the migration was executed against.
+
+## 0. Verification matrix
+
+The single most load-bearing distinction in this closeout is **what is founder-confirmed vs. what the
+read-only EC2 audit must still measure vs. what remains an unresolved secret vs. what is only historical
+HostGator fact.** Do not collapse these.
+
+### 0.1 Founder-confirmed EC2 facts (authoritative; the audit re-verifies, it does not discover)
+
+| item | founder-confirmed value |
+|---|---|
+| platform | AWS EC2, Ubuntu 24.04 LTS, Apache, PHP, MySQL 8.0.46; no cPanel, no LiteSpeed |
+| production URL | `https://support.8westit.com` |
+| application root | `/srv/8west/apps/milepost/current` |
+| Apache DocumentRoot | `/srv/8west/apps/milepost/current/public` (application root + `/public`) |
+| external application-log location | `/srv/8west/logs/applications` |
+| canonical cron definition | `/etc/cron.d/milepost` (the five canonical scripts) |
+| data volume | mounted beneath `/srv/8west`; MySQL + operational logs on the data volume |
+| Mission Control read-only DB connection | operational against the EC2 MySQL service |
+
+### 0.2 The read-only EC2 audit MUST measure these (do NOT assume from the above)
+
+| item | why it must be measured on the running EC2 host |
+|---|---|
+| live DocumentRoot from the SAPI | re-verify `/srv/8west/apps/milepost/current/public` from `$_SERVER['DOCUMENT_ROOT']`, not inferred |
+| deployable-tree match to `28b8d537…` | the adopt step requires the live `lib/public/resources/cron` to byte-match the accepted baseline exactly |
+| `.user.ini` support under Apache | whether Apache/PHP-FPM honors the per-directory `.user.ini`, and where the effective `error_log` resolves |
+| external log routing (web + CLI) | confirm diagnostics land in `/srv/8west/logs/applications`, outside every deployable + web tree; a stray `error_log` inside the tree blocks every deploy |
+| ownership / modes | app files owned by the app user; deployable dirs 750/755, files 644/755; deploy state/backups/locks OUTSIDE the app root with restrictive modes |
+| deploy state directory | that `/srv/8west/apps/milepost/deploy-state/` exists, is outside the app root, and is writable only by the deploy account |
+| cron header vs `/etc/cron.d/milepost` | that the live cron definition matches the canonical five and carries external-log flags (no split-brain) |
+| `config.php` presence + mode | present at `<app-root>/config/config.php`, mode 644, never web-served |
+
+### 0.3 Unresolved credential / secret items (do NOT mark resolved without evidence)
+
+| item | status |
+|---|---|
+| `service_secret` rotation | **NOT rotated** — blocked on identifying/authorizing the realtime host; the only remotely exploitable class |
+| production database credential | **replaced by a NEW credential created at EC2 cutover; the exposed HostGator credential is NEVER copied.** Any DB-credential change is coordinated with Mission Control |
+| quarantines + rotation snapshot | contain compromised material; **private storage only**, never a public bucket |
+
+### 0.4 Historical HostGator facts (measured; preserved as the migration source, NOT the current target)
+
+The tables in §1–§6 below are the **measured HostGator state as of 2026-07-17**. They are historical: the
+HostGator paths (`public_html/8westit/webapp/portal…`, `/home1/qygiabte/…`) are **no longer the production
+target**. They remain here as the record the migration was executed from, and as the shapes the EC2 target
+reproduces.
 
 ---
 

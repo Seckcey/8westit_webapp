@@ -263,10 +263,13 @@ test('HTTP acceptance is HTTPS-only, refuses redirects, and probes a defined rou
     'the base URL validator must reject credentials, query, and fragment');
 });
 
-test('the restricted receiver allows ONLY the four Milepost commands and rejects everything else', () => {
+test('the restricted receiver allows ONLY the fixed Milepost commands and rejects everything else', () => {
   const r = read(RECV);
   assert.ok(/milepost-audit\)\s*RUNNER=apply;\s*MODE=audit/.test(r) && /milepost-deploy\)\s*RUNNER=apply;\s*MODE=deploy/.test(r),
     'receiver must allow milepost-audit and milepost-deploy (deploy runner)');
+  // Phase 1E.2: the state-only first-EC2 adopt command dispatches to the same apply runner in adopt mode.
+  assert.ok(/milepost-adopt\)\s*RUNNER=apply;\s*MODE=adopt/.test(r),
+    'receiver must allow milepost-adopt (apply runner, adopt mode)');
   assert.ok(/milepost-migrate-audit\)\s*RUNNER=migrate;\s*MODE=audit/.test(r) && /milepost-migrate\)\s*RUNNER=migrate;\s*MODE=apply/.test(r),
     'receiver must allow the two migration commands (migrate runner)');
   assert.ok(/\*\)\s*echo "rejected/.test(r), 'receiver must reject every other SSH_ORIGINAL_COMMAND');

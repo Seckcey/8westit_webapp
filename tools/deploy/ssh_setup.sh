@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Milepost deploy — restricted SSH client setup (Phase 1E), run in the deployment job AFTER environment
-# approval and AFTER every gate has passed. Writes the deployment key and PINNED known_hosts from
-# environment secrets and an ssh config that enforces batch, identities-only, strict host-key checking,
-# no forwardings, no TTY, and public-key-only auth. No trust on first use, no ssh-keyscan, no secret is
-# ever printed, and no `set -x`.
+# approval and AFTER every gate has passed. Writes the deployment key and PINNED known_hosts (the EC2
+# production host's key) from environment secrets and an ssh config that enforces batch, identities-only,
+# strict host-key checking, no forwardings, no TTY, and public-key-only auth. No trust on first use, no
+# ssh-keyscan, no secret is ever printed, and no `set -x`.
 set -euo pipefail
 : "${SSH_PRIVATE_KEY:?}"; : "${SSH_KNOWN_HOSTS:?}"
 : "${MILEPOST_SSH_HOST:?}"; : "${MILEPOST_SSH_PORT:?}"; : "${MILEPOST_SSH_USER:?}"

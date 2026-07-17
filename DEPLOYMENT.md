@@ -1,15 +1,19 @@
 # 8 West IT RMM — Deployment Guide
 
-> ## ⚠️ Partially superseded — read this first
+> ## ⚠️ HISTORICAL green-field walkthrough — production is now AWS EC2 (2026-07-17)
 >
-> This guide is the **original green-field walkthrough**. Parts of it no longer match the founder-approved
-> production reality. It is retained because the step-by-step mechanics are still useful.
+> **Production runs on AWS EC2 (Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46) since the 2026-07-17
+> migration — NOT HostGator, NOT cPanel, NOT LiteSpeed.** This guide is the **original HostGator green-field
+> walkthrough**; its cPanel/phpMyAdmin/LiteSpeed steps are **historical** and retained only as generic
+> self-host mechanics. For the current platform, EC2 paths, and the retargeted protected deployment path, see
+> [`CLAUDE.md`](CLAUDE.md), [`docs/deployment/EC2_MIGRATION_INVENTORY.md`](docs/deployment/EC2_MIGRATION_INVENTORY.md),
+> and [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md).
 >
 > **Corrections that override anything below:**
 >
 > | Topic | Authority |
 > |---|---|
-> | **Milepost production portal path / installer directory** | Sole approved values are `public_html/8westit/webapp/portal` (**approved Milepost production portal path**) and `public_html/8westit/webapp/portal/installers` (**approved production installer directory**). These are distinct from the **repository source-tree public web directory**, `portal/public`. The **actual web-server vhost DocumentRoot was VERIFIED on 2026-07-17 as `public_html/8westit/webapp/portal/public`** (measured from the live LiteSpeed PHP SAPI); nothing below verifies it — trust [`CLAUDE.md`](CLAUDE.md). |
+> | **Milepost production application root / DocumentRoot / installer directory** | Production is on **AWS EC2**: application root `/srv/8west/apps/milepost/current`, Apache DocumentRoot `/srv/8west/apps/milepost/current/public`, external deploy state under `/srv/8west/apps/milepost/deploy-state/`. The **repository source-tree public web directory** is `portal/public`. The historical **HostGator** values (approved portal path `public_html/8westit/webapp/portal`, installers `public_html/8westit/webapp/portal/installers`, and a vhost DocumentRoot measured 2026-07-17 as `public_html/8westit/webapp/portal/public` from the live LiteSpeed PHP SAPI) are **no longer the production target** — trust [`CLAUDE.md`](CLAUDE.md). |
 > | **milepost-rt host, IP, checkout path, reverse proxy** | This guide says `/opt/milepost-rt` behind Caddy; `CLAUDE.md` said `/opt/milepost` behind nginx-proxy. **The two disagree and neither is verified.** Do not act on either until the conflict is resolved — see [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md), which marks every field VERIFIED or UNKNOWN. |
 > | **Agent rollout** | The agent MSI is **unsigned**. Authenticode signing is a **mandatory gate** before any wider rollout: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md). |
 > | **Current state generally** | [`docs/PHASE_1A_VERIFIED_CURRENT_STATE.md`](docs/PHASE_1A_VERIFIED_CURRENT_STATE.md) is authoritative. |
@@ -109,13 +113,12 @@ When asked for the **Document Root**, set it to a path you'll upload to, e.g.:
 (So the app lives in `/home/<cpaneluser>/rmm/portal`, and only `public/` is web-facing —
 the `config/`, `lib/`, `db/` folders stay private. This is the secure layout.)
 
-> **This section describes a RECOMMENDED layout for a fresh install. It is NOT a statement of how 8 West's
-> production vhost is currently configured.** The **actual web-server vhost DocumentRoot** for
-> `support.8westit.com` is **UNKNOWN — requires read-only evidence supplied by Frankie.** The
-> founder-approved **Milepost production portal path** is `public_html/8westit/webapp/portal`; whether the
-> vhost serves that directory or `…/portal/public` one level deeper has **not been verified**, and no server
-> was inspected. Do not reconcile the two by guessing — see `U10` in
-> [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+> **This section describes a RECOMMENDED layout for a fresh install (generic self-host mechanics).** It is
+> historical: **current production is AWS EC2**, application root `/srv/8west/apps/milepost/current`, Apache
+> DocumentRoot `/srv/8west/apps/milepost/current/public`. On the retired HostGator host the vhost DocumentRoot
+> was **VERIFIED 2026-07-17** as `public_html/8westit/webapp/portal/public` (measured from the live LiteSpeed
+> PHP SAPI; `U10` RESOLVED in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md)) —
+> no longer the production target. Trust [`CLAUDE.md`](CLAUDE.md).
 
 ### 3.2 Upload the portal
 Using cPanel **File Manager** (or FTP/FileZilla), upload the local `portal/` folder so it

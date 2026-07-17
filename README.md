@@ -7,7 +7,7 @@ computers and remote into them for support. *Every endpoint, every mile.*
 > (DNS → relay → portal → agent → remote-in). This README is the architecture overview.
 
 ```
-   Client PCs                 HostGator (cPanel)            Your $5 VPS
+   Client PCs                 AWS EC2 (Apache)              Your $5 VPS
  ┌────────────┐  HTTPS POST  ┌──────────────────┐        ┌──────────────┐
  │ 8West Agent│ ─heartbeat─▶ │  PHP + MySQL     │        │ RustDesk     │
  │ (.NET svc) │ ─inventory─▶ │  Portal + API    │        │ relay        │
@@ -20,7 +20,7 @@ computers and remote into them for support. *Every endpoint, every mile.*
 ## What each piece does
 | Component | Lives on | Purpose |
 |-----------|----------|---------|
-| **`portal/`** | HostGator (PHP 7.4+/8.x + MySQL) | Dashboard: online/offline, inventory, run commands, launch remote sessions |
+| **`portal/`** | AWS EC2 (Ubuntu 24.04, Apache, PHP 8.3.x + MySQL 8.0.46; HostGator/cPanel historical) | Dashboard: online/offline, inventory, run commands, launch remote sessions |
 | **`agent/`** | Client PCs (.NET 4.8 Windows Service, MSI) | Checks in, reports inventory, runs your commands, manages RustDesk |
 | **`relay/`** | A small Linux VPS | Relays the actual remote-desktop sessions (the one thing HostGator can't host) |
 | **`realtime/`** | The same Linux VPS | *(optional)* Real-time backend — live presence/metrics + instant commands over WebSocket |
@@ -43,7 +43,7 @@ Key design points (full contract in [`realtime/PHASE1-SPEC.md`](realtime/PHASE1-
 protocol in [`realtime/PROTOCOL.md`](realtime/PROTOCOL.md)):
 
 - **The portal + MySQL stay the single source of truth.** The backend has **no DB driver** —
-  HostGator's MySQL isn't reachable from the VPS — so it persists results and presence by
+  the portal's MySQL isn't reachable from the VPS — so it persists results and presence by
   calling the portal's `/api/svc/*` HTTPS API with a shared secret, and keeps live data in its
   own in-memory store.
 - **Reuses the existing agent bearer token** for WS auth (no re-enrollment); the backend asks
@@ -61,48 +61,49 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
 
 ## Setup, start to finish
 
-### A. Database (HostGator cPanel)
+> **Platform note.** 8 West's production runs on **AWS EC2** (Ubuntu 24.04, Apache, PHP 8.3.x, MySQL 8.0.46)
+> since the 2026-07-17 migration. The cPanel/phpMyAdmin steps below describe the **historical HostGator**
+> green-field setup and remain useful as generic self-host mechanics; on EC2 the equivalents are Apache
+> vhosts, a MySQL 8 database + account, and the EC2 paths in the table above.
+
+### A. Database (historical HostGator cPanel / generic self-host)
 1. **cPanel → MySQL Databases**: create a database (e.g. `youracct_8westrmm`) and a user, and add the user to the database with **All Privileges**.
 2. **cPanel → phpMyAdmin** → select the DB → **Import** → upload `portal/db/schema.sql`.
 
-### B. Portal (HostGator)
+### B. Portal (historical HostGator / generic self-host)
 1. Copy `portal/config/config.sample.php` → `portal/config/config.php` and fill in the DB credentials, a random `app_secret` (`php -r "echo bin2hex(random_bytes(32));"`), your `base_url`, and (later) the RustDesk relay settings.
 2. Upload the portal.
 
-   **The sole approved production layout (8 West IT, `support.8westit.com`):**
+   **The sole approved production layout (8 West IT, `support.8westit.com`) — AWS EC2 since 2026-07-17
+   (Ubuntu 24.04, Apache, PHP 8.3.x, MySQL 8.0.46; no cPanel, no LiteSpeed):**
 
-   | Term | Value |
+   | Term | Value (EC2 — current) |
    |---|---|
-   | **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` |
-   | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
    | **Repository source-tree public web directory** | `portal/public` |
-   | **Actual web-server vhost DocumentRoot** (`support.8westit.com`) | **`public_html/8westit/webapp/portal/public`** — **VERIFIED 2026-07-17** |
+   | **EC2 application root** (contains `lib/ public/ resources/ cron/ config/`) | `/srv/8west/apps/milepost/current` |
+   | **Apache DocumentRoot** (`support.8westit.com`) | **`/srv/8west/apps/milepost/current/public`** — the app root plus `/public` (founder-confirmed 2026-07-17; the read-only EC2 audit re-verifies it) |
+   | **External application-log location** | `/srv/8west/logs/applications` |
+   | **Deployment state / backups / locks** (outside the app root) | `/srv/8west/apps/milepost/deploy-state/` |
 
-   **These are not the same thing — do not treat them as synonyms.** The first two are founder-approved
-   server-side deployment locations. The third is where the web-facing PHP lives *in this repository*. The
-   fourth — which directory the web server is actually configured to serve — was left UNKNOWN rather than
-   guessed until it was **measured** on 2026-07-17 from the live LiteSpeed PHP SAPI (`$_SERVER['DOCUMENT_ROOT']`).
-   It nests inside the portal path; it is still not a synonym for it. If the vhost is ever reconfigured, the
-   only acceptable correction is a fresh measurement — see `U10` in
-   [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+   **These are not the same thing — do not treat them as synonyms.** The first is where the web-facing PHP
+   lives *in this repository*; the second is the deployed application root; the third is the only web-served
+   directory (the app root's `public/` child), so `lib/`, `config/`, `cron/` sit **beside** `public/`, never
+   inside it. Preserve that relative layout, or the includes and the gitignored `config.php` will not resolve.
 
-   What *is* verified from the source: the app resolves shared code relative to `APP_ROOT`, which
-   `portal/lib/bootstrap.php` defines as the parent of `portal/lib/`. So the deployed tree must preserve the
-   relative layout — `lib/`, `config/`, `cron/`, and `db/` sitting alongside `public/` under
-   `public_html/8westit/webapp/portal/`. Preserve that level when zipping/uploading, or the includes and the
-   gitignored `config.php` will not resolve. **Whether the vhost serves `…/webapp/portal` or
-   `…/webapp/portal/public` is the open question (`U10`)** — and it matters, because if it serves the former
-   then `lib/`, `config/` and `db/` sit inside the web root, protected only by their `.htaccess` files.
+   > **HostGator (historical — pre-2026-07-17 migration; no longer the production target).** The portal
+   > formerly ran on HostGator (cPanel + LiteSpeed): approved portal path `public_html/8westit/webapp/portal`,
+   > installer directory `public_html/8westit/webapp/portal/installers`, and a vhost DocumentRoot **measured**
+   > as `public_html/8westit/webapp/portal/public` (VERIFIED 2026-07-17 from the live LiteSpeed PHP SAPI; `U10`
+   > RESOLVED in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md)). Preserved as
+   > measured history — not the current target.
 
-   > ⚠️ Some **runtime files still contain an older, stale path in their header comments**
+   > ⚠️ Some **runtime files still contain an older, HostGator path in their header comments**
    > (`portal/cron/*.php`, `portal/config/config.sample.php`, `agent/build-templates.ps1`,
-   > `portal/installers/README.txt`). **Those comments are wrong.** Trust the table above. They are tracked
-   > for correction in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+   > `portal/installers/README.txt`). Retargeting them to the EC2 layout is a tracked post-adoption runtime
+   > change. Trust the EC2 table above. See [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
 
-   *(For a generic self-host that is not 8 West's production: put the project above the web root and point
-   the web server's DocumentRoot at the repository's public web directory, `portal/public`. That is the
-   recommended layout for a fresh install; it is **not** a claim about how 8 West's production vhost is
-   currently configured — that remains UNKNOWN.)*
+   *(For a generic self-host that is not 8 West's production: put the project above the web root and point the
+   web server's DocumentRoot at the repository's public web directory, `portal/public`.)*
 3. Make sure the subdomain has SSL (cPanel → SSL/TLS, free Let's Encrypt). The app forces HTTPS.
 4. Visit `https://support.8westit.com/setup.php` and create your admin login. (Setup self-disables afterward; you may delete the file.)
 
@@ -184,23 +185,27 @@ live server, or Mission Control): **[`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_
 only, from `main`, deploying the current tip **only** after the exact-SHA + green-push-CI gate (the `main`
 tip is read via the authenticated GitHub REST API, as the checkout carries no git credentials) and the
 `milepost-production` environment that scopes the SSH secrets and limits deployment to `main`, then
-streaming the portal release to a **restricted SSH forced command** on HostGator with automatic rollback.
-(The current private-repo GitHub plan does not expose a required-reviewer rule, so there is no independent
-reviewer gate — deployment is gated by manual dispatch, the exact-SHA/green-CI checks, and the deploy
-confirmation phrase.) It deploys only `portal/{lib,public,resources,cron}` and never touches `config.php`,
-installers, the database, or a feature flag. See
+streaming the portal release to a **restricted SSH forced command** on the **AWS EC2 production host** with
+automatic rollback. (Phase 1E.2 retargeted the tooling off the historical HostGator layout to the EC2
+application root `/srv/8west/apps/milepost/current`; the protected path is installed + bootstrapped on EC2 —
+read-only audit → controlled adopt — before the first deploy.) (The current private-repo GitHub plan does not
+expose a required-reviewer rule, so there is no independent reviewer gate — deployment is gated by manual
+dispatch, the exact-SHA/green-CI checks, and the deploy confirmation phrase.) It deploys only
+`portal/{lib,public,resources,cron}` and never touches `config.php`, installers, the database, or a feature
+flag. See
 **[`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`](docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md)** and
 the authoritative **[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**.
 
 ## Local development / verification
 PHP isn't required to *edit* this, but to run the portal locally you'd need PHP + MySQL
-(e.g. XAMPP). In production it runs on HostGator's PHP/MySQL. The agent needs the .NET SDK
+(e.g. XAMPP). In production it runs on AWS EC2 (Ubuntu 24.04, Apache, PHP 8.3.x + MySQL 8.0.46;
+HostGator is the historical pre-migration platform). The agent needs the .NET SDK
 to build and a Windows machine to run.
 
 ## Repo layout
 ```
 web_app/
-├─ portal/         PHP + MySQL app (HostGator)
+├─ portal/         PHP + MySQL app (AWS EC2; HostGator historical)
 │  ├─ public/      repository source-tree public web directory (pages, API consumed by browser)
 │  ├─ api/         agent-facing API (enroll, heartbeat, inventory, jobs)
 │  ├─ lib/         bootstrap, auth, rendering

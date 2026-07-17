@@ -70,55 +70,70 @@ and identity systems.** The identity/tenancy model is settled (Option C) and rec
 
 ---
 
-## Approved production paths (sole approved values)
+## Approved production paths (EC2 — sole approved values)
 
-**These are three different things. Do not use them as synonyms, and do not call any of them "the
-document root" — that word is what made the earlier documentation ambiguous.**
+**Production runs on AWS EC2 (Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46) since the 2026-07-17
+migration — NOT HostGator, NOT cPanel, NOT LiteSpeed.** These are **distinct things**. Do not use them as
+synonyms, and do not call any of them "the document root" — that word is what made the earlier documentation
+ambiguous.
 
-| Term | Value |
+| Term | Value (EC2 — current) |
 |---|---|
-| **Approved Milepost production portal path** (server-side deployment location) | `public_html/8westit/webapp/portal` |
-| **Approved production installer directory** (server-side) | `public_html/8westit/webapp/portal/installers` |
 | **Repository source-tree public web directory** (in *this repo*, not a server path) | `portal/public` |
-| **Actual web-server vhost DocumentRoot** (`support.8westit.com`) | **`public_html/8westit/webapp/portal/public`** — **VERIFIED 2026-07-17** |
-| Marketing / front site (separate product) | `public_html/8westit` |
+| **EC2 application root** (server-side deployment location; contains `lib/ public/ resources/ cron/ config/`) | `/srv/8west/apps/milepost/current` |
+| **Apache DocumentRoot** (`support.8westit.com`) | **`/srv/8west/apps/milepost/current/public`** — the application root plus `/public` (founder-confirmed 2026-07-17; the read-only EC2 audit must re-verify from the live SAPI) |
+| **External application-log location** (outside every deployable + web-served tree) | `/srv/8west/logs/applications` |
+| **Deployment state / backups / locks** (outside the application root) | `/srv/8west/apps/milepost/deploy-state/` |
+| **Canonical cron definition** | `/etc/cron.d/milepost` (the five canonical scripts run from `…/current/cron/`) |
+| **Installer storage** (repo tree; served OUTSIDE the DocumentRoot on EC2) | `portal/installers/` |
+| Marketing / front site (separate product) | on the EC2 host, separate from the Milepost application root |
 
-The first two are **founder-approved deployment locations.** The third is **where the web-facing PHP lives
-in the source tree.** The fourth is **which directory the web server is actually configured to serve.**
+The EC2 data volume is mounted beneath `/srv/8west`; MySQL and operational logs use that data-volume design.
+The **application root** is where the deployed tree lives; the **DocumentRoot** is its `public/` child (the
+only web-served directory) — so `lib/`, `config/`, `cron/`, and `db/`-adjacent code sit **beside** `public/`,
+never inside it. The deploy tooling **fails closed** if the DocumentRoot is not exactly
+`<application-root>/public`, if either resolves to a broad/critical path (`/`, `/srv`, `/srv/8west`, `/home`,
+…), or if deploy state/backups/locks resolve inside the application root.
 
-**The fourth was UNKNOWN for a long time and is now VERIFIED.** It is the *approved Milepost production
-portal path* plus `/public` — i.e. the repository's `portal/public` as deployed. **Evidence:** the value was
-read from the **live LiteSpeed PHP SAPI** on `https://support.8westit.com` — `$_SERVER['DOCUMENT_ROOT']`
-reported `/home1/qygiabte/public_html/8westit/webapp/portal/public` (SAPI `litespeed`, PHP 8.3.32), via a
-temporary token-authenticated probe that was removed immediately. That is first-party evidence from the
-running server, **not** an inference from the other three rows — which is exactly why it was left UNKNOWN
-until someone measured it. Resolution recorded as `U10` in
-[`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+> **HostGator (historical — pre-2026-07-17 migration; no longer the production target).** The portal formerly
+> ran on HostGator shared hosting (cPanel + LiteSpeed). Approved Milepost production portal path
+> `public_html/8westit/webapp/portal`; approved installer directory `public_html/8westit/webapp/portal/installers`;
+> marketing/front site `public_html/8westit`. The HostGator **vhost DocumentRoot was measured** as
+> `public_html/8westit/webapp/portal/public` — VERIFIED 2026-07-17 from the live **LiteSpeed PHP SAPI**
+> (`$_SERVER['DOCUMENT_ROOT']` reported `/home1/qygiabte/public_html/8westit/webapp/portal/public`, SAPI
+> `litespeed`, PHP 8.3.32, via a temporary token-authenticated probe removed immediately; recorded as `U10`
+> RESOLVED in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md)). These are
+> **historical facts, preserved as measured** — they are not the current production target and must not be
+> reintroduced as one.
 
-**This row is still not a synonym for the other three.** It happens to nest inside the portal path; it is
-not the portal path. Keep the terms distinct. If the vhost is ever reconfigured this row becomes wrong, and
-the only acceptable correction is a fresh measurement — never a guess, and never an inference from row 1.
+**The DocumentRoot is not a synonym for the application root.** It nests inside it (the `public/` child); it
+is not the application root. Keep the terms distinct. The current EC2 DocumentRoot is **founder-confirmed**;
+the Prompt-2 read-only EC2 audit must re-verify it from the running server, and the only acceptable correction
+is a fresh measurement — never a guess, and never an inference from the application-root row.
 
-> **Why this row is load-bearing.** PHP reads a per-directory `.user.ini` only from the script's directory
-> *up to the DocumentRoot* — nothing above it is ever read. `portal/public/.user.ini` (tracked; it routes
-> PHP diagnostics out of the deployable tree) is therefore effective **because** DocumentRoot is exactly
-> `portal/public`. Change one and the other silently stops working.
+> **Why the DocumentRoot is load-bearing (and a pending EC2 audit item).** PHP reads a per-directory
+> `.user.ini` only from the script's directory *up to the DocumentRoot* — nothing above it is ever read.
+> `portal/public/.user.ini` (tracked; it routes PHP diagnostics out of the deployable tree) was effective on
+> HostGator's LiteSpeed **because** DocumentRoot was exactly `portal/public`. On EC2/Apache, whether
+> `.user.ini` is honored is **UNVERIFIED** — the read-only audit must measure it; the EC2 inventory recommends
+> a global php.ini `error_log` as the primary mechanism (covering web + CLI), keeping `.user.ini` as defense
+> in depth. Retargeting `.user.ini`'s external-log path from the HostGator `/home1/…` value to
+> `/srv/8west/logs/applications` is a tracked, audit-gated **runtime** change, deliberately NOT made in the
+> Phase 1E.2 repository-preparation sprint (it would create a deployable delta and complicate the clean
+> re-baseline). Until then the live `.user.ini` carries its migrated-verbatim HostGator value.
 
-**Any other Milepost production portal path or installer directory appearing in active documentation is
-stale.** Production installer template filenames are exactly `agent-template-full.msi` and
-`agent-template-lite.msi`.
+**Any other Milepost production application root or installer directory appearing in active documentation as
+the CURRENT target is stale.** Production installer template filenames are exactly `agent-template-full.msi`
+and `agent-template-lite.msi`.
 
-> Several **runtime files** (`config.sample.php`, some migration comments, `agent/build-templates.ps1`,
-> `portal/installers/README.txt`) still carry the **old, stale** path in comments. They were not corrected
-> during the Phase 1A documentation sprint because runtime files were out of scope. They are tracked in
-> [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md) and must be corrected
-> in a runtime sprint. **Trust this table, not those comments.**
->
-> The **two automation cron headers** (`portal/cron/script_dispatch.php`, `portal/cron/automation_run.php`)
-> **have been corrected**: they now point at the `cron/` directory beneath the **approved Milepost production
-> portal path** (first row of the table above), which is the **only** approved automation-cron execution
-> root. This is operational, not editorial — a live crontab was found executing stale duplicate copies under
-> `public_html/8westit/cron`, not the deployed portal, so a misleading header becomes a real execution path. <!-- allow-stale-path -->
+> Several **runtime files** still carry the **old HostGator** path in comments (`config.sample.php`, some
+> migration comments, `agent/build-templates.ps1`, `portal/installers/README.txt`, and the `portal/cron/*.php`
+> `cron:` header comments). They were correct for HostGator and are now stale; **retargeting them to the EC2
+> layout (`/etc/cron.d/milepost` → `…/current/cron/…`, the log path, etc.) is a tracked runtime change** for a
+> post-adoption sprint, deliberately out of scope here. They are tracked in
+> [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md). **Trust this table, not
+> those comments.** (Split-brain history: a live HostGator crontab once executed stale duplicate copies under
+> `public_html/8westit/cron` rather than the deployed tree — which is why cron header comments are guarded. <!-- allow-stale-path -->)
 
 ---
 
@@ -126,12 +141,14 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 
 - `portal/` — PHP 8.x + MySQL web app (dashboard + API). The **repository source-tree public web
   directory** is `portal/public` (see the approved-paths table — a repo path, still not the same *term* as
-  the server's vhost DocumentRoot, which is **verified** to be that directory as deployed).
+  the server's Apache DocumentRoot, which is the deployed `…/current/public`).
   - `portal/public/.user.ini` — **tracked on purpose.** It routes PHP diagnostics to a private log outside
-    every deployable and public tree. cPanel's system php.ini sets a **relative** `error_log`, so PHP
-    otherwise writes into the erroring script's own directory; a single uncaught error then registers as
-    deploy drift and **blocks every deployment** (`tools/deploy/remote_apply.sh` refuses in *both* audit and
-    deploy mode). Untracked it would itself be that drift. Never "fix" this by relaxing the drift gate.
+    every deployable and public tree. HostGator's cPanel system php.ini set a **relative** `error_log`, so PHP
+    otherwise wrote into the erroring script's own directory; a single uncaught error then registered as
+    deploy drift and **blocked every deployment** (`tools/deploy/remote_apply.sh` refuses in *both* audit and
+    deploy mode). Untracked it would itself be that drift. Never "fix" this by relaxing the drift gate. On
+    EC2/Apache its effectiveness is a **pending audit item** (see the approved-paths note); it still carries
+    its migrated-verbatim HostGator external-log value until a post-adoption runtime sprint retargets it.
   - `portal/lib/` — shared helpers (`bootstrap.php`, `auth.php`, `render.php`, `realtime.php`, `policy.php`, `svc_auth.php`, …).
   - `portal/config/` — `config.sample.php` only; the real `config.php` is **gitignored** (secrets).
   - `portal/public/api/` — machine endpoints; `api/svc/*` = backend-only (HMAC service-signed).
@@ -146,8 +163,11 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 
 ## Deploy targets
 
-1. **Portal** → HostGator shared hosting (cPanel). Portal at `https://support.8westit.com`.
-   Paths: see the approved-paths table above.
+1. **Portal** → **AWS EC2** (Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46; no cPanel, no LiteSpeed).
+   Portal at `https://support.8westit.com`. Paths: see the approved-paths (EC2) table above. HostGator/cPanel
+   is the historical pre-migration platform. The protected deployment path is being **retargeted to EC2 in
+   Phase 1E.2** and must be installed + bootstrapped there (read-only audit → controlled adoption) before any
+   production deploy — see [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md).
 2. **Real-time backend (`milepost-rt`)** → a VPS; agents connect `wss://rt.8westit.com/agent`.
    **The host, IP, checkout path, and proxy are NOT verified.** Do not assert them from memory — read
    [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md),
@@ -223,9 +243,13 @@ stale.** Production installer template filenames are exactly `agent-template-ful
   `milepost-production` environment (secrets/variables scoped to the environment, deployment branch limited
   to `main`; the current private-repo plan does **not** expose a required-reviewer rule, so there is no
   independent reviewer gate), and streams the release to a
-  **restricted SSH forced command** on HostGator. It deploys only `portal/{lib,public,resources,cron}`;
+  **restricted SSH forced command** on the **EC2 production host** (Phase 1E.2 retargeted the tooling off the
+  historical HostGator layout to the EC2 application root `/srv/8west/apps/milepost/current`; a `public/`
+  DocumentRoot; and external deploy state/backups under `/srv/8west/apps/milepost/deploy-state/`). It deploys
+  only `portal/{lib,public,resources,cron}`;
   it **never** touches `config.php`, installers, `db/`/migrations, the database, or a feature flag, and it
-  auto-rolls-back on failure. Environment/secrets/SSH-key/receiver are configured by Frankie, not in the
+  auto-rolls-back on failure. A read-only **audit** and a state-only **adopt** (first-EC2 bootstrap) run
+  before the first deploy. Environment/secrets/SSH-key/receiver are configured by Frankie, not in the
   repo. Design + operator runbook:
   [`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`](docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md).
 - **The authoritative product roadmap is [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**
@@ -234,21 +258,31 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 
 ---
 
-## 🧊 Active gate — MILEPOST FEATURE FREEZE FOR EC2 MIGRATION
+## Active gate — EC2 re-baseline required before feature work and before any deploy (Phase 1E.2)
 
-**Milepost is frozen at the EC2 migration stopping point (declared 2026-07-17).** Only EC2 migration
-preparation and cutover work may proceed. **Do not start Script Library v1 or any new product increment.**
-No schema, agent, or installer change; no automation activation; no deployment except an emergency security
-fix approved by Mary and Frankie. Documentation- and test-only work that changes no deployable runtime is
-permitted.
+**The EC2 migration is complete and its feature freeze is LIFTED (2026-07-17).** Production runs on AWS EC2
+(Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46; no cPanel, no LiteSpeed). **Lifting the freeze is NOT
+authorization to deploy or activate anything.** The gate now is **Phase 1E.2**: the protected deployment
+workflow must be retargeted (done in the repository), then **installed and bootstrapped on EC2** via a
+read-only audit and a **controlled adoption** before any production deployment. **The migrated EC2 tree is
+NOT an accepted protected-deployment baseline** until that audit + adoption run. **Feature development (Phase
+4A and beyond) resumes only after Phase 1E.2 completes.** No schema, agent, or installer change and no
+automation activation are approved; a deploy still needs Mary + Frankie approval.
 
-Two compromised secrets remain live: `service_secret` (blocked on identifying/authorizing the realtime host)
-and the production database credential (deliberately **not** rotated here — it is `localhost`-only and is
-**replaced by a newly created credential at EC2 cutover, never copied**). The freeze holds until Mary and
-Frankie lift it. Scope, blockers and evidence:
+Two compromised secrets remain **unresolved — do not mark either resolved without evidence:** `service_secret`
+(blocked on identifying/authorizing the realtime host) and the production database credential (deliberately
+**not** rotated on the retired HostGator host — it was `localhost`-only and is **replaced by a newly created
+credential at EC2 cutover, never copied**; any DB-credential change must be coordinated with Mission Control).
+Scope, blockers and evidence:
+[`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md),
 [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md),
 [`docs/deployment/EC2_MIGRATION_INVENTORY.md`](docs/deployment/EC2_MIGRATION_INVENTORY.md),
 [`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md).
+
+> **Historical — the EC2-migration feature freeze this replaces (declared 2026-07-17, now LIFTED).** Milepost
+> was frozen at the EC2 migration stopping point: no Script Library v1 or new increment; no schema, agent, or
+> installer change; no automation activation; no deployment except an emergency security fix approved by Mary
+> and Frankie. That freeze is preserved as dated history and no longer governs — the migration is complete.
 
 ---
 

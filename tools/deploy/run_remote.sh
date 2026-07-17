@@ -11,6 +11,7 @@ ARCHIVE="${1:?usage: run_remote.sh <archive.tar.gz>}"
 
 case "$MODE" in
   audit)            RCMD=milepost-audit ;;
+  adopt)            RCMD=milepost-adopt ;;
   deploy)           RCMD=milepost-deploy ;;
   migrate-audit)    RCMD=milepost-migrate-audit ;;
   migrate-apply)    RCMD=milepost-migrate ;;

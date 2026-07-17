@@ -125,8 +125,9 @@ test('the migration confirmation phrase is distinct from the deploy phrase', () 
   assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE4A4 MIGRATION'), 'the deploy gate must not accept the migration phrase');
 });
 
-test('the receiver allow-lists exactly the four commands and dispatches migration to remote_migrate.sh', () => {
+test('the receiver allow-lists the deploy + migration commands and dispatches migration to remote_migrate.sh', () => {
   assert.match(RECEIVER, /milepost-audit\)\s*RUNNER=apply;\s*MODE=audit/, 'milepost-audit');
+  assert.match(RECEIVER, /milepost-adopt\)\s*RUNNER=apply;\s*MODE=adopt/, 'milepost-adopt');
   assert.match(RECEIVER, /milepost-deploy\)\s*RUNNER=apply;\s*MODE=deploy/, 'milepost-deploy');
   assert.match(RECEIVER, /milepost-migrate-audit\)\s*RUNNER=migrate;\s*MODE=audit/, 'milepost-migrate-audit');
   assert.match(RECEIVER, /milepost-migrate\)\s*RUNNER=migrate;\s*MODE=apply/, 'milepost-migrate');
@@ -148,8 +149,11 @@ test('the migration runner executes no arbitrary SQL and never prints credential
   assert.match(PHPA, /mp_fail\('database connection failed'\)/, 'connection errors must not surface the driver message');
 });
 
-test('the applier writes receipts/backups OUTSIDE public_html via MP_BACKUP_ROOT only', () => {
-  assert.match(REMOTE, /mp_path_under "\$p" "\$PUBLIC_C" && mp_die/, 'backup/lock paths must be rejected inside public_html');
+test('the applier writes receipts/backups OUTSIDE the application root via MP_BACKUP_ROOT only', () => {
+  // Phase 1E.2: containment is enforced by the shared EC2 root validator (backups/lock resolve OUTSIDE the
+  // application root, which contains the served DocumentRoot). The DocumentRoot must be <app-root>/public.
+  assert.match(REMOTE, /mp_validate_ec2_roots "\$MP_PORTAL_ROOT" "\$MP_DOCROOT"[^\n]*"\$MP_BACKUP_ROOT" "\$MP_LOCK_FILE"/,
+    'remote_migrate must enforce EC2 containment via mp_validate_ec2_roots (backups/lock outside the app root)');
   assert.match(REMOTE, /RECEIPT_FILE="\$MP_BACKUP_ROOT\/milepost-migration-receipt-/, 'receipt lives under MP_BACKUP_ROOT');
   assert.match(REMOTE, /BACKUP_FILE="\$MP_BACKUP_ROOT\/milepost-dbbackup-/, 'backup lives under MP_BACKUP_ROOT');
   // The receipt carries no secret/SQL/connection fields.

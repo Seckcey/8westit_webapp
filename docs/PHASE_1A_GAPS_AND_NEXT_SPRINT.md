@@ -142,6 +142,16 @@ runtime bug. But they will mislead the next person to deploy.
 `tests/repo/docs_paths.test.js` (`ACTIVE_DOC_ROOTS` in `tests/repo/_helpers.js`) to cover the runtime trees so
 the guard becomes repo-wide.
 
+> **EC2 supersession (2026-07-17).** After the HostGator → AWS EC2 migration these stale comments are now
+> **doubly stale** — they name the retired HostGator layout, not the EC2 layout. Retargeting them to EC2
+> (`/etc/cron.d/milepost` → `…/current/cron/…`) is part of the **post-adoption runtime sprint**, not the Phase
+> 1E.2 repository-preparation sprint. **Additional EC2 runtime-retargeting items** deferred to that sprint:
+> `portal/public/.user.ini`'s `error_log` (currently the migrated-verbatim HostGator `/home1/…` value → the
+> EC2 `/srv/8west/logs/applications`), pending the read-only audit's measurement of `.user.ini` support under
+> Apache and whether a global `php.ini error_log` is the primary mechanism. These are runtime (deployable)
+> changes deliberately **not** made in Phase 1E.2 (they would create a deployable delta and complicate the
+> clean re-baseline). See [`PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md).
+
 ---
 
 ## 4. Mission Control contract dependency — BLOCKED
