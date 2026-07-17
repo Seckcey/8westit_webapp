@@ -80,16 +80,29 @@ document root" — that word is what made the earlier documentation ambiguous.**
 | **Approved Milepost production portal path** (server-side deployment location) | `public_html/8westit/webapp/portal` |
 | **Approved production installer directory** (server-side) | `public_html/8westit/webapp/portal/installers` |
 | **Repository source-tree public web directory** (in *this repo*, not a server path) | `portal/public` |
-| **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** |
+| **Actual web-server vhost DocumentRoot** (`support.8westit.com`) | **`public_html/8westit/webapp/portal/public`** — **VERIFIED 2026-07-17** |
 | Marketing / front site (separate product) | `public_html/8westit` |
 
 The first two are **founder-approved deployment locations.** The third is **where the web-facing PHP lives
-in the source tree.** The fourth — **which directory the web server is actually configured to serve** — has
-**not been verified**, and no server was inspected to find out. It is deliberately left UNKNOWN rather than
-guessed, because getting it wrong puts files at the wrong level on a live host. Do not assert it, and do not
-infer it from the other three. Resolving it needs read-only evidence from Frankie (a directory listing of
-the live vhost root, or the cPanel vhost config) — see `U10` in
+in the source tree.** The fourth is **which directory the web server is actually configured to serve.**
+
+**The fourth was UNKNOWN for a long time and is now VERIFIED.** It is the *approved Milepost production
+portal path* plus `/public` — i.e. the repository's `portal/public` as deployed. **Evidence:** the value was
+read from the **live LiteSpeed PHP SAPI** on `https://support.8westit.com` — `$_SERVER['DOCUMENT_ROOT']`
+reported `/home1/qygiabte/public_html/8westit/webapp/portal/public` (SAPI `litespeed`, PHP 8.3.32), via a
+temporary token-authenticated probe that was removed immediately. That is first-party evidence from the
+running server, **not** an inference from the other three rows — which is exactly why it was left UNKNOWN
+until someone measured it. Resolution recorded as `U10` in
 [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
+
+**This row is still not a synonym for the other three.** It happens to nest inside the portal path; it is
+not the portal path. Keep the terms distinct. If the vhost is ever reconfigured this row becomes wrong, and
+the only acceptable correction is a fresh measurement — never a guess, and never an inference from row 1.
+
+> **Why this row is load-bearing.** PHP reads a per-directory `.user.ini` only from the script's directory
+> *up to the DocumentRoot* — nothing above it is ever read. `portal/public/.user.ini` (tracked; it routes
+> PHP diagnostics out of the deployable tree) is therefore effective **because** DocumentRoot is exactly
+> `portal/public`. Change one and the other silently stops working.
 
 **Any other Milepost production portal path or installer directory appearing in active documentation is
 stale.** Production installer template filenames are exactly `agent-template-full.msi` and
@@ -112,8 +125,13 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 ## Repo layout
 
 - `portal/` — PHP 8.x + MySQL web app (dashboard + API). The **repository source-tree public web
-  directory** is `portal/public` (see the approved-paths table — this is *not* the server's vhost
-  DocumentRoot, which is UNKNOWN).
+  directory** is `portal/public` (see the approved-paths table — a repo path, still not the same *term* as
+  the server's vhost DocumentRoot, which is **verified** to be that directory as deployed).
+  - `portal/public/.user.ini` — **tracked on purpose.** It routes PHP diagnostics to a private log outside
+    every deployable and public tree. cPanel's system php.ini sets a **relative** `error_log`, so PHP
+    otherwise writes into the erroring script's own directory; a single uncaught error then registers as
+    deploy drift and **blocks every deployment** (`tools/deploy/remote_apply.sh` refuses in *both* audit and
+    deploy mode). Untracked it would itself be that drift. Never "fix" this by relaxing the drift gate.
   - `portal/lib/` — shared helpers (`bootstrap.php`, `auth.php`, `render.php`, `realtime.php`, `policy.php`, `svc_auth.php`, …).
   - `portal/config/` — `config.sample.php` only; the real `config.php` is **gitignored** (secrets).
   - `portal/public/api/` — machine endpoints; `api/svc/*` = backend-only (HMAC service-signed).

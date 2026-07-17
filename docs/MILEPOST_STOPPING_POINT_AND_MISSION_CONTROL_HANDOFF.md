@@ -307,11 +307,13 @@ audience on phones needs a real nav pattern + table handling.
 > | **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` |
 > | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
 > | **Repository source-tree public web directory** | `portal/public` |
-> | **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** |
+> | **Actual web-server vhost DocumentRoot** (`support.8westit.com`) | **`public_html/8westit/webapp/portal/public`** — **VERIFIED 2026-07-17** |
 >
-> **The decision recorded here fixes where the Milepost application tree lives on the server. It does NOT
-> establish which directory the web server is configured to serve** — that was never verified, and no server
-> has been inspected. Tracked as `U10` in `PHASE_1A_GAPS_AND_NEXT_SPRINT.md`.
+> **The decision recorded here fixes where the Milepost application tree lives on the server. It did NOT
+> establish which directory the web server is configured to serve** — that was a separate fact, and it has
+> since been **measured** (2026-07-17) from the live LiteSpeed PHP SAPI rather than guessed. `U10` in
+> `PHASE_1A_GAPS_AND_NEXT_SPRINT.md` is **RESOLVED**. The terms remain distinct: DocumentRoot nests inside
+> the approved portal path; it is not a synonym for it.
 
 - **Approved Milepost production portal path** (where the Milepost application tree lives on the server):
   `public_html/8westit/webapp/portal`
@@ -403,7 +405,9 @@ Until the Fable review and the Mission Control identity decision are done, do **
   `agent_update.enabled`) as a side effect of other work.
 - Enable / ship the Technician Workspace (Tier B) before it is reviewed.
 - Change deployment paths, or assume a Milepost production portal path other than
-  `public_html/8westit/webapp/portal`. (And do not assume the vhost DocumentRoot at all — it is **UNKNOWN —
-  requires read-only evidence supplied by Frankie**.)
+  `public_html/8westit/webapp/portal`. (The vhost DocumentRoot no longer has to be assumed: it was
+  **MEASURED on 2026-07-17** as `public_html/8westit/webapp/portal/public` from the live LiteSpeed PHP
+  SAPI. Use that value — but never *infer* it from the portal path, and if the vhost is reconfigured,
+  re-measure rather than guess.)
 
 Documentation-only changes (like this file) remain fine.
