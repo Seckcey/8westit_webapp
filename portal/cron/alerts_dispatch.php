@@ -15,7 +15,7 @@
  * Gated by config.php `alerts.enabled`: a no-op while alerting is off.
  *
  * cPanel cron (every minute):
- *    * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/cron/alerts_dispatch.php >/dev/null 2>&1
+ *    * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/alerts_dispatch.php >/dev/null 2>&1
  */
 declare(strict_types=1);
 

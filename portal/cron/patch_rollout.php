@@ -12,7 +12,7 @@
  * PORTAL-ONLY — no agent change. Gated by config.php patch.enabled.
  *
  * cPanel cron (every minute):
- *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/cron/patch_rollout.php >/dev/null 2>&1
+ *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/patch_rollout.php >/dev/null 2>&1
  */
 declare(strict_types=1);
 
