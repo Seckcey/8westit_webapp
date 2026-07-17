@@ -8,6 +8,35 @@ Last revised: Sprint 4A.4 (version-bound automation approval gate — installed 
 
 ---
 
+## 🧊 MILEPOST FEATURE FREEZE FOR EC2 MIGRATION (declared 2026-07-17)
+
+**Milepost is FROZEN at the EC2 migration stopping point.** Only EC2 migration preparation and cutover work
+may proceed. The freeze is a **gate**, not a status opinion: it holds until Mary and Frankie lift it.
+
+**Frozen — do NOT start:**
+
+- **Script Library v1** or any new product increment;
+- any **schema change**; any **agent** change; any **installer** change;
+- any **automation activation** (activation is a switch flip and therefore a release);
+- any **deployment**, with one exception: an **emergency security fix approved by Mary and Frankie**.
+
+**Permitted:** EC2 migration preparation and cutover, and documentation/test-only work that changes no
+deployable runtime.
+
+**Why now.** Two compromised secrets remain live and cannot be remediated on HostGator:
+`service_secret` is blocked on identifying and authorizing the realtime host, and the database credential is
+deliberately **not** rotated here — it is `localhost`-only and will be **replaced by a newly created
+credential at EC2 cutover, never copied**. Shipping features onto an instance that is being replaced, while
+two secrets remain exposed, adds risk for no durable gain.
+
+**Open blockers:** realtime host identity (blocks `service_secret`); Mission Control coordination (blocks any
+database credential work); root installer retirement (evidence window too short).
+
+See [`docs/deployment/EC2_MIGRATION_INVENTORY.md`](deployment/EC2_MIGRATION_INVENTORY.md) and
+[`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md).
+
+---
+
 ## Phase status (authoritative)
 
 | Phase | Title | Status |
@@ -16,7 +45,7 @@ Last revised: Sprint 4A.4 (version-bound automation approval gate — installed 
 | 1B | CI baseline | implemented (CI green on `main`) |
 | 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
-| **1E** | **Protected GitHub production deployment** | **implemented, configured, and in ongoing controlled production use.** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). **Current accepted production SHA `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; next `expected_current_sha=28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** |
+| **1E** | **Protected GitHub production deployment** | **implemented, configured, and in ongoing controlled production use.** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). **Current accepted production SHA `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; next `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** |
 | 2 | Telemetry / time-series | implemented |
 | **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
 | **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
@@ -24,7 +53,7 @@ Last revised: Sprint 4A.4 (version-bound automation approval gate — installed 
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
-| **4A.4** | **Version-bound automation approval gate** | **installed in code; activates nothing; `production_ready`=false. Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions; migration NOT applied (separate Frankie-authorized DB change). Accepted production stays `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** |
+| **4A.4** | **Version-bound automation approval gate** | **RELEASED and browser-accepted; activates nothing; `production_ready`=false.** Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions. **The migration WAS applied** (adopted via the incident-bound recovery after deploy `29515119556` failed its verifier; an incident-bound recovery receipt exists under the deploy-state backups). `automation_approval_decisions` exists with **zero rows** — no approval and no activation has ever occurred. Deployed to production at `8888f50278d4a34349461f98b6064630d430965f`; accepted production has since advanced to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
@@ -178,10 +207,12 @@ production bootstrap was GitHub Actions run `29347326080` at SHA
 `596a2906447de0b465c7e665d7930adce124a591`, with bootstrap baseline snapshot commit
 `5432d572232aef300be20e2a9beeb84886e4b08e` — these remain **historical evidence only**. The prior accepted
 production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (the combined Sprint 2.2 + Phase 4A.2 release) is now
-also **historical release evidence only**. The **current accepted production SHA is
-`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** (the Phase 4A.3 release — merge push CI `29446616605`, read-only
-production audit `29447507663`, protected deployment `29447870277`), so the **next production deployment must
-use `expected_current_sha=28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`**. The snapshot commit
+also **historical release evidence only**. `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` (the Phase 4A.3 release
+— merge push CI `29446616605`, audit `29447507663`, deployment `29447870277`) and
+`8888f50278d4a34349461f98b6064630d430965f` (the Phase 4A.4 release) are **also historical now**. The
+**current accepted production SHA is `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** (the runtime-consolidation
+release — protected deployment `29564956411`, post-deploy audit `29565382559` AUDIT OK), so the **next
+production deployment must use `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`**. The snapshot commit
 `5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must never be merged. Merging a
 documentation-only closeout PR does **not** deploy production or change `expected_current_sha`. See
 `docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`.
@@ -197,8 +228,9 @@ documentation-only closeout PR does **not** deploy production or change `expecte
    false and it activated nothing.
    **Phase 4A.4** installed the version-bound automation approval gate (approval bound to the exact current
    revision; the ON toggle and both autonomous dispatchers require approval of the exact subject + referenced
-   script; append-only decisions; migration not applied). It activates nothing and keeps `production_ready`
-   false. Each remaining slice — and any controlled activation, which is a switch flip and therefore a
+   script; append-only decisions). It activates nothing and keeps `production_ready` false. **The migration
+   has since been applied** (adopted via the incident-bound recovery); `automation_approval_decisions` exists
+   with **zero rows**, so nothing has ever been approved or activated. Each remaining slice — and any controlled activation, which is a switch flip and therefore a
    release — needs separate Mary + Frankie approval. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`,
    `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
    `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.

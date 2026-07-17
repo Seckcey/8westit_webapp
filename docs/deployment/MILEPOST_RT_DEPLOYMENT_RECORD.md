@@ -17,6 +17,55 @@
 
 ---
 
+## 0. MEASURED EVIDENCE — added 2026-07-17 (§1 below is still repository-claims-only)
+
+**The 2026-07-12 preamble above no longer describes every field.** On 2026-07-17 a bounded, passive,
+**external** measurement was taken (DNS, TLS metadata, one HTTPS HEAD, and the Milepost portal's own live
+configuration). **No RT host was entered, no credential was used, and no network was scanned.** §1 is left
+exactly as written — it remains the record of what the repository *claims*. This section is what was
+*measured*, and it takes precedence where the two disagree.
+
+| # | Field | Measured value | How | Status |
+|---|---|---|---|---|
+| M1 | **Public hostname** | `rt.8westit.com` | resolves to exactly **one** public-unicast A record | **PRODUCTION-VERIFIED (exists)** |
+| M2 | **Distinct from HostGator** | the RT address is **DIFFERENT** from `support.8westit.com`, `8westit.com`, and `sh00180.hostgator.com` | DNS set comparison | **PRODUCTION-VERIFIED** |
+| M3 | **Hosting provider** | **Linode** | reverse DNS (`*.ip.linodeusercontent.com`) | **PRODUCTION-VERIFIED (provider only)** |
+| M4 | **TLS** | leaf `CN=rt.8westit.com`, issuer **Let's Encrypt**, valid **2026-07-06 → 2026-10-04** | TLS handshake metadata | **PRODUCTION-VERIFIED** |
+| M5 | **Public HTTP edge** | reports `Server: openresty`, answers `application/json`; `/` and `/health` both return **404** | one HTTPS HEAD | **PRODUCTION-VERIFIED (edge banner only)** |
+| M6 | **Portal → RT link** | the live portal config's `realtime.backend_url` **and** `agent_ws_url` hosts both equal `rt.8westit.com` (schemes `https` / `wss`), and are **DIFFERENT** from the support host | read in-process on HostGator; values never printed | **PRODUCTION-VERIFIED** |
+| M7 | **realtime.enabled** | `true` | live portal config | **PRODUCTION-VERIFIED** |
+
+**What M5 means — and does not.** `openresty` is nginx+Lua. It matches **neither** documented claim: not
+Caddy (`DEPLOYMENT.md`), and not the `nginx-proxy` compose file (`CLAUDE.md`), which would normally announce
+`nginx`. So **row 13/14's reverse-proxy claims are contradicted by measurement**, but this does *not* identify
+the proxy: the banner could belong to a CDN or a front edge ahead of the container. Treat the reverse proxy as
+**still UNKNOWN**, now with evidence that both existing claims are doubtful. The `/health` 404 likewise does
+**not** prove the backend is unhealthy — the health route may simply not sit at that path on the public edge.
+
+### What is STILL NOT verified (and why it blocks secret rotation)
+
+Rows **3 (IP)**, **6 (checkout path — `/opt/milepost` vs `/opt/milepost-rt`)**, **7 (compose file)**,
+**9 (systemd unit)**, **13/14 (reverse proxy)**, and the container/runtime rows remain **UNKNOWN** or
+**CONFLICTING**, because answering them requires entering the host, and on 2026-07-17 that was **refused** —
+correctly — for three reasons:
+
+1. **No authorized credential or alias exists for the RT host.** The only Milepost SSH alias is the HostGator
+   account; the only Milepost deploy key targets HostGator's restricted forced command.
+2. **No host-key trust exists.** There is no `known_hosts` entry for `rt.8westit.com`, so a first connection
+   would mean accepting an unverified key.
+3. **It cannot be proven NOT to be Mission Control infrastructure.** Milepost holds **no** Mission Control
+   host inventory, and proving the negative would require inspecting Mission Control — which is forbidden.
+   Row 18 already records that the box is **SHARED** with other services and that *which* ones is
+   **CONFLICTING DOCUMENTATION**; a shared box with undocumented tenants cannot be cleared from the Milepost
+   side alone.
+
+**Consequence:** `service_secret` rotation is **BLOCKED**. It is symmetric (portal ⇄ RT), has no
+current-plus-previous validation, and therefore requires a coordinated update of *both* sides — impossible
+while the RT side cannot be located and authorized. Resolving rows 3/6/7/9 is the prerequisite, and needs a
+founder-supplied host identity plus an authorization that is demonstrably **not** Mission Control's.
+
+---
+
 ## 1. Field record
 
 | # | Field | Value | Evidence (file:line) | Status |
