@@ -52,7 +52,6 @@ MP_PHP="${MP_PHP:-php}"
 mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" \
   "$MP_STATE_FILE" "$(dirname "$MP_STATE_FILE")" "$MP_BACKUP_ROOT" "$MP_LOCK_FILE" "$HERE"
 
-PORTAL_C="$(mp_canon "$MP_PORTAL_ROOT")"
 CONFIG_PHP="$MP_PORTAL_ROOT/config/config.php"
 
 # --- C1/C11: inspect + safely extract the archive (both modes) ------------------------------------
