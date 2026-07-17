@@ -7,7 +7,7 @@
  * CLI-ONLY (refuses any web request) — it takes no auth and must never be reachable over HTTP.
  *
  * cPanel cron (every 15 minutes is plenty):
- *    /usr/local/bin/php /home/<acct>/public_html/8westit/cron/metrics_rollup.php >/dev/null 2>&1
+ *    /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/metrics_rollup.php >/dev/null 2>&1
  *
  * Idempotent: re-running (or a late run after an outage) re-aggregates the recent window via
  * INSERT ... ON DUPLICATE KEY UPDATE, so buckets self-correct. Retention is tunable via the
