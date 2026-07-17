@@ -14,6 +14,32 @@ const { execFileSync } = require('node:child_process');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 /**
+ * THE CURRENT ACCEPTED PRODUCTION SHA — the single source of truth for guards that assert what is live
+ * RIGHT NOW.
+ *
+ * WHY THIS EXISTS. Two sprint-era guards each hard-coded the then-current production SHA. Production
+ * advanced twice (28b7b8c -> 8888f50 -> 28b8d537) and the constants did not, so the guards began asserting
+ * that active documentation must state a SHA that had NOT been production for two releases: they enforced a
+ * falsehood and blocked every truthful correction. Duplicating the value is what made that possible.
+ *
+ * RULES
+ *   - Update this ONE constant when a production deployment is accepted, in the same PR that updates the
+ *     roadmap and the Phase 1E doc. That coupling is the point: the guard fails until docs and reality agree.
+ *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
+ *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
+ */
+const CURRENT_PRODUCTION_SHA = '28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15';
+
+/** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
+const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '8888f50278d4a34349461f98b6064630d430965f',  // Phase 4A.4 release
+  '28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3',  // Phase 4A.3 release
+  'f89a31e944fc1a3a58f3990fbef3f2d3da68875b',  // Sprint 2.2 + Phase 4A.2
+  'd699c26e3a02fd0698bf45975408a6b2046cb1cf',  // Phase 4A.1
+  '596a2906447de0b465c7e665d7930adce124a591',  // first controlled bootstrap
+]);
+
+/**
  * "Active documentation" = docs that state current truth and are therefore binding.
  *
  * docs/archive/** is deliberately EXCLUDED: it is preserved historical material, explicitly
@@ -263,4 +289,5 @@ function changedFiles() {
 module.exports = {
   REPO_ROOT, activeDocs, trackedMarkdown, lines,
   changedFiles, computeChangedFiles, ChangeSetError, defaultReadEvent,
+  CURRENT_PRODUCTION_SHA, HISTORICAL_PRODUCTION_SHAS,
 };

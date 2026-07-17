@@ -191,8 +191,8 @@ version-bound approval of the exact current subject and its referenced script (A
 require `ai_review_status = approved`); everything else fails closed, and turning OFF stays unconditional.
 Only `approved` satisfies the gate. This slice **turns nothing on** — it approves nothing, enables nothing,
 runs nothing, keeps `production_ready` false, and does not apply the migration (a separate Frankie-authorized
-database change). Manual technician/admin script execution is unchanged. Accepted production stays
-`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`.
+database change). Manual technician/admin script execution is unchanged. Accepted production has since advanced to
+`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` is historical. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`.
 
 **No automation is approved for unrestricted production use, and Phase 4A remains NOT complete.** Until Phase
 4A completes, no event rule or scheduled task should be re-enabled, and flipping either master gate remains a

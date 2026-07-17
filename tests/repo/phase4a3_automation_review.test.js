@@ -32,7 +32,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT, changedFiles } = require('./_helpers');
+const { REPO_ROOT, changedFiles, CURRENT_PRODUCTION_SHA } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
@@ -450,27 +450,32 @@ test('the Phase 4A.2 doc records the deployment/acceptance closeout', () => {
 /* ── Production-release + visual-acceptance closeout (Phase 4A.3). ─────────────────────────────────────
  *
  * These guards make the release-closeout truth deterministic. Current accepted production and the next
- * protected-deployment expected_current_sha are 28b7b8c (the Phase 4A.3 release). The prior production
- * f89a31e, the first bootstrap 596a290, and the evidence-only snapshot 5432d57 are preserved ONLY as
- * historical evidence and must NOT be presented as the current/next expected production state. Phase 4A.3 is
- * merged, deployed, and founder-supplied visually accepted; it activated nothing and Phase 4A stays
- * incomplete.
+ * protected-deployment expected_current_sha come from the SHARED constant CURRENT_PRODUCTION_SHA in
+ * _helpers.js — never a local copy. This file originally hard-coded 28b7b8c here; production then advanced
+ * twice and this guard began demanding the docs state a SHA that was no longer live. One source now.
+ *
+ * The Phase 4A.3 release SHA (28b7b8c), the prior production f89a31e, the first bootstrap 596a290, and the
+ * evidence-only snapshot 5432d57 are preserved ONLY as historical evidence and must NOT be presented as the
+ * current/next expected production state. Phase 4A.3 is merged, deployed, and founder-supplied visually
+ * accepted; it activated nothing and Phase 4A stays incomplete.
  */
 
-const PRODUCTION_SHA = '28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3';  // current accepted production (4A.3 release)
+const PRODUCTION_SHA = CURRENT_PRODUCTION_SHA;                      // current accepted production (shared source)
+const RELEASE_4A3_SHA = '28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3';  // HISTORICAL: the Phase 4A.3 release itself
 const PRIOR_PROD_SHA = 'f89a31e944fc1a3a58f3990fbef3f2d3da68875b';  // historical prior production (Sprint 2.2 + 4A.2)
 const BOOTSTRAP_SHA = '596a2906447de0b465c7e665d7930adce124a591';   // historical first controlled bootstrap
 const SNAPSHOT_SHA = '5432d572232aef300be20e2a9beeb84886e4b08e';    // evidence-only snapshot commit (never merge)
 const RELEASE_RUNS = ['29446616605', '29447507663', '29447870277']; // merge push CI, production audit, deployment
 const RELEASE_DOCS = ['docs/MILEPOST_PRODUCT_ROADMAP.md', 'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md'];
 
-test('the roadmap and Phase 1E doc name 28b7b8c as the current accepted AND next expected production SHA', () => {
+test('the roadmap and Phase 1E doc name the CURRENT accepted AND next expected production SHA', () => {
   for (const rel of RELEASE_DOCS) {
     const text = readN(rel);
     assert.ok(text.includes(PRODUCTION_SHA), `${rel} must record the current accepted production SHA ${PRODUCTION_SHA}`);
     assert.match(text, new RegExp('expected_current_sha=' + PRODUCTION_SHA),
       `${rel} must set the next expected_current_sha to ${PRODUCTION_SHA}`);
-    // Prior production and the first bootstrap are preserved (not erased) as historical evidence.
+    // Prior production, the 4A.3 release, and the first bootstrap are preserved (not erased) as history.
+    assert.ok(text.includes(RELEASE_4A3_SHA), `${rel} must preserve the Phase 4A.3 release SHA as historical evidence`);
     assert.ok(text.includes(PRIOR_PROD_SHA), `${rel} must preserve the prior-production SHA as historical evidence`);
     assert.ok(text.includes(BOOTSTRAP_SHA), `${rel} must preserve the historical bootstrap SHA as evidence`);
     // The three release run IDs are recorded.
@@ -486,7 +491,8 @@ test('the roadmap and Phase 1E doc name 28b7b8c as the current accepted AND next
 test('no prior/bootstrap SHA is presented as the current production or next expected_current_sha', () => {
   for (const rel of RELEASE_DOCS) {
     const text = readN(rel);
-    for (const [label, sha] of [['prior-production', PRIOR_PROD_SHA], ['bootstrap', BOOTSTRAP_SHA]]) {
+    for (const [label, sha] of [['prior-production', PRIOR_PROD_SHA], ['bootstrap', BOOTSTRAP_SHA],
+                               ['superseded 4A.3 release', RELEASE_4A3_SHA]]) {
       assert.ok(!text.includes('expected_current_sha=' + sha),
         `${rel} must not set expected_current_sha to the ${label} SHA`);
       assert.ok(!new RegExp('expected[_ ]current[_ ]sha[\\s`:=]*' + sha, 'i').test(text),
@@ -526,7 +532,8 @@ test('the Phase 4A.3 doc records the slice merged, deployed, and founder-supplie
   assert.match(lower, /visually accepted|visual acceptance|all green/, 'must record the authenticated visual acceptance');
   assert.match(lower, /founder-supplied|founder supplied/, 'the acceptance must be founder-supplied, not an automated test');
   assert.match(lower, /not an automated authenticated test|not an automated/, 'must state acceptance is not an automated authenticated test');
-  assert.match(text, new RegExp(PRODUCTION_SHA), 'must record the production release SHA');
+  // The 4A.3 doc records ITS OWN release, which is now HISTORICAL — not whatever is live today.
+  assert.match(text, new RegExp(RELEASE_4A3_SHA), 'must record the Phase 4A.3 production release SHA');
   for (const run of RELEASE_RUNS) assert.ok(text.includes(run), `must record release run ${run}`);
   // The release activated nothing; enabling anything needs a separate future authorization.
   assert.match(lower, /activated nothing|no activation|nothing.{0,20}activated/, 'must state the release activated nothing');
