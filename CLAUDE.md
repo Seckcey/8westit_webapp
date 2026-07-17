@@ -234,6 +234,24 @@ stale.** Production installer template filenames are exactly `agent-template-ful
 
 ---
 
+## 🧊 Active gate — MILEPOST FEATURE FREEZE FOR EC2 MIGRATION
+
+**Milepost is frozen at the EC2 migration stopping point (declared 2026-07-17).** Only EC2 migration
+preparation and cutover work may proceed. **Do not start Script Library v1 or any new product increment.**
+No schema, agent, or installer change; no automation activation; no deployment except an emergency security
+fix approved by Mary and Frankie. Documentation- and test-only work that changes no deployable runtime is
+permitted.
+
+Two compromised secrets remain live: `service_secret` (blocked on identifying/authorizing the realtime host)
+and the production database credential (deliberately **not** rotated here — it is `localhost`-only and is
+**replaced by a newly created credential at EC2 cutover, never copied**). The freeze holds until Mary and
+Frankie lift it. Scope, blockers and evidence:
+[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md),
+[`docs/deployment/EC2_MIGRATION_INVENTORY.md`](docs/deployment/EC2_MIGRATION_INVENTORY.md),
+[`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md).
+
+---
+
 ## Workflow and approval gates
 
 - **Single-developer repo.** Branch off `main`; commit; open a PR. **Commit and push only when asked.**

@@ -14,14 +14,27 @@ the repo), and controlled deployments have run and been verified:
 > **`29390078385`**, production deployment run **`29390192045`**). This is **historical release evidence
 > only**; it is **no longer** the current expected production state.
 
-> **Current accepted production (per founder-supplied release evidence).** The Phase 4A.3 release advanced
-> production to accepted SHA **`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** (PR #15 merge commit) — merge
-> push CI run **`29446616605`**, read-only production audit run **`29447507663`**, and protected production
-> deployment run **`29447870277`**; `config.php` remained unchanged and no rollback occurred. **The next
-> production deployment must therefore use `expected_current_sha=28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`.**
-> These run IDs and the accepted SHA are recorded from founder-supplied release evidence; the live remote
-> production state file was **not** read or re-read during this documentation closeout. Merging this
-> documentation-only closeout PR would **not** change production or `expected_current_sha`.
+> **Historical release evidence.** The Phase 4A.3 release advanced production to
+> **`28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** (PR #15 merge commit) — merge push CI run
+> **`29446616605`**, read-only production audit run **`29447507663`**, protected deployment run
+> **`29447870277`**; `config.php` unchanged, no rollback. The Phase 4A.4 release then advanced production to
+> **`8888f50278d4a34349461f98b6064630d430965f`**. **Both are historical**; neither is the current expected
+> production state.
+>
+> **Current accepted production (verified on the live host).** The runtime-consolidation release advanced
+> production to accepted SHA **`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** — protected deployment run
+> **`29564956411`**, post-deployment read-only audit run **`29565382559`** (`AUDIT OK`); `config.php` was
+> untouched by the deploy and no rollback occurred. **The next production deployment must therefore use
+> `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.**
+>
+> Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
+> was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
+> documentation-only PR does **not** change production or `expected_current_sha`.
+>
+> **Keep this in step with `CURRENT_PRODUCTION_SHA` in `tests/repo/_helpers.js`.** That constant is the single
+> source of truth for guards asserting what is live; this banner and the roadmap are checked against it. They
+> were allowed to drift apart once — the guards then demanded a SHA that had not been production for two
+> releases — which is exactly why there is now one constant and this note.
 
 This document remains the design and the operator runbook; the security design, historical limitations, and
 runbook below are unchanged.

@@ -39,7 +39,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT, changedFiles } = require('./_helpers');
+const { REPO_ROOT, changedFiles, CURRENT_PRODUCTION_SHA } = require('./_helpers');
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
 function read(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'); }
@@ -550,11 +550,15 @@ test('the Phase 4A.4 doc + roadmap are honest: installed, activates nothing, pro
   // No sensitive material in the doc.
   assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(doc), 'the doc must contain no IP address');
 
-  // The roadmap records 4A.4 as installed/not-activated and keeps accepted production at 28b7b8c.
+  // The roadmap records 4A.4 and names the CURRENT accepted production. The SHA comes from the shared
+  // constant in _helpers.js — this test previously hard-coded 28b7b8c, which stayed frozen while production
+  // advanced twice, so the guard began demanding a SHA that was no longer live.
   const roadmap = readN('docs/MILEPOST_PRODUCT_ROADMAP.md');
   assert.match(roadmap, /4A\.4/, 'the roadmap must record the Phase 4A.4 slice');
-  assert.ok(roadmap.includes('28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3'), 'accepted production must remain 28b7b8c');
-  assert.match(roadmap, /expected_current_sha=28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3/, 'next expected_current_sha must remain 28b7b8c');
+  assert.ok(roadmap.includes(CURRENT_PRODUCTION_SHA),
+    `the roadmap must name the CURRENT accepted production SHA (${CURRENT_PRODUCTION_SHA})`);
+  assert.match(roadmap, new RegExp('expected_current_sha=' + CURRENT_PRODUCTION_SHA),
+    `the roadmap must set the next expected_current_sha to ${CURRENT_PRODUCTION_SHA}`);
   assert.match(roadmap, /Phase 4A[^.\n]*NOT complete|remains NOT complete|remains incomplete/i, 'Phase 4A must remain incomplete');
 });
 
