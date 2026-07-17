@@ -76,12 +76,15 @@ AI/automation). Deploy it with **[DEPLOYMENT.md](DEPLOYMENT.md) → Part 6**.
    | **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` |
    | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
    | **Repository source-tree public web directory** | `portal/public` |
-   | **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** |
+   | **Actual web-server vhost DocumentRoot** (`support.8westit.com`) | **`public_html/8westit/webapp/portal/public`** — **VERIFIED 2026-07-17** |
 
    **These are not the same thing — do not treat them as synonyms.** The first two are founder-approved
    server-side deployment locations. The third is where the web-facing PHP lives *in this repository*. The
-   fourth — which directory the web server is actually configured to serve — is **not verified**; no server
-   was inspected, and it is left UNKNOWN rather than guessed.
+   fourth — which directory the web server is actually configured to serve — was left UNKNOWN rather than
+   guessed until it was **measured** on 2026-07-17 from the live LiteSpeed PHP SAPI (`$_SERVER['DOCUMENT_ROOT']`).
+   It nests inside the portal path; it is still not a synonym for it. If the vhost is ever reconfigured, the
+   only acceptable correction is a fresh measurement — see `U10` in
+   [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
 
    What *is* verified from the source: the app resolves shared code relative to `APP_ROOT`, which
    `portal/lib/bootstrap.php` defines as the parent of `portal/lib/`. So the deployed tree must preserve the

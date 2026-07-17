@@ -182,8 +182,9 @@ Until the identity model is implemented in the approved staged order, do **not**
 - ❌ Change **deployment paths** (the approved Milepost production portal path stays
   `public_html/8westit/webapp/portal`; the approved production installer directory stays
   `public_html/8westit/webapp/portal/installers`; the marketing site stays separate under
-  `public_html/8westit`). The actual web-server vhost DocumentRoot is **UNKNOWN — requires read-only
-  evidence supplied by Frankie**; do not assume it, and do not "align" anything to a guess.
+  `public_html/8westit`). The actual web-server vhost DocumentRoot was **MEASURED on 2026-07-17** as
+  `public_html/8westit/webapp/portal/public` (live LiteSpeed PHP SAPI); do not "align" anything to a guess —
+  if it is ever reconfigured, re-measure rather than infer it from the portal path.
 - ❌ Change **Mission Control's existing read-only database connection** to Milepost — its database user,
   grants, connection method, integration path, or the meanings of the fields it consumes. It must remain
   operational and read-only. Equally: ❌ grant Mission Control any **write permission**, or any

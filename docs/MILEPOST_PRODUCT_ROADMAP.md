@@ -25,10 +25,43 @@ Last revised: Sprint 4A.4 (version-bound automation approval gate — installed 
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
 | **4A.4** | **Version-bound automation approval gate** | **installed in code; activates nothing; `production_ready`=false. Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions; migration NOT applied (separate Frankie-authorized DB change). Accepted production stays `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`** |
+| **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
 | 5 (remaining) | — | not started |
 | 6, 7, 8, 9 | — | not started |
+
+### Runtime consolidation (2026-07-16 → 2026-07-17)
+
+Operational correction only. It **activated no feature, flipped no switch, and changed no application
+behaviour**; every gate stayed Off and `production_ready` remains **false**.
+
+- **The cron split-brain is eliminated.** The live crontab had been executing
+  `public_html/8westit/cron/{metrics_rollup,alerts_dispatch,patch_rollout}.php` <!-- allow-stale-path --> —
+  a **stale duplicate tree** running 2026-06-28..07-01 code against the **live production database**, while
+  the deploy pipeline updated a tree nothing executed. **All five Milepost crons now run the canonical
+  portal tree** (`script_dispatch` and `automation_run` were corrected earlier; the other three in this
+  work). The three obsolete root copies are quarantined outside `public_html` — moved intact, nothing
+  deleted. Root cause was the scripts' own `cPanel cron:` header comments, which an operator had copied
+  verbatim into crontab; those comments are now canonical and guarded by
+  `tests/repo/core_cron_canonicalization.test.js`.
+- **PHP errors are routed outside the deployable tree.** cPanel's system php.ini sets a **relative**
+  `error_log`, so PHP wrote its log into the erroring script's own directory. One transient database blip
+  created `public/api/error_log`, which the protected deploy correctly flagged as drift and refused —
+  **blocking every deployment**. Fixed at the source by the tracked `portal/public/.user.ini` (effective
+  because the vhost DocumentRoot is exactly `portal/public` — see U10), plus explicit `-d error_log=` flags
+  on all five cron commands, since `.user.ini` is not read by the PHP CLI.
+- **The deployment drift gate remains strict — and was deliberately NOT weakened.** It was not taught to
+  ignore `error_log`, and no exclusion was added; blinding it would let a genuinely unexpected file hide
+  behind the allowance. `tests/repo/php_error_log_relocation.test.js` enforces that it keeps refusing on
+  **any** discrepancy, in both audit and deploy mode.
+- **The vhost DocumentRoot is now verified** (`public_html/8westit/webapp/portal/public`), measured from the
+  live PHP SAPI. This closes **U10**, the longest-standing production unknown.
+- **Remaining root compatibility cleanup is in progress** and is deliberately incomplete: the root
+  `metrics_history.php` compatibility redirect, and the classification of the root `lib/`, `config/`,
+  `installers/`, backups and `README_DEPLOYMENT.md`. **The public root installer directory is UNCHANGED and
+  its retirement is NOT complete** — access logs cover only ~1.5 days, far short of the evidence window
+  needed to prove no live direct-download dependency, so it was left in place rather than guessed at.
 
 > **Official Phase status wording (do not paraphrase):** the earliest phase is
 > *"Real-Time Foundation and Core Hardening. Significant functionality has already been implemented in code

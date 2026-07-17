@@ -148,7 +148,7 @@ All three source locations agree on 1.6.0. **The founder-stated agent source ver
 | **Approved Milepost production portal path** | `public_html/8westit/webapp/portal` | SUPPLIED EVIDENCE |
 | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` | SUPPLIED EVIDENCE |
 | **Repository source-tree public web directory** | `portal/public` | VERIFIED (from the repo) |
-| **Actual web-server vhost DocumentRoot** | **UNKNOWN — requires read-only evidence supplied by Frankie.** | **UNKNOWN** |
+| **Actual web-server vhost DocumentRoot** | **UNKNOWN when this baseline was produced** — no server had been inspected. **Since MEASURED (2026-07-17): `public_html/8westit/webapp/portal/public`**, from the live LiteSpeed PHP SAPI; `U10` is resolved. | **UNKNOWN** *(as of 2026-07-12; superseded)* |
 
 **These four are different things and must not be used interchangeably.** The first two are approved
 server-side deployment locations; the third is a directory in this repository; the fourth is a live-server

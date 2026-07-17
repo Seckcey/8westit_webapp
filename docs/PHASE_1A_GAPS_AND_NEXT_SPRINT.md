@@ -16,7 +16,7 @@
 | 5 | **Commit `5a468f5`.** Claimed to contain the RustDesk credential repair. | **Confirmed.** Not recreated. | — |
 | 6 | **Assertion count — THIS ROW WAS ITSELF THE ERROR. WITHDRAWN 2026-07-13.** The sprint claimed history's "95 agent assertions" was wrong and the real figure was **96**. | **The history was right: it is 95.** The 96 came from `grep -c "Assert("`, which counts line 18 — the *declaration* `private static void Assert(bool cond, string name)` — as a call. There are **95 call sites**; the harness prints `ALL 95 ASSERTIONS PASSED` (exit 0). There was never a contradiction here. The bad number then spawned a **fabricated defect** in T4 (an "unexplained one-assertion discrepancy" queued for a future sprint) — also withdrawn. | — |
 | 7 | **Mission Control database access.** The docs contradicted themselves *and reality*: `CLAUDE.md` forbade "direct database access" while requiring the existing read-only connection to survive, and three documents denied the connection exists at all. | **Withdrawn and replaced (2026-07-13)** with the authoritative read-only/frozen rule, applied across every active document. **Detail: §1.1 below.** | Founder rule; `docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md` |
-| 8 | **Production-path terminology.** "Portal document root" named two different things, while the *actual* vhost DocumentRoot had never been verified. | **Resolved (2026-07-13)** — three terms now distinct; the vhost DocumentRoot is labelled **UNKNOWN**, not guessed. **Detail: §1.2 below.** | `tests/repo/docs_paths.test.js`; U10 |
+| 8 | **Production-path terminology.** "Portal document root" named two different things, while the *actual* vhost DocumentRoot had never been verified. | **Resolved (2026-07-13)** — three terms now distinct; the vhost DocumentRoot was labelled **UNKNOWN**, not guessed. **It has since been MEASURED (2026-07-17): `public_html/8westit/webapp/portal/public` — see U10 §2.1.** **Detail: §1.2 below.** | `tests/repo/docs_paths.test.js`; `tests/repo/verified_document_root.test.js`; U10 |
 
 
 ### 1.1 Contradiction 7 — Mission Control database access (detail)
@@ -58,8 +58,8 @@ Three terms are now distinct everywhere, and are **never** used as synonyms:
 | **Approved production installer directory** | `public_html/8westit/webapp/portal/installers` |
 | **Repository source-tree public web directory** | `portal/public` |
 
-A fourth thing — the **actual web-server vhost DocumentRoot** — is **UNKNOWN — requires read-only evidence
-supplied by Frankie.** It was **not guessed**; no server was inspected. Tracked as **U10**.
+A fourth thing — the **actual web-server vhost DocumentRoot** — is **RESOLVED (2026-07-17):
+`public_html/8westit/webapp/portal/public`**, measured on the live server. It was never guessed. See **U10**.
 
 ---
 
@@ -69,30 +69,46 @@ supplied by Frankie.** It was **not guessed**; no server was inspected. Tracked 
 |---|---|---|---|
 | U1 | Is `milepost-rt` actually running? | Probing production is forbidden; polling masks a dead backend, so silence is not evidence. | `docker ps --filter name=milepost-rt` |
 | U2 | RT host identity, IP, checkout path, reverse proxy | **No RT-host IP exists anywhere in the repo** (verified). Docs actively conflict: `/opt/milepost` + nginx-proxy vs `/opt/milepost-rt` + Caddy. | `pwd` in the checkout; `docker compose ls`; Frankie stating what else the box runs |
-| U3 | Which portal path is live | **Folded into U10** — same question, same evidence. | See **U10**. |
+| U3 | Which portal path is live | **Folded into U10** — same question, same evidence. **RESOLVED with U10 (2026-07-17).** | See **U10** §2.1. |
 | U4 | Deployed commit on the RT host | No repo evidence. | `git -C <checkout> rev-parse HEAD` |
 | U5 | Which kill-switches are ON in live `config.php` | `config.php` is gitignored and absent (correctly). **Code presence ≠ running feature**, so this materially changes the live attack surface. | A key-only dump of the enabled flags (no values) |
 | U6 | Agent versions across the fleet | Requires DB/fleet access. | `SELECT agent_version, COUNT(*) FROM agents GROUP BY 1` |
 | U7 | ACLs on `C:\ProgramData\8WestIT\Agent\state.json` (holds the bearer token **and** the RustDesk password in **plaintext**) | No code sets an ACL; OS defaults apply. Real-world permissions unverifiable from source. | `icacls` output from one endpoint |
 | U8 | Mission Control's exact read field list | Mission Control may not be inspected, and the artifacts were not supplied. | See §4 |
 | U9 | Whether the un-run migrations are MySQL-8-clean | No DB may be created this sprint; MariaDB (the usual local target) does not catch MySQL-8-only errors. | A migration dry-run against a throwaway MySQL 8 |
-| **U10** | **What is the actual web-server vhost DocumentRoot for `support.8westit.com`?** The *terminology* ambiguity is resolved (§1.2); the **server fact is not**, and was **not guessed** — no server was inspected. **Detail and why it matters: §2.1 below.** | **UNKNOWN — requires read-only evidence supplied by Frankie.** A directory listing of the live vhost root, or the cPanel vhost config. |
+| **U10** | **What is the actual web-server vhost DocumentRoot for `support.8westit.com`?** | **RESOLVED (2026-07-17): `public_html/8westit/webapp/portal/public`.** Measured from the live LiteSpeed PHP SAPI's `$_SERVER['DOCUMENT_ROOT']`. **Detail: §2.1 below.** |
 
 
-### 2.1 U10 — the actual web-server vhost DocumentRoot (detail)
+### 2.1 U10 — the actual web-server vhost DocumentRoot (RESOLVED 2026-07-17)
 
-**Status: UNKNOWN. Not resolved. Not guessed.** No server was inspected.
+**Status: RESOLVED. Measured, not guessed.**
 
-**What IS settled (§1.2):** the three path terms are now distinct in every active document — approved
-Milepost production portal path (`public_html/8westit/webapp/portal`), approved production installer
-directory (`…/portal/installers`), and repository source-tree public web directory (`portal/public`).
+```
+DOCUMENT_ROOT = /home1/qygiabte/public_html/8westit/webapp/portal/public
+sapi          = litespeed        php = 8.3.32        runs as the account user
+```
 
-**What is NOT settled:** which directory the web server is actually configured to serve. Either
-`…/webapp/portal` or `…/webapp/portal/public` is possible from the repository alone.
+**Evidence.** A temporary, randomly-named, token-authenticated probe was placed under the portal's public
+directory, fetched once over HTTPS from `https://support.8westit.com`, and removed immediately; it reported
+`$_SERVER['DOCUMENT_ROOT']` and `SCRIPT_FILENAME` from the **running web SAPI**. That is first-party evidence
+from the live server — the thing this unknown always required — rather than an inference from the approved
+path rows. The probe read no application data: no bootstrap, no `config.php`, no database, no session.
 
-**Why it matters.** If the vhost serves `…/webapp/portal`, then `lib/`, `config/` and `db/` sit **inside the
-web root**, defended only by their `.htaccess` files (which do exist in all three, plus `PHP_SAPI` CLI guards
-in every cron script). That is recoverable — but it should be a **decision**, not an accident.
+**The answer is the second of the two candidates** this entry originally listed. The vhost serves
+`…/webapp/portal/public`, so **`lib/`, `config/` and `db/` are NOT inside the web root.** Their `.htaccess`
+denials and the `PHP_SAPI` CLI guards in every cron script are therefore defence in depth, not the only
+defence. The recoverable-but-accidental exposure this entry worried about **does not exist**.
+
+**Do not treat this as a synonym for the approved portal path.** DocumentRoot nests inside it; the terms stay
+distinct (§1.2). If the vhost is ever reconfigured this becomes wrong, and the only acceptable correction is
+a fresh measurement.
+
+**It is now load-bearing.** PHP reads a per-directory `.user.ini` only from the script's directory *up to the
+DocumentRoot*. `portal/public/.user.ini` — which routes PHP diagnostics out of the deployable tree and keeps
+the protected deploy unblocked — works **because** DocumentRoot is exactly `portal/public`. Move one without
+the other and PHP silently resumes writing `error_log` files into the deployed tree, re-blocking deployment.
+
+**U3 (“which portal path is live”), folded into U10, is resolved with it.**
 
 **Why the guard cannot settle it.** `tests/repo/docs_paths.test.js` compares path *strings*, not served
 *levels*. It would pass a document that used the approved string to assert a DocumentRoot nobody has
@@ -248,7 +264,8 @@ signing.
    should be committed to the repo. This PR commits them, because they are the source of the founder-approved
    paths. Say the word and they come out.
 7. **Endpoint secret storage** (S2): accept the current plaintext-on-disk risk, or schedule the hardening.
-8. **Supply the actual vhost DocumentRoot** (U10). The *terminology* is fixed — production portal path,
+8. ~~**Supply the actual vhost DocumentRoot** (U10).~~ **DONE — measured 2026-07-17 from the live PHP SAPI:
+   `public_html/8westit/webapp/portal/public` (§2.1). No founder artifact is needed.** The *terminology* is fixed — production portal path,
    installer directory, and repository public web directory are now three clearly distinct things in every
    active document. What remains is a **fact only Frankie can supply**: is the live vhost DocumentRoot for
    `support.8westit.com` set to `…/webapp/portal`, or `…/webapp/portal/public`? If the former, `lib/`,

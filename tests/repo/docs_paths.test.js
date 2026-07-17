@@ -49,6 +49,15 @@ const APPROVED_PORTAL_PATH = 'public_html/8westit/webapp/portal';
 const APPROVED_INSTALLERS = 'public_html/8westit/webapp/portal/installers';
 
 /**
+ * The VERIFIED vhost DocumentRoot (measured 2026-07-17 from the live LiteSpeed PHP SAPI; U10 resolved).
+ * It is a legitimate, approved value in active documentation — NOT a stale path. It nests inside the
+ * approved portal path but remains a DIFFERENT TERM (see the terminology note above); it is listed here so
+ * documenting the measured fact does not trip the stale-path check. Regression of this value back to
+ * "UNKNOWN" is policed separately by tests/repo/verified_document_root.test.js.
+ */
+const VERIFIED_DOCUMENT_ROOT = 'public_html/8westit/webapp/portal/public';
+
+/**
  * Paths that may legitimately appear in active docs.
  *  - the two approved Milepost paths
  *  - `public_html/8westit` — the MARKETING front site, a separate product (per the approved
@@ -58,6 +67,7 @@ const APPROVED_INSTALLERS = 'public_html/8westit/webapp/portal/installers';
 const ALLOWED = new Set([
   APPROVED_INSTALLERS,
   APPROVED_PORTAL_PATH,
+  VERIFIED_DOCUMENT_ROOT,
   'public_html/8westit',
   'public_html',
 ]);
