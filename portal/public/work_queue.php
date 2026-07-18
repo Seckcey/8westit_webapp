@@ -1,0 +1,155 @@
+<?php
+/**
+ * Milepost — Phase 5.1: Technician Work Queue (READ-ONLY).
+ *
+ * A cross-fleet "what needs attention now" page for daily MSP work: open alerts, offline devices,
+ * pending/critical updates, and recently-failed jobs, in one prioritized, filterable list with fast
+ * navigation to the existing device / alert / update / remote pages.
+ *
+ * It GATHERS via the existing read helpers (alerts_list, patch_fleet, the fleet agents query, and the
+ * bounded failed-jobs reader) and hands the data to the PURE work_queue_snapshot(). It has no POST handler,
+ * no form, no mutation/execution/activation control, and issues no JavaScript network request — the inline
+ * script only filters already-rendered rows client-side. It changes nothing and runs nothing.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/work_queue.php';
+
+enforce_https();
+$user = require_login();
+
+// --- Gather (same single-tenant, non-archived fleet the Dashboard reads; no per-client scoping added). ---
+$agents = [];
+try {
+    $agents = db()->query(
+        'SELECT a.*, c.name AS client_name
+           FROM agents a LEFT JOIN clients c ON c.id = a.client_id
+          WHERE a.is_archived = 0
+          ORDER BY c.name IS NULL, c.name, a.hostname'
+    )->fetchAll();
+} catch (Throwable $e) { $agents = []; }
+
+$ids  = array_map(static fn ($r) => (int)$r['id'], $agents);
+$live = rt_enabled() ? rt_presence($ids) : [];
+$agentsById = [];
+foreach ($agents as $i => $r) {
+    $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
+    $agentsById[(int)$r['id']] = $agents[$i];
+}
+
+$patchOn     = patch_enabled();
+$patchFleet  = $patchOn ? patch_fleet() : [];
+$alerts      = alerts_list('active', 200);
+$failedJobs  = work_queue_recent_failed_jobs(40);
+
+$snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, $patchOn);
+$t = $snap['totals'];
+
+// Presentation maps (reuse the shared severity/status pill classes).
+$sevClass = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag-sev-info'];
+$kindLabel = ['alert' => 'Alert', 'offline' => 'Offline', 'patch' => 'Updates', 'job' => 'Failed job'];
+
+layout_header('Work queue', $user);
+?>
+<div class="page-head">
+  <h2>Work queue</h2>
+  <div class="stat-pills">
+    <span class="pill" title="Open work items across the fleet"><b><?= (int)$t['items'] ?></b> items</span>
+    <span class="pill pill-off" title="Critical-severity items"><b><?= (int)$t['critical'] ?></b> critical</span>
+    <span class="pill" title="Warning-severity items"><b><?= (int)$t['warning'] ?></b> warning</span>
+  </div>
+</div>
+<p class="muted small">What needs a technician's attention right now — open alerts, offline computers, pending updates, and recently failed commands — with a one-click jump to the right place. This page only reads and links; it changes nothing.</p>
+
+<?php if ($snap['empty']): ?>
+  <div class="mp-panel is-info">
+    <div class="mp-panel-title">No open work items were found</div>
+    <div class="mp-panel-sub"><?= e('This can mean the fleet is healthy, or that a data source was temporarily unavailable — an empty result cannot tell the two apart. Confirm on the ' ) ?><a href="alerts.php">Alerts</a>, <a href="patches.php">Updates</a>, and <a href="index.php">Dashboard</a> pages.</div>
+  </div>
+<?php else: ?>
+  <?php if ($snap['truncated']): ?>
+    <div class="mp-panel is-warn">
+      <div class="mp-panel-title">Showing the top <?= (int)$snap['cap'] ?> of <?= (int)$snap['total_before_cap'] ?> items</div>
+      <div class="mp-panel-sub"><?= e('The most urgent items are shown first. Use the filters below to narrow the list.') ?></div>
+    </div>
+  <?php endif; ?>
+
+  <div class="seg" role="group" aria-label="Filter work items by type">
+    <button type="button" class="seg-btn is-on" data-filter="all">All <span class="muted small">(<?= (int)$t['items'] ?>)</span></button>
+    <button type="button" class="seg-btn" data-filter="alert">Alerts <span class="muted small">(<?= (int)$t['alerts'] ?>)</span></button>
+    <button type="button" class="seg-btn" data-filter="offline">Offline <span class="muted small">(<?= (int)$t['offline'] ?>)</span></button>
+    <button type="button" class="seg-btn" data-filter="patch">Updates <span class="muted small">(<?= (int)$t['patches'] ?>)</span></button>
+    <button type="button" class="seg-btn" data-filter="job">Failed jobs <span class="muted small">(<?= (int)$t['jobs'] ?>)</span></button>
+  </div>
+  <p class="muted small">
+    <input type="search" id="wq-search" placeholder="Filter by computer, client, or text…" aria-label="Filter work items by text"
+           style="max-width:340px;width:100%">
+    <span id="wq-count" class="muted small"></span>
+    <?php if (!$patchOn): ?><span class="muted small"> · Update reporting is off (config <code>patch.enabled</code>), so no update items are shown.</span><?php endif; ?>
+  </p>
+
+  <section class="card">
+    <table class="grid mini" id="wq-table">
+      <thead><tr><th>Priority</th><th>Type</th><th>What</th><th>Computer</th><th>Client</th><th>When</th><th>Go to</th></tr></thead>
+      <tbody>
+      <?php foreach ($snap['items'] as $it):
+        $sc = $sevClass[$it['severity']] ?? 'tag';
+        $kl = $kindLabel[$it['kind']] ?? $it['kind'];
+        $aid = (int)$it['agent_id'];
+        $agent = $agentsById[$aid] ?? null; ?>
+        <tr data-kind="<?= e($it['kind']) ?>" data-search="<?= e($it['search']) ?>">
+          <td><span class="tag <?= e($sc) ?>"><?= e(ucfirst($it['severity'])) ?></span></td>
+          <td class="muted small"><?= e($kl) ?></td>
+          <td><a href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><?php if ($it['status_label'] !== '' && $it['kind'] === 'alert'): ?> <span class="tag tag-st-<?= e($it['status_label']) ?>"><?= e($it['status_label']) ?></span><?php endif; ?></td>
+          <td class="muted small"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?></td>
+          <td class="muted small"><?= e($it['client'] !== '' ? $it['client'] : '—') ?></td>
+          <td class="muted small"><?= $it['at'] !== '' ? e(time_ago($it['at'])) : '—' ?></td>
+          <td><?php if ($agent !== null) { render_agent_operator_action($agent, !empty($agent['_online'])); } else { ?><a class="btn-sm btn-ghost" href="<?= e($it['href']) ?>">Open</a><?php } ?></td>
+        </tr>
+      <?php endforeach; ?>
+      <tr id="wq-nomatch" style="display:none"><td colspan="7" class="muted small"><?= e('No items match this filter.') ?></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <script>
+  (function () {
+    var table = document.getElementById('wq-table');
+    if (!table) return;
+    var rows = Array.prototype.slice.call(table.querySelectorAll('tbody tr')).filter(function (r) { return r.id !== 'wq-nomatch'; });
+    var nomatch = document.getElementById('wq-nomatch');
+    var count = document.getElementById('wq-count');
+    var search = document.getElementById('wq-search');
+    var buttons = Array.prototype.slice.call(document.querySelectorAll('.seg-btn[data-filter]'));
+    var kind = 'all';
+
+    function apply() {
+      var q = (search && search.value ? search.value : '').toLowerCase().trim();
+      var shown = 0;
+      rows.forEach(function (r) {
+        var okKind = (kind === 'all') || (r.getAttribute('data-kind') === kind);
+        var okText = (q === '') || ((r.getAttribute('data-search') || '').indexOf(q) !== -1);
+        var show = okKind && okText;
+        r.style.display = show ? '' : 'none';
+        if (show) shown++;
+      });
+      if (nomatch) nomatch.style.display = shown === 0 ? '' : 'none';
+      if (count) count.textContent = shown + ' shown';
+    }
+
+    buttons.forEach(function (b) {
+      b.addEventListener('click', function () {
+        buttons.forEach(function (x) { x.classList.remove('is-on'); });
+        b.classList.add('is-on');
+        kind = b.getAttribute('data-filter') || 'all';
+        apply();
+      });
+    });
+    if (search) search.addEventListener('input', apply);
+    apply();
+  })();
+  </script>
+<?php endif; ?>
+<?php layout_footer();
