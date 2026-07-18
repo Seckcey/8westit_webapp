@@ -38,8 +38,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 <body class="login-body">
 <div class="login-card">
   <div class="login-brand">
-    <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo"
-         onerror="this.style.display='none';this.nextElementSibling.style.display='inline-grid';">
+    <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo">
     <span class="badge login-fallback-badge">8</span>
     <h1>Milepost</h1><p>First-run setup — create your admin account</p>
   </div>
@@ -50,4 +49,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
     <button class="btn-primary">Create account</button>
   </form>
-</div></body></html>
+</div>
+<script>
+(function () {
+  var img = document.querySelector('.login-logo');
+  if (!img) return;
+  function swap() {
+    img.style.display = 'none';
+    var fb = img.nextElementSibling;
+    if (fb) fb.style.display = 'inline-grid';
+  }
+  img.addEventListener('error', swap, true);
+  if (img.complete && img.naturalWidth === 0) swap();
+})();
+</script>
+</body></html>

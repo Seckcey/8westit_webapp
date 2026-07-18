@@ -395,7 +395,7 @@ $render_pagehead = function () use ($online, $agent, $id): void {
     <?php if ($online && $agent['rustdesk_id']): ?>
       <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
     <?php endif; ?>
-    <a class="btn-ghost" href="index.php">&larr; Back</a>
+    <a class="back-link" href="index.php">&larr; Dashboard</a>
   </div>
 </div>
 <p class="page-sub">Everything about this computer — live health, updates, apps, and actions.</p>
@@ -764,7 +764,11 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
     <h3>Quick actions</h3>
     <p class="muted small">Curated, governed actions — each runs as <b>SYSTEM</b> on this device.
       <?php if (!$isAdmin): ?>You see read/standard actions; elevated actions are admin-only.<?php endif; ?></p>
-    <div id="qa-actions" class="qa-actions"><p class="muted small">Loading…</p></div>
+    <div id="qa-actions" class="qa-actions">
+      <div class="mp-skel"></div>
+      <div class="mp-skel"></div>
+      <div class="mp-skel"></div>
+    </div>
   </section>
   <?php endif; ?>
 <?php

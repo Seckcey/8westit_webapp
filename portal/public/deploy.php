@@ -134,7 +134,7 @@ layout_header('Add Computers', $user);
 <?php endif; ?>
 
 <section class="card">
-  <h3>New deployment</h3>
+  <h3>Create a download link</h3>
   <form method="post" class="deploy-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="create">
@@ -177,7 +177,7 @@ layout_header('Add Computers', $user);
 </section>
 
 <section class="card">
-  <h3>Deployments</h3>
+  <h3>Your download links</h3>
   <table class="grid">
     <thead><tr><th>Client · Site</th><th>Installer</th><th>Status</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
     <tbody>

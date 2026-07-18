@@ -32,8 +32,7 @@ $csrf = csrf_token();
 <body class="login-body">
 <div class="login-card">
   <div class="login-brand">
-    <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo"
-         onerror="this.style.display='none';this.nextElementSibling.style.display='inline-grid';">
+    <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo">
     <span class="badge login-fallback-badge">8</span>
     <h1>Milepost</h1><p>by 8 West IT · Remote Management</p>
   </div>
@@ -46,5 +45,18 @@ $csrf = csrf_token();
     <button class="btn-primary" type="submit">Sign in</button>
   </form>
 </div>
+<script>
+(function () {
+  var img = document.querySelector('.login-logo');
+  if (!img) return;
+  function swap() {
+    img.style.display = 'none';
+    var fb = img.nextElementSibling;
+    if (fb) fb.style.display = 'inline-grid';
+  }
+  img.addEventListener('error', swap, true);
+  if (img.complete && img.naturalWidth === 0) swap();
+})();
+</script>
 </body>
 </html>

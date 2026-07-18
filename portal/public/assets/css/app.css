@@ -517,3 +517,20 @@ html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transpa
 .mp-stat-val{display:block;font-size:1.55rem;font-weight:700;letter-spacing:-.01em;margin-top:2px}
 .mp-stat-val small{font-size:.9rem;color:var(--slate);font-weight:600}
 
+/* ══ v1.0 polish — additive refinements only (no existing rule removed or renamed; no :has()) ══ */
+/* back-link — quiet "← Back to X" breadcrumb above a page heading */
+.back-link{display:inline-flex;align-items:center;gap:6px;color:var(--slate);font-size:.88rem;font-weight:600;margin-bottom:6px}
+.back-link:hover{color:var(--ink);text-decoration:none}
+
+/* .site-head refinement now that the emoji prefix is gone: slightly stronger tracking + weight */
+.site-head{letter-spacing:.07em;font-weight:700}
+
+/* keyboard focus ring — matches the existing form-control focus style. Scoped with :not() so it
+   never fights .ws-tab / .nav-toggle, which keep their own dedicated outline-based focus rings. */
+a:not(.ws-tab):not(.nav-toggle):focus-visible,
+button:not(.ws-tab):not(.nav-toggle):focus-visible,
+[tabindex]:not(.ws-tab):not(.nav-toggle):focus-visible{outline:0;box-shadow:0 0 0 4px rgba(31,143,214,.18)}
+
+/* stat-card values that are links (e.g. the open-alerts card) keep the ink color, not link blue */
+.mp-stat-val a{color:inherit}
+
