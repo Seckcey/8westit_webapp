@@ -135,6 +135,7 @@ function mp_nav_icon(string $name): string
         'fixes'     => '<path d="M14.5 6.5a4.2 4.2 0 0 0-5.8 5L4 16.2a2 2 0 1 0 2.8 2.8l4.7-4.7a4.2 4.2 0 0 0 5-5.8L13.7 11l-2.7-2.7 3.5-1.8z"/>',
         'assistant' => '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
         'users'     => '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/>',
+        'policies'  => '<path d="M12 3l7.5 3v5.2c0 4.6-3 8.1-7.5 9.8-4.5-1.7-7.5-5.2-7.5-9.8V6z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/>',
     ];
     $d = $paths[$name] ?? '';
     return '<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
@@ -153,6 +154,7 @@ function mp_nav_active(): string
         'enroll-keys.php' => 'deploy.php',
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
         'script_audit.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
+        'policy_preview.php' => 'policies.php',
     ];
     return $map[$page] ?? $page;
 }
@@ -212,6 +214,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
       <span class="nav-sec">Admin</span>
       <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
+      <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
     <?php endif; ?>
     <?php if ($u): ?>
       <a class="who" href="account.php" title="My account"><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
