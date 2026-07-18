@@ -251,13 +251,13 @@ return [
         'enabled' => false,  // master gate for Governed Quick Actions
     ],
 
-    // --- Technician Workspace (Phase 5, Tier B) ---
-    // OPT-IN UI SWITCH — DEFAULT OFF. While false, the device page (agent.php) renders the classic
-    // stacked-card layout exactly as before. Flip true to render the tabbed Technician Workspace
-    // (Overview / Actions / Console / Software / Scripts / Timeline) over the SAME data and the SAME
-    // server-side permission gates — no behavior or permission changes, only the presentation. A
-    // missing block, a non-array value, or enabled=false all keep the classic layout.
+    // --- Technician Workspace (Phase 5.1) ---
+    // UI KILL-SWITCH — DEFAULT ON since the Phase 5.1 completion. The device page (agent.php) renders
+    // the tabbed Technician Workspace (Overview / Actions / Console / Software / Scripts / Timeline)
+    // over the SAME data and the SAME server-side permission gates — presentation only; it activates
+    // no automation, schedule, AI, or unattended execution. Set enabled => false to force the classic
+    // stacked-card layout (turning it OFF is always honored); a missing block or key means ON.
     'workspace' => [
-        'enabled' => false,
+        'enabled' => true,
     ],
 ];

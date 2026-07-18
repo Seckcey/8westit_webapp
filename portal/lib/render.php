@@ -8,14 +8,23 @@ require_once __DIR__ . '/alerts.php';
 if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260713a');
 
 /**
- * Technician Workspace (Phase 5, Tier B) master switch. DEFAULT OFF: a missing config block, a
- * non-array value, or enabled=false all render the classic agent.php. Uses the existing cfg()
- * sub-array idiom (cfg() reads only TOP-LEVEL keys — it cannot resolve a nested "workspace.enabled").
+ * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
+ *
+ * The Workspace is a PRESENTATION shell (tabs over the same closures, same data, same server-side
+ * permission gates); enabling it activates no automation, schedule, AI, or unattended execution.
+ * The config key remains an operator KILL-SWITCH: 'workspace' => ['enabled' => false] forces the
+ * classic stacked layout, and turning it OFF is always honored. A missing block/key — or a malformed
+ * non-array value, which cannot express intent — renders the Workspace (the product default).
+ * $w is injectable for tests; null reads cfg('workspace') (cfg() reads only TOP-LEVEL keys).
  */
-function workspace_enabled(): bool
+function workspace_enabled(?array $w = null): bool
 {
-    $w = cfg('workspace', []);
-    return is_array($w) && !empty($w['enabled']);
+    if ($w === null) {
+        $cfg = cfg('workspace', []);
+        $w = is_array($cfg) ? $cfg : [];
+    }
+    if (array_key_exists('enabled', $w)) return !empty($w['enabled']);
+    return true;   // Phase 5.1: DEFAULT ON — only an explicit enabled=false opts out
 }
 
 /** Online if seen within 2.5x its heartbeat interval. */

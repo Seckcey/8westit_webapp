@@ -292,9 +292,13 @@ Scope, blockers and evidence:
   End commit messages with a `Co-Authored-By: Claude …` line.
 - **Kill-switches are the safety model.** Advanced subsystems ship behind DEFAULT-OFF `config.php` switches
   (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`,
-  `ai.enabled`, `tools.enabled`, `workspace.enabled`, `agent_update.enabled`, `realtime.enabled`).
+  `ai.enabled`, `tools.enabled`, `agent_update.enabled`, `realtime.enabled`).
   **Code presence ≠ running feature.** **Flipping a switch is a release** — it ships a previously-unreviewed
-  surface. Treat it as one, and get approval first.
+  surface. Treat it as one, and get approval first. Exception recorded: `workspace.enabled` (the Technician
+  Workspace **presentation shell** — same data, same server-side permission gates, no execution surface)
+  became **DEFAULT-ON** in the founder-directed Phase 5.1 completion sprint; it remains an operator
+  kill-switch (`'workspace' => ['enabled' => false]` forces the classic device layout, and turning it OFF is
+  always honored).
 - **Creating or editing a schedule or automation must NEVER activate it.** A new row always saves OFF
   (whatever the form or a crafted POST submits), and an edit must never write `is_enabled`. Activation is a
   **separate, explicit toggle**, and that toggle is refused server-side unless its master switch is on
