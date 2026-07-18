@@ -9,18 +9,19 @@
  *              are surfaced as current values rather than charted (richer views come with the NOC
  *              dashboard step).
  *
- * Raw samples are downsampled on the fly into a range-appropriate number of buckets, so the chart
- * is readable and the payload bounded regardless of sample density. Every supported range fits
- * inside the raw retention window (see cron/metrics_rollup.php); longer ranges will read the
- * rollup tables in a later step.
+ * Short ranges (6h/24h/7d) downsample RAW samples on the fly. Long ranges (30d/90d) read the
+ * pre-aggregated ROLLUP tables (hourly / daily average) — the first consumers of those previously
+ * write-only aggregates, which is exactly why the rollup cron builds them. The range→source
+ * decision is the shared pure resolver telemetry_source_for_range() (lib/telemetry.php).
  *
  * Single-tenant portal: any logged-in user may view any non-archived agent (same model as
  * agent.php / agent_live.php). 404 (not 403) for missing/archived ids — don't leak existence.
  *
- * GET  metrics_history.php?id=<agent>&range=<6h|24h|7d>
+ * GET  metrics_history.php?id=<agent>&range=<6h|24h|7d|30d|90d>
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/telemetry.php';
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -30,32 +31,46 @@ $st = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
 $st->execute([$id]);
 if (!$st->fetch()) json_err('Not found', 404);
 
-// Whitelisted ranges -> [window seconds, bucket seconds] (~72-96 points each).
-$ranges = [
-    '6h'  => [6 * 3600,   300],
-    '24h' => [24 * 3600,  900],
-    '7d'  => [7 * 86400,  7200],
-];
+// Whitelisted ranges + their storage source (shared pure resolver; unknown → default 24h).
 $range = (string)($_GET['range'] ?? '24h');
-if (!isset($ranges[$range])) $range = '24h';
-[$windowSecs, $bucketSecs] = $ranges[$range];
+$src = telemetry_source_for_range($range);
+if ($src === null) { $range = '24h'; $src = telemetry_source_for_range('24h'); }
+$windowSecs = $src['window_secs'];
+$bucketSecs = $src['bucket_secs'];
 
 $fromTs  = time() - $windowSecs;
 $fromUtc = gmdate('Y-m-d H:i:s', $fromTs);
 
-// ── Percentage family for the chart: cpu, mem, and all disk volumes. Bucketed avg per
-//    (metric_key, instance). FLOOR(UNIX_TIMESTAMP/b)*b is epoch math (timezone-agnostic).
-$pctStmt = db()->prepare(
-    'SELECT metric_key, instance,
-            FLOOR(UNIX_TIMESTAMP(sampled_at)/?)*? AS bucket_ts,
-            ROUND(AVG(value),1)                  AS v
-       FROM agent_metric_samples
-      WHERE agent_id = ? AND sampled_at >= ? AND value IS NOT NULL
-        AND metric_key IN (?,?,?)
-   GROUP BY metric_key, instance, bucket_ts
-   ORDER BY metric_key, instance, bucket_ts'
-);
-$pctStmt->execute([$bucketSecs, $bucketSecs, $id, $fromUtc, 'cpu', 'mem', 'disk_pct']);
+// ── Percentage family for the chart: cpu, mem, and all disk volumes.
+if ($src['source'] === 'rollup') {
+    // Long ranges read the pre-aggregated rollup table: one row per (agent,key,instance,bucket_at),
+    // so no on-the-fly GROUP BY — take the stored average directly. This is the first read of the
+    // rollup tables the cron has been maintaining.
+    $pctStmt = db()->prepare(
+        'SELECT metric_key, instance,
+                UNIX_TIMESTAMP(bucket_at) AS bucket_ts,
+                ROUND(avg_v,1)            AS v
+           FROM agent_metric_rollup
+          WHERE agent_id = ? AND bucket = ? AND bucket_at >= ? AND avg_v IS NOT NULL
+            AND metric_key IN (?,?,?)
+       ORDER BY metric_key, instance, bucket_ts'
+    );
+    $pctStmt->execute([$id, $src['rollup_bucket'], $fromUtc, 'cpu', 'mem', 'disk_pct']);
+} else {
+    // Short ranges downsample raw samples on the fly. FLOOR(UNIX_TIMESTAMP/b)*b is epoch math
+    // (timezone-agnostic).
+    $pctStmt = db()->prepare(
+        'SELECT metric_key, instance,
+                FLOOR(UNIX_TIMESTAMP(sampled_at)/?)*? AS bucket_ts,
+                ROUND(AVG(value),1)                  AS v
+           FROM agent_metric_samples
+          WHERE agent_id = ? AND sampled_at >= ? AND value IS NOT NULL
+            AND metric_key IN (?,?,?)
+       GROUP BY metric_key, instance, bucket_ts
+       ORDER BY metric_key, instance, bucket_ts'
+    );
+    $pctStmt->execute([$bucketSecs, $bucketSecs, $id, $fromUtc, 'cpu', 'mem', 'disk_pct']);
+}
 
 $grouped = []; // "key|instance" => ['key','instance','points'=>[]]
 foreach ($pctStmt->fetchAll() as $row) {

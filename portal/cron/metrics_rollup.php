@@ -22,16 +22,22 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../lib/bootstrap.php';
+require_once __DIR__ . '/../lib/telemetry.php';
 
-$t        = cfg('telemetry', []);
-$rawDays  = max(2,  (int)($t['raw_days']  ?? 14));   // raw 1/min samples
-$hourDays = max(7,  (int)($t['hour_days'] ?? 90));   // hourly aggregates
-$dayDays  = max(30, (int)($t['day_days']  ?? 730));  // daily aggregates (~2y)
+// --dry-run (or MP_TELEMETRY_DRYRUN=1): report what pruning WOULD delete (COUNT, no DELETE), so an
+// operator can prove the store stays bounded before enabling the destructive cron. Rollup upserts
+// are idempotent, so the dry run still refreshes aggregates; only the DELETEs are held.
+$dryRun = in_array('--dry-run', $argv ?? [], true) || (getenv('MP_TELEMETRY_DRYRUN') === '1');
+
+$retention = telemetry_retention(cfg('telemetry', []));
+$rawDays  = $retention['raw_days'];
+$hourDays = $retention['hour_days'];
+$dayDays  = $retention['day_days'];
 
 // Retention tiers MUST widen (raw < hour < day): pruning deletes each tier independently, so an
 // inverted config would delete an aggregate before the tier that feeds it has been built —
 // silent, permanent loss of long-range trend data. Refuse to run rather than corrupt the store.
-if ($rawDays >= $hourDays || $hourDays >= $dayDays) {
+if (!telemetry_retention_is_sane($retention)) {
     fwrite(STDERR, "metrics_rollup: invalid retention — need raw_days < hour_days < day_days "
         . "(got raw=$rawDays hour=$hourDays day=$dayDays)\n");
     exit(1);
@@ -87,10 +93,25 @@ $stmt->execute([$dayFrom]);
 $line('hour->day: ' . $stmt->rowCount() . ' bucket writes (window since ' . $dayFrom . 'Z)');
 
 /* ── 3) PRUNE each tier to its retention window. Raw cutoff (>=2 days) is far newer than the
-      6h rollup window, so nothing is pruned before it has been aggregated. */
-$rawCut  = gmdate('Y-m-d H:i:s', $now - $rawDays  * 86400);
-$hourCut = gmdate('Y-m-d H:i:s', $now - $hourDays * 86400);
-$dayCut  = gmdate('Y-m-d H:i:s', $now - $dayDays  * 86400);
+      6h rollup window, so nothing is pruned before it has been aggregated. The cutoffs come from
+      the shared pure resolver (lib/telemetry.php); --dry-run counts instead of deleting. */
+$cuts    = telemetry_prune_cutoffs($now, cfg('telemetry', []));
+$rawCut  = $cuts['raw'];
+$hourCut = $cuts['hour'];
+$dayCut  = $cuts['day'];
+
+if ($dryRun) {
+    $c1 = $pdo->prepare('SELECT COUNT(*) FROM agent_metric_samples WHERE sampled_at < ?');
+    $c1->execute([$rawCut]);
+    $c2 = $pdo->prepare('SELECT COUNT(*) FROM agent_metric_rollup WHERE bucket=\'hour\' AND bucket_at < ?');
+    $c2->execute([$hourCut]);
+    $c3 = $pdo->prepare('SELECT COUNT(*) FROM agent_metric_rollup WHERE bucket=\'day\' AND bucket_at < ?');
+    $c3->execute([$dayCut]);
+    $line("DRY-RUN prune (no rows deleted): raw would delete {$c1->fetchColumn()} (<{$rawCut}Z), "
+        . "hour {$c2->fetchColumn()} (<{$hourCut}Z), day {$c3->fetchColumn()} (<{$dayCut}Z)");
+    $line('done (dry-run).');
+    exit(0);
+}
 
 $d1 = $pdo->prepare('DELETE FROM agent_metric_samples WHERE sampled_at < ?');
 $d1->execute([$rawCut]);
