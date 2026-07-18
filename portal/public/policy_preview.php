@@ -7,7 +7,7 @@
  * value. Server-only keys (`thresholds`, `patch_settings`) are shown to the admin but clearly
  * labeled: they are stripped from every agent payload and excluded from the policy etag.
  *
- * HARD BOUNDARIES (guard-pinned): GET only; no <form>, no POST handling, no fetch/XHR, no
+ * HARD BOUNDARIES (guard-pinned): GET only; no form element, no POST handling, no fetch/XHR, no
  * mutation of any row — this page cannot edit, activate, execute, enqueue, or deploy anything.
  * It renders no secrets or credentials (policy docs carry operational settings only; the same
  * material is already visible to staff via the Alerts/Updates pages).
