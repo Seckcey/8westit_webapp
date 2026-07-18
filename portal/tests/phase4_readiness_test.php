@@ -145,9 +145,12 @@ t('automation ON, ai OFF: event on-unverified, assistant off',
    asserting it is "audit_pending regardless of switches" would now assert the very default that put an
    unreviewed automation into production. Its gated behaviour is proven exhaustively in
    portal/tests/phase4a2_containment_test.php. */
+// All three non-gated audit surfaces now expose read-only review surfaces (Phase 4A.5 script library;
+// Phase 4A.6 playbooks + activity), so each reports review_available regardless of switches. review_available
+// means "a read-only review surface exists" — never reviewed, approved, safe, or production-ready.
 foreach (['script_library', 'self_healing_playbooks', 'activity_history'] as $k) {
-    t("$k is audit_pending regardless of switches (all on)",  item($allOn, $k)['status'] === 'audit_pending');
-    t("$k is audit_pending regardless of switches (all off)", item($allOff, $k)['status'] === 'audit_pending');
+    t("$k is review_available regardless of switches (all on)",  item($allOn, $k)['status'] === 'review_available');
+    t("$k is review_available regardless of switches (all off)", item($allOff, $k)['status'] === 'review_available');
 }
 
 /* ── Scheduled scripts follow their OWN gate (Phase 4A.2) and fail closed ──────────────────────────── */
@@ -164,7 +167,7 @@ $present  = array_map(static fn (array $it): string => $it['key'], $allOn['items
 $missing  = array_values(array_diff($required, $present));
 t('all six required Phase 4 surfaces are present', $missing === []);
 t('every item carries a renderable status', (static function () use ($allOn): bool {
-    $ok = ['audit_pending' => 1, 'gate_off' => 1, 'gate_on_unverified' => 1];
+    $ok = ['audit_pending' => 1, 'review_available' => 1, 'gate_off' => 1, 'gate_on_unverified' => 1];
     foreach ($allOn['items'] as $it) { if (!isset($ok[$it['status']])) return false; }
     return true;
 })());

@@ -62,10 +62,10 @@ function phase4_readiness_snapshot(?array $config = null): array
         [
             'key'       => 'script_library',
             'label'     => 'Script library',
-            'status'    => 'audit_pending',
+            'status'    => 'review_available',
             'gate'      => null,
             'switch_on' => false,
-            'detail'    => 'Reusable repair scripts exist in code. Still requires a Phase 4A production-safety review.',
+            'detail'    => 'Read-only Script Library Safety Audit is available (Phase 4A.5): each saved script\'s content-risk signals, AI-review status, declared risk, and reachability are classified. A review surface existing does not mean the scripts are reviewed, approved, safe, or production-ready — explicit human review and controlled activation remain required.',
         ],
         [
             'key'       => 'scheduled_scripts',
@@ -90,10 +90,10 @@ function phase4_readiness_snapshot(?array $config = null): array
         [
             'key'       => 'self_healing_playbooks',
             'label'     => 'Self-healing playbooks',
-            'status'    => 'audit_pending',
+            'status'    => 'review_available',
             'gate'      => null,
             'switch_on' => false,
-            'detail'    => 'Ready-made fix templates exist in code. Still requires Phase 4A review before any playbook is wired to run on its own.',
+            'detail'    => 'Read-only playbook review is available (Automation Review Closeout): each built-in playbook\'s actions, operational impact, library presence, and references are classified. Wiring a playbook to run on its own still requires explicit review and separate approval.',
         ],
         [
             'key'       => 'ai_assistant',
@@ -108,10 +108,10 @@ function phase4_readiness_snapshot(?array $config = null): array
         [
             'key'       => 'activity_history',
             'label'     => 'Automation activity history',
-            'status'    => 'audit_pending',
+            'status'    => 'review_available',
             'gate'      => null,
             'switch_on' => false,
-            'detail'    => 'The activity view exists in code. Still requires Phase 4A verification.',
+            'detail'    => 'Read-only activity-history verification is available (Automation Review Closeout): recent runs are classified from real job evidence (dispatched / succeeded / failed / pending / missing / no-job). Still Phase 4A-unverified for production.',
         ],
     ];
 
