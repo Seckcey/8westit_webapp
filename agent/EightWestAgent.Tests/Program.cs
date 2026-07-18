@@ -82,20 +82,20 @@ namespace EightWest.Agent.Tests
             Console.WriteLine("== Failed apply never stores/reports a password ==");
             var failedState = new AgentState { RustDeskPassword = "", RustDeskPasswordApplied = false };
             Assert(failedState.ReportablePassword() == "", "unprovisioned state reports empty (portal keeps prior value)");
-            var sneaky = new AgentState { RustDeskPassword = "NeverAppliedValue_123456", RustDeskPasswordApplied = false };
+            var sneaky = new AgentState { RustDeskPassword = "NEVER_APPLIED_VALUE", RustDeskPasswordApplied = false };
             Assert(sneaky.ReportablePassword() == "", "a password without the applied flag is NEVER reported");
-            var okState = new AgentState { RustDeskPassword = "AppliedValue_1234567890ab", RustDeskPasswordApplied = true };
-            Assert(okState.ReportablePassword() == "AppliedValue_1234567890ab",
+            var okState = new AgentState { RustDeskPassword = "APPLIED_VALUE_EXAMPLE", RustDeskPasswordApplied = true };
+            Assert(okState.ReportablePassword() == "APPLIED_VALUE_EXAMPLE",
                 "a verified-applied password is reported exactly as generated");
             // End-to-end negative: a failed verification verdict must leave ReportablePassword
             // returning the OLD credential, never the freshly generated one (the Worker only
             // assigns the new password on a true verdict — mirror that contract here).
             {
-                var st0 = new AgentState { RustDeskPassword = "Old_Working_Credential_01", RustDeskPasswordApplied = true };
+                var st0 = new AgentState { RustDeskPassword = "OLD_WORKING_CREDENTIAL", RustDeskPasswordApplied = true };
                 var freshPw = RustDeskManager.GeneratePassword();
                 var v = RustDeskManager.EvaluateApplyResult(false, null, "00someoldvalue");   // the race case
                 if (v.Key) { st0.RustDeskPassword = freshPw; }   // (would only happen on success)
-                Assert(!v.Key && st0.ReportablePassword() == "Old_Working_Credential_01",
+                Assert(!v.Key && st0.ReportablePassword() == "OLD_WORKING_CREDENTIAL",
                     "failed verification never makes ReportablePassword return the new password");
             }
 
@@ -104,13 +104,13 @@ namespace EightWest.Agent.Tests
             // so routine setup skips the password step entirely (no re-apply, no rotation).
             var legacy = AgentState.NormalizeLoaded(new AgentState
             {
-                RustDeskPassword = "OldFleetPassword",
+                RustDeskPassword = "OLD_FLEET_PASSWORD",
                 RustDeskPasswordApplied = false,
                 RustDeskProvisionStatus = null,   // field absent in old json
             });
             Assert(legacy.RustDeskPasswordApplied, "pre-1.6.0 password is grandfathered as applied");
             Assert(legacy.RustDeskProvisionStatus == "legacy", "grandfathered status is 'legacy'");
-            Assert(legacy.RustDeskPassword == "OldFleetPassword", "grandfathering never changes the stored value");
+            Assert(legacy.RustDeskPassword == "OLD_FLEET_PASSWORD", "grandfathering never changes the stored value");
             var failedNorm = AgentState.NormalizeLoaded(new AgentState
             {
                 RustDeskPassword = "",
@@ -121,7 +121,7 @@ namespace EightWest.Agent.Tests
             // password is unknown — the credential must be treated as unproven.
             var interrupted = AgentState.NormalizeLoaded(new AgentState
             {
-                RustDeskPassword = "MaybeAppliedMaybeNot",
+                RustDeskPassword = "MAYBE_APPLIED_MAYBE_NOT",
                 RustDeskPasswordApplied = true,
                 RustDeskProvisionStatus = "applying",
             });
@@ -132,7 +132,7 @@ namespace EightWest.Agent.Tests
             Console.WriteLine("== Update jobs preserve credentials + backoff ==");
             var st = new AgentState
             {
-                RustDeskPassword = "KeepMe_ExactValue_000001",
+                RustDeskPassword = "KEEP_ME_EXACT_VALUE",
                 RustDeskPasswordApplied = true,
                 RustDeskUpdateAttemptVersion = "1.4.9",
                 RustDeskUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o"),
@@ -141,7 +141,7 @@ namespace EightWest.Agent.Tests
                 "same update target within the window is skipped (no re-download loop)");
             Assert(!st.ShouldSkipRustDeskUpdate("1.5.0", TimeSpan.FromHours(2)),
                 "a different target gets a fresh attempt");
-            Assert(st.ReportablePassword() == "KeepMe_ExactValue_000001",
+            Assert(st.ReportablePassword() == "KEEP_ME_EXACT_VALUE",
                 "update bookkeeping leaves the credential untouched");
 
             Console.WriteLine("== Update outcome (success requires version + service Running + ID) ==");
@@ -272,12 +272,12 @@ namespace EightWest.Agent.Tests
             {
                 var st3 = AgentState.NormalizeLoaded(new AgentState
                 {
-                    RustDeskPassword = "Recovered_Endpoint_Cred_1",
+                    RustDeskPassword = "RECOVERED_ENDPOINT_CRED",
                     RustDeskPasswordApplied = true,
                     RustDeskProvisionStatus = "ok",
                 });
-                Assert(st3.RustDeskPasswordApplied && st3.RustDeskPassword == "Recovered_Endpoint_Cred_1"
-                       && st3.ReportablePassword() == "Recovered_Endpoint_Cred_1",
+                Assert(st3.RustDeskPasswordApplied && st3.RustDeskPassword == "RECOVERED_ENDPOINT_CRED"
+                       && st3.ReportablePassword() == "RECOVERED_ENDPOINT_CRED",
                     "startup recovery of a provisioned endpoint keeps the credential byte-identical (no rotation)");
             }
             // Postponed-retry semantics: an attempt record blocks the same target, and
@@ -302,8 +302,8 @@ namespace EightWest.Agent.Tests
             Assert(RustDeskManager.ParseIdOutput("") == "", "empty output yields no ID");
 
             Console.WriteLine("== TOML parsing (verification read-back) ==");
-            const string toml = "id = '123456789'\r\npassword = '00AbCdEfEncrypted=='\r\nsalt = 'xyz'\r\n";
-            Assert(RustDeskManager.ParseTomlValue(toml, "password") == "00AbCdEfEncrypted==",
+            const string toml = "id = '123456789'\r\npassword = 'ENC_VAL=='\r\nsalt = 'xyz'\r\n";
+            Assert(RustDeskManager.ParseTomlValue(toml, "password") == "ENC_VAL==",
                 "password value parsed from RustDesk.toml");
             Assert(RustDeskManager.ParseTomlValue(toml, "id") == "123456789", "id value parsed");
             Assert(RustDeskManager.ParseTomlValue(toml, "missing") == "", "missing key => empty");
