@@ -121,6 +121,19 @@
   if (jobsTable) {
     var jobsAgentId = jobsTable.getAttribute('data-agent');
     var jobsBody = jobsTable.querySelector('tbody');
+    // Plain-language labels (display only — data attributes, classes, and payloads keep raw values).
+    // Mirrors mp_job_type_label()/mp_job_status_label() in portal/lib/render.php: change both together.
+    var JOB_LABELS = { patch_scan: 'Windows Update scan', patch_install: 'Install updates',
+      winget_upgrade: 'App upgrades', winget_install: 'Install app', winget_scan: 'App inventory scan',
+      rustdesk_refresh: 'Remote-access repair', agent_update: 'Milepost agent update',
+      powershell: 'PowerShell command', cmd: 'Command Prompt command', restart: 'Restart computer',
+      message: 'Message to user', script: 'Saved script' };
+    var STATUS_LABELS = { queued: 'Queued', running: 'Running', done: 'Done', error: 'Failed', expired: 'Expired' };
+    var jobLabel = function (t) {
+      if (JOB_LABELS[t]) return JOB_LABELS[t];
+      return String(t || '').replace(/_/g, ' ');
+    };
+    var statusLabel = function (s) { return STATUS_LABELS[s] || String(s || ''); };
     // Reconcile an output cell WITHOUT churning it: never touch it while its <details> is open
     // (a rebuild would collapse it and destroy any selection), leave it alone when the text is
     // unchanged, and never downgrade already-rendered full output to the poll's shorter/truncated
@@ -154,11 +167,11 @@
     };
     var makeJobRow = function (j) {
       var tr = document.createElement('tr'); tr.setAttribute('data-job', j.id);
-      var cells = [String(j.id), String(j.job_type), null,
+      var cells = [String(j.id), jobLabel(j.job_type), null,
         (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code), null, null];
       for (var c = 0; c < 6; c++) { var td = document.createElement('td');
         if (c === 2) { var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status;
-          tag.textContent = j.status; td.appendChild(tag); }
+          tag.textContent = statusLabel(j.status); td.appendChild(tag); }
         else if (c === 4) { td.className = 'muted';
           td.textContent = j.created_at ? humanAge(Math.floor(Date.now() / 1000) -
             Math.floor(Date.parse(j.created_at.replace(' ', 'T') + 'Z') / 1000)) : ''; }
@@ -178,7 +191,7 @@
             var tr = jobsTable.querySelector('tr[data-job="' + j.id + '"]');
             if (!tr) { if (jobsBody) jobsBody.insertBefore(makeJobRow(j), jobsBody.firstChild); continue; }
             var tag = tr.querySelector('.tag');
-            if (tag) { tag.className = 'tag tag-' + j.status; tag.textContent = j.status; }
+            if (tag) { tag.className = 'tag tag-' + j.status; tag.textContent = statusLabel(j.status); }
             if (tr.children[3]) tr.children[3].textContent =
               (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code);
             if (tr.children[5]) buildOutputCell(tr.children[5], j.output);
@@ -412,5 +425,59 @@
     }
     loadChart();
     setInterval(loadChart, 60000);
+  }
+
+  // ── Phase 5.3 UI redesign — shared clarity helpers ──────────────────────────────────────────
+  // Toast confirmation: one reusable element, text set via textContent only. Pages call
+  // window.mpToast('Saved') after a successful action instead of relying on silent re-renders.
+  var toastEl = null, toastTimer = null;
+  window.mpToast = function (msg) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'mp-toast';
+      toastEl.setAttribute('role', 'status');
+      document.body.appendChild(toastEl);
+    }
+    toastEl.textContent = String(msg || '');
+    toastEl.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2600);
+  };
+
+  // Masked secrets: <span class="mp-secret" data-hidden="1"><code id="x" data-secret="...">••••</code>
+  // <button data-reveal="x">Reveal</button></span>. The real value lives in data-secret and is only
+  // put on screen after an explicit click; clicking again re-masks. textContent only — never HTML.
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-reveal]') : null;
+    if (!btn) return;
+    var code = document.getElementById(btn.getAttribute('data-reveal'));
+    if (!code) return;
+    var wrap = code.closest('.mp-secret');
+    var hidden = wrap && wrap.getAttribute('data-hidden') === '1';
+    if (hidden) {
+      code.textContent = code.getAttribute('data-secret') || '';
+      if (wrap) wrap.setAttribute('data-hidden', '0');
+      btn.textContent = 'Hide';
+    } else {
+      code.textContent = '••••••••';
+      if (wrap) wrap.setAttribute('data-hidden', '1');
+      btn.textContent = 'Reveal';
+    }
+  });
+
+  // Local-time display: any <span data-utc="YYYY-MM-DD HH:MM[:SS]"> gets its text replaced with the
+  // viewer's local date/time (title keeps the original UTC for reference). Display only — every
+  // stored/submitted value stays UTC per the DB convention.
+  var utcEls = document.querySelectorAll('[data-utc]');
+  for (var ui = 0; ui < utcEls.length; ui++) {
+    (function (el) {
+      var raw = el.getAttribute('data-utc');
+      if (!raw) return;
+      var ms = Date.parse(raw.replace(' ', 'T') + (raw.length <= 16 ? ':00' : '') + 'Z');
+      if (isNaN(ms)) return;
+      var d = new Date(ms);
+      el.title = raw + ' UTC';
+      el.textContent = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    })(utcEls[ui]);
   }
 })();

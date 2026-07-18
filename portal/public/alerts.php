@@ -9,109 +9,127 @@ layout_header('Alerts', $user);
 ?>
 <div class="page-head">
   <h2>Alerts</h2>
-  <div class="seg" id="filter-tabs" role="tablist">
-    <button class="seg-btn is-on" data-status="active">Active</button>
-    <button class="seg-btn" data-status="resolved">Resolved</button>
-    <button class="seg-btn" data-status="all">All</button>
+  <div class="seg" id="section-tabs" role="tablist">
+    <button class="seg-btn is-on" data-section="alerts">Alerts</button>
+    <button class="seg-btn" data-section="rules">Alert rules</button>
+    <button class="seg-btn" data-section="windows">Maintenance windows</button>
   </div>
 </div>
-<p class="muted small">Problems detected on your computers — full disks, offline devices, high CPU, and more. Acknowledge an alert once you are looking into it; it resolves automatically when the problem clears.</p>
+<p class="page-sub">Problems Milepost noticed, and the rules that decide when to warn you.</p>
 
-<section class="card">
-  <table class="grid">
-    <thead>
-      <tr><th>Severity</th><th>Device</th><th>Condition</th><th>Opened</th><th>Status</th><th></th></tr>
-    </thead>
-    <tbody id="alerts-body">
-      <tr><td colspan="6" class="muted">Loading…</td></tr>
-    </tbody>
-  </table>
-</section>
-
-<section class="card">
-  <div class="card-head">
-    <h3>Threshold rules</h3>
-    <button class="btn-sm btn-ghost" id="rule-add">+ Add rule</button>
-  </div>
-  <p class="muted small">Rules are inherited <b>Global → Client → Site → Group → Device</b> (the most specific
-     wins per metric). Any metric you don't set here falls back to Milepost's built-in defaults, so alerting
-     works out of the box.</p>
-  <div id="rules-list"></div>
-
-  <form id="rule-editor" class="rule-editor" hidden>
-    <input type="hidden" id="r-policy-id" value="">
-    <div class="rule-editor-row">
-      <label>Name<input id="r-name" placeholder="optional"></label>
-      <label>Scope
-        <select id="r-scope-type">
-          <option value="global">Global (all devices)</option>
-          <option value="client">Client</option>
-          <option value="site">Site</option>
-          <option value="group">Group</option>
-          <option value="device">Device</option>
-        </select>
-      </label>
-      <label id="r-target-wrap" hidden>Target<select id="r-scope-id"></select></label>
-      <label class="chk"><input type="checkbox" id="r-enabled" checked> Enabled</label>
+<div class="seg-switched" data-section="alerts">
+  <section class="card">
+    <div class="card-head">
+      <h3>Alerts</h3>
+      <div class="seg" id="filter-tabs" role="tablist">
+        <button class="seg-btn is-on" data-status="active">Active</button>
+        <button class="seg-btn" data-status="resolved">Resolved</button>
+        <button class="seg-btn" data-status="all">All</button>
+      </div>
     </div>
-    <table class="grid mini">
-      <thead><tr><th>Metric</th><th>Test</th><th>Warning</th><th>Critical</th><th>For (min)</th></tr></thead>
-      <tbody id="r-metrics"></tbody>
+    <p class="muted small">Problems detected on your computers — full disks, offline devices, high CPU, and more. Acknowledge an alert once you are looking into it; it resolves automatically when the problem clears.</p>
+    <table class="grid">
+      <thead>
+        <tr><th>Severity</th><th>Device</th><th>Problem</th><th>Started</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody id="alerts-body">
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+      </tbody>
     </table>
-    <div class="rule-editor-actions">
-      <button type="submit" class="btn-sm btn-primary">Save rule</button>
-      <button type="button" class="btn-sm btn-ghost" id="rule-cancel">Cancel</button>
-      <span class="muted small" id="rule-msg"></span>
-    </div>
-  </form>
-</section>
+  </section>
+</div>
 
-<section class="card">
-  <div class="card-head">
-    <h3>Maintenance windows</h3>
-    <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="mw-add">+ Add window</button><?php endif; ?>
-  </div>
-  <p class="muted small">While a window is active, alerting is <b>fully suppressed</b> for matching
-     devices (no alerts, no notifications) — use it around planned reboots/patching. Scope inherits like
-     rules. All times are <b>UTC</b>.</p>
-  <div id="mw-list"></div>
+<div class="seg-switched" data-section="rules" hidden>
+  <section class="card">
+    <div class="card-head">
+      <h3>Alert rules</h3>
+      <button class="btn-sm btn-ghost" id="rule-add">+ Add rule</button>
+    </div>
+    <p class="muted small">The most specific rule wins: <b>Global → Client → Site → Group → Device</b>.
+       Any measurement you don't set here falls back to Milepost's built-in defaults, so alerting
+       works out of the box.</p>
+    <div id="rules-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
 
-  <?php if ($isAdmin): ?>
-  <form id="mw-editor" class="rule-editor" hidden>
-    <input type="hidden" id="mw-id" value="">
-    <div class="rule-editor-row">
-      <label>Name<input id="mw-name" placeholder="e.g. Sunday patching"></label>
-      <label>Scope
-        <select id="mw-scope-type">
-          <option value="global">Global (all devices)</option>
-          <option value="client">Client</option>
-          <option value="site">Site</option>
-          <option value="group">Group</option>
-          <option value="device">Device</option>
-        </select>
-      </label>
-      <label id="mw-target-wrap" hidden>Target<select id="mw-scope-id"></select></label>
-      <label class="chk"><input type="checkbox" id="mw-enabled" checked> Enabled</label>
+    <form id="rule-editor" class="rule-editor" hidden>
+      <input type="hidden" id="r-policy-id" value="">
+      <div class="rule-editor-row">
+        <label>Name<input id="r-name" placeholder="optional"></label>
+        <label>Scope
+          <select id="r-scope-type">
+            <option value="global">Global (all devices)</option>
+            <option value="client">Client</option>
+            <option value="site">Site</option>
+            <option value="group">Group</option>
+            <option value="device">Device</option>
+          </select>
+        </label>
+        <label id="r-target-wrap" hidden>Target<select id="r-scope-id"></select></label>
+        <label class="chk"><input type="checkbox" id="r-enabled" checked> Enabled</label>
+      </div>
+      <table class="grid mini">
+        <thead><tr><th>Metric</th><th>Test</th><th>Warning</th><th>Critical</th><th>For (min)</th></tr></thead>
+        <tbody id="r-metrics"></tbody>
+      </table>
+      <div class="rule-editor-actions">
+        <button type="submit" class="btn-sm btn-primary">Save rule</button>
+        <button type="button" class="btn-sm btn-ghost" id="rule-cancel">Cancel</button>
+        <span class="muted small" id="rule-msg"></span>
+      </div>
+    </form>
+  </section>
+</div>
+
+<div class="seg-switched" data-section="windows" hidden>
+  <section class="card">
+    <div class="card-head">
+      <h3>Maintenance windows</h3>
+      <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="mw-add">+ Add window</button><?php endif; ?>
     </div>
-    <div class="rule-editor-row">
-      <label>Start (UTC)<input type="datetime-local" id="mw-start"></label>
-      <label>End (UTC)<input type="datetime-local" id="mw-end"></label>
-      <label>Repeat
-        <select id="mw-recurrence">
-          <option value="none">Once</option>
-          <option value="daily">Daily</option>
-          <option value="weekly">Weekly</option>
-        </select>
-      </label>
-    </div>
-    <div class="rule-editor-actions">
-      <button type="submit" class="btn-sm btn-primary">Save window</button>
-      <button type="button" class="btn-sm btn-ghost" id="mw-cancel">Cancel</button>
-      <span class="muted small" id="mw-msg"></span>
-    </div>
-  </form>
-  <?php endif; ?>
-</section>
+    <p class="muted small">While a window is active, alerting is <b>fully suppressed</b> for matching
+       devices (no alerts, no notifications) — use it around planned reboots and update work. Scope
+       inherits like rules. Enter times in <b>your local time</b>; Milepost stores them in UTC.</p>
+    <div id="mw-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
+
+    <?php if ($isAdmin): ?>
+    <form id="mw-editor" class="rule-editor" hidden>
+      <input type="hidden" id="mw-id" value="">
+      <div class="rule-editor-row">
+        <label>Name<input id="mw-name" placeholder="e.g. Sunday patching"></label>
+        <label>Scope
+          <select id="mw-scope-type">
+            <option value="global">Global (all devices)</option>
+            <option value="client">Client</option>
+            <option value="site">Site</option>
+            <option value="group">Group</option>
+            <option value="device">Device</option>
+          </select>
+        </label>
+        <label id="mw-target-wrap" hidden>Target<select id="mw-scope-id"></select></label>
+        <label class="chk"><input type="checkbox" id="mw-enabled" checked> Enabled</label>
+      </div>
+      <div class="rule-editor-row">
+        <label>Start (your local time)<input type="datetime-local" id="mw-start"></label>
+        <label>End (your local time)<input type="datetime-local" id="mw-end"></label>
+        <label>Repeat
+          <select id="mw-recurrence">
+            <option value="none">Once</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+          </select>
+        </label>
+      </div>
+      <p class="muted small" id="mw-utc-hint"></p>
+      <div class="rule-editor-actions">
+        <button type="submit" class="btn-sm btn-primary">Save window</button>
+        <button type="button" class="btn-sm btn-ghost" id="mw-cancel">Cancel</button>
+        <span class="muted small" id="mw-msg"></span>
+      </div>
+    </form>
+    <?php endif; ?>
+  </section>
+</div>
 
 <script>
 (function () {
@@ -159,13 +177,24 @@ layout_header('Alerts', $user);
     } catch (e) { /* transient; next poll retries */ }
   }
 
+  function emptyBox(icon, text) {
+    const box = el('div', 'mp-empty');
+    box.appendChild(el('span', 'mp-empty-ico', icon));
+    box.appendChild(document.createTextNode(text));
+    return box;
+  }
+
   function renderAlerts() {
     const body = $('alerts-body');
     body.textContent = '';
     const list = data.alerts || [];
     if (!list.length) {
-      const tr = el('tr'); const td = el('td', 'muted', state === 'active' ? 'No active alerts. All clear.' : 'No alerts.');
-      td.colSpan = 6; tr.appendChild(td); body.appendChild(tr);
+      const tr = el('tr'); const td0 = el('td');
+      td0.colSpan = 6;
+      td0.appendChild(emptyBox('✅', state === 'active'
+        ? 'All clear — no active alerts right now.'
+        : 'No alerts in this view.'));
+      tr.appendChild(td0); body.appendChild(tr);
       return;
     }
     for (const a of list) {
@@ -186,9 +215,11 @@ layout_header('Alerts', $user);
   }
 
   function td(node) { const c = el('td'); c.appendChild(node); return c; }
-  function sevTag(sev) { return el('span', 'tag tag-sev-' + sev, sev); }
+  function titleCase(s) { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  function sevTag(sev) { return el('span', 'tag tag-sev-' + sev, titleCase(sev)); }
   function statusTag(a) {
-    const s = el('span', 'tag tag-st-' + a.status, a.status);
+    const lbl = { open: 'Open', acked: 'Acknowledged', resolved: 'Resolved' }[a.status] || titleCase(a.status);
+    const s = el('span', 'tag tag-st-' + a.status, lbl);
     if (a.status === 'acked' && a.acked_by) s.title = 'by ' + a.acked_by;
     return s;
   }
@@ -196,25 +227,62 @@ layout_header('Alerts', $user);
 
   async function act1(action, id) {
     const res = await post({ action, id });
-    if (res && res.ok) load();
+    if (res && res.ok) {
+      window.mpToast(action === 'ack' ? 'Acknowledged' : 'Resolved');
+      load();
+    }
   }
 
   /* ── Rules list ─────────────────────────────────────────────────────────── */
+  function metricByKey(key) {
+    for (const m of (data.metrics || [])) if (m.key === key) return m;
+    return null;
+  }
+
+  // "Warn when CPU stays above 90% for 10 minutes" — one plain sentence per threshold.
+  function ruleSentences(thresholds) {
+    const out = [];
+    for (const key of Object.keys(thresholds || {})) {
+      const t = thresholds[key] || {};
+      const m = metricByKey(key);
+      const label = m ? m.label : key;
+      const unit = (m && m.unit) ? (m.unit === '%' ? '%' : ' ' + m.unit) : '';
+      const mins = parseInt(t.for_min, 10) || 0;
+      const below = (t.op === 'lt' || t.op === 'lte');
+      const at = (t.op === 'eq');
+      const phrase = mins > 0
+        ? (at ? 'stays at' : below ? 'stays below' : 'stays above')
+        : (at ? 'is at' : below ? 'drops below' : 'goes above');
+      const dur = mins > 0 ? ' for ' + mins + ' minute' + (mins === 1 ? '' : 's') : '';
+      if (t.warning !== undefined && t.warning !== null)
+        out.push('Warn when ' + label + ' ' + phrase + ' ' + t.warning + unit + dur);
+      if (t.critical !== undefined && t.critical !== null)
+        out.push('Critical when ' + label + ' ' + phrase + ' ' + t.critical + unit + dur);
+    }
+    if (!out.length) out.push('No thresholds set');
+    return out;
+  }
+
   function renderRules() {
     const wrap = $('rules-list'); wrap.textContent = '';
     const rules = data.rules || [];
-    if (!rules.length) { wrap.appendChild(el('p', 'muted small', 'No custom rules — built-in defaults apply to every device.')); return; }
+    if (!rules.length) {
+      wrap.appendChild(emptyBox('🔔', 'No custom rules yet — Milepost’s built-in defaults are already watching every device. Add a rule to change when you’re warned.'));
+      return;
+    }
     const tbl = el('table', 'grid mini');
     const thead = el('thead'); const htr = el('tr');
-    ['Rule', 'Scope', 'Metrics', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
+    ['Rule', 'Scope', 'When to warn', 'Active', ''].forEach(h => htr.appendChild(el('th', null, h)));
     thead.appendChild(htr); tbl.appendChild(thead);
     const tb = el('tbody');
     for (const rule of rules) {
       const tr = el('tr');
       tr.appendChild(el('td', null, rule.name));
       tr.appendChild(el('td', 'muted', rule.scope_label));
-      tr.appendChild(el('td', 'muted small', Object.keys(rule.thresholds || {}).join(', ')));
-      tr.appendChild(el('td', null, rule.is_enabled ? 'yes' : 'no'));
+      const sen = el('td', 'small');
+      for (const line of ruleSentences(rule.thresholds)) sen.appendChild(el('div', null, line));
+      tr.appendChild(sen);
+      tr.appendChild(el('td', null, rule.is_enabled ? 'On' : 'Off'));
       const act = el('td');
       act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openEditor(rule)));
       act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this rule?')) post({ action: 'rule_delete', policy_id: rule.policy_id }).then(load); }));
@@ -308,18 +376,64 @@ layout_header('Alerts', $user);
     };
     if (params.scope_type !== 'global') params.scope_id = $('r-scope-id').value || '';
     const res = await post(params);
-    if (res && res.ok) { $('rule-editor').hidden = true; load(); }
+    if (res && res.ok) { $('rule-editor').hidden = true; window.mpToast('Saved'); load(); }
     else { $('rule-msg').textContent = (res && res.error) ? res.error : 'Save failed.'; }
   }
 
   /* ── Maintenance windows ────────────────────────────────────────────────── */
+  // A datetime-local value ("YYYY-MM-DDTHH:MM", the viewer's LOCAL time) → the exact same
+  // UTC string format the server already receives ("YYYY-MM-DDTHH:MM", interpreted as UTC).
+  function localToUtc(v) {
+    if (!v) return '';
+    const d = new Date(v);   // datetime-local values parse as local time
+    if (isNaN(d.getTime())) return '';
+    return d.toISOString().slice(0, 16);
+  }
+  // Stored UTC "YYYY-MM-DD HH:MM[:SS]" → local "YYYY-MM-DDTHH:MM" for a datetime-local input.
+  function utcToLocalInput(s) {
+    if (!s) return '';
+    const ms = Date.parse(s.replace(' ', 'T') + (s.length <= 16 ? ':00' : '') + 'Z');
+    if (isNaN(ms)) return '';
+    const d = new Date(ms);
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  // Display span for a stored UTC timestamp: carries data-utc (the storage convention marker)
+  // and shows the viewer's local time with the UTC original in the title — display only.
+  function utcSpan(s) {
+    const short = (s || '').slice(0, 16);
+    const sp = el('span', null, short);
+    if (!short) return sp;
+    sp.setAttribute('data-utc', short);
+    const ms = Date.parse(short.replace(' ', 'T') + ':00Z');
+    if (!isNaN(ms)) {
+      const d = new Date(ms);
+      sp.title = short + ' UTC';
+      sp.textContent = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+    return sp;
+  }
+  function updateUtcHint() {
+    const hint = $('mw-utc-hint');
+    if (!hint) return;
+    const s = localToUtc($('mw-start').value), e = localToUtc($('mw-end').value);
+    hint.textContent = (s || e)
+      ? 'Stored as UTC: ' + (s ? s.replace('T', ' ') : '—') + ' → ' + (e ? e.replace('T', ' ') : '—')
+      : '';
+  }
+
   function renderWindows() {
     const wrap = $('mw-list'); wrap.textContent = '';
     const wins = data.windows || [];
-    if (!wins.length) { wrap.appendChild(el('p', 'muted small', 'No maintenance windows.')); return; }
+    if (!wins.length) {
+      wrap.appendChild(emptyBox('🌙', ADMIN
+        ? 'No maintenance windows. Add one to silence alerts during planned work.'
+        : 'No maintenance windows — alerts are never silenced by a schedule right now.'));
+      return;
+    }
     const tbl = el('table', 'grid mini');
     const thead = el('thead'), htr = el('tr');
-    ['Name', 'Scope', 'When (UTC)', 'Repeat', 'Status', ''].forEach(h => htr.appendChild(el('th', null, h)));
+    ['Name', 'Scope', 'When', 'Repeat', 'Status', ''].forEach(h => htr.appendChild(el('th', null, h)));
     thead.appendChild(htr); tbl.appendChild(thead);
     const tb = el('tbody');
     const repeatLbl = { none: 'Once', daily: 'Daily', weekly: 'Weekly' };
@@ -327,12 +441,16 @@ layout_header('Alerts', $user);
       const tr = el('tr');
       tr.appendChild(el('td', null, w.name));
       tr.appendChild(el('td', 'muted', w.scope_label));
-      tr.appendChild(el('td', 'muted small', (w.starts_at || '').slice(0, 16) + ' → ' + (w.ends_at || '').slice(0, 16)));
+      const whenTd = el('td', 'muted small');
+      whenTd.appendChild(utcSpan(w.starts_at));
+      whenTd.appendChild(document.createTextNode(' → '));
+      whenTd.appendChild(utcSpan(w.ends_at));
+      tr.appendChild(whenTd);
       tr.appendChild(el('td', 'muted', repeatLbl[w.recurrence] || w.recurrence));
       const stTd = el('td');
-      if (!w.is_enabled)     stTd.appendChild(el('span', 'tag tag-st-resolved', 'off'));
-      else if (w.active_now) stTd.appendChild(el('span', 'tag tag-sev-info', 'active'));
-      else                   stTd.appendChild(el('span', 'tag tag-st-acked', 'scheduled'));
+      if (!w.is_enabled)     stTd.appendChild(el('span', 'tag tag-st-resolved', 'Off'));
+      else if (w.active_now) stTd.appendChild(el('span', 'tag tag-sev-info', 'Active now'));
+      else                   stTd.appendChild(el('span', 'tag tag-st-acked', 'Scheduled'));
       tr.appendChild(stTd);
       const act = el('td');
       if (ADMIN) {
@@ -362,8 +480,9 @@ layout_header('Alerts', $user);
     $('mw-scope-type').value = w ? w.scope_type : 'global';
     $('mw-enabled').checked = w ? !!w.is_enabled : true;
     $('mw-recurrence').value = w ? w.recurrence : 'none';
-    $('mw-start').value = w ? (w.starts_at || '').slice(0, 16).replace(' ', 'T') : '';
-    $('mw-end').value = w ? (w.ends_at || '').slice(0, 16).replace(' ', 'T') : '';
+    $('mw-start').value = w ? utcToLocalInput(w.starts_at) : '';
+    $('mw-end').value = w ? utcToLocalInput(w.ends_at) : '';
+    updateUtcHint();
     fillWindowTargets();
     if (w && w.scope_id) $('mw-scope-id').value = w.scope_id;
     $('mw-editor').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -371,8 +490,9 @@ layout_header('Alerts', $user);
 
   async function saveWindow(e) {
     e.preventDefault();
-    const start = $('mw-start').value, end = $('mw-end').value;
-    if (!start || !end) { $('mw-msg').textContent = 'Set a start and end time (UTC).'; return; }
+    // Convert the LOCAL datetime-local values to UTC in the exact format the server already receives.
+    const start = localToUtc($('mw-start').value), end = localToUtc($('mw-end').value);
+    if (!start || !end) { $('mw-msg').textContent = 'Set a start and end time.'; return; }
     const params = {
       action: 'mw_save',
       id: $('mw-id').value || '',
@@ -385,11 +505,17 @@ layout_header('Alerts', $user);
     };
     if (params.scope_type !== 'global') params.scope_id = $('mw-scope-id').value || '';
     const res = await post(params);
-    if (res && res.ok) { $('mw-editor').hidden = true; load(); }
+    if (res && res.ok) { $('mw-editor').hidden = true; window.mpToast('Saved'); load(); }
     else { $('mw-msg').textContent = (res && res.error) ? res.error : 'Save failed.'; }
   }
 
   // Wire up
+  $('section-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    for (const x of $('section-tabs').children) x.classList.remove('is-on');
+    b.classList.add('is-on');
+    for (const s of document.querySelectorAll('.seg-switched')) s.hidden = (s.dataset.section !== b.dataset.section);
+  });
   $('filter-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn'); if (!b) return;
     for (const x of $('filter-tabs').children) x.classList.remove('is-on');
@@ -405,6 +531,8 @@ layout_header('Alerts', $user);
     $('mw-cancel').addEventListener('click', () => { $('mw-editor').hidden = true; });
     $('mw-scope-type').addEventListener('change', fillWindowTargets);
     $('mw-editor').addEventListener('submit', saveWindow);
+    $('mw-start').addEventListener('input', updateUtcHint);
+    $('mw-end').addEventListener('input', updateUtcHint);
   }
 
   load();

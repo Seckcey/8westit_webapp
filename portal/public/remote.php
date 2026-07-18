@@ -13,7 +13,7 @@ $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
 if (!$agent['rustdesk_id']) {
-    layout_header('Remote', $user);
+    layout_header('Connect', $user);
     echo '<div class="alert alert-info">Remote access is still being set up on this computer — '
        . 'it usually finishes within about 10 minutes of install. Check back shortly.</div>';
     echo '<p><a class="btn-ghost" href="agent.php?id=' . $id . '">&larr; Back</a></p>';
@@ -31,7 +31,7 @@ $rdStatus = json_decode((string)($agent['rustdesk_status_json'] ?? ''), true);
 $rdStatus = is_array($rdStatus) ? $rdStatus : null;
 $rdProv   = $rdStatus ? (string)($rdStatus['provision_status'] ?? '') : '';
 
-layout_header('Remote · ' . ($agent['display_name'] ?: $agent['hostname']), $user);
+layout_header('Connect · ' . ($agent['display_name'] ?: $agent['hostname']), $user);
 ?>
 <?php if (!$online): ?>
   <div class="alert alert-warning">This computer hasn't checked in since
@@ -45,38 +45,54 @@ layout_header('Remote · ' . ($agent['display_name'] ?: $agent['hostname']), $us
     Use “Repair remote-access credentials” on the <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
 <?php elseif ($rdProv === 'legacy'): ?>
   <div class="alert alert-info">This password was stored by an older agent before apply-verification
-    existed. If RustDesk says “Wrong password”, run “Repair remote-access credentials” on the
-    <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
+    existed. If the remote-desktop app says “Wrong password”, run “Repair remote-access credentials”
+    on the <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
 <?php endif; ?>
 <div class="page-head">
-  <h2>Remote In — <?= e($agent['display_name'] ?: $agent['hostname']) ?></h2>
+  <h2>Connect · <?= e($agent['display_name'] ?: $agent['hostname']) ?></h2>
   <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Back</a>
 </div>
+<p class="page-sub">Open a remote-desktop session to see and control this computer’s screen.</p>
 
 <section class="card remote-card">
-  <p>Connect using the RustDesk client (configured for your 8 West relay). Click <b>Launch</b>,
-     or open RustDesk and enter the ID below.</p>
+  <p>Click <b>Connect to this computer</b> to open a remote-desktop session, or enter the ID and
+     password below in the remote-desktop app.</p>
 
   <div class="creds">
     <div class="cred">
-      <label>RustDesk ID</label>
+      <label>Device ID</label>
       <div class="copy-row"><code id="rd-id"><?= e($agent['rustdesk_id']) ?></code>
         <button class="btn-sm btn-ghost" data-copy="rd-id">Copy</button></div>
     </div>
     <div class="cred">
       <label>Password (unattended)</label>
-      <div class="copy-row"><code id="rd-pass"><?= e($agent['rustdesk_pass'] ?: '— set on agent —') ?></code>
-        <button class="btn-sm btn-ghost" data-copy="rd-pass">Copy</button></div>
+      <?php if ($agent['rustdesk_pass']): ?>
+      <div class="copy-row">
+        <span class="mp-secret" data-hidden="1"><code id="rd-pass" data-secret="<?= e($agent['rustdesk_pass']) ?>">••••••••</code>
+          <button type="button" class="btn-sm btn-ghost" data-reveal="rd-pass">Reveal</button></span>
+        <span id="rd-pass-copy" hidden><?= e($agent['rustdesk_pass']) ?></span>
+        <button class="btn-sm btn-ghost" data-copy="rd-pass-copy">Copy</button></div>
+      <?php else: ?>
+      <div class="copy-row"><span class="muted">Not set yet — it’s applied on the computer itself.</span></div>
+      <?php endif; ?>
     </div>
   </div>
 
   <p style="margin-top:18px">
-    <a class="btn-primary btn-lg" href="<?= e($rdUri) ?>">Launch RustDesk</a>
+    <a class="btn-primary btn-lg" href="<?= e($rdUri) ?>">Connect to this computer</a>
   </p>
   <p class="muted small">
-    The “Launch” link opens your installed RustDesk client. If nothing happens, open RustDesk
-    manually and paste the ID. Don’t have it? Download from
-    <a href="https://rustdesk.com/" target="_blank" rel="noopener">rustdesk.com</a> and point it at your relay.
+    The button opens the remote-desktop app already installed on your machine. If nothing happens,
+    see “Using the remote-desktop app” below.
   </p>
+
+  <details class="mp-adv">
+    <summary>Using the remote-desktop app</summary>
+    <p>Remote sessions use the <b>RustDesk</b> client, configured for your 8 West relay. If the
+       Connect button does nothing, open RustDesk manually and paste the Device ID above. Don’t have
+       it installed? Download it from
+       <a href="https://rustdesk.com/" target="_blank" rel="noopener">rustdesk.com</a> and point it
+       at your relay.</p>
+  </details>
 </section>
 <?php layout_footer();

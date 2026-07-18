@@ -161,7 +161,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'winget_scan\',\'\')')
             ->execute([$id, $user['id']]);
         audit((int)$user['id'], $id, 'winget_scan', '');
-        $_SESSION['mp_flash'] = ['ok', 'winget scan queued — results appear within a minute.'];
+        $_SESSION['mp_flash'] = ['ok', 'App update scan queued — results appear within a minute.'];
     } elseif ($action === 'winget_install') {
         // Upgrade selected third-party apps (DESTRUCTIVE → admin-only; the human click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
@@ -398,7 +398,7 @@ $render_pagehead = function () use ($online, $agent, $id): void {
     <a class="btn-ghost" href="index.php">&larr; Back</a>
   </div>
 </div>
-<p class="muted small">Current status, remote access, updates, and recent activity for this computer.</p>
+<p class="page-sub">Everything about this computer — live health, updates, apps, and actions.</p>
 <?php
 };
 
@@ -490,7 +490,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
     <div class="alert alert-info">Patch management is turned off for this Milepost installation.
       <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to collect Windows Update status.</span></div>
   <?php elseif (!$patch): ?>
-    <p class="muted">No scan reported yet — a patch-capable agent (v1.2.0+) reports within a minute of check-in.</p>
+    <p class="muted">No scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <span class="pill"><b><?= $pPending === 0 ? 'Up to date' : $pPending . ' pending' ?></b></span>
@@ -583,7 +583,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <div class="alert alert-info">Third-party app updates are turned off for this Milepost installation.
       <span class="muted small">Administrator: enable <code>winget.enabled</code> in <code>config.php</code> to collect app-upgrade status.</span></div>
   <?php elseif (!$wg): ?>
-    <p class="muted">No winget scan reported yet — a winget-capable agent (v1.5.0+) reports within a minute of check-in.</p>
+    <p class="muted">No app-update scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <span class="pill"><b><?= count($wgList) === 0 ? 'All apps up to date' : count($wgList) . ' upgrade' . (count($wgList) === 1 ? '' : 's') . ' available' ?></b></span>
@@ -609,8 +609,8 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
         </table>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-primary" onclick="return confirm('Upgrade the selected apps on this device now? Runs in the background via winget.');">Upgrade selected</button>
-            <span class="muted small">winget runs in machine context (LocalSystem); user-scoped installs may not appear.</span>
+            <button class="btn-sm btn-primary" onclick="return confirm('Upgrade the selected apps on this device now? Updates run in the background.');">Upgrade selected</button>
+            <span class="muted small">App updates run as the system account; apps installed for a single user only may not appear.</span>
           </div>
         <?php else: ?>
           <p class="muted small" style="margin-top:10px">Only admins can upgrade apps.</p>
@@ -782,8 +782,8 @@ $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
       <label>Type
         <select name="job_type" id="job_type">
           <option value="powershell">PowerShell</option>
-          <option value="cmd">CMD</option>
-          <option value="restart">Restart computer</option>
+          <option value="cmd">Command Prompt</option>
+          <option value="restart">Restart this computer</option>
         </select>
       </label>
       <label id="payload_wrap">Command
@@ -841,9 +841,9 @@ $render_recent = function () use ($id, $jobRows): void {
     <?php foreach ($jobRows as $j): ?>
       <tr data-job="<?= (int)$j['id'] ?>">
         <td><?= (int)$j['id'] ?></td>
-        <td><?= e($j['job_type']) ?></td>
-        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e($j['status']) ?></span></td>
-        <td><?= $j['exit_code'] === null ? '—' : (int)$j['exit_code'] ?></td>
+        <td><?= e(mp_job_type_label((string)$j['job_type'])) ?></td>
+        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e(mp_job_status_label((string)$j['status'])) ?></span></td>
+        <td><?php if ($j['exit_code'] === null): ?>—<?php elseif ((int)$j['exit_code'] === 0): ?><span class="tag tag-done">✓</span><?php else: ?>✗ <?= (int)$j['exit_code'] ?><?php endif; ?></td>
         <td class="muted"><?= e(time_ago($j['created_at'])) ?></td>
         <td><?php if ($j['output'] !== null && $j['output'] !== ''): ?>
           <details><summary>view</summary><pre class="out"><?= e($j['output']) ?></pre></details>

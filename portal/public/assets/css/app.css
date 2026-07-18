@@ -52,11 +52,17 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--surface-
   background:var(--red);color:#fff;font-weight:800;font-size:20px;box-shadow:0 6px 16px -8px rgba(196,30,42,.6)}
 .brand-name{font-weight:700;line-height:1.05}
 .brand-name small{display:block;font-weight:400;font-size:.7rem;color:var(--mist)}
-.topnav{display:flex;align-items:center;gap:18px}
-.topnav a{color:var(--mist);transition:color .15s ease}
+.topnav{display:flex;align-items:center;gap:14px}
+.topnav a{display:inline-flex;align-items:center;gap:10px;color:var(--mist);transition:color .15s ease,background .15s ease}
 .topnav a:hover{color:#fff;text-decoration:none}
 .topnav .who{color:#fff;font-weight:600}
 .topnav a.who:hover{color:var(--mist);text-decoration:none}
+.nav-ico{width:19px;height:19px;flex:0 0 auto;opacity:.9}
+.nav-txt{min-width:0}
+.nav-sec{display:block;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.09em;
+  color:rgba(201,214,232,.55);padding:14px 10px 4px;user-select:none}
+.who-avatar{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;flex:0 0 auto;
+  background:rgba(255,255,255,.16);color:#fff;font-size:.78rem;font-weight:700}
 .row-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .row-actions form{margin:0}
 
@@ -238,7 +244,7 @@ label.check input{width:auto;margin-top:3px}
 /* alerts */
 .nav-alerts{display:inline-flex;align-items:center;gap:6px}
 .nav-badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);
-  background:var(--red);color:#fff;font-size:.7rem;font-weight:700;line-height:1}
+  background:var(--red);color:#fff;font-size:.7rem;font-weight:700;line-height:1;margin-left:auto}
 .seg{display:inline-flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-pill);padding:3px}
 .seg-btn{border:0;background:transparent;color:var(--slate);border-radius:var(--r-pill);padding:5px 15px;font-size:.82rem;
   font-weight:600;cursor:pointer;font-family:inherit;transition:background .15s ease,color .15s ease}
@@ -422,3 +428,81 @@ html[data-theme="dark"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162
 .term-text{margin:4px 0 0;white-space:pre-wrap;word-break:break-word;color:#c9d6ec;font-family:ui-monospace,Consolas,monospace}
 .term-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .term-input{flex:1;min-width:220px;font-family:ui-monospace,Consolas,monospace}
+
+/* ══ Phase 5.3 — UI redesign: desktop sidebar app shell ═══════════════════════════════════════
+   SAME DOM as the mobile topbar (header.topbar > .brand, #nav-toggle, nav#topnav): at >=781px the
+   CSS re-lays it out as a fixed-height left rail. No JS involvement — the hamburger contract and
+   every nav id/ARIA attribute is untouched, and <=780px keeps the existing topbar + dropdown. */
+@media(min-width:781px){
+  body{display:grid;grid-template-columns:246px minmax(0,1fr);grid-template-rows:1fr auto;min-height:100vh}
+  .topbar{grid-column:1;grid-row:1/-1;position:sticky;top:0;height:100vh;overflow-y:auto;
+    display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;
+    padding:20px 14px 16px;box-shadow:none;border-right:1px solid rgba(255,255,255,.06);
+    background:linear-gradient(180deg,var(--navy-900) 0%,#091733 60%,#081124 100%)}
+  main.container{grid-column:2;grid-row:1;width:100%}
+  .foot{grid-column:2;grid-row:2}
+  .brand{padding:0 8px 16px;border-bottom:1px solid rgba(255,255,255,.09);margin-bottom:8px}
+  .brand-logo{height:36px}
+  .topnav{flex:1;min-height:0;display:flex;flex-direction:column;align-items:stretch;gap:2px}
+  .topnav>a{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:10px;
+    color:var(--mist);font-weight:600;font-size:.93rem;line-height:1.25}
+  .topnav>a:hover{background:rgba(255,255,255,.07);color:#fff;text-decoration:none}
+  .topnav>a.active{background:rgba(255,255,255,.13);color:#fff}
+  .topnav>a.active .nav-ico{color:var(--blue-light);opacity:1}
+  .topnav .who{margin-top:auto;border-top:1px solid rgba(255,255,255,.09);padding-top:14px;border-radius:0}
+  .topnav .who:hover{background:transparent;color:#fff}
+  .topnav .nav-signout{display:flex;justify-content:center;margin-top:8px;background:rgba(255,255,255,.06);
+    border-color:rgba(255,255,255,.16);color:var(--mist);box-shadow:none}
+  .topnav .nav-signout:hover{background:rgba(255,255,255,.12);color:#fff}
+}
+
+/* ══ Phase 5.3 — shared clarity components ══ */
+/* page subtitle under the h2 — one plain sentence saying what the page is for */
+.page-sub{color:var(--slate);font-size:.92rem;margin:-14px 0 20px}
+
+/* skeleton shimmer for content still loading (replaces bare "Loading…" text) */
+.mp-skel{position:relative;overflow:hidden;display:inline-block;min-width:70px;min-height:.95em;
+  border-radius:6px;background:var(--surface-2);color:transparent!important;vertical-align:middle}
+.mp-skel::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
+  animation:mp-shimmer 1.3s infinite}
+html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.09),transparent)}
+@media (prefers-color-scheme: dark){html[data-theme="system"] .mp-skel::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.09),transparent)}}
+@keyframes mp-shimmer{100%{transform:translateX(100%)}}
+
+/* toast confirmation (auto-dismissing; appended by mpToast in app.js) */
+.mp-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(8px);z-index:300;
+  background:var(--ink);color:var(--bg-light);padding:11px 20px;border-radius:var(--r-pill);
+  font-weight:600;font-size:.9rem;box-shadow:var(--shadow);opacity:0;pointer-events:none;
+  transition:opacity .22s ease,transform .22s ease;max-width:88vw}
+.mp-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* masked secret with an explicit Reveal step (remote password, enrollment keys) */
+.mp-secret{display:inline-flex;align-items:center;gap:8px}
+.mp-secret code{letter-spacing:.08em}
+.mp-secret[data-hidden="1"] code{letter-spacing:.18em}
+
+/* status chips reuse the tag taxonomy; give every tag a subtle uniform shape upgrade */
+.tag{display:inline-flex;align-items:center;gap:5px;line-height:1.5}
+
+/* tables: soften header + row rhythm slightly (same classes, no structural change) */
+.grid thead th{font-weight:700}
+.grid td .btn-sm{vertical-align:middle}
+
+/* client-folder online-fraction bar (dashboard folder summaries) */
+.folder-bar{flex:1 1 110px;max-width:150px;height:5px;border-radius:var(--r-pill);background:var(--line);overflow:hidden}
+.folder-bar-fill{display:block;height:100%;border-radius:var(--r-pill);background:var(--green)}
+
+/* .seg tab strips built from links (automation sub-pages): anchors behave like the buttons */
+.seg a.seg-btn{display:inline-flex;align-items:center;color:var(--slate)}
+.seg a.seg-btn:hover{text-decoration:none;color:var(--ink)}
+.seg a.seg-btn.is-on{color:var(--ink)}
+
+/* card grid for stat summaries (dashboard/clients) — auto-fills, collapses gracefully */
+.mp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0}
+.mp-stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);
+  padding:14px 16px;box-shadow:var(--shadow-sm)}
+.mp-stat-label{color:var(--slate);font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+.mp-stat-val{font-size:1.55rem;font-weight:700;letter-spacing:-.01em;margin-top:2px}
+.mp-stat-val small{font-size:.9rem;color:var(--slate);font-weight:600}
+

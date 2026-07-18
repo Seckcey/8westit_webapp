@@ -4,7 +4,8 @@ require_once __DIR__ . '/../lib/render.php';
 enforce_https();
 $user = require_login();
 
-$flash = '';
+// PRG: read + clear the typed flash from the last POST. ['ok'|'err', msg] or null.
+$flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
@@ -14,11 +15,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $key   = bin2hex(random_bytes(32));
         db()->prepare('INSERT INTO enrollment_keys (client_id, label, key_value) VALUES (?,?,?)')
             ->execute([$cid, $label, $key]);
-        $flash = 'Key created.';
+        $_SESSION['mp_flash'] = ['ok', 'Key created.'];
     } elseif ($action === 'toggle') {
         db()->prepare('UPDATE enrollment_keys SET is_active = 1 - is_active WHERE id=?')
             ->execute([(int)($_POST['id'] ?? 0)]);
     }
+    // Post/Redirect/Get — a refresh/Back can't re-run the action.
+    header('Location: enroll-keys.php');
+    exit;
 }
 
 $keys = db()->query(
@@ -31,17 +35,25 @@ $baseUrl = cfg('base_url', '');
 layout_header('Agents & Keys', $user);
 ?>
 <div class="page-head"><h2>Agents &amp; Enrollment Keys</h2></div>
-<?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
+<p class="page-sub">Create and manage the keys that let a new computer join Milepost.</p>
+<div class="mp-panel is-warn">This is the advanced enrollment page. For the normal guided flow, use
+  <a href="deploy.php">Add Computers</a>.</div>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
   <h3>How enrollment works</h3>
   <ol class="steps">
     <li>Create an enrollment key (optionally tied to a client).</li>
-    <li>Build the agent MSI with that key baked in (see <code>agent/build-agent.ps1</code>),
-        or pass it at install time:
-        <code>msiexec /i EightWestAgent.msi ENROLLKEY=&lt;key&gt; PORTAL=<?= e($baseUrl) ?></code></li>
-    <li>Install on the client PC. It appears on the Dashboard within ~1 minute.</li>
+    <li>Install the agent on the computer using that key — the guided flow on
+        <a href="deploy.php">Add Computers</a> handles this for you.</li>
+    <li>The computer appears on the Dashboard within about a minute.</li>
   </ol>
+  <details class="mp-adv">
+    <summary>Manual install (advanced)</summary>
+    <p>Build the agent MSI with the key baked in (see <code>agent/build-agent.ps1</code>),
+       or pass it at install time:</p>
+    <p><code>msiexec /i EightWestAgent.msi ENROLLKEY=&lt;key&gt; PORTAL=<?= e($baseUrl) ?></code></p>
+  </details>
 </section>
 
 <section class="card">
@@ -70,8 +82,10 @@ layout_header('Agents & Keys', $user);
       <tr>
         <td><?= e($k['label'] ?: '—') ?></td>
         <td><?= e($k['client_name'] ?? 'Any') ?></td>
-        <td><code class="key" id="k<?= (int)$k['id'] ?>"><?= e($k['key_value']) ?></code>
-            <button class="btn-sm btn-ghost" data-copy="k<?= (int)$k['id'] ?>">Copy</button></td>
+        <td><span class="mp-secret" data-hidden="1"><code class="key" id="k<?= (int)$k['id'] ?>" data-secret="<?= e($k['key_value']) ?>">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</code>
+              <button type="button" class="btn-sm btn-ghost" data-reveal="k<?= (int)$k['id'] ?>">Reveal</button></span>
+            <span id="kv<?= (int)$k['id'] ?>" hidden><?= e($k['key_value']) ?></span>
+            <button type="button" class="btn-sm btn-ghost" data-copy="kv<?= (int)$k['id'] ?>">Copy</button></td>
         <td><?= $k['is_active'] ? '<span class="tag tag-done">active</span>' : '<span class="tag">disabled</span>' ?></td>
         <td class="muted"><?= e(time_ago($k['created_at'])) ?></td>
         <td>

@@ -103,9 +103,10 @@ $keys = db()->query(
       ORDER BY k.is_active DESC, k.created_at DESC'
 )->fetchAll();
 $csrf = csrf_token();
-layout_header('Agent Deployment', $user);
+layout_header('Add Computers', $user);
 ?>
-<div class="page-head"><h2>Agent Deployment</h2></div>
+<div class="page-head"><h2>Add Computers</h2></div>
+<p class="page-sub">Create a download link and run it on the computer you want to manage.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if ($newReady): $url = $newUrl; ?>
@@ -178,23 +179,26 @@ layout_header('Agent Deployment', $user);
 <section class="card">
   <h3>Deployments</h3>
   <table class="grid">
-    <thead><tr><th>Client</th><th>Site</th><th>Options</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
+    <thead><tr><th>Client · Site</th><th>Installer</th><th>Status</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($keys as $k):
         $url = $deployLink((int)$k['id'], (string)$k['key_value']);
         $expd = !empty($k['expires_at']);
         $expired = $expd && strtotime($k['expires_at'] . ' UTC') < time(); ?>
       <tr class="<?= $k['is_active'] ? '' : 'row-off' ?>">
-        <td><?= e($k['client_name'] ?? '—') ?></td>
-        <td><?= e($k['site'] ?: '—') ?></td>
+        <td><strong><?= e($k['client_name'] ?? '—') ?></strong><?php if ($k['site'] !== '' && $k['site'] !== null): ?> · <?= e($k['site']) ?><?php endif; ?></td>
         <td class="small muted">
-          <?= ((int)($k['bundle_rustdesk'] ?? 1) === 1) ? 'Full (RustDesk)' : 'Lite' ?>
+          <?= ((int)($k['bundle_rustdesk'] ?? 1) === 1) ? 'Includes remote support' : 'Small installer (no remote support)' ?>
           <?php if (!empty($k['name_prefix'])): ?> · prefix <code><?= e($k['name_prefix']) ?></code><?php endif; ?>
-          <?php if ($expd): ?> · <?= $expired ? '<span class="tag tag-error">expired</span>' : 'expires ' . e(date('M j', strtotime($k['expires_at'].' UTC'))) ?><?php endif; ?>
-          <?php if (!$k['is_active']): ?> · <span class="tag">disabled</span><?php endif; ?>
+          <?php if ($expd && !$expired): ?> · expires <?= e(date('M j', strtotime($k['expires_at'].' UTC'))) ?><?php endif; ?>
+        </td>
+        <td>
+          <?php if ($expired): ?><span class="tag tag-expired">Expired</span>
+          <?php elseif (!$k['is_active']): ?><span class="tag">Disabled</span>
+          <?php else: ?><span class="tag tag-done">Active</span><?php endif; ?>
         </td>
         <td><?= (int)($k['use_count'] ?? 0) ?></td>
-        <td><code class="key" id="u<?= (int)$k['id'] ?>"><?= e($url) ?></code>
+        <td><span id="u<?= (int)$k['id'] ?>" hidden><?= e($url) ?></span>
             <button class="btn-sm btn-ghost" data-copy="u<?= (int)$k['id'] ?>">Copy</button></td>
         <td><button class="btn-sm btn-ghost qr-btn" data-url="<?= e($url) ?>">QR</button></td>
         <td>
@@ -208,7 +212,7 @@ layout_header('Agent Deployment', $user);
         </td>
       </tr>
     <?php endforeach; ?>
-    <?php if (!$keys): ?><tr><td colspan="7" class="muted">No deployments yet.</td></tr><?php endif; ?>
+    <?php if (!$keys): ?><tr><td colspan="7"><div class="mp-empty">No download links yet — create the first one above.</div></td></tr><?php endif; ?>
     </tbody>
   </table>
 </section>

@@ -4,7 +4,7 @@ require_once __DIR__ . '/../lib/render.php';
 enforce_https();
 $user = require_admin();
 
-$flash = ''; $err = '';
+$flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);   // ['ok'|'err', msg] or null
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
@@ -15,47 +15,50 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $role     = ($_POST['role'] ?? 'tech') === 'admin' ? 'admin' : 'tech';
         $pass     = (string)($_POST['password'] ?? '');
         if ($username === '' || !preg_match('/^[A-Za-z0-9._-]{3,64}$/', $username)) {
-            $err = 'Username must be 3–64 chars (letters, numbers, . _ -).';
+            $_SESSION['mp_flash'] = ['err', 'Username must be 3–64 chars (letters, numbers, . _ -).'];
         } elseif (strlen($pass) < 10) {
-            $err = 'Password must be at least 10 characters.';
+            $_SESSION['mp_flash'] = ['err', 'Password must be at least 10 characters.'];
         } else {
             try {
                 $hash = password_hash($pass, PASSWORD_DEFAULT);
                 db()->prepare('INSERT INTO users (username, password_hash, full_name, role) VALUES (?,?,?,?)')
                     ->execute([$username, $hash, $fullname, $role]);
                 audit((int)$user['id'], null, 'user_add', "username=$username role=$role");
-                $flash = "User '$username' created.";
+                $_SESSION['mp_flash'] = ['ok', "User '$username' created."];
             } catch (PDOException $e) {
-                $err = 'That username already exists.';
+                $_SESSION['mp_flash'] = ['err', 'That username already exists.'];
             }
         }
     } elseif ($action === 'toggle') {
         $id = (int)($_POST['id'] ?? 0);
-        if ($id === (int)$user['id']) { $err = "You can't deactivate your own account."; }
+        if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't deactivate your own account."]; }
         else {
             // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
             $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
             db()->prepare('UPDATE users SET is_active=? WHERE id=?')->execute([$to, $id]);
-            $flash = 'Updated.';
+            $_SESSION['mp_flash'] = ['ok', 'Updated.'];
         }
     } elseif ($action === 'reset') {
         $id = (int)($_POST['id'] ?? 0);
         $pass = (string)($_POST['password'] ?? '');
-        if (strlen($pass) < 10) { $err = 'New password must be at least 10 characters.'; }
+        if (strlen($pass) < 10) { $_SESSION['mp_flash'] = ['err', 'New password must be at least 10 characters.']; }
         else {
             set_password($id, $pass);
             audit((int)$user['id'], null, 'password_reset', "user_id=$id");
-            $flash = 'Password reset.';
+            $_SESSION['mp_flash'] = ['ok', 'Password reset.'];
         }
     } elseif ($action === 'delete') {
         $id = (int)($_POST['id'] ?? 0);
-        if ($id === (int)$user['id']) { $err = "You can't delete your own account."; }
+        if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't delete your own account."]; }
         else {
             db()->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
             audit((int)$user['id'], null, 'user_delete', "user_id=$id");
-            $flash = 'User deleted.';
+            $_SESSION['mp_flash'] = ['ok', 'User deleted.'];
         }
     }
+    // PRG — redirect to a clean GET so a refresh or Back can't repeat the action.
+    header('Location: users.php');
+    exit;
 }
 
 $users = db()->query('SELECT * FROM users ORDER BY role, username')->fetchAll();
@@ -63,9 +66,8 @@ $csrf = csrf_token();
 layout_header('Users', $user);
 ?>
 <div class="page-head"><h2>Users &amp; Techs</h2></div>
-<p class="muted small">People who can sign in to Milepost. Admins can manage everything; technicians can view devices and run approved actions.</p>
-<?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
-<?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
+<p class="page-sub">Who on your team can sign in, and what they're allowed to do.</p>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
   <h3>Add a user</h3>
@@ -76,26 +78,29 @@ layout_header('Users', $user);
     <label>Full name<input name="full_name" placeholder="Jane Smith"></label>
     <label>Role
       <select name="role">
-        <option value="tech">Tech</option>
-        <option value="admin">Admin</option>
+        <option value="tech">Technician</option>
+        <option value="admin">Administrator</option>
       </select>
     </label>
-    <label>Password <small>(10+)</small><input type="password" name="password" required></label>
+    <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
     <button class="btn-primary">Create</button>
   </form>
-  <p class="muted small">Admins can manage users and keys. Techs can use the dashboard, run commands, and remote in.</p>
+  <p class="muted small">Administrators can manage users, keys, and settings. Technicians can use the dashboard, run approved actions, and connect to devices.</p>
 </section>
 
 <section class="card">
   <table class="grid">
     <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
     <tbody>
-    <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; ?>
+    <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>
       <tr>
         <td><?= e($u['username']) ?><?= $self ? ' <span class="tag">you</span>' : '' ?></td>
         <td><?= e($u['full_name'] ?: '—') ?></td>
-        <td><?= e($u['role']) ?></td>
-        <td><?= $u['is_active'] ? '<span class="tag tag-done">active</span>' : '<span class="tag">disabled</span>' ?></td>
+        <td>
+          <?= $isAdminRole ? 'Administrator' : 'Technician' ?>
+          <div class="small muted"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view devices and run approved actions' ?></div>
+        </td>
+        <td><?= $u['is_active'] ? '<span class="tag tag-done">Active</span>' : '<span class="tag">Disabled</span>' ?></td>
         <td class="muted"><?= e($u['last_login_at'] ? time_ago($u['last_login_at']) : 'never') ?></td>
         <td>
           <div class="row-actions">
@@ -108,22 +113,30 @@ layout_header('Users', $user);
                 <button class="btn-sm btn-ghost"><?= $u['is_active'] ? 'Disable' : 'Enable' ?></button>
               </form>
             <?php endif; ?>
-            <form method="post" onsubmit="return setReset(this);">
-              <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-              <input type="hidden" name="action" value="reset">
-              <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-              <input type="hidden" name="password" value="">
-              <button class="btn-sm btn-ghost">Reset password</button>
-            </form>
+            <button type="button" class="btn-sm btn-ghost" data-reset-toggle="<?= (int)$u['id'] ?>">Reset password</button>
             <?php if (!$self): ?>
-              <form method="post" onsubmit="return confirm('Delete this user?');">
+              <form method="post">
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-                <button class="btn-sm btn-danger">Delete</button>
+                <button class="btn-sm btn-danger" data-confirm-delete>Delete</button>
               </form>
             <?php endif; ?>
           </div>
+        </td>
+      </tr>
+      <tr class="reset-row" id="reset-row-<?= (int)$u['id'] ?>" hidden>
+        <td colspan="6">
+          <form method="post" class="inline-form" autocomplete="off">
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="reset">
+            <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+            <label>New password for <?= e($u['username']) ?> <small>(10+ characters)</small>
+              <input type="password" name="password" minlength="10" required autocomplete="new-password">
+            </label>
+            <button class="btn-sm btn-primary">Save</button>
+            <button type="button" class="btn-sm btn-ghost" data-reset-cancel>Cancel</button>
+          </form>
         </td>
       </tr>
     <?php endforeach; ?>
@@ -132,12 +145,37 @@ layout_header('Users', $user);
 </section>
 
 <script>
-function setReset(form){
-  var pw = prompt('Enter a new password for this user (10+ characters):');
-  if (pw === null) return false;
-  if (pw.length < 10) { alert('Password must be at least 10 characters.'); return false; }
-  form.password.value = pw;
-  return true;
-}
+document.addEventListener('click', function (ev) {
+  var t = ev.target.closest('[data-reset-toggle]');
+  if (t) {
+    var row = document.getElementById('reset-row-' + t.getAttribute('data-reset-toggle'));
+    if (!row) return;
+    var wasHidden = row.hidden;
+    document.querySelectorAll('.reset-row').forEach(function (r) { r.hidden = true; });
+    row.hidden = !wasHidden;
+    if (!row.hidden) {
+      var inp = row.querySelector('input[type="password"]');
+      if (inp) inp.focus();
+    }
+    return;
+  }
+  var c = ev.target.closest('[data-reset-cancel]');
+  if (c) {
+    var crow = c.closest('.reset-row');
+    if (crow) {
+      var cinp = crow.querySelector('input[type="password"]');
+      if (cinp) cinp.value = '';
+      crow.hidden = true;
+    }
+    return;
+  }
+  var d = ev.target.closest('[data-confirm-delete]');
+  if (d && d.getAttribute('data-armed') !== '1') {
+    // Two-step speed bump instead of a native confirm() dialog; second click submits normally.
+    ev.preventDefault();
+    d.setAttribute('data-armed', '1');
+    d.textContent = 'Confirm delete';
+  }
+});
 </script>
 <?php layout_footer();

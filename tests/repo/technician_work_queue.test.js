@@ -176,7 +176,11 @@ test('the page reuses existing routes/helpers and the nav links to it', () => {
   assert.match(PAGE, /render_agent_operator_action\s*\(/, 'reuses the existing remote/details action helper');
   assert.match(PAGE, /agent\.php\?id=/, 'links to the existing device route');
   // The nav gained a Work Queue link (added before the admin-gated Users block).
-  assert.match(RENDER, /href="work_queue\.php"/, 'render.php nav must link to the work queue');
+  // Phase 5.3: the nav emits links through mp_nav_link('<href>', …) — accept either form.
+  assert.ok(
+    /mp_nav_link\('work_queue\.php'/.test(RENDER) || /href="work_queue\.php"/.test(RENDER),
+    'render.php nav must link to the work queue'
+  );
   const usersAt = RENDER.indexOf('users.php');
   const wqAt = RENDER.indexOf('work_queue.php');
   assert.ok(wqAt >= 0 && wqAt < usersAt, 'the Work Queue link must sit before the admin Users block (mobile-nav guard proximity)');
