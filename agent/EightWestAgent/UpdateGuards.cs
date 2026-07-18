@@ -21,8 +21,10 @@ namespace EightWest.Agent
         /// </summary>
         public static bool IsVersionUpgrade(string current, string target)
         {
-            if (!Version.TryParse((target ?? "").Trim(), out var t)) return false;
-            if (!Version.TryParse((current ?? "").Trim(), out var c)) return false;
+            // Behaviour-identical to the original inline check: no trimming, so a whitespace-padded
+            // version string fails to parse and skips (fail closed), exactly as before.
+            if (!Version.TryParse(target ?? "", out var t)) return false;
+            if (!Version.TryParse(current ?? "", out var c)) return false;
             return t > c;
         }
 
