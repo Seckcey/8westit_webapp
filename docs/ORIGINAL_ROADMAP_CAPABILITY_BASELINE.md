@@ -1,0 +1,99 @@
+# Original Roadmap Capability Baseline
+
+**Baseline date:** 2026-07-18  
+**Source:** *Milepost — Product Strategy & Phased Roadmap*, document Version 1.0, June 29, 2026  
+**Product-release status:** **PRE-v1.0 — product v1.0 is NOT declared**
+
+The source document's "Version 1.0" is its document version. It defines nine broad product phases but does
+not define a product-v1.0 cutoff. This matrix restores that original scope as the planning baseline.
+
+## Classification rules
+
+- **COMPLETE** — the complete original capability is delivered and accepted with repository or production
+  evidence.
+- **PARTIAL** — meaningful code, infrastructure, or a bounded slice exists, but some original scope,
+  activation, rollout, or acceptance is missing.
+- **UNBUILT** — no implementation evidence was identified in the repository baseline.
+- Classification is deliberately conservative. A bounded sprint may be complete while its parent roadmap
+  capability remains partial.
+
+## Summary
+
+| Phase | Original theme | Complete | Partial | Unbuilt | Phase assessment |
+|---:|---|---:|---:|---:|---|
+| 1 | Real-Time Foundation | 1 | 7 | 0 | PARTIAL |
+| 2 | Proactive Monitoring & Smart Alerting | 0 | 3 | 1 | PARTIAL |
+| 3 | Patch & Software Management | 0 | 4 | 0 | PARTIAL |
+| 4 | Automation & Self-Healing | 0 | 4 | 0 | PARTIAL |
+| 5 | Modern Remote Tools & Technician UX | 0 | 2 | 2 | PARTIAL |
+| 6 | Security & Compliance | 0 | 0 | 3 | UNBUILT |
+| 7 | Broader OS, Mobile & Network Coverage | 0 | 0 | 3 | UNBUILT |
+| 8 | Service Operations | 0 | 0 | 2 | UNBUILT |
+| 9 | AI Copilot & Autonomous IT | 0 | 1 | 3 | PARTIAL foundation only |
+| **Total** |  | **1** | **21** | **14** | **PRE-v1.0** |
+
+## Capability matrix
+
+| ID | Original roadmap capability | Status | Current evidence and remaining scope |
+|---:|---|---|---|
+| 1.1 | Persistent real-time agent channel with HTTPS polling fallback | **COMPLETE** | Production real-time backend and agent path exist; jobs remain portal-minted and polling remains the supported fallback. |
+| 1.2 | Client → Site → Group → Device model with generic policy inheritance | **PARTIAL** | Clients, sites, devices, and policy helpers exist. The full hierarchy, generic inheritance behavior, and broad reuse across later phases are not accepted at the original scope. |
+| 1.3 | Modular self-updating agent, secure versioned protocol, health recovery, signed updates | **PARTIAL** | Windows service, versioned real-time protocol, update-related scaffolding, and rollout gates exist. A general hot-loaded module system, production signing, and fleet-proven self-update success remain incomplete. |
+| 1.4 | Time-series telemetry store | **PARTIAL** | Metrics ingestion, snapshots, and rollups exist. The original scalable time-series foundation, retention/scale proof, and full later-phase consumption are not established. |
+| 1.5 | API-first control plane with scoped tokens | **PARTIAL** | Agent/service/session APIs and scoped authentication patterns exist. A complete documented control-plane API for every technician action and external integration remains incomplete. |
+| 1.6 | Unified event and job/automation model | **PARTIAL** | Canonical jobs, alerts, and automation records exist and real-time delivery is additive. Patch, security, service-operations, and AI orchestration do not yet share the complete original cross-phase model. |
+| 1.7 | AI service layer with governed tool framework | **PARTIAL** | AI-assisted automation and version-bound approval/kill-switch scaffolding exist. The general cross-product tool registry and approved execution layer described by the original roadmap are incomplete. |
+| 1.8 | Code-signed MSI plus hardened agent authentication and secret handling | **PARTIAL** | Authentication and secret controls have been hardened, and signing readiness exists. Production binaries remain unsigned and the wider-rollout gate is closed. |
+| 2.1 | Broad real-time endpoint health metrics and custom/event-log monitoring | **PARTIAL** | CPU/RAM/disk and existing inventory/heartbeat data are available. SMART, network, services/processes, temperatures, custom metrics, and event-log monitoring are incomplete. |
+| 2.2 | Inherited thresholds, maintenance windows, escalation chains, and email/SMS/push/Slack/Teams delivery | **PARTIAL** | Alerts, threshold-related policy, and maintenance-window UI exist. The complete inheritance, escalation, and multi-channel delivery scope is not delivered. |
+| 2.3 | Dynamic baselines, anomaly detection, and dependency-aware suppression | **UNBUILT** | No accepted implementation evidence for the original smart-alerting engine was identified. |
+| 2.4 | NOC dashboard, per-client health views, and telemetry performance graphs | **PARTIAL** | Fleet dashboard and per-client health views exist. The full NOC workflow and time-series performance graphing remain incomplete. |
+| 3.1 | Windows and third-party patching plus software deployment/uninstall | **PARTIAL** | Windows Update scan/report and winget actions exist. Full third-party coverage and complete deployment/uninstall behavior remain incomplete. |
+| 3.2 | Approval, ring rollout, health gates, and automatic rollback | **PARTIAL** | Patch scheduling/rollout foundations exist, but original pilot-to-broad promotion, health gating, and automatic rollback are incomplete. |
+| 3.3 | Reboot control, maintenance schedules, and client/site compliance reporting | **PARTIAL** | Some scheduling and update status exist. The complete reboot-control and compliance-reporting workflow remains incomplete. |
+| 3.4 | Software inventory and license tracking | **PARTIAL** | Software inventory exists. License ownership, entitlement, and compliance tracking are incomplete. |
+| 4.1 | Versioned multi-language script library with parameters, secrets vault, and schedules | **PARTIAL** | Script library, safety review, and scheduled-script foundations exist. Complete multi-language execution, parameters, versioning, and a secrets vault are not accepted at original scope. |
+| 4.2 | Event-driven automation, visual builder, and reusable policy scope | **PARTIAL** | Event rules and automation UI/code exist. Controlled activation is unfinished and the complete visual/policy-scoped builder remains incomplete. |
+| 4.3 | AI-assisted script generation, review, explanation, and triage | **PARTIAL** | AI-assisted automation/script review scaffolding exists behind gates. Complete accepted production behavior remains unfinished. |
+| 4.4 | Guarded self-healing playbooks with approval tiers | **PARTIAL** | Playbooks, review surfaces, containment, and version-bound approvals exist. No automation has been approved for unrestricted use; controlled activation and production acceptance remain. |
+| 5.1 | Background terminal, files, services/process/tasks, registry, events, and software tools | **PARTIAL** | The Live Terminal slice is founder-accepted and enabled. File, service/process/task, registry, event-viewer, and software-management tools remain incomplete or unbuilt. |
+| 5.2 | Resilient attended remote with multi-monitor, recording, and audit | **PARTIAL** | RustDesk remote-in works through the existing relay. The original hardening, session recording, and complete session-audit scope remain incomplete. |
+| 5.3 | Technician mobile app for alerts, actions, and remote access | **UNBUILT** | No accepted iOS/Android technician application exists. Responsive web UI is not the planned native/mobile app capability. |
+| 5.4 | Global command palette and keyboard-first technician workflow | **UNBUILT** | Individual keyboard interactions exist, but the original cross-product command palette is not implemented. |
+| 6.1 | EDR/AV integration, ransomware behavior/canaries, and governed host isolation | **UNBUILT** | No accepted Phase 6 implementation evidence was identified. |
+| 6.2 | Vulnerability scanning/remediation, encryption, USB control, and MFA enforcement | **UNBUILT** | No accepted Phase 6 implementation evidence was identified. |
+| 6.3 | CIS security baselines, compliance reports, and audit trails for HIPAA/PCI/CMMC/SOC 2 | **UNBUILT** | General audit logging exists, but the original security-baseline and compliance product capability is not implemented. |
+| 7.1 | macOS and Linux agents on the shared modular framework | **UNBUILT** | The shipping agent is Windows-only. |
+| 7.2 | iOS/Android mobile-device management | **UNBUILT** | No accepted MDM implementation evidence was identified. |
+| 7.3 | SNMP discovery/topology plus server, hypervisor, cloud, website, certificate, and SaaS monitoring | **UNBUILT** | No accepted broad-estate discovery and monitoring implementation evidence was identified. |
+| 8.1 | Help desk/ticketing, alert-created tickets, time tracking, and SLAs | **UNBUILT** | No Milepost service-operations implementation matching the original scope was identified. Mission Control remains a separate product and is not substituted here. |
+| 8.2 | Branded client portal and automated reports/QBRs from telemetry | **UNBUILT** | No Milepost implementation matching the original scope was identified. Mission Control remains separate and read-only. |
+| 9.1 | Natural-language fleet queries across telemetry | **UNBUILT** | No accepted fleet-query copilot exists. |
+| 9.2 | Agentic remediation chaining governed tools with approval and audit | **PARTIAL** | Governed actions, kill switches, and version-bound approval foundations exist. A copilot that reasons across and chains those tools is not implemented or activated. |
+| 9.3 | Predictive failure and AI-driven anomaly detection | **UNBUILT** | No accepted predictive-failure or anomaly-learning capability exists. |
+| 9.4 | Auto-documentation/runbooks, AI client reports, and Tier-1 autopilot | **UNBUILT** | No accepted implementation evidence was identified. |
+
+## Original KPI evidence
+
+The original roadmap names one primary KPI per phase. None has a founder-approved target report proving phase
+acceptance at the original scope. Command latency and individual feature tests exist, but they are not a
+substitute for the roadmap KPI evidence.
+
+| Phase | Original KPI | Current evidence status |
+|---:|---|---|
+| 1 | Command round-trip < 1 s; agent auto-update success > 99% | **UNVERIFIED as a fleet acceptance metric** |
+| 2 | Actionable-alert ratio; MTTA | **UNVERIFIED** |
+| 3 | Patch compliance; failed-patch/rollback rate | **UNVERIFIED at original scope** |
+| 4 | Percentage of incidents auto-resolved | **UNVERIFIED; controlled activation incomplete** |
+| 5 | Time-to-connect; remote-session reliability | **UNVERIFIED as an acceptance metric** |
+| 6 | Mean time to remediate critical vulnerabilities | **UNBUILT / UNVERIFIED** |
+| 7 | Percentage of client estate covered | **UNBUILT / UNVERIFIED** |
+| 8 | Percentage of tickets auto-created from telemetry | **UNBUILT / UNVERIFIED** |
+| 9 | Percentage of workload handled autonomously | **UNBUILT / UNVERIFIED** |
+
+## Release consequence
+
+The July 18 EC2/deployment/UI work remains a successful production milestone. It does not satisfy the
+original roadmap as a product-v1.0 release. The next planning pass must turn the PARTIAL and UNBUILT rows
+into dependency-ordered, bounded sprints and define a founder-approved product-v1.0 acceptance boundary
+before any future v1.0 declaration.
