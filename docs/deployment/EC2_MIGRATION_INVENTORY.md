@@ -54,7 +54,7 @@ HostGator fact.** Do not collapse these.
 | item | status |
 |---|---|
 | `service_secret` rotation | **NOT rotated** — blocked on identifying/authorizing the realtime host; the only remotely exploitable class |
-| production database credential | **replaced by a NEW credential created at EC2 cutover; the exposed HostGator credential is NEVER copied.** Any DB-credential change is coordinated with Mission Control |
+| production database credential | **UNRESOLVED — not verified as replaced or rotated.** The strategy is a NEW credential created at EC2 cutover with the exposed HostGator credential **never copied**; replacement is **not confirmed by operator evidence**, and any DB-credential change is Mission Control-coordinated. Consistent with the incident record §6 ("Database credential — NOT ROTATED"); migration completion does not by itself prove the credential was replaced |
 | quarantines + rotation snapshot | contain compromised material; **private storage only**, never a public bucket |
 
 ### 0.4 Historical HostGator facts (measured; preserved as the migration source, NOT the current target)
@@ -63,6 +63,34 @@ The tables in §1–§6 below are the **measured HostGator state as of 2026-07-1
 HostGator paths (`public_html/8westit/webapp/portal…`, `/home1/qygiabte/…`) are **no longer the production
 target**. They remain here as the record the migration was executed from, and as the shapes the EC2 target
 reproduces.
+
+### 0.5 Post-cutover operator-confirmed events (2026-07-17)
+
+Two operational events on the live EC2 host are recorded here as **operator-confirmed**. They are secret-free
+by construction: no IP addresses, CIDRs, security-group identifiers, certificate material, keys, or tokens
+appear. They are **runtime recovery actions on the host, performed outside this repository** — the Phase 1E.2
+repository-preparation sprint made no host, DNS, Apache, or security-group change (see
+[`../PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](../PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md) §8).
+
+| # | event | operator-confirmed state |
+|---|---|---|
+| 1 | `support.8westit.com` HTTPS virtual-host / certificate routing | A missing HTTPS virtual host had caused the wrong certificate/site to be served; the HTTPS virtual-host / certificate routing was **repaired**, and **HTTPS was verified** serving Milepost from EC2. |
+| 2 | Temporary broad SSH ingress used for recovery | The temporary broad SSH ingress opened for the recovery was **removed afterward**. |
+
+**Accuracy constraints on these two events — do not overstate them:**
+
+- **The security-group ingress removal is NOT verified by the protected-deployment audit.** That audit does
+  not inspect AWS security-group state. Confirming the temporary broad SSH ingress is gone requires a
+  **separate read-only AWS console / API verification step** (record its result when performed).
+- **These events do NOT constitute or prove the protected-deployment audit or the controlled adoption.** The
+  read-only post-cutover audit and the state-only adopt (Phase 1E.2, Prompt 2) are still **not performed**;
+  the migrated EC2 tree remains **not** an accepted protected-deployment baseline.
+- **Do not claim a deployment-state file does or does not exist on EC2.** Its presence or absence is
+  **unverified** until the read-only audit measures it.
+- **Migration completion does not by itself prove secret replacement or rotation.** The `service_secret` and
+  the production database credential remain **unresolved** (§0.3); nothing here changes that.
+- The read-only audit must still **re-verify the live DocumentRoot from the SAPI** (§0.2) after the
+  virtual-host repair; the repair affects Apache virtual-host / TLS routing, not the deployable tree.
 
 ---
 
@@ -157,7 +185,7 @@ database is a separate instance (e.g. RDS), `localhost`-only is impossible; repl
 | agents → realtime | inbound **WSS** at the RT endpoint (unchanged by the portal move). |
 | agents → portal | inbound **HTTPS** to the portal endpoint. |
 | **Mission Control** | **Separately coordinated requirement.** MC holds a **live read-only grant** on the Milepost database, which must remain operational and read-only. Milepost cannot see MC's account (one grantee visible; `mysql.user` unreadable) — separation is **INDETERMINATE** from this side. **Any EC2 database cutover breaks MC's connection unless coordinated first.** This is a Mission Control project action; no procedure is invented here, and MC must not be accessed from Milepost. |
-| DNS | `support.8westit.com` (portal) and `8westit.com`/blog (marketing) will need cutover; `rt.8westit.com` should **not** change. **No DNS record was changed, and none should be until cutover is authorized.** |
+| DNS | `support.8westit.com` (portal) **has cut over to EC2** and serves Milepost over HTTPS (the HTTPS virtual-host/certificate routing was repaired and HTTPS verified — see §0.5). `8westit.com`/blog (marketing) cutover status is tracked separately; `rt.8westit.com` **must not** change. Any **further** DNS change (e.g. the marketing site, or a database endpoint) stays authorization-gated, and any database endpoint change is **Mission Control-coordinated**. |
 
 ## 5. Operational
 

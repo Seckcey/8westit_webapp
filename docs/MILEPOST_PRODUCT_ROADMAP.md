@@ -59,7 +59,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 2 | Telemetry / time-series | implemented |
 | **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
 | **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
-| **4A** | **Automation production audit & controlled activation** | **current priority — in progress; NOT complete** |
+| **4A** | **Automation production audit & controlled activation** | **next priority after Phase 1E.2 — in progress; NOT complete** (Phase 1E.2 is the single immediate priority; see the priority order below) |
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |

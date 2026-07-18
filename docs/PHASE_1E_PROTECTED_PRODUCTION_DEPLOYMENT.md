@@ -92,7 +92,12 @@ A production deployment happens only when **every** one of these holds:
 
 The workflow token is **read-only** (`contents: read`, `actions: read`). Untrusted inputs never reach a
 shell: they are passed through `env:` and validated (40-hex, exact phrase). The far side is a **restricted
-forced command** that accepts only two literal subcommands.
+forced command** that accepts only the six literal Milepost protocol subcommands — `milepost-audit`,
+`milepost-adopt`, `milepost-deploy`, `milepost-migrate-audit`, `milepost-migrate`, and the one-shot
+incident-bound `milepost-migrate-recover-29515119556` — and rejects every other `SSH_ORIGINAL_COMMAND` (see
+`tools/deploy/receiver.sh`). The three deploy commands (audit/adopt/deploy) run `remote_apply.sh`; the two
+migration commands run the fixed, checksum-verified `remote_migrate.sh`; the last is the single incident-bound
+recovery.
 
 ### Two-job split
 
