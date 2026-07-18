@@ -292,7 +292,7 @@ Scope, blockers and evidence:
   End commit messages with a `Co-Authored-By: Claude …` line.
 - **Kill-switches are the safety model.** Advanced subsystems ship behind DEFAULT-OFF `config.php` switches
   (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`,
-  `ai.enabled`, `tools.enabled`, `agent_update.enabled`, `realtime.enabled`).
+  `ai.enabled`, `tools.enabled`, `terminal.enabled`, `agent_update.enabled`, `realtime.enabled`).
   **Code presence ≠ running feature.** **Flipping a switch is a release** — it ships a previously-unreviewed
   surface. Treat it as one, and get approval first. Exception recorded: `workspace.enabled` (the Technician
   Workspace **presentation shell** — same data, same server-side permission gates, no execution surface)

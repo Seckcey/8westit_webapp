@@ -173,6 +173,8 @@ function render_agent_workspace(array $ctx): void
         <p class="muted small">Raw commands are admin-only. Use the <b>Actions</b> tab for governed quick actions.</p>
       </section>
     <?php endif; ?>
+    <?php // Phase 5.2: Live Terminal card — present only when terminal.enabled (DEFAULT OFF) and admin.
+    if (!empty($C['terminal']) && is_callable($C['terminal'])) { $C['terminal'](); } ?>
     <?php $C['recent'](); ?>
   </div>
 
@@ -365,7 +367,15 @@ function render_agent_workspace(array $ctx): void
   function watchLatest() {
     fetch('agent_jobs.php?id=' + AGENT, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
-      .then(function (d) { if (d.ok && (d.jobs || []).length) { var j = d.jobs[0]; if (j.running) watch(j.id, j.action_name || j.job_type); } })
+      .then(function (d) {
+        if (d.ok && (d.jobs || []).length) {
+          var j = d.jobs[0];
+          // Phase 5.2: when the Live Terminal card is present it OWNS powershell/cmd jobs — don't also
+          // auto-open the shared Quick-Actions output panel for the same job (avoids two watchers/displays).
+          var termOwns = document.getElementById('term-card') && (j.job_type === 'powershell' || j.job_type === 'cmd');
+          if (j.running && !termOwns) watch(j.id, j.action_name || j.job_type);
+        }
+      })
       .catch(function () {});
   }
   loadCatalog();
