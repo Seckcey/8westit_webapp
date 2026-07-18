@@ -112,10 +112,10 @@ layout_header('Automation review closeout', $user);
 <!-- ── Section 2: Automation activity verification ─────────────────────────────────────────────────── -->
 <section class="card">
   <div class="card-head"><h3>Automation activity — verification</h3></div>
-  <p class="muted small"><?= e('Every row is a dispatch — an automation fired. Its outcome is classified strictly from real job evidence (job status: queued/running/done/error/expired), or flagged when that evidence is missing or absent. No script body, command payload, output, IP, or secret is shown.') ?></p>
+  <p class="muted small"><?= e('These counts describe only the returned recent-history window (at most ' . MP_AUTOMATION_CLOSEOUT_RECENT_LIMIT . ' rows) — not all-time totals. Every row is a dispatch record — an automation fired. Its outcome is classified strictly from real job evidence (job status: queued/running/done/error/expired), or flagged when that evidence is missing or absent. No script body, command payload, output, IP, or secret is shown.') ?></p>
   <table class="grid mini">
     <tbody>
-      <tr><td><b>Dispatched (total)</b></td><td><?= (int)$at['dispatched'] ?></td></tr>
+      <tr><td><b>Dispatch records shown</b></td><td><?= (int)$at['dispatched'] ?> <span class="muted small"><?= e('(recent window, not all-time)') ?></span></td></tr>
       <tr><td><b>Succeeded</b></td><td><?= (int)$at['successful'] ?> <span class="muted small"><?= e('(job status “done” only)') ?></span></td></tr>
       <tr><td><b>Failed</b></td><td><?= (int)$at['failed'] ?> <span class="muted small"><?= e('(error / expired)') ?></span></td></tr>
       <tr><td><b>Pending</b></td><td><?= (int)$at['pending'] ?> <span class="muted small"><?= e('(queued / running)') ?></span></td></tr>
@@ -125,7 +125,7 @@ layout_header('Automation review closeout', $user);
     </tbody>
   </table>
   <?php if ($activitySnap['empty']): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">🕒</span><?= e('No automation activity has been recorded. Nothing has dispatched — no run and no success is inferred.') ?></div>
+    <div class="mp-empty"><span class="mp-empty-ico">🕒</span><?= e('No recent activity evidence was returned. This can mean either no recorded automation activity, or that recent history is currently unavailable — the two are indistinguishable here. No success, failure, or all-time dispatch count is inferred.') ?></div>
   <?php else: ?>
     <p class="muted small"><?= e('Showing the most recent ' . MP_AUTOMATION_CLOSEOUT_RECENT_LIMIT . ' runs at most.') ?></p>
     <table class="grid mini">

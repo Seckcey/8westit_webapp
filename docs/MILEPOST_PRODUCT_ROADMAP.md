@@ -65,7 +65,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
 | **4A.4** | **Version-bound automation approval gate** | **RELEASED and browser-accepted; activates nothing; `production_ready`=false.** Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions. **The migration WAS applied** (adopted via the incident-bound recovery after deploy `29515119556` failed its verifier; an incident-bound recovery receipt exists under the deploy-state backups). `automation_approval_decisions` exists with **zero rows** — no approval and no activation has ever occurred. Deployed to production at `8888f50278d4a34349461f98b6064630d430965f`; accepted production has since advanced to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. |
 | **4A.5** | **Script Library Safety Audit** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Classifies every saved script by content-risk signals (destructive / elevation / remote-exec, etc.), AI-review status, declared risk, and reachability by an enabled schedule/automation — the script body is read only to derive signals and is never shown. No engine/migration/config change; Phase 4A remains NOT complete. See [`docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`](PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md). |
-| **4A.6** | **Automation Review Closeout** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Closes the last two `audit_pending` surfaces: a self-healing-playbook review (actions classified via the 4A.5 catalogue, operational impact, library presence, enabled references) and an activity-history verification that classifies each run strictly from real job evidence (`done`=success only; a missing/absent job is never success; empty history honest). Readiness flips `self_healing_playbooks` + `activity_history` to `review_available`; no engine/migration/schema change; Phase 4A remains NOT complete. See [`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`](PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md). |
+| **4A.6** | **Automation Review Closeout** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Closes the last two `audit_pending` surfaces: a self-healing-playbook review (actions classified via the 4A.5 catalogue, operational impact, library presence, enabled references) and an activity-history verification that classifies each run strictly from real job evidence (`done`=success only; a missing/absent job is never success; counts are the recent window not all-time; an empty result is ambiguous — no activity OR unavailable — never "nothing dispatched"). Readiness reports all three non-gated audit surfaces (`script_library`, `self_healing_playbooks`, `activity_history`) as `review_available`; no engine/migration/schema change; Phase 4A remains NOT complete. See [`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`](PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md). |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
@@ -223,11 +223,15 @@ GET-only surface (`portal/public/automation_closeout.php`, driven by the pure `p
 surfaces. It reviews every built-in self-healing playbook (actions classified via the reused 4A.5 catalogue,
 operational impact, library presence, and enabled references) and verifies automation activity strictly from
 real job evidence (`jobs.status` = queued/running/done/error/expired plus the two NULL cases): **success is
-reported only for status `done`, a missing or absent job is never counted as a success, and an empty history is
-reported honestly as zero**. The readiness snapshot now reports `self_healing_playbooks` and `activity_history`
-as `review_available` (a review surface exists — not "reviewed and approved"); `script_library` stays
-`audit_pending`. The SHA-frozen engine functions stay byte-identical; no migration, schema, cron, or config
-changed; `production_ready` stays false. See `docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`.
+reported only for status `done`, and a missing or absent job is never counted as a success**. Counts are the
+returned recent-history window only, not all-time totals; and because the engine reader returns `[]` for both
+"no rows" and a failed query, an **empty result is ambiguous** (no recorded activity OR unavailable history —
+indistinguishable) and is never reported as "nothing dispatched." The readiness snapshot now reports **all
+three** non-gated audit surfaces — `script_library`, `self_healing_playbooks`, and `activity_history` — as
+`review_available` (a read-only review surface exists — not reviewed, approved, safe, or production-ready;
+explicit review + controlled activation still required). The SHA-frozen engine functions stay byte-identical;
+no migration, schema, cron, or config changed; `production_ready` stays false. See
+`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`.
 
 **No automation is approved for unrestricted production use, and Phase 4A remains NOT complete.** Until Phase
 4A completes, no event rule or scheduled task should be re-enabled, and flipping either master gate remains a

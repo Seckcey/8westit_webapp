@@ -40,8 +40,12 @@ For the recent automation runs (`automation_recent_runs()`, consumed read-only),
 | **Unrecognized** | a status outside the known vocabulary — reported truthfully, never guessed |
 
 **Success is never invented.** A missing, absent, pending, or unrecognized job is never counted as a success.
-An **empty history is reported honestly as zero** — no run and no success is inferred when there is no
-evidence.
+These counts describe **only the returned recent-history window** (at most `MP_AUTOMATION_CLOSEOUT_RECENT_LIMIT`
+rows), **not all-time totals**. And because the engine reader (`automation_recent_runs()`) returns an empty
+result for BOTH "no rows" and a failed query, an **empty result is ambiguous**: it can mean either that no
+automation activity is recorded, or that recent history is currently **unavailable**, and the two are
+indistinguishable here. An empty result is therefore **not** reported as "nothing dispatched," and it infers
+no success, no failure, and no all-time dispatch count.
 
 ## 3. Safety model
 
@@ -51,17 +55,18 @@ evidence.
 - **Pure, DB-free** snapshots; the page injects data via the existing read functions.
 - **The engine is untouched.** The SHA-frozen functions in `portal/lib/automation.php`
   (`automation_recent_runs`, `automation_playbook_templates`, matching/cooldown/dispatch) are byte-identical
-  to main; the only edit to that file flips two readiness-item statuses (below). `scripts.php`, both cron
+  to main; the only edit to that file flips three readiness-item statuses (below). `scripts.php`, both cron
   dispatchers, and the 4A.4 approval library are unchanged. **No migration, no schema, no new infrastructure.**
 
 ## 4. Phase 4A readiness
 
-`phase4_readiness_snapshot()` now reports `self_healing_playbooks` and `activity_history` as
-**`review_available`** (a read-only review surface is delivered) instead of `audit_pending`. This is a status
-of *"a review surface now exists,"* not *"reviewed and approved."* `script_library` is left as 4A.5 delivered
-it (`audit_pending`). **`production_ready` stays hard-coded false.** Flipping these two statuses does not
-enable, approve, or activate any schedule, automation, script, AI feature, or playbook, and changes no
-Mission Control resource.
+`phase4_readiness_snapshot()` now reports **all three** non-gated audit surfaces — `script_library`
+(Phase 4A.5), `self_healing_playbooks`, and `activity_history` (Phase 4A.6) — as **`review_available`**
+instead of `audit_pending`, because each now has a delivered read-only review surface. This status means
+*"a read-only review surface exists"* — it does **not** mean the items are reviewed, approved, safe, or
+production-ready; explicit human review and controlled activation remain required. **`production_ready` stays
+hard-coded false.** Flipping these statuses does not enable, approve, or activate any schedule, automation,
+script, AI feature, or playbook, and changes no Mission Control resource.
 
 **Phase 4A remains incomplete.** Wiring a playbook to run on its own, or enabling any schedule/automation,
 remains a master-gated, 4A.4-approval-gated release requiring separate Mary + Frankie authorization.

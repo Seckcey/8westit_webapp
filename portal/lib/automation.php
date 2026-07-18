@@ -62,10 +62,10 @@ function phase4_readiness_snapshot(?array $config = null): array
         [
             'key'       => 'script_library',
             'label'     => 'Script library',
-            'status'    => 'audit_pending',
+            'status'    => 'review_available',
             'gate'      => null,
             'switch_on' => false,
-            'detail'    => 'Reusable repair scripts exist in code. Still requires a Phase 4A production-safety review.',
+            'detail'    => 'Read-only Script Library Safety Audit is available (Phase 4A.5): each saved script\'s content-risk signals, AI-review status, declared risk, and reachability are classified. A review surface existing does not mean the scripts are reviewed, approved, safe, or production-ready — explicit human review and controlled activation remain required.',
         ],
         [
             'key'       => 'scheduled_scripts',

@@ -176,7 +176,7 @@ test('the page authenticates BEFORE it rejects a method and BEFORE it gathers an
 
 /* ── 7/8. Readiness flip + engine freeze in automation.php. ─────────────────────────────────────────── */
 
-test('the readiness snapshot flips exactly the two closeout statuses to review_available, stays pure + not ready', () => {
+test('the readiness snapshot reports all three audit surfaces as review_available, stays pure + not ready', () => {
   const snap = phpFunction(AUTO, 'phase4_readiness_snapshot');
   // production_ready stays literal false; snapshot stays DB-free.
   assert.match(snap, /'production_ready'\s*=>\s*false\b/, 'production_ready must stay false');
@@ -186,10 +186,25 @@ test('the readiness snapshot flips exactly the two closeout statuses to review_a
   for (const forbidden of [/\bdb\s*\(/, /->query\(/, /->prepare\(/, /->exec\(/, /curl_/, /file_get_contents/, /fopen\(/, /fsockopen/]) {
     assert.doesNotMatch(snap, forbidden, `the snapshot must stay DB-free/offline — no ${forbidden}`);
   }
-  // The two closeout surfaces are now review_available; script_library remains audit_pending.
+  // All three non-gated audit surfaces now expose read-only review surfaces (4A.5 script library; 4A.6
+  // playbooks + activity), so none remains audit_pending.
+  assert.match(snap, /'key'\s*=>\s*'script_library'[\s\S]*?'status'\s*=>\s*'review_available'/, 'script_library => review_available (its 4A.5 review surface exists)');
   assert.match(snap, /'key'\s*=>\s*'self_healing_playbooks'[\s\S]*?'status'\s*=>\s*'review_available'/, 'self_healing_playbooks => review_available');
   assert.match(snap, /'key'\s*=>\s*'activity_history'[\s\S]*?'status'\s*=>\s*'review_available'/, 'activity_history => review_available');
-  assert.match(snap, /'key'\s*=>\s*'script_library'[\s\S]*?'status'\s*=>\s*'audit_pending'/, 'script_library stays audit_pending');
+  assert.ok(!/'status'\s*=>\s*'audit_pending'/.test(snap), 'no audit surface may remain audit_pending — all three are review_available');
+});
+
+test('empty activity history is honestly ambiguous (never "nothing dispatched"); counts are window-only', () => {
+  const fn = phpFunction(LIB, 'activity_history_snapshot');
+  // The engine reader returns [] for BOTH no-rows and query-failure, so empty must not assert nothing dispatched.
+  assert.match(fn, /unavailable/i, 'the empty summary must flag that recent history may be unavailable');
+  assert.ok(!/nothing has dispatched|reported honestly as zero/i.test(fn), 'the empty summary must not claim nothing dispatched');
+  // The page labels the count as a recent-window figure, not an all-time total.
+  assert.match(PAGE, /Dispatch records shown/, 'the page must label the count as records shown (window)');
+  assert.ok(!/Dispatched \(total\)/.test(PAGE), 'the page must not label the count as an all-time total');
+  assert.match(PAGE, /recent-history window|not all-time/i, 'the page must state counts are the recent window, not all-time');
+  // The page empty state must carry the same honest ambiguity.
+  assert.match(PAGE, /unavailable/i, 'the page empty state must flag possible unavailability');
 });
 
 test('the SHA-frozen engine functions in automation.php are byte-identical to main', (t) => {
@@ -312,6 +327,9 @@ test('the Phase 4A.6 doc is honest: read-only, activates nothing, production_rea
   assert.match(lower, /never.{0,40}success|not.{0,20}invent.{0,20}success|no invented success/, 'must state success is never invented');
   assert.match(lower, /phase 4a remains incomplete|remains incomplete/, 'must state Phase 4A remains incomplete');
   assert.match(lower, /activates nothing|no activation|nothing.{0,20}activated/, 'must state it activates nothing');
+  assert.match(lower, /unavailable/, 'must state an empty activity result can mean unavailable history (ambiguous)');
+  assert.match(lower, /window|not all-time|recent-history/, 'must state activity counts are the recent window, not all-time');
+  assert.match(lower, /all three/, 'must state all three audit surfaces are review_available');
   assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text), 'no IP address');
   assert.ok(!/password|api_key|secret\s*=/i.test(text), 'no credential material');
 });

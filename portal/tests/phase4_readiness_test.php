@@ -145,12 +145,10 @@ t('automation ON, ai OFF: event on-unverified, assistant off',
    asserting it is "audit_pending regardless of switches" would now assert the very default that put an
    unreviewed automation into production. Its gated behaviour is proven exhaustively in
    portal/tests/phase4a2_containment_test.php. */
-// script_library stays audit_pending (its 4A.5 audit surface exists but that slice did not flip the readiness
-// status). Phase 4A.6 flips self_healing_playbooks and activity_history to review_available now that their
-// read-only review surfaces are delivered. None depends on a switch.
-t('script_library is audit_pending regardless of switches (all on)',  item($allOn, 'script_library')['status'] === 'audit_pending');
-t('script_library is audit_pending regardless of switches (all off)', item($allOff, 'script_library')['status'] === 'audit_pending');
-foreach (['self_healing_playbooks', 'activity_history'] as $k) {
+// All three non-gated audit surfaces now expose read-only review surfaces (Phase 4A.5 script library;
+// Phase 4A.6 playbooks + activity), so each reports review_available regardless of switches. review_available
+// means "a read-only review surface exists" — never reviewed, approved, safe, or production-ready.
+foreach (['script_library', 'self_healing_playbooks', 'activity_history'] as $k) {
     t("$k is review_available regardless of switches (all on)",  item($allOn, $k)['status'] === 'review_available');
     t("$k is review_available regardless of switches (all off)", item($allOff, $k)['status'] === 'review_available');
 }

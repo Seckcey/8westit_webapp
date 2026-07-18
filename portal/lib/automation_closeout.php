@@ -198,8 +198,8 @@ function activity_history_snapshot(array $recentRuns): array
         'production_ready' => false,
         'empty'            => $empty,
         'summary'          => $empty
-            ? 'No automation activity has been recorded. Nothing has dispatched. This is reported honestly as zero — no run, and no success, is inferred.'
-            : 'Read-only verification of recent automation activity. Every row is a DISPATCH (an automation fired); its outcome is classified strictly from real job evidence. Success is reported only for a job whose status is exactly "done"; a missing or absent job is never counted as a success.',
+            ? 'No recent automation activity evidence was returned. This can mean EITHER that no automation activity is recorded, OR that recent history is currently unavailable — the underlying reader returns an empty result for both, so the two are indistinguishable here. No success, no failure, and no all-time dispatch count is inferred.'
+            : 'Read-only verification of recent automation activity (the returned recent-history window only, not all-time totals). Every row is a DISPATCH record (an automation fired); its outcome is classified strictly from real job evidence. Success is reported only for a job whose status is exactly "done"; a missing or absent job is never counted as a success.',
         'totals'           => $counts,
         'runs'             => $rows,
     ];

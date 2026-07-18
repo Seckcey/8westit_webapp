@@ -162,6 +162,13 @@ t('B: empty history => empty flag true', $emptyAct['empty'] === true);
 t('B: empty history => all counts zero', $emptyAct['totals']['dispatched'] === 0 && $emptyAct['totals']['successful'] === 0);
 t('B: empty history => runs empty', $emptyAct['runs'] === []);
 t('B: empty history still not production_ready', $emptyAct['production_ready'] === false);
+// The engine reader returns [] for BOTH "no rows" and "query failed", so an empty result is AMBIGUOUS: it must
+// not be reported as "nothing dispatched" and must not infer success/failure/all-time counts.
+$emptyLower = strtolower($emptyAct['summary']);
+t('B: empty summary flags ambiguity (unavailable + indistinguishable)',
+    strpos($emptyLower, 'unavailable') !== false && strpos($emptyLower, 'indistinguishable') !== false);
+t('B: empty summary NEVER claims nothing dispatched / zero-as-fact', strpos($emptyLower, 'nothing') === false);
+t('B: empty summary infers no success/failure/all-time count', strpos($emptyLower, 'no success') !== false);
 
 /* ── Method policy: strict GET-only (pure). ── */
 t('GET allowed', mp_closeout_method_allowed('GET') === true);
