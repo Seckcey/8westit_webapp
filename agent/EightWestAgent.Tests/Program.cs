@@ -82,20 +82,20 @@ namespace EightWest.Agent.Tests
             Console.WriteLine("== Failed apply never stores/reports a password ==");
             var failedState = new AgentState { RustDeskPassword = "", RustDeskPasswordApplied = false };
             Assert(failedState.ReportablePassword() == "", "unprovisioned state reports empty (portal keeps prior value)");
-            var sneaky = new AgentState { RustDeskPassword = "NeverAppliedValue_123456", RustDeskPasswordApplied = false };
+            var sneaky = new AgentState { RustDeskPassword = "NEVER_APPLIED_EXAMPLE", RustDeskPasswordApplied = false };
             Assert(sneaky.ReportablePassword() == "", "a password without the applied flag is NEVER reported");
-            var okState = new AgentState { RustDeskPassword = "AppliedValue_1234567890ab", RustDeskPasswordApplied = true };
-            Assert(okState.ReportablePassword() == "AppliedValue_1234567890ab",
+            var okState = new AgentState { RustDeskPassword = "APPLIED_VALUE_EXAMPLE", RustDeskPasswordApplied = true };
+            Assert(okState.ReportablePassword() == "APPLIED_VALUE_EXAMPLE",
                 "a verified-applied password is reported exactly as generated");
             // End-to-end negative: a failed verification verdict must leave ReportablePassword
             // returning the OLD credential, never the freshly generated one (the Worker only
             // assigns the new password on a true verdict — mirror that contract here).
             {
-                var st0 = new AgentState { RustDeskPassword = "Old_Working_Credential_01", RustDeskPasswordApplied = true };
+                var st0 = new AgentState { RustDeskPassword = "OLD_WORKING_EXAMPLE", RustDeskPasswordApplied = true };
                 var freshPw = RustDeskManager.GeneratePassword();
                 var v = RustDeskManager.EvaluateApplyResult(false, null, "00someoldvalue");   // the race case
                 if (v.Key) { st0.RustDeskPassword = freshPw; }   // (would only happen on success)
-                Assert(!v.Key && st0.ReportablePassword() == "Old_Working_Credential_01",
+                Assert(!v.Key && st0.ReportablePassword() == "OLD_WORKING_EXAMPLE",
                     "failed verification never makes ReportablePassword return the new password");
             }
 
@@ -104,13 +104,13 @@ namespace EightWest.Agent.Tests
             // so routine setup skips the password step entirely (no re-apply, no rotation).
             var legacy = AgentState.NormalizeLoaded(new AgentState
             {
-                RustDeskPassword = "OldFleetPassword",
+                RustDeskPassword = "OLD_FLEET_EXAMPLE",
                 RustDeskPasswordApplied = false,
                 RustDeskProvisionStatus = null,   // field absent in old json
             });
             Assert(legacy.RustDeskPasswordApplied, "pre-1.6.0 password is grandfathered as applied");
             Assert(legacy.RustDeskProvisionStatus == "legacy", "grandfathered status is 'legacy'");
-            Assert(legacy.RustDeskPassword == "OldFleetPassword", "grandfathering never changes the stored value");
+            Assert(legacy.RustDeskPassword == "OLD_FLEET_EXAMPLE", "grandfathering never changes the stored value");
             var failedNorm = AgentState.NormalizeLoaded(new AgentState
             {
                 RustDeskPassword = "",
@@ -121,7 +121,7 @@ namespace EightWest.Agent.Tests
             // password is unknown — the credential must be treated as unproven.
             var interrupted = AgentState.NormalizeLoaded(new AgentState
             {
-                RustDeskPassword = "MaybeAppliedMaybeNot",
+                RustDeskPassword = "MAYBE_APPLIED_EXAMPLE",
                 RustDeskPasswordApplied = true,
                 RustDeskProvisionStatus = "applying",
             });
@@ -132,7 +132,7 @@ namespace EightWest.Agent.Tests
             Console.WriteLine("== Update jobs preserve credentials + backoff ==");
             var st = new AgentState
             {
-                RustDeskPassword = "KeepMe_ExactValue_000001",
+                RustDeskPassword = "KEEP_ME_EXAMPLE",
                 RustDeskPasswordApplied = true,
                 RustDeskUpdateAttemptVersion = "1.4.9",
                 RustDeskUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o"),
@@ -141,7 +141,7 @@ namespace EightWest.Agent.Tests
                 "same update target within the window is skipped (no re-download loop)");
             Assert(!st.ShouldSkipRustDeskUpdate("1.5.0", TimeSpan.FromHours(2)),
                 "a different target gets a fresh attempt");
-            Assert(st.ReportablePassword() == "KeepMe_ExactValue_000001",
+            Assert(st.ReportablePassword() == "KEEP_ME_EXAMPLE",
                 "update bookkeeping leaves the credential untouched");
 
             Console.WriteLine("== Update outcome (success requires version + service Running + ID) ==");
@@ -272,12 +272,12 @@ namespace EightWest.Agent.Tests
             {
                 var st3 = AgentState.NormalizeLoaded(new AgentState
                 {
-                    RustDeskPassword = "Recovered_Endpoint_Cred_1",
+                    RustDeskPassword = "RECOVERED_ENDPOINT_EXAMPLE",
                     RustDeskPasswordApplied = true,
                     RustDeskProvisionStatus = "ok",
                 });
-                Assert(st3.RustDeskPasswordApplied && st3.RustDeskPassword == "Recovered_Endpoint_Cred_1"
-                       && st3.ReportablePassword() == "Recovered_Endpoint_Cred_1",
+                Assert(st3.RustDeskPasswordApplied && st3.RustDeskPassword == "RECOVERED_ENDPOINT_EXAMPLE"
+                       && st3.ReportablePassword() == "RECOVERED_ENDPOINT_EXAMPLE",
                     "startup recovery of a provisioned endpoint keeps the credential byte-identical (no rotation)");
             }
             // Postponed-retry semantics: an attempt record blocks the same target, and
@@ -302,14 +302,83 @@ namespace EightWest.Agent.Tests
             Assert(RustDeskManager.ParseIdOutput("") == "", "empty output yields no ID");
 
             Console.WriteLine("== TOML parsing (verification read-back) ==");
-            const string toml = "id = '123456789'\r\npassword = '00AbCdEfEncrypted=='\r\nsalt = 'xyz'\r\n";
-            Assert(RustDeskManager.ParseTomlValue(toml, "password") == "00AbCdEfEncrypted==",
+            const string toml = "id = '123456789'\r\npassword = 'ENC_VAL=='\r\nsalt = 'xyz'\r\n";
+            Assert(RustDeskManager.ParseTomlValue(toml, "password") == "ENC_VAL==",
                 "password value parsed from RustDesk.toml");
             Assert(RustDeskManager.ParseTomlValue(toml, "id") == "123456789", "id value parsed");
             Assert(RustDeskManager.ParseTomlValue(toml, "missing") == "", "missing key => empty");
             Assert(RustDeskManager.ParseTomlValue("", "password") == "", "empty file => empty");
             Assert(RustDeskManager.ParseTomlValue("password = \"dq\"", "password") == "dq",
                 "double-quoted values parse too");
+
+            Console.WriteLine("== Self-update guards (anti-brick: version-increase-only) ==");
+            Assert(UpdateGuards.IsVersionUpgrade("1.6.0", "1.7.0"), "a higher target is an upgrade");
+            Assert(UpdateGuards.IsVersionUpgrade("1.6.0", "1.6.1"), "a patch increase is an upgrade");
+            Assert(!UpdateGuards.IsVersionUpgrade("1.6.0", "1.6.0"), "the same version is NOT an upgrade (no reinstall)");
+            Assert(!UpdateGuards.IsVersionUpgrade("1.6.0", "1.5.9"), "a lower target is NOT an upgrade (no downgrade)");
+            Assert(!UpdateGuards.IsVersionUpgrade("1.6.0", "not-a-version"), "an unparseable target is refused");
+            Assert(!UpdateGuards.IsVersionUpgrade("garbage", "1.7.0"), "an unparseable current version is refused");
+            Assert(!UpdateGuards.IsVersionUpgrade("1.6.0", ""), "an empty target is refused");
+            Assert(!UpdateGuards.IsVersionUpgrade("1.6.0", null), "a null target is refused (fail closed)");
+
+            Console.WriteLine("== Self-update guards (anti-leak: https on the pinned portal host) ==");
+            Assert(UpdateGuards.IsAllowedUpdateUrl("https://support.8westit.com/a.msi", "https://support.8westit.com"),
+                "https on the portal host is allowed");
+            Assert(UpdateGuards.IsAllowedUpdateUrl("https://SUPPORT.8westit.com/a.msi", "https://support.8westit.com"),
+                "host comparison is case-insensitive");
+            Assert(UpdateGuards.IsAllowedUpdateUrl("https://support.8westit.com/x", "https://support.8westit.com:443"),
+                "an explicit :443 portal url still matches the host");
+            Assert(!UpdateGuards.IsAllowedUpdateUrl("http://support.8westit.com/a.msi", "https://support.8westit.com"),
+                "http is rejected (https only)");
+            Assert(!UpdateGuards.IsAllowedUpdateUrl("https://evil.example/a.msi", "https://support.8westit.com"),
+                "an off-host https url is rejected (host pin)");
+            Assert(!UpdateGuards.IsAllowedUpdateUrl("not a url", "https://support.8westit.com"),
+                "a malformed url is rejected");
+            Assert(!UpdateGuards.IsAllowedUpdateUrl("https://support.8westit.com/a.msi", "garbage"),
+                "an unparseable portal url refuses every update");
+            Assert(!UpdateGuards.IsAllowedUpdateUrl("", "https://support.8westit.com"),
+                "an empty url is rejected");
+
+            Console.WriteLine("== Auto-update backoff (pure reads; bounds crash & re-download loops) ==");
+            var backoff = new AgentState { LastUpdateAttemptVersion = "1.7.0", LastUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o") };
+            Assert(backoff.ShouldSkipUpdateForBackoff("1.7.0", TimeSpan.FromHours(6)),
+                "the same target just attempted is in the backoff window");
+            Assert(!backoff.ShouldSkipUpdateForBackoff("1.7.1", TimeSpan.FromHours(6)),
+                "a different target is not blocked by another target's attempt");
+            backoff.LastUpdateAttemptAtUtc = DateTime.UtcNow.AddHours(-7).ToString("o");
+            Assert(!backoff.ShouldSkipUpdateForBackoff("1.7.0", TimeSpan.FromHours(6)),
+                "an attempt older than the window no longer blocks");
+            backoff.LastUpdateAttemptAtUtc = "not-a-timestamp";
+            Assert(!backoff.ShouldSkipUpdateForBackoff("1.7.0", TimeSpan.FromHours(6)),
+                "an unparseable attempt timestamp does not block (fail open to retry)");
+
+            var verify = new AgentState { LastVerifyFailVersion = "1.7.0", VerifyFailCount = 1, LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o") };
+            Assert(verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "a fresh verify failure suppresses the same target (base window)");
+            Assert(!verify.ShouldSkipUpdateForVerifyBackoff("1.7.1", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "a different target still gets a free try despite a prior failure");
+            verify.LastVerifyFailAtUtc = DateTime.UtcNow.AddMinutes(-6).ToString("o");
+            Assert(!verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "after the base window with one failure the target retries");
+            verify.VerifyFailCount = 3;
+            verify.LastVerifyFailAtUtc = DateTime.UtcNow.AddMinutes(-6).ToString("o");
+            Assert(verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "the window ESCALATES with consecutive failures (3 fails still suppresses at 6 min)");
+            Assert(!new AgentState().ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "no prior verify failure means no suppression");
+
+            Console.WriteLine("== Self-heal marker (at-most-once restart per on-disk version) ==");
+            var heal = new AgentState();
+            Assert(!heal.AlreadySelfHealedFor("1.7.0"), "fresh state has not self-healed for any version");
+            heal.SelfHealRestartVersion = "1.7.0";
+            Assert(heal.AlreadySelfHealedFor("1.7.0"), "with the marker set, that on-disk version is already self-healed (no loop)");
+            Assert(!heal.AlreadySelfHealedFor("1.7.1"), "a different on-disk version still gets its own single restart");
+            var grace = new AgentState { LastUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o") };
+            Assert(grace.RecentUpdateAttempt(TimeSpan.FromMinutes(10)),
+                "a just-launched update is within the self-heal settle grace (don't race the upgrade)");
+            grace.LastUpdateAttemptAtUtc = DateTime.UtcNow.AddMinutes(-11).ToString("o");
+            Assert(!grace.RecentUpdateAttempt(TimeSpan.FromMinutes(10)),
+                "an update attempt older than the grace no longer holds off self-heal");
 
             Console.WriteLine();
             Console.WriteLine(_failed == 0
