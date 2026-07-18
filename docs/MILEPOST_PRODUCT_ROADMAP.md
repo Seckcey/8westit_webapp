@@ -9,7 +9,19 @@ operator procedure only; no deploy, no adoption, no activation).
 
 ---
 
-## ✅ EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline is the priority
+## ✅ v1.0 RELEASED (2026-07-18) — EC2 re-baseline COMPLETE; protected deployments live on EC2
+
+**Milepost v1.0 shipped 2026-07-18.** Phase 1E.2 completed in full (receiver retargeted to EC2, read-only
+audit reconciled and green, controlled adoption performed), followed the same day by three protected
+production deployments (`e053b2f…` v1.0 feature base → `710f8e9…` Phase 5.3 UI redesign → `d0055d7…` polish
+increment 2), founder acceptance of Phase 5.1 and Phase 5.2 on the live redesigned UI, and the
+founder-executed `terminal.enabled` activation release (stays ON). Complete evidence (run IDs, receiver
+verdicts, reconciliation record, acceptance statements):
+[`docs/releases/V1_0_RELEASE_2026_07_18.md`](releases/V1_0_RELEASE_2026_07_18.md).
+v1.0 does **not** open the Authenticode wider-rollout gate, activate any automation switch, or resolve the
+two tracked compromised secrets — see §5 of the release record.
+
+## EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline COMPLETE (2026-07-18)
 
 **The HostGator → AWS EC2 production migration is complete (founder-confirmed 2026-07-17), and the EC2
 migration feature freeze is LIFTED.** Production now runs on **AWS EC2 — Ubuntu 24.04 LTS, Apache, PHP 8.3.x,
@@ -17,15 +29,15 @@ MySQL 8.0.46 — at `https://support.8westit.com`**; there is no cPanel and no L
 mounted beneath `/srv/8west`; MySQL and operational logs use the data-volume design established during
 migration. Mission Control's read-only database connection to the EC2 MySQL service is operational.
 
-**Lifting the freeze is NOT authorization to deploy or activate anything.** Runtime production deployments
-remain **blocked** until the protected deployment workflow is safely retargeted, installed, and bootstrapped
-on EC2 — that is **Phase 1E.2**, the immediate priority. **Feature development (returning to Phase 4A and
-beyond) may resume only after Phase 1E.2 production re-baselining completes.**
-
-**The migrated EC2 tree is NOT yet an accepted protected-deployment baseline.** It derives from accepted
-production `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`, but it has **not** passed the protected-deployment
-audit; it requires a **read-only post-cutover audit** and a **controlled adoption** before any deploy. Do not
-claim EC2 is an accepted baseline without that evidence.
+**Phase 1E.2 is COMPLETE (2026-07-18).** The protected deployment workflow was retargeted, installed, and
+bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pinned host key), receiver +
+`receiver.conf` installed outside the app root, `milepost-production` environment repointed, first EC2 audit
+fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
+`AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
+baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
+are live (current production: `d0055d78fa6ddc289d566c49fa1618efb2278c8f`). Evidence:
+[`docs/releases/V1_0_RELEASE_2026_07_18.md`](releases/V1_0_RELEASE_2026_07_18.md). Feature development is
+unblocked.
 
 **Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
 coordination (blocked on identifying/authorizing the RT host); and replacement/rotation of the production
@@ -259,9 +271,10 @@ production deployment must use `expected_current_sha=28b8d537fa7ef8e2f2a813b980c
 documentation-only closeout PR does **not** deploy production or change `expected_current_sha`. See
 `docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`.
 
-1. **Phase 1E.2** — EC2 production re-baseline & protected-deployment retargeting (**immediate priority; NOT
-   complete**). Feature work does not resume until this completes. Prompt 1 (repository + procedure) precedes
-   the Prompt-2 read-only EC2 audit, receiver install, and controlled adoption.
+1. **Phase 1E.2** — EC2 production re-baseline & protected-deployment retargeting: **COMPLETE (2026-07-18)**.
+   Receiver retargeted/installed on EC2, audit reconciled to `AUDIT OK`, controlled adoption performed
+   (`ADOPT OK` at `28b8d537…`), and three protected deploys shipped the same day. Evidence:
+   [`docs/releases/V1_0_RELEASE_2026_07_18.md`](releases/V1_0_RELEASE_2026_07_18.md).
 2. **Phase 4A** — Phase 4 production audit and controlled activation (**resumes only after 1E.2; NOT complete**).
    **Phase 4A.1** added the read-only automation readiness surface (released; visually accepted).
    **Phase 4A.2** contains execution: a DEFAULT-OFF scheduled-script master gate, safe-by-default saves, and
@@ -279,14 +292,18 @@ documentation-only closeout PR does **not** deploy production or change `expecte
    release — needs separate Mary + Frankie approval. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`,
    `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
    `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
-3. **Phase 5.1** — Technician Workspace: **code-complete** (Work Queue + Workspace enabled-by-default with
-   the kill-switch retained + integrated navigation + work-summary chips + lightweight refresh). Remaining
-   acceptance item: founder authenticated visual acceptance. See `docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md`.
-4. **Phase 5.2** — live background terminal: **implemented in code, DEFAULT-OFF (`terminal.enabled`), NOT
-   activated**; remaining items are founder visual acceptance and a separately-approved activation release.
-   See `docs/PHASE_5_2_LIVE_TERMINAL.md`;
-5. **remaining Phase 5**;
-6. **Phases 6, 7, 8, and 9.**
+3. **Phase 5.1** — Technician Workspace: **COMPLETE — founder-accepted 2026-07-18** on the live redesigned
+   UI (Work Queue + Workspace default-ON with the kill-switch retained + chips + navigation + refresh).
+   See `docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md` and the v1.0 release record.
+4. **Phase 5.2** — live background terminal: **COMPLETE — founder-accepted 2026-07-18**, and its activation
+   release was performed: `terminal.enabled` is **ON** by explicit founder decision ("Everything worked as
+   advertised"; config backup taken; OFF remains a one-line, always-honored change).
+   See `docs/PHASE_5_2_LIVE_TERMINAL.md` and the v1.0 release record.
+5. **Phase 5.3** — founder-directed UI/UX redesign: **shipped 2026-07-18** (PR #32 sidebar shell +
+   plain-language + clarity components; PR #33 polish increment 2) — presentation-only; deployed as
+   `710f8e9…` then `d0055d7…`.
+6. **remaining Phase 5**;
+7. **Phases 6, 7, 8, and 9.**
 
 ---
 

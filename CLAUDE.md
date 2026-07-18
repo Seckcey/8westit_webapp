@@ -258,16 +258,18 @@ and `agent-template-lite.msi`.
 
 ---
 
-## Active gate — EC2 re-baseline required before feature work and before any deploy (Phase 1E.2)
+## Deployment baseline — Phase 1E.2 SATISFIED (2026-07-18); the protected workflow is the only deploy path
 
-**The EC2 migration is complete and its feature freeze is LIFTED (2026-07-17).** Production runs on AWS EC2
-(Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46; no cPanel, no LiteSpeed). **Lifting the freeze is NOT
-authorization to deploy or activate anything.** The gate now is **Phase 1E.2**: the protected deployment
-workflow must be retargeted (done in the repository), then **installed and bootstrapped on EC2** via a
-read-only audit and a **controlled adoption** before any production deployment. **The migrated EC2 tree is
-NOT an accepted protected-deployment baseline** until that audit + adoption run. **Feature development (Phase
-4A and beyond) resumes only after Phase 1E.2 completes.** No schema, agent, or installer change and no
-automation activation are approved; a deploy still needs Mary + Frankie approval.
+**The Phase 1E.2 gate is satisfied.** The protected deployment workflow is retargeted, installed, and
+bootstrapped on EC2: the read-only audit ran green after an approved reconciliation, the **controlled
+adoption recorded the accepted baseline**, and protected deployments now run against
+`/srv/8west/apps/milepost/current` (status + current production SHA live in
+[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md); the evidence trail is
+[`docs/releases/V1_0_RELEASE_2026_07_18.md`](docs/releases/V1_0_RELEASE_2026_07_18.md)). Feature development
+is unblocked. **Permanent rules unchanged:** the manual protected workflow (audit-gated, fail-closed,
+auto-rollback) is the ONLY production deploy path; no schema, agent, or installer change and no automation
+activation are approved by this gate; a deploy still needs Mary + Frankie approval (the two-prompt routine
+applies).
 
 Two compromised secrets remain **unresolved — do not mark either resolved without evidence:** `service_secret`
 (blocked on identifying/authorizing the realtime host) and the production database credential (deliberately
