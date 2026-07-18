@@ -16,6 +16,12 @@ repository were public.
 > **Do not add "DONE / LIVE / DEPLOYED" status claims to this file.** Record current status in
 > [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), with evidence, using its labels.
 
+> **Product-version rule:** an infrastructure migration, production deployment, UI redesign, or bounded
+> phase slice must never be labeled product v1.0 by itself. Product v1.0 remains undeclared until the
+> founders approve a release boundary and acceptance criteria against the original June 29 strategic
+> roadmap. The current capability baseline is
+> [`docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md`](docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md).
+>
 ---
 
 ## Official Phase 1 status (authoritative wording — do not paraphrase)
@@ -265,7 +271,7 @@ bootstrapped on EC2: the read-only audit ran green after an approved reconciliat
 adoption recorded the accepted baseline**, and protected deployments now run against
 `/srv/8west/apps/milepost/current` (status + current production SHA live in
 [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md); the evidence trail is
-[`docs/releases/V1_0_RELEASE_2026_07_18.md`](docs/releases/V1_0_RELEASE_2026_07_18.md)). Feature development
+[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md)). Feature development
 is unblocked. **Permanent rules unchanged:** the manual protected workflow (audit-gated, fail-closed,
 auto-rollback) is the ONLY production deploy path; no schema, agent, or installer change and no automation
 activation are approved by this gate; a deploy still needs Mary + Frankie approval (the two-prompt routine

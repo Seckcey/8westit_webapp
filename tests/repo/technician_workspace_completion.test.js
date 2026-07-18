@@ -290,21 +290,23 @@ test('frozen engine / client-route / asset / workflow paths stay byte-identical 
 
 /* ── 8. Docs honesty. ──────────────────────────────────────────────────────────────────────────────── */
 
-test('the Phase 5.1 doc records the completion honestly (enabled UI, kill-switch, acceptance pending)', () => {
+test('the Phase 5.1 doc records the accepted bounded slice honestly (enabled UI + retained kill-switch)', () => {
   const text = readN('docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md');
   const lower = text.toLowerCase();
   assert.match(lower, /default-on/, 'must record the workspace UI default-ON');
   assert.match(lower, /kill-switch retained|kill-switch \(/, 'must record the retained kill-switch');
   assert.match(lower, /always honored/, 'must state turning OFF is always honored');
-  assert.match(lower, /visual acceptance/, 'must name founder visual acceptance as the remaining item');
+  assert.match(lower, /founder authenticated visual acceptance completed|founder-accepted/, 'must record completed founder acceptance');
   assert.match(lower, /activates \*\*no\*\*|no automation, schedule, ai/, 'must state no automation is activated');
   assert.match(lower, /no network\s+request/, 'must state the refresh adds no network request');
   assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text), 'no IP address');
   assert.ok(!/password|api_key|secret\s*=/i.test(text), 'no credential material');
 });
 
-test('the roadmap marks 5.1 code-complete with founder acceptance pending (never silently complete)', () => {
+test('the roadmap marks 5.1 complete only as an accepted bounded slice, not original Phase 5', () => {
   const roadmap = readN('docs/MILEPOST_PRODUCT_ROADMAP.md');
-  assert.match(roadmap, /5\.1[^\n]*CODE-COMPLETE/, 'the 5.1 row must say code-complete');
-  assert.match(roadmap, /visual acceptance pending|acceptance item: founder/i, 'acceptance must be recorded as pending');
+  assert.match(roadmap, /5\.1[^\n]*COMPLETE as a bounded slice/i, 'the 5.1 row must bound the completion claim');
+  assert.match(roadmap, /5\.1[^\n]*founder-accepted/i, 'the completed founder acceptance must be recorded');
+  assert.match(roadmap, /5\.1[^\n]*does not complete original Phase 5/i,
+    'the bounded 5.1 slice must never imply the broader original Phase 5 is complete');
 });

@@ -1,11 +1,13 @@
 # Phase 5.2 — Live Background Terminal (device Console tab)
 
-**Status: implemented in code; DEFAULT-OFF; NOT activated; NOT deployed. Activation is a release requiring
-Mary + Frankie approval.** A sequential command console for one device, for an authenticated **admin**
+**Status: code-complete, deployed, founder-accepted, and activated in production on 2026-07-18.** The code
+remains DEFAULT-OFF/fail-closed; production `terminal.enabled` is ON by explicit Mary + Frankie approval,
+and OFF remains an always-honored one-line containment action. A sequential command console for one device,
+for an authenticated **admin**
 technician, built entirely on the existing job transport. It is human-directed remote administration — it
 enables **no** schedule, automation, AI, self-healing, unattended execution, or Mission Control write-back.
 
-## What a technician gets (once the switch is turned on)
+## What a technician gets (with the production switch on)
 
 On a device's Workspace **Console** tab, an admin sees a **Live terminal** card:
 
@@ -57,16 +59,16 @@ On a device's Workspace **Console** tab, an admin sees a **Live terminal** card:
 
 ## Release posture / activation requirements
 
-1. `terminal.enabled` is **DEFAULT OFF** (missing/malformed config = OFF, fail-closed). With the switch off,
-   the Console tab renders no terminal surface and `terminal_action.php` refuses with 503 — the shipped code
-   is inert.
-2. **Turning it on is a release** (a previously-unreviewed surface) — Mary + Frankie approval, after the
-   founder's authenticated visual acceptance of Phase 5.2 on live data.
+1. `terminal.enabled` remains **DEFAULT OFF** in code (missing/malformed config = OFF, fail-closed). With the
+   switch off, the Console tab renders no terminal surface and `terminal_action.php` refuses with 503.
+   Production explicitly overrides that default to ON; turning it OFF remains always honored.
+2. **Turning it on was a release.** Mary + Frankie approved the 2026-07-18 activation after authenticated
+   live-data acceptance; the founder reported that the terminal worked as advertised.
 3. The terminal renders in **Workspace mode** (Phase 5.1, default-on). The classic fallback layout is
    deliberately untouched — with `workspace.enabled=false`, the terminal does not render (the classic
    raw-command form remains).
-4. Deploying this code activates nothing; production behavior changes only when the config switch is
-   flipped on the server, which remains a founder action.
+4. Deploying the code activated nothing. The later founder-executed config change activated the terminal;
+   it did not enable any schedule, automation, AI, self-healing, or unattended execution.
 
 ## Verification
 
@@ -79,5 +81,5 @@ On a device's Workspace **Console** tab, an admin sees a **Live terminal** card:
   helper), panel safety (no unsafe DOM sinks; fetches only `terminal_action.php`/`agent_jobs.php`; explicit
   Start; no-cancel honesty; bounded output/blocks/polling), DEFAULT-OFF sample config + CLAUDE.md switch
   listing, transport-untouched freeze (`api/jobs.php`, `agent_jobs.php`, `api/svc/*` byte-identical), scope.
-- Hosted CI remains authoritative; founder authenticated visual acceptance on live data is the remaining
-  acceptance item before any activation decision.
+- Hosted CI was authoritative for the code release. Founder authenticated visual acceptance and the
+  separately approved production activation completed on 2026-07-18.

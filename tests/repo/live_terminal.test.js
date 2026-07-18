@@ -322,11 +322,12 @@ test('Phase 5.2 touches exactly its twelve declared paths, and no forbidden tree
   assert.deepEqual(hits, [], 'Phase 5.2 must not touch:\n  ' + hits.join('\n  '));
 });
 
-test('the Phase 5.2 doc is honest: DEFAULT-OFF, not activated, reuses transport, no cancel/stream pretense', () => {
+test('the Phase 5.2 doc is honest: code defaults OFF, production activation accepted, transport reused', () => {
   const text = readN('docs/PHASE_5_2_LIVE_TERMINAL.md');
   const lower = text.toLowerCase();
   assert.match(lower, /default-off|default off/, 'must state DEFAULT-OFF');
-  assert.match(lower, /not activated|not deployed/, 'must state it is not activated/deployed');
+  assert.match(lower, /activated in production on 2026-07-18|production[^\n]*on by explicit/i,
+    'must record the separately approved production activation');
   assert.match(lower, /existing job transport|existing transport|no schema/, 'must state transport reuse / no schema');
   assert.match(lower, /no.{0,20}(remote cancel|cancel)/, 'must state there is no remote cancel');
   assert.match(lower, /not a streamed shell|not.{0,20}stream/, 'must state it does not stream');
