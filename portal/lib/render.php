@@ -115,6 +115,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
   </button>
   <nav class="topnav" id="topnav">
     <a href="index.php">Dashboard</a>
+    <a href="work_queue.php">Work&nbsp;Queue</a>
     <a href="clients.php">Clients</a>
     <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
     <a href="alerts.php" class="nav-alerts">Alerts<?php if ($openAlerts > 0): ?><span class="nav-badge"><?= (int)$openAlerts ?></span><?php endif; ?></a>
