@@ -29,6 +29,8 @@ migration feature freeze is LIFTED.** Production now runs on **AWS EC2 — Ubunt
 MySQL 8.0.46 — at `https://support.8westit.com`**; there is no cPanel and no LiteSpeed. The EC2 data volume is
 mounted beneath `/srv/8west`; MySQL and operational logs use the data-volume design established during
 migration. Mission Control's read-only database connection to the EC2 MySQL service is operational.
+The current EC2 application root is `/srv/8west/apps/milepost/current`; Apache serves
+`/srv/8west/apps/milepost/current/public` as the DocumentRoot.
 
 **Phase 1E.2 is COMPLETE (2026-07-18).** The protected deployment workflow was retargeted, installed, and
 bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pinned host key), receiver +
@@ -37,8 +39,9 @@ fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconc
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
 are live (current production: `d0055d78fa6ddc289d566c49fa1618efb2278c8f`). Evidence:
-[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md). Feature development is
-unblocked.
+[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md). The
+historical snapshot commit `5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must
+never be merged. Feature development is unblocked.
 
 **Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
 coordination (blocked on identifying/authorizing the RT host); and replacement/rotation of the production
