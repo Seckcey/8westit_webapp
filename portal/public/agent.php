@@ -456,6 +456,8 @@ $render_perf = function () use ($id): void {
       <button type="button" data-range="6h" aria-pressed="false">6h</button>
       <button type="button" data-range="24h" class="active" aria-pressed="true">24h</button>
       <button type="button" data-range="7d" aria-pressed="false">7d</button>
+      <button type="button" data-range="30d" aria-pressed="false">30d</button>
+      <button type="button" data-range="90d" aria-pressed="false">90d</button>
     </span>
   </h3>
   <div class="mp-legend" data-chart-legend></div>
