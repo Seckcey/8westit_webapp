@@ -408,3 +408,17 @@ html[data-theme="dark"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162
   .mp-next{flex-direction:column;align-items:flex-start}
   .deploy-share{flex-direction:column;align-items:flex-start}
 }
+
+/* ── Phase 5.2: Live Terminal (device Console tab) ─────────────────────────────────────────
+   Dark console block mirroring .out (deliberately dark in both themes). The output region is
+   its OWN scroll box (max-height + overflow:auto) and wraps long lines (pre-wrap+break-word),
+   so it can never push the page sideways on mobile (the documented overflow rule). */
+.term-out{background:#0a1020;color:#dce7f7;border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;max-height:420px;overflow:auto;font-size:.82rem;line-height:1.5;margin:0 0 10px}
+.term-block{margin:0 0 12px}
+.term-block:last-child{margin-bottom:0}
+.term-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.term-prompt{color:#7dd3a0;font-weight:700;font-family:ui-monospace,Consolas,monospace}
+.term-cmd{color:#eaf2ff;font-family:ui-monospace,Consolas,monospace;word-break:break-word}
+.term-text{margin:4px 0 0;white-space:pre-wrap;word-break:break-word;color:#c9d6ec;font-family:ui-monospace,Consolas,monospace}
+.term-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.term-input{flex:1;min-width:220px;font-family:ui-monospace,Consolas,monospace}
