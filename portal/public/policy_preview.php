@@ -35,13 +35,15 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
     return $scope;
 }
 
-/** Render a policy value compactly (scalars, lists, null). */
-function pv_value(string|int|float|bool|null $v): string
-{
-    if ($v === null)  return 'null (explicitly cleared)';
-    if ($v === true)  return 'true';
-    if ($v === false) return 'false';
-    return (string)$v;
+
+// Resolve the target BEFORE any output so a missing/archived id can answer a real 404
+// (the convention: 404, not 403, for missing/archived ids).
+$agent = null;
+if ($agentId > 0) {
+    $chk = db()->prepare('SELECT id, display_name, hostname FROM agents WHERE id = ? AND is_archived = 0');
+    $chk->execute([$agentId]);
+    $agent = $chk->fetch() ?: null;
+    if (!$agent) http_response_code(404);
 }
 
 layout_header('Effective policy', $user, false);
@@ -81,10 +83,7 @@ if ($agentId <= 0) {
 }
 
 // ── Single-device view ────────────────────────────────────────────────────────────────────────
-$chk = db()->prepare('SELECT id, display_name, hostname FROM agents WHERE id = ? AND is_archived = 0');
-$chk->execute([$agentId]);
-$agent = $chk->fetch();
-if (!$agent) { http_response_code(404); echo '<div class="alert">Not found.</div>'; layout_footer(); exit; }
+if (!$agent) { echo '<div class="alert">Not found.</div>'; layout_footer(); exit; }
 
 $chain  = policy_agent_chain($agentId) ?? ['id' => $agentId, 'client_id' => null, 'site_id' => null, 'group_id' => null];
 $scopes = policy_scope_chain($chain);
@@ -93,7 +92,7 @@ $migrated = $byScope !== null;
 $res = policy_resolve_with_provenance($scopes, $byScope ?? []);
 $effective = $res['effective'];
 $sources   = $res['sources'];
-$etag      = policy_etag(array_diff_key($effective, ['thresholds' => 1, 'patch_settings' => 1]));
+$etag      = policy_agent_etag($effective);   // the one seam for the server-only exclusion
 
 // Names for friendly scope labels (best effort; tolerant of missing rows).
 $names = ['client' => [], 'site' => [], 'group' => []];
@@ -148,7 +147,7 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
       ?>
       <tr>
         <td><code><?= e($path) ?></code><?php if ($isServerOnly): ?> <span class="tag" title="Server-side setting: stripped from every agent payload and excluded from the policy etag.">server-only</span><?php endif; ?></td>
-        <td><?= e(is_string($val) && ($val[0] ?? '') === '[' ? $val : pv_value($val)) ?></td>
+        <td><?= e(policy_leaf_display($val)) ?></td>
         <td><?= e(pv_scope_label((string)$src['scope'], $src['scope_id'] ?? null, $names)) ?><?php
           if ($path === 'deny' && !empty($src['contributors']) && count($src['contributors']) > 1): ?>
           <div class="small muted">union of: <?= e(implode(', ', $src['contributors'])) ?></div>
@@ -160,6 +159,6 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
     <?php endforeach; ?>
     </tbody>
   </table>
-  <p class="muted small">"Inherited" = the value flowed down unchanged from the level shown. "Overridden" = that level replaced a value set higher up. The <code>deny</code> list only ever grows down the chain — a device can never remove a restriction set above it. Server-only settings never reach the computer itself.</p>
+  <p class="muted small">"Inherited" = the value flowed down unchanged from the level shown. "Overridden" = that level replaced a value set higher up. Attribution follows <em>values</em>: a level that sets a value identical to what it already inherits is not credited — the earlier source keeps the attribution. The <code>deny</code> list only ever grows down the chain — a device can never remove a restriction set above it. Server-only settings never reach the computer itself.</p>
 </section>
 <?php layout_footer(); ?>

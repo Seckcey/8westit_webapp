@@ -77,7 +77,9 @@ function policy_is_assoc(array $a): bool
  *   `deny`       = set-UNION across every contributing scope; an inherited deny can never be
  *                removed by a descendant (fail-closed containment).
  *   same scope   = multiple enabled assignments on one scope apply in ascending `priority`
- *                (higher priority number wins).
+ *                (higher priority number wins); EQUAL priorities resolve by assignment id
+ *                (creation order — policy_load_assignments ORDER BY pins it; the pure resolver
+ *                preserves its caller-supplied input order for ties via stable usort).
  *   missing/invalid ancestor = a chain slot that is NULL (device without a group; unlinked
  *                site) simply contributes nothing; resolution continues through the remaining
  *                scopes. An assignment pointing at a scope outside the device's own chain is
@@ -89,7 +91,11 @@ function policy_is_assoc(array $a): bool
  *                The canonicalization is deliberately UNCHANGED in 1F.1: altering it would
  *                rotate every stored agents.policy_etag and force a fleet-wide refetch.
  *   server-only  `thresholds` (alerting) and `patch_settings` (patch rings) never reach the
- *                agent payload (stripped in api/svc/agent_policy.php) and never affect the etag.
+ *                agent payload (stripped in api/svc/agent_policy.php) and never affect the etag
+ *                (policy_agent_etag() is the single seam for that exclusion).
+ *   provenance   is VALUE provenance (diff-based, so it can never disagree with the resolved
+ *                result): a scope that explicitly sets a key to the value it already inherits
+ *                is NOT credited — the earlier source keeps the attribution.
  * ═══════════════════════════════════════════════════════════════════════════════════════════ */
 
 /**
@@ -104,7 +110,9 @@ function policy_scope_chain(array $chain): array
     if (!empty($chain['client_id'])) $scopes[] = ['client', (int)$chain['client_id']];
     if (!empty($chain['site_id']))   $scopes[] = ['site',   (int)$chain['site_id']];
     if (!empty($chain['group_id']))  $scopes[] = ['group',  (int)$chain['group_id']];
-    $scopes[] = ['device', (int)($chain['id'] ?? 0)];
+    // The device rung requires a real id — a malformed chain must not emit ['device', 0], which a
+    // (never-creatable, but defense-in-depth) device:0 assignment row could otherwise match.
+    if ((int)($chain['id'] ?? 0) > 0) $scopes[] = ['device', (int)$chain['id']];
     return $scopes;
 }
 
@@ -162,9 +170,10 @@ function policy_resolve_with_provenance(array $orderedScopes, array $assignments
     foreach (policy_flatten_leaves($eff) as $path => $v) {
         $sources[$path] = ['scope' => 'default', 'scope_id' => null, 'overridden' => false];
     }
-    if (isset($eff['deny'])) {
-        $sources['deny']['contributors'] = ['default'];
-    }
+    // deny contributors list only ever names scopes that actually ADDED members (the defaults
+    // count only when they ship a non-empty deny).
+    $denyContrib = (isset($eff['deny']) && is_array($eff['deny']) && $eff['deny'] !== []) ? ['default'] : [];
+    if (isset($eff['deny'])) $sources['deny']['contributors'] = $denyContrib;
 
     foreach ($orderedScopes as [$type, $sid]) {
         $key = policy_scope_key((string)$type, $sid === null ? null : (int)$sid);
@@ -180,29 +189,36 @@ function policy_resolve_with_provenance(array $orderedScopes, array $assignments
             foreach ($afterLeaves as $path => $val) {
                 $had = array_key_exists($path, $beforeLeaves);
                 if (!$had || $beforeLeaves[$path] !== $val) {
-                    $prev = $sources[$path] ?? null;
                     $sources[$path] = [
                         'scope'      => (string)$type,
                         'scope_id'   => $sid === null ? null : (int)$sid,
                         'overridden' => $had,   // an earlier value existed and was changed
                     ];
                     if ($path === 'deny') {
-                        $contrib = $prev['contributors'] ?? (isset($beforeLeaves['deny']) ? ['default'] : []);
-                        $contrib[] = (string)$type;
-                        $sources['deny']['contributors'] = array_values(array_unique($contrib));
+                        $denyContrib[] = (string)$type;
+                        $denyContrib = array_values(array_unique($denyContrib));
                     }
                 }
             }
+            // Prune leaf paths that no longer exist (an assoc subtree replaced by a list/scalar
+            // deletes its nested leaves) — a stale sources entry would be a phantom for consumers.
+            $sources = array_intersect_key($sources, $afterLeaves);
         }
     }
+    if (isset($sources['deny'])) $sources['deny']['contributors'] = $denyContrib;
     return ['effective' => $eff, 'sources' => $sources];
 }
 
 /**
  * Flatten a policy doc to dotted leaf paths. Assoc arrays recurse; lists and scalars are
  * leaves (matching merge semantics: lists/scalars replace wholesale, so they ARE the unit
- * of override). Values returned for comparison, JSON-encoded for list identity.
+ * of override). List leaves are TYPE-TAGGED with a sentinel so a scalar STRING that happens
+ * to equal a JSON-encoded list (e.g. the string '[]' vs the list []) can never compare equal
+ * to it — without the tag, such a type-changing override would be invisible to provenance.
+ * Display callers strip the sentinel via policy_leaf_display().
  */
+const MP_POLICY_LIST_TAG = "\x00mpL\x00";
+
 function policy_flatten_leaves(array $doc, string $prefix = ''): array
 {
     $out = [];
@@ -211,10 +227,24 @@ function policy_flatten_leaves(array $doc, string $prefix = ''): array
         if (is_array($v) && policy_is_assoc($v)) {
             foreach (policy_flatten_leaves($v, $path) as $p => $vv) $out[$p] = $vv;
         } else {
-            $out[$path] = is_array($v) ? json_encode($v, JSON_UNESCAPED_SLASHES) : $v;
+            $out[$path] = is_array($v)
+                ? MP_POLICY_LIST_TAG . json_encode($v, JSON_UNESCAPED_SLASHES)
+                : $v;
         }
     }
     return $out;
+}
+
+/** Human-displayable form of a flattened leaf value (strips the list sentinel). */
+function policy_leaf_display(string|int|float|bool|null $leaf): string
+{
+    if (is_string($leaf) && strncmp($leaf, MP_POLICY_LIST_TAG, strlen(MP_POLICY_LIST_TAG)) === 0) {
+        return substr($leaf, strlen(MP_POLICY_LIST_TAG));
+    }
+    if ($leaf === null)  return 'null (explicitly cleared)';
+    if ($leaf === true)  return 'true';
+    if ($leaf === false) return 'false';
+    return (string)$leaf;
 }
 
 /**
@@ -248,7 +278,7 @@ function effective_policy_for_agent(int $agentId): array
     $chain = policy_agent_chain($agentId);
     if (!$chain) {
         $eff = policy_defaults();
-        return ['effective' => $eff, 'etag' => policy_etag($eff)];
+        return ['effective' => $eff, 'etag' => policy_agent_etag($eff)];
     }
 
     // Ordered scope list from the device's OWN hierarchy row (missing slots skipped).
@@ -258,18 +288,27 @@ function effective_policy_for_agent(int $agentId): array
     if ($byScope === null) {
         // Policy tables not migrated yet — return defaults.
         $eff = policy_defaults();
-        return ['effective' => $eff, 'etag' => policy_etag($eff)];
+        return ['effective' => $eff, 'etag' => policy_agent_etag($eff)];
     }
 
     // One shared, pure resolver — the same core the preview and tests use.
     $eff = policy_resolve($scopes, $byScope);
 
-    // The etag drives the agent/backend policy refetch. `thresholds` (alerting) and `patch_settings`
-    // (patch rings) are SERVER-SIDE concerns the agent never acts on, so exclude them from the etag —
-    // editing an alert threshold or patch ring must not force every agent to re-pull its policy.
-    $forEtag = $eff;
-    unset($forEtag['thresholds'], $forEtag['patch_settings']);
-    return ['effective' => $eff, 'etag' => policy_etag($forEtag)];
+    return ['effective' => $eff, 'etag' => policy_agent_etag($eff)];
+}
+
+/**
+ * The agent-facing fingerprint: policy_etag() over the effective doc MINUS the server-only keys.
+ * `thresholds` (alerting) and `patch_settings` (patch rings) are SERVER-SIDE concerns the agent
+ * never acts on — excluding them means editing an alert threshold or patch ring never forces the
+ * fleet to re-pull policy. This is the SINGLE seam for that exclusion (wrapper + preview + tests
+ * all route through it); the strip list must stay in lockstep with api/svc/agent_policy.php's
+ * payload strip.
+ */
+function policy_agent_etag(array $effective): string
+{
+    unset($effective['thresholds'], $effective['patch_settings']);
+    return policy_etag($effective);
 }
 
 /**
@@ -280,22 +319,34 @@ function effective_policy_for_agent(int $agentId): array
 function policy_load_assignments(): ?array
 {
     try {
+        // ORDER BY pa.id pins equal-priority ties to creation order — without it, a tie's winner
+        // would depend on the query plan's row order (stable usort preserves input order for ties).
         $stmt = db()->query(
             'SELECT pa.scope_type, pa.scope_id, pa.priority, p.doc_json
                FROM policy_assignments pa
                JOIN policies p ON p.id = pa.policy_id
-              WHERE pa.is_enabled = 1'
+              WHERE pa.is_enabled = 1
+              ORDER BY pa.id'
         );
         $rows = $stmt->fetchAll();
     } catch (Throwable $e) {
         return null;
     }
+    return policy_bucket_rows($rows);
+}
+
+/**
+ * PURE row→bucket step (extracted so it is hermetically testable): NULL scope_id buckets under
+ * "type:" (global form), integers under "type:<id>"; invalid/non-object doc_json becomes {}.
+ */
+function policy_bucket_rows(array $rows): array
+{
     $byScope = [];
     foreach ($rows as $r) {
         $key = policy_scope_key((string)$r['scope_type'], $r['scope_id'] === null ? null : (int)$r['scope_id']);
         $doc = json_decode((string)$r['doc_json'], true);
         if (!is_array($doc)) $doc = [];
-        $byScope[$key][] = ['priority' => (int)$r['priority'], 'doc' => $doc];
+        $byScope[$key][] = ['priority' => (int)($r['priority'] ?? 100), 'doc' => $doc];
     }
     return $byScope;
 }

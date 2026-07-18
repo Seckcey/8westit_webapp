@@ -68,6 +68,7 @@ test('the Phase 1F.1 PHP policy test passes and is hermetic (fixture outside the
 test('the pure resolver core exists and the DB wrapper routes through it', () => {
   for (const fn of ['function policy_scope_chain(', 'function policy_resolve(',
                     'function policy_resolve_with_provenance(', 'function policy_load_assignments(',
+                    'function policy_bucket_rows(', 'function policy_agent_etag(',
                     'function policy_merge(', 'function policy_defaults(', 'function policy_etag(']) {
     assert.ok(POLICY.includes(fn), `lib/policy.php must define ${fn})`);
   }
@@ -75,6 +76,11 @@ test('the pure resolver core exists and the DB wrapper routes through it', () =>
     'effective_policy_for_agent() must resolve through the shared pure core (one engine, not several)');
   assert.match(POLICY, /\$scopes = policy_scope_chain\(\$chain\);/,
     'the scope chain must come from the single policy_scope_chain() builder');
+  assert.match(POLICY, /ORDER BY pa\.id/,
+    'the assignment query must pin equal-priority ties to creation order (deterministic etags)');
+  const etagCalls = POLICY.match(/'etag' => policy_agent_etag\(\$eff\)/g) || [];
+  assert.ok(etagCalls.length >= 3,
+    'every effective_policy_for_agent return path must fingerprint through policy_agent_etag()');
 });
 
 test('deny stays a fail-closed union in the merge', () => {
@@ -92,8 +98,15 @@ test('agent payload strips the server-only keys', () => {
 });
 
 test('the policy etag excludes the server-only keys (no fleet refetch on alert/patch edits)', () => {
-  assert.match(POLICY, /unset\(\$forEtag\['thresholds'\], \$forEtag\['patch_settings'\]\);/,
-    'lib/policy.php must exclude thresholds + patch_settings from the etag');
+  // The strip must live INSIDE policy_agent_etag — the single seam the wrapper, the preview,
+  // and the hermetic tests all execute (a grep-only pin was shown to be forgeable).
+  const fnStart = POLICY.indexOf('function policy_agent_etag(');
+  assert.ok(fnStart >= 0, 'policy_agent_etag() must exist');
+  const fnBody = POLICY.slice(fnStart, POLICY.indexOf('function ', fnStart + 10));
+  assert.match(fnBody, /unset\(\$effective\['thresholds'\], \$effective\['patch_settings'\]\);/,
+    'policy_agent_etag() must strip thresholds + patch_settings before hashing');
+  assert.match(fnBody, /return policy_etag\(\$effective\);/,
+    'policy_agent_etag() must hash through the canonical policy_etag()');
 });
 
 /* ── 4. Cross-client isolation is structural ────────────────────────────────────────────── */
@@ -108,16 +121,27 @@ test('the scope chain is built only from the device\'s own hierarchy row', () =>
 /* ── 5. The effective-policy preview is admin-only, GET-only, and inert ─────────────────── */
 
 test('policy_preview.php is admin-only and read-only', () => {
-  assert.match(PREVIEW, /require_admin\(\);/, 'the preview must be admin-only');
-  assert.match(PREVIEW, /enforce_https\(\);/, 'the preview must enforce HTTPS');
-  const httpsAt = PREVIEW.indexOf('enforce_https()');
-  const adminAt = PREVIEW.indexOf('require_admin()');
+  // The gates must be LIVE STATEMENTS at line start — a commented-out gate or a docblock mention
+  // must not satisfy this (adversarial-review hardening).
+  assert.match(PREVIEW, /^enforce_https\(\);/m, 'enforce_https() must be a live statement');
+  assert.match(PREVIEW, /^\$user = require_admin\(\);/m, 'require_admin() must be a live statement');
+  const httpsAt = PREVIEW.search(/^enforce_https\(\);/m);
+  const adminAt = PREVIEW.search(/^\$user = require_admin\(\);/m);
   assert.ok(httpsAt >= 0 && adminAt > httpsAt, 'gate order: enforce_https before require_admin');
   // No <script> at all ⇒ no client-side network calls of any kind; the PDO ->fetch() reads are fine.
   for (const banned of ['<form', '$_POST', 'csrf_check', 'XMLHttpRequest', 'WebSocket',
-                        '<script', 'innerHTML', 'INSERT ', 'UPDATE ', 'DELETE ', 'REPLACE ']) {
+                        '<script', 'innerHTML']) {
     assert.ok(!PREVIEW.includes(banned), `the preview must not contain ${JSON.stringify(banned)} — it is read-only`);
   }
-  assert.ok(!/\b(app_secret|service_secret|api_key|password_hash)\b/.test(PREVIEW),
+  // DML in ANY case/whitespace form is banned (SELECT is the only verb this page may speak)…
+  assert.ok(!/\b(insert|update|delete|replace|truncate|alter)\b\s+(into|from|table|low_priority|ignore|`?\w+`?\s+set)/i.test(PREVIEW)
+            && !/->exec\(/.test(PREVIEW),
+    'the preview must contain no DML in any form');
+  // …and so are the known WRITE-side helpers (the mutation would otherwise hide in a lib call).
+  for (const helper of ['refresh_agent_policy_etag', 'effective_policy_for_agent', 'audit(']) {
+    assert.ok(!PREVIEW.includes(helper),
+      `the preview must not call ${helper} — it persists state; the preview uses the pure resolver only`);
+  }
+  assert.ok(!/\b(app_secret|service_secret|api_key|password_hash|auth_token_hash|relay_key|enroll_key|enrollment_key)\b/.test(PREVIEW),
     'the preview must not touch secret material');
 });

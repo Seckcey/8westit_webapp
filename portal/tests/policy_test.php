@@ -90,6 +90,8 @@ t('A: device without a group skips the group rung',
     policy_scope_chain($NOGRP) === [['global', null], ['client', 7], ['site', 3], ['device', 42]]);
 t('A: bare device = global,device only (missing ancestors contribute nothing)',
     policy_scope_chain($BARE) === [['global', null], ['device', 42]]);
+t('A: a chain without a real device id emits NO device rung (device:0 can never match)',
+    policy_scope_chain(['client_id' => 7]) === [['global', null], ['client', 7]]);
 
 /* ── B. Defaults-only (no hierarchy data => unchanged existing behavior) ─────────────────── */
 $effDefaults = policy_resolve(policy_scope_chain($FULL), []);
@@ -202,10 +204,70 @@ $prDeny = policy_resolve_with_provenance(policy_scope_chain($FULL), [
     'client:7' => [$asn(['deny' => ['powershell']])],
     'group:9'  => [$asn(['deny' => ['cmd']])],
 ]);
-t('J: deny provenance lists every contributing scope',
-    ($prDeny['sources']['deny']['contributors'] ?? null) !== null
-    && in_array('client', $prDeny['sources']['deny']['contributors'], true)
-    && in_array('group', $prDeny['sources']['deny']['contributors'], true));
+t('J: deny provenance lists EXACTLY the scopes that added members (defaults ship none)',
+    ($prDeny['sources']['deny']['contributors'] ?? null) === ['client', 'group']);
+
+/* ── K. Provenance hardening (adversarial-review findings) ───────────────────────────────── */
+// K1: a scalar STRING equal to a JSON-encoded list must still register as a change (type tag).
+$prK = policy_resolve_with_provenance(policy_scope_chain($FULL), [
+    'client:7' => [$asn(['allowed_tools' => '[]'])],   // STRING '[]' replacing the default LIST []
+]);
+t('K: type-changing override (string "[]" over list []) IS credited to the scope',
+    $prK['effective']['allowed_tools'] === '[]'
+    && $prK['sources']['allowed_tools']['scope'] === 'client'
+    && $prK['sources']['allowed_tools']['overridden'] === true);
+// K2: leaf paths deleted by an assoc→list replacement must not linger as phantom sources.
+$prK = policy_resolve_with_provenance(policy_scope_chain($FULL), [
+    'client:7'  => [$asn(['custom' => ['nested' => 1]])],
+    'device:42' => [$asn(['custom' => [10, 20]])],
+]);
+t('K: replaced subtree prunes its stale leaf sources',
+    !array_key_exists('custom.nested', $prK['sources']) && array_key_exists('custom', $prK['sources']));
+// K3: documented same-value semantics — an explicit set equal to the inherited value keeps the
+// earlier attribution (value provenance, not mention provenance).
+$prK = policy_resolve_with_provenance(policy_scope_chain($FULL), [
+    'global:' => [$asn(['metrics_interval_s' => 60])],   // identical to the platform default
+]);
+t('K: setting a key to its inherited value keeps the earlier source (documented)',
+    $prK['sources']['metrics_interval_s']['scope'] === 'default'
+    && $prK['sources']['metrics_interval_s']['overridden'] === false);
+
+/* ── L. Bucketing (pure row→map step) + global-scope resolution ──────────────────────────── */
+$buckets = policy_bucket_rows([
+    ['scope_type' => 'global', 'scope_id' => null, 'priority' => 100, 'doc_json' => '{"metrics_interval_s":45}'],
+    ['scope_type' => 'client', 'scope_id' => 0,    'priority' => 100, 'doc_json' => '{"metrics_interval_s":1}'],
+    ['scope_type' => 'client', 'scope_id' => 7,    'priority' => 100, 'doc_json' => 'not-json'],
+    ['scope_type' => 'site',   'scope_id' => 3,    'priority' => '200', 'doc_json' => '"scalar"'],
+]);
+t('L: NULL scope_id buckets under the global form ("type:")', isset($buckets['global:']));
+t('L: scope_id 0 buckets under "client:0" (distinct from global)', isset($buckets['client:0']) && !isset($buckets['client:']));
+t('L: invalid JSON doc becomes an empty doc', $buckets['client:7'][0]['doc'] === []);
+t('L: scalar JSON doc becomes an empty doc; priority is int-cast', $buckets['site:3'][0] === ['priority' => 200, 'doc' => []]);
+$eff = policy_resolve(policy_scope_chain($FULL), $buckets);
+t('L: a global assignment resolves through the "global:" bucket', $eff['metrics_interval_s'] === 45);
+t('L: the client:0 bucket never matches a real chain', $eff['metrics_interval_s'] !== 1);
+
+/* ── M. policy_agent_etag — the single server-only-exclusion seam ────────────────────────── */
+$effM = policy_resolve(policy_scope_chain($FULL), [
+    'client:7' => [$asn(['metrics_interval_s' => 120, 'thresholds' => ['cpu' => ['warn' => 50]], 'patch_settings' => ['ring' => 'fast']])],
+]);
+t('M: policy_agent_etag ignores server-only keys',
+    policy_agent_etag($effM) === policy_agent_etag(array_diff_key($effM, ['thresholds' => 1, 'patch_settings' => 1])));
+t('M: policy_agent_etag equals policy_etag of the stripped doc',
+    policy_agent_etag($effM) === policy_etag(array_diff_key($effM, ['thresholds' => 1, 'patch_settings' => 1])));
+t('M: for the pure defaults the agent etag IS the frozen canonical etag',
+    policy_agent_etag(policy_defaults()) === 'p-88a19cd435');
+
+/* ── N. Tie determinism + display helper ─────────────────────────────────────────────────── */
+$eff = policy_resolve(policy_scope_chain($FULL), [
+    'client:7' => [$asn(['metrics_interval_s' => 111], 100), $asn(['metrics_interval_s' => 222], 100)],
+]);
+t('N: equal priorities — the later-supplied entry wins (stable sort preserves caller order)',
+    $eff['metrics_interval_s'] === 222);
+t('N: policy_leaf_display strips the list sentinel',
+    policy_leaf_display(MP_POLICY_LIST_TAG . '["a","b"]') === '["a","b"]');
+t('N: policy_leaf_display renders null/bool honestly',
+    policy_leaf_display(null) === 'null (explicitly cleared)' && policy_leaf_display(false) === 'false');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1F.1 POLICY TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
