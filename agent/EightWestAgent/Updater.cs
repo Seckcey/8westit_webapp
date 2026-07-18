@@ -61,15 +61,10 @@ namespace EightWest.Agent
                     return;
                 }
 
-                // (c) Version-INCREASE-ONLY: target must parse and be strictly greater.
-                if (!Version.TryParse(target, out var t) || !Version.TryParse(Worker.Version, out var c))
+                // (c) Version-INCREASE-ONLY: target must parse and be strictly greater (pure guard).
+                if (!UpdateGuards.IsVersionUpgrade(Worker.Version, target))
                 {
-                    Log.Info($"Updater: unparseable version (target='{target}', current='{Worker.Version}'); skipping.");
-                    return;
-                }
-                if (t <= c)
-                {
-                    Log.Info($"Updater: target {target} is not greater than current {Worker.Version}; skipping.");
+                    Log.Info($"Updater: target '{target}' is not a valid increase over current '{Worker.Version}'; skipping.");
                     return;
                 }
 
@@ -89,21 +84,10 @@ namespace EightWest.Agent
                     return;
                 }
 
-                // (e) URL guard: https only AND host pinned to the configured portal host.
-                Uri u;
-                try { u = new Uri(url); }
-                catch { Log.Warn("Updater: malformed update url; skipping: " + url); return; }
-                if (!string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+                // (e) URL guard: https only AND host pinned to the configured portal host (pure guard).
+                if (!UpdateGuards.IsAllowedUpdateUrl(url, cfg.PortalUrl))
                 {
-                    Log.Warn("Updater: rejecting non-https update url: " + url);
-                    return;
-                }
-                string portalHost;
-                try { portalHost = new Uri(cfg.PortalUrl).Host; }
-                catch { Log.Warn("Updater: portal url unparseable; cannot pin host; skipping."); return; }
-                if (!string.Equals(u.Host, portalHost, StringComparison.OrdinalIgnoreCase))
-                {
-                    Log.Warn($"Updater: rejecting non-pinned host '{u.Host}' (portal host is '{portalHost}').");
+                    Log.Warn("Updater: rejecting update url (must be https on the pinned portal host): " + url);
                     return;
                 }
 
