@@ -6,7 +6,7 @@
 <title>Milepost — style preview</title>
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
 <link rel="stylesheet" href="assets/css/app.css">
-<style>/* preview-only: not part of the app */ body{padding-bottom:60px}</style>
+<style>/* preview-only: not part of the app */ body{padding-bottom:90px} .pv-note{color:var(--slate);font-size:.8rem;margin:6px 0 0}</style>
 </head>
 <body>
 <header class="topbar">
@@ -22,14 +22,25 @@
   <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="topnav" aria-label="Open menu">
     <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
   </button>
+  <!-- Phase 5.3 sidebar nav — static copy of the markup mp_nav_link()/mp_nav_icon() emit in
+       render.php: grouped links (.nav-sec labels), inline stroke SVG icons (.nav-ico),
+       exactly one .active link (aria-current), and a .nav-badge on Alerts. -->
   <nav class="topnav" id="topnav">
-    <a href="#">Dashboard</a><a href="#">Clients</a><a href="#">Deploy&nbsp;Agent</a><a href="#">Users</a>
-    <div class="theme-toggle" role="group" aria-label="Appearance">
-      <button type="button" data-theme-set="light" title="Light">&#9728;</button>
-      <button type="button" data-theme-set="dark" title="Dark">&#9789;</button>
-      <button type="button" data-theme-set="system" title="System">&#9680;</button>
-    </div>
-    <a class="who" href="#">Frank</a><a class="btn-ghost" href="#">Sign out</a>
+    <a href="#" class="active" aria-current="page"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg><span class="nav-txt">Dashboard</span></a>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 12h16M4 18h9"/><path d="M19.5 16.5l1.5 1.5 3-3" transform="translate(-4 0)"/></svg><span class="nav-txt">Work&nbsp;Queue</span></a>
+    <span class="nav-sec">Monitor</span>
+    <a href="#" class="nav-alerts"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 4.2-1.6 5.6-2.3 6.5h15.6c-.7-.9-2.3-2.3-2.3-6.5A5.5 5.5 0 0 0 12 4z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg><span class="nav-txt">Alerts</span><span class="nav-badge">3</span></a>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10"/><path d="M8 9.5 12 13.5 16 9.5"/><path d="M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/></svg><span class="nav-txt">Updates</span></a>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M3.5 9h17M9 20.5V9"/></svg><span class="nav-txt">Software</span></a>
+    <span class="nav-sec">Manage</span>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20.5V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14.5"/><path d="M14 10h4a2 2 0 0 1 2 2v8.5"/><path d="M2.5 20.5h19"/><path d="M7.5 8h2M7.5 12h2M7.5 16h2"/></svg><span class="nav-txt">Clients</span></a>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M12 8v4M10 10h4"/><path d="M8.5 20h7M12 16v4"/></svg><span class="nav-txt">Add&nbsp;Computers</span></a>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6.5a4.2 4.2 0 0 0-5.8 5L4 16.2a2 2 0 1 0 2.8 2.8l4.7-4.7a4.2 4.2 0 0 0 5-5.8L13.7 11l-2.7-2.7 3.5-1.8z"/></svg><span class="nav-txt">Automatic&nbsp;Fixes</span></a>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><span class="nav-txt">Assistant</span></a>
+    <span class="nav-sec">Admin</span>
+    <a href="#"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/></svg><span class="nav-txt">Users</span></a>
+    <a class="who" href="#" title="My account"><span class="who-avatar" aria-hidden="true">F</span><span class="nav-txt">Frank</span></a>
+    <a class="btn-ghost nav-signout" href="#">Sign out</a>
   </nav>
 </header>
 
@@ -41,6 +52,15 @@
       <span class="pill pill-off"><b>2</b> offline</span>
       <span class="pill"><b>9</b> total</span>
     </div>
+  </div>
+  <p class="page-sub">Every computer you manage, at a glance — grouped by client and site.</p>
+
+  <!-- Stat summary cards (.mp-cards / .mp-stat) -->
+  <div class="mp-cards">
+    <div class="mp-stat"><div class="mp-stat-label">Online now</div><div class="mp-stat-val">7 <small>of 9</small></div></div>
+    <div class="mp-stat"><div class="mp-stat-label">Open alerts</div><div class="mp-stat-val">3</div></div>
+    <div class="mp-stat"><div class="mp-stat-label">Updates waiting</div><div class="mp-stat-val">12</div></div>
+    <div class="mp-stat"><div class="mp-stat-label">Jobs today</div><div class="mp-stat-val">28</div></div>
   </div>
 
   <section class="card folder">
@@ -54,8 +74,8 @@
       <table class="grid agents-grid">
         <thead><tr><th></th><th>Computer</th><th>User</th><th>OS</th><th>Tags</th><th>Public IP</th><th>Last seen</th><th></th></tr></thead>
         <tbody>
-          <tr><td><span class="dot dot-on"></span></td><td><a href="#">TANNER-WS-01</a></td><td>tanner\jane</td><td>Windows 11 Pro</td><td><span class="tag">workstation</span></td><td>98.97.141.183</td><td class="muted">12s ago</td><td><a class="btn-sm btn-primary" href="#">Remote&nbsp;In</a></td></tr>
-          <tr><td><span class="dot dot-on"></span></td><td><a href="#">TANNER-WS-02</a></td><td>tanner\mike</td><td>Windows 11 Pro</td><td><span class="tag">reception</span></td><td>98.97.141.184</td><td class="muted">40s ago</td><td><a class="btn-sm btn-primary" href="#">Remote&nbsp;In</a></td></tr>
+          <tr><td><span class="dot dot-on"></span></td><td><a href="#">TANNER-WS-01</a></td><td>tanner\jane</td><td>Windows 11 Pro</td><td><span class="tag">workstation</span></td><td>98.97.141.183</td><td class="muted">12s ago</td><td><a class="btn-sm btn-primary" href="#">Connect</a></td></tr>
+          <tr><td><span class="dot dot-on"></span></td><td><a href="#">TANNER-WS-02</a></td><td>tanner\mike</td><td>Windows 11 Pro</td><td><span class="tag">reception</span></td><td>98.97.141.184</td><td class="muted">40s ago</td><td><a class="btn-sm btn-primary" href="#">Connect</a></td></tr>
           <tr><td><span class="dot dot-off"></span></td><td><a href="#">TANNER-SRV-01</a></td><td>—</td><td>Windows Server 2022</td><td><span class="tag">server</span></td><td>—</td><td class="muted">3h ago</td><td><a class="btn-sm btn-ghost" href="#">Open</a></td></tr>
         </tbody>
       </table>
@@ -81,18 +101,63 @@
         <dt>Status</dt><dd>Online · 12s ago</dd>
         <dt>Hostname</dt><dd>TANNER-WS-01</dd>
         <dt>OS</dt><dd>Windows 11 Pro</dd>
-        <dt>RustDesk ID</dt><dd>70960005</dd>
+        <dt>Remote desktop ID</dt><dd>70960005</dd>
       </dl>
       <p style="margin-top:14px">
-        <a class="btn-primary" href="#">Remote In</a>
+        <a class="btn-primary" href="#">Connect</a>
         <a class="btn-ghost" href="#">Open</a>
-        <span class="tag tag-done">done</span> <span class="tag tag-running">running</span> <span class="tag tag-queued">queued</span>
+      </p>
+      <!-- Humanized status tags: display text is Title Case (mp_job_status_label), CSS classes keep the raw value -->
+      <p>
+        <span class="tag tag-queued">Queued</span>
+        <span class="tag tag-running">Running</span>
+        <span class="tag tag-done">Done</span>
+        <span class="tag tag-error">Failed</span>
+        <span class="tag tag-expired">Expired</span>
       </p>
     </section>
   </div>
 
+  <div class="cols">
+    <section class="card">
+      <h3>Loading placeholders</h3>
+      <p class="pv-note">Use .mp-skel while a fetch fills in real content — never a bare &ldquo;Loading&hellip;&rdquo;.</p>
+      <dl class="kv">
+        <dt>CPU</dt><dd><span class="mp-skel" aria-hidden="true"></span></dd>
+        <dt>Memory</dt><dd><span class="mp-skel" aria-hidden="true" style="min-width:110px"></span></dd>
+        <dt>Disk</dt><dd><span class="mp-skel" aria-hidden="true" style="min-width:150px"></span></dd>
+      </dl>
+    </section>
+    <section class="card">
+      <h3>Masked secret</h3>
+      <p class="pv-note">Secrets render masked; the real value appears only after an explicit click (the first pair is live — try it).</p>
+      <p>
+        <span class="mp-secret" data-hidden="1"><code id="pv-sec1" data-secret="sample only">••••••••</code>
+        <button type="button" class="btn-sm btn-ghost" data-reveal="pv-sec1">Reveal</button></span>
+      </p>
+      <p>
+        <span class="mp-secret" data-hidden="0"><code id="pv-sec2" data-secret="sample only">sample only</code>
+        <button type="button" class="btn-sm btn-ghost" data-reveal="pv-sec2">Hide</button></span>
+      </p>
+    </section>
+  </div>
+
+  <section class="card" style="max-width:520px">
+    <h3>Appearance</h3>
+    <p class="pv-note">Mirrors the account-page picker; the buttons work here so a designer can flip themes.</p>
+    <div class="appearance-pick" role="group" aria-label="Appearance">
+      <button type="button" data-theme-set="light"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg> Light</button>
+      <button type="button" data-theme-set="dark"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg> Dark</button>
+      <button type="button" data-theme-set="system"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg> System</button>
+    </div>
+  </section>
+
   <div class="alert alert-ok">Deployment created. Share the link or QR below.</div>
   <div class="alert">Heads up: this is a sample alert in the new theme.</div>
+
+  <!-- Static example of the toast window.mpToast('Saved') shows after a successful action.
+       In the app it is created by app.js and auto-hides; here it is pinned .show for reference. -->
+  <div class="mp-toast show" role="status">Saved</div>
 </main>
 <script src="assets/js/app.js"></script>
 </body>

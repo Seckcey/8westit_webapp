@@ -61,14 +61,15 @@ layout_header('Work queue', $user);
     <span class="pill" title="Warning-severity items"><b><?= (int)$t['warning'] ?></b> warning</span>
   </div>
 </div>
-<p class="muted small">What needs a technician's attention right now — open alerts, offline computers, pending updates, and recently failed commands — with a one-click jump to the right place. This page only reads and links; it changes nothing.
-  <span class="muted small">As of <?= e(gmdate('H:i')) ?> UTC — refreshes every 60&nbsp;s while this tab is visible.</span>
+<p class="page-sub">One ranked list of everything that needs a human — most urgent first.</p>
+<p class="muted small">Open alerts, offline computers, pending updates, and recently failed commands, each with a one-click jump to the right place. This page only reads and links; it changes nothing.
+  <span class="muted small">Updated <?= e(gmdate('H:i')) ?> UTC · refreshes automatically.</span>
   <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh now</button></p>
 
 <?php if ($snap['empty']): ?>
   <div class="mp-panel is-info">
-    <div class="mp-panel-title">No open work items were found</div>
-    <div class="mp-panel-sub"><?= e('This can mean the fleet is healthy, or that a data source was temporarily unavailable — an empty result cannot tell the two apart. Confirm on the ' ) ?><a href="alerts.php">Alerts</a>, <a href="patches.php">Updates</a>, and <a href="index.php">Dashboard</a> pages.</div>
+    <div class="mp-panel-title">No open work found — all monitored sources reported healthy.</div>
+    <div class="mp-panel-sub muted"><?= e('An empty list can also mean a data source was temporarily unavailable — an empty result cannot tell the two apart. Confirm on the ') ?><a href="alerts.php">Alerts</a>, <a href="patches.php">Updates</a>, and <a href="index.php">Dashboard</a> pages.</div>
   </div>
 <?php else: ?>
   <?php if ($snap['truncated']): ?>
@@ -103,7 +104,7 @@ layout_header('Work queue', $user);
 
   <section class="card">
     <table class="grid mini" id="wq-table">
-      <thead><tr><th>Priority</th><th>Type</th><th>What</th><th>Computer</th><th>Client</th><th>When</th><th>Go to</th></tr></thead>
+      <thead><tr><th>Severity</th><th>Type</th><th>What</th><th>Computer</th><th>Client</th><th>When</th><th>Go to</th></tr></thead>
       <tbody>
       <?php foreach ($snap['items'] as $it):
         $sc = $sevClass[$it['severity']] ?? 'tag';
@@ -130,6 +131,16 @@ layout_header('Work queue', $user);
   (function () {
     var search = document.getElementById('wq-search');   // absent when the queue is empty
 
+    /* Restore (then clear) the scroll position saved just before the last timed reload, so the
+       automatic refresh does not jump the technician back to the top of the list. */
+    try {
+      var savedScroll = sessionStorage.getItem('wq-scroll');
+      if (savedScroll !== null) {
+        sessionStorage.removeItem('wq-scroll');
+        window.scrollTo(0, parseInt(savedScroll, 10) || 0);
+      }
+    } catch (e) {}
+
     /* Lightweight refresh (mirrors the dashboard's periodic-refresh habit without a new endpoint):
        full server re-render every 60 s, only while this tab is visible and the technician is not
        mid-typing in the filter box. Runs on the empty state too — new work appears on its own. */
@@ -137,6 +148,7 @@ layout_header('Work queue', $user);
     if (refreshBtn) refreshBtn.addEventListener('click', function () { window.location.reload(); });
     setInterval(function () {
       if (document.visibilityState === 'visible' && (search === null || document.activeElement !== search)) {
+        try { sessionStorage.setItem('wq-scroll', String(window.scrollY)); } catch (e) {}
         window.location.reload();
       }
     }, 60000);

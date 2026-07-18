@@ -4,71 +4,130 @@ require_once __DIR__ . '/../lib/render.php';
 enforce_https();
 $user = require_login();
 
-$flash = '';
+// PRG: read + clear the typed flash stashed by the last POST. ['ok'|'err', msg] or null
+$flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     if (($_POST['action'] ?? '') === 'add') {
         $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
         $notes = trim((string)($_POST['notes'] ?? ''));
-        if ($name !== '') {
+        if ($name === '') {
+            $_SESSION['mp_flash'] = ['err', 'Client name is required.'];
+        } else {
             try {
                 db()->prepare('INSERT INTO clients (name, notes) VALUES (?,?)')->execute([$name, $notes]);
-                $flash = 'Client added.';
-            } catch (PDOException $e) { $flash = 'A client with that name already exists.'; }
+                $_SESSION['mp_flash'] = ['ok', 'Client added.'];
+            } catch (PDOException $e) { $_SESSION['mp_flash'] = ['err', 'A client with that name already exists.']; }
         }
     } elseif (($_POST['action'] ?? '') === 'delete') {
         db()->prepare('DELETE FROM clients WHERE id=?')->execute([(int)($_POST['id'] ?? 0)]);
-        $flash = 'Client removed (its agents are now unassigned).';
+        $_SESSION['mp_flash'] = ['ok', 'Client removed (its computers are now unassigned).'];
     }
+    // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
+    header('Location: clients.php');
+    exit;
 }
 
 $clients = db()->query(
     'SELECT c.*, (SELECT COUNT(*) FROM agents a WHERE a.client_id=c.id AND a.is_archived=0) AS agent_count
        FROM clients c ORDER BY c.name'
 )->fetchAll();
+
+// One read-only aggregate over all non-archived agents (plus a pre-grouped alerts subquery),
+// keyed by client_id and joined in PHP below — no per-row queries. The online test mirrors
+// agent_is_online() in lib/render.php (heartbeat*2.5 grace, 30s floor, 60s default); db()
+// pins the session to UTC so UTC_TIMESTAMP matches the stored DATETIMEs.
+$health = [];
+try {
+    $rows = db()->query(
+        "SELECT a.client_id,
+                COUNT(*) AS total,
+                SUM(CASE WHEN a.last_seen_at IS NOT NULL
+                          AND TIMESTAMPDIFF(SECOND, a.last_seen_at, UTC_TIMESTAMP())
+                              <= GREATEST(30, COALESCE(NULLIF(a.heartbeat_secs, 0), 60)) * 2.5
+                     THEN 1 ELSE 0 END) AS online_count,
+                COALESCE(SUM(al.open_ct), 0) AS open_alerts
+           FROM agents a
+           LEFT JOIN (SELECT agent_id, COUNT(*) AS open_ct
+                        FROM alerts WHERE status IN ('open','acked') GROUP BY agent_id) al
+             ON al.agent_id = a.id
+          WHERE a.is_archived = 0 AND a.client_id IS NOT NULL
+          GROUP BY a.client_id"
+    )->fetchAll();
+    foreach ($rows as $h) $health[(int)$h['client_id']] = $h;
+} catch (Throwable $e) { $health = []; }
+
 $csrf = csrf_token();
 layout_header('Clients', $user);
 ?>
 <div class="page-head"><h2>Clients</h2></div>
-<p class="muted small">Customer businesses you manage. Computers are grouped by client on the Dashboard.</p>
-<?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
-
-<section class="card">
-  <h3>Add a client</h3>
-  <form method="post" class="inline-form">
-    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-    <input type="hidden" name="action" value="add">
-    <label>Name<input name="name" required placeholder="Acme Dental"></label>
-    <label>Notes<input name="notes" placeholder="optional"></label>
-    <button class="btn-primary">Add</button>
-  </form>
-</section>
+<p class="page-sub">The businesses you support, and how their computers are doing.</p>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
   <table class="grid">
-    <thead><tr><th>Client</th><th>Agents</th><th>Notes</th><th></th></tr></thead>
+    <thead><tr><th>Client</th><th>Computers</th><th>Open alerts</th><th>Notes</th><th></th></tr></thead>
     <tbody>
-    <?php foreach ($clients as $c): ?>
+    <?php foreach ($clients as $c):
+        $h      = $health[(int)$c['id']] ?? null;
+        $total  = (int)($h['total'] ?? 0);
+        $online = (int)($h['online_count'] ?? 0);
+        $alerts = (int)($h['open_alerts'] ?? 0); ?>
       <tr>
-        <td><?= e($c['name']) ?></td>
-        <td><?= (int)$c['agent_count'] ?></td>
+        <td><a href="client.php?id=<?= (int)$c['id'] ?>"><?= e($c['name']) ?></a></td>
+        <td>
+          <?php if ($total === 0): ?>
+            <span class="muted">None yet</span>
+          <?php else: ?>
+            <span class="dot <?= $online > 0 ? 'dot-on' : 'dot-off' ?>"></span>
+            <?= $online ?> of <?= $total ?> online
+          <?php endif; ?>
+        </td>
+        <td><?php if ($alerts > 0): ?><b><?= $alerts ?></b><?php else: ?><span class="muted">0</span><?php endif; ?></td>
         <td class="muted"><?= e($c['notes'] ?? '') ?></td>
         <td>
-          <form method="post" onsubmit="return confirm('Delete this client?');">
+          <form method="post" data-confirm="Remove <?= e($c['name']) ?>? Its computers stay enrolled but become unassigned.">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="delete">
             <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
-            <button class="btn-sm btn-danger">Delete</button>
+            <button class="btn-sm btn-ghost">Delete</button>
           </form>
         </td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$clients): ?>
-      <tr><td colspan="4">
-        <div class="mp-empty"><span class="mp-empty-ico">📁</span>No clients yet. Add one above, then assign computers when you deploy an agent.</div>
+      <tr><td colspan="5">
+        <div class="mp-empty">
+          <span class="mp-empty-ico">📁</span>
+          <b>No clients yet</b>
+          <span class="muted">A client is a business you support — computers get grouped under it.</span>
+          <span>Add your first client below.</span>
+        </div>
       </td></tr>
     <?php endif; ?>
     </tbody>
   </table>
 </section>
+
+<section class="card">
+  <h3>Add a client</h3>
+  <p class="muted small">Create the business first; you can assign its computers when you deploy an agent.</p>
+  <form method="post" class="inline-form">
+    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="action" value="add">
+    <label>Business name<input name="name" required placeholder="Acme Dental"></label>
+    <label>Notes (optional)<input name="notes" placeholder="Anything worth remembering"></label>
+    <button class="btn-primary">Add client</button>
+  </form>
+</section>
+<script>
+// Delegated confirm for the Delete forms (no inline handlers). Message comes from data-confirm.
+document.addEventListener('submit', function (ev) {
+  var f = ev.target;
+  if (f && f.matches && f.matches('form[data-confirm]')) {
+    if (!window.confirm(f.getAttribute('data-confirm'))) ev.preventDefault();
+  }
+});
+</script>
 <?php layout_footer();

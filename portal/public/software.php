@@ -58,7 +58,7 @@ $licenses = licenses_list();
 layout_header('Software', $user);
 ?>
 <div class="page-head"><h2>Software</h2></div>
-<p class="muted small">See what software is installed across your computers and track paid license seats.</p>
+<p class="page-sub">Every application installed across your fleet, and the licenses you track.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
@@ -87,8 +87,8 @@ layout_header('Software', $user);
           <td class="muted small"><?= e($l['notes']) ?></td>
           <?php if ($isAdmin): ?>
           <td style="white-space:nowrap">
-            <button type="button" class="btn-sm btn-ghost" onclick="editLic(<?= e(json_encode($licJson, JSON_UNESCAPED_SLASHES)) ?>)">Edit</button>
-            <form method="post" style="display:inline" onsubmit="return confirm('Delete this license?')">
+            <button type="button" class="btn-sm btn-ghost" data-lic-edit="<?= e(json_encode($licJson, JSON_UNESCAPED_SLASHES)) ?>">Edit</button>
+            <form method="post" style="display:inline" data-confirm="Delete this license?">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="license_delete"><input type="hidden" name="id" value="<?= (int)$l['id'] ?>">
               <button class="btn-sm btn-danger">Delete</button>
             </form>
@@ -117,7 +117,7 @@ layout_header('Software', $user);
     </div>
     <div class="rule-editor-actions">
       <button class="btn-sm btn-primary">Save license</button>
-      <button type="button" class="btn-sm btn-ghost" onclick="resetLic()">Clear</button>
+      <button type="button" class="btn-sm btn-ghost" data-lic-reset>Clear</button>
       <span class="muted small">"Match text" auto-counts seats from installed software (leave blank to track manually).</span>
     </div>
   </form>
@@ -128,7 +128,10 @@ layout_header('Software', $user);
   <div class="card-head"><h3>Software inventory</h3></div>
   <p class="muted small">Installed applications across the fleet (from device inventory), most-installed first.</p>
   <form method="get" style="margin-bottom:10px">
-    <input type="search" name="q" value="<?= e($q) ?>" placeholder="Filter by app name…" style="max-width:280px">
+    <span style="position:relative;display:inline-block;max-width:280px;width:100%">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.55;pointer-events:none"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.5" y2="16.5"></line></svg>
+      <input type="search" name="q" value="<?= e($q) ?>" placeholder="Search software…" style="width:100%;padding-left:30px">
+    </span>
     <button class="btn-sm btn-ghost">Search</button>
   </form>
   <?php if (!$software): ?>
@@ -151,7 +154,19 @@ layout_header('Software', $user);
 </section>
 
 <script>
-function editLic(l){var g=function(i){return document.getElementById(i);};g('lic-id').value=l.id;g('lic-product').value=l.product||'';g('lic-vendor').value=l.vendor||'';g('lic-match').value=l.match_name||'';g('lic-seats').value=l.seats||0;g('lic-exp').value=l.expires_at||'';g('lic-key').value=l.license_key||'';g('lic-notes').value=l.notes||'';window.scrollTo(0,document.body.scrollHeight);}
-function resetLic(){['lic-id','lic-product','lic-vendor','lic-match','lic-key','lic-notes'].forEach(function(i){document.getElementById(i).value='';});document.getElementById('lic-seats').value=0;document.getElementById('lic-exp').value='';}
+(function(){
+  function g(i){return document.getElementById(i);}
+  function editLic(l){g('lic-id').value=l.id;g('lic-product').value=l.product||'';g('lic-vendor').value=l.vendor||'';g('lic-match').value=l.match_name||'';g('lic-seats').value=l.seats||0;g('lic-exp').value=l.expires_at||'';g('lic-key').value=l.license_key||'';g('lic-notes').value=l.notes||'';window.scrollTo(0,document.body.scrollHeight);}
+  function resetLic(){['lic-id','lic-product','lic-vendor','lic-match','lic-key','lic-notes'].forEach(function(i){g(i).value='';});g('lic-seats').value=0;g('lic-exp').value='';}
+  document.addEventListener('click',function(ev){
+    var btn=ev.target.closest('[data-lic-edit]');
+    if(btn){try{editLic(JSON.parse(btn.getAttribute('data-lic-edit')));}catch(e){}return;}
+    if(ev.target.closest('[data-lic-reset]')){resetLic();}
+  });
+  document.addEventListener('submit',function(ev){
+    var f=ev.target.closest('form[data-confirm]');
+    if(f&&!confirm(f.getAttribute('data-confirm'))){ev.preventDefault();}
+  });
+})();
 </script>
 <?php layout_footer();

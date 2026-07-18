@@ -47,7 +47,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
   <form method="post">
     <label>Full name<input name="full_name" placeholder="Frank Gonzalez"></label>
     <label>Username<input name="username" required autofocus></label>
-    <label>Password <small>(10+ chars)</small><input type="password" name="password" required></label>
+    <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
     <button class="btn-primary">Create account</button>
   </form>
 </div></body></html>

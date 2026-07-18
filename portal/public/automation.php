@@ -153,8 +153,9 @@ $approvalBadge = static function (string $state): string {
 
 layout_header('Automatic Fixes', $user);
 ?>
-<div class="page-head"><h2>Automatic Fixes</h2><a class="btn-sm btn-ghost" href="automation_review.php">Review automation safety</a> <a class="btn-sm btn-ghost" href="script_audit.php">Script safety audit</a> <a class="btn-sm btn-ghost" href="automation_closeout.php">Playbooks &amp; activity</a> <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="automation_approvals.php">Automation approvals</a><?php endif; ?></div>
-<p class="muted small">Let Milepost fix common problems on its own — save a repair script, then run it on a schedule or automatically when an alert happens.</p>
+<div class="page-head"><h2>Automatic Fixes</h2></div>
+<p class="page-sub">Saved scripts, scheduled tasks, and automatic fixes — nothing runs until an administrator turns it on.</p>
+<div class="seg" style="margin-bottom:12px"><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><?php endif; ?></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="mp-panel is-info" aria-label="Phase 4 production-readiness">
@@ -178,36 +179,27 @@ layout_header('Automatic Fixes', $user);
   </table>
 </section>
 
-<?php if ($eventGateOn): ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Event-driven automatic fixes: master switch is ON</div>
-    <div class="mp-panel-sub">When an alert matches a rule below, Milepost can run a saved fix on its own. This switch is an operational control only — it is not a Phase 4A production sign-off (see the readiness panel above).</div>
-  </div>
-<?php else: ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Event-driven automatic fixes: master switch is OFF</div>
-    <div class="mp-panel-sub">You can set up rules below and they'll be saved, but none run on their own — and while this switch is off, an automatic fix cannot even be turned on. Turning one off always works.
-      <span class="muted small">Administrator: the switch is <code>automation.enabled</code>; enabling it is a release, not a Phase 4A sign-off.</span></div>
-  </div>
-<?php endif; ?>
-
-<?php if ($schedGateOn): ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Scheduled tasks: master switch is ON</div>
-    <div class="mp-panel-sub">The scheduled-task dispatcher can run saved scripts on the schedules below. This switch is an operational control only — the dispatcher is still Phase 4A-unverified and is not production-approved (see the readiness panel above).</div>
-  </div>
-<?php else: ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Scheduled tasks: master switch is OFF</div>
-    <div class="mp-panel-sub">No schedule can run — not even one whose status below shows On — and while this switch is off, a schedule cannot be turned on. Turning one off always works.
-      <span class="muted small">Administrator: the switch is <code>automation.scheduled_enabled</code>; enabling it is a release, not a Phase 4A sign-off.</span></div>
-  </div>
-<?php endif; ?>
-
-<div class="mp-panel is-info">
-  <div class="mp-panel-title">Saving never turns anything on</div>
-  <div class="mp-panel-sub">Creating or editing a scheduled task or an automatic fix always leaves it Off, and editing an existing one never changes whether it is on. Turning something on is a separate, deliberate action — and it is refused while the matching master switch above is off.</div>
+<div class="mp-panel is-warn" aria-label="Automation activation status">
+  <div class="mp-panel-title"><span class="tag <?= $eventGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Event-driven fixes: <?= $eventGateOn ? 'On' : 'Off' ?></span> <span class="tag <?= $schedGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Scheduled tasks: <?= $schedGateOn ? 'On' : 'Off' ?></span></div>
+  <div class="mp-panel-sub">Nothing runs on its own until an administrator turns these on.</div>
 </div>
+
+<details class="mp-adv">
+<summary>How activation and approval work</summary>
+<div class="muted small" style="margin-top:8px">
+<?php if ($eventGateOn): ?>
+  <p><b>Event-driven automatic fixes: master switch is ON.</b> When an alert matches a rule below, Milepost can run a saved fix on its own. This switch is an operational control only — it is not a Phase 4A production sign-off (see the readiness panel above).</p>
+<?php else: ?>
+  <p><b>Event-driven automatic fixes: master switch is OFF.</b> You can set up rules below and they'll be saved, but none run on their own — and while this switch is off, an automatic fix cannot even be turned on. Turning one off always works. Administrator: the switch is <code>automation.enabled</code>; enabling it is a release, not a Phase 4A sign-off.</p>
+<?php endif; ?>
+<?php if ($schedGateOn): ?>
+  <p><b>Scheduled tasks: master switch is ON.</b> The scheduled-task dispatcher can run saved scripts on the schedules below. This switch is an operational control only — the dispatcher is still Phase 4A-unverified and is not production-approved (see the readiness panel above).</p>
+<?php else: ?>
+  <p><b>Scheduled tasks: master switch is OFF.</b> No schedule can run — not even one whose status below shows On — and while this switch is off, a schedule cannot be turned on. Turning one off always works. Administrator: the switch is <code>automation.scheduled_enabled</code>; enabling it is a release, not a Phase 4A sign-off.</p>
+<?php endif; ?>
+  <p><b>Saving never turns anything on.</b> Creating or editing a scheduled task or an automatic fix always leaves it Off, and editing an existing one never changes whether it is on. Turning something on is a separate, deliberate action — and it is refused while the matching master switch above is off.</p>
+</div>
+</details>
 
 <section class="card">
   <div class="card-head"><h3>Reusable repair scripts</h3></div>
@@ -284,7 +276,7 @@ layout_header('Automatic Fixes', $user);
           <td class="muted small"><?= e($sc['script_name']) ?></td>
           <td class="muted small"><?= e($fmtScope($sc)) ?></td>
           <td class="muted small"><?= e($fmtCadence($sc)) ?></td>
-          <td class="muted small"><?= $sc['last_run_at'] ? e(time_ago($sc['last_run_at'])) : 'never' ?></td>
+          <td class="muted small"><?= $sc['last_run_at'] ? e(time_ago($sc['last_run_at'])) : 'Never' ?></td>
           <td>
             <?php
               // Truthful combined state: On / Off, plus the EFFECTIVE approval badge (this schedule AND its
@@ -433,7 +425,7 @@ layout_header('Automatic Fixes', $user);
       <label>Max per day<input type="number" name="max_per_day" id="au-max" value="10" min="0" style="width:80px"></label>
     </div>
     <div class="rule-editor-actions">
-      <button class="btn-sm btn-primary">Save automation</button>
+      <button class="btn-sm btn-primary">Save automatic fix</button>
       <button type="button" class="btn-sm btn-ghost" onclick="auReset()">Clear</button>
       <span class="muted small">New and edited automatic fixes stay Off. Review the saved rule, then use the separate Turn on action. Runs at most once per alert; the wait time limits how often it can run again on the same computer.</span>
     </div>

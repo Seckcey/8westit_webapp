@@ -9,9 +9,9 @@ $isAdmin = ($user['role'] ?? '') === 'admin';
 layout_header('Updates', $user);
 ?>
 <div class="page-head"><h2>Updates</h2></div>
-<p class="muted small">Keep every computer patched and secure.</p>
+<p class="page-sub">Windows Update health across the fleet, and your rollout plans.</p>
 <?php if (!patch_enabled()): ?>
-  <div class="alert alert-info">Updates are turned off for this Milepost installation.
+  <div class="alert alert-info">Windows Update management is turned off for this installation. Nothing is scanned or installed while it is off.
     <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to use update deployments.</span></div>
 <?php endif; ?>
 
@@ -99,6 +99,7 @@ foreach (($compliance ?: []) as $c) {
       <?php endforeach; ?>
       </tbody>
     </table>
+    <p class="small muted">Devices = computers in the group &middot; Reporting = have checked in &middot; Up to date = nothing waiting to install &middot; Avg % = average share of updates installed &middot; Pending = updates waiting &middot; Critical = urgent security updates waiting &middot; Restarts = waiting on a restart &middot; App updates = non-Microsoft app updates waiting (Chrome, Zoom, etc.).</p>
   <?php endif; ?>
 </section>
 
@@ -109,7 +110,7 @@ foreach (($compliance ?: []) as $c) {
   </div>
   <p class="muted small">Deployment plans install approved updates in stages — starting with a few test computers, then moving to everyone — during allowed install times.
      A plan moves to the next stage on its own if things look healthy, and stops automatically if too many computers fail. Set each computer's stage under <b>Advanced update settings</b> below.</p>
-  <div id="ro-list"></div>
+  <div id="ro-list"><div class="mp-skel"></div></div>
 
   <?php if ($isAdmin): ?>
   <form id="ro-editor" class="rule-editor" hidden>
@@ -148,7 +149,7 @@ foreach (($compliance ?: []) as $c) {
   </div>
   <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
      More specific settings win (a rule for one computer beats a rule for its whole client). Defaults: stage <b>Everyone</b>, auto-install <b>Security + Critical</b> updates, restart <b>only if needed, during install time</b>.</p>
-  <div id="pr-list"></div>
+  <div id="pr-list"><div class="mp-skel"></div></div>
 
   <?php if ($isAdmin): ?>
   <form id="pr-editor" class="rule-editor" hidden>
@@ -212,7 +213,13 @@ foreach (($compliance ?: []) as $c) {
   const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };
   function renderRollouts() {
     const w = $('ro-list'); w.textContent = '';
-    if (!data.rollouts.length) { w.appendChild(el('p', 'muted small', 'No deployment plans yet.')); return; }
+    if (!data.rollouts.length) {
+      const em = el('div', 'mp-empty');
+      em.appendChild(el('span', 'mp-empty-ico', '\u{1F4E6}'));
+      em.appendChild(el('b', null, 'No deployment plans yet.'));
+      em.appendChild(el('span', 'muted small', ADMIN ? ' Use "+ New plan" above to install updates in stages.' : ' An administrator can create one to install updates in stages.'));
+      w.appendChild(em); return;
+    }
     const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
     ['Plan', 'Applies to', 'Stage', 'Status', 'Progress', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
@@ -251,7 +258,13 @@ foreach (($compliance ?: []) as $c) {
 
   function renderRules() {
     const w = $('pr-list'); w.textContent = '';
-    if (!data.rules.length) { w.appendChild(el('p', 'muted small', 'No custom rules yet — built-in defaults apply (stage Everyone, auto-install Security + Critical updates).')); return; }
+    if (!data.rules.length) {
+      const em = el('div', 'mp-empty');
+      em.appendChild(el('span', 'mp-empty-ico', '⚙️'));
+      em.appendChild(el('b', null, 'No custom rules yet.'));
+      em.appendChild(el('span', 'muted small', ' Built-in defaults apply: stage Everyone, auto-install Security + Critical updates.'));
+      w.appendChild(em); return;
+    }
     const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
     ['Rule', 'Applies to', 'Stage', 'Installs automatically', 'Restart', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
@@ -286,7 +299,9 @@ foreach (($compliance ?: []) as $c) {
   function updateRoWindowWarn() {
     const warn = $('ro-window-warn'); if (!warn) return;
     if ($('ro-window').value === '' && !data.windows_any_enabled) {
-      warn.textContent = 'This rollout only installs inside a maintenance window — none exist, so it will never start. Create one under Alerts → Maintenance windows.';
+      warn.textContent = 'This plan only installs during an allowed install time (a maintenance window) — none exist yet, so it will never start. ';
+      const a = document.createElement('a'); a.href = 'alerts.php'; a.textContent = 'Create one on the Alerts page';
+      warn.appendChild(a);
       warn.hidden = false;
     } else {
       warn.hidden = true;
@@ -329,7 +344,7 @@ foreach (($compliance ?: []) as $c) {
       const p = { action: 'rollout_create', name: $('ro-name').value, scope_type: $('ro-scope-type').value, window_id: $('ro-window').value, ring_order: rings.join(','), advance_after_min: $('ro-advance').value, max_failure_pct: $('ro-maxfail').value };
       if (p.scope_type !== 'global') p.scope_id = $('ro-scope-id').value || '';
       const res = await post(p);
-      if (res && res.ok) { $('ro-editor').hidden = true; load(); } else { $('ro-msg').textContent = (res && res.error) || 'Failed.'; }
+      if (res && res.ok) { $('ro-editor').hidden = true; if (window.mpToast) window.mpToast('Plan created'); load(); } else { $('ro-msg').textContent = (res && res.error) || 'Failed.'; }
     });
     $('pr-add').addEventListener('click', () => openRule(null));
     $('pr-cancel').addEventListener('click', () => { $('pr-editor').hidden = true; });
@@ -341,7 +356,7 @@ foreach (($compliance ?: []) as $c) {
       const auto = Array.from(document.querySelectorAll('.pr-auto')).filter(c => c.checked).map(c => c.value);
       const body = new URLSearchParams(p); auto.forEach(a => body.append('auto_approve[]', a)); body.append('csrf', CSRF);
       const res = await fetch('patches_action.php', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }).then(r => r.json()).catch(() => ({ ok: false }));
-      if (res && res.ok) { $('pr-editor').hidden = true; load(); } else { $('pr-msg').textContent = (res && res.error) || 'Failed.'; }
+      if (res && res.ok) { $('pr-editor').hidden = true; if (window.mpToast) window.mpToast('Rule saved'); load(); } else { $('pr-msg').textContent = (res && res.error) || 'Failed.'; }
     });
   }
 

@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260718a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260718c');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -78,10 +78,33 @@ function render_agent_operator_action(array $agent, bool $online): void
 {
     $agentId = (int)($agent['id'] ?? 0);
     if ($online && !empty($agent['rustdesk_id'])) {
-        ?><a class="btn-sm btn-primary" href="remote.php?id=<?= $agentId ?>" title="Connect to this computer's screen.">Remote&nbsp;In</a><?php
+        ?><a class="btn-sm btn-primary" href="remote.php?id=<?= $agentId ?>" title="Connect to this computer's screen.">Connect</a><?php
     } else {
         ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $agentId ?>">View&nbsp;details</a><?php
     }
+}
+
+/**
+ * Plain-language display label for a job type (display only — data values stay raw).
+ * Mirrors JOB_LABELS in assets/js/app.js: change both together.
+ */
+function mp_job_type_label(string $type): string
+{
+    static $map = [
+        'patch_scan' => 'Windows Update scan', 'patch_install' => 'Install updates',
+        'winget_upgrade' => 'App upgrades', 'winget_install' => 'Install app', 'winget_scan' => 'App inventory scan',
+        'rustdesk_refresh' => 'Remote-access repair', 'agent_update' => 'Milepost agent update',
+        'powershell' => 'PowerShell command', 'cmd' => 'Command Prompt command', 'restart' => 'Restart computer',
+        'message' => 'Message to user', 'script' => 'Saved script',
+    ];
+    return $map[$type] ?? str_replace('_', ' ', $type);
+}
+
+/** Title-case display label for a job status (CSS classes keep the raw value: tag-done, tag-error, …). */
+function mp_job_status_label(string $status): string
+{
+    static $map = ['queued' => 'Queued', 'running' => 'Running', 'done' => 'Done', 'error' => 'Failed', 'expired' => 'Expired'];
+    return $map[$status] ?? $status;
 }
 
 function time_ago(?string $utc): string
@@ -93,6 +116,56 @@ function time_ago(?string $utc): string
     if ($diff < 3600)  return floor($diff / 60) . 'm ago';
     if ($diff < 86400) return floor($diff / 3600) . 'h ago';
     return floor($diff / 86400) . 'd ago';
+}
+
+/**
+ * Small inline SVG icon set for the navigation (stroke-based, currentColor, no external assets).
+ * Icons are decorative only (aria-hidden); the link text remains the accessible name.
+ */
+function mp_nav_icon(string $name): string
+{
+    $paths = [
+        'dashboard' => '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
+        'queue'     => '<path d="M4 6h12M4 12h16M4 18h9"/><path d="M19.5 16.5l1.5 1.5 3-3" transform="translate(-4 0)"/>',
+        'alerts'    => '<path d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 4.2-1.6 5.6-2.3 6.5h15.6c-.7-.9-2.3-2.3-2.3-6.5A5.5 5.5 0 0 0 12 4z"/><path d="M10 19a2 2 0 0 0 4 0"/>',
+        'updates'   => '<path d="M12 3v10"/><path d="M8 9.5 12 13.5 16 9.5"/><path d="M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/>',
+        'software'  => '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M3.5 9h17M9 20.5V9"/>',
+        'clients'   => '<path d="M4 20.5V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14.5"/><path d="M14 10h4a2 2 0 0 1 2 2v8.5"/><path d="M2.5 20.5h19"/><path d="M7.5 8h2M7.5 12h2M7.5 16h2"/>',
+        'deploy'    => '<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M12 8v4M10 10h4"/><path d="M8.5 20h7M12 16v4"/>',
+        'fixes'     => '<path d="M14.5 6.5a4.2 4.2 0 0 0-5.8 5L4 16.2a2 2 0 1 0 2.8 2.8l4.7-4.7a4.2 4.2 0 0 0 5-5.8L13.7 11l-2.7-2.7 3.5-1.8z"/>',
+        'assistant' => '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+        'users'     => '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/>',
+    ];
+    $d = $paths[$name] ?? '';
+    return '<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
+}
+
+/**
+ * Which nav item the current request belongs to (deep pages highlight their parent section),
+ * so the navigation always answers "where am I?". Returns a public/*.php basename.
+ */
+function mp_nav_active(): string
+{
+    $page = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
+    $map = [
+        'agent.php' => 'index.php', 'remote.php' => 'index.php',
+        'client.php' => 'clients.php',
+        'enroll-keys.php' => 'deploy.php',
+        'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
+        'script_audit.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
+    ];
+    return $map[$page] ?? $page;
+}
+
+/** One sidebar/topbar nav link with icon, label, optional badge, and active state. */
+function mp_nav_link(string $href, string $icon, string $label, string $active, string $extraClass = '', int $badge = 0): void
+{
+    $cls = trim(($extraClass !== '' ? $extraClass . ' ' : '') . ($active === $href ? 'active' : ''));
+    echo '<a href="' . e($href) . '"' . ($cls !== '' ? ' class="' . e($cls) . '"' : '')
+        . ($active === $href ? ' aria-current="page"' : '') . '>'
+        . mp_nav_icon($icon) . '<span class="nav-txt">' . $label . '</span>';
+    if ($badge > 0) echo '<span class="nav-badge">' . $badge . '</span>';
+    echo '</a>';
 }
 
 function layout_header(string $title, ?array $user, bool $showGlobalAlertCount = true): void
@@ -123,22 +196,26 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
   </button>
   <nav class="topnav" id="topnav">
-    <a href="index.php">Dashboard</a>
-    <a href="work_queue.php">Work&nbsp;Queue</a>
-    <a href="clients.php">Clients</a>
+    <?php $mpActive = mp_nav_active(); ?>
+    <?php mp_nav_link('index.php', 'dashboard', 'Dashboard', $mpActive); ?>
+    <?php mp_nav_link('work_queue.php', 'queue', 'Work&nbsp;Queue', $mpActive); ?>
+    <span class="nav-sec">Monitor</span>
     <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
-    <a href="alerts.php" class="nav-alerts">Alerts<?php if ($openAlerts > 0): ?><span class="nav-badge"><?= (int)$openAlerts ?></span><?php endif; ?></a>
-    <a href="patches.php">Updates</a>
-    <a href="software.php">Software</a>
-    <a href="automation.php">Automatic&nbsp;Fixes</a>
-    <a href="automation_assistant.php">Automation&nbsp;Assistant</a>
-    <a href="deploy.php">Deploy&nbsp;Agent</a>
+    <?php mp_nav_link('alerts.php', 'alerts', 'Alerts', $mpActive, 'nav-alerts', $openAlerts); ?>
+    <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
+    <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
+    <span class="nav-sec">Manage</span>
+    <?php mp_nav_link('clients.php', 'clients', 'Clients', $mpActive); ?>
+    <?php mp_nav_link('deploy.php', 'deploy', 'Add&nbsp;Computers', $mpActive); ?>
+    <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
+    <?php mp_nav_link('automation_assistant.php', 'assistant', 'Assistant', $mpActive); ?>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
-      <a href="users.php">Users</a>
+      <span class="nav-sec">Admin</span>
+      <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
     <?php endif; ?>
     <?php if ($u): ?>
-      <a class="who" href="account.php" title="My account"><?= e($u['full_name'] ?: $u['username']) ?></a>
-      <a class="btn-ghost" href="logout.php">Sign out</a>
+      <a class="who" href="account.php" title="My account"><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
+      <a class="btn-ghost nav-signout" href="logout.php">Sign out</a>
     <?php endif; ?>
   </nav>
 </header>
