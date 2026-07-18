@@ -63,8 +63,8 @@ When the update feature is off (`patch.enabled`), it says so rather than showing
 
 # Phase 5.1 completion — Workspace enabled + Queue↔Workspace integration
 
-**Status: code-complete. Founder authenticated visual acceptance is the remaining acceptance item.** This
-founder-directed sprint finished Phase 5.1 as a coherent daily technician surface. It activates **no**
+**Status: code-complete and founder-accepted on live data (2026-07-18).** This founder-directed sprint
+delivered the accepted Phase 5.1 Workspace/Work Queue slice as a coherent daily technician surface. It activates **no**
 automation, schedule, AI feature, self-healing, or unattended execution — the Workspace is a presentation
 shell over the same data and the same server-side permission gates.
 
@@ -114,7 +114,7 @@ output. The timeline endpoint's auth (session + internal roles, 404 for missing/
 
 ## 6. Acceptance
 
-Code-complete with hermetic PHP tests + repo guards. **Remaining acceptance item:** founder authenticated
-visual acceptance on live data (queue rendering, chips, tab deep-links, refresh behavior, mobile nav), since
-hosted CI does not render pages against a database. Phase 5.1 should be marked **complete** in the roadmap
-only after that check.
+Code-complete with hermetic PHP tests + repo guards. **Founder authenticated visual acceptance completed
+2026-07-18** on live data: queue rendering, Workspace chips, tab deep-links, refresh behavior, and mobile
+navigation were accepted. This completes the bounded Phase 5.1 slice; it does not complete the broader
+original Phase 5 capability.
