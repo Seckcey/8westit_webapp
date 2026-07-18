@@ -186,7 +186,9 @@ label.check input{width:auto;margin-top:3px}
 .qr-modal-box #qr-modal-canvas{display:inline-block}
 
 /* login */
-.login-body{display:grid;place-items:center;min-height:100vh;padding:20px;
+/* grid-template reset: the Phase 5.3 desktop app-shell rule puts a 246px sidebar column on bare
+   `body`; the standalone login/setup pages have no sidebar, so re-assert a single centered track. */
+.login-body{display:grid;grid-template-columns:none;grid-template-rows:none;place-items:center;min-height:100vh;padding:20px;
   background:radial-gradient(120% 120% at 50% 0%,#14306a 0%,var(--navy-900) 60%,#06122c 100%)}
 .login-card{background:var(--surface);border-radius:28px;padding:38px 34px;width:370px;max-width:92vw;box-shadow:0 30px 80px -28px rgba(0,0,0,.55)}
 .login-brand{text-align:center;margin-bottom:20px}
@@ -456,6 +458,15 @@ html[data-theme="dark"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162
   .topnav .nav-signout:hover{background:rgba(255,255,255,.12);color:#fff}
 }
 
+/* Sidebar band: between 781-1080px the 246px rail leaves the content column narrower than some
+   tables; give tables the SAME self-scroll containment the mobile block uses (band-scoped — an
+   unconditional display:block would shrink-to-fit full-width tables on wide desktops). */
+@media (min-width:781px) and (max-width:1080px){
+  .grid{display:block;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;max-width:100%}
+  .grid thead th{white-space:nowrap}
+  .folder details{overflow-x:auto;-webkit-overflow-scrolling:touch}
+}
+
 /* ══ Phase 5.3 — shared clarity components ══ */
 /* page subtitle under the h2 — one plain sentence saying what the page is for */
 .page-sub{color:var(--slate);font-size:.92rem;margin:-14px 0 20px}
@@ -502,7 +513,7 @@ html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transpa
 .mp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0}
 .mp-stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);
   padding:14px 16px;box-shadow:var(--shadow-sm)}
-.mp-stat-label{color:var(--slate);font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
-.mp-stat-val{font-size:1.55rem;font-weight:700;letter-spacing:-.01em;margin-top:2px}
+.mp-stat-label{display:block;color:var(--slate);font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+.mp-stat-val{display:block;font-size:1.55rem;font-weight:700;letter-spacing:-.01em;margin-top:2px}
 .mp-stat-val small{font-size:.9rem;color:var(--slate);font-weight:600}
 

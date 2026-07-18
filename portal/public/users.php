@@ -170,12 +170,23 @@ document.addEventListener('click', function (ev) {
     return;
   }
   var d = ev.target.closest('[data-confirm-delete]');
-  if (d && d.getAttribute('data-armed') !== '1') {
-    // Two-step speed bump instead of a native confirm() dialog; second click submits normally.
+  // Any click that is not on an armed button DISARMS every armed delete (change of mind is honored,
+  // and an abandoned armed button can never fire later from a stray click).
+  document.querySelectorAll('[data-confirm-delete][data-armed="1"]').forEach(function (b) {
+    if (b !== d) { b.removeAttribute('data-armed'); b.removeAttribute('data-armed-at'); b.textContent = 'Delete'; }
+  });
+  if (!d) return;
+  if (d.getAttribute('data-armed') !== '1') {
+    // Two-step speed bump instead of a native confirm() dialog; a deliberate second click submits.
     ev.preventDefault();
     d.setAttribute('data-armed', '1');
+    d.setAttribute('data-armed-at', String(Date.now()));
     d.textContent = 'Confirm delete';
+    return;
   }
+  // Double-click guard: the confirming click must be a separate, deliberate click — ignore anything
+  // landing within 500 ms of arming (the second half of a double-click would otherwise delete).
+  if (Date.now() - Number(d.getAttribute('data-armed-at') || 0) < 500) { ev.preventDefault(); return; }
 });
 </script>
 <?php layout_footer();

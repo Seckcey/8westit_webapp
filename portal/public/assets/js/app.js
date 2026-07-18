@@ -134,6 +134,24 @@
       return String(t || '').replace(/_/g, ' ');
     };
     var statusLabel = function (s) { return STATUS_LABELS[s] || String(s || ''); };
+    // Exit-code cell mirrors agent.php's server render: — / green ✓ tag / ✗ N. Idempotent so the
+    // 6s reconcile never churns an already-correct cell.
+    var buildExitCell = function (td, code) {
+      if (code === null || code === undefined) {
+        if (td.firstElementChild || td.textContent !== '—') td.textContent = '—';
+        return;
+      }
+      if (Number(code) === 0) {
+        var have = td.firstElementChild;
+        if (have && have.className === 'tag tag-done') return;
+        td.textContent = '';
+        var s = document.createElement('span'); s.className = 'tag tag-done'; s.textContent = '✓';
+        td.appendChild(s);
+      } else {
+        var want = '✗ ' + String(Number(code));
+        if (td.firstElementChild || td.textContent !== want) td.textContent = want;
+      }
+    };
     // Reconcile an output cell WITHOUT churning it: never touch it while its <details> is open
     // (a rebuild would collapse it and destroy any selection), leave it alone when the text is
     // unchanged, and never downgrade already-rendered full output to the poll's shorter/truncated
@@ -167,11 +185,11 @@
     };
     var makeJobRow = function (j) {
       var tr = document.createElement('tr'); tr.setAttribute('data-job', j.id);
-      var cells = [String(j.id), jobLabel(j.job_type), null,
-        (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code), null, null];
+      var cells = [String(j.id), jobLabel(j.job_type), null, null, null, null];
       for (var c = 0; c < 6; c++) { var td = document.createElement('td');
         if (c === 2) { var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status;
           tag.textContent = statusLabel(j.status); td.appendChild(tag); }
+        else if (c === 3) { buildExitCell(td, j.exit_code); }
         else if (c === 4) { td.className = 'muted';
           td.textContent = j.created_at ? humanAge(Math.floor(Date.now() / 1000) -
             Math.floor(Date.parse(j.created_at.replace(' ', 'T') + 'Z') / 1000)) : ''; }
@@ -192,8 +210,7 @@
             if (!tr) { if (jobsBody) jobsBody.insertBefore(makeJobRow(j), jobsBody.firstChild); continue; }
             var tag = tr.querySelector('.tag');
             if (tag) { tag.className = 'tag tag-' + j.status; tag.textContent = statusLabel(j.status); }
-            if (tr.children[3]) tr.children[3].textContent =
-              (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code);
+            if (tr.children[3]) buildExitCell(tr.children[3], j.exit_code);
             if (tr.children[5]) buildOutputCell(tr.children[5], j.output);
           }
         }).catch(function () {});
