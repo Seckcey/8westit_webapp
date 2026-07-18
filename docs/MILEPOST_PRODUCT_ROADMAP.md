@@ -4,22 +4,23 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: Sprint 1E.2 (EC2 production re-baseline + protected-deployment retargeting — repository +
-operator procedure only; no deploy, no adoption, no activation).
+Last revised: 2026-07-18 — product-release correction and original-roadmap capability re-baseline.
 
 ---
 
-## ✅ v1.0 RELEASED (2026-07-18) — EC2 re-baseline COMPLETE; protected deployments live on EC2
+## PRE-v1.0 PRODUCTION MILESTONE SHIPPED (2026-07-18) — product v1.0 NOT declared
 
-**Milepost v1.0 shipped 2026-07-18.** Phase 1E.2 completed in full (receiver retargeted to EC2, read-only
-audit reconciled and green, controlled adoption performed), followed the same day by three protected
-production deployments (`e053b2f…` v1.0 feature base → `710f8e9…` Phase 5.3 UI redesign → `d0055d7…` polish
-increment 2), founder acceptance of Phase 5.1 and Phase 5.2 on the live redesigned UI, and the
-founder-executed `terminal.enabled` activation release (stays ON). Complete evidence (run IDs, receiver
-verdicts, reconciliation record, acceptance statements):
-[`docs/releases/V1_0_RELEASE_2026_07_18.md`](releases/V1_0_RELEASE_2026_07_18.md).
-v1.0 does **not** open the Authenticode wider-rollout gate, activate any automation switch, or resolve the
-two tracked compromised secrets — see §5 of the release record.
+The July 18 work is a **pre-v1.0 production milestone**, not a product-v1.0 release. It completed the EC2
+protected-deployment re-baseline, shipped three protected deployments, delivered the Phase 5.3 UI redesign,
+and recorded founder acceptance of the Phase 5.1 Workspace and Phase 5.2 Live Terminal slices. Those
+operational facts remain valid; only the premature product-release label is retracted. Evidence:
+[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md).
+
+The June 29 strategic document is titled *Milepost — Product Strategy & Phased Roadmap*. Its cover's
+"Version 1.0" identifies the **document version**, not a shipped product version. It defines nine broad
+product phases and does not establish a product-v1.0 cutoff or acceptance gate. **Product v1.0 remains NOT
+DECLARED.** A future v1.0 declaration requires a founder-approved release boundary, explicit acceptance
+criteria, and evidence against the original capability baseline below.
 
 ## EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline COMPLETE (2026-07-18)
 
@@ -36,7 +37,7 @@ fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconc
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
 are live (current production: `d0055d78fa6ddc289d566c49fa1618efb2278c8f`). Evidence:
-[`docs/releases/V1_0_RELEASE_2026_07_18.md`](releases/V1_0_RELEASE_2026_07_18.md). Feature development is
+[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md). Feature development is
 unblocked.
 
 **Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
@@ -67,10 +68,10 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
 | **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). **Current accepted production SHA `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; next `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.** The deploy target is now EC2 — see 1E.2. |
-| **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **immediate priority — in progress; NOT complete.** Retargets the protected deployment tooling from the obsolete HostGator/cPanel layout to the founder-confirmed EC2 layout (application root `/srv/8west/apps/milepost/current`, Apache DocumentRoot `…/current/public`), adds a fail-closed first-EC2 **adopt** (state-only bootstrap), and closes out the migration inventory. **Prompt 1 prepares the repository + operator procedure only — no receiver install, no GitHub-config change, no audit, no adoption, no deploy.** The EC2 tree is **not** an accepted protected-deployment baseline until the read-only audit + controlled adoption run (Prompt 2). See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md). |
-| 2 | Telemetry / time-series | implemented |
-| **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
-| **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
+| **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **COMPLETE (2026-07-18).** Receiver retargeted to EC2; audit reconciled to `AUDIT OK`; controlled adoption recorded `28b8d537…`; protected deployments are operational. This is infrastructure/deployment completion, not product-v1.0 completion. |
+| 2 (delivered slice) | Telemetry / time-series | **PARTIAL against the original Phase 2 scope.** Core telemetry exists; broad sensors, dynamic baselines, anomaly detection, dependency suppression, escalation chains, and all planned delivery channels are incomplete. |
+| **3** | **Patch & Software Management** | **PARTIAL against the original roadmap.** Windows Update scan/report and winget actions exist; ring rollout, health-gated promotion, automatic rollback, full compliance, and license-management scope remain incomplete. |
+| **4** | **Automation & Self-Healing** | **PARTIAL.** Substantial code and read-only review surfaces exist, but controlled activation, complete capability coverage, and production evidence remain unfinished. |
 | **4A** | **Automation production audit & controlled activation** | **next priority after Phase 1E.2 — in progress; NOT complete** (Phase 1E.2 is the single immediate priority; see the priority order below) |
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
@@ -79,10 +80,26 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | **4A.5** | **Script Library Safety Audit** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Classifies every saved script by content-risk signals (destructive / elevation / remote-exec, etc.), AI-review status, declared risk, and reachability by an enabled schedule/automation — the script body is read only to derive signals and is never shown. No engine/migration/config change; Phase 4A remains NOT complete. See [`docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`](PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md). |
 | **4A.6** | **Automation Review Closeout** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Closes the last two `audit_pending` surfaces: a self-healing-playbook review (actions classified via the 4A.5 catalogue, operational impact, library presence, enabled references) and an activity-history verification that classifies each run strictly from real job evidence (`done`=success only; a missing/absent job is never success; counts are the recent window not all-time; an empty result is ambiguous — no activity OR unavailable — never "nothing dispatched"). Readiness reports all three non-gated audit surfaces (`script_library`, `self_healing_playbooks`, `activity_history`) as `review_available`; no engine/migration/schema change; Phase 4A remains NOT complete. See [`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`](PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md). |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
-| 5.1 | Technician Workspace | **CODE-COMPLETE — founder visual acceptance pending.** Work Queue delivered (read-only cross-fleet queue, prioritized + filterable, deep-linked); completion sprint enabled the per-device Workspace UI by default (founder-directed; `workspace.enabled` stays an operator kill-switch forcing the classic layout), added the device work-summary strip (alerts/updates/failed-jobs chips → the right tab), queue→tab deep links, a most-urgent banner, and visible-only 60 s refresh with hash-persisted filters. Presentation only — no automation/AI/schedule activation, no new schema, no write-back. Mark complete only after founder authenticated visual acceptance. See [`docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md`](PHASE_5_1_TECHNICIAN_WORK_QUEUE.md). |
-| 5.2 | Live background terminal | **implemented in code; DEFAULT-OFF (`terminal.enabled`); NOT activated.** Admin-only sequential command console on the device Console tab over the EXISTING job transport (real-time-first, poll fallback; results via the unchanged `agent_jobs.php`; `api/jobs.php`/`api/svc/*`/agent/realtime backend byte-untouched; no schema change). Honest lifecycle (queued/running/done/error/expired + connection loss; no invented cancel — closing the view never cancels a queued/running command), bounded polling labeled as such (never "streaming"), bounded rendered output, command text/output never in logs or audit detail. Flipping the switch is a release (Mary + Frankie) after founder visual acceptance. See [`docs/PHASE_5_2_LIVE_TERMINAL.md`](PHASE_5_2_LIVE_TERMINAL.md). |
-| 5 (remaining) | — | not started |
-| 6, 7, 8, 9 | — | not started |
+| 5.1 | Technician Workspace slice | **COMPLETE as a bounded slice; founder-accepted 2026-07-18.** This does not complete original Phase 5. |
+| 5.2 | Live background terminal slice | **COMPLETE as a bounded slice; founder-accepted and activated 2026-07-18.** This does not complete original Phase 5. |
+| 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
+| 6, 7, 8, 9 | Security; broader coverage; service operations; AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork for Phase 9, but it is not the Phase 9 product capability. |
+
+### Original strategic-roadmap capability re-baseline (2026-07-18)
+
+The original June 29 roadmap contains **36 distinct product-foundation and headline capabilities** across
+Phases 1–9. Using a strict definition — COMPLETE only when the original scope is delivered and accepted,
+PARTIAL when useful code/slices exist but scope or acceptance is missing, and UNBUILT when no implementation
+evidence exists — the current baseline is:
+
+| COMPLETE | PARTIAL | UNBUILT |
+|---:|---:|---:|
+| 1 | 21 | 14 |
+
+The complete capability-by-capability matrix, evidence limits, and unverified original KPIs are in
+[`docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md`](ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md). Bounded
+repository sprints such as 5.1, 5.2, and 5.3 are real delivered increments; they must not be mistaken for
+completion of the much broader original Phase 5.
 
 ### Runtime consolidation (2026-07-16 → 2026-07-17)
 
@@ -124,11 +141,11 @@ behaviour**; every gate stayed Off and `production_ready` remains **false**.
 
 ---
 
-## Phase 3 — Patch & Software Management: IMPLEMENTED
+## Phase 3 — Patch & Software Management: PARTIAL
 
-Phase 3 (Windows Update patch scan/report and winget third-party app patching) is **implemented**. **Do
-not schedule another full Phase 3 build.** Instead, keep a **Phase 3 hardening backlog** (incremental,
-not a rebuild):
+The Windows Update scan/report and winget action core is implemented, but the original Phase 3 scope is
+**PARTIAL**. Preserve the working core and deliver the remaining roadmap capabilities as bounded increments.
+The known backlog includes:
 
 - **Driver / no-KB targeting** — updates without a KB id (drivers, some cumulative packages) are not
   precisely targetable yet.
@@ -142,12 +159,12 @@ These are tracked as hardening items, addressed opportunistically; none blocks o
 
 ---
 
-## Phase 4 — Automation & Self-Healing: IMPLEMENTED IN CODE; ACTIVATION UNVERIFIED
+## Phase 4 — Automation & Self-Healing: PARTIAL
 
-**Phase 4 is implemented in code, but completeness, production deployment, production kill-switch state,
-and controlled activation remain unverified pending Phase 4A.** A later **Phase 4A** sprint must **audit
-and safely activate** each of the following, one controlled step at a time, behind its existing
-DEFAULT-OFF `config.php` kill-switch:
+Substantial Phase 4 code exists, but the original capability remains **PARTIAL**: some surfaces are
+read-only, controlled activation is unfinished, and the complete production behavior has not been accepted.
+Phase 4A must continue to audit and safely activate each of the following, one controlled step at a time,
+behind its existing DEFAULT-OFF `config.php` kill-switch:
 
 - the **script library**;
 - **scheduled scripts**;
@@ -253,57 +270,19 @@ release requiring Mary + Frankie approval.
 
 ## Current priority order (authoritative)
 
-**Phase 1E is implemented and was in controlled production use on HostGator (historical).** After the EC2
-migration, the protected deployment path must be **retargeted, installed, and bootstrapped on EC2 (Phase
-1E.2)** before any further production deployment; the migrated EC2 tree is not an accepted protected-deployment
-baseline until its read-only audit + controlled adoption complete. The first controlled
-production bootstrap was GitHub Actions run `29347326080` at SHA
-`596a2906447de0b465c7e665d7930adce124a591`, with bootstrap baseline snapshot commit
-`5432d572232aef300be20e2a9beeb84886e4b08e` — these remain **historical evidence only**. The prior accepted
-production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (the combined Sprint 2.2 + Phase 4A.2 release) is now
-also **historical release evidence only**. `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` (the Phase 4A.3 release
-— merge push CI `29446616605`, audit `29447507663`, deployment `29447870277`) and
-`8888f50278d4a34349461f98b6064630d430965f` (the Phase 4A.4 release) are **also historical now**. The
-**current accepted production SHA is `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** (the runtime-consolidation
-release — protected deployment `29564956411`, post-deploy audit `29565382559` AUDIT OK), so the **next
-production deployment must use `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`**. The snapshot commit
-`5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must never be merged. Merging a
-documentation-only closeout PR does **not** deploy production or change `expected_current_sha`. See
-`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`.
+Work resumes from the original dependency-first roadmap, not from the premature release label:
 
-1. **Phase 1E.2** — EC2 production re-baseline & protected-deployment retargeting: **COMPLETE (2026-07-18)**.
-   Receiver retargeted/installed on EC2, audit reconciled to `AUDIT OK`, controlled adoption performed
-   (`ADOPT OK` at `28b8d537…`), and three protected deploys shipped the same day. Evidence:
-   [`docs/releases/V1_0_RELEASE_2026_07_18.md`](releases/V1_0_RELEASE_2026_07_18.md).
-2. **Phase 4A** — Phase 4 production audit and controlled activation (**resumes only after 1E.2; NOT complete**).
-   **Phase 4A.1** added the read-only automation readiness surface (released; visually accepted).
-   **Phase 4A.2** contains execution: a DEFAULT-OFF scheduled-script master gate, safe-by-default saves, and
-   server-side gated toggles (released and visually accepted at `f89a31e…`).
-   **Phase 4A.3** adds a read-only Automation Safety Inventory / review packet; it activates nothing. It is
-   **released and visually accepted** — merged (PR #15, merge commit
-   `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`) and deployed to production via the protected Phase 1E workflow,
-   with Frankie's founder-supplied "all green" authenticated visual acceptance; `production_ready` stays
-   false and it activated nothing.
-   **Phase 4A.4** installed the version-bound automation approval gate (approval bound to the exact current
-   revision; the ON toggle and both autonomous dispatchers require approval of the exact subject + referenced
-   script; append-only decisions). It activates nothing and keeps `production_ready` false. **The migration
-   has since been applied** (adopted via the incident-bound recovery); `automation_approval_decisions` exists
-   with **zero rows**, so nothing has ever been approved or activated. Each remaining slice — and any controlled activation, which is a switch flip and therefore a
-   release — needs separate Mary + Frankie approval. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`,
-   `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
-   `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
-3. **Phase 5.1** — Technician Workspace: **COMPLETE — founder-accepted 2026-07-18** on the live redesigned
-   UI (Work Queue + Workspace default-ON with the kill-switch retained + chips + navigation + refresh).
-   See `docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md` and the v1.0 release record.
-4. **Phase 5.2** — live background terminal: **COMPLETE — founder-accepted 2026-07-18**, and its activation
-   release was performed: `terminal.enabled` is **ON** by explicit founder decision ("Everything worked as
-   advertised"; config backup taken; OFF remains a one-line, always-honored change).
-   See `docs/PHASE_5_2_LIVE_TERMINAL.md` and the v1.0 release record.
-5. **Phase 5.3** — founder-directed UI/UX redesign: **shipped 2026-07-18** (PR #32 sidebar shell +
-   plain-language + clarity components; PR #33 polish increment 2) — presentation-only; deployed as
-   `710f8e9…` then `d0055d7…`.
-6. **remaining Phase 5**;
-7. **Phases 6, 7, 8, and 9.**
+1. **Finish the outstanding Phase 1 foundation gaps** identified in the capability baseline, while preserving
+   the working real-time and protected-deployment paths.
+2. **Complete original Phase 2** monitoring and smart-alerting scope.
+3. **Complete original Phase 3** patch/software-management scope without rebuilding its working core.
+4. **Finish Phase 4 / 4A** capability coverage, review, and separately approved controlled activation.
+5. **Complete original Phase 5** beyond the accepted Workspace, Terminal, and UI slices.
+6. Continue through **Phases 6–9** in the original order unless the founders approve a documented
+   dependency-safe reordering.
+
+Phase 1E.2 and the July 18 production deployments remain completed operational milestones. They unblock
+development; they do not collapse or supersede the original nine-phase product roadmap.
 
 ---
 
