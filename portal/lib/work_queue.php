@@ -105,7 +105,8 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         $msg  = (string)($al['message'] ?? '');
         $title = 'Alert: ' . ($msg !== '' ? $msg : ($rule !== '' ? $rule : 'condition met'));
         $aid   = (int)($al['agent_id'] ?? 0);
-        $items[] = $mk('alert', $sev, $title, $rule, $aid, (string)($al['opened_at'] ?? ''), 'agent.php?id=' . $aid, $status);
+        // Deep-link to the device Timeline tab, where this device's alert events are shown in context.
+        $items[] = $mk('alert', $sev, $title, $rule, $aid, (string)($al['opened_at'] ?? ''), 'agent.php?id=' . $aid . '&tab=timeline', $status);
     }
 
     // --- Offline / not-recently-seen devices. ---------------------------------------------------------
@@ -141,7 +142,8 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         $title = 'Failed job: ' . $jt . ($st === 'expired' ? ' (expired)' : '');
         $at    = (string)($j['finished_at'] ?? '') !== '' ? (string)$j['finished_at'] : (string)($j['created_at'] ?? '');
         // The job reader excludes archived agents, so $dev usually has the device; $mk falls back safely if not.
-        $items[] = $mk('job', 'warning', $title, 'job #' . (int)($j['id'] ?? 0), $aid, $at, 'agent.php?id=' . $aid, $st);
+        // Deep-link to the device Console tab (recent commands + output live there).
+        $items[] = $mk('job', 'warning', $title, 'job #' . (int)($j['id'] ?? 0), $aid, $at, 'agent.php?id=' . $aid . '&tab=console', $st);
     }
 
     // Sort by priority (desc), then most-recent first. 'at' is 'YYYY-MM-DD HH:MM:SS' UTC — string compare is chronological.

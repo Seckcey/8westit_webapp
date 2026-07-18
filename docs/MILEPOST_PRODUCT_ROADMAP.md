@@ -67,7 +67,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | **4A.5** | **Script Library Safety Audit** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Classifies every saved script by content-risk signals (destructive / elevation / remote-exec, etc.), AI-review status, declared risk, and reachability by an enabled schedule/automation — the script body is read only to derive signals and is never shown. No engine/migration/config change; Phase 4A remains NOT complete. See [`docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`](PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md). |
 | **4A.6** | **Automation Review Closeout** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Closes the last two `audit_pending` surfaces: a self-healing-playbook review (actions classified via the 4A.5 catalogue, operational impact, library presence, enabled references) and an activity-history verification that classifies each run strictly from real job evidence (`done`=success only; a missing/absent job is never success; counts are the recent window not all-time; an empty result is ambiguous — no activity OR unavailable — never "nothing dispatched"). Readiness reports all three non-gated audit surfaces (`script_library`, `self_healing_playbooks`, `activity_history`) as `review_available`; no engine/migration/schema change; Phase 4A remains NOT complete. See [`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`](PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md). |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
-| 5.1 | Technician Workspace | **Technician Work Queue delivered** — read-only cross-fleet queue (open alerts / offline devices / pending-critical updates / recently-failed jobs), prioritized + filterable, deep-linked to existing pages; reuses existing data, no new schema, no write-back, no activation. The DEFAULT-OFF per-device Workspace timeline (`workspace.enabled`) review/activation is still pending. See [`docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md`](PHASE_5_1_TECHNICIAN_WORK_QUEUE.md). |
+| 5.1 | Technician Workspace | **CODE-COMPLETE — founder visual acceptance pending.** Work Queue delivered (read-only cross-fleet queue, prioritized + filterable, deep-linked); completion sprint enabled the per-device Workspace UI by default (founder-directed; `workspace.enabled` stays an operator kill-switch forcing the classic layout), added the device work-summary strip (alerts/updates/failed-jobs chips → the right tab), queue→tab deep links, a most-urgent banner, and visible-only 60 s refresh with hash-persisted filters. Presentation only — no automation/AI/schedule activation, no new schema, no write-back. Mark complete only after founder authenticated visual acceptance. See [`docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md`](PHASE_5_1_TECHNICIAN_WORK_QUEUE.md). |
 | 5.2 | Live background terminal | not started |
 | 5 (remaining) | — | not started |
 | 6, 7, 8, 9 | — | not started |
@@ -279,9 +279,9 @@ documentation-only closeout PR does **not** deploy production or change `expecte
    release — needs separate Mary + Frankie approval. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`,
    `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
    `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
-3. **Phase 5.1** — Technician Workspace. The **Technician Work Queue** (read-only cross-fleet queue) is
-   delivered; the DEFAULT-OFF per-device Workspace timeline review/activation is still pending. See
-   `docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md`.
+3. **Phase 5.1** — Technician Workspace: **code-complete** (Work Queue + Workspace enabled-by-default with
+   the kill-switch retained + integrated navigation + work-summary chips + lightweight refresh). Remaining
+   acceptance item: founder authenticated visual acceptance. See `docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md`.
 4. **Phase 5.2** — live background terminal;
 5. **remaining Phase 5**;
 6. **Phases 6, 7, 8, and 9.**

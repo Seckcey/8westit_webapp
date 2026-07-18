@@ -257,6 +257,21 @@ $jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? ORDER BY id DESC LIMI
 $jobs->execute([$id]);
 $jobRows = $jobs->fetchAll();
 
+// Phase 5.1: open/acked alerts for THIS device (bounded; severity+status only — drives the Workspace
+// work-summary strip). Fail-closed: a read error yields [], which the strip reports as "found none",
+// never as a health verdict. Uses the existing idx_alerts_agent index.
+$alertsOpen = [];
+try {
+    $as = db()->prepare(
+        "SELECT severity, status FROM alerts
+          WHERE agent_id = ? AND status IN ('open','acked')
+          ORDER BY FIELD(severity,'critical','warning','info'), opened_at DESC
+          LIMIT 50"
+    );
+    $as->execute([$id]);
+    $alertsOpen = $as->fetchAll();
+} catch (Throwable $e) { $alertsOpen = []; }
+
 // ── Live metrics card (server-rendered initial values so it works with JS off and
 //    never flashes empty). Same three-way source resolution as agent_live.php.
 //    realtime.php is already required at the top of this file.
@@ -991,6 +1006,9 @@ if (workspace_enabled()) {
     render_agent_workspace([
         'id' => $id, 'isAdmin' => $isAdmin, 'toolsOn' => $toolsOn, 'csrf' => $csrf,
         'activeTab' => $activeTab, 'heartbeat' => (int)$agent['heartbeat_secs'],
+        // Phase 5.1: pure work-summary chips from data this page already loads (plus the bounded
+        // per-device alerts read above). Presentation only — no permission or behavior change.
+        'summary' => mp_workspace_summary($online, $alertsOpen, $patch, patch_enabled(), $jobRows),
         'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
         'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,
         'system' => $render_system, 'quickactions' => $render_quickactions, 'runcmd' => $render_runcmd,

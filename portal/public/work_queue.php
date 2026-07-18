@@ -61,7 +61,9 @@ layout_header('Work queue', $user);
     <span class="pill" title="Warning-severity items"><b><?= (int)$t['warning'] ?></b> warning</span>
   </div>
 </div>
-<p class="muted small">What needs a technician's attention right now — open alerts, offline computers, pending updates, and recently failed commands — with a one-click jump to the right place. This page only reads and links; it changes nothing.</p>
+<p class="muted small">What needs a technician's attention right now — open alerts, offline computers, pending updates, and recently failed commands — with a one-click jump to the right place. This page only reads and links; it changes nothing.
+  <span class="muted small">As of <?= e(gmdate('H:i')) ?> UTC — refreshes every 60&nbsp;s while this tab is visible.</span>
+  <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh now</button></p>
 
 <?php if ($snap['empty']): ?>
   <div class="mp-panel is-info">
@@ -75,6 +77,15 @@ layout_header('Work queue', $user);
       <div class="mp-panel-sub"><?= e('The most urgent items are shown first. Use the filters below to narrow the list.') ?></div>
     </div>
   <?php endif; ?>
+
+  <?php $top = $snap['items'][0]; ?>
+  <div class="mp-next">
+    <div class="mp-next-body">
+      <span class="mp-next-label">Most urgent</span>
+      <span class="mp-next-text"><?= e(ucfirst($top['severity'])) ?>: <?= e($top['title']) ?><?php if ($top['device'] !== ''): ?> — <?= e($top['device']) ?><?php endif; ?><?php if ($top['client'] !== ''): ?> (<?= e($top['client']) ?>)<?php endif; ?></span>
+    </div>
+    <a class="btn-sm btn-primary" href="<?= e($top['href']) ?>">Open</a>
+  </div>
 
   <div class="seg" role="group" aria-label="Filter work items by type">
     <button type="button" class="seg-btn is-on" data-filter="all">All <span class="muted small">(<?= (int)$t['items'] ?>)</span></button>
@@ -114,16 +125,41 @@ layout_header('Work queue', $user);
     </table>
   </section>
 
-  <script>
+<?php endif; ?>
+<script>
   (function () {
+    var search = document.getElementById('wq-search');   // absent when the queue is empty
+
+    /* Lightweight refresh (mirrors the dashboard's periodic-refresh habit without a new endpoint):
+       full server re-render every 60 s, only while this tab is visible and the technician is not
+       mid-typing in the filter box. Runs on the empty state too — new work appears on its own. */
+    var refreshBtn = document.getElementById('wq-refresh');
+    if (refreshBtn) refreshBtn.addEventListener('click', function () { window.location.reload(); });
+    setInterval(function () {
+      if (document.visibilityState === 'visible' && (search === null || document.activeElement !== search)) {
+        window.location.reload();
+      }
+    }, 60000);
+
     var table = document.getElementById('wq-table');
     if (!table) return;
     var rows = Array.prototype.slice.call(table.querySelectorAll('tbody tr')).filter(function (r) { return r.id !== 'wq-nomatch'; });
     var nomatch = document.getElementById('wq-nomatch');
     var count = document.getElementById('wq-count');
-    var search = document.getElementById('wq-search');
     var buttons = Array.prototype.slice.call(document.querySelectorAll('.seg-btn[data-filter]'));
     var kind = 'all';
+
+    /* Filter state persists in the URL hash (#k=<type>&q=<text>) so the timed reload below — and a
+       bookmarked/shared link — restores it. Values only ever land in input.value / comparisons. */
+    function setHash() {
+      var q = (search && search.value ? search.value : '').trim();
+      var h = '';
+      if (kind !== 'all') h += 'k=' + encodeURIComponent(kind);
+      if (q !== '') h += (h ? '&' : '') + 'q=' + encodeURIComponent(q);
+      try {
+        history.replaceState(null, '', h ? ('#' + h) : window.location.pathname + window.location.search);
+      } catch (e) {}
+    }
 
     function apply() {
       var q = (search && search.value ? search.value : '').toLowerCase().trim();
@@ -137,19 +173,37 @@ layout_header('Work queue', $user);
       });
       if (nomatch) nomatch.style.display = shown === 0 ? '' : 'none';
       if (count) count.textContent = shown + ' shown';
+      setHash();
+    }
+
+    function selectKind(k) {
+      kind = k || 'all';
+      buttons.forEach(function (x) {
+        x.classList.toggle('is-on', (x.getAttribute('data-filter') || 'all') === kind);
+      });
     }
 
     buttons.forEach(function (b) {
-      b.addEventListener('click', function () {
-        buttons.forEach(function (x) { x.classList.remove('is-on'); });
-        b.classList.add('is-on');
-        kind = b.getAttribute('data-filter') || 'all';
-        apply();
-      });
+      b.addEventListener('click', function () { selectKind(b.getAttribute('data-filter')); apply(); });
     });
     if (search) search.addEventListener('input', apply);
+
+    /* Restore any saved filter state from the hash before the first apply(). */
+    (function restore() {
+      var h = window.location.hash.replace(/^#/, '');
+      if (!h) return;
+      var k = null, q = null;
+      h.split('&').forEach(function (pair) {
+        var kv = pair.split('=');
+        try {
+          if (kv[0] === 'k') k = decodeURIComponent(kv[1] || '');
+          if (kv[0] === 'q') q = decodeURIComponent(kv[1] || '');
+        } catch (e) {}
+      });
+      if (k) selectKind(k);
+      if (q !== null && search) search.value = q;
+    })();
     apply();
   })();
-  </script>
-<?php endif; ?>
+</script>
 <?php layout_footer();

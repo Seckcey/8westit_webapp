@@ -19,6 +19,96 @@
  */
 declare(strict_types=1);
 
+/**
+ * PURE: build the device "work summary" chips shown above the Workspace tabs — what needs attention on
+ * THIS device, each chip deep-linking to the tab that handles it. No database, network, filesystem, or
+ * logging I/O; every input is injected (the page gathers via its existing reads), so the tests exercise
+ * the same code path. Output is whitelisted — label/severity/tab/count only; no alert message bodies, job
+ * payload/output, RustDesk fields, tokens, or IPs can leave through it.
+ *
+ * @param bool   $online     the existing agent_is_online(_with_presence) verdict.
+ * @param array  $openAlerts rows with severity + status for THIS device's open/acked alerts.
+ * @param ?array $patch      the device's patch_status() row (pending_count/critical_count/reboot_pending), or null.
+ * @param bool   $patchOn    whether update reporting is enabled (patch_enabled()).
+ * @param array  $recentJobs the device's recent job rows (status is the only field read).
+ * @return array chips: ['key','label','severity'(ok|info|warning|critical),'tab'(?string),'count'(?int)].
+ */
+function mp_workspace_summary(bool $online, array $openAlerts, ?array $patch, bool $patchOn, array $recentJobs): array
+{
+    $chips = [];
+    $chips[] = ['key' => 'status', 'label' => $online ? 'Online' : 'Offline',
+                'severity' => $online ? 'ok' : 'warning', 'tab' => null, 'count' => null];
+
+    // Open/acked alerts → the Timeline tab (where the device's alert events are shown).
+    $n = 0; $worst = 'info';
+    foreach ($openAlerts as $al) {
+        $st = (string)($al['status'] ?? 'open');
+        if ($st === 'resolved') continue;
+        $n++;
+        $sev = (string)($al['severity'] ?? 'warning');
+        if ($sev === 'critical') $worst = 'critical';
+        elseif ($sev === 'warning' && $worst !== 'critical') $worst = 'warning';
+    }
+    if ($n > 0) {
+        $chips[] = ['key' => 'alerts', 'label' => $n . ' open alert' . ($n === 1 ? '' : 's'),
+                    'severity' => $worst === 'info' ? 'warning' : $worst, 'tab' => 'timeline', 'count' => $n];
+    }
+
+    // Updates → the Software tab. Mirrors render_agent_patch_state()'s established language.
+    if ($patch !== null) {
+        $pending  = (int)($patch['pending_count'] ?? 0);
+        $critical = (int)($patch['critical_count'] ?? 0);
+        $reboot   = (int)($patch['reboot_pending'] ?? 0);
+        if ($critical > 0)      { $chips[] = ['key' => 'updates', 'label' => $critical . ' critical update' . ($critical === 1 ? '' : 's'), 'severity' => 'critical', 'tab' => 'software', 'count' => $critical]; }
+        elseif ($pending > 0)   { $chips[] = ['key' => 'updates', 'label' => $pending . ' update' . ($pending === 1 ? '' : 's') . ' pending', 'severity' => 'warning', 'tab' => 'software', 'count' => $pending]; }
+        elseif ($reboot === 1)  { $chips[] = ['key' => 'updates', 'label' => 'Restart needed to finish updates', 'severity' => 'warning', 'tab' => 'software', 'count' => null]; }
+        else                    { $chips[] = ['key' => 'updates', 'label' => 'Updates: up to date', 'severity' => 'ok', 'tab' => 'software', 'count' => 0]; }
+    } elseif ($patchOn) {
+        $chips[] = ['key' => 'updates', 'label' => 'No update scan yet', 'severity' => 'info', 'tab' => 'software', 'count' => null];
+    }
+
+    // Recently failed jobs (within the injected recent rows) → the Console tab.
+    $failed = 0;
+    foreach ($recentJobs as $j) {
+        if (in_array((string)($j['status'] ?? ''), ['error', 'expired'], true)) $failed++;
+    }
+    if ($failed > 0) {
+        $chips[] = ['key' => 'jobs', 'label' => $failed . ' failed job' . ($failed === 1 ? '' : 's') . ' recently',
+                    'severity' => 'warning', 'tab' => 'console', 'count' => $failed];
+    }
+
+    // Honest quiet state: "found" (within what was read), never a health verdict — a failed read
+    // upstream yields empty inputs, which this cannot distinguish from a genuinely quiet device.
+    // Only warning/critical chips are ATTENTION; ok/info chips (up-to-date, no-scan-yet) are not.
+    $attention = false;
+    foreach ($chips as $c) {
+        if ($c['key'] !== 'status' && in_array($c['severity'], ['warning', 'critical'], true)) { $attention = true; break; }
+    }
+    if (!$attention) {
+        $chips[] = ['key' => 'quiet', 'label' => 'No open alerts or failed jobs found', 'severity' => 'info', 'tab' => null, 'count' => null];
+    }
+    return $chips;
+}
+
+/** Render the work-summary chips (server-rendered, above the tabs; links reuse the ?tab= allowlist). */
+function mp_render_workspace_summary(int $agentId, array $chips): void
+{
+    $cls = ['critical' => 'tag tag-sev-critical', 'warning' => 'tag tag-sev-warning',
+            'info' => 'tag tag-sev-info', 'ok' => 'tag tag-st-resolved'];
+    ?><div class="stat-pills ws-summary" aria-label="Open work on this device"><?php
+    foreach ($chips as $c) {
+        $klass = $cls[$c['severity']] ?? 'tag';
+        $label = (string)$c['label'];
+        if (!empty($c['tab'])) {
+            ?><a class="<?= e($klass) ?>" href="agent.php?id=<?= $agentId ?>&amp;tab=<?= e((string)$c['tab']) ?>"><?= e($label) ?></a><?php
+        } else {
+            ?><span class="<?= e($klass) ?>"><?= e($label) ?></span><?php
+        }
+        echo ' ';
+    }
+    ?></div><?php
+}
+
 function render_agent_workspace(array $ctx): void
 {
     $id        = (int)$ctx['id'];
@@ -43,6 +133,10 @@ function render_agent_workspace(array $ctx): void
     $C['pagehead']();
     // ── Flash (above tabs) — reuses the exact flash closure. ──
     $C['flash']();
+    // ── Phase 5.1: device work summary (what needs attention here, deep-linked to the right tab). ──
+    if (!empty($ctx['summary']) && is_array($ctx['summary'])) {
+        mp_render_workspace_summary($id, $ctx['summary']);
+    }
     ?>
 <div class="ws" data-ws>
   <div class="ws-tabs" role="tablist" aria-label="Device sections">
