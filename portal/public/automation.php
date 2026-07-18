@@ -276,7 +276,7 @@ layout_header('Automatic Fixes', $user);
           <td class="muted small"><?= e($sc['script_name']) ?></td>
           <td class="muted small"><?= e($fmtScope($sc)) ?></td>
           <td class="muted small"><?= e($fmtCadence($sc)) ?></td>
-          <td class="muted small"><?= $sc['last_run_at'] ? e(time_ago($sc['last_run_at'])) : 'Never' ?></td>
+          <td class="muted small"><?= $sc['last_run_at'] ? '<span data-utc="' . e(substr((string)$sc['last_run_at'], 0, 16)) . '">' . e(time_ago($sc['last_run_at'])) . '</span>' : 'Never' ?></td>
           <td>
             <?php
               // Truthful combined state: On / Off, plus the EFFECTIVE approval badge (this schedule AND its
@@ -336,7 +336,7 @@ layout_header('Automatic Fixes', $user);
       <label>How often<select name="recurrence" id="sc-rec" onchange="scToggle()">
         <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="interval">Interval</option>
       </select></label>
-      <label id="sc-time-wrap">At (UTC)<input type="time" name="at_time" id="sc-at" value="02:00"></label>
+      <label id="sc-time-wrap">At (UTC)<input type="time" name="at_time" id="sc-at" value="02:00"> <span class="small muted" id="sched-local-hint"></span></label>
       <label id="sc-dow-wrap" hidden>Day<select name="dow" id="sc-dow">
         <?php foreach ($DOW as $i => $d): ?><option value="<?= $i ?>"><?= $d ?></option><?php endforeach; ?>
       </select></label>
@@ -445,7 +445,7 @@ layout_header('Automatic Fixes', $user);
       <tbody>
       <?php foreach ($runs as $r): ?>
         <tr>
-          <td class="muted small"><?= e(time_ago($r['created_at'])) ?></td>
+          <td class="muted small"><?= $r['created_at'] ? '<span data-utc="' . e(substr((string)$r['created_at'], 0, 16)) . '">' . e(time_ago($r['created_at'])) . '</span>' : e(time_ago($r['created_at'])) ?></td>
           <td><b><?= e(($r['automation_name'] ?? '') !== '' ? $r['automation_name'] : '—') ?></b></td>
           <td class="muted small"><?= e((string)($r['device'] ?? '—')) ?></td>
           <td class="muted small"><?= e((string)($r['rule_key'] ?? ('#' . (int)$r['alert_id']))) ?><?php if (!empty($r['severity'])): ?> · <?= e((string)$r['severity']) ?><?php endif; ?></td>
@@ -484,8 +484,8 @@ function scToggle(){var r=document.getElementById('sc-rec').value;document.getEl
 /* Phase 4A.2: enablement is NOT an editor field. The editors never read, set, or submit is_enabled — a
    save cannot turn anything on, and Clear cannot default a new row to enabled. On/off is only ever the
    separate, master-gated Turn on / Turn off action. */
-function editSched(s){var _a=document.getElementById('sched-adv');if(_a)_a.open=true;document.getElementById('sc-id').value=s.id;document.getElementById('sc-script').value=s.script_id;document.getElementById('sc-name').value=s.name||'';document.getElementById('sc-scope-type').value=s.scope_type;scFillTarget(s.scope_id||'');document.getElementById('sc-rec').value=s.recurrence;document.getElementById('sc-at').value=s.at_time||'02:00';document.getElementById('sc-dow').value=s.dow||0;document.getElementById('sc-int').value=s.interval_min||60;scToggle();document.getElementById('sched-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
-function scReset(){document.getElementById('sc-id').value='';document.getElementById('sc-name').value='';document.getElementById('sc-scope-type').value='global';scFillTarget();document.getElementById('sc-rec').value='daily';document.getElementById('sc-at').value='02:00';scToggle();}
+function editSched(s){var _a=document.getElementById('sched-adv');if(_a)_a.open=true;document.getElementById('sc-id').value=s.id;document.getElementById('sc-script').value=s.script_id;document.getElementById('sc-name').value=s.name||'';document.getElementById('sc-scope-type').value=s.scope_type;scFillTarget(s.scope_id||'');document.getElementById('sc-rec').value=s.recurrence;document.getElementById('sc-at').value=s.at_time||'02:00';document.getElementById('sc-dow').value=s.dow||0;document.getElementById('sc-int').value=s.interval_min||60;scToggle();if(window.scLocalHint)scLocalHint();document.getElementById('sched-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
+function scReset(){document.getElementById('sc-id').value='';document.getElementById('sc-name').value='';document.getElementById('sc-scope-type').value='global';scFillTarget();document.getElementById('sc-rec').value='daily';document.getElementById('sc-at').value='02:00';scToggle();if(window.scLocalHint)scLocalHint();}
 function auFillTarget(sel){var t=document.getElementById('au-scope-type').value,w=document.getElementById('au-target-wrap'),s=document.getElementById('au-scope-id');if(t==='global'){w.hidden=true;return;}w.hidden=false;s.innerHTML='';scOpts(t).forEach(function(o){var op=document.createElement('option');op.value=o.id;op.textContent=o.name;s.appendChild(op);});if(sel)s.value=sel;}
 function editAuto(a){var _a=document.getElementById('auto-adv');if(_a)_a.open=true;document.getElementById('au-id').value=a.id;document.getElementById('au-name').value=a.name||'';document.getElementById('au-rule').value=a.match_rule||'';document.getElementById('au-sev').value=a.match_severity||'any';document.getElementById('au-script').value=a.script_id;document.getElementById('au-scope-type').value=a.scope_type;auFillTarget(a.scope_id||'');document.getElementById('au-cool').value=a.cooldown_min;document.getElementById('au-max').value=a.max_per_day;document.getElementById('auto-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
 function auReset(){document.getElementById('au-id').value='';document.getElementById('au-name').value='';document.getElementById('au-rule').value='';document.getElementById('au-sev').value='any';document.getElementById('au-scope-type').value='global';auFillTarget();document.getElementById('au-cool').value=60;document.getElementById('au-max').value=10;}
@@ -493,5 +493,21 @@ function auReset(){document.getElementById('au-id').value='';document.getElement
    server refuses an activation whose master switch is off, whatever the browser does. */
 function confirmEnable(kind){return confirm('Turn this '+kind+' on?\n\nIt can run a saved script as SYSTEM (full administrator rights) on every device in its scope, without anyone approving each run.\n\nIt still cannot run unless its master switch is on.');}
 if(document.getElementById('sc-rec'))scToggle();
+/* Display-only helper: live local-time equivalent of the UTC schedule time. Never touches the submitted
+   at_time value (which stays UTC) — it only writes text into the #sched-local-hint span. */
+(function(){
+  var at=document.getElementById('sc-at'),hint=document.getElementById('sched-local-hint');
+  if(!at||!hint)return;
+  function updHint(){
+    var m=/^(\d{1,2}):(\d{2})/.exec(at.value||'');
+    if(!m){hint.textContent='';return;}
+    var d=new Date();d.setUTCHours(parseInt(m[1],10),parseInt(m[2],10),0,0);
+    hint.textContent='= '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})+' your local time';
+  }
+  at.addEventListener('input',updHint);
+  at.addEventListener('change',updHint);
+  window.scLocalHint=updHint;
+  updHint();
+})();
 </script>
 <?php layout_footer();

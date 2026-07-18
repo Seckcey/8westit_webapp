@@ -86,6 +86,10 @@ layout_header('Dashboard', $user);
     <span class="mp-stat-label">Total computers</span>
     <span class="mp-stat-val"><?= (int)$total ?></span>
   </div>
+  <div class="mp-stat" title="Open alerts — issues that haven't been acknowledged or resolved yet">
+    <span class="mp-stat-label">Open alerts</span>
+    <span class="mp-stat-val"><a href="alerts.php"><?= alerts_open_count() ?></a></span>
+  </div>
 </div>
 
 <?php if ($total === 0): ?>
@@ -136,7 +140,7 @@ layout_header('Dashboard', $user);
         <div class="folder-bar" aria-hidden="true"><div class="folder-bar-fill" style="width:<?= $pct ?>%"></div></div>
       </summary>
       <?php foreach ($g['sites'] as $site => $agents): ?>
-        <?php if ($site !== ''): ?><h4 class="site-head">📍 <?= e($site) ?></h4><?php endif; ?>
+        <?php if ($site !== ''): ?><h4 class="site-head"><?= e($site) ?></h4><?php endif; ?>
         <table class="grid agents-grid">
           <thead><tr><th></th><th>Computer</th><th>User</th><th>Last seen</th><th></th></tr></thead>
           <tbody>

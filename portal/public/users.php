@@ -36,7 +36,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
             $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
             db()->prepare('UPDATE users SET is_active=? WHERE id=?')->execute([$to, $id]);
-            $_SESSION['mp_flash'] = ['ok', 'Updated.'];
+            $_SESSION['mp_flash'] = ['ok', $to === 1 ? 'User enabled.' : 'User disabled.'];
         }
     } elseif ($action === 'reset') {
         $id = (int)($_POST['id'] ?? 0);

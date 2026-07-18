@@ -41,8 +41,8 @@ layout_header('My Account', $user);
   <form method="post" autocomplete="off">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <label>Current password<input type="password" name="current" required></label>
-    <label>New password<input type="password" name="new" required></label>
-    <p class="muted small">At least 10 characters.</p>
+    <label>New password<input type="password" name="new" required aria-describedby="new-password-hint"></label>
+    <p class="muted small" id="new-password-hint">At least 10 characters.</p>
     <label>Confirm new password<input type="password" name="confirm" required></label>
     <button class="btn-primary">Update password</button>
   </form>
