@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Milepost deploy — RESTRICTED SSH RECEIVER (Phase 1E). This is the forced command referenced by the
-# deployment key's authorized_keys entry on HostGator:
+# Milepost deploy — RESTRICTED SSH RECEIVER (Phase 1E; EC2-retargeted in Phase 1E.2). This is the forced
+# command referenced by the deployment key's authorized_keys entry on the EC2 production host:
 #
-#   command="/home/<acct>/milepost-deploy/receiver.sh",no-pty,no-agent-forwarding,no-port-forwarding,
+#   command="/srv/8west/apps/milepost/deploy/receiver.sh",no-pty,no-agent-forwarding,no-port-forwarding,
 #   no-X11-forwarding,no-user-rc ssh-ed25519 AAAA... milepost-deploy
 #
 # It accepts ONLY the narrow Milepost deployment protocol and rejects every other SSH_ORIGINAL_COMMAND.
@@ -18,7 +18,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # never leak through. MP_TEST_HTTP_CHECK / MP_HTTP_CHECK (the test-only acceptance override) are always
 # prohibited in the production receiver.
 MP_CONFIG_VARS=(
-  MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
+  MP_PORTAL_ROOT MP_DOCROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
   MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP
   MP_MAX_ARCHIVE_BYTES MP_MAX_UNCOMPRESSED_BYTES MP_MAX_ARCHIVE_MEMBERS
   MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES
@@ -42,7 +42,7 @@ unset MP_TEST_HTTP_CHECK MP_HTTP_CHECK 2>/dev/null || true
 # Explicitly EXPORT the approved values so remote_apply.sh inherits them. The five roots are required; the
 # optional caps + MP_LOCK_FILE/MP_PHP/MP_ACCEPT_PATH are exported only when the conf set them (an omitted
 # value falls back to the documented default inside remote_apply / lib.sh — the hard ceilings still apply).
-export MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
+export MP_PORTAL_ROOT MP_DOCROOT MP_BACKUP_ROOT MP_STATE_FILE MP_BASE_URL
 for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP \
           MP_MAX_ARCHIVE_BYTES MP_MAX_UNCOMPRESSED_BYTES MP_MAX_ARCHIVE_MEMBERS \
           MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES; do
@@ -51,20 +51,22 @@ for _v in MP_LOCK_FILE MP_PHP MP_ACCEPT_PATH MP_MYSQLDUMP \
   fi
 done
 
-# ALLOWLIST: exactly the five Milepost protocol commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-
+# ALLOWLIST: exactly the six Milepost protocol commands, nothing else. SSH_ORIGINAL_COMMAND is attacker-
 # influenceable, so it is matched EXACTLY against the literals and is never expanded, split, or passed to a
-# shell. The two deploy commands run remote_apply.sh; the two migration commands run remote_migrate.sh (the
-# single pinned, checksum-verified Phase 4A.4 migration — never arbitrary SQL). The fifth is a ONE-SHOT,
-# INCIDENT-BOUND recovery for failed run 29515119556 — it takes no arguments, runs no SQL, and every
-# parameter of the incident is compiled into its script.
+# shell. The three deploy commands (audit/adopt/deploy) run remote_apply.sh; the two migration commands run
+# remote_migrate.sh (the single pinned, checksum-verified Phase 4A.4 migration — never arbitrary SQL). The
+# last is a ONE-SHOT, INCIDENT-BOUND recovery for failed run 29515119556 — it takes no arguments, runs no
+# SQL, and every parameter of the incident is compiled into its script. `milepost-adopt` is the first-EC2
+# bootstrap: it is read-only w.r.t. the deployable tree + config and writes only the external state file.
 cmd="${SSH_ORIGINAL_COMMAND:-}"
 case "$cmd" in
   milepost-audit)         RUNNER=apply;   MODE=audit ;;
+  milepost-adopt)         RUNNER=apply;   MODE=adopt ;;
   milepost-deploy)        RUNNER=apply;   MODE=deploy ;;
   milepost-migrate-audit) RUNNER=migrate; MODE=audit ;;
   milepost-migrate)       RUNNER=migrate; MODE=apply ;;
   milepost-migrate-recover-29515119556) RUNNER=recover; MODE=recover ;;
-  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-deploy', 'milepost-migrate-audit', 'milepost-migrate', and 'milepost-migrate-recover-29515119556'" >&2; exit 2 ;;
+  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-adopt', 'milepost-deploy', 'milepost-migrate-audit', 'milepost-migrate', and 'milepost-migrate-recover-29515119556'" >&2; exit 2 ;;
 esac
 
 # Read the release archive from stdin into a PRIVATE, permission-restricted temp dir (never a client name).

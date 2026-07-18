@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Milepost deploy — remote audit / apply (Phase 1E). Runs on the HostGator side (invoked by the restricted
-# receiver), and locally in the test harness against temporary directories.
+# Milepost deploy — remote audit / adopt / apply (Phase 1E; EC2-retargeted in Phase 1E.2). Runs on the EC2
+# production host (Ubuntu + Apache; invoked by the restricted receiver), and locally in the test harness
+# against temporary directories.
 #
-#   remote_apply.sh <audit|deploy> <archive.tar.gz>
+#   remote_apply.sh <audit|adopt|deploy> <archive.tar.gz>
 #
 # Configuration comes ONLY from the environment (the receiver / harness sets these to APPROVED roots):
-#   MP_PORTAL_ROOT        live portal application root (…/webapp/portal)        [required]
-#   MP_PUBLIC_HTML_ROOT   canonical public_html root (backups/state live OUTSIDE it) [required]
-#   MP_BACKUP_ROOT        backup root OUTSIDE public_html                        [required]
-#   MP_STATE_FILE         current-commit state file OUTSIDE public_html          [required]
+#   MP_PORTAL_ROOT        live EC2 application root (…/apps/milepost/current)     [required]
+#   MP_DOCROOT            Apache DocumentRoot — must be exactly $MP_PORTAL_ROOT/public [required]
+#   MP_BACKUP_ROOT        backup root OUTSIDE the application root                [required]
+#   MP_STATE_FILE         current-commit state file OUTSIDE the application root  [required]
 #   MP_BASE_URL           Milepost HTTPS base URL for acceptance                 [deploy]
 #   MP_ACCEPT_PATH        defined portal route to probe (default /login.php)     [optional]
 #   MP_LOCK_FILE          deployment lock path      [default: $MP_BACKUP_ROOT/.mp-deploy.lock]
@@ -19,6 +20,14 @@
 #   MP_TEST_HTTP_CHECK    TEST-ONLY acceptance hook "<cmd>". The production receiver NEVER sets this; only
 #                         the local harness may, to stub the HTTPS acceptance probe.
 #
+# MODES:
+#   audit  — read-only. Compares the live deployable tree to the accepted baseline; changes nothing.
+#   adopt  — first-EC2 bootstrap. Read-only w.r.t. the deployable tree + config; writes ONLY the external
+#            state file, and only when NO state file exists AND the live tree matches the accepted baseline
+#            EXACTLY (target must equal expected_current — a no-op release). A mismatch produces a
+#            secret-free discrepancy report and writes nothing. It never reconciles, deletes, or deploys.
+#   deploy — applies the delta; bootstraps state only when the live tree matches the baseline exactly.
+#
 # NEVER edits config.php, enables a flag, runs SQL/migrations, uploads installers, or touches endpoints.
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,35 +35,22 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/lib.sh"
 
 MODE="${1:-}"; ARCHIVE="${2:-}"
-case "$MODE" in audit|deploy) : ;; *) mp_die "mode must be audit or deploy (got '$MODE')" ;; esac
+case "$MODE" in audit|adopt|deploy) : ;; *) mp_die "mode must be audit, adopt, or deploy (got '$MODE')" ;; esac
 [[ -f "$ARCHIVE" ]] || mp_die "archive not found: $ARCHIVE"
 : "${MP_PORTAL_ROOT:?MP_PORTAL_ROOT required}"
-: "${MP_PUBLIC_HTML_ROOT:?MP_PUBLIC_HTML_ROOT required}"
+: "${MP_DOCROOT:?MP_DOCROOT required}"
 : "${MP_BACKUP_ROOT:?MP_BACKUP_ROOT required}"
 : "${MP_STATE_FILE:?MP_STATE_FILE required}"
 MP_LOCK_FILE="${MP_LOCK_FILE:-$MP_BACKUP_ROOT/.mp-deploy.lock}"
 MP_PHP="${MP_PHP:-php}"
 
-# --- C6: canonicalize every root and enforce containment ------------------------------------------
-[[ -d "$MP_PORTAL_ROOT" ]]      || mp_die "approved portal root does not exist: $MP_PORTAL_ROOT"
-[[ -d "$MP_BACKUP_ROOT" ]]      || mp_die "approved backup root does not exist: $MP_BACKUP_ROOT"
-[[ -d "$MP_PUBLIC_HTML_ROOT" ]] || mp_die "approved public_html root does not exist: $MP_PUBLIC_HTML_ROOT"
-
-PORTAL_C="$(mp_canon "$MP_PORTAL_ROOT")"
-PUBLIC_C="$(mp_canon "$MP_PUBLIC_HTML_ROOT")"
-BACKUP_C="$(mp_canon "$MP_BACKUP_ROOT")"
-STATE_C="$(mp_canon "$MP_STATE_FILE")"
-STATE_PARENT_C="$(mp_canon "$(dirname "$MP_STATE_FILE")")"
-LOCK_C="$(mp_canon "$MP_LOCK_FILE")"
-
-mp_path_under "$PORTAL_C" "$PUBLIC_C" || mp_die "portal root is not under the public_html root"
-for pair in "backup:$BACKUP_C" "state:$STATE_C" "state-parent:$STATE_PARENT_C" "lock:$LOCK_C"; do
-  name="${pair%%:*}"; p="${pair#*:}"
-  mp_path_under "$p" "$PUBLIC_C" && mp_die "$name path resolves inside public_html: $p"
-  mp_path_under "$p" "$PORTAL_C" && mp_die "$name path resolves inside the portal tree: $p"
-done
-HERE_C="$(mp_canon "$HERE")"
-mp_path_under "$HERE_C" "$PORTAL_C" && mp_die "deploy tooling must not live inside the portal tree"
+# --- C6 / Phase 1E.2: fail-closed EC2 root validation --------------------------------------------
+# The application root exists and is a real directory; the DocumentRoot is EXACTLY <app-root>/public;
+# neither is a broad/critical/too-shallow path; and backups/state/lock/tooling all resolve OUTSIDE the
+# application root (hence outside the served DocumentRoot, which is a child of the app root).
+[[ -d "$MP_BACKUP_ROOT" ]] || mp_die "approved backup root does not exist: $MP_BACKUP_ROOT"
+mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" \
+  "$MP_STATE_FILE" "$(dirname "$MP_STATE_FILE")" "$MP_BACKUP_ROOT" "$MP_LOCK_FILE" "$HERE"
 
 CONFIG_PHP="$MP_PORTAL_ROOT/config/config.php"
 
@@ -176,6 +172,52 @@ if [[ "$MODE" == "audit" ]]; then
   release_lock
   if [[ "$DISC" -eq 0 ]]; then mp_log "AUDIT OK: live deployable tree matches expected_current baseline"; exit 0;
   else mp_die "AUDIT found $DISC discrepancy/discrepancies (see log). If production is a historical hybrid rather than an exact Git commit, do NOT bypass the baseline gate — escalate for an approved reconciliation plan."; fi
+fi
+
+# =========================== ADOPT (first-EC2 bootstrap: state-only) ===============================
+# Adopt records the accepted production SHA as the deployment state for a freshly migrated host WITHOUT
+# deploying any code. It is read-only w.r.t. the deployable tree and config.php: it writes ONLY the
+# external state file, and only when (a) NO state file exists yet, (b) target == expected_current (a no-op
+# release carrying just the baseline), and (c) the live deployable tree matches that baseline EXACTLY. Any
+# mismatch prints a secret-free discrepancy report and writes NOTHING — it never reconciles, deletes,
+# overwrites, or deploys, and it never invents or overwrites an already-recorded accepted SHA.
+if [[ "$MODE" == "adopt" ]]; then
+  mp_log "ADOPT target=$TGT_SHA expected_current=$CUR_SHA approot=$MP_PORTAL_ROOT"
+  for t in tar "$MP_PHP"; do command -v "$t" >/dev/null 2>&1 || mp_die "required tool missing: $t"; done
+  [[ "$TGT_SHA" == "$CUR_SHA" ]] \
+    || mp_die "adopt refused: target ($TGT_SHA) != expected_current ($CUR_SHA). Adoption is state-only — build a no-op release where target == expected_current."
+  acquire_lock
+  if [[ -e "$MP_STATE_FILE" || -L "$MP_STATE_FILE" ]]; then
+    EXISTING_STATE="$(mp_read_state_file "$MP_STATE_FILE" 2>/dev/null || echo '<unreadable>')"
+    release_lock
+    mp_die "adopt refused: deployment state already exists ($EXISTING_STATE). Adoption is a one-time bootstrap and never overwrites an accepted SHA — use audit/deploy instead."
+  fi
+  compare_baseline_to_live
+  if [[ "$MP_DISC" -ne 0 ]]; then
+    release_lock
+    mp_die "adopt refused: the live deployable tree does NOT match the accepted baseline ($MP_DISC discrepancy/discrepancies; see the path-only report above). The live tree differs from the expected accepted source — do NOT reconcile, delete, overwrite, or deploy automatically. Escalate for an approved reconciliation plan."
+  fi
+  # Write ONLY the external state file, atomically (temp sibling + rename). No deployable file is touched.
+  STATE_TMP="$MP_STATE_FILE.mp-tmp.$$"
+  printf '%s\n' "$CUR_SHA" > "$STATE_TMP" || { rm -f "$STATE_TMP" 2>/dev/null || true; release_lock; mp_die "adopt: state write failed"; }
+  mv -f "$STATE_TMP" "$MP_STATE_FILE" || { rm -f "$STATE_TMP" 2>/dev/null || true; release_lock; mp_die "adopt: state rename failed"; }
+  [[ "$(mp_read_state_file "$MP_STATE_FILE")" == "$CUR_SHA" ]] || { release_lock; mp_die "adopt: state file did not verify as $CUR_SHA after write"; }
+  # config.php must be byte-identical: adoption never reads its contents or writes into the tree.
+  [[ "$(mp_sha256 "$CONFIG_PHP")" == "$CONFIG_SHA_BEFORE" ]] || { release_lock; mp_die "adopt: config.php changed during adoption (must be byte-identical)"; }
+  # Bounded, secret-free adoption receipt OUTSIDE the application root.
+  ADOPT_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+  ADOPT_RECEIPT="$MP_BACKUP_ROOT/milepost-adopt-receipt-$ADOPT_TS-$CUR_SHA.json"
+  ADOPT_RECEIPT_TMP="$ADOPT_RECEIPT.mp-tmp.$$"
+  ( umask 077; cat > "$ADOPT_RECEIPT_TMP" <<JSON
+{ "kind": "milepost-adopt-receipt", "adoptedSha": "$CUR_SHA",
+  "adoptedAtUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "configSha256": "$CONFIG_SHA_BEFORE",
+  "baselineCount": $BASELINE_N, "applicationRoot": "$MP_PORTAL_ROOT" }
+JSON
+  ) || { rm -f "$ADOPT_RECEIPT_TMP" 2>/dev/null || true; release_lock; mp_die "adopt: receipt write failed"; }
+  mv -f "$ADOPT_RECEIPT_TMP" "$ADOPT_RECEIPT" || { rm -f "$ADOPT_RECEIPT_TMP" 2>/dev/null || true; release_lock; mp_die "adopt: receipt rename failed"; }
+  release_lock
+  mp_log "ADOPT OK: deployment state initialized at $CUR_SHA (no code deployed). receipt=$ADOPT_RECEIPT"
+  exit 0
 fi
 
 # =========================== DEPLOY ================================================================

@@ -19,9 +19,10 @@ finish() { if (( FAILED )); then echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" 2>/dev/null || true' EXIT INT TERM
 
-# ── fixture: a public_html/portal/config tree + a backups dir OUTSIDE public_html + a built package. ──────
-PUB="$WORK/public_html"; PORTAL="$PUB/8westit/webapp/portal"; BK="$WORK/backups"
-mkdir -p "$PORTAL/config" "$BK"
+# ── fixture (EC2, Phase 1E.2): an application root with config/ + public/ (DocumentRoot) + a backups dir
+#    OUTSIDE the app root + a built package. ───────────────────────────────────────────────────────────────
+PORTAL="$WORK/app/apps/milepost/current"; DOC="$PORTAL/public"; BK="$WORK/backups"
+mkdir -p "$PORTAL/config" "$DOC" "$BK"
 SENTINEL_PW='S3ntinel_Pw!x9'
 cat > "$PORTAL/config/config.php" <<PHP
 <?php return ['db'=>['host'=>'localhost','port'=>'','name'=>'acct_rmm','user'=>'acct_u','pass'=>'$SENTINEL_PW','charset'=>'utf8mb4']];
@@ -69,7 +70,7 @@ STUB
 chmod +x "$DUMP_STUB"
 
 run_migrate() { # <mode>  -> captures combined output in $OUT, status in $RC
-  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVE" 2>&1)"; RC=$?
 }
@@ -87,7 +88,7 @@ case "$SCEN" in
 
   migrate_audit)
     # audit uses REAL php (DB-free) — override MP_PHP to real php for this read-only plan.
-    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
           bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVE" 2>&1)"; RC=$?
     (( RC == 0 )) || fail "audit exited $RC: $OUT"
     grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "audit did not print the plan"
@@ -110,7 +111,7 @@ case "$SCEN" in
 
   failed_backup)
     printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
-    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
           MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
           bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVE" 2>&1)"; RC=$?
     (( RC != 0 )) || fail "apply should have failed when the backup failed"
@@ -127,7 +128,7 @@ case "$SCEN" in
     tar -xzf "$ARCHIVE" -C "$BAD/pkg"
     printf '\n-- tampered\n' >> "$BAD/pkg/migration/$base"
     ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
-    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
           MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
           bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
     (( RC != 0 )) || fail "apply should refuse a tampered payload"

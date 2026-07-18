@@ -1,28 +1,37 @@
-# Milepost deploy — SERVER-SIDE receiver configuration (Phase 1E). EXAMPLE / TEMPLATE ONLY.
+# Milepost deploy — SERVER-SIDE receiver configuration (Phase 1E; EC2-retargeted in Phase 1E.2).
+# EXAMPLE / TEMPLATE ONLY.
 #
-# The operator installs the deploy tooling on HostGator (copy tools/deploy/ to e.g. ~/milepost-deploy/)
-# and writes the REAL values into a file named exactly `receiver.conf` BESIDE receiver.sh. The receiver
-# reads ONLY that script-local file; a client can never redirect it to another config.
+# The operator installs the deploy tooling on the EC2 production host (copy tools/deploy/ to e.g.
+# /srv/8west/apps/milepost/deploy/) and writes the REAL values into a file named exactly `receiver.conf`
+# BESIDE receiver.sh. The receiver reads ONLY that script-local file; a client can never redirect it to
+# another config.
 #
 # This file is tracked in the repo purely as documentation. It contains NO secrets — no SSH key, no DB
 # credentials, no tokens. config.php values are never referenced here (the deploy only ever hashes
 # config.php; it never reads its contents).
 #
 # Permissions on the REAL receiver.conf: owner-only (chmod 600), owned by the deploy account. It, and the
-# whole ~/milepost-deploy/ directory, MUST live OUTSIDE public_html so a deployment payload can never
-# rewrite the receiver, its config, the backups, or the state file.
+# whole /srv/8west/apps/milepost/deploy/ directory, MUST live OUTSIDE the application root so a deployment
+# payload can never rewrite the receiver, its config, the backups, or the state file.
+#
+# EC2 layout (founder-confirmed 2026-07-17): the application root's `public/` child is the Apache
+# DocumentRoot, and deploy state/backups live under a sibling `deploy-state/` directory OUTSIDE the app
+# root, all on the /srv/8west data volume. The tooling FAILS CLOSED if MP_DOCROOT is not exactly
+# <MP_PORTAL_ROOT>/public, if either resolves to a broad/critical path (/, /srv, /srv/8west, /home, …),
+# or if backups/state/lock resolve inside the application root.
 
-# Live portal application root — the approved production portal path.
-MP_PORTAL_ROOT="/home/<acct>/public_html/8westit/webapp/portal"
+# Live EC2 application root — the approved production application root (contains lib/ public/ resources/
+# cron/ config/). Do NOT point this at a broad path; the tooling refuses /, /srv, /srv/8west, /home, etc.
+MP_PORTAL_ROOT="/srv/8west/apps/milepost/current"
 
-# Canonical public_html root. Backups and state MUST resolve OUTSIDE this directory.
-MP_PUBLIC_HTML_ROOT="/home/<acct>/public_html"
+# Apache DocumentRoot — MUST be exactly <MP_PORTAL_ROOT>/public. Any other relationship is refused.
+MP_DOCROOT="/srv/8west/apps/milepost/current/public"
 
-# Backup root — OUTSIDE public_html. Every replaced/deleted file is backed up here before a deploy.
-MP_BACKUP_ROOT="/home/<acct>/milepost-deploy-state/backups"
+# Backup root — OUTSIDE the application root. Every replaced/deleted file is backed up here before a deploy.
+MP_BACKUP_ROOT="/srv/8west/apps/milepost/deploy-state/backups"
 
-# Current-commit state file — OUTSIDE public_html. Holds exactly one 40-hex SHA.
-MP_STATE_FILE="/home/<acct>/milepost-deploy-state/current.sha"
+# Current-commit state file — OUTSIDE the application root. Holds exactly one 40-hex SHA.
+MP_STATE_FILE="/srv/8west/apps/milepost/deploy-state/current.sha"
 
 # Milepost HTTPS base URL for the acceptance probe. HTTPS only; no credentials, query, or fragment.
 MP_BASE_URL="https://support.8westit.com"
@@ -38,8 +47,8 @@ MP_BASE_URL="https://support.8westit.com"
 # Optional: php binary if not on PATH.
 # MP_PHP="/usr/local/bin/php"
 
-# Optional: deployment lock path (default: <MP_BACKUP_ROOT>/.mp-deploy.lock, outside public_html).
-# MP_LOCK_FILE="/home/<acct>/milepost-deploy-state/.mp-deploy.lock"
+# Optional: deployment lock path (default: <MP_BACKUP_ROOT>/.mp-deploy.lock, outside the application root).
+# MP_LOCK_FILE="/srv/8west/apps/milepost/deploy-state/.mp-deploy.lock"
 
 # --------------------------------------------------------------------------------------------------
 # Optional archive resource caps. receiver.conf is the SOLE source for these; any value inherited from

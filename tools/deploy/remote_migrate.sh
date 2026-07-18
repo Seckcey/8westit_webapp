@@ -12,12 +12,12 @@
 #
 # audit : verify the package + print the plan. Does NOT connect to or touch the database.
 # apply : lock; refuse if the table already exists in an unexpected shape; take a verified logical backup
-#         OUTSIDE public_html; apply the pinned DDL; verify the resulting schema is exact and empty; write a
-#         bounded receipt OUTSIDE public_html. Idempotent: an already-applied exact match with a matching
-#         receipt reports "already applied" and succeeds.
+#         OUTSIDE the application root; apply the pinned DDL; verify the resulting schema is exact and empty;
+#         write a bounded receipt OUTSIDE the application root. Idempotent: an already-applied exact match
+#         with a matching receipt reports "already applied" and succeeds.
 #
 # Config (roots + optional PHP/lock) comes only from the server's receiver.conf (exported by receiver.sh):
-#   MP_PORTAL_ROOT MP_PUBLIC_HTML_ROOT MP_BACKUP_ROOT   (required)
+#   MP_PORTAL_ROOT MP_DOCROOT MP_BACKUP_ROOT   (required)
 #   MP_PHP [php]   MP_LOCK_FILE [$MP_BACKUP_ROOT/.mp-deploy.lock]   MP_MYSQLDUMP [mysqldump]
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,27 +32,17 @@ ARCHIVE="${2:?archive required}"
 [[ -f "$ARCHIVE" ]] || mp_die "archive not found"
 
 : "${MP_PORTAL_ROOT:?receiver.conf must set MP_PORTAL_ROOT}"
-: "${MP_PUBLIC_HTML_ROOT:?receiver.conf must set MP_PUBLIC_HTML_ROOT}"
+: "${MP_DOCROOT:?receiver.conf must set MP_DOCROOT}"
 : "${MP_BACKUP_ROOT:?receiver.conf must set MP_BACKUP_ROOT}"
 MP_PHP="${MP_PHP:-php}"
 MP_MYSQLDUMP="${MP_MYSQLDUMP:-mysqldump}"
 MP_LOCK_FILE="${MP_LOCK_FILE:-$MP_BACKUP_ROOT/.mp-deploy.lock}"
 
-# ── Root containment (mirror remote_apply.sh): backups/receipts + lock live OUTSIDE public_html and the
-#    portal tree; the portal is under public_html; the tooling is not inside the portal tree. ──────────────
-PORTAL_C="$(mp_canon "$MP_PORTAL_ROOT")"
-PUBLIC_C="$(mp_canon "$MP_PUBLIC_HTML_ROOT")"
-BACKUP_C="$(mp_canon "$MP_BACKUP_ROOT")"
-LOCK_C="$(mp_canon "$MP_LOCK_FILE")"
-HERE_C="$(mp_canon "$HERE")"
-mp_path_under "$PORTAL_C" "$PUBLIC_C" || mp_die "portal root is not under the public_html root"
-for pair in "backup:$BACKUP_C" "lock:$LOCK_C"; do
-  name="${pair%%:*}"; p="${pair#*:}"
-  mp_path_under "$p" "$PUBLIC_C" && mp_die "$name path resolves inside public_html: refused"
-  mp_path_under "$p" "$PORTAL_C" && mp_die "$name path resolves inside the portal tree: refused"
-done
-mp_path_under "$HERE_C" "$PORTAL_C" && mp_die "migration tooling must not live inside the portal tree"
-[[ -d "$BACKUP_C" ]] || mp_die "backup root does not exist"
+# ── Root containment (Phase 1E.2, mirror remote_apply.sh): the DocumentRoot is exactly <app-root>/public;
+#    neither the app root nor the DocumentRoot is a broad/critical path; backups/receipts + lock + tooling
+#    live OUTSIDE the application root (hence outside the served DocumentRoot). ──────────────────────────
+[[ -d "$MP_BACKUP_ROOT" ]] || mp_die "backup root does not exist"
+mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" "" "" "$MP_BACKUP_ROOT" "$MP_LOCK_FILE" "$HERE"
 
 CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$CONFIG_PORTAL/config/config.php" ]] || mp_die "portal config.php not found under MP_PORTAL_ROOT"
@@ -192,7 +182,7 @@ if [[ "$apply_ok" != "true" || "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 
-# ── Bounded receipt OUTSIDE public_html. No credentials, connection string, SQL body, or config. ─────────
+# ── Bounded receipt OUTSIDE the application root. No credentials, connection string, SQL body, or config. ─
 RECEIPT_FILE="$MP_BACKUP_ROOT/milepost-migration-receipt-$TS-$TARGET_SHA.json"
 umask 077
 cat > "$RECEIPT_FILE" <<JSON

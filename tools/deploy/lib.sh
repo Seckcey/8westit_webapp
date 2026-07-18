@@ -216,6 +216,78 @@ mp_path_under() { # <child> <parent>
 }
 
 # ===================================================================================================
+# EC2 deployment-root validation (Phase 1E.2). The Milepost portal runs on EC2 (Ubuntu + Apache) under
+# an application root (MP_PORTAL_ROOT, e.g. /srv/8west/apps/milepost/current) whose `public/` child is the
+# Apache DocumentRoot (MP_DOCROOT). These helpers fail closed on a misconfigured receiver.conf so the
+# deploy tooling can never (a) target a broad/critical path, or (b) accept an app root whose DocumentRoot
+# relationship is wrong. They replace the HostGator-era "portal is nested under public_html" model, where
+# the served root was an ANCESTOR of the app root; on EC2 the served root is the app root's `public/` CHILD.
+# ===================================================================================================
+
+# True (0) if <canonical-abs-path> is a broad/critical root the tooling must never use as the application
+# root or the DocumentRoot — even if receiver.conf is misconfigured or a value leaked from the environment.
+# It refuses the explicit critical roots (/, /srv, /srv/8west, /home, …) AND anything shallower than four
+# path segments (so /srv/8west/apps/milepost [4-listed] and /home/x [2] are refused, while the approved
+# /srv/8west/apps/milepost/current [5] and deep throwaway test fixtures pass). Never resolves or writes.
+mp_root_is_broad() { # <canonical-abs-path>
+  local p="$1"
+  [[ "$p" == /* ]] || return 0                        # a non-absolute/empty path is unusable → treat as broad
+  case "$p" in
+    /|/srv|/srv/8west|/srv/8west/apps|/srv/8west/apps/milepost \
+    |/home|/root|/etc|/usr|/bin|/sbin|/lib|/lib64|/var|/opt|/tmp|/boot|/dev|/proc|/sys|/run|/mnt|/media)
+      return 0 ;;
+  esac
+  local rest="${p#/}" ; local -a segs=()
+  IFS=/ read -ra segs <<<"$rest"
+  (( ${#segs[@]} >= 4 )) || return 0                   # too shallow to be a real Milepost application root
+  return 1
+}
+
+# True (0) if <canonical-docroot> is exactly <canonical-approot>/public — the documented EC2 relationship
+# (Apache DocumentRoot = application-root/public). Any other relationship is refused by the caller.
+mp_docroot_matches_approot() { # <canonical-approot> <canonical-docroot>
+  [[ -n "$1" && -n "$2" && "$2" == "$1/public" ]]
+}
+
+# Validate the EC2 application root + DocumentRoot pair and the external-state containment, all fail-closed.
+# Echoes nothing; dies (mp_die) on any violation. Args are the RAW (pre-canonical) configured paths; every
+# comparison is done on canonical forms so a symlinked component cannot smuggle a path past a check.
+#   <app-root> <docroot> <state-or-empty> <state-parent-or-empty> <backup-or-empty> <lock-or-empty> <here-or-empty>
+# Rules enforced:
+#   * the app root and the DocumentRoot exist, are directories, and are NOT symlinks themselves;
+#   * neither the app root nor the DocumentRoot is a broad/critical/too-shallow path;
+#   * the DocumentRoot is exactly <app-root>/public (the documented relationship);
+#   * every supplied state/backup/lock/tooling path resolves OUTSIDE the application root (hence outside the
+#     served DocumentRoot, which is a child of the app root) — deploy state can never live in the deployable
+#     or web-served tree, and a deployment payload can never rewrite the receiver, its backups, or its state.
+mp_validate_ec2_roots() { # <approot> <docroot> [state] [state_parent] [backup] [lock] [here]
+  local approot="$1" docroot="$2" state="${3:-}" stateparent="${4:-}" backup="${5:-}" lock="${6:-}" here="${7:-}"
+  [[ -n "$approot" ]] || mp_die "application root is empty"
+  [[ -n "$docroot" ]] || mp_die "DocumentRoot is empty"
+  [[ -d "$approot" ]] || mp_die "application root does not exist: $approot"
+  [[ -L "$approot" ]] && mp_die "application root is a symlink; refusing: $approot"
+  [[ -d "$docroot" ]] || mp_die "DocumentRoot does not exist: $docroot"
+  [[ -L "$docroot" ]] && mp_die "DocumentRoot is a symlink; refusing: $docroot"
+
+  local approot_c docroot_c
+  approot_c="$(mp_canon "$approot")"
+  docroot_c="$(mp_canon "$docroot")"
+  ! mp_root_is_broad "$approot_c" || mp_die "application root resolves to a broad/critical path; refusing: $approot_c"
+  ! mp_root_is_broad "$docroot_c" || mp_die "DocumentRoot resolves to a broad/critical path; refusing: $docroot_c"
+  mp_docroot_matches_approot "$approot_c" "$docroot_c" \
+    || mp_die "DocumentRoot ($docroot_c) is not exactly <application-root>/public ($approot_c/public); refusing"
+
+  local pair name p canon
+  for pair in "state:$state" "state-parent:$stateparent" "backup:$backup" "lock:$lock" "tooling:$here"; do
+    name="${pair%%:*}"; p="${pair#*:}"
+    [[ -n "$p" ]] || continue
+    canon="$(mp_canon "$p")"
+    mp_path_under "$canon" "$approot_c" && mp_die "$name path resolves inside the application root (deployable/served tree): $canon"
+  done
+  return 0
+}
+
+# ===================================================================================================
 # C7/C1 — archive size limits + safe archive inspection & extraction
 # ===================================================================================================
 

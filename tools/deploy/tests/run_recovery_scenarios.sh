@@ -48,9 +48,10 @@ fs_supports_symlinks() {
   return 0
 }
 
-# ── fixture tree: public_html/portal/config + backups OUTSIDE public_html + a real built package. ────────
-PUB="$WORK/public_html"; PORTAL="$PUB/8westit/webapp/portal"; BK="$WORK/backups"
-mkdir -p "$PORTAL/config" "$BK"
+# ── fixture tree (EC2, Phase 1E.2): an application root with config/ + public/ (DocumentRoot) + backups
+#    OUTSIDE the app root + a real built package. ──────────────────────────────────────────────────────────
+PORTAL="$WORK/app/apps/milepost/current"; DOC="$PORTAL/public"; BK="$WORK/backups"
+mkdir -p "$PORTAL/config" "$DOC" "$BK"
 SENTINEL_PW='S3ntinel_Pw!x9'
 cat > "$PORTAL/config/config.php" <<PHP
 <?php return ['db'=>['host'=>'localhost','port'=>'','name'=>'acct_rmm','user'=>'acct_u','pass'=>'$SENTINEL_PW','charset'=>'utf8mb4']];
@@ -71,7 +72,7 @@ FIX_BYTES="$(wc -c < "$FIX_BACKUP" | tr -d ' ')"
 FIX_SHA="$(sha256sum "$FIX_BACKUP" | awk '{print $1}')"
 
 # The rebound copy must live beside the real lib.sh/migration_lib.sh/applier it sources, so stage a private
-# copy of the tooling dir (outside public_html and the portal tree, exactly like the real receiver root).
+# copy of the tooling dir (outside the application root, exactly like the real receiver root).
 STAGE="$WORK/deploy"; mkdir -p "$STAGE"
 cp "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" "$DEPLOY/apply_phase4a4_migration.php" "$STAGE/"
 REBOUND="$STAGE/rebound_recover.sh"
@@ -112,7 +113,7 @@ chmod +x "$PHP_STUB"
 
 run_recover() { # <script> [extra args] -> $OUT / $RC
   local script="$1"; shift
-  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$BK" \
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" \
         bash "$script" "$@" 2>&1)"; RC=$?
   # FALSE-PASS GUARD. A refusal scenario asserts a non-zero exit; a script that died because it could not
@@ -282,14 +283,14 @@ case "$SCEN" in
     [[ "$(receipt_count)" == "0" ]] || fail "wrote a receipt for a 644 backup"
     finish ;;
 
-  # ── 13. Backup root inside public_html must be refused outright (containment). ─────────────────────────
+  # ── 13. Backup root inside the application root must be refused outright (containment, Phase 1E.2). ─────
   recovery_refuses_unsafe_backup_root)
-    UNSAFE="$PUB/backups"; mkdir -p "$UNSAFE"
+    UNSAFE="$PORTAL/public/backups"; mkdir -p "$UNSAFE"
     cp -p "$FIX_BACKUP" "$UNSAFE/$FIX_BASENAME" 2>/dev/null || true
-    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_PUBLIC_HTML_ROOT="$PUB" MP_BACKUP_ROOT="$UNSAFE" \
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$UNSAFE" \
           MP_PHP="$PHP_STUB" bash "$REBOUND" "$ARCHIVE" 2>&1)"; RC=$?
-    (( RC != 0 )) || fail "recovery accepted a backup root inside public_html"
-    grep -q "resolves inside public_html" <<<"$OUT" || fail "wrong reason: $OUT"
+    (( RC != 0 )) || fail "recovery accepted a backup root inside the application root"
+    grep -q "inside the application root" <<<"$OUT" || fail "wrong reason: $OUT"
     finish ;;
 
   # ── 14-16. Archive / pin binding. ─────────────────────────────────────────────────────────────────────

@@ -20,15 +20,16 @@ on:
         required: true
         type: string
       mode:
-        description: 'audit (read-only) or deploy.'
+        description: 'audit (read-only), adopt (first-EC2 state-only bootstrap), or deploy.'
         required: true
         type: choice
         options:
           - audit
+          - adopt
           - deploy
         default: audit
       confirmation:
-        description: "For deploy mode, type exactly: DEPLOY MILEPOST PRODUCTION"
+        description: "deploy → DEPLOY MILEPOST PRODUCTION; adopt → ADOPT MILEPOST EC2 BASELINE"
         required: false
         type: string
       # Optional protected DB migration, applied BEFORE the portal deploy. FIXED single selection only —
@@ -102,9 +103,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           EXPECTED_CURRENT_SHA: ${{ inputs.expected_current_sha }}
+          MP_DEPLOY_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           bash tools/deploy/validate_gate.sh
+
+      # ADOPT is a state-only first-EC2 bootstrap: it records the accepted production SHA and deploys no
+      # code. A migration or migration-recovery must NEVER accompany it (they mutate the database).
+      - name: Refuse a migration alongside a state-only adopt
+        if: ${{ inputs.mode == 'adopt' }}
+        shell: bash
+        env:
+          MP_MIGRATION: ${{ inputs.migration }}
+          MP_MIGRATION_RECOVERY: ${{ inputs.migration_recovery }}
+        run: |
+          set -euo pipefail
+          [[ "$MP_MIGRATION" == "none" ]] \
+            || { echo "REFUSED: adopt is state-only — no migration may accompany it"; exit 1; }
+          [[ "$MP_MIGRATION_RECOVERY" == "none" ]] \
+            || { echo "REFUSED: adopt is state-only — no migration recovery may accompany it"; exit 1; }
+          echo "adopt: no migration selected (state-only bootstrap)"
 
       - name: Build the release package (git-tracked deployable files only)
         shell: bash
@@ -175,6 +193,7 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           EXPECTED_CURRENT_SHA: ${{ inputs.expected_current_sha }}
           META_PATH: ${{ runner.temp }}/release/manifests/release-metadata.json
+          MP_DEPLOY_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           bash tools/deploy/revalidate_after_approval.sh

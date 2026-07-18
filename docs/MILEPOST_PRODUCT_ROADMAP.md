@@ -4,35 +4,44 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: Sprint 4A.4 (version-bound automation approval gate — installed in code, activates nothing).
+Last revised: Sprint 1E.2 (EC2 production re-baseline + protected-deployment retargeting — repository +
+operator procedure only; no deploy, no adoption, no activation).
 
 ---
 
-## 🧊 MILEPOST FEATURE FREEZE FOR EC2 MIGRATION (declared 2026-07-17)
+## ✅ EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline is the priority
 
-**Milepost is FROZEN at the EC2 migration stopping point.** Only EC2 migration preparation and cutover work
-may proceed. The freeze is a **gate**, not a status opinion: it holds until Mary and Frankie lift it.
+**The HostGator → AWS EC2 production migration is complete (founder-confirmed 2026-07-17), and the EC2
+migration feature freeze is LIFTED.** Production now runs on **AWS EC2 — Ubuntu 24.04 LTS, Apache, PHP 8.3.x,
+MySQL 8.0.46 — at `https://support.8westit.com`**; there is no cPanel and no LiteSpeed. The EC2 data volume is
+mounted beneath `/srv/8west`; MySQL and operational logs use the data-volume design established during
+migration. Mission Control's read-only database connection to the EC2 MySQL service is operational.
 
-**Frozen — do NOT start:**
+**Lifting the freeze is NOT authorization to deploy or activate anything.** Runtime production deployments
+remain **blocked** until the protected deployment workflow is safely retargeted, installed, and bootstrapped
+on EC2 — that is **Phase 1E.2**, the immediate priority. **Feature development (returning to Phase 4A and
+beyond) may resume only after Phase 1E.2 production re-baselining completes.**
 
-- **Script Library v1** or any new product increment;
-- any **schema change**; any **agent** change; any **installer** change;
-- any **automation activation** (activation is a switch flip and therefore a release);
-- any **deployment**, with one exception: an **emergency security fix approved by Mary and Frankie**.
+**The migrated EC2 tree is NOT yet an accepted protected-deployment baseline.** It derives from accepted
+production `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`, but it has **not** passed the protected-deployment
+audit; it requires a **read-only post-cutover audit** and a **controlled adoption** before any deploy. Do not
+claim EC2 is an accepted baseline without that evidence.
 
-**Permitted:** EC2 migration preparation and cutover, and documentation/test-only work that changes no
-deployable runtime.
+**Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
+coordination (blocked on identifying/authorizing the RT host); and replacement/rotation of the production
+database credential (a **new** credential is created at EC2 cutover; the exposed HostGator credential is
+**never** copied, and any DB credential change must be coordinated with Mission Control). All automation gates
+remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the last verified stopping
+point — nothing is approved for activation.
 
-**Why now.** Two compromised secrets remain live and cannot be remediated on HostGator:
-`service_secret` is blocked on identifying and authorizing the realtime host, and the database credential is
-deliberately **not** rotated here — it is `localhost`-only and will be **replaced by a newly created
-credential at EC2 cutover, never copied**. Shipping features onto an instance that is being replaced, while
-two secrets remain exposed, adds risk for no durable gain.
+> **🧊 Historical evidence — the EC2-migration feature freeze this supersedes (declared 2026-07-17, now
+> LIFTED).** Milepost was frozen at the EC2 migration stopping point: no Script Library v1 or new product
+> increment; no schema, agent, or installer change; no automation activation; and no deployment except an
+> emergency security fix approved by Mary and Frankie. That freeze is preserved here as **dated history** and
+> **no longer governs** — the migration it was waiting on is complete. It is recorded, not active.
 
-**Open blockers:** realtime host identity (blocks `service_secret`); Mission Control coordination (blocks any
-database credential work); root installer retirement (evidence window too short).
-
-See [`docs/deployment/EC2_MIGRATION_INVENTORY.md`](deployment/EC2_MIGRATION_INVENTORY.md) and
+See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md),
+[`docs/deployment/EC2_MIGRATION_INVENTORY.md`](deployment/EC2_MIGRATION_INVENTORY.md), and
 [`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md).
 
 ---
@@ -45,11 +54,12 @@ See [`docs/deployment/EC2_MIGRATION_INVENTORY.md`](deployment/EC2_MIGRATION_INVE
 | 1B | CI baseline | implemented (CI green on `main`) |
 | 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
-| **1E** | **Protected GitHub production deployment** | **implemented, configured, and in ongoing controlled production use.** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). **Current accepted production SHA `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; next `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** |
+| **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). **Current accepted production SHA `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; next `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.** The deploy target is now EC2 — see 1E.2. |
+| **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **immediate priority — in progress; NOT complete.** Retargets the protected deployment tooling from the obsolete HostGator/cPanel layout to the founder-confirmed EC2 layout (application root `/srv/8west/apps/milepost/current`, Apache DocumentRoot `…/current/public`), adds a fail-closed first-EC2 **adopt** (state-only bootstrap), and closes out the migration inventory. **Prompt 1 prepares the repository + operator procedure only — no receiver install, no GitHub-config change, no audit, no adoption, no deploy.** The EC2 tree is **not** an accepted protected-deployment baseline until the read-only audit + controlled adoption run (Prompt 2). See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md). |
 | 2 | Telemetry / time-series | implemented |
 | **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
 | **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
-| **4A** | **Automation production audit & controlled activation** | **current priority — in progress; NOT complete** |
+| **4A** | **Automation production audit & controlled activation** | **next priority after Phase 1E.2 — in progress; NOT complete** (Phase 1E.2 is the single immediate priority; see the priority order below) |
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
@@ -202,7 +212,10 @@ release requiring Mary + Frankie approval.
 
 ## Current priority order (authoritative)
 
-**Phase 1E is implemented, configured, and in ongoing controlled production use.** The first controlled
+**Phase 1E is implemented and was in controlled production use on HostGator (historical).** After the EC2
+migration, the protected deployment path must be **retargeted, installed, and bootstrapped on EC2 (Phase
+1E.2)** before any further production deployment; the migrated EC2 tree is not an accepted protected-deployment
+baseline until its read-only audit + controlled adoption complete. The first controlled
 production bootstrap was GitHub Actions run `29347326080` at SHA
 `596a2906447de0b465c7e665d7930adce124a591`, with bootstrap baseline snapshot commit
 `5432d572232aef300be20e2a9beeb84886e4b08e` — these remain **historical evidence only**. The prior accepted
@@ -217,7 +230,10 @@ production deployment must use `expected_current_sha=28b8d537fa7ef8e2f2a813b980c
 documentation-only closeout PR does **not** deploy production or change `expected_current_sha`. See
 `docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`.
 
-1. **Phase 4A** — Phase 4 production audit and controlled activation (**current priority; NOT complete**).
+1. **Phase 1E.2** — EC2 production re-baseline & protected-deployment retargeting (**immediate priority; NOT
+   complete**). Feature work does not resume until this completes. Prompt 1 (repository + procedure) precedes
+   the Prompt-2 read-only EC2 audit, receiver install, and controlled adoption.
+2. **Phase 4A** — Phase 4 production audit and controlled activation (**resumes only after 1E.2; NOT complete**).
    **Phase 4A.1** added the read-only automation readiness surface (released; visually accepted).
    **Phase 4A.2** contains execution: a DEFAULT-OFF scheduled-script master gate, safe-by-default saves, and
    server-side gated toggles (released and visually accepted at `f89a31e…`).
@@ -234,10 +250,10 @@ documentation-only closeout PR does **not** deploy production or change `expecte
    release — needs separate Mary + Frankie approval. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`,
    `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
    `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
-2. **Phase 5.1** — Technician Workspace review and activation;
-3. **Phase 5.2** — live background terminal;
-4. **remaining Phase 5**;
-5. **Phases 6, 7, 8, and 9.**
+3. **Phase 5.1** — Technician Workspace review and activation;
+4. **Phase 5.2** — live background terminal;
+5. **remaining Phase 5**;
+6. **Phases 6, 7, 8, and 9.**
 
 ---
 

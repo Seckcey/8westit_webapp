@@ -1,13 +1,96 @@
-# Milepost — EC2 migration inventory
+# Milepost — EC2 migration inventory (CLOSEOUT)
 
-**Produced 2026-07-17 from measured production facts.** Secret-free by construction: no credentials, IP
-addresses, private keys, tokens, client identities, or agent identities appear here. Database and account
-**names are deliberately withheld** — only shapes, counts and sizes are recorded.
+**Produced 2026-07-17 from measured production facts; closed out on migration completion (2026-07-17).**
+Secret-free by construction: no credentials, IP addresses, private keys, tokens, client identities, or agent
+identities appear here. Database and account **names are deliberately withheld** — only shapes, counts and
+sizes are recorded.
 
-This is an **inventory**, not a cutover plan and not an authorization. Nothing here has been migrated.
+**Migration status: COMPLETE (founder-confirmed 2026-07-17).** Production runs on **AWS EC2 — Ubuntu 24.04
+LTS, Apache, PHP, MySQL 8.0.46 — at `https://support.8westit.com`**; there is no cPanel and no LiteSpeed. The
+EC2 data volume is mounted beneath `/srv/8west`; MySQL and operational logs use the data-volume design. The
+migrated application content derives from accepted production
+`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. Mission Control's read-only database connection to the EC2 MySQL
+service is operational.
 
-**Baseline:** repository `main` at the closeout SHA; accepted deployed portal
-`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.
+**This closeout does NOT make EC2 an accepted protected-deployment baseline.** That requires a **read-only
+post-cutover audit** and a **controlled adoption** (Phase 1E.2, Prompt 2). The sections below are now the
+**measured HostGator source facts (historical)** plus their EC2 migration notes; they are preserved as the
+record the migration was executed against.
+
+## 0. Verification matrix
+
+The single most load-bearing distinction in this closeout is **what is founder-confirmed vs. what the
+read-only EC2 audit must still measure vs. what remains an unresolved secret vs. what is only historical
+HostGator fact.** Do not collapse these.
+
+### 0.1 Founder-confirmed EC2 facts (authoritative; the audit re-verifies, it does not discover)
+
+| item | founder-confirmed value |
+|---|---|
+| platform | AWS EC2, Ubuntu 24.04 LTS, Apache, PHP, MySQL 8.0.46; no cPanel, no LiteSpeed |
+| production URL | `https://support.8westit.com` |
+| application root | `/srv/8west/apps/milepost/current` |
+| Apache DocumentRoot | `/srv/8west/apps/milepost/current/public` (application root + `/public`) |
+| external application-log location | `/srv/8west/logs/applications` |
+| canonical cron definition | `/etc/cron.d/milepost` (the five canonical scripts) |
+| data volume | mounted beneath `/srv/8west`; MySQL + operational logs on the data volume |
+| Mission Control read-only DB connection | operational against the EC2 MySQL service |
+
+### 0.2 The read-only EC2 audit MUST measure these (do NOT assume from the above)
+
+| item | why it must be measured on the running EC2 host |
+|---|---|
+| live DocumentRoot from the SAPI | re-verify `/srv/8west/apps/milepost/current/public` from `$_SERVER['DOCUMENT_ROOT']`, not inferred |
+| deployable-tree match to `28b8d537…` | the adopt step requires the live `lib/public/resources/cron` to byte-match the accepted baseline exactly |
+| `.user.ini` support under Apache | whether Apache/PHP-FPM honors the per-directory `.user.ini`, and where the effective `error_log` resolves |
+| external log routing (web + CLI) | confirm diagnostics land in `/srv/8west/logs/applications`, outside every deployable + web tree; a stray `error_log` inside the tree blocks every deploy |
+| ownership / modes | app files owned by the app user; deployable dirs 750/755, files 644/755; deploy state/backups/locks OUTSIDE the app root with restrictive modes |
+| deploy state directory | that `/srv/8west/apps/milepost/deploy-state/` exists, is outside the app root, and is writable only by the deploy account |
+| cron header vs `/etc/cron.d/milepost` | that the live cron definition matches the canonical five and carries external-log flags (no split-brain) |
+| `config.php` presence + mode | present at `<app-root>/config/config.php`, mode 644, never web-served |
+
+### 0.3 Unresolved credential / secret items (do NOT mark resolved without evidence)
+
+| item | status |
+|---|---|
+| `service_secret` rotation | **NOT rotated** — blocked on identifying/authorizing the realtime host; the only remotely exploitable class |
+| production database credential | **UNRESOLVED — not verified as replaced or rotated.** The strategy is a NEW credential created at EC2 cutover with the exposed HostGator credential **never copied**; replacement is **not confirmed by operator evidence**, and any DB-credential change is Mission Control-coordinated. Consistent with the incident record §6 ("Database credential — NOT ROTATED"); migration completion does not by itself prove the credential was replaced |
+| quarantines + rotation snapshot | contain compromised material; **private storage only**, never a public bucket |
+
+### 0.4 Historical HostGator facts (measured; preserved as the migration source, NOT the current target)
+
+The tables in §1–§6 below are the **measured HostGator state as of 2026-07-17**. They are historical: the
+HostGator paths (`public_html/8westit/webapp/portal…`, `/home1/qygiabte/…`) are **no longer the production
+target**. They remain here as the record the migration was executed from, and as the shapes the EC2 target
+reproduces.
+
+### 0.5 Post-cutover operator-confirmed events (2026-07-17)
+
+Two operational events on the live EC2 host are recorded here as **operator-confirmed**. They are secret-free
+by construction: no IP addresses, CIDRs, security-group identifiers, certificate material, keys, or tokens
+appear. They are **runtime recovery actions on the host, performed outside this repository** — the Phase 1E.2
+repository-preparation sprint made no host, DNS, Apache, or security-group change (see
+[`../PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](../PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md) §8).
+
+| # | event | operator-confirmed state |
+|---|---|---|
+| 1 | `support.8westit.com` HTTPS virtual-host / certificate routing | A missing HTTPS virtual host had caused the wrong certificate/site to be served; the HTTPS virtual-host / certificate routing was **repaired**, and **HTTPS was verified** serving Milepost from EC2. |
+| 2 | Temporary broad SSH ingress used for recovery | The temporary broad SSH ingress opened for the recovery was **removed afterward**. |
+
+**Accuracy constraints on these two events — do not overstate them:**
+
+- **The security-group ingress removal is NOT verified by the protected-deployment audit.** That audit does
+  not inspect AWS security-group state. Confirming the temporary broad SSH ingress is gone requires a
+  **separate read-only AWS console / API verification step** (record its result when performed).
+- **These events do NOT constitute or prove the protected-deployment audit or the controlled adoption.** The
+  read-only post-cutover audit and the state-only adopt (Phase 1E.2, Prompt 2) are still **not performed**;
+  the migrated EC2 tree remains **not** an accepted protected-deployment baseline.
+- **Do not claim a deployment-state file does or does not exist on EC2.** Its presence or absence is
+  **unverified** until the read-only audit measures it.
+- **Migration completion does not by itself prove secret replacement or rotation.** The `service_secret` and
+  the production database credential remain **unresolved** (§0.3); nothing here changes that.
+- The read-only audit must still **re-verify the live DocumentRoot from the SAPI** (§0.2) after the
+  virtual-host repair; the repair affects Apache virtual-host / TLS routing, not the deployable tree.
 
 ---
 
@@ -102,7 +185,7 @@ database is a separate instance (e.g. RDS), `localhost`-only is impossible; repl
 | agents → realtime | inbound **WSS** at the RT endpoint (unchanged by the portal move). |
 | agents → portal | inbound **HTTPS** to the portal endpoint. |
 | **Mission Control** | **Separately coordinated requirement.** MC holds a **live read-only grant** on the Milepost database, which must remain operational and read-only. Milepost cannot see MC's account (one grantee visible; `mysql.user` unreadable) — separation is **INDETERMINATE** from this side. **Any EC2 database cutover breaks MC's connection unless coordinated first.** This is a Mission Control project action; no procedure is invented here, and MC must not be accessed from Milepost. |
-| DNS | `support.8westit.com` (portal) and `8westit.com`/blog (marketing) will need cutover; `rt.8westit.com` should **not** change. **No DNS record was changed, and none should be until cutover is authorized.** |
+| DNS | `support.8westit.com` (portal) **has cut over to EC2** and serves Milepost over HTTPS (the HTTPS virtual-host/certificate routing was repaired and HTTPS verified — see §0.5). `8westit.com`/blog (marketing) cutover status is tracked separately; `rt.8westit.com` **must not** change. Any **further** DNS change (e.g. the marketing site, or a database endpoint) stays authorization-gated, and any database endpoint change is **Mission Control-coordinated**. |
 
 ## 5. Operational
 

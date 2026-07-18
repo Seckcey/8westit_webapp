@@ -93,7 +93,7 @@ test('the recovery verifies the preserved backup exhaustively before writing any
     [/basename mismatch/, 'requires the exact basename'],
     [/not owned by the deploy account/, 'requires the owning account'],
     [/does not resolve beneath the backup root/, 'requires containment under the backup root'],
-    [/resolves inside public_html/, 'refuses a backup inside public_html'],
+    [/resolves inside the application root/, 'refuses a backup inside the application root'],
   ]) assert.match(RECOVERY, re, `the recovery must ${why}`);
 });
 
@@ -137,15 +137,16 @@ test('the receipt is published privately, no-clobber, atomically, and re-verifie
 });
 
 /* ── 4. The receiver matches the new literal EXACTLY and nothing else. ───────────────────────────────── */
-test('the receiver allow-lists exactly five literal commands and passes no arguments', () => {
+test('the receiver allow-lists exactly six literal commands and passes no arguments', () => {
   const m = RECOVERY_RECEIVER_CASES();
   assert.deepEqual(m, [
     'milepost-audit',
+    'milepost-adopt',
     'milepost-deploy',
     'milepost-migrate-audit',
     'milepost-migrate',
     'milepost-migrate-recover-29515119556',
-  ], 'the receiver allow-list must be exactly these five literals, in this order');
+  ], 'the receiver allow-list must be exactly these six literals, in this order');
 
   // SSH_ORIGINAL_COMMAND is matched, never split/expanded/evaluated.
   assert.ok(!/\$\(.*SSH_ORIGINAL_COMMAND/.test(RECEIVER), 'must never command-substitute SSH_ORIGINAL_COMMAND');

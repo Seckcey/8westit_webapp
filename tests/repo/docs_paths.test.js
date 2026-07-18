@@ -1,40 +1,33 @@
 'use strict';
 
 /**
- * DOCUMENTATION PATH VALIDATION — Phase 1A (test-only).
+ * DOCUMENTATION PATH VALIDATION — Phase 1A, retargeted to EC2 in Phase 1E.2 (test-only).
  *
- * Founder decision (2026-07-12): the sole approved Milepost production paths are
+ * Production migrated from HostGator to AWS EC2 on 2026-07-17. The CURRENT approved production locations are
+ * therefore the EC2 paths; the HostGator `public_html/...` paths are HISTORICAL facts, preserved (never
+ * erased) but never the current target.
  *
- *     approved Milepost production portal path :  public_html/8westit/webapp/portal
- *     approved production installer directory  :  public_html/8westit/webapp/portal/installers
+ *   EC2 application root  :  /srv/8west/apps/milepost/current           (server-side deployment location)
+ *   EC2 Apache DocumentRoot: /srv/8west/apps/milepost/current/public    (application root + /public)
+ *   repository source path :  portal/public                             (in THIS repo, not a server path)
  *
- * "Any other Milepost production portal path or installer directory in active documentation is stale."
+ * This guard now proves:
+ *   1. active documentation STATES the EC2 application root + DocumentRoot (the current production target);
+ *   2. no active documentation calls the HostGator portal path the CURRENT production target — the founder's
+ *      "approved Milepost production portal path" term is never applied to a `public_html` value except as
+ *      clearly-marked history;
+ *   3. the authoritative current-truth docs (CLAUDE.md, roadmap) frame HostGator as historical;
+ *   4. the permanent stale-path errors never return (the `…/webapp` wrong-level claim; the old sibling
+ *      installers dir);
+ *   5. the historical HostGator `public_html/...` tokens that DO remain are only the known, allowed ones —
+ *      no NEW/wrong `public_html` path can sneak in.
  *
- * TERMINOLOGY (2026-07-13) — three DIFFERENT things; this guard only polices the first two:
+ * HostGator paths remain ALLOWED tokens because "keep historical records historical" — they legitimately
+ * appear in the incident record, the EC2 migration inventory, and the historical Phase 1A snapshots as
+ * measured facts. What is forbidden is presenting one as the current production target.
  *
- *   1. approved Milepost production portal path    server-side deployment location
- *   2. approved production installer directory     server-side
- *   3. repository source-tree public web directory  `portal/public` — a path in THIS REPO
- *
- * And a fourth thing that is NOT any of the above and is deliberately NOT asserted anywhere:
- *
- *   4. the actual web-server vhost DocumentRoot    UNKNOWN — requires read-only evidence from Frankie
- *
- * The docs used to call (1) "the portal document root", which quietly implied (4). It is not (4). No
- * server has been inspected, so which directory the vhost actually serves is unverified. NOTE WHAT THIS
- * GUARD CANNOT DO: it compares path STRINGS, so it cannot detect a wrong-LEVEL claim. It would pass a
- * document that used the approved string to assert a DocumentRoot nobody has verified. Tracked as U10.
- *
- * This guard exists because at commit 5a468f5 essentially EVERY file in the repository stated the
- * OLD layout (`public_html/8westit/webapp`, installers `public_html/8westit/installers/`).
- * That is the single most dangerous stale fact in the project: it puts files at the wrong level on
- * a live server.
- *
- * Scope note: this checks ACTIVE DOCUMENTATION only. Runtime files (cron header comments,
- * config.sample.php, migration comments, build-templates.ps1, portal/installers/README.txt) still
- * carry the stale path and could not be corrected in Phase 1A, which is forbidden to modify runtime
- * source. They are tracked in docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md and must be fixed in a runtime
- * sprint. Widen ALLOWED_ROOTS in _helpers.js to cover them once that is done.
+ * NOTE WHAT THIS GUARD CANNOT DO: it compares path STRINGS and simple phrasings, not server state. Only the
+ * read-only EC2 audit can confirm the live DocumentRoot.
  */
 
 const test = require('node:test');
@@ -42,90 +35,128 @@ const assert = require('node:assert');
 
 const { activeDocs, trackedMarkdown, lines } = require('./_helpers');
 
-/** A line carrying this marker may quote a stale path deliberately (to warn against it). */
+/** A line carrying this marker may quote a stale/historical path deliberately (to warn against it). */
 const ALLOW_MARKER = '<!-- allow-stale-path -->';
 
-const APPROVED_PORTAL_PATH = 'public_html/8westit/webapp/portal';
-const APPROVED_INSTALLERS = 'public_html/8westit/webapp/portal/installers';
+/** CURRENT (EC2) production locations. */
+const EC2_APP_ROOT = '/srv/8west/apps/milepost/current';
+const EC2_DOCROOT = '/srv/8west/apps/milepost/current/public';
+
+/** HISTORICAL HostGator locations (preserved as measured facts; NOT the current target). */
+const HG_PORTAL_PATH = 'public_html/8westit/webapp/portal';
+const HG_INSTALLERS = 'public_html/8westit/webapp/portal/installers';
+const HG_DOCUMENT_ROOT = 'public_html/8westit/webapp/portal/public';
 
 /**
- * The VERIFIED vhost DocumentRoot (measured 2026-07-17 from the live LiteSpeed PHP SAPI; U10 resolved).
- * It is a legitimate, approved value in active documentation — NOT a stale path. It nests inside the
- * approved portal path but remains a DIFFERENT TERM (see the terminology note above); it is listed here so
- * documenting the measured fact does not trip the stale-path check. Regression of this value back to
- * "UNKNOWN" is policed separately by tests/repo/verified_document_root.test.js.
- */
-const VERIFIED_DOCUMENT_ROOT = 'public_html/8westit/webapp/portal/public';
-
-/**
- * Paths that may legitimately appear in active docs.
- *  - the two approved Milepost paths
- *  - `public_html/8westit` — the MARKETING front site, a separate product (per the approved
- *    identity decision record). It is not a Milepost portal path.
- *  - bare `public_html` — a generic mention of the hosting root; claims no Milepost portal path.
+ * `public_html…` tokens that may legitimately appear in active docs — the historical HostGator facts plus the
+ * marketing site and the bare hosting root. A token OUTSIDE this set is a genuine stale-path error.
  */
 const ALLOWED = new Set([
-  APPROVED_INSTALLERS,
-  APPROVED_PORTAL_PATH,
-  VERIFIED_DOCUMENT_ROOT,
+  HG_INSTALLERS,
+  HG_PORTAL_PATH,
+  HG_DOCUMENT_ROOT,
   'public_html/8westit',
   'public_html',
 ]);
 
+/** Words that mark a nearby mention as historical narration rather than a current-target assertion. */
+const HISTORICAL = /\b(histor|former|formerly|pre-migration|superseded|no longer|retired|legacy|measured|was|were|until|previously)\b/i;
+
 /** Pull every `public_html…` path token out of a line. */
 function extractPaths(line) {
   const matches = line.match(/public_html[A-Za-z0-9_\-./<>]*/g) || [];
-  // Strip trailing punctuation/separators that markdown prose glues on.
   return matches.map((m) => m.replace(/[./`)*,;:]+$/, ''));
 }
 
-test('the approved production paths are actually stated somewhere in active documentation', () => {
-  const all = activeDocs()
-    .map((d) => d.text)
-    .join('\n');
+/* ── 1) The CURRENT (EC2) production target is stated. ──────────────────────────────────────────── */
 
-  assert.ok(
-    all.includes(APPROVED_PORTAL_PATH),
-    `active documentation must state the approved Milepost production portal path (${APPROVED_PORTAL_PATH})`
-  );
-  assert.ok(
-    all.includes(APPROVED_INSTALLERS),
-    `active documentation must state the approved installer directory (${APPROVED_INSTALLERS})`
-  );
+test('active documentation states the EC2 application root and Apache DocumentRoot (current target)', () => {
+  const all = activeDocs().map((d) => d.text).join('\n');
+  assert.ok(all.includes(EC2_APP_ROOT),
+    `active documentation must state the EC2 application root (${EC2_APP_ROOT})`);
+  assert.ok(all.includes(EC2_DOCROOT),
+    `active documentation must state the EC2 Apache DocumentRoot (${EC2_DOCROOT})`);
 });
 
-test('active documentation contains NO stale Milepost production portal path or installer directory', () => {
-  const violations = [];
+test('CLAUDE.md and the roadmap present EC2 as the current target and frame HostGator as historical', () => {
+  const byPath = (rel) => activeDocs().find((d) => d.relPath.replace(/\\/g, '/') === rel);
+  const claude = byPath('CLAUDE.md');
+  const roadmap = byPath('docs/MILEPOST_PRODUCT_ROADMAP.md');
+  assert.ok(claude && roadmap, 'CLAUDE.md and the roadmap must be scanned');
 
+  assert.ok(claude.text.includes(EC2_APP_ROOT), 'CLAUDE.md must state the EC2 application root as the current target');
+  assert.ok(roadmap.text.includes(EC2_APP_ROOT), 'the roadmap must state the EC2 application root as the current target');
+
+  // HostGator must be explicitly framed historical in CLAUDE.md (not merely dropped) — a line mentioning
+  // HostGator alongside a historical marker.
+  const hgHistorical = claude.text.split(/\r?\n/).some(
+    (l) => /HostGator/i.test(l) && /\b(histor|former|no longer|pre-migration|retired)\b/i.test(l)
+  );
+  assert.ok(hgHistorical,
+    'CLAUDE.md must explicitly mark HostGator as historical (e.g. "HostGator (historical — no longer the production target)")');
+});
+
+/* ── 2) HostGator is never asserted as the CURRENT production target. ───────────────────────────── */
+
+/**
+ * The docs that state CURRENT operational truth. The negative "HostGator is not current" check applies to
+ * THESE. Dated historical snapshots (docs/PHASE_1A_VERIFIED_CURRENT_STATE.md, the stopping-point handoff, the
+ * gaps record) legitimately state the HostGator approved path AS OF THEIR DATE — rewriting their past facts
+ * would violate "keep historical records historical." They are still covered by tests 3–4 (no NEW/wrong
+ * public_html token), just not by this present-tense-target check.
+ */
+const CURRENT_TRUTH_DOCS = new Set([
+  'CLAUDE.md', 'README.md', 'DEPLOYMENT.md',
+  'docs/MILEPOST_PRODUCT_ROADMAP.md',
+  'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md',
+  'docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md',
+  'docs/deployment/EC2_MIGRATION_INVENTORY.md',
+]);
+
+test('no current-truth document calls the HostGator portal path the current production target', () => {
+  // The founder's exact current-target term is "approved Milepost production portal path". Applying it to a
+  // `public_html` value on the same line, without a historical qualifier or the allow marker, would present
+  // HostGator as the current target — the exact regression this guards.
+  const violations = [];
   for (const doc of activeDocs()) {
+    if (!CURRENT_TRUTH_DOCS.has(doc.relPath.replace(/\\/g, '/'))) continue;
     for (const { n, line } of lines(doc.text, ALLOW_MARKER)) {
-      for (const p of extractPaths(line)) {
-        if (!ALLOWED.has(p)) {
-          violations.push(`${doc.relPath}:${n}  ->  ${p}`);
-        }
+      const assertsCurrent = /approved\s+Milepost\s+production\s+portal\s+path/i.test(line)
+        || /\bcurrent\b[^\n]*\bproduction\b[^\n]*\bportal\b/i.test(line);
+      if (assertsCurrent && /public_html\/8westit\/webapp\/portal/.test(line) && !HISTORICAL.test(line)) {
+        violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 130)}`);
       }
     }
   }
-
-  assert.deepEqual(
-    violations,
-    [],
-    'Stale production path(s) found in active documentation.\n' +
-      `Approved portal path: ${APPROVED_PORTAL_PATH}\n` +
-      `Approved installers: ${APPROVED_INSTALLERS}\n` +
-      'Offending lines:\n  ' +
-      violations.join('\n  ') +
-      `\n\n(If a line must quote a stale path to warn against it, append "${ALLOW_MARKER}" to that line.)`
-  );
+  assert.deepEqual(violations, [],
+    'A HostGator public_html portal path is presented as the CURRENT production target. It is historical —\n' +
+      `the current target is the EC2 application root ${EC2_APP_ROOT}. Offending line(s):\n  ` +
+      violations.join('\n  '));
 });
 
-test('the known-stale production portal path is never asserted as current in active documentation', () => {
-  // The specific historical error: `…/webapp` used AS the Milepost portal path (missing the /portal segment).
-  const violations = [];
+/* ── 3) No NEW/wrong public_html path (historical tokens must be the known ones). ───────────────── */
 
+test('active documentation contains NO unknown public_html path token', () => {
+  const violations = [];
   for (const doc of activeDocs()) {
     for (const { n, line } of lines(doc.text, ALLOW_MARKER)) {
-      // `public_html/8westit/webapp` NOT followed by `/portal`
+      for (const p of extractPaths(line)) {
+        if (!ALLOWED.has(p)) violations.push(`${doc.relPath}:${n}  ->  ${p}`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [],
+    'Unknown public_html path token(s) in active documentation. The only allowed public_html tokens are the\n' +
+      'historical HostGator facts and the marketing root:\n  ' + [...ALLOWED].join('\n  ') +
+      '\nOffending lines:\n  ' + violations.join('\n  ') +
+      `\n\n(If a line must quote a stale path to warn against it, append "${ALLOW_MARKER}" to that line.)`);
+});
+
+test('the known-stale wrong-level portal path is never asserted (permanent)', () => {
+  const violations = [];
+  for (const doc of activeDocs()) {
+    for (const { n, line } of lines(doc.text, ALLOW_MARKER)) {
+      // `public_html/8westit/webapp` NOT followed by `/portal` — the dangerous wrong-level claim.
       if (/public_html\/8westit\/webapp(?!\/portal)/.test(line)) {
         violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 120)}`);
       }
@@ -135,46 +166,29 @@ test('the known-stale production portal path is never asserted as current in act
       }
     }
   }
-
-  assert.deepEqual(violations, [], `Stale production portal path / installer claim(s):\n  ${violations.join('\n  ')}`);
+  assert.deepEqual(violations, [], `Stale wrong-level portal path / installer claim(s):\n  ${violations.join('\n  ')}`);
 });
 
-test('the production installer template filenames are documented and unchanged', () => {
-  const all = activeDocs()
-    .map((d) => d.text)
-    .join('\n');
+/* ── 4) Installer template filenames. ──────────────────────────────────────────────────────────── */
 
+test('the production installer template filenames are documented and unchanged', () => {
+  const all = activeDocs().map((d) => d.text).join('\n');
   for (const name of ['agent-template-full.msi', 'agent-template-lite.msi']) {
     assert.ok(all.includes(name), `active documentation must name the production template ${name}`);
   }
 });
 
-/**
- * COVERAGE SELF-TEST.
- *
- * The tests above assert a property of "active documentation". That claim is only worth as much as
- * the file list behind it. The first cut of activeDocs() scanned CLAUDE.md, README.md, DEPLOYMENT.md
- * and docs/** only — so realtime/PHASE1-SPEC.md, realtime/PROTOCOL.md, realtime/backend/README.md and
- * relay/README.md were never opened, while the assertion name still promised they were. They happened
- * to be clean, so the guard passed and the gap stayed invisible.
- *
- * This fails the moment a tracked, non-archived .md exists that the guards do not scan.
- */
+/* ── 5) Coverage self-test. ────────────────────────────────────────────────────────────────────── */
+
 test('the doc guards actually scan every active markdown file (coverage self-test)', (t) => {
   const tracked = trackedMarkdown();
   if (tracked === null) {
     t.skip('git not available — cannot enumerate tracked markdown');
     return;
   }
-
   const scanned = new Set(activeDocs().map((d) => d.relPath.replace(/\\/g, '/')));
   const unscanned = tracked.filter((p) => !scanned.has(p));
-
-  assert.deepEqual(
-    unscanned, [],
-    'These tracked, non-archived markdown files are NOT scanned by the documentation guards, so the\n' +
-      '"active documentation" assertions above silently do not apply to them. Add them to\n' +
-      'ACTIVE_DOC_ROOTS in tests/repo/_helpers.js (or archive them):\n  ' +
-      unscanned.join('\n  ')
-  );
+  assert.deepEqual(unscanned, [],
+    'These tracked, non-archived markdown files are NOT scanned by the documentation guards. Add them to\n' +
+      'ACTIVE_DOC_ROOTS in tests/repo/_helpers.js (or archive them):\n  ' + unscanned.join('\n  '));
 });

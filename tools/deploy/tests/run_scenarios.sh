@@ -185,7 +185,7 @@ pass()      { echo "SCENARIO $SCEN: PASS"; exit 0; }
 skip_pass() { echo "SCENARIO $SCEN: PASS ($*; enforced on Linux CI)"; exit 0; }
 fail()      { echo "SCENARIO $SCEN: FAIL - $*" >&2; exit 1; }
 
-REPO="" C0="" C1="" LIVE="" PUBLIC="" BACKUP="" STATE="" HTTP_OK="" HTTP_FAIL="" HTTP_TAMPER="" RTMP=""
+REPO="" C0="" C1="" LIVE="" PUBLIC="" DOCROOT="" BACKUP="" STATE="" HTTP_OK="" HTTP_FAIL="" HTTP_TAMPER="" RTMP=""
 
 # True only where the filesystem enforces the unix executable bit (Linux CI; not typical Windows dev).
 perms_enforced() { local f="$WORK/.perm.$$"; : > "$f"; chmod +x "$f" 2>/dev/null; local r=1; [[ -x "$f" ]] && r=0; rm -f "$f"; return $r; }
@@ -212,7 +212,10 @@ make_repo() {
 
 populate_live_from() { # <commit>
   local c="$1" p app mode
-  LIVE="$WORK/live/webapp/portal"; PUBLIC="$WORK/live"
+  # EC2 topology (Phase 1E.2): LIVE is the application root; DOCROOT is exactly LIVE/public (the Apache
+  # DocumentRoot, a CHILD of the app root — the inverse of the old HostGator "portal nested under
+  # public_html" model). PUBLIC is retained only as the throwaway fixture parent for the cleanup guard.
+  LIVE="$WORK/live/apps/milepost/current"; PUBLIC="$WORK/live"; DOCROOT="$LIVE/public"
   remove_approved_temp_tree "$LIVE/lib" || fail "could not remove the throwaway live lib fixture"
   remove_approved_temp_tree "$LIVE/public" || fail "could not remove the throwaway live public fixture"
   remove_approved_temp_tree "$LIVE/resources" || fail "could not remove the throwaway live resources fixture"
@@ -243,7 +246,7 @@ build() { ( cd "$REPO" && bash "$DEPLOY/build_release.sh" "$1" "$2" "$3" ) ; }
 # Run remote_apply against the throwaway roots. TMPDIR is pinned so staging cleanup is observable.
 apply() { # <mode> <archive> [test-http-stub]
   local http="${3:-$HTTP_OK}"
-  TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+  TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
   MP_BASE_URL="https://milepost.invalid" MP_TEST_HTTP_CHECK="bash $http" MP_PHP="php" \
     bash "$DEPLOY/remote_apply.sh" "$1" "$2"
 }
@@ -330,7 +333,7 @@ run_gate() { # <script> <GH_MAIN_TIP-value>
 install_receiver() { # [extra-conf-line]
   INSTALL="$WORK/install"; mkdir -p "$INSTALL"
   cp "$DEPLOY/lib.sh" "$DEPLOY/remote_apply.sh" "$DEPLOY/receiver.sh" "$DEPLOY/verify_archive.sh" "$DEPLOY/validate_release_metadata.php" "$INSTALL/"
-  { echo "MP_PORTAL_ROOT=\"$LIVE\""; echo "MP_PUBLIC_HTML_ROOT=\"$PUBLIC\""; echo "MP_BACKUP_ROOT=\"$BACKUP\""; echo "MP_STATE_FILE=\"$STATE\""; echo "MP_BASE_URL=\"https://milepost.invalid\""; [[ -n "${1:-}" ]] && echo "$1"; } > "$INSTALL/receiver.conf"
+  { echo "MP_PORTAL_ROOT=\"$LIVE\""; echo "MP_DOCROOT=\"$DOCROOT\""; echo "MP_BACKUP_ROOT=\"$BACKUP\""; echo "MP_STATE_FILE=\"$STATE\""; echo "MP_BASE_URL=\"https://milepost.invalid\""; [[ -n "${1:-}" ]] && echo "$1"; } > "$INSTALL/receiver.conf"
 }
 
 setup_ssh_fixture() {
@@ -558,7 +561,7 @@ case "$SCEN" in
     setup_common; craft_tree "$WORK/db"
     SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
     A="$WORK/db.tar.gz"; tar_dir "$WORK/db" "$A"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
       MP_MAX_UNCOMPRESSED_BYTES=1024 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "bomb not rejected"
     echo "$out" | grep -qi "decompression bomb\|exceeds" || fail "bomb not reported: $out"
     [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"
@@ -572,7 +575,7 @@ case "$SCEN" in
     for i in 1 2 3 4 5 6; do sha="$(sha256sum "$T/files/lib/f$i.php" | awk '{print $1}')"; sz="$(wc -c < "$T/files/lib/f$i.php" | tr -d ' ')"; printf 'lib/f%s.php\t%s\t%s\t100644\n' "$i" "$sha" "$sz" >> "$T/manifests/changed.tsv"; done
     : > "$T/manifests/deletions.tsv"; : > "$T/manifests/baseline.tsv"; write_meta "$T" "$C0" "$C1"
     A="$WORK/mm.tar.gz"; tar_dir "$T" "$A"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
       MP_MAX_ARCHIVE_MEMBERS=3 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "too-many-members not rejected"
     echo "$out" | grep -qi "too many members" || fail "member cap not reported: $out"
     assert_staging_clean; pass ;;
@@ -582,14 +585,14 @@ case "$SCEN" in
     sha="$(sha256sum "$WORK/ml/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$WORK/ml/files/lib/a.php" | tr -d ' ')"
     printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$WORK/ml/manifests/changed.tsv"; write_meta "$WORK/ml" "$C0" "$C1"
     A="$WORK/ml.tar.gz"; tar_dir "$WORK/ml" "$A"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
       MP_MAX_FILE_BYTES=10 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "oversized member not rejected"
     echo "$out" | grep -qi "max file size" || fail "file cap not reported: $out"
     assert_staging_clean; pass ;;
 
   archive_total_too_large)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
       MP_MAX_TOTAL_BYTES=5 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "total cap not enforced"
     echo "$out" | grep -qi "total" || fail "total cap not reported: $out"
     assert_staging_clean; pass ;;
@@ -601,7 +604,7 @@ case "$SCEN" in
     sha="$(sha256sum "$WORK/sp/files/lib/a.php" | awk '{print $1}')"; sz="$(wc -c < "$WORK/sp/files/lib/a.php" | tr -d ' ')"
     printf 'lib/a.php\t%s\t%s\t100644\n' "$sha" "$sz" > "$WORK/sp/manifests/changed.tsv"; write_meta "$WORK/sp" "$C0" "$C1"
     A="$WORK/sp.tar.gz"; tar --sparse -C "$WORK/sp" -czf "$A" files manifests 2>/dev/null || tar -C "$WORK/sp" -czf "$A" files manifests
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
       MP_MAX_FILE_BYTES=1000 MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "sparse member not rejected"
     echo "$out" | grep -qi "max file size\|too large" || fail "sparse not bounded: $out"
     assert_staging_clean; pass ;;
@@ -751,14 +754,14 @@ case "$SCEN" in
   uncompressed_at_limit)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     A="$O/milepost-release.tar.gz"; dsz="$(gzip -dc "$A" | wc -c | tr -d ' ')"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$dsz" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" || fail "archive exactly at the limit was rejected: $out"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$dsz" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" || fail "archive exactly at the limit was rejected: $out"
     echo "$out" | grep -q "AUDIT OK" || fail "at-limit archive not accepted: $out"
     pass ;;
 
   uncompressed_one_over)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     A="$O/milepost-release.tar.gz"; dsz="$(gzip -dc "$A" | wc -c | tr -d ' ')"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$(( dsz - 1 ))" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "archive one byte over the limit was accepted"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_MAX_UNCOMPRESSED_BYTES="$(( dsz - 1 ))" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$A" 2>&1)" && fail "archive one byte over the limit was accepted"
     echo "$out" | grep -qiE "decompression bomb|exceeds" || fail "over-limit not reported: $out"
     assert_staging_clean; pass ;;
 
@@ -1199,27 +1202,102 @@ STUB
   # ---------------------------------------------------------------------------------------------- #
   # C6 — canonical roots + script-local receiver config
   # ---------------------------------------------------------------------------------------------- #
-  backup_inside_public_html)
+  backup_inside_app_root)
+    # EC2 (Phase 1E.2): backups must resolve OUTSIDE the application root (which contains the served
+    # DocumentRoot). A backup root inside the app root is refused.
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
-    BAD="$PUBLIC/inside-backups"; mkdir -p "$BAD"; printf '%s\n' "$C0" > "$STATE"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BAD" MP_STATE_FILE="$STATE" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "backup root inside public_html accepted"
-    echo "$out" | grep -qi "public_html" || fail "containment violation not reported: $out"
+    BAD="$LIVE/public/inside-backups"; mkdir -p "$BAD"; printf '%s\n' "$C0" > "$STATE"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BAD" MP_STATE_FILE="$STATE" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "backup root inside the application root accepted"
+    echo "$out" | grep -qi "inside the application root" || fail "containment violation not reported: $out"
     pass ;;
 
-  state_inside_public_html)
+  state_inside_app_root)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
-    BADSTATE="$PUBLIC/inside-state/current.txt"; mkdir -p "$(dirname "$BADSTATE")"; printf '%s\n' "$C0" > "$BADSTATE"
-    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$BADSTATE" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "state file inside public_html accepted"
-    echo "$out" | grep -qi "public_html" || fail "state containment violation not reported: $out"
+    BADSTATE="$LIVE/inside-state/current.txt"; mkdir -p "$(dirname "$BADSTATE")"; printf '%s\n' "$C0" > "$BADSTATE"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$BADSTATE" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "state file inside the application root accepted"
+    echo "$out" | grep -qi "inside the application root" || fail "state containment violation not reported: $out"
     pass ;;
 
   receiver_config_override_rejected)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     install_receiver
-    { echo "MP_PORTAL_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_PUBLIC_HTML_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_BACKUP_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_STATE_FILE=\"$WORK/nonexistent-evil/s\""; echo "MP_BASE_URL=\"https://evil.invalid\""; } > "$WORK/evil.conf"
+    { echo "MP_PORTAL_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_DOCROOT=\"$WORK/nonexistent-evil/public\""; echo "MP_BACKUP_ROOT=\"$WORK/nonexistent-evil\""; echo "MP_STATE_FILE=\"$WORK/nonexistent-evil/s\""; echo "MP_BASE_URL=\"https://evil.invalid\""; } > "$WORK/evil.conf"
     out="$(MILEPOST_RECEIVER_CONF="$WORK/evil.conf" SSH_ORIGINAL_COMMAND="milepost-audit" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "receiver failed with its own conf: $out"
     echo "$out" | grep -q "AUDIT OK" || fail "receiver did not use its script-local conf: $out"
     echo "$out" | grep -qi "evil" && fail "evil override path leaked: $out"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # Phase 1E.2 — EC2 root retargeting (fail-closed DocumentRoot relationship + broad-root denylist)
+  # ---------------------------------------------------------------------------------------------- #
+  ec2_docroot_relationship_wrong)
+    # The DocumentRoot MUST be exactly <application-root>/public. A different (even valid, existing) dir is
+    # refused before anything is read or written.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    WRONGDOC="$WORK/wrong-docroot/a/b/c"; mkdir -p "$WRONGDOC"
+    out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$WRONGDOC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" audit "$O/milepost-release.tar.gz" 2>&1)" && fail "wrong DocumentRoot relationship accepted"
+    echo "$out" | grep -qi "not exactly <application-root>/public" || fail "docroot relationship error not reported: $out"
+    pass ;;
+
+  ec2_broad_root_rejected)
+    # Unit-test the fail-closed EC2 helpers directly (no filesystem needed): broad/critical/too-shallow
+    # roots are refused; the founder-confirmed EC2 layout + deep throwaway paths are accepted; and the
+    # DocumentRoot relationship helper accepts ONLY <app-root>/public.
+    ( set -euo pipefail
+      # shellcheck source=tools/deploy/lib.sh
+      source "$DEPLOY/lib.sh"
+      for broad in / /srv /srv/8west /srv/8west/apps /srv/8west/apps/milepost /home /home/acct /usr /var /tmp /opt /etc /srv/x; do
+        mp_root_is_broad "$broad" || { echo "FAIL: '$broad' was not flagged broad" >&2; exit 1; }
+      done
+      for ok in /srv/8west/apps/milepost/current /srv/8west/apps/milepost/current/public /a/b/c/d /tmp/x/y/z/app; do
+        ! mp_root_is_broad "$ok" || { echo "FAIL: '$ok' was wrongly flagged broad" >&2; exit 1; }
+      done
+      mp_docroot_matches_approot /srv/8west/apps/milepost/current /srv/8west/apps/milepost/current/public \
+        || { echo "FAIL: valid docroot relationship rejected" >&2; exit 1; }
+      ! mp_docroot_matches_approot /srv/8west/apps/milepost/current /srv/8west/apps/milepost/current/pub \
+        || { echo "FAIL: wrong docroot relationship accepted" >&2; exit 1; }
+      ! mp_docroot_matches_approot /a/b/c/d /a/b/c/e/public \
+        || { echo "FAIL: unrelated docroot accepted" >&2; exit 1; }
+    ) || fail "EC2 broad-root / docroot-relationship helper unit checks failed"
+    pass ;;
+
+  # ---------------------------------------------------------------------------------------------- #
+  # Phase 1E.2 — ADOPT (first-EC2 state-only bootstrap): read-only w.r.t. the tree; refuses mismatch.
+  # ---------------------------------------------------------------------------------------------- #
+  adopt_success)
+    setup_common; O="$WORK/rel"; build "$C0" "$C0" "$O" || fail "no-op adopt build failed"
+    [ ! -e "$STATE" ] || rm -f "$STATE"     # no deployment state exists yet
+    before_b="$(cat "$LIVE/public/b.php")"; before_cfg="$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')"
+    out="$(apply adopt "$O/milepost-release.tar.gz" 2>&1)" || fail "adopt should succeed: $out"
+    echo "$out" | grep -q "ADOPT OK" || fail "no ADOPT OK: $out"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "adopt did not record state=C0"
+    [ "$(cat "$LIVE/public/b.php")" = "$before_b" ] || fail "adopt changed a deployable file"
+    [ "$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')" = "$before_cfg" ] || fail "adopt changed config.php"
+    ls "$BACKUP"/milepost-adopt-receipt-* >/dev/null 2>&1 || fail "no adopt receipt written"
+    find "$LIVE" -name '*.mp-tmp.*' | grep -q . && fail "adopt left a temp sibling behind"
+    pass ;;
+
+  adopt_state_exists)
+    setup_common; O="$WORK/rel"; build "$C0" "$C0" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"          # deployment state already recorded
+    apply_expect_reject adopt "$O/milepost-release.tar.gz" "already exists|one-time"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "adopt overwrote the existing accepted SHA"
+    pass ;;
+
+  adopt_mismatch)
+    setup_common; O="$WORK/rel"; build "$C0" "$C0" "$O" || fail "build failed"
+    [ ! -e "$STATE" ] || rm -f "$STATE"
+    printf 'DRIFT\n' >> "$LIVE/lib/a.php"   # live no longer matches the accepted baseline
+    apply_expect_reject adopt "$O/milepost-release.tar.gz" "does NOT match|discrepanc"
+    [ ! -e "$STATE" ] || fail "adopt wrote state despite a live/baseline mismatch"
+    find "$BACKUP" -name 'milepost-adopt-receipt-*' | grep -q . && fail "adopt wrote a receipt despite mismatch"
+    pass ;;
+
+  adopt_target_not_current)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"   # target C1 != current C0
+    [ ! -e "$STATE" ] || rm -f "$STATE"
+    apply_expect_reject adopt "$O/milepost-release.tar.gz" "target.*!= expected_current|state-only"
+    [ ! -e "$STATE" ] || fail "adopt wrote state despite target != expected_current"
     pass ;;
 
   # ---------------------------------------------------------------------------------------------- #
@@ -1413,7 +1491,7 @@ STUB
   unsafe_acceptance_url)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     for bad in "http://milepost.invalid" "https://user@milepost.invalid" "https://milepost.invalid/?x=1" "https://milepost.invalid/#f"; do
-      out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_PUBLIC_HTML_ROOT="$PUBLIC" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_BASE_URL="$bad" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" deploy "$O/milepost-release.tar.gz" 2>&1)" && fail "deploy accepted an unsafe acceptance URL: $bad"
+      out="$(TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" MP_BASE_URL="$bad" MP_PHP="php" bash "$DEPLOY/remote_apply.sh" deploy "$O/milepost-release.tar.gz" 2>&1)" && fail "deploy accepted an unsafe acceptance URL: $bad"
       echo "$out" | grep -qi "https\|credential\|query\|fragment" || fail "URL rejection not reported for $bad: $out"
     done
     grep -q "MODIFIED" "$LIVE/public/b.php" && fail "an unsafe-URL deploy mutated the tree"
