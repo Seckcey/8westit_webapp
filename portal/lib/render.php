@@ -213,8 +213,8 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <?php mp_nav_link('automation_assistant.php', 'assistant', 'Assistant', $mpActive); ?>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
       <span class="nav-sec">Admin</span>
-      <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
       <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
+      <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
     <?php endif; ?>
     <?php if ($u): ?>
       <a class="who" href="account.php" title="My account"><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
