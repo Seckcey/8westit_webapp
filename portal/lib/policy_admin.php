@@ -21,6 +21,20 @@ function policy_admin_scope_types(): array
 }
 
 /**
+ * The keys this authoring page owns — the agent-operational dimension of a policy doc. Every
+ * server-only or unknown key (e.g. `thresholds`, `patch_settings`) is DELIBERATELY excluded so a
+ * read-modify-write here can preserve keys owned by the Alerts / Updates writers on the SAME
+ * shared `policies` row. Must stay in lockstep with the cases in policy_validate_doc().
+ */
+function policy_admin_authorable_keys(): array
+{
+    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius'];
+}
+
+/** Max entries in a tool list — a defensive cap (admin-only, but bounds doc size / etag work). */
+const MP_POLICY_MAX_LIST = 256;
+
+/**
  * Validate an authored policy document (decoded array) against the strict allowlist.
  * Returns ['ok' => true, 'doc' => normalizedDoc] or ['ok' => false, 'error' => plainMessage].
  * Pure — hermetically testable.
@@ -52,7 +66,11 @@ function policy_validate_doc(array $doc): array
                     }
                     $clean[] = $item;
                 }
-                $out[$key] = array_values(array_unique($clean));
+                $clean = array_values(array_unique($clean));
+                if (count($clean) > MP_POLICY_MAX_LIST) {
+                    return ['ok' => false, 'error' => "$key may list at most " . MP_POLICY_MAX_LIST . ' tools.'];
+                }
+                $out[$key] = $clean;
                 break;
             case 'auto_approve_tiers':
                 if (!is_array($value) || policy_is_assoc($value)) {
@@ -117,14 +135,33 @@ function policy_agents_for_scope(string $scopeType, ?int $scopeId): array
 }
 
 /**
- * Recompute + persist policy etags for every agent a scope touches. Called after every mutation
- * so the realtime backend (and polling agents) learn about the change. Returns the count.
+ * Recompute + persist the stored agents.policy_etag for every agent a scope touches. Called after
+ * every mutation so the change is recorded on each affected device row. Returns the count.
+ *
+ * NOTE ON EFFECT: this updates the STORED etag (the change signal). The agent-operational keys
+ * (deny/allow_remote/allowed_tools/auto_approve_tiers/max_blast_radius) are RESOLVED and shown on
+ * the effective-policy preview but are not yet enforced by any agent/queue path — only `thresholds`
+ * and `patch_settings` (owned by the Alerts/Updates pages, not authorable here) change behavior
+ * today. Enforcement of the operational keys lands with the tools/automation phases.
  */
 function policy_refresh_scope_etags(string $scopeType, ?int $scopeId): int
 {
-    $ids = policy_agents_for_scope($scopeType, $scopeId);
-    foreach ($ids as $id) {
-        refresh_agent_policy_etag($id);
+    return policy_refresh_scope_rows([['scope_type' => $scopeType, 'scope_id' => $scopeId]]);
+}
+
+/**
+ * Refresh etags for the UNION of agents across several scope rows, touching each agent at most
+ * once (overlapping scopes — e.g. global + client:X — must not refresh the same device twice).
+ * $rows: list of ['scope_type'=>string, 'scope_id'=>int|string|null].
+ */
+function policy_refresh_scope_rows(array $rows): int
+{
+    $ids = [];
+    foreach ($rows as $r) {
+        $type = (string)($r['scope_type'] ?? '');
+        $sid  = ($r['scope_id'] ?? null) === null ? null : (int)$r['scope_id'];
+        foreach (policy_agents_for_scope($type, $sid) as $aid) $ids[$aid] = true;
     }
+    foreach (array_keys($ids) as $aid) refresh_agent_policy_etag((int)$aid);
     return count($ids);
 }

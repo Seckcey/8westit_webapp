@@ -119,21 +119,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
             $v = policy_validate_doc($decoded);
             if (!$v['ok']) { $_SESSION['mp_flash'] = ['err', (string)$v['error']]; pol_redirect('policies'); }
-            $docJson = json_encode($v['doc'], JSON_UNESCAPED_SLASHES);
             if ($id > 0) {
+                // The `policies` table is SHARED with the Alerts/Updates writers (thresholds /
+                // patch_settings live in the same doc_json). Read-modify-write: replace ONLY the
+                // authorable dimension and preserve every server-only/unknown key already on the
+                // row (mirrors alerts_action.php / patches_action.php). A blind overwrite here
+                // would silently erase fleet-wide alert thresholds or patch rings.
+                $cur = db()->prepare('SELECT doc_json FROM policies WHERE id = ?');
+                $cur->execute([$id]);
+                $existing = $cur->fetchColumn();
+                if ($existing === false) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
+                $curDoc = json_decode((string)$existing, true);
+                if (!is_array($curDoc)) $curDoc = [];
+                foreach (policy_admin_authorable_keys() as $ak) unset($curDoc[$ak]);   // drop the old authorable dimension
+                $merged = array_merge($curDoc, $v['doc']);                              // overlay the validated one; server-only keys survive
                 db()->prepare('UPDATE policies SET name = ?, description = ?, doc_json = ? WHERE id = ?')
-                    ->execute([$name, $desc, $docJson, $id]);
-                // A changed doc affects every scope this policy is assigned to.
+                    ->execute([$name, $desc, json_encode($merged, JSON_UNESCAPED_SLASHES), $id]);
+                // A changed doc affects every scope this policy is assigned to — refresh each agent once.
                 $sc = db()->prepare('SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1');
                 $sc->execute([$id]);
-                foreach ($sc->fetchAll() as $s) {
-                    policy_refresh_scope_etags((string)$s['scope_type'], $s['scope_id'] === null ? null : (int)$s['scope_id']);
-                }
+                policy_refresh_scope_rows($sc->fetchAll());
                 audit($uid, null, 'policy_save', 'policy=' . $id);
                 $_SESSION['mp_flash'] = ['ok', 'Policy updated.'];
             } else {
                 db()->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
-                    ->execute([$name, $desc, $docJson, $uid]);
+                    ->execute([$name, $desc, json_encode($v['doc'], JSON_UNESCAPED_SLASHES), $uid]);
                 audit($uid, null, 'policy_save', 'policy=new name=' . $name);
                 $_SESSION['mp_flash'] = ['ok', 'Policy created. Assign it to a scope to make it apply.'];
             }
@@ -142,15 +152,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         if ($action === 'policy_delete') {
             $id = (int)($_POST['id'] ?? 0);
+            $cur = db()->prepare('SELECT doc_json FROM policies WHERE id = ?');
+            $cur->execute([$id]);
+            $existing = $cur->fetchColumn();
+            if ($existing === false) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
             $sc = db()->prepare('SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ?');
             $sc->execute([$id]);
             $scopes = $sc->fetchAll();
-            db()->prepare('DELETE FROM policies WHERE id = ?')->execute([$id]);   // assignments cascade
-            foreach ($scopes as $s) {
-                policy_refresh_scope_etags((string)$s['scope_type'], $s['scope_id'] === null ? null : (int)$s['scope_id']);
+            $doc = json_decode((string)$existing, true);
+            if (!is_array($doc)) $doc = [];
+            $remaining = $doc;
+            foreach (policy_admin_authorable_keys() as $ak) unset($remaining[$ak]);
+            if ($remaining === []) {
+                // Pure operational policy — remove the row (assignments cascade).
+                db()->prepare('DELETE FROM policies WHERE id = ?')->execute([$id]);
+                $msg = 'Policy deleted.';
+            } else {
+                // Shared row: strip ONLY the operational keys and keep the row + its assignments so
+                // the Alerts/Updates settings it also carries are never destroyed here.
+                db()->prepare('UPDATE policies SET doc_json = ? WHERE id = ?')
+                    ->execute([json_encode($remaining, JSON_UNESCAPED_SLASHES), $id]);
+                $msg = 'Removed this policy\'s operational settings; its alert/update settings were kept (manage those on their own pages).';
             }
+            policy_refresh_scope_rows($scopes);
             audit($uid, null, 'policy_delete', 'policy=' . $id . ' scopes=' . count($scopes));
-            $_SESSION['mp_flash'] = ['ok', 'Policy deleted.'];
+            $_SESSION['mp_flash'] = ['ok', $msg];
             pol_redirect('policies');
         }
 
@@ -166,9 +192,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$pc->fetch()) { $_SESSION['mp_flash'] = ['err', 'Unknown policy.']; pol_redirect('assignments'); }
             if ($scopeType === 'global') {
                 $scopeId = 0;
+                // MySQL treats each NULL scope_id as distinct, so uq_assign does NOT block duplicate
+                // global rows — guard it in the app so a policy can't be assigned globally twice.
+                $dup = db()->prepare('SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = \'global\'');
+                $dup->execute([$policyId]);
+                if ($dup->fetch()) { $_SESSION['mp_flash'] = ['err', 'That policy is already assigned globally.']; pol_redirect('assignments'); }
             } else {
+                // device-scope existence excludes archived agents (consistency with member_set).
                 $tables = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'];
-                $sc = db()->prepare('SELECT id FROM ' . $tables[$scopeType] . ' WHERE id = ?');
+                $where = $scopeType === 'device' ? ' WHERE id = ? AND is_archived = 0' : ' WHERE id = ?';
+                $sc = db()->prepare('SELECT id FROM ' . $tables[$scopeType] . $where);
                 $sc->execute([$scopeId]);
                 if ($scopeId <= 0 || !$sc->fetch()) {
                     $_SESSION['mp_flash'] = ['err', 'That scope does not exist.']; pol_redirect('assignments');
@@ -249,7 +282,7 @@ $csrf = csrf_token();
 layout_header('Policies', $user);
 ?>
 <div class="page-head"><h2>Policies</h2></div>
-<p class="page-sub">Rules your computers inherit — set once at the client, site, or group level, override only where needed. Strongest wins: Device &rsaquo; Group &rsaquo; Site &rsaquo; Client.</p>
+<p class="page-sub">Set policy values once at the client, site, or group level and override only where needed — strongest wins: Device &rsaquo; Group &rsaquo; Site &rsaquo; Client. See exactly what any computer resolves on its <a href="policy_preview.php">effective-policy preview</a>.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <div class="seg" role="tablist">
@@ -401,7 +434,8 @@ layout_header('Policies', $user);
     </label>
     <button class="btn-primary">Save policy</button>
   </form>
-  <p class="muted small">Authorable settings: <code>metrics_interval_s</code> (15–3600), <code>allow_remote</code> (true/false), <code>allowed_tools</code>, <code>deny</code> (lists of tool names — deny only ever grows down the chain), <code>auto_approve_tiers</code> (<code>read</code>/<code>mutate</code>), <code>max_blast_radius</code> (1–100). Alert thresholds and update rings are managed on their own pages, not here. Unknown settings are refused.</p>
+  <p class="muted small">Authorable settings: <code>metrics_interval_s</code> (15–3600), <code>allow_remote</code> (true/false), <code>allowed_tools</code>, <code>deny</code> (lists of tool names — in resolution, deny only ever grows down the chain), <code>auto_approve_tiers</code> (<code>read</code>/<code>mutate</code>), <code>max_blast_radius</code> (1–100). Alert thresholds and update rings are managed on their own pages, not here. Unknown settings are refused.</p>
+  <p class="mp-panel is-info" style="margin-top:12px"><span class="mp-panel-title">These operational settings are resolved, not yet enforced.</span><span class="mp-panel-sub">Today they are computed per device and shown on the effective-policy preview; agents and job queues begin honoring them in a later phase — they do not block or change any action yet. <strong>Alert thresholds and update rings</strong> (on their own pages) are the settings that change device behavior right now.</span></p>
 </section>
 
 <?php else: ?>

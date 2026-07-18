@@ -35,10 +35,18 @@ from the product. This sprint adds exactly that write surface — nothing else. 
 
 ## What it deliberately does NOT do
 
-- **No activation semantics.** Assignments configure containment/telemetry fields the agent and
-  server already honor (`deny`, `allow_remote`, intervals…). Nothing here executes, schedules,
-  or enables automation; the automation/AI/tools/patch master switches are untouched and still
-  gate all execution server-side.
+- **No activation semantics — and no enforcement of the operational keys yet.** Assignments set
+  policy VALUES that the resolver computes and the effective-policy preview shows. As of this
+  sprint the agent-operational keys (`deny`, `allow_remote`, `allowed_tools`,
+  `auto_approve_tiers`, `max_blast_radius`) are **not consumed by any agent, real-time, or job
+  path** — they are resolved and inspectable, and enforcement lands with the tools/automation
+  phases. The only effective-policy keys that change behavior today are `thresholds` (alerting)
+  and `patch_settings` (patch rings), and those are **not authorable here** — their dedicated
+  pages own them. Nothing here executes, schedules, or enables automation; all master switches
+  are untouched. (Related pre-existing gap, flagged for a later cleanup: `realtime/PROTOCOL.md`
+  describes the backend refetching `agent_policy.php` on a `policy_etag` change, but the backend
+  captures the etag at hello and has no refetch call yet — the write path here correctly persists
+  the etag regardless, so it is ready when that consumer is built.)
 - **No `thresholds`/`patch_settings` authoring** — their dedicated pages own them.
 - **No nested-group resolution** (`device_groups.parent_id` stays a schema affordance; the
   resolver still resolves a single group rung — a founder design decision remains open).

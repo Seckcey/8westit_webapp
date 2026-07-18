@@ -211,9 +211,9 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <?php mp_nav_link('deploy.php', 'deploy', 'Add&nbsp;Computers', $mpActive); ?>
     <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
     <?php mp_nav_link('automation_assistant.php', 'assistant', 'Assistant', $mpActive); ?>
-    <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
       <span class="nav-sec">Admin</span>
+      <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
       <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
     <?php endif; ?>
     <?php if ($u): ?>

@@ -111,9 +111,25 @@ $full = ['metrics_interval_s' => 120, 'allow_remote' => true, 'allowed_tools' =>
 $r = policy_validate_doc($full);
 t('C: full valid doc round-trips', $r['ok'] === true && $r['doc'] === $full);
 
-/* ── D. Scope helper surface ─────────────────────────────────────────────────────────────── */
+t('B: allowed_tools over the length cap refused', policy_validate_doc(['allowed_tools' => array_map(fn($i) => 't' . $i, range(1, MP_POLICY_MAX_LIST + 1))])['ok'] === false);
+t('B: deny AT the length cap accepted', policy_validate_doc(['deny' => array_map(fn($i) => 'd' . $i, range(1, MP_POLICY_MAX_LIST))])['ok'] === true);
+
+/* ── D. Scope + authorable-key helper surface ────────────────────────────────────────────── */
 t('D: scope types mirror the assignments ENUM',
     policy_admin_scope_types() === ['global', 'client', 'site', 'group', 'device']);
+// The read-modify-write on the shared policies table depends on this list matching the validator:
+// every authorable key must validate, and no server-only key may appear in it.
+$authorable = policy_admin_authorable_keys();
+t('D: authorable keys exclude the server-only keys (RMW preserves those)',
+    !in_array('thresholds', $authorable, true) && !in_array('patch_settings', $authorable, true));
+$eachValidates = true;
+foreach ($authorable as $k) {
+    // a representative valid value per key
+    $sample = ['metrics_interval_s' => 60, 'allow_remote' => true, 'allowed_tools' => ['x'],
+               'deny' => ['x'], 'auto_approve_tiers' => ['read'], 'max_blast_radius' => 1][$k] ?? null;
+    if ($sample === null || policy_validate_doc([$k => $sample])['ok'] !== true) $eachValidates = false;
+}
+t('D: every authorable key is accepted by the validator (list ⇄ validator lockstep)', $eachValidates);
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1F.2 POLICY-ADMIN TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }

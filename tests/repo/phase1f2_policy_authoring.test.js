@@ -66,17 +66,17 @@ test('policies.php gates: live https+admin statements, CSRF before any action', 
 
 test('every mutation is PRG-redirected, audited, and refreshes affected policy etags', () => {
   const actions = PAGE.match(/\$action === '([a-z_]+)'/g) || [];
-  assert.ok(actions.length >= 8, `expected the 8 authoring actions, saw: ${actions.join(', ')}`);
-  const redirects = (PAGE.match(/pol_redirect\(/g) || []).length;
-  assert.ok(redirects >= 10, 'every branch must end in a PRG redirect');
+  // EXACT counts (not floors): a new mutation branch must consciously add its audit + etag
+  // refresh AND bump these numbers — a floor would let an unaudited 9th branch pass silently.
+  const audits = (PAGE.match(/audit\(\$uid,/g) || []).length;
+  assert.strictEqual(audits, 10, `every mutation must audit; if you added a branch, add its audit() and bump this (saw ${audits})`);
   assert.match(PAGE, /function pol_redirect\(string \$tab\): void\s*\{\s*header\('Location: policies\.php\?tab='/,
     'pol_redirect must be a real Location redirect');
-  const audits = (PAGE.match(/audit\(\$uid,/g) || []).length;
-  assert.ok(audits >= 8, `every mutation must audit (saw ${audits})`);
-  const scopeRefresh = (PAGE.match(/policy_refresh_scope_etags\(/g) || []).length;
-  const agentRefresh = (PAGE.match(/refresh_agent_policy_etag\(/g) || []).length;
-  assert.ok(scopeRefresh >= 4 && agentRefresh >= 2,
-    `mutations must refresh etags (scope=${scopeRefresh}, agent=${agentRefresh})`);
+  const redirects = (PAGE.match(/pol_redirect\(/g) || []).length;
+  assert.ok(redirects >= audits, 'every mutating branch must end in a PRG redirect');
+  // Every mutation persists affected etags through one of the two refresh helpers.
+  const refreshes = (PAGE.match(/policy_refresh_scope_(etags|rows)\(|refresh_agent_policy_etag\(/g) || []).length;
+  assert.ok(refreshes >= 8, `every mutation must refresh affected policy etags (saw ${refreshes})`);
 });
 
 test('the save path routes through the strict validator (server-only keys unauthorable)', () => {
@@ -113,7 +113,11 @@ test('the page stays within its lane (no unsafe sinks; no server-only keys autho
   assert.ok(!/INSERT INTO policies \(name, description, doc_json[^)]*\)[^;]*thresholds/i.test(PAGE),
     'no write path may inject server-only keys');
   assert.match(RENDER, /mp_nav_link\('policies\.php'/, 'the nav must link the authoring page');
-  const polAt = RENDER.indexOf("'policies.php'");
-  const usersAt = RENDER.indexOf("'users.php'");
-  assert.ok(polAt >= 0 && usersAt > polAt, 'Policies link must sit before the admin Users block');
+  // The Policies link must live INSIDE the admin-gated block (the page 403s a tech) — pin that it
+  // appears AFTER the admin role check, alongside Users, so a tech never sees a dead link.
+  const adminGateAt = RENDER.search(/\(\$u\['role'\] \?\? ''\) === 'admin'/);
+  const polAt = RENDER.indexOf("mp_nav_link('policies.php'");
+  const usersAt = RENDER.indexOf("mp_nav_link('users.php'");
+  assert.ok(adminGateAt >= 0 && polAt > adminGateAt, 'Policies link must be inside the admin role check');
+  assert.ok(polAt >= 0 && usersAt > polAt, 'Policies link sits with the admin Users block');
 });
