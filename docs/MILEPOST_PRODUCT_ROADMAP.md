@@ -277,6 +277,12 @@ Work resumes from the original dependency-first roadmap, not from the premature 
 
 1. **Finish the outstanding Phase 1 foundation gaps** identified in the capability baseline, while preserving
    the working real-time and protected-deployment paths.
+   - **Phase 1F.1 (capability 1.2, policy-inheritance core): implemented 2026-07-18** — one pure reusable
+     resolver with documented deterministic semantics, provenance, hermetic tests + a repository guard, and
+     an admin-only read-only effective-policy preview; no migration needed (the hierarchy schema already
+     existed) and no behavior change for existing consumers. Capability 1.2 remains **PARTIAL** — authoring
+     UI, `parent_id` group nesting, and later-phase reuse are still open. See
+     [`docs/PHASE_1F1_POLICY_INHERITANCE_CORE.md`](PHASE_1F1_POLICY_INHERITANCE_CORE.md).
 2. **Complete original Phase 2** monitoring and smart-alerting scope.
 3. **Complete original Phase 3** patch/software-management scope without rebuilding its working core.
 4. **Finish Phase 4 / 4A** capability coverage, review, and separately approved controlled activation.
