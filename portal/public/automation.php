@@ -152,7 +152,7 @@ $approvalBadge = static function (string $state): string {
 
 layout_header('Automatic Fixes', $user);
 ?>
-<div class="page-head"><h2>Automatic Fixes</h2><a class="btn-sm btn-ghost" href="automation_review.php">Review automation safety</a> <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="automation_approvals.php">Automation approvals</a><?php endif; ?></div>
+<div class="page-head"><h2>Automatic Fixes</h2><a class="btn-sm btn-ghost" href="automation_review.php">Review automation safety</a> <a class="btn-sm btn-ghost" href="script_audit.php">Script safety audit</a> <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="automation_approvals.php">Automation approvals</a><?php endif; ?></div>
 <p class="muted small">Let Milepost fix common problems on its own — save a repair script, then run it on a schedule or automatically when an alert happens.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 

@@ -64,6 +64,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
 | **4A.4** | **Version-bound automation approval gate** | **RELEASED and browser-accepted; activates nothing; `production_ready`=false.** Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions. **The migration WAS applied** (adopted via the incident-bound recovery after deploy `29515119556` failed its verifier; an incident-bound recovery receipt exists under the deploy-state backups). `automation_approval_decisions` exists with **zero rows** — no approval and no activation has ever occurred. Deployed to production at `8888f50278d4a34349461f98b6064630d430965f`; accepted production has since advanced to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. |
+| **4A.5** | **Script Library Safety Audit** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Classifies every saved script by content-risk signals (destructive / elevation / remote-exec, etc.), AI-review status, declared risk, and reachability by an enabled schedule/automation — the script body is read only to derive signals and is never shown. No engine/migration/config change; Phase 4A remains NOT complete. See [`docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`](PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md). |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
 | 5.1 | Technician Workspace | code present; review + activation pending |
 | 5.2 | Live background terminal | not started |
@@ -203,6 +204,17 @@ Only `approved` satisfies the gate. This slice **turns nothing on** — it appro
 runs nothing, keeps `production_ready` false, and does not apply the migration (a separate Frankie-authorized
 database change). Manual technician/admin script execution is unchanged. Accepted production has since advanced to
 `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` is historical. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`.
+
+**Phase 4A.5 — implemented in code; read-only; activates nothing (Script Library Safety Audit).** A read-only
+GET-only surface (`portal/public/script_audit.php`, driven by the pure `script_safety_snapshot()` in
+`portal/lib/script_audit.php`) that classifies every saved library script by content-risk signals (destructive
+file operations, service disruption, shutdown/reboot, registry writes, security-tooling changes, remote
+download / dynamic execution, elevation, account management, encoded commands), AI-generated-and-not-approved
+status, declared risk level, and reachability by an ENABLED schedule or automatic fix. It fills the
+`script_library` `audit_pending` gap the readiness snapshot flags, which Phase 4A.3 did not cover. **The
+script body is read only to derive fixed risk signals and is never shown, logged, or emitted** (proven by the
+hermetic PHP test's no-leak assertion). It changes no execution engine, applies no migration, flips no switch,
+approves nothing, and keeps `production_ready` false. See `docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`.
 
 **No automation is approved for unrestricted production use, and Phase 4A remains NOT complete.** Until Phase
 4A completes, no event rule or scheduled task should be re-enabled, and flipping either master gate remains a
