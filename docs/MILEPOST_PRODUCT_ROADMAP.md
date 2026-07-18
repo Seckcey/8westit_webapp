@@ -280,9 +280,14 @@ Work resumes from the original dependency-first roadmap, not from the premature 
    - **Phase 1F.1 (capability 1.2, policy-inheritance core): implemented 2026-07-18** — one pure reusable
      resolver with documented deterministic semantics, provenance, hermetic tests + a repository guard, and
      an admin-only read-only effective-policy preview; no migration needed (the hierarchy schema already
-     existed) and no behavior change for existing consumers. Capability 1.2 remains **PARTIAL** — authoring
-     UI, `parent_id` group nesting, and later-phase reuse are still open. See
-     [`docs/PHASE_1F1_POLICY_INHERITANCE_CORE.md`](PHASE_1F1_POLICY_INHERITANCE_CORE.md).
+     existed) and no behavior change for existing consumers.
+   - **Phase 1F.2 (capability 1.2, authoring surface): implemented 2026-07-18** — admin-only Policies page
+     (device-group CRUD + client-matched membership, allowlist-validated policy documents, scoped
+     assignments with etag refresh on every mutation); `thresholds`/`patch_settings` keep their dedicated
+     writers and are unauthorable there. Capability 1.2 remains **PARTIAL pending founder acceptance** —
+     plus the `parent_id` nesting decision and later-phase reuse. See
+     [`docs/PHASE_1F1_POLICY_INHERITANCE_CORE.md`](PHASE_1F1_POLICY_INHERITANCE_CORE.md) and
+     [`docs/PHASE_1F2_POLICY_AUTHORING.md`](PHASE_1F2_POLICY_AUTHORING.md).
 2. **Complete original Phase 2** monitoring and smart-alerting scope.
 3. **Complete original Phase 3** patch/software-management scope without rebuilding its working core.
 4. **Finish Phase 4 / 4A** capability coverage, review, and separately approved controlled activation.
