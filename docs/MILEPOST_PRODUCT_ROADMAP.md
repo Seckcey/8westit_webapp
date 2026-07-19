@@ -4,12 +4,11 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-07-19 — round-6 batch deployment accepted (PRs #69/#71/#72: publisher
-legal-entity alignment; the Baselines rollup-bucket fix; the per-client Executive report);
-current production advanced to `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54` (see the Phase 1E row).
-Same day: the **first production-signed release** was produced by `sign-release.yml` run
-`29684322892` under `CN=8 West Ventures, LLC` (see the Phase 1C row and the Production
-Authenticode section — the wider-rollout gate stays CLOSED).
+Last revised: 2026-07-19 — round-7 batch deployment accepted (PR #77: the Phase 6.3 Audit Trail
+review + CSV export); current production advanced to `6af5fa78c18413ecd6eab47bd41183c874d8cb58`
+(see the Phase 1E row). Same day: the **first production-signed release** was produced by
+`sign-release.yml` run `29684322892` under `CN=8 West Ventures, LLC` (see the Phase 1C row and the
+Production Authenticode section — the wider-rollout gate stays CLOSED).
 
 ---
 
@@ -46,8 +45,8 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live (current production: `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54`, deployed 2026-07-19; the prior
-deploys `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`,
+are live (current production: `6af5fa78c18413ecd6eab47bd41183c874d8cb58`, deployed 2026-07-19; the prior
+deploys `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54`, `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`,
 `0754efea83cea2ef6379ebff66767f9818508cc8`, `caf7e2690b7997ab533115a14c459364d69301a0`,
 `80fd44a734af89aea342e0288ff4ce480dfb6243`, `bc6ea86676647a8b90ce5821869c77c9a028331d`,
 `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f`,
@@ -58,7 +57,11 @@ historical snapshot commit `5432d572232aef300be20e2a9beeb84886e4b08e` remains ev
 never be merged. Feature development is unblocked.
 
 **Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
-coordination (blocked on identifying/authorizing the RT host); and replacement/rotation of the production
+coordination — **still OPEN, NOT marked resolved**: a founder attestation (Frankie, 2026-07-19) states a
+past rotation "touched the realtime VPS too" (date unspecified); recorded as attestation only, because
+resolution requires RT-host verification plus a date reconciled against the 2026-07 incident's finding
+that the leaked value was live at incident time (a pre-incident rotation would contradict that finding;
+a post-incident one would not). And replacement/rotation of the production
 database credential (a **new** credential is created at EC2 cutover; the exposed HostGator credential is
 **never** copied, and any DB credential change must be coordinated with Mission Control). All automation gates
 remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the last verified stopping
@@ -84,7 +87,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 1B | CI baseline | implemented (CI green on `main`) |
 | 1C | Authenticode readiness | implemented; production signing **PROVEN 2026-07-19** — first signed release: `sign-release.yml` run `29684322892` (SHA `b68e338d…`) signed `EightWestAgent.exe` + both template MSIs under `CN=8 West Ventures, LLC` (thumbprint `9E9889775CCA07335FD542B60FBBFA69EC329EC3`), RFC 3161 timestamped, independently verified (`SIGN RELEASE OK`; receipts + immutable-artifact evidence in the run's workflow artifact, founder-downloaded). **The installers served in production remain the UNSIGNED legacy templates** — placing signed templates requires the `installer_delivery.mode` flip (its own release), and the wider-rollout gate stays CLOSED. |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
-| **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). The EC2 adoption baseline `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15` and the July 18 EC2 deploys `e053b2ffad87b85533d0e98aebc948c2f91b92f6`, `710f8e941fb7eaf6c17462473b5309857994b195`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f` (all **historical**). The Phase 1.6.2 release `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e` (PR #41; audit `29668745094`, deploy `29669043091`, 2026-07-19; shipped PRs #34–#41) is now **historical**. The velocity-sprint batch `bc6ea86676647a8b90ce5821869c77c9a028331d` (PRs #43–#48; audit `29670670450`, deploy `29670761906`, 2026-07-19) is now **historical**. The round-2 batch `80fd44a734af89aea342e0288ff4ce480dfb6243` (PRs #50–#51; audit `29671978944`, deploy `29672207085`), the round-3 batch `caf7e2690b7997ab533115a14c459364d69301a0` (PRs #53–#55; audit `29672962497`, deploy `29673257557`), and the round-4 batch `0754efea83cea2ef6379ebff66767f9818508cc8` (PRs #57–#59; audit `29674381322`, deploy `29674442850`) are now **historical**. The round-5 batch `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e` (PRs #61–#62; audit `29674923922`, deploy `29675015671`) is now **historical**. **Current accepted production SHA `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54`** (round-6 batch; audit run `29682917232` `AUDIT OK`, protected deployment run `29682970968` `DEPLOY OK`, 2026-07-19; ships PRs #69, #71, #72 — the publisher legal-entity alignment lib files, the Baselines rollup-bucket fix, and the per-client Executive report with its NOC links — `config.php` untouched, no migration, no rollback); **next `expected_current_sha=f0fe9c72a2f92dec8fb66fdde6286e653eab1b54`.** The deploy target is now EC2 — see 1E.2. |
+| **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). The EC2 adoption baseline `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15` and the July 18 EC2 deploys `e053b2ffad87b85533d0e98aebc948c2f91b92f6`, `710f8e941fb7eaf6c17462473b5309857994b195`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f` (all **historical**). The Phase 1.6.2 release `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e` (PR #41; audit `29668745094`, deploy `29669043091`, 2026-07-19; shipped PRs #34–#41) is now **historical**. The velocity-sprint batch `bc6ea86676647a8b90ce5821869c77c9a028331d` (PRs #43–#48; audit `29670670450`, deploy `29670761906`, 2026-07-19) is now **historical**. The round-2 batch `80fd44a734af89aea342e0288ff4ce480dfb6243` (PRs #50–#51; audit `29671978944`, deploy `29672207085`), the round-3 batch `caf7e2690b7997ab533115a14c459364d69301a0` (PRs #53–#55; audit `29672962497`, deploy `29673257557`), and the round-4 batch `0754efea83cea2ef6379ebff66767f9818508cc8` (PRs #57–#59; audit `29674381322`, deploy `29674442850`) are now **historical**. The round-5 batch `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e` (PRs #61–#62; audit `29674923922`, deploy `29675015671`) and the round-6 batch `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54` (PRs #69/#71/#72; audit `29682917232`, deploy `29682970968`) are now **historical**. **Current accepted production SHA `6af5fa78c18413ecd6eab47bd41183c874d8cb58`** (round-7 batch; audit run `29684988732` `AUDIT OK`, protected deployment run `29685039640` `DEPLOY OK`, 2026-07-19; ships PR #77 — the Phase 6.3 admin Audit Trail review + CSV export — `config.php` untouched, no migration, no rollback); **next `expected_current_sha=6af5fa78c18413ecd6eab47bd41183c874d8cb58`.** The deploy target is now EC2 — see 1E.2. |
 | **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **COMPLETE (2026-07-18).** Receiver retargeted to EC2; audit reconciled to `AUDIT OK`; controlled adoption recorded `28b8d537…`; protected deployments are operational. This is infrastructure/deployment completion, not product-v1.0 completion. |
 | 2 (delivered slice) | Telemetry / time-series | **PARTIAL against the original Phase 2 scope.** Core telemetry exists; broad sensors, dynamic baselines, anomaly detection, dependency suppression, escalation chains, and all planned delivery channels are incomplete. |
 | **3** | **Patch & Software Management** | **PARTIAL against the original roadmap.** Windows Update scan/report and winget actions exist; ring rollout, health-gated promotion, automatic rollback, full compliance, and license-management scope remain incomplete. |
