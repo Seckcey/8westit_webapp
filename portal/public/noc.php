@@ -3,13 +3,16 @@
  * Milepost — Phase 2.4 slice: NOC dashboard (READ-ONLY).
  *
  * The fleet health board: KPI strip, fleet performance graph (the first fleet-level consumer of
- * the telemetry rollups), per-client health rollup, and the busiest devices right now. Everything
- * links back to the existing pages (Alerts, Updates, device, client); this page only reads.
+ * the telemetry rollups), the worst-first actionable alert list (Phase 2.4 slice 3), per-client
+ * health rollup, and the busiest devices right now. Everything links back to the existing pages
+ * (Alerts, Updates, device, client).
  *
  * It GATHERS via the same readers the Work Queue / Dashboard use (fleet agents query + presence,
- * alerts_list, patch_fleet) and folds them through the PURE noc_snapshot() (lib/noc.php). No POST
- * handler, no form, no mutation/execution/activation control. The graph is drawn by the shared
- * app.js chart (data-metric-history-src → noc_data.php).
+ * alerts_list, patch_fleet) and folds them through the PURE noc_snapshot()/noc_top_alerts()
+ * (lib/noc.php). This page itself has NO POST handler, no form, and no mutation/execution/
+ * activation control — its ONE action, acknowledging an alert, is a browser fetch to the
+ * EXISTING, already-reviewed alerts_action.php endpoint (session + CSRF + audit live there).
+ * The graph is drawn by the shared app.js chart (data-metric-history-src → noc_data.php).
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
@@ -43,6 +46,10 @@ $alerts     = alerts_list('active', 500);
 
 $snap = noc_snapshot($agents, $alerts, $patchFleet, $patchOn);
 $k = $snap['kpis'];
+
+// Phase 2.4 slice 3: the actionable alert list (pure fold; Acknowledge delegates to the existing
+// reviewed alerts_action.php endpoint — this page still has no POST handler of its own).
+$topAlerts = noc_top_alerts($alerts, time(), 10);
 
 // Fleet agent-version picture (Phase 1.3 visibility; read-only — supports the future gated rollout).
 $au   = cfg('agent_update', []);
@@ -98,7 +105,7 @@ layout_header('NOC', $user);
   </div>
 </div>
 <p class="page-sub">Fleet health at a glance — performance, per-client status, and who needs attention.</p>
-<p class="muted small">This board only reads and links; it changes nothing. Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
+<p class="muted small">This board reads, links, and offers one action: acknowledging an alert (the same reviewed, audited action as the Alerts page). Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
 
 <?php if ($snap['empty']): ?>
   <div class="mp-panel is-info">
@@ -121,6 +128,36 @@ layout_header('NOC', $user);
   <div class="mp-chart" data-chart-canvas></div>
   <div class="mp-extras" data-chart-extras hidden></div>
   <p class="muted small mp-chart-empty" data-chart-empty hidden>No fleet performance history yet — samples accrue about once a minute while agents are online.</p>
+</section>
+
+<section class="card">
+  <h3>Open alerts <span class="muted small">(worst first<?= $topAlerts['truncated'] ? ', showing ' . count($topAlerts['rows']) . ' of ' . (int)$topAlerts['total'] : '' ?>)</span></h3>
+  <?php if ($topAlerts['rows'] === []): ?>
+    <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
+  <?php else: ?>
+  <table class="grid mini">
+    <thead><tr><th>Severity</th><th>Computer</th><th>Condition</th><th>Open for</th><th></th></tr></thead>
+    <tbody>
+    <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
+          foreach ($topAlerts['rows'] as $al): ?>
+      <tr>
+        <td><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e(ucfirst($al['severity'])) ?></span></td>
+        <td><a href="agent.php?id=<?= (int)$al['agent_id'] ?>"><?= e($al['device']) ?></a></td>
+        <td class="muted small"><?= e($al['message']) ?></td>
+        <td class="muted small"><?= $al['age_min'] !== null ? e($al['age_min'] >= 60 ? intdiv($al['age_min'], 60) . 'h ' . ($al['age_min'] % 60) . 'm' : $al['age_min'] . 'm') : '(unknown)' ?></td>
+        <td class="muted small">
+          <?php if ($al['status'] === 'open'): ?>
+            <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>">Acknowledge</button>
+          <?php else: ?>
+            acked
+          <?php endif; ?>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <p class="muted small">Acknowledging here uses the same reviewed action (and audit trail) as the <a href="alerts.php">Alerts</a> page; resolving and rule changes stay there.</p>
+  <?php endif; ?>
 </section>
 
 <div class="cols">
@@ -230,4 +267,37 @@ layout_header('NOC', $user);
 </div>
 
 <?php endif; ?>
+<script>
+(function () {
+  // Phase 2.4 slice 3 — acknowledge from the board. The mutation happens in the EXISTING,
+  // already-reviewed alerts_action.php (session + CSRF + audit there). This page only sends the
+  // same request the Alerts page sends; on success the row flips to "acked" via textContent.
+  const CSRF = <?= json_encode(csrf_token()) ?>;
+  document.querySelectorAll('[data-ack]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      let ok = false;
+      try {
+        const r = await fetch('alerts_action.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ action: 'ack', id: btn.dataset.ack, csrf: CSRF })
+        });
+        ok = (await r.json().catch(() => ({ ok: false }))).ok === true;
+      } catch (e) { ok = false; }
+      if (ok) {
+        const cell = btn.parentElement;
+        btn.remove();
+        const s = document.createElement('span');
+        s.className = 'muted small';
+        s.textContent = 'acked';
+        cell.appendChild(s);
+      } else {
+        btn.disabled = false;
+        btn.textContent = 'Retry acknowledge';
+      }
+    });
+  });
+})();
+</script>
 <?php layout_footer();

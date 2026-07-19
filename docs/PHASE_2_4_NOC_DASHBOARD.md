@@ -43,11 +43,33 @@ changed.
   the slice); documented auth classes (and the control-plane contract inventories both endpoints);
   shared-chart reuse (src override present, no inline SVG fork); nav link; ambiguity language.
 
+## Slice 3 (2026-07-19) — acknowledge from the board
+
+The first NOC *workflow* increment, delivered without giving any NOC file a write path:
+
+- **Pure fold `noc_top_alerts()`** (lib/noc.php): the worst-first actionable alert list —
+  severity (critical → warning → info), then unacknowledged before acked, then the OLDEST open
+  first (the longest-neglected problem tops the board). Capped with the truncation disclosed in
+  the card heading (`showing N of M`), never silently. Unparseable timestamps render "(unknown)",
+  never a fabricated age; nameless devices fall back to `agent#id`.
+- **Acknowledge delegates to the EXISTING reviewed endpoint.** The button is a browser fetch to
+  `alerts_action.php` — the same session + `csrf_check()` + `audit('alert_ack')` path the Alerts
+  page uses. `noc.php`/`noc_data.php`/`lib/noc.php` still contain no POST handler, form, write
+  SQL, dispatch, or audit call of their own (guard-pinned, including "the only `_action.php`
+  reference on the page is `alerts_action.php`" and "ack renders only for status `open`").
+  Resolve, rule, and maintenance-window mutations deliberately stay on the Alerts page.
+- Success flips the row to "acked" via `createElement`/`textContent` (no `innerHTML`); failure
+  re-enables the button as "Retry acknowledge". No auto-refresh behavior changed.
+- Hermetic coverage: 12 new checks in `portal/tests/noc_test.php` (ordering, cap honesty,
+  hostile rows, age math, honest empty); the repo guard was renegotiated from "READ-ONLY, no
+  actions" to "no write path of its own + single-delegate ack" with the history recorded in its
+  docblock.
+
 ## Deliberately out of scope
 
-- NOC *workflow* (acknowledge/assign/mute from the board) — the board links to the existing
-  action pages instead; adding actions would change this from a read slice to a write slice.
-- Per-site drill-down and non-% gauge graphing (network/temperature fleet views).
+- NOC *assign / mute* workflow — assignment has no portal concept yet; mute belongs to the
+  alert-rule surface. Acknowledge (slice 3) is the only board action.
+- Non-% gauge graphing (network/temperature fleet views).
 - Any alerting/baseline logic — that is capability 2.3's slice.
 
 ## Mission Control

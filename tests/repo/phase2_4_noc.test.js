@@ -3,10 +3,16 @@
  * Phase 2.4 slice — NOC dashboard guard.
  *
  * Runs the hermetic snapshot suite (portal/tests/noc_test.php — pure, DB-free) in CI, and
- * statically pins the slice's safety posture: the NOC page and its fleet-data endpoint are
- * READ-ONLY (no POST handling, no writes, no execution/activation surface), auth follows the
- * documented classes, the shared chart reuse is real (src override, not a forked renderer), and
- * the honest-ambiguity language survives.
+ * statically pins the slice's safety posture: the NOC files contain NO write path of their own
+ * (no POST handling, no write SQL, no execution/activation surface), auth follows the documented
+ * classes, the shared chart reuse is real (src override, not a forked renderer), and the
+ * honest-ambiguity language survives.
+ *
+ * Renegotiated 2026-07-19 (Phase 2.4 slice 3): the board gained ONE action — acknowledging an
+ * alert — implemented as a browser fetch to the EXISTING, already-reviewed alerts_action.php
+ * endpoint (session + csrf_check + audit all live THERE). The NOC page/endpoint/lib still carry
+ * no POST handler, form, write SQL, dispatch, or audit call of their own; a dedicated test below
+ * pins that the ack delegates to that single endpoint and nothing else.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -48,7 +54,7 @@ test('lib/noc.php is pure and the page consumes it', () => {
   assert.match(PAGE, /noc_snapshot\(\$agents, \$alerts, \$patchFleet, \$patchOn\)/, 'the page must fold through the pure snapshot');
 });
 
-test('the NOC surfaces are READ-ONLY: no POST handling, no writes, no execution', () => {
+test('the NOC files carry NO write path of their own: no POST handling, no writes, no execution', () => {
   for (const [name, src] of [['noc.php', PAGE], ['noc_data.php', DATA], ['lib/noc.php', LIB]]) {
     for (const forbidden of [
       /REQUEST_METHOD[^\n]*POST/, /csrf_check\(/, /<form/i,
@@ -56,9 +62,31 @@ test('the NOC surfaces are READ-ONLY: no POST handling, no writes, no execution'
       /INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i, /DELETE\s+FROM/i, /REPLACE\s+INTO/i,
       /mp_job_insert\(/, /script_run_on_agent\(/, /rt_dispatch/, /set_enabled/, /audit\(/,
     ]) {
-      assert.doesNotMatch(src, forbidden, `${name} must not match ${forbidden} — this slice only reads`);
+      assert.doesNotMatch(src, forbidden, `${name} must not match ${forbidden} — mutations live in alerts_action.php only`);
     }
   }
+});
+
+test('the board ack delegates to the ONE reviewed endpoint and renders only for open alerts (slice 3)', () => {
+  // The pure fold exists and the page consumes it.
+  assert.ok(LIB.includes('function noc_top_alerts(array $alerts, int $nowTs, int $limit = 10): array'),
+    'the pure noc_top_alerts fold must exist with the tested signature');
+  assert.match(PAGE, /noc_top_alerts\(\$alerts, time\(\), \d+\)/, 'the page must fold through noc_top_alerts');
+  // The ONLY action endpoint the page references is the existing reviewed alerts_action.php.
+  const actionRefs = [...new Set(PAGE.match(/[a-z_]+_action\.php/g) || [])];
+  assert.deepEqual(actionRefs, ['alerts_action.php'],
+    `the board may reference alerts_action.php and nothing else (found: ${actionRefs.join(', ')})`);
+  assert.match(PAGE, /action: 'ack'/, 'the board sends only the ack action');
+  assert.doesNotMatch(PAGE, /action: '(resolve|rule_save|rule_delete|mw_save|mw_delete)'/,
+    'resolve and rule/window mutations stay on the Alerts page');
+  // CSRF comes from the session token; the ack button renders ONLY for status open.
+  assert.match(PAGE, /csrf_token\(\)/, 'the fetch must carry the session CSRF token');
+  assert.match(PAGE, /\$al\['status'\] === 'open'.*\n?.*data-ack/, 'the ack control must render only for open alerts');
+  // DOM safety: the flip-to-acked path builds nodes, never HTML strings.
+  assert.match(PAGE, /createElement/, 'the status flip must build DOM nodes');
+  assert.doesNotMatch(PAGE, /innerHTML/, 'no innerHTML on the board');
+  // Cap honesty: truncation is stated in the heading, never silent.
+  assert.match(PAGE, /truncated'\] \? /, 'the heading must disclose truncation');
 });
 
 test('auth matches the documented classes (page: session; data: session-json-read)', () => {

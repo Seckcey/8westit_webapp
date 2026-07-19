@@ -124,6 +124,46 @@ t('F: no target => below_target null (not zero — honesty about the difference)
 $vs3 = noc_version_snapshot([$va(1, '1.10.0'), $va(2, '1.9.0')], '1.10.0');
 t('F: version_compare semantics (1.10 > 1.9)', $vs3['below_target'] === 1);
 
+/* ── H. Actionable alert list (Phase 2.4 slice 3): pure fold, worst-first, honest cap. ──────── */
+$NOW = 1_800_000_000;
+$mkAl = static fn (int $id, string $sev, string $st, int $ageMin, string $msg = 'CPU 99%', string $dn = 'PC') => [
+    'id' => $id, 'agent_id' => $id + 100, 'severity' => $sev, 'status' => $st, 'message' => $msg,
+    'opened_at' => gmdate('Y-m-d H:i:s', $NOW - $ageMin * 60), 'hostname' => 'host' . $id, 'display_name' => $dn . $id,
+];
+
+$ta = noc_top_alerts([
+    $mkAl(1, 'warning', 'open', 30),
+    $mkAl(2, 'critical', 'acked', 500),
+    $mkAl(3, 'critical', 'open', 10),
+    $mkAl(4, 'critical', 'open', 400),
+    $mkAl(5, 'info', 'open', 900),
+], $NOW, 10);
+t('H: severity ranks first (critical → warning → info)',
+    array_column($ta['rows'], 'severity') === ['critical', 'critical', 'critical', 'warning', 'info']);
+t('H: within a severity, open outranks acked', $ta['rows'][0]['status'] === 'open' && $ta['rows'][2]['status'] === 'acked');
+t('H: within open, the OLDEST (longest-neglected) tops the board', $ta['rows'][0]['id'] === 4 && $ta['rows'][1]['id'] === 3);
+t('H: age math in whole minutes', $ta['rows'][0]['age_min'] === 400 && $ta['rows'][3]['age_min'] === 30);
+t('H: device label prefers display_name', $ta['rows'][0]['device'] === 'PC4');
+t('H: total + not truncated when under the cap', $ta['total'] === 5 && $ta['truncated'] === false);
+
+$big = [];
+for ($i = 1; $i <= 15; $i++) $big[] = $mkAl($i, 'warning', 'open', $i);
+$tb = noc_top_alerts($big, $NOW, 10);
+t('H: cap honesty — truncation is reported, never silent', count($tb['rows']) === 10 && $tb['total'] === 15 && $tb['truncated'] === true);
+
+$tc = noc_top_alerts([
+    ['id' => 0, 'severity' => 'critical', 'status' => 'open'],                       // invalid id
+    $mkAl(7, 'bogus', 'open', 5),                                                    // unknown severity → warning
+    $mkAl(8, 'warning', 'resolved', 5),                                              // resolved never listed
+    ['id' => 9, 'agent_id' => 0, 'severity' => 'warning', 'status' => 'open',
+     'message' => 'x', 'opened_at' => 'not-a-date', 'hostname' => '', 'display_name' => ''],
+], $NOW, 10);
+t('H: invalid ids and resolved rows are dropped', array_column($tc['rows'], 'id') === [7, 9]);
+t('H: unknown severity folds to warning (never invents a tier)', $tc['rows'][0]['severity'] === 'warning');
+t('H: unparseable opened_at yields null age (unknown, never fabricated)', $tc['rows'][1]['age_min'] === null);
+t('H: a nameless device falls back to agent#id, never blank', $tc['rows'][1]['device'] === 'agent#0');
+t('H: empty input => honest empty', noc_top_alerts([], $NOW, 10) === ['rows' => [], 'total' => 0, 'truncated' => false]);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 2.4 NOC TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 2.4 NOC TESTS PASSED: all $PASS checks passed.\n";
