@@ -138,6 +138,7 @@ function mp_nav_icon(string $name): string
         'policies'  => '<path d="M12 3l7.5 3v5.2c0 4.6-3 8.1-7.5 9.8-4.5-1.7-7.5-5.2-7.5-9.8V6z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/>',
         'noc'       => '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
         'baseline'  => '<path d="M3 17c3-6 6-6 9 0s6 6 9 0"/><path d="M3 8h18" stroke-dasharray="2.5 2.5"/>',
+        'audit'     => '<path d="M7 3.5h8.5a2 2 0 0 1 2 2V20.5H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M8.5 8h6M8.5 11.5h6M8.5 15h3.5"/>',
     ];
     $d = $paths[$name] ?? '';
     return '<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
@@ -219,6 +220,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
       <span class="nav-sec">Admin</span>
       <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
       <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
+      <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
     <?php endif; ?>
     <?php if ($u): ?>
       <a class="who" href="account.php" title="My account"><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>

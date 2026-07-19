@@ -26,7 +26,7 @@ not define a product-v1.0 cutoff. This matrix restores that original scope as th
 | 3 | Patch & Software Management | 0 | 4 | 0 | PARTIAL |
 | 4 | Automation & Self-Healing | 0 | 4 | 0 | PARTIAL |
 | 5 | Modern Remote Tools & Technician UX | 0 | 2 | 2 | PARTIAL |
-| 6 | Security & Compliance | 0 | 0 | 3 | UNBUILT |
+| 6 | Security & Compliance | 0 | 1 | 2 | PARTIAL |
 | 7 | Broader OS, Mobile & Network Coverage | 0 | 0 | 3 | UNBUILT |
 | 8 | Service Operations | 0 | 1 | 1 | PARTIAL |
 | 9 | AI Copilot & Autonomous IT | 0 | 1 | 3 | PARTIAL foundation only |
@@ -62,7 +62,7 @@ not define a product-v1.0 cutoff. This matrix restores that original scope as th
 | 5.4 | Global command palette and keyboard-first technician workflow | **PARTIAL** | Phase 5.4 slice 1 (2026-07-19) added the **global command palette**: Ctrl/Cmd-K on every portal page opens a keyboard-first jump to any page (admin pages admin-gated server-side in `palette_data.php`) or any device (label/client search → device page), arrow/Enter/Escape driven, labels-only data (no payloads/credentials/job content), DOM built via `createElement`/`textContent` only. Still incomplete for COMPLETE: in-palette *actions* (run a quick action, ack an alert — write surfaces requiring their own review), fuzzy-ranking, and the broader keyboard-first workflow (shortcuts on tables/forms). |
 | 6.1 | EDR/AV integration, ransomware behavior/canaries, and governed host isolation | **UNBUILT** | No accepted Phase 6 implementation evidence was identified. |
 | 6.2 | Vulnerability scanning/remediation, encryption, USB control, and MFA enforcement | **UNBUILT** | No accepted Phase 6 implementation evidence was identified. |
-| 6.3 | CIS security baselines, compliance reports, and audit trails for HIPAA/PCI/CMMC/SOC 2 | **UNBUILT** | General audit logging exists, but the original security-baseline and compliance product capability is not implemented. |
+| 6.3 | CIS security baselines, compliance reports, and audit trails for HIPAA/PCI/CMMC/SOC 2 | **PARTIAL** | Phase 6.3 slice 1 (2026-07-19) built the **audit-trail review & export**: admin-only, read-only fleet-wide view of the existing `audit_log` (`audit_trail.php` + CSV `audit_export.php`) — strict fail-closed filters (pure `lib/audit_trail.php`, 27-check hermetic suite), honest actor labeling incl. deleted users/archived devices, bound-parameter SQL, capped output with stated caps, honest-empty posture, repo guard. **Review changes nothing** — no retention/redaction control. CIS baselines, compliance report packs, and framework mappings (HIPAA/PCI/CMMC/SOC 2) remain unbuilt. See `docs/PHASE_6_3_AUDIT_TRAIL.md`. |
 | 7.1 | macOS and Linux agents on the shared modular framework | **UNBUILT** | The shipping agent is Windows-only. |
 | 7.2 | iOS/Android mobile-device management | **UNBUILT** | No accepted MDM implementation evidence was identified. |
 | 7.3 | SNMP discovery/topology plus server, hypervisor, cloud, website, certificate, and SaaS monitoring | **UNBUILT** | No accepted broad-estate discovery and monitoring implementation evidence was identified. |
