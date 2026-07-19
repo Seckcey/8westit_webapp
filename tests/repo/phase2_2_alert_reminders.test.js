@@ -43,6 +43,8 @@ test('lib/alert_reminders.php is pure and fails closed to OFF', () => {
   assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(code), 'the reminder lib must stay pure');
   assert.ok(LIB.includes('function mp_reminder_config(array $alertsCfg): ?array'), 'config parser present');
   assert.ok(LIB.includes('function mp_reminder_due(int $openedTs, ?int $lastReminderTs, array $rcfg, int $nowTs): bool'), 'due-ness present');
+  assert.ok(LIB.includes('function mp_reminder_tier_recipients(int $openedTs, int $nowTs, array $rcfg): array'), 'tier-recipient resolution present (v2)');
+  assert.match(LIB, /never "spam someone unintended"/, 'the tier fail-closed posture must stay documented');
   assert.match(LIB, /return null;/, 'invalid config must parse to null (OFF), never to a default-on shape');
   for (const forbidden of [/INSERT\s/i, /UPDATE\s/i, /DELETE\s/i, /mail\(|webhook_send|mailer_send/i]) {
     assert.doesNotMatch(LIB, forbidden, `the reminder lib must not ${forbidden} — decisions only`);
@@ -54,7 +56,8 @@ test('the cron section is default-off, outbox-only, ack-respecting, and maintena
   assert.match(CRON, /if \(\$rcfg !== null\) \{/, 'the entire reminder section must be gated on the parsed config (absent = byte-identical)');
   assert.match(CRON, /a\.status='open' AND a\.opened_at <= \?/, "candidates must be status='open' only — acknowledging stops reminders");
   assert.match(CRON, /maintenance_active_for_agent\(\(int\)\$al\['agent_id'\], \$nowTs\)/, 'the maintenance hold must stay symmetric with detection');
-  assert.match(CRON, /alert_enqueue\(\$pdo, \(int\)\$al\['id'\], 'open'\)/, 'reminders must flow through the EXISTING outbox enqueue — no new sender');
+  assert.match(CRON, /alert_enqueue\(\$pdo, \(int\)\$al\['id'\], 'open',\s*mp_reminder_tier_recipients\(/,
+    'reminders must flow through the EXISTING outbox enqueue, widening recipients via the tier fn — no new sender');
   assert.match(CRON, /LIMIT 200/, 'the candidate sweep must stay bounded');
   // No new channel/sender/schema anywhere in the slice.
   for (const forbidden of [/CREATE TABLE/i, /ALTER TABLE/i, /new PDO/i]) {

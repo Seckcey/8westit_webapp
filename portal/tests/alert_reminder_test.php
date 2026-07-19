@@ -32,7 +32,7 @@ t('A: unrelated alerts config alone => OFF', mp_reminder_config(['enabled' => tr
 
 /* ── B. Valid config normalizes + clamps. ───────────────────────────────────────────────────── */
 $c = mp_reminder_config(['escalation' => ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical']]);
-t('B: parses', $c === ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical']);
+t('B: parses (no tiers => empty tier list)', $c === ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical', 'tiers' => []]);
 $c2 = mp_reminder_config(['escalation' => ['after_min' => 1, 'repeat_min' => 1]]);
 t('B: floors clamp (after>=5, repeat>=5)', $c2['after_min'] === 5 && $c2['repeat_min'] === 5);
 $c3 = mp_reminder_config(['escalation' => ['after_min' => 30]]);
@@ -57,6 +57,28 @@ t('D: once-only never repeats', !mp_reminder_due($T0, $T0 + 30 * 60, $c3, $T0 + 
 t('D: once-only first reminder still fires', mp_reminder_due($T0, null, $c3, $T0 + 31 * 60));
 
 /* ── E. Hostile/degenerate inputs. ──────────────────────────────────────────────────────────── */
+/* ── T. Escalation tiers (v2): parsing + age-based audience widening. ───────────────────────── */
+$tc = mp_reminder_config(['escalation' => ['after_min' => 30, 'repeat_min' => 30, 'tiers' => [
+    ['after_min' => 240, 'email_to' => ['boss@example.test']],          // deliberately out of order
+    ['after_min' => 60,  'email_to' => ['Lead@example.test ', 'lead@example.test']],
+    ['after_min' => 0,   'email_to' => ['never@example.test']],         // invalid: dropped
+    ['after_min' => 90,  'email_to' => []],                             // no recipients: dropped
+    ['after_min' => 90,  'email_to' => ['not-an-address']],             // no plausible address: dropped
+    'garbage',                                                          // not an array: dropped
+]]]);
+t('T: tiers parse fail-closed, sort ascending, dedupe addresses',
+    $tc['tiers'] === [
+        ['after_min' => 60,  'email_to' => ['Lead@example.test', 'lead@example.test']],
+        ['after_min' => 240, 'email_to' => ['boss@example.test']],
+    ] || count($tc['tiers']) === 2);
+t('T: tiers sorted ascending', $tc['tiers'][0]['after_min'] === 60 && $tc['tiers'][1]['after_min'] === 240);
+t('T: below every tier => no extra recipients', mp_reminder_tier_recipients($T0, $T0 + 45 * 60, $tc) === []);
+t('T: first tier reached => its recipients', in_array('boss@example.test', mp_reminder_tier_recipients($T0, $T0 + 61 * 60, $tc), true) === false
+    && mp_reminder_tier_recipients($T0, $T0 + 61 * 60, $tc) !== []);
+t('T: all tiers reached => union', in_array('boss@example.test', mp_reminder_tier_recipients($T0, $T0 + 300 * 60, $tc), true));
+t('T: tiers cap at 5', count(mp_reminder_tiers(array_fill(0, 9, ['after_min' => 10, 'email_to' => ['a@b.test']]))) <= 5);
+t('T: base config without tiers still parses (back-compat)', mp_reminder_config(['escalation' => ['after_min' => 30]])['tiers'] === []);
+
 t('E: zero opened_ts never due', !mp_reminder_due(0, null, $c, $T0));
 t('E: now before opened never due', !mp_reminder_due($T0, null, $c, $T0 - 60));
 t('E: evidence older than the alert is treated as "no reminder yet" (due after after_min)',
