@@ -114,6 +114,26 @@ t('C: full valid doc round-trips', $r['ok'] === true && $r['doc'] === $full);
 t('B: allowed_tools over the length cap refused', policy_validate_doc(['allowed_tools' => array_map(fn($i) => 't' . $i, range(1, MP_POLICY_MAX_LIST + 1))])['ok'] === false);
 t('B: deny AT the length cap accepted', policy_validate_doc(['deny' => array_map(fn($i) => 'd' . $i, range(1, MP_POLICY_MAX_LIST))])['ok'] === true);
 
+/* ── B2. monitor_services (Phase 2.1) — STRICT on the authoring side ─────────────────────── */
+$r = policy_validate_doc(['monitor_services' => ['Spooler', '  Print Spooler  ', 'wuauserv']]);
+t('B2: valid service list accepted, names trimmed', $r['ok'] === true && $r['doc']['monitor_services'] === ['Spooler', 'Print Spooler', 'wuauserv']);
+t('B2: assoc refused', policy_validate_doc(['monitor_services' => ['a' => 'b']])['ok'] === false);
+t('B2: non-string entry refused', policy_validate_doc(['monitor_services' => [42]])['ok'] === false);
+t('B2: disallowed characters refused outright (authoring is strict, serving is tolerant)',
+    policy_validate_doc(['monitor_services' => ['Bad|Name']])['ok'] === false);
+t('B2: empty name refused', policy_validate_doc(['monitor_services' => ['   ']])['ok'] === false);
+t('B2: over the 32-service cap refused',
+    policy_validate_doc(['monitor_services' => array_map(fn($i) => 'Svc' . $i, range(1, 33))])['ok'] === false);
+t('B2: duplicates dedup', policy_validate_doc(['monitor_services' => ['Spooler', 'Spooler']])['doc']['monitor_services'] === ['Spooler']);
+
+/* ── B3. mp_monitor_services_sanitize (policy.php) — TOLERANT on the serve side ──────────── */
+t('B3: non-array serves as empty (monitor nothing, never an error)', mp_monitor_services_sanitize('Spooler') === [] && mp_monitor_services_sanitize(null) === []);
+t('B3: invalid entries are dropped, valid survive',
+    mp_monitor_services_sanitize([42, '  Spooler  ', 'Bad|Name<>', '   ']) === ['Spooler', 'BadName']);
+t('B3: duplicates collapse case-insensitively', mp_monitor_services_sanitize(['Spooler', 'spooler']) === ['Spooler']);
+t('B3: capped at 32', count(mp_monitor_services_sanitize(array_map(fn($i) => 'Svc' . $i, range(1, 40)))) === 32);
+t('B3: names capped at 64 chars', strlen(mp_monitor_services_sanitize([str_repeat('a', 100)])[0]) === 64);
+
 /* ── D. Scope + authorable-key helper surface ────────────────────────────────────────────── */
 t('D: scope types mirror the assignments ENUM',
     policy_admin_scope_types() === ['global', 'client', 'site', 'group', 'device']);
@@ -126,7 +146,8 @@ $eachValidates = true;
 foreach ($authorable as $k) {
     // a representative valid value per key
     $sample = ['metrics_interval_s' => 60, 'allow_remote' => true, 'allowed_tools' => ['x'],
-               'deny' => ['x'], 'auto_approve_tiers' => ['read'], 'max_blast_radius' => 1][$k] ?? null;
+               'deny' => ['x'], 'auto_approve_tiers' => ['read'], 'max_blast_radius' => 1,
+               'monitor_services' => ['Spooler']][$k] ?? null;
     if ($sample === null || policy_validate_doc([$k => $sample])['ok'] !== true) $eachValidates = false;
 }
 t('D: every authorable key is accepted by the validator (list ⇄ validator lockstep)', $eachValidates);

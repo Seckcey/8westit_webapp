@@ -380,6 +380,26 @@ namespace EightWest.Agent.Tests
             Assert(!grace.RecentUpdateAttempt(TimeSpan.FromMinutes(10)),
                 "an update attempt older than the grace no longer holds off self-heal");
 
+            Console.WriteLine("== Phase 2.1 ServiceWatch: heartbeat directive parsing (fail-closed) ==");
+            Assert(ServiceWatch.ParseNames(null).Count == 0, "absent directive parses to empty (monitor nothing)");
+            Assert(ServiceWatch.ParseNames("Spooler").Count == 0, "a bare string is not a list (fail closed)");
+            Assert(ServiceWatch.ParseNames(new object[] { "Spooler", "wuauserv" }).Count == 2, "a clean list parses");
+            var swParsed = ServiceWatch.ParseNames(new object[]
+                { "  Print Spooler  ", "Spooler", "spooler", 42, null, "Bad|Name<>", new string('x', 100) });
+            Assert(swParsed.Contains("Print Spooler"), "names are trimmed and may contain spaces");
+            Assert(swParsed.Count(n => n.Equals("Spooler", StringComparison.OrdinalIgnoreCase)) == 1,
+                "duplicate names collapse case-insensitively");
+            Assert(swParsed.Contains("BadName"), "disallowed characters are stripped (portal-ingest charset parity)");
+            Assert(swParsed.All(n => n.Length <= ServiceWatch.MaxNameLength), "names are capped at 64 chars");
+            var swMany = new object[40];
+            for (int i = 0; i < 40; i++) swMany[i] = "Svc" + i;
+            Assert(ServiceWatch.ParseNames(swMany).Count == ServiceWatch.MaxServices,
+                "the watch list is capped at MaxServices (32) — a hostile policy cannot enumerate-loop the agent");
+            Assert(ServiceWatch.SanitizeName(null) == "" && ServiceWatch.SanitizeName("   ") == "",
+                "null/whitespace names sanitize to empty and are dropped");
+            Assert(ServiceWatch.SanitizeName("SQL Server (MSSQLSERVER)") == "SQL Server MSSQLSERVER",
+                "parenthesised display-style names lose only the disallowed chars");
+
             Console.WriteLine();
             Console.WriteLine(_failed == 0
                 ? "ALL " + _passed + " ASSERTIONS PASSED"

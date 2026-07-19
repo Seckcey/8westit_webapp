@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Management;
 using System.Net.NetworkInformation;
+using System.ServiceProcess;
 using System.Text;
 
 namespace EightWest.Agent
@@ -46,6 +47,15 @@ namespace EightWest.Agent
         private DateTime _lastHealthAt = DateTime.MinValue;
         private List<Dictionary<string, object>> _healthCache = new List<Dictionary<string, object>>();
 
+        // Phase 2.1: policy-driven Windows-service watch list (heartbeat "monitor_services"
+        // directive, already sanitized by ServiceWatch.ParseNames). Volatile reference swap —
+        // the heartbeat thread replaces the list; the RT sampling thread only ever reads it.
+        private volatile List<string> _watchedServices = new List<string>();
+
+        /// <summary>Replace the watched-service list (empty = monitor nothing).</summary>
+        public void SetWatchedServices(List<string> names)
+            => _watchedServices = names ?? new List<string>();
+
         public MetricsCollector()
         {
             try
@@ -69,6 +79,7 @@ namespace EightWest.Agent
             SampleNetwork(series);
             AddDiskSeries(series);
             AddHealthSeries(series);
+            AddServiceSeries(series);
 
             return new Dictionary<string, object>
             {
@@ -284,6 +295,27 @@ namespace EightWest.Agent
 
             // Replay the cache into this frame's series (instances/keys already validated above).
             foreach (var d in _healthCache) series.Add(d);
+        }
+
+        // Phase 2.1: watched Windows services → svc_running 1/0 per service (instance = the
+        // sanitized service name). A watched service that does not exist reports 0 — it is not
+        // running, and "watched but missing" is exactly the condition an operator wants to see.
+        // ServiceController status queries are cheap; the list is capped by ServiceWatch.
+        private void AddServiceSeries(List<Dictionary<string, object>> series)
+        {
+            var watch = _watchedServices;
+            if (watch == null || watch.Count == 0) return;
+            foreach (var name in watch)
+            {
+                double running = 0.0;
+                try
+                {
+                    using (var sc = new ServiceController(name))
+                        running = sc.Status == ServiceControllerStatus.Running ? 1.0 : 0.0;
+                }
+                catch { /* missing/inaccessible service => 0 (not running) */ }
+                Add(series, "svc_running", name, running);
+            }
         }
 
         private static long SampleUptimeSecs()

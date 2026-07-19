@@ -52,6 +52,12 @@ namespace EightWest.Agent
         private bool _patchEnabled = false;
         private int _patchIntervalHours = 8;
 
+        // --- Service monitoring (Phase 2.1) --- advertised by the "monitor_services" directive:
+        // a policy-driven list of Windows service names the collector samples as svc_running 1/0.
+        // Empty/absent = monitor nothing. The collector reference lets each heartbeat re-apply it.
+        private MetricsCollector _metrics;
+        private List<string> _watchedServices = new List<string>();
+
         // --- Third-party app patching (Phase 3, winget) --- advertised by the "winget" directive.
         private DateTime _lastWingetScan = DateTime.MinValue;
         private bool _wingetEnabled = false;
@@ -163,11 +169,13 @@ namespace EightWest.Agent
             }
             try
             {
+                _metrics = new MetricsCollector();
+                _metrics.SetWatchedServices(_watchedServices);   // apply any directive that arrived first
                 _rt = new RealtimeClient(
                     url,
                     () => _state.AuthToken,
                     JobRunner.Execute,
-                    new MetricsCollector(),
+                    _metrics,
                     _state,
                     _api,
                     () => SafeRustDeskId());
@@ -403,6 +411,13 @@ namespace EightWest.Agent
             var winget = resp.ContainsKey("winget") ? resp["winget"] as Dictionary<string, object> : null;
             _wingetEnabled = winget != null && winget.ContainsKey("enabled") && Convert.ToBoolean(winget["enabled"]);
             if (winget != null) _wingetIntervalHours = Math.Max(1, (int)Num(winget, "interval_hours", 12));
+
+            // Phase 2.1: "monitor_services" directive — policy-driven Windows-service watch list.
+            // Overwritten every cycle (absent => empty), so removing a policy stops the sampling
+            // within one heartbeat. ParseNames fails closed to an empty list on any bad shape.
+            _watchedServices = ServiceWatch.ParseNames(
+                resp.ContainsKey("monitor_services") ? resp["monitor_services"] : null);
+            _metrics?.SetWatchedServices(_watchedServices);
 
             return (int)Num(resp, "pending_jobs", 0);
         }

@@ -298,6 +298,34 @@ function effective_policy_for_agent(int $agentId): array
 }
 
 /**
+ * Phase 2.1 — sanitize a policy doc's `monitor_services` value into the clean Windows-service
+ * watch list the heartbeat advertises to the agent. TOLERANT (this is the read/serve side): a
+ * non-list or absent value is [], invalid entries are dropped, each name is trimmed, stripped to
+ * the metrics-instance charset [A-Za-z0-9 :._-] and capped at 64 chars, duplicates collapse
+ * case-insensitively, and the list is capped at 32 — mirroring the agent's own ServiceWatch
+ * parsing and the metrics-ingest charset, so name → instance survives the round trip
+ * byte-for-byte. (The AUTHORING side is strict instead: policy_validate_doc() rejects invalid
+ * entries outright so an admin sees the mistake.)
+ */
+function mp_monitor_services_sanitize($value): array
+{
+    if (!is_array($value)) return [];
+    $out = [];
+    $seen = [];
+    foreach ($value as $item) {
+        if (count($out) >= 32) break;
+        if (!is_string($item)) continue;
+        $name = trim(mb_substr(preg_replace('/[^A-Za-z0-9 :._\-]/', '', $item), 0, 64));
+        if ($name === '') continue;
+        $lk = strtolower($name);
+        if (isset($seen[$lk])) continue;
+        $seen[$lk] = true;
+        $out[] = $name;
+    }
+    return $out;
+}
+
+/**
  * The agent-facing fingerprint: policy_etag() over the effective doc MINUS the server-only keys.
  * `thresholds` (alerting) and `patch_settings` (patch rings) are SERVER-SIDE concerns the agent
  * never acts on — excluding them means editing an alert threshold or patch ring never forces the

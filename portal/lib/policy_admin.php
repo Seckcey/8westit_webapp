@@ -28,7 +28,7 @@ function policy_admin_scope_types(): array
  */
 function policy_admin_authorable_keys(): array
 {
-    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius'];
+    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services'];
 }
 
 /** Max entries in a tool list — a defensive cap (admin-only, but bounds doc size / etag work). */
@@ -82,6 +82,26 @@ function policy_validate_doc(array $doc): array
                     }
                 }
                 $out[$key] = array_values(array_unique($value));
+                break;
+            case 'monitor_services':
+                // Phase 2.1: Windows service names the agent samples as svc_running (1/0).
+                // STRICT here (authoring): any invalid entry is refused so the admin sees the
+                // mistake; the serve side (mp_monitor_services_sanitize) is tolerant instead.
+                if (!is_array($value) || policy_is_assoc($value)) {
+                    return ['ok' => false, 'error' => 'monitor_services must be a list of Windows service names.'];
+                }
+                $clean = [];
+                foreach ($value as $item) {
+                    if (!is_string($item) || trim($item) === '' || !preg_match('/^[A-Za-z0-9 :._\-]{1,64}$/', trim($item))) {
+                        return ['ok' => false, 'error' => 'monitor_services entries must be service names (letters, numbers, space : . _ -, max 64 chars).'];
+                    }
+                    $clean[] = trim($item);
+                }
+                $clean = array_values(array_unique($clean));
+                if (count($clean) > 32) {
+                    return ['ok' => false, 'error' => 'monitor_services may list at most 32 services.'];
+                }
+                $out[$key] = $clean;
                 break;
             case 'max_blast_radius':
                 if (!is_int($value) || $value < 1 || $value > 100) {
