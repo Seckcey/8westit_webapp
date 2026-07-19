@@ -78,6 +78,15 @@ test('the chart is the SHARED renderer via src override (no forked chart code)',
   assert.match(DATA, /'latest'\s*=>/, 'noc_data.php must emit the (empty) latest family for shape parity');
 });
 
+test('the fleet version card is read-only visibility, honest about the gate (Phase 1.3 slice)', () => {
+  assert.ok(LIB.includes('function noc_version_snapshot(array $agents, string $targetVersion): array'),
+    'the pure version fold must exist');
+  assert.match(LIB, /NEVER counted "below target"/i, 'the unknown-version honesty rule must stay documented');
+  assert.match(PAGE, /noc_version_snapshot\(\$agents,/, 'the page must fold through the pure fn');
+  assert.match(PAGE, /Rollout remains gated|rollout stays gated/, 'the card must state that rollout stays gated — visibility is not authorization');
+  assert.ok(!/update_agent_version|target_version=|UPDATE agents/i.test(PAGE), 'the card must not gain any push/update control');
+});
+
 test('navigation links the NOC and the honest-ambiguity language survives', () => {
   assert.match(RENDER, /mp_nav_link\('noc\.php'/, 'render.php nav must link the NOC');
   assert.match(PAGE, /cannot tell/i, 'the empty/ambiguity honesty must be stated on the page');
