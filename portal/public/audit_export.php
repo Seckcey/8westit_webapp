@@ -1,0 +1,72 @@
+<?php
+/**
+ * Milepost — Phase 6.3 slice: audit-trail CSV export (READ-ONLY, ADMIN).
+ *
+ * Same filters as audit_trail.php (folded through the same pure, hermetically proven
+ * mp_audit_filters()), fputcsv-only output, capped at MP_AUDIT_EXPORT_LIMIT rows with the cap
+ * stated in the file itself. Honest-empty: a no-match export still carries the header plus an
+ * explicit comment row, so an empty file can never be mistaken for a successful "no events" proof.
+ * No-store: an audit export must never come from a shared cache.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/audit_trail.php';
+
+enforce_https();
+$user = require_admin();
+
+$f = mp_audit_filters($_GET);
+$fromUtc = gmdate('Y-m-d H:i:s', time() - $f['days'] * 86400);
+
+$usersById = [];
+try {
+    foreach (db()->query('SELECT id, username FROM users')->fetchAll() as $r) {
+        $usersById[(int)$r['id']] = (string)$r['username'];
+    }
+} catch (Throwable $e) { $usersById = []; }
+$agentsById = [];
+try {
+    foreach (db()->query('SELECT id, hostname, display_name FROM agents')->fetchAll() as $r) {
+        $agentsById[(int)$r['id']] = (string)($r['display_name'] ?: $r['hostname']);
+    }
+} catch (Throwable $e) { $agentsById = []; }
+
+$where = 'created_at >= ?';
+$bind  = [$fromUtc];
+if ($f['action'] !== null)   { $where .= ' AND action = ?';   $bind[] = $f['action']; }
+if ($f['user_id'] !== null)  { $where .= ' AND user_id = ?';  $bind[] = $f['user_id']; }
+if ($f['agent_id'] !== null) { $where .= ' AND agent_id = ?'; $bind[] = $f['agent_id']; }
+
+$rows = [];
+try {
+    $st = db()->prepare(
+        "SELECT id, user_id, agent_id, action, detail, ip, created_at
+           FROM audit_log WHERE $where
+       ORDER BY created_at DESC, id DESC
+          LIMIT " . MP_AUDIT_EXPORT_LIMIT
+    );
+    $st->execute($bind);
+    $rows = $st->fetchAll();
+} catch (Throwable $e) { $rows = []; }
+
+$events = mp_audit_normalize($rows, $usersById, $agentsById);
+
+header('Content-Type: text/csv; charset=utf-8');
+header('Content-Disposition: attachment; filename="milepost-audit-trail-' . gmdate('Ymd-His') . '.csv"');
+header('Cache-Control: no-store');
+
+$out = fopen('php://output', 'w');
+fputcsv($out, ['generated_utc', gmdate('Y-m-d H:i:s'), 'window_days', (string)$f['days'],
+               'row_cap', (string)MP_AUDIT_EXPORT_LIMIT]);
+fputcsv($out, ['when_utc', 'user', 'computer', 'action', 'detail', 'ip']);
+if ($events === []) {
+    fputcsv($out, ['# no audit events matched this window/filter — OR the reader was unavailable; an empty export proves nothing']);
+} else {
+    foreach ($events as $ev) {
+        fputcsv($out, [$ev['ts'], $ev['user'], $ev['agent'], $ev['action'], $ev['detail'], $ev['ip']]);
+    }
+    if (count($events) === MP_AUDIT_EXPORT_LIMIT) {
+        fputcsv($out, ['# row cap reached (' . MP_AUDIT_EXPORT_LIMIT . ') — narrow the window or filters for the remainder']);
+    }
+}
+fclose($out);
