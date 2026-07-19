@@ -58,10 +58,10 @@ never be merged. Feature development is unblocked.
 
 **Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
 coordination — **still OPEN, NOT marked resolved**: a founder attestation (Frankie, 2026-07-19) states a
-past rotation "touched the realtime VPS too" (date unspecified); recorded as attestation only, because
-resolution requires RT-host verification plus a date reconciled against the 2026-07 incident's finding
-that the leaked value was live at incident time (a pre-incident rotation would contradict that finding;
-a post-incident one would not). And replacement/rotation of the production
+past rotation "touched the realtime VPS too", dated by the founder as **after mid-July 2026** — i.e.
+post-incident, which is CONSISTENT with the incident's finding that the leaked value was live at incident
+time. Recorded as attestation only: resolution still requires verification evidence from the RT host
+itself (whose identity/authorization remains the open blocker). And replacement/rotation of the production
 database credential (a **new** credential is created at EC2 cutover; the exposed HostGator credential is
 **never** copied, and any DB credential change must be coordinated with Mission Control). All automation gates
 remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the last verified stopping
