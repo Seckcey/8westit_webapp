@@ -166,6 +166,13 @@ return [
         // Optional outbound webhooks — the dispatch cron POSTs one notification per target for each
         // alert event, alongside email. Each entry: type 'slack'|'discord'|'generic' with an https
         // 'url', OR type 'telegram' with a bot 'token' + 'chat_id'. URLs MUST be https. [] disables.
+        // Optional unacked-alert reminder chain (escalation v1) — ABSENT = OFF (the default).
+        // When configured, an alert that stays OPEN and UNACKNOWLEDGED past 'after_min' minutes is
+        // re-notified through the same outbox (same recipients/channels/backoff); acknowledging it
+        // stops the reminders. 'repeat_min' 0 = one reminder only; 'severity' 'critical' (default)
+        // or 'any'. Uncomment to turn on:
+        // 'escalation' => ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical'],
+
         'webhooks' => [
             // ['type' => 'slack',    'url'   => 'https://hooks.slack.com/services/XXX/YYY/ZZZ'],
             // ['type' => 'discord',  'url'   => 'https://discord.com/api/webhooks/XXX/YYY'],

@@ -28,6 +28,7 @@ if (PHP_SAPI !== 'cli') {
 require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/mailer.php';
 require_once __DIR__ . '/../lib/webhook.php';
+require_once __DIR__ . '/../lib/alert_reminders.php';   // pure reminder decisions (DEFAULT OFF)
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
@@ -44,11 +45,52 @@ try {
     $line('offline sweep FAILED: ' . $e->getMessage());
 }
 
+$a     = cfg('alerts', []);
+$nowTs = strtotime($now . ' UTC');
+
+/* ── 1b) Unacked-alert reminder chain (DEFAULT OFF — `alerts.escalation` absent = byte-identical
+          behaviour). Re-enqueues the standard 'open' notification through the SAME outbox
+          (recipients, channels, retry/backoff, maintenance hold all unchanged) for alerts that
+          stay OPEN and unacknowledged past the configured age. Acknowledging stops reminders.
+          The last reminder time is derived from the outbox itself: an event='open' delivery row
+          created >2 minutes after opened_at can only be a reminder (the original open enqueue
+          lands in the same detection second), so no schema change is needed. */
+try {
+    $rcfg = mp_reminder_config(is_array($a) ? $a : []);
+    if ($rcfg !== null) {
+        $cand = $pdo->prepare(
+            "SELECT a.id, a.agent_id, a.severity,
+                    UNIX_TIMESTAMP(a.opened_at) AS opened_ts,
+                    UNIX_TIMESTAMP(MAX(CASE WHEN d.event='open'
+                          AND d.created_at > DATE_ADD(a.opened_at, INTERVAL 2 MINUTE)
+                          THEN d.created_at END)) AS last_reminder_ts
+               FROM alerts a
+               LEFT JOIN alert_deliveries d ON d.alert_id = a.id
+              WHERE a.status='open' AND a.opened_at <= ?
+           GROUP BY a.id, a.agent_id, a.severity, a.opened_at
+           ORDER BY a.opened_at
+              LIMIT 200"
+        );
+        $cand->execute([gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)]);
+        $reminded = 0;
+        foreach ($cand->fetchAll() as $al) {
+            if (!mp_reminder_severity_match((string)$al['severity'], $rcfg)) continue;
+            // Symmetric with detection: no reminder while the device is inside a maintenance window.
+            if (maintenance_active_for_agent((int)$al['agent_id'], $nowTs)) continue;
+            $lastTs = $al['last_reminder_ts'] !== null ? (int)$al['last_reminder_ts'] : null;
+            if (!mp_reminder_due((int)$al['opened_ts'], $lastTs, $rcfg, $nowTs)) continue;
+            alert_enqueue($pdo, (int)$al['id'], 'open');
+            $reminded++;
+        }
+        $line("reminders: enqueued={$reminded} (after={$rcfg['after_min']}m repeat={$rcfg['repeat_min']}m sev={$rcfg['severity']})");
+    }
+} catch (Throwable $e) {
+    $line('reminders FAILED: ' . $e->getMessage());
+}
+
 /* ── 2) Drain the delivery outbox (email + webhook). ─────────────────────────────────────────── */
-$a       = cfg('alerts', []);
 $maxTry  = max(1, (int)($a['max_attempts'] ?? 5));
 $base    = rtrim((string)cfg('base_url', ''), '/');
-$nowTs   = strtotime($now . ' UTC');
 
 $sel = $pdo->prepare(
     "SELECT d.id, d.alert_id, d.event, d.channel, d.target, d.attempts,
