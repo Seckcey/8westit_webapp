@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/jobs.php';
+require_once __DIR__ . '/../lib/job_dispatch.php';
 require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/winget.php';
@@ -45,32 +46,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if ($type !== 'restart' && trim($payload) === '') {
             $_SESSION['mp_flash'] = ['err', 'Nothing to run — command was empty.'];
         } else {
-            // Try real-time first: if the agent is connected to the RT backend, mint the job
-            // already-claimed (status=running) and push it over WS so it runs in seconds.
-            // On any failure (RT disabled, backend down, agent not connected) fall back to the
-            // existing polling queue exactly as before — the safety floor never goes away.
-            $delivered = false;
-            if (rt_enabled() && rt_agent_online($id)) {
-                // Mint the row already claimed for RT so the 60s poller (status=queued) can't grab it.
-                $jobId = mp_job_insert(db(), $id, (int)$user['id'], $type, $payload,
-                    ['status' => 'running', 'delivered_via' => 'realtime']);
-
-                $res = rt_dispatch_command($id, $jobId, $type, $payload);
-                if (!empty($res['delivered'])) {
-                    $delivered = true;
-                    audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job=$jobId");
-                    $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
-                } else {
-                    // Backend accepted us but couldn't deliver (agent dropped): drop back to polling.
-                    mp_job_demote_to_poll(db(), $jobId);
-                    audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job=$jobId");
-                    $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
-                    $delivered = true; // job already created; skip the plain insert below
-                }
-            }
-
-            if (!$delivered) {
-                mp_job_insert(db(), $id, (int)$user['id'], $type, $payload);
+            // RT-first with a guaranteed polling floor — the shared orchestration
+            // (lib/job_dispatch.php): pre-claimed RT mint + push when the agent is connected,
+            // guarded demotion on non-delivery, plain polling mint when offline.
+            $d = mp_job_dispatch_rt(db(), $id, (int)$user['id'], $type, $payload);
+            if ($d['path'] === 'realtime') {
+                audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job={$d['job_id']}");
+                $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
+            } elseif ($d['path'] === 'rt_fallback') {
+                audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job={$d['job_id']}");
+                $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
+            } else {
                 audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll");
                 $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
             }

@@ -19,6 +19,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/realtime.php';
 require_once __DIR__ . '/jobs.php';
+require_once __DIR__ . '/job_dispatch.php';
 
 /** Master kill-switch (config tools.enabled). While false the whole Quick Actions surface is off. */
 function tools_enabled(): bool
@@ -273,21 +274,14 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     $invId = (int)db()->lastInsertId();
 
     // 2) Mint + dispatch the job (RT-first, poll fallback) — mirrors agent.php queue_job, with tool link.
-    $via = 'poll';
-    if ($online) {
-        $jobId = mp_job_insert(db(), $agentId, $uid, $jobType, $payload,
-            ['status' => 'running', 'delivered_via' => 'realtime', 'tool_action_id' => $actionId]);
-        $res = rt_dispatch_command($agentId, $jobId, $jobType, $payload, 300, $actionId);
-        if (!empty($res['delivered'])) {
-            $via = 'realtime';
-        } else {
-            mp_job_demote_to_poll(db(), $jobId);
-            $via = 'poll';
-        }
-    } else {
-        $jobId = mp_job_insert(db(), $agentId, $uid, $jobType, $payload,
-            ['delivered_via' => 'poll', 'tool_action_id' => $actionId]);
-    }
+    // 2b) RT-first with a guaranteed polling floor — the shared orchestration. The online check
+    // above already probed presence for the offline-destructive guard, so inject it (one probe,
+    // one answer — the dispatch decision can never disagree with the guard's).
+    $d = mp_job_dispatch_rt(db(), $agentId, $uid, $jobType, $payload,
+        ['tool_action_id' => $actionId, 'timeout_secs' => 300, 'offline_explicit_poll' => true],
+        static fn (int $aid): bool => $online);
+    $jobId = $d['job_id'];
+    $via   = $d['via'];
 
     // 3) Link the invocation to the job and mark it dispatched.
     db()->prepare('UPDATE tool_invocations SET job_id=?, status=\'dispatched\' WHERE id=?')->execute([$jobId, $invId]);
