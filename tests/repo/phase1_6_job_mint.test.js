@@ -106,7 +106,7 @@ test('every routed file mints only via the helpers, in the expected counts', () 
     assert.ok(!/INSERT INTO jobs/i.test(src), `${rel} must not hand-inline INSERT INTO jobs`);
     const mints = (src.match(/mp_job_insert\(/g) || []).length;
     assert.equal(mints, want.mints, `${rel} must call mp_job_insert exactly ${want.mints}× (found ${mints})`);
-    const disp = (src.match(/mp_job_dispatch_rt\(/g) || []).length;
+    const disp = (src.match(/(?<!function )mp_job_dispatch_rt\(/g) || []).length;   // calls, not the definition
     assert.equal(disp, want.dispatches, `${rel} must call mp_job_dispatch_rt exactly ${want.dispatches}× (found ${disp})`);
     assert.ok(!/UPDATE jobs SET status=/i.test(src) || rel === 'portal/lib/jobs.php',
       `${rel} must not hand-inline the demotion UPDATE`);
@@ -147,6 +147,7 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/lib/scripts.php',
   'portal/lib/terminal_panel.php',
   'portal/tests/jobs_lib_test.php',
+  'portal/tests/job_dispatch_test.php',
 ]);
 
 function phpFilesUnder(relRoot) {
