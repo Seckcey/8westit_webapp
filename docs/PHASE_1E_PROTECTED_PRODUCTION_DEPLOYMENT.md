@@ -31,11 +31,20 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > **`8888f50278d4a34349461f98b6064630d430965f`**. **Both are historical**; neither is the current expected
 > production state.
 >
-> **Current accepted production (verified on the live host).** The runtime-consolidation release advanced
-> production to accepted SHA **`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** — protected deployment run
-> **`29564956411`**, post-deployment read-only audit run **`29565382559`** (`AUDIT OK`); `config.php` was
-> untouched by the deploy and no rollback occurred. **The next production deployment must therefore use
-> `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.**
+> The runtime-consolidation release then advanced production to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`
+> (deploy run `29564956411`, post-deploy audit `29565382559` `AUDIT OK`), which also became the recorded EC2
+> adoption baseline; the July 18 EC2 deploys advanced it through `e053b2ffad87b85533d0e98aebc948c2f91b92f6`
+> and `710f8e941fb7eaf6c17462473b5309857994b195` to `d0055d78fa6ddc289d566c49fa1618efb2278c8f`. **All of
+> those are historical.**
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The Phase 1.6.2 release
+> advanced production to accepted SHA **`b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`** — pre-deploy read-only
+> audit run **`29668745094`** (`AUDIT OK: live deployable tree matches expected_current baseline`, proving
+> the live tree matched `d0055d78…` with zero drift), then protected deployment run **`29669043091`**
+> (`DEPLOY OK: now at b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`, backup + receipt written under the
+> deploy-state backups); `config.php` was untouched, no migration was selected, and no rollback occurred.
+> **The next production deployment must therefore use
+> `expected_current_sha=b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a

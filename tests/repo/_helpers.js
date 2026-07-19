@@ -28,10 +28,14 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15';
+const CURRENT_PRODUCTION_SHA = 'b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  'd0055d78fa6ddc289d566c49fa1618efb2278c8f',  // pre-v1.0 polish increment 2 (PR #33)
+  '710f8e941fb7eaf6c17462473b5309857994b195',  // Phase 5.3 UI redesign (PR #32)
+  'e053b2ffad87b85533d0e98aebc948c2f91b92f6',  // pre-v1.0 feature milestone (PRs #26–#31)
+  '28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15',  // EC2 adoption baseline + runtime-consolidation release
   '8888f50278d4a34349461f98b6064630d430965f',  // Phase 4A.4 release
   '28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3',  // Phase 4A.3 release
   'f89a31e944fc1a3a58f3990fbef3f2d3da68875b',  // Sprint 2.2 + Phase 4A.2
