@@ -14,8 +14,19 @@ is already built and CI-proven with a disposable test certificate).
   enforces SHA-256 digests and RFC 3161 timestamping, refuses unknown artifacts, never re-signs
   RustDesk, and proves in CI that byte-patching breaks a signature. It runs today against an
   ephemeral self-signed certificate — which creates **no public trust**.
-- **Only founders can do:** choose and procure the real certificate (a legal-identity purchase for
-  8 West IT, LLC), and approve the production-signing sprint that wires it in.
+- **Only founders can do:** choose and procure the real certificate (a legal-identity purchase),
+  and approve the production-signing sprint that wires it in.
+
+> **Legal entity (founder-supplied, 2026-07-19):** the registered legal entity is
+> **8 West Ventures, LLC** (California); *8 West IT* is a **DBA** under it. Identity validation
+> must be filed under **8 West Ventures, LLC** with its exact registered details — Microsoft
+> validates legal entities, not trade names. If the validation flow offers a trade-name/DBA field,
+> list "8 West IT"; otherwise the certificate subject (and the publisher end users see in Windows
+> install prompts) will read the legal name. **Signing-sprint alignment items:** once the profile
+> is issued, copy the ACTUAL certificate subject verbatim into
+> `config.sample.php` → `installer_delivery.expected_publisher` (currently `'8 West IT, LLC'`; the
+> immutable bootstrap fails closed on a signer-substring mismatch, so this default is load-bearing)
+> and into the agent's `<Company>` metadata (`EightWestAgent.csproj`). Do not guess the string.
 
 ## The options
 
@@ -26,7 +37,7 @@ is already built and CI-proven with a disposable test certificate).
 | SmartScreen reputation | Strong (Microsoft-operated trust) | Builds slowly with install volume | Fastest to establish |
 | Ops burden | Lowest — no token to store, lose, or ceremony around | Highest — physical token custody becomes the trust anchor | High (token custody) |
 | CI integration | Clean (signing via service credentials scoped to CI) | Awkward — hardware token and hosted CI conflict; usually means a dedicated signing machine | Same problem as OV |
-| Vetting requirement | Microsoft-verified org identity (LLC docs) | CA-verified org identity | Stricter CA vetting |
+| Vetting requirement | Microsoft-verified org identity (8 West Ventures, LLC docs) | CA-verified org identity | Stricter CA vetting |
 
 The gate doc already leans this way ("Artifact Signing recommended"): **Azure Trusted Signing** is
 the recommendation because it eliminates token custody (the failure mode where the token IS the
