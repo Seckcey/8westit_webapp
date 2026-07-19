@@ -37,14 +37,18 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > and `710f8e941fb7eaf6c17462473b5309857994b195` to `d0055d78fa6ddc289d566c49fa1618efb2278c8f`. **All of
 > those are historical.**
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The Phase 1.6.2 release
-> advanced production to accepted SHA **`b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`** — pre-deploy read-only
-> audit run **`29668745094`** (`AUDIT OK: live deployable tree matches expected_current baseline`, proving
-> the live tree matched `d0055d78…` with zero drift), then protected deployment run **`29669043091`**
-> (`DEPLOY OK: now at b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`, backup + receipt written under the
+> The Phase 1.6.2 release then advanced production to `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`
+> (audit `29668745094`, deploy `29669043091`, 2026-07-19) — now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The velocity-sprint
+> batch (PRs #43–#48) advanced production to accepted SHA
+> **`bc6ea86676647a8b90ce5821869c77c9a028331d`** — pre-deploy read-only audit run **`29670670450`**
+> (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the live tree matched
+> `b0a92ef…` with zero drift), then protected deployment run **`29670761906`**
+> (`DEPLOY OK: now at bc6ea86676647a8b90ce5821869c77c9a028331d`, backup + receipt written under the
 > deploy-state backups); `config.php` was untouched, no migration was selected, and no rollback occurred.
 > **The next production deployment must therefore use
-> `expected_current_sha=b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`.**
+> `expected_current_sha=bc6ea86676647a8b90ce5821869c77c9a028331d`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
