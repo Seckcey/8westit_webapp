@@ -172,6 +172,14 @@ return [
         // stops the reminders. 'repeat_min' 0 = one reminder only; 'severity' 'critical' (default)
         // or 'any'. Uncomment to turn on:
         // 'escalation' => ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical'],
+        //
+        // Escalation TIERS (v2, optional): as an unacked alert ages past each tier's 'after_min',
+        // that tier's addresses are ADDED to subsequent reminders — the audience only ever widens
+        // (base recipients always stay included). Invalid tiers are dropped, never guessed at.
+        // 'escalation' => ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical', 'tiers' => [
+        //     ['after_min' => 120, 'email_to' => ['lead@8westit.com']],
+        //     ['after_min' => 480, 'email_to' => ['owner@8westit.com']],
+        // ]],
 
         'webhooks' => [
             // ['type' => 'slack',    'url'   => 'https://hooks.slack.com/services/XXX/YYY/ZZZ'],

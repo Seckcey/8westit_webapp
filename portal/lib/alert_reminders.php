@@ -45,7 +45,57 @@ function mp_reminder_config(array $alertsCfg): ?array
         'after_min'  => max(MP_REMINDER_MIN_AFTER, $after),
         'repeat_min' => $repeat <= 0 ? 0 : max(MP_REMINDER_MIN_REPEAT, $repeat),
         'severity'   => $sev,
+        'tiers'      => mp_reminder_tiers($e['tiers'] ?? null),
     ];
+}
+
+/**
+ * Escalation tiers (v2): optional list of ['after_min' => int, 'email_to' => [addresses]] entries.
+ * When an alert's unacked age reaches a tier's after_min, that tier's recipients are ADDED to
+ * every subsequent reminder — escalation widens the audience, it never replaces it (the base
+ * recipients keep receiving everything). Fail-closed and tolerant: a non-list, an entry without a
+ * positive after_min, or an entry without at least one plausible address is DROPPED; invalid
+ * shapes can only ever mean "no extra recipients", never "spam someone unintended". Tiers are
+ * normalized ascending by after_min and capped at 5.
+ */
+function mp_reminder_tiers($raw): array
+{
+    if (!is_array($raw)) return [];
+    $tiers = [];
+    foreach ($raw as $t) {
+        if (count($tiers) >= 5) break;
+        if (!is_array($t)) continue;
+        $after = (int)($t['after_min'] ?? 0);
+        if ($after < 1) continue;
+        $emails = [];
+        foreach ((array)($t['email_to'] ?? []) as $addr) {
+            if (is_string($addr) && strpos($addr, '@') !== false && strlen(trim($addr)) <= 254) {
+                $emails[] = trim($addr);
+            }
+        }
+        $emails = array_values(array_unique($emails));
+        if ($emails === []) continue;
+        $tiers[] = ['after_min' => max(MP_REMINDER_MIN_AFTER, $after), 'email_to' => $emails];
+    }
+    usort($tiers, static fn ($a, $b) => $a['after_min'] <=> $b['after_min']);
+    return $tiers;
+}
+
+/**
+ * The EXTRA recipients an alert of this unacked age has escalated to: the union of every tier
+ * whose after_min the age has reached (deduped, order preserved). Empty when no tiers apply.
+ */
+function mp_reminder_tier_recipients(int $openedTs, int $nowTs, array $rcfg): array
+{
+    if ($nowTs <= $openedTs) return [];
+    $ageMin = ($nowTs - $openedTs) / 60;
+    $out = [];
+    foreach ($rcfg['tiers'] ?? [] as $t) {
+        if ($ageMin >= $t['after_min']) {
+            foreach ($t['email_to'] as $addr) $out[] = $addr;
+        }
+    }
+    return array_values(array_unique($out));
 }
 
 /** Does this alert's severity qualify for reminders under the config? */

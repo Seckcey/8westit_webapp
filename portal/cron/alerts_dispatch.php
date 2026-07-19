@@ -79,7 +79,10 @@ try {
             if (maintenance_active_for_agent((int)$al['agent_id'], $nowTs)) continue;
             $lastTs = $al['last_reminder_ts'] !== null ? (int)$al['last_reminder_ts'] : null;
             if (!mp_reminder_due((int)$al['opened_ts'], $lastTs, $rcfg, $nowTs)) continue;
-            alert_enqueue($pdo, (int)$al['id'], 'open');
+            // Escalation tiers (v2): an aged unacked alert ADDS the reached tiers' recipients to
+            // this reminder — the audience only ever widens, the base recipients stay included.
+            alert_enqueue($pdo, (int)$al['id'], 'open',
+                mp_reminder_tier_recipients((int)$al['opened_ts'], $nowTs, $rcfg));
             $reminded++;
         }
         $line("reminders: enqueued={$reminded} (after={$rcfg['after_min']}m repeat={$rcfg['repeat_min']}m sev={$rcfg['severity']})");
