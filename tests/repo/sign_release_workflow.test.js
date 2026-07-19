@@ -28,8 +28,15 @@ const { REPO_ROOT } = require('./_helpers');
 
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
+// Negative scans must police EXECUTABLE content, not documentation: the workflow's header honestly
+// says "no PFX, no client secret, no SSH", and the emitter's docblock says "no upload" — prose that
+// would trip a naive scan of the raw text (same rationale as stripPsComments in the readiness guard).
+const stripYamlComments = (s) => s.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+const stripPsComments = (s) => s.replace(/<#[\s\S]*?#>/g, ' ').replace(/(^|\s)#.*$/gm, '$1');
+
 const WF_REL = '.github/workflows/sign-release.yml';
 const WF = read(WF_REL);
+const WFX = stripYamlComments(WF);   // executable YAML only, for negative scans
 const CI = read('.github/workflows/ci.yml');
 const DEPLOY = read('.github/workflows/deploy-production.yml');
 
@@ -65,8 +72,9 @@ test('credential-free: OIDC + environment variables; NO secrets reference anywhe
     'TRUSTED_SIGNING_ENDPOINT', 'TRUSTED_SIGNING_ACCOUNT', 'TRUSTED_SIGNING_PROFILE']) {
     assert.ok(new RegExp(`vars\\.${v}`).test(WF), `${v} must come from environment VARIABLES (vars.*)`);
   }
-  // No PFX / key-material path can appear.
-  assert.ok(!/pfx|p12|BEGIN [A-Z ]*PRIVATE KEY|client[-_]?secret/i.test(WF), 'no key-material or client-secret surface');
+  // No PFX / key-material path can appear in EXECUTABLE content (the header prose may name them
+  // to say they do not exist).
+  assert.ok(!/pfx|p12|BEGIN [A-Z ]*PRIVATE KEY|client[-_]?secret/i.test(WFX), 'no key-material or client-secret surface');
 });
 
 test('it signs through the existing pipeline, in the required order, with an independent verify', () => {
@@ -90,7 +98,7 @@ test('no production-server or deploy surface exists in the signing workflow', ()
     ['database access', /mysql|mariadb|phpmyadmin/i],
     ['config secrets', /config\.php/],
   ]) {
-    assert.ok(!re.test(WF), `sign-release.yml must contain no ${label}`);
+    assert.ok(!re.test(WFX), `sign-release.yml executable content must contain no ${label}`);
   }
 });
 
@@ -115,5 +123,6 @@ test('the evidence emitter is fail-closed and portal-schema anchored', () => {
   assert.ok(/not 'Valid'/.test(s), 'evidence must refuse any artifact whose Authenticode status is not Valid');
   assert.ok(/\^\[a-f0-9\]\{64\}\$/.test(s), 'the sha256 shape the portal enforces must be validated at write time');
   assert.ok(/forbidden material/.test(s), 'the secret-free check must exist');
-  assert.ok(!/Invoke-WebRequest|Invoke-RestMethod|curl|Upload/i.test(s), 'the emitter must not touch the network');
+  assert.ok(!/Invoke-WebRequest|Invoke-RestMethod|curl|Upload/i.test(stripPsComments(s)),
+    'the emitter code must not touch the network (its docblock may say so in prose)');
 });
