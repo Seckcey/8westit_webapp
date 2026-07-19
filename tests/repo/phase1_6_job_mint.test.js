@@ -24,6 +24,12 @@ function readN(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').
 
 const LIB = readN('portal/lib/jobs.php');
 
+/** PHP source with block + line comments removed (so docblock prose never trips code-only pins). */
+function stripPhpComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').replace(/^\s*#[^\n]*/gm, '');
+}
+const LIB_CODE = stripPhpComments(LIB);
+
 const PHP_TEST_REL = 'portal/tests/jobs_lib_test.php';
 
 /* ── 1. The hermetic suite is the behavioural contract — it must run (and pass) in CI. ───────────── */
@@ -50,15 +56,15 @@ test('lib/jobs.php is the one pure, fail-closed mint helper', () => {
     'mp_job_insert must take an injected PDO and return the minted id');
   assert.ok(LIB.includes('function mp_job_demote_to_poll(PDO $pdo, int $jobId): void'),
     'mp_job_demote_to_poll must exist');
-  assert.ok(!/\bdb\(\)|\bcfg\(\)|require.*bootstrap/.test(LIB),
+  assert.ok(!/\bdb\(\)|\bcfg\(\)|require.*bootstrap/.test(LIB_CODE),
     'the mint lib must stay pure (no db()/cfg()/bootstrap) — policy and auth live at the call sites');
-  assert.match(LIB, /throw new InvalidArgumentException/,
+  assert.match(LIB_CODE, /throw new InvalidArgumentException/,
     'invalid inputs must throw — never silently mint an unreviewed row shape');
-  assert.match(LIB, /WHERE id=\? AND status='running'/,
+  assert.match(LIB_CODE, /WHERE id=\? AND status='running'/,
     "the demotion must keep the AND status='running' guard (a completed job is never reverted — no double-run)");
   // The mint may only ever INSERT (or, for the demotion, run the one fixed UPDATE) on the jobs table.
   for (const forbidden of [/DELETE\s+FROM/i, /CREATE\s+TABLE/i, /INSERT INTO (?!jobs)/i, /SELECT\s/i]) {
-    assert.doesNotMatch(LIB, forbidden, `the mint lib must not ${forbidden}`);
+    assert.doesNotMatch(LIB_CODE, forbidden, `the mint lib must not ${forbidden}`);
   }
 });
 
@@ -74,8 +80,9 @@ const ROUTED = {
 
 test('every routed file requires the lib, mints only via mp_job_insert, and demotes only via the helper', () => {
   for (const [rel, want] of Object.entries(ROUTED)) {
-    const src = readN(rel);
-    assert.ok(src.includes(want.requires), `${rel} must require the jobs lib (${want.requires})`);
+    const raw = readN(rel);
+    const src = stripPhpComments(raw);   // counts/pins are about CODE, not docblock prose
+    assert.ok(raw.includes(want.requires), `${rel} must require the jobs lib (${want.requires})`);
     assert.ok(!/INSERT INTO jobs/i.test(src), `${rel} must not hand-inline INSERT INTO jobs anymore`);
     const mints = (src.match(/mp_job_insert\(/g) || []).length;
     assert.equal(mints, want.mints, `${rel} must call mp_job_insert exactly ${want.mints}× (found ${mints})`);
@@ -107,10 +114,13 @@ test('the RT-first mints stay born-claimed (running + realtime) at each RT call 
 // lib/terminal_panel.php — mp_terminal_enqueue()'s INSERT SQL is pinned in-body by
 //                    live_terminal.test.js; converging it onto the shared helper is tracked
 //                    follow-up work (its docblock says so).
+// portal/tests/jobs_lib_test.php — the hermetic suite ASSERTS the exact SQL strings the helper must
+//                    emit; those expected-value literals are the test, not a write path.
 const RAW_INSERT_ALLOWLIST = new Set([
   'portal/lib/jobs.php',
   'portal/lib/scripts.php',
   'portal/lib/terminal_panel.php',
+  'portal/tests/jobs_lib_test.php',
 ]);
 
 function phpFilesUnder(relRoot) {
