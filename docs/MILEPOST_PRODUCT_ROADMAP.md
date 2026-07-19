@@ -4,10 +4,9 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-07-19 — velocity-sprint batch deployment accepted (PRs #43–#48: control-plane
-contract, NOC dashboard, dynamic baselines, alert reminder chain, ring health gate, v1.0 boundary
-proposal); current production advanced to `bc6ea86676647a8b90ce5821869c77c9a028331d` (see the
-Phase 1E row).
+Last revised: 2026-07-19 — round-2 batch deployment accepted (PRs #50–#51: Microsoft Teams alert
+channel; Windows-service monitoring, portal half); current production advanced to
+`80fd44a734af89aea342e0288ff4ce480dfb6243` (see the Phase 1E row).
 
 ---
 
@@ -44,10 +43,10 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live (current production: `bc6ea86676647a8b90ce5821869c77c9a028331d`, deployed 2026-07-19; the prior
-deploys `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f`,
-`710f8e941fb7eaf6c17462473b5309857994b195`, and `e053b2ffad87b85533d0e98aebc948c2f91b92f6` are
-historical). Evidence:
+are live (current production: `80fd44a734af89aea342e0288ff4ce480dfb6243`, deployed 2026-07-19; the prior
+deploys `bc6ea86676647a8b90ce5821869c77c9a028331d`, `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`,
+`d0055d78fa6ddc289d566c49fa1618efb2278c8f`, `710f8e941fb7eaf6c17462473b5309857994b195`, and
+`e053b2ffad87b85533d0e98aebc948c2f91b92f6` are historical). Evidence:
 [`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md). The
 historical snapshot commit `5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must
 never be merged. Feature development is unblocked.
@@ -79,7 +78,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 1B | CI baseline | implemented (CI green on `main`) |
 | 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
-| **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). The EC2 adoption baseline `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15` and the July 18 EC2 deploys `e053b2ffad87b85533d0e98aebc948c2f91b92f6`, `710f8e941fb7eaf6c17462473b5309857994b195`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f` (all **historical**). The Phase 1.6.2 release `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e` (PR #41; audit `29668745094`, deploy `29669043091`, 2026-07-19; shipped PRs #34–#41) is now **historical**. **Current accepted production SHA `bc6ea86676647a8b90ce5821869c77c9a028331d`** (velocity-sprint batch; audit run `29670670450` `AUDIT OK`, protected deployment run `29670761906` `DEPLOY OK`, 2026-07-19; ships PRs #43–#48 — the Phase 1.5 control-plane contract, 2.4 NOC dashboard, 2.3 dynamic baselines, 2.2 reminder chain (dormant), 3.2 ring health gate (dormant), and the v1.0 boundary proposal — `config.php` untouched, no migration, no rollback); **next `expected_current_sha=bc6ea86676647a8b90ce5821869c77c9a028331d`.** The deploy target is now EC2 — see 1E.2. |
+| **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). The EC2 adoption baseline `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15` and the July 18 EC2 deploys `e053b2ffad87b85533d0e98aebc948c2f91b92f6`, `710f8e941fb7eaf6c17462473b5309857994b195`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f` (all **historical**). The Phase 1.6.2 release `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e` (PR #41; audit `29668745094`, deploy `29669043091`, 2026-07-19; shipped PRs #34–#41) is now **historical**. The velocity-sprint batch `bc6ea86676647a8b90ce5821869c77c9a028331d` (PRs #43–#48; audit `29670670450`, deploy `29670761906`, 2026-07-19) is now **historical**. **Current accepted production SHA `80fd44a734af89aea342e0288ff4ce480dfb6243`** (round-2 batch; audit run `29671978944` `AUDIT OK`, protected deployment run `29672207085` `DEPLOY OK`, 2026-07-19; ships PRs #50–#51 — the Microsoft Teams alert channel and the Phase 2.1 service-monitoring portal half (policy authoring, heartbeat directive, alert rule; the agent half awaits a gated rollout) — `config.php` untouched, no migration, no rollback); **next `expected_current_sha=80fd44a734af89aea342e0288ff4ce480dfb6243`.** The deploy target is now EC2 — see 1E.2. |
 | **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **COMPLETE (2026-07-18).** Receiver retargeted to EC2; audit reconciled to `AUDIT OK`; controlled adoption recorded `28b8d537…`; protected deployments are operational. This is infrastructure/deployment completion, not product-v1.0 completion. |
 | 2 (delivered slice) | Telemetry / time-series | **PARTIAL against the original Phase 2 scope.** Core telemetry exists; broad sensors, dynamic baselines, anomaly detection, dependency suppression, escalation chains, and all planned delivery channels are incomplete. |
 | **3** | **Patch & Software Management** | **PARTIAL against the original roadmap.** Windows Update scan/report and winget actions exist; ring rollout, health-gated promotion, automatic rollback, full compliance, and license-management scope remain incomplete. |
