@@ -1,0 +1,178 @@
+<?php
+/**
+ * Milepost — Phase 2.4 slice: NOC dashboard (READ-ONLY).
+ *
+ * The fleet health board: KPI strip, fleet performance graph (the first fleet-level consumer of
+ * the telemetry rollups), per-client health rollup, and the busiest devices right now. Everything
+ * links back to the existing pages (Alerts, Updates, device, client); this page only reads.
+ *
+ * It GATHERS via the same readers the Work Queue / Dashboard use (fleet agents query + presence,
+ * alerts_list, patch_fleet) and folds them through the PURE noc_snapshot() (lib/noc.php). No POST
+ * handler, no form, no mutation/execution/activation control. The graph is drawn by the shared
+ * app.js chart (data-metric-history-src → noc_data.php).
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/noc.php';
+
+enforce_https();
+$user = require_login();
+
+// --- Gather (single-tenant fleet, same reads as the Dashboard / Work Queue). ---
+$agents = [];
+try {
+    $agents = db()->query(
+        'SELECT a.id, a.hostname, a.display_name, a.client_id, a.last_seen_at, a.heartbeat_secs, c.name AS client_name
+           FROM agents a LEFT JOIN clients c ON c.id = a.client_id
+          WHERE a.is_archived = 0
+          ORDER BY c.name IS NULL, c.name, a.hostname'
+    )->fetchAll();
+} catch (Throwable $e) { $agents = []; }
+
+$ids  = array_map(static fn ($r) => (int)$r['id'], $agents);
+$live = rt_enabled() ? rt_presence($ids) : [];
+foreach ($agents as $i => $r) {
+    $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
+}
+
+$patchOn    = patch_enabled();
+$patchFleet = $patchOn ? patch_fleet() : [];
+$alerts     = alerts_list('active', 500);
+
+$snap = noc_snapshot($agents, $alerts, $patchFleet, $patchOn);
+$k = $snap['kpis'];
+
+// Busiest devices right now: newest CPU/Memory sample per device in the last 15 minutes.
+$busiest = [];
+try {
+    $bs = db()->prepare(
+        'SELECT s.agent_id, s.metric_key, s.value
+           FROM agent_metric_samples s
+           JOIN (SELECT agent_id, metric_key, MAX(sampled_at) AS ms
+                   FROM agent_metric_samples
+                  WHERE sampled_at >= ? AND metric_key IN (?,?)
+               GROUP BY agent_id, metric_key) m
+             ON m.agent_id = s.agent_id AND m.metric_key = s.metric_key AND m.ms = s.sampled_at'
+    );
+    $bs->execute([gmdate('Y-m-d H:i:s', time() - 900), 'cpu', 'mem']);
+    $byAgent = [];
+    foreach ($bs->fetchAll() as $r) {
+        $byAgent[(int)$r['agent_id']][(string)$r['metric_key']] = (float)$r['value'];
+    }
+    $agentsById = [];
+    foreach ($agents as $a) $agentsById[(int)$a['id']] = $a;
+    foreach ($byAgent as $aid => $vals) {
+        if (!isset($agentsById[$aid])) continue;   // archived or unknown — not on the board
+        $busiest[] = [
+            'id'     => $aid,
+            'device' => (string)($agentsById[$aid]['display_name'] ?: $agentsById[$aid]['hostname']),
+            'client' => (string)($agentsById[$aid]['client_name'] ?? ''),
+            'cpu'    => $vals['cpu'] ?? null,
+            'mem'    => $vals['mem'] ?? null,
+        ];
+    }
+    usort($busiest, static fn ($a, $b) => ($b['cpu'] ?? -1) <=> ($a['cpu'] ?? -1));
+    $busiest = array_slice($busiest, 0, 8);
+} catch (Throwable $e) { $busiest = []; }
+
+$healthTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'ok' => 'tag-done'];
+
+layout_header('NOC', $user);
+?>
+<div class="page-head">
+  <h2>NOC</h2>
+  <div class="stat-pills">
+    <span class="pill" title="Devices online / total"><b><?= (int)$k['online'] ?></b>/<?= (int)$k['devices'] ?> online</span>
+    <span class="pill pill-off" title="Devices offline"><b><?= (int)$k['offline'] ?></b> offline</span>
+    <span class="pill" title="Active critical alerts"><b><?= (int)$k['alerts_critical'] ?></b> critical alerts</span>
+    <span class="pill" title="Active warning alerts"><b><?= (int)$k['alerts_warning'] ?></b> warnings</span>
+    <?php if ($k['patch_enabled']): ?>
+      <span class="pill" title="Devices with pending updates"><b><?= (int)$k['patch_devices_pending'] ?></b> need updates</span>
+    <?php endif; ?>
+  </div>
+</div>
+<p class="page-sub">Fleet health at a glance — performance, per-client status, and who needs attention.</p>
+<p class="muted small">This board only reads and links; it changes nothing. Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
+
+<?php if ($snap['empty']): ?>
+  <div class="mp-panel is-info">
+    <div class="mp-panel-title">No devices to show.</div>
+    <div class="mp-panel-sub muted">Either no computers are enrolled yet, or the fleet reader was temporarily unavailable — an empty board cannot tell the two apart. See <a href="deploy.php">Add Computers</a>.</div>
+  </div>
+<?php else: ?>
+
+<section class="card mp-chart-card" data-metric-history="0" data-metric-history-src="noc_data.php">
+  <h3>Fleet performance
+    <span class="mp-range" role="group" aria-label="Time range">
+      <button type="button" data-range="6h" aria-pressed="false">6h</button>
+      <button type="button" data-range="24h" class="active" aria-pressed="true">24h</button>
+      <button type="button" data-range="7d" aria-pressed="false">7d</button>
+      <button type="button" data-range="30d" aria-pressed="false">30d</button>
+      <button type="button" data-range="90d" aria-pressed="false">90d</button>
+    </span>
+  </h3>
+  <div class="mp-legend" data-chart-legend></div>
+  <div class="mp-chart" data-chart-canvas></div>
+  <div class="mp-extras" data-chart-extras hidden></div>
+  <p class="muted small mp-chart-empty" data-chart-empty hidden>No fleet performance history yet — samples accrue about once a minute while agents are online.</p>
+</section>
+
+<div class="cols">
+<section class="card">
+  <h3>Client health</h3>
+  <table class="grid mini">
+    <thead><tr><th>Health</th><th>Client</th><th>Devices</th><th>Offline</th><th>Alerts</th><?php if ($k['patch_enabled']): ?><th>Updates</th><?php endif; ?></tr></thead>
+    <tbody>
+    <?php foreach ($snap['clients'] as $c): ?>
+      <tr>
+        <td><span class="tag <?= e($healthTag[$c['health']] ?? 'tag') ?>"><?= e(ucfirst($c['health'])) ?></span></td>
+        <td><?php if ($c['client_id'] !== null): ?><a href="client.php?id=<?= (int)$c['client_id'] ?>"><?= e($c['name']) ?></a><?php else: ?><?= e($c['name']) ?><?php endif; ?></td>
+        <td class="muted small"><?= (int)$c['online'] ?>/<?= (int)$c['devices'] ?> online</td>
+        <td class="muted small"><?= $c['offline'] > 0 ? (int)$c['offline'] : '—' ?></td>
+        <td class="muted small"><?php
+            $bits = [];
+            if ($c['alerts_critical'] > 0) $bits[] = (int)$c['alerts_critical'] . ' critical';
+            if ($c['alerts_warning'] > 0)  $bits[] = (int)$c['alerts_warning'] . ' warning';
+            echo $bits ? e(implode(', ', $bits)) : '—';
+        ?></td>
+        <?php if ($k['patch_enabled']): ?>
+        <td class="muted small"><?php
+            $bits = [];
+            if ($c['patch_critical'] > 0)  $bits[] = (int)$c['patch_critical'] . ' critical';
+            if ($c['patch_pending'] > 0)   $bits[] = (int)$c['patch_pending'] . ' pending';
+            if ($c['reboot_pending'] > 0)  $bits[] = (int)$c['reboot_pending'] . ' reboot';
+            echo $bits ? e(implode(', ', $bits)) : '—';
+        ?></td>
+        <?php endif; ?>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h3>Busiest right now <span class="muted small">(last 15 min)</span></h3>
+  <?php if ($busiest === []): ?>
+    <p class="muted small">No recent samples — devices may be offline, telemetry may be off, or the reader was unavailable.</p>
+  <?php else: ?>
+  <table class="grid mini">
+    <thead><tr><th>Computer</th><th>Client</th><th>CPU</th><th>Memory</th></tr></thead>
+    <tbody>
+    <?php foreach ($busiest as $b): ?>
+      <tr>
+        <td><a href="agent.php?id=<?= (int)$b['id'] ?>"><?= e($b['device']) ?></a></td>
+        <td class="muted small"><?= e($b['client'] !== '' ? $b['client'] : '—') ?></td>
+        <td class="muted small"><?= $b['cpu'] !== null ? e(number_format($b['cpu'], 0) . '%') : '—' ?></td>
+        <td class="muted small"><?= $b['mem'] !== null ? e(number_format($b['mem'], 0) . '%') : '—' ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <?php endif; ?>
+</section>
+</div>
+
+<?php endif; ?>
+<?php layout_footer();
