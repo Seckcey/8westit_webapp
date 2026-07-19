@@ -40,6 +40,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `deploy.php` | session-page | Agent deployment page (installer generation / enrollment flow). |
 | `enroll-keys.php` | session-page | Enrollment-key management (staff; key values are the sensitive output). |
 | `index.php` | session-page | Fleet dashboard. |
+| `noc.php` | session-page | NOC dashboard: fleet KPIs, per-client health, fleet performance graph (read-only). |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
@@ -65,6 +66,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `alerts_data.php` | session-json-read | Alerts list data. |
 | `job_status.php` | session-json-read | Job status/output polling. |
 | `metrics_history.php` | session-json-read | Metrics history chart ranges (raw + hourly/daily rollups). |
+| `noc_data.php` | session-json-read | Fleet-average performance time-series for the NOC graph (same shape as `metrics_history.php`). |
 | `patches_data.php` | session-json-read | Patch/rollout data. |
 | `status.php` | session-json-read | Fleet status polling for the dashboard. |
 | `tools_data.php` | session-json-read | Governed quick-action catalog/status. |

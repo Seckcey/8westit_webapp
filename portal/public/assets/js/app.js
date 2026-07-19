@@ -290,6 +290,9 @@
   var chartCard = document.querySelector('[data-metric-history]');
   if (chartCard) {
     var histId    = chartCard.getAttribute('data-metric-history');
+    // Optional source override (same response shape): the NOC page points this at its
+    // fleet-average endpoint so the identical chart/legend/empty handling is reused.
+    var histSrc   = chartCard.getAttribute('data-metric-history-src') || '';
     var canvas    = chartCard.querySelector('[data-chart-canvas]');
     var legendEl  = chartCard.querySelector('[data-chart-legend]');
     var extrasEl  = chartCard.querySelector('[data-chart-extras]');
@@ -409,7 +412,9 @@
 
     function loadChart() {
       var myReq = ++reqSeq;
-      fetch('metrics_history.php?id=' + histId + '&range=' + curRange, { credentials: 'same-origin' })
+      fetch((histSrc !== '' ? histSrc + '?range=' + curRange
+                            : 'metrics_history.php?id=' + histId + '&range=' + curRange),
+            { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (myReq !== reqSeq || !d || !d.ok) return; // ignore stale/out-of-order responses
