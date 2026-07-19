@@ -42,6 +42,10 @@ function alert_default_thresholds(): array
         'disk_pct'     => ['op' => 'gt', 'warning' => 85, 'critical' => 95, 'for_min' => 0],
         'disk_free_gb' => ['op' => 'lt', 'warning' => 20, 'critical' => 5,  'for_min' => 0],
         'disk_health'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 0],   // WMI predict: 0 = failing
+        // svc_running samples exist ONLY for services a policy explicitly watches (Phase 2.1) —
+        // watching one is the operator's statement that it must be up, so a sensible default rule
+        // ships: critical when not running for 3 consecutive minutes (a policy can override).
+        'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
         'offline'      => ['for_min' => 10, 'severity' => 'critical'],
     ];
@@ -284,7 +288,7 @@ function alert_metric_label(string $mk, string $inst): string
     $base = [
         'cpu' => 'CPU', 'mem' => 'Memory', 'disk_pct' => 'Disk', 'disk_free_gb' => 'Disk free',
         'disk_health' => 'Disk health', 'net_up_kbps' => 'Upload', 'net_down_kbps' => 'Download',
-        'temp_c' => 'Temperature', 'offline' => 'Offline',
+        'temp_c' => 'Temperature', 'offline' => 'Offline', 'svc_running' => 'Service',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
 }

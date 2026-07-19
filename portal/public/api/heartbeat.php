@@ -19,6 +19,7 @@ require_once __DIR__ . '/../../lib/realtime.php';
 require_once __DIR__ . '/../../lib/update.php';
 require_once __DIR__ . '/../../lib/patch.php';
 require_once __DIR__ . '/../../lib/winget.php';
+require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -124,5 +125,16 @@ if (patch_enabled()) {
 if (winget_enabled()) {
     $resp['winget'] = ['enabled' => true, 'interval_hours' => winget_scan_interval_hours()];
 }
+
+// Service-monitoring directive (Phase 2.1): the device's EFFECTIVE policy may list Windows
+// services to watch (`monitor_services`, authored on the admin Policies page); the agent samples
+// each as svc_running (1/0) through the normal metrics series channel. Absent/empty policy =>
+// no key; old agents ignore the unknown key. Best-effort on the heartbeat hot path — a policy
+// resolution failure must never fail the heartbeat.
+try {
+    $eff = effective_policy_for_agent((int)$agent['id'])['effective'] ?? [];
+    $svcs = mp_monitor_services_sanitize($eff['monitor_services'] ?? null);
+    if ($svcs !== []) $resp['monitor_services'] = $svcs;
+} catch (Throwable $e) { /* best-effort: heartbeat must always succeed */ }
 
 json_out($resp);
