@@ -28,7 +28,7 @@ not define a product-v1.0 cutoff. This matrix restores that original scope as th
 | 5 | Modern Remote Tools & Technician UX | 0 | 2 | 2 | PARTIAL |
 | 6 | Security & Compliance | 0 | 0 | 3 | UNBUILT |
 | 7 | Broader OS, Mobile & Network Coverage | 0 | 0 | 3 | UNBUILT |
-| 8 | Service Operations | 0 | 0 | 2 | UNBUILT |
+| 8 | Service Operations | 0 | 1 | 1 | PARTIAL |
 | 9 | AI Copilot & Autonomous IT | 0 | 1 | 3 | PARTIAL foundation only |
 | **Total** |  | **1** | **21** | **14** | **PRE-v1.0** |
 
@@ -67,7 +67,7 @@ not define a product-v1.0 cutoff. This matrix restores that original scope as th
 | 7.2 | iOS/Android mobile-device management | **UNBUILT** | No accepted MDM implementation evidence was identified. |
 | 7.3 | SNMP discovery/topology plus server, hypervisor, cloud, website, certificate, and SaaS monitoring | **UNBUILT** | No accepted broad-estate discovery and monitoring implementation evidence was identified. |
 | 8.1 | Help desk/ticketing, alert-created tickets, time tracking, and SLAs | **UNBUILT** | No Milepost service-operations implementation matching the original scope was identified. Mission Control remains a separate product and is not substituted here. |
-| 8.2 | Branded client portal and automated reports/QBRs from telemetry | **UNBUILT** | No Milepost implementation matching the original scope was identified. Mission Control remains separate and read-only. |
+| 8.2 | Branded client portal and automated reports/QBRs from telemetry | **PARTIAL** | Phase 8.2 slice 1 (2026-07-19) built the report half's foundation: the **per-client executive report** (`client_report.php`, pure `mp_client_report()` in `lib/client_report.php`) — a read-only, print-friendly period summary (fleet/online, telemetry coverage honestly labelled as rollup-presence-not-uptime, alert statistics incl. MTTR and top rules, patch compliance, device appendix) over existing tables, with fail-closed cross-client row isolation, a 41-check hermetic suite, and a repo guard. **Operator-facing only:** the branded CUSTOMER portal and scheduled/automated delivery (QBR packs) remain unbuilt — customers still never see Milepost pages, and Mission Control remains separate and read-only. See `docs/PHASE_8_2_CLIENT_REPORT.md`. |
 | 9.1 | Natural-language fleet queries across telemetry | **UNBUILT** | No accepted fleet-query copilot exists. |
 | 9.2 | Agentic remediation chaining governed tools with approval and audit | **PARTIAL** | Governed actions, kill switches, and version-bound approval foundations exist. A copilot that reasons across and chains those tools is not implemented or activated. |
 | 9.3 | Predictive failure and AI-driven anomaly detection | **UNBUILT** | No accepted predictive-failure or anomaly-learning capability exists. |
