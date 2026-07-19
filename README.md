@@ -112,11 +112,12 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 
 ### D. Build & deploy the agent (this Windows machine)
 
-> ⚠️ **STOP — the agent MSI and the `EightWestAgent.exe` service binary are currently UNSIGNED.**
->
-> **Authenticode signing is MANDATORY before any wider 8 West rollout or any additional client-endpoint
-> onboarding.** Existing, explicitly controlled internal **dogfood / canary** endpoints may keep running —
-> they are the only exception.
+> ⚠️ **The wider-rollout gate is CLOSED even though production signing is live.** Since 2026-07-19 the
+> served installer templates and the agent service binary are Authenticode-signed (`CN=8 West Ventures,
+> LLC`) and delivered via the immutable path — but **signing is necessary, not sufficient**: any wider
+> 8 West rollout or additional client-endpoint onboarding still requires the founders' separate
+> go-decision. Existing, explicitly controlled internal **dogfood / canary** endpoints remain the only
+> permitted install base.
 >
 > This gate applies **even though the agent SHA-256-verifies its downloads.** Hash pinning proves a file was
 > not altered in transit; **Authenticode proves who published it.** They are not substitutes, and passing one
