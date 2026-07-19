@@ -8,6 +8,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/webhook_payloads.php';   // pure payload builders (hermetically tested)
 
 function webhook_send(string $target, string $subject, string $body, ?string &$err = null): bool
 {
@@ -23,6 +24,10 @@ function webhook_send(string $target, string $subject, string $body, ?string &$e
             // Discord hard-caps message content at 2000 chars.
             return webhook_curl((string)($parts[1] ?? ''),
                 json_encode(['content' => mb_substr($text, 0, 1900)], JSON_UNESCAPED_SLASHES), 'application/json', $err);
+        case 'teams':
+            // Microsoft Teams (Workflows incoming webhook): Adaptive Card envelope.
+            return webhook_curl((string)($parts[1] ?? ''),
+                mp_teams_webhook_payload($subject, $body), 'application/json', $err);
         case 'telegram':
             $token = (string)($parts[1] ?? ''); $chat = (string)($parts[2] ?? '');
             if ($token === '' || $chat === '') { $err = 'telegram target incomplete'; return false; }

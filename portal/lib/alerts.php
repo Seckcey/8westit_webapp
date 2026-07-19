@@ -259,8 +259,9 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event): void
 
 /**
  * Serialize a configured webhook to the compact "type|…" form stored in alert_deliveries.target
- * (cron/alerts_dispatch.php parses it): "slack|<https url>", "discord|<url>", "generic|<url>", or
- * "telegram|<bot token>|<chat id>". Returns '' for an invalid/incomplete config (URLs must be https).
+ * (cron/alerts_dispatch.php parses it): "slack|<https url>", "discord|<url>", "teams|<url>",
+ * "generic|<url>", or "telegram|<bot token>|<chat id>". Returns '' for an invalid/incomplete
+ * config (URLs must be https).
  */
 function webhook_target_string(array $w): string
 {
@@ -272,7 +273,7 @@ function webhook_target_string(array $w): string
     }
     $url = trim((string)($w['url'] ?? ''));
     if ($url === '' || !preg_match('#^https://#i', $url)) return '';
-    if (!in_array($type, ['slack', 'discord', 'generic'], true)) $type = 'generic';
+    if (!in_array($type, ['slack', 'discord', 'teams', 'generic'], true)) $type = 'generic';
     return $type . '|' . $url;
 }
 

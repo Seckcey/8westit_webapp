@@ -175,6 +175,7 @@ return [
 
         'webhooks' => [
             // ['type' => 'slack',    'url'   => 'https://hooks.slack.com/services/XXX/YYY/ZZZ'],
+            // ['type' => 'teams',    'url'   => 'https://prod-XX.westus.logic.azure.com/workflows/...'], // Teams Workflows incoming webhook (Adaptive Card)
             // ['type' => 'discord',  'url'   => 'https://discord.com/api/webhooks/XXX/YYY'],
             // ['type' => 'telegram', 'token' => '123456:ABC-DEF...', 'chat_id' => '-1001234567890'],
             // ['type' => 'generic',  'url'   => 'https://example.com/milepost-hook'],
