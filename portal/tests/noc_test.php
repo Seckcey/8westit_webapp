@@ -23,9 +23,10 @@ function t(string $name, bool $cond): void
     else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
-function ag(int $id, ?int $cid, ?string $cname, bool $online): array
+function ag(int $id, ?int $cid, ?string $cname, bool $online, string $site = ''): array
 {
-    return ['id' => $id, 'client_id' => $cid, 'client_name' => $cname, 'hostname' => "h$id", '_online' => $online];
+    return ['id' => $id, 'client_id' => $cid, 'client_name' => $cname, 'hostname' => "h$id",
+            '_online' => $online, 'site' => $site];
 }
 
 /* ── A. Fixture fleet: two clients + one unassigned device. ─────────────────────────────────── */
@@ -88,6 +89,28 @@ t('D: alerts still counted in KPIs on an empty fleet', $s4['kpis']['alerts_criti
 /* ── E. Offline-only client is warning, never critical. ─────────────────────────────────────── */
 $s5 = noc_snapshot([ag(1, 10, 'Acme', false)], [], [], true);
 t('E: offline-only => warning', $s5['clients'][0]['health'] === 'warning');
+
+/* ── G. Per-site drill-down (Phase 2.4 slice 2). ────────────────────────────────────────────── */
+$sg = noc_snapshot([
+    ag(1, 10, 'Acme', true,  'HQ'),
+    ag(2, 10, 'Acme', false, 'HQ'),        // offline at HQ
+    ag(3, 10, 'Acme', true,  'Warehouse'),
+    ag(4, 20, 'Bravo', true),              // no site label
+], [
+    ['agent_id' => 3, 'severity' => 'critical'],
+], [], true);
+$acme = null;
+foreach ($sg['clients'] as $c) if ($c['name'] === 'Acme') $acme = $c;
+t('G: client rolls up across its sites', $acme['devices'] === 3 && $acme['offline'] === 1 && $acme['alerts_critical'] === 1);
+t('G: two site rows for Acme', count($acme['sites']) === 2);
+t('G: sites sort worst-first (Warehouse critical before HQ warning)',
+    $acme['sites'][0]['site'] === 'Warehouse' && $acme['sites'][0]['health'] === 'critical'
+    && $acme['sites'][1]['site'] === 'HQ' && $acme['sites'][1]['health'] === 'warning');
+t('G: alert attributed to the right site only', $acme['sites'][0]['alerts_critical'] === 1 && $acme['sites'][1]['alerts_critical'] === 0);
+t('G: offline counted at the right site', $acme['sites'][1]['offline'] === 1 && $acme['sites'][0]['offline'] === 0);
+$bravo = null;
+foreach ($sg['clients'] as $c) if ($c['name'] === 'Bravo') $bravo = $c;
+t('G: an unlabelled site folds to (no site)', count($bravo['sites']) === 1 && $bravo['sites'][0]['site'] === '(no site)');
 
 /* ── F. Fleet agent-version snapshot (Phase 1.3 visibility). ────────────────────────────────── */
 $va = static fn (int $id, string $v) => ['id' => $id, 'agent_version' => $v];
