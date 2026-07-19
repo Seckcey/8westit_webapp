@@ -487,6 +487,106 @@
     }
   });
 
+  // ── Phase 5.4: global command palette (Ctrl/Cmd-K) ─────────────────────────────────────────
+  // Keyboard-first jump to any page or device. Data comes from palette_data.php (session-authed,
+  // labels only) fetched lazily on first open and cached for the page's lifetime. All rows are
+  // built with createElement/textContent — server strings never reach innerHTML.
+  var palEl = null, palInput = null, palList = null, palData = null, palSel = 0, palItems = [];
+
+  function palBuild() {
+    palEl = document.createElement('div');
+    palEl.className = 'mp-palette';
+    palEl.setAttribute('role', 'dialog');
+    palEl.setAttribute('aria-label', 'Command palette');
+    var box = document.createElement('div');
+    box.className = 'mp-palette-box';
+    palInput = document.createElement('input');
+    palInput.type = 'search';
+    palInput.placeholder = 'Jump to a page or computer…';
+    palInput.setAttribute('aria-label', 'Search pages and computers');
+    palList = document.createElement('ul');
+    palList.className = 'mp-palette-list';
+    box.appendChild(palInput);
+    box.appendChild(palList);
+    palEl.appendChild(box);
+    document.body.appendChild(palEl);
+    palEl.addEventListener('mousedown', function (ev) { if (ev.target === palEl) palClose(); });
+    palInput.addEventListener('input', palRender);
+    palInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); palMove(1); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); palMove(-1); }
+      else if (ev.key === 'Enter') { ev.preventDefault(); palGo(); }
+      else if (ev.key === 'Escape') { palClose(); }
+    });
+  }
+
+  function palOpen() {
+    if (!palEl) palBuild();
+    palEl.classList.add('open');
+    palInput.value = '';
+    palSel = 0;
+    if (palData) { palRender(); }
+    else {
+      fetch('palette_data.php', { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d && d.ok) { palData = d; palRender(); } })
+        .catch(function () {});
+    }
+    palInput.focus();
+  }
+  function palClose() { if (palEl) palEl.classList.remove('open'); }
+
+  function palRender() {
+    if (!palData) return;
+    var q = (palInput.value || '').toLowerCase().trim();
+    palItems = [];
+    var i;
+    for (i = 0; i < palData.pages.length; i++) {
+      var p = palData.pages[i];
+      if (q === '' || p.label.toLowerCase().indexOf(q) !== -1) {
+        palItems.push({ kind: 'Page', label: p.label, sub: '', href: p.href });
+      }
+    }
+    for (i = 0; i < palData.devices.length && palItems.length < 12; i++) {
+      var dv = palData.devices[i];
+      var hay = (dv.label + ' ' + (dv.client || '')).toLowerCase();
+      if (q !== '' && hay.indexOf(q) !== -1) {
+        palItems.push({ kind: 'Device', label: dv.label, sub: dv.client || '', href: 'agent.php?id=' + dv.id });
+      }
+    }
+    palItems = palItems.slice(0, 12);
+    if (palSel >= palItems.length) palSel = Math.max(0, palItems.length - 1);
+    palList.textContent = '';
+    for (i = 0; i < palItems.length; i++) {
+      (function (it, idx) {
+        var li = document.createElement('li');
+        li.className = idx === palSel ? 'active' : '';
+        var kind = document.createElement('span'); kind.className = 'mp-pal-kind'; kind.textContent = it.kind;
+        var lbl = document.createElement('span'); lbl.textContent = it.label;
+        li.appendChild(kind); li.appendChild(lbl);
+        if (it.sub) { var sub = document.createElement('span'); sub.className = 'mp-pal-sub'; sub.textContent = it.sub; li.appendChild(sub); }
+        li.addEventListener('mousedown', function (ev) { ev.preventDefault(); palSel = idx; palGo(); });
+        palList.appendChild(li);
+      })(palItems[i], i);
+    }
+  }
+  function palMove(delta) {
+    if (!palItems.length) return;
+    palSel = (palSel + delta + palItems.length) % palItems.length;
+    palRender();
+  }
+  function palGo() {
+    var it = palItems[palSel];
+    if (it) window.location.href = it.href;
+  }
+
+  document.addEventListener('keydown', function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'k' || ev.key === 'K')) {
+      ev.preventDefault();
+      if (palEl && palEl.classList.contains('open')) palClose(); else palOpen();
+    }
+  });
+
   // Local-time display: any <span data-utc="YYYY-MM-DD HH:MM[:SS]"> gets its text replaced with the
   // viewer's local date/time (title keeps the original UTC for reference). Display only — every
   // stored/submitted value stays UTC per the DB convention.
