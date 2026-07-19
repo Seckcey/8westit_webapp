@@ -24,7 +24,7 @@ $user = require_login();
 $agents = [];
 try {
     $agents = db()->query(
-        'SELECT a.id, a.hostname, a.display_name, a.client_id, a.last_seen_at, a.heartbeat_secs, c.name AS client_name
+        'SELECT a.id, a.hostname, a.display_name, a.client_id, a.last_seen_at, a.heartbeat_secs, a.agent_version, c.name AS client_name
            FROM agents a LEFT JOIN clients c ON c.id = a.client_id
           WHERE a.is_archived = 0
           ORDER BY c.name IS NULL, c.name, a.hostname'
@@ -43,6 +43,10 @@ $alerts     = alerts_list('active', 500);
 
 $snap = noc_snapshot($agents, $alerts, $patchFleet, $patchOn);
 $k = $snap['kpis'];
+
+// Fleet agent-version picture (Phase 1.3 visibility; read-only — supports the future gated rollout).
+$au   = cfg('agent_update', []);
+$vers = noc_version_snapshot($agents, (string)($au['target_version'] ?? ''));
 
 // Busiest devices right now: newest CPU/Memory sample per device in the last 15 minutes.
 $busiest = [];
@@ -150,6 +154,32 @@ layout_header('NOC', $user);
     <?php endforeach; ?>
     </tbody>
   </table>
+</section>
+
+<section class="card">
+  <h3>Agent versions</h3>
+  <?php if ($vers['versions'] === [] && $vers['unknown'] === 0): ?>
+    <p class="muted small">No agents to report — none enrolled, or the fleet reader was unavailable (an empty list cannot tell those apart).</p>
+  <?php else: ?>
+  <table class="grid mini">
+    <thead><tr><th>Milepost agent</th><th>Devices</th></tr></thead>
+    <tbody>
+    <?php foreach ($vers['versions'] as $v => $n): ?>
+      <tr><td><?= e((string)$v) ?></td><td class="muted small"><?= (int)$n ?></td></tr>
+    <?php endforeach; ?>
+    <?php if ($vers['unknown'] > 0): ?>
+      <tr><td class="muted small">(not reported)</td><td class="muted small"><?= (int)$vers['unknown'] ?></td></tr>
+    <?php endif; ?>
+    </tbody>
+  </table>
+  <?php if ($vers['target'] !== ''): ?>
+    <p class="muted small">Auto-update target <b><?= e($vers['target']) ?></b>:
+      <?= (int)$vers['below_target'] ?> device(s) below target<?= $vers['unknown'] > 0 ? ' (devices with no reported version are not counted)' : '' ?>.
+      Rollout remains gated — see the Authenticode wider-rollout gate.</p>
+  <?php else: ?>
+    <p class="muted small">No auto-update target configured (<code>agent_update.target_version</code>) — this card only reports; rollout stays gated.</p>
+  <?php endif; ?>
+  <?php endif; ?>
 </section>
 
 <section class="card">

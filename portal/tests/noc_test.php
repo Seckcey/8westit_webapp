@@ -89,6 +89,18 @@ t('D: alerts still counted in KPIs on an empty fleet', $s4['kpis']['alerts_criti
 $s5 = noc_snapshot([ag(1, 10, 'Acme', false)], [], [], true);
 t('E: offline-only => warning', $s5['clients'][0]['health'] === 'warning');
 
+/* ── F. Fleet agent-version snapshot (Phase 1.3 visibility). ────────────────────────────────── */
+$va = static fn (int $id, string $v) => ['id' => $id, 'agent_version' => $v];
+$vs = noc_version_snapshot([$va(1, '1.6.0'), $va(2, '1.6.0'), $va(3, '1.5.2'), $va(4, ''), $va(5, '  ')], '1.6.0');
+t('F: versions histogram sorts by count desc', array_keys($vs['versions']) === ['1.6.0', '1.5.2'] && $vs['versions']['1.6.0'] === 2);
+t('F: empty/whitespace versions count as unknown', $vs['unknown'] === 2);
+t('F: below-target counts semver-style compares', $vs['below_target'] === 1 && $vs['target'] === '1.6.0');
+t('F: unknown versions are NEVER counted below target', $vs['below_target'] === 1);
+$vs2 = noc_version_snapshot([$va(1, '1.6.0')], '');
+t('F: no target => below_target null (not zero — honesty about the difference)', $vs2['below_target'] === null && $vs2['target'] === '');
+$vs3 = noc_version_snapshot([$va(1, '1.10.0'), $va(2, '1.9.0')], '1.10.0');
+t('F: version_compare semantics (1.10 > 1.9)', $vs3['below_target'] === 1);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 2.4 NOC TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 2.4 NOC TESTS PASSED: all $PASS checks passed.\n";

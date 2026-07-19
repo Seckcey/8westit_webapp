@@ -93,3 +93,38 @@ function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $pat
 
     return ['kpis' => $kpis, 'clients' => $rows, 'empty' => $agents === []];
 }
+
+/**
+ * Phase 1.3 visibility slice — fleet agent-version snapshot (READ-ONLY, PURE).
+ *
+ * Folds the fleet rows into the version picture the (future, gated) agent rollout needs: how many
+ * devices run each agent version, how many report no version at all, and — when an auto-update
+ * target is configured — how many sit below it. PURE: version comparison is PHP's version_compare
+ * over the reported strings; devices with an empty/unknown version are counted separately and are
+ * NEVER counted "below target" (an unknown version is unknown, not old).
+ *
+ * @param array  $agents        fleet rows carrying `agent_version` (and page-computed `_online`)
+ * @param string $targetVersion cfg agent_update.target_version ('' = no target configured)
+ * @return array ['versions' => [version => count, desc by count], 'unknown' => int,
+ *                'below_target' => int|null (null when no target), 'target' => string]
+ */
+function noc_version_snapshot(array $agents, string $targetVersion): array
+{
+    $versions = [];
+    $unknown = 0;
+    $below = 0;
+    $target = trim($targetVersion);
+    foreach ($agents as $a) {
+        $v = trim((string)($a['agent_version'] ?? ''));
+        if ($v === '') { $unknown++; continue; }
+        $versions[$v] = ($versions[$v] ?? 0) + 1;
+        if ($target !== '' && version_compare($v, $target, '<')) $below++;
+    }
+    arsort($versions);
+    return [
+        'versions'     => $versions,
+        'unknown'      => $unknown,
+        'below_target' => $target !== '' ? $below : null,
+        'target'       => $target,
+    ];
+}

@@ -52,7 +52,8 @@ test('the NOC surfaces are READ-ONLY: no POST handling, no writes, no execution'
   for (const [name, src] of [['noc.php', PAGE], ['noc_data.php', DATA], ['lib/noc.php', LIB]]) {
     for (const forbidden of [
       /REQUEST_METHOD[^\n]*POST/, /csrf_check\(/, /<form/i,
-      /INSERT\s/i, /UPDATE\s/i, /DELETE\s/i, /REPLACE\s/i,
+      // SQL-shaped write verbs only — page prose may legitimately say "auto-update" etc.
+      /INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i, /DELETE\s+FROM/i, /REPLACE\s+INTO/i,
       /mp_job_insert\(/, /script_run_on_agent\(/, /rt_dispatch/, /set_enabled/, /audit\(/,
     ]) {
       assert.doesNotMatch(src, forbidden, `${name} must not match ${forbidden} — this slice only reads`);
@@ -76,6 +77,15 @@ test('the chart is the SHARED renderer via src override (no forked chart code)',
   // Same response shape promise: the endpoint emits the pct/latest families.
   assert.match(DATA, /'pct'\s*=>/, 'noc_data.php must emit the shared pct family');
   assert.match(DATA, /'latest'\s*=>/, 'noc_data.php must emit the (empty) latest family for shape parity');
+});
+
+test('the fleet version card is read-only visibility, honest about the gate (Phase 1.3 slice)', () => {
+  assert.ok(LIB.includes('function noc_version_snapshot(array $agents, string $targetVersion): array'),
+    'the pure version fold must exist');
+  assert.match(LIB, /NEVER counted "below target"/i, 'the unknown-version honesty rule must stay documented');
+  assert.match(PAGE, /noc_version_snapshot\(\$agents,/, 'the page must fold through the pure fn');
+  assert.match(PAGE, /Rollout remains gated|rollout stays gated/, 'the card must state that rollout stays gated — visibility is not authorization');
+  assert.ok(!/update_agent_version|target_version=|UPDATE agents/i.test(PAGE), 'the card must not gain any push/update control');
 });
 
 test('navigation links the NOC and the honest-ambiguity language survives', () => {
