@@ -92,6 +92,7 @@ function looksLikePlaceholder(value) {
   if (!value) return true;                          // empty value
   if (/^<[^>]*>$/.test(value)) return true;         // <token>, <64-hex>
   if (/^\$\{[^}]*\}$/.test(value)) return true;     // ${VAR}
+  if (/^\$\([A-Za-z_][A-Za-z0-9_.]*\)$/.test(value)) return true; // $(Var) — WiX/MSBuild preprocessor reference
   if (/^%[A-Za-z_]+%$/.test(value)) return true;    // %VAR%
   if (/^[x*._-]+$/i.test(value)) return true;       // xxxxx, *****, ....., -----
 
@@ -285,6 +286,10 @@ const MUST_IGNORE = [
   // Real line from DEPLOYMENT.md:153 — a lowercase, digit-free, word-only doc placeholder.
   ["lowercase kebab doc placeholder", "    'pass' => 'your-db-password',"],
   ["angle-bracket prose placeholder", "'app_secret' => '<64 random hex chars>',   // see below"],
+  // Real line from agent/installer/Product.wxs:57 — a WiX condition comparing ENROLLKEY to the
+  // $(EnrollDefault) preprocessor constant (whose value is itself a PLACEHOLDER string). A
+  // reference is a variable NAME, not key material — same class as ${VAR} and %VAR% above.
+  ["WiX preprocessor reference", "                 Condition='EXISTINGENROLLKEY AND ENROLLKEY = \"$(EnrollDefault)\"' />"],
 ];
 
 test('the secret guard actually catches the real config.php credential shapes (guard self-test)', () => {
