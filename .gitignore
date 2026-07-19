@@ -45,3 +45,6 @@ agent/signing/receipts/
 
 # Claude Code local settings (never tracked)
 .claude/
+
+# Founder UAT working copy (filled in locally; the completed dated copy gets committed deliberately)
+FOUNDER_UAT_CHECKLIST.md
