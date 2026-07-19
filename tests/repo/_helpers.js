@@ -129,6 +129,40 @@ function trackedMarkdown() {
     .filter((p) => !p.startsWith('docs/archive/'));
 }
 
+/**
+ * Serialize tests that share the checkout `portal/config/config.php` SENTINEL path.
+ *
+ * node:test runs each guard FILE in its own child process, and two guard files
+ * (phase4a2_containment, phase4_readiness_audit) both write/remove a sentinel config.php at the
+ * same path to prove their PHP suites never touch it. Unserialized, one file's cleanup can vanish
+ * the sentinel mid-assertion in the other — an intermittent, innocent-PR-reddening race (observed
+ * twice on 2026-07-19). The lock lives in the OS tmpdir (never inside the checkout), uses mkdir as
+ * the atomic primitive, and steals locks older than 3 minutes so a killed process cannot wedge the
+ * suite. Synchronous on purpose — the sentinel test bodies are synchronous.
+ */
+function withCheckoutConfigLock(fn) {
+  const os = require('node:os');
+  const crypto = require('node:crypto');
+  const key = crypto.createHash('sha256').update(REPO_ROOT).digest('hex').slice(0, 12);
+  const lockDir = path.join(os.tmpdir(), `mp-sentinel-lock-${key}`);
+  const STALE_MS = 180000;
+  const deadline = Date.now() + STALE_MS;
+  for (;;) {
+    try { fs.mkdirSync(lockDir); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - fs.statSync(lockDir).mtimeMs > STALE_MS) {
+          try { fs.rmdirSync(lockDir); } catch (_) { /* raced another stealer */ }
+          continue;
+        }
+      } catch (_) { continue; /* lock vanished between mkdir and stat — retry immediately */ }
+      if (Date.now() > deadline) throw new Error('checkout-config sentinel lock: timed out waiting for the other guard file');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 + (process.pid % 97));
+    }
+  }
+  try { return fn(); } finally { try { fs.rmdirSync(lockDir); } catch (_) { /* already stolen as stale */ } }
+}
+
 /** Iterate a document's lines as { n, line }, skipping any line carrying `marker`. */
 function lines(text, marker) {
   return text
@@ -299,4 +333,5 @@ module.exports = {
   REPO_ROOT, activeDocs, trackedMarkdown, lines,
   changedFiles, computeChangedFiles, ChangeSetError, defaultReadEvent,
   CURRENT_PRODUCTION_SHA, HISTORICAL_PRODUCTION_SHAS,
+  withCheckoutConfigLock,
 };
