@@ -99,9 +99,18 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Install WiX 5.0.2
+      - name: Install WiX 5.0.2 + Util extension
         shell: pwsh
-        run: dotnet tool install --global wix --version 5.0.2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { throw "wix tool install failed (exit $LASTEXITCODE)" }
+          # The tool install does NOT bring extensions: a fresh runner fails 'wix build -ext
+          # WixToolset.Util.wixext' with WIX0144 (first observed on the first real signing run,
+          # 2026-07-19 - dev machines had the extension cached, and CI's readiness job never
+          # packages an MSI). Pin the extension to the same version as the CLI.
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { throw "wix extension add failed (exit $LASTEXITCODE)" }
 
       - name: Acquire the Artifact Signing dlib (pinned package version)
         shell: pwsh
