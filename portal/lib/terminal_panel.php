@@ -73,47 +73,19 @@ function mp_terminal_audit_detail(string $type, string $via, int $jobId): string
 }
 
 /**
- * Mint one terminal command as a standard job — real-time-first with poll fallback. This mirrors the
- * authoritative queue_job pattern in agent.php (and tools.php tool_invoke): mint the row pre-claimed
- * (status='running', delivered_via='realtime') so the poller can't double-grab it, push over the RT channel,
- * and on non-delivery demote it back to the polling queue. The `AND status='running'` guard on the demotion
- * is load-bearing: a job that completed between dispatch and fallback must never be reverted (it would run
- * twice). Third inline copy of this pattern (agent.php, tools.php, here) — factoring a shared helper is
- * tracked follow-up work, deliberately not done in this sprint to keep the two live paths untouched.
+ * Mint one terminal command as a standard job — real-time-first with poll fallback. Phase 1.6
+ * slice 4: the third inline copy of the mint→push→demote/fallback pattern is GONE — this now
+ * delegates to the SAME shared orchestration queue_job and tool_invoke use
+ * (mp_job_dispatch_rt, lib/job_dispatch.php): pre-claimed RT mint, push, the guarded
+ * `AND status='running'` demotion on non-delivery (a completed job is never reverted — no
+ * double-run), plain polling mint offline. Like every helper this file uses (db(), rt_*), the
+ * dispatcher is resolved at CALL time — terminal_action.php and agent.php load lib/job_dispatch.php;
+ * this file stays standalone-loadable for its hermetic fixture.
  */
 function mp_terminal_enqueue(int $agentId, int $userId, string $type, string $payload): array
 {
-    $delivered = false;
-    $via = 'poll';
-    $jobId = 0;
-    if (rt_enabled() && rt_agent_online($agentId)) {
-        $ins = db()->prepare(
-            'INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, picked_at, delivered_via)
-             VALUES (?,?,?,?,\'running\',NOW(),NOW(),\'realtime\')'
-        );
-        $ins->execute([$agentId, $userId, $type, $payload]);
-        $jobId = (int)db()->lastInsertId();
-
-        $res = rt_dispatch_command($agentId, $jobId, $type, $payload);
-        if (!empty($res['delivered'])) {
-            $delivered = true;
-            $via = 'realtime';
-        } else {
-            // Backend up but the agent socket dropped: demote to polling. Guarded so a completed job is never reverted.
-            db()->prepare(
-                'UPDATE jobs SET status=\'queued\', picked_at=NULL, delivered_via=\'poll\'
-                  WHERE id=? AND status=\'running\''
-            )->execute([$jobId]);
-            $delivered = true;
-            $via = 'poll';
-        }
-    }
-    if (!$delivered) {
-        $ins = db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
-        $ins->execute([$agentId, $userId, $type, $payload]);
-        $jobId = (int)db()->lastInsertId();
-    }
-    return ['job_id' => $jobId, 'via' => $via];
+    $d = mp_job_dispatch_rt(db(), $agentId, $userId, $type, $payload);
+    return ['job_id' => $d['job_id'], 'via' => $d['via']];
 }
 
 /**
