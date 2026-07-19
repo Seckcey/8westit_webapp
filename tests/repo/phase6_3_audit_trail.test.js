@@ -96,7 +96,7 @@ test('the export is fputcsv-only, no-store, and honest-empty', () => {
 
 test('honest-ambiguity language survives on the page', () => {
   assert.match(PAGE, /cannot tell/i, 'the empty-state ambiguity must be stated');
-  assert.match(PAGE, /never proof that nothing occurred/i, 'an empty list must never read as "nothing happened"');
+  assert.match(PAGE, /never proof\s+that nothing occurred/i, 'an empty list must never read as "nothing happened"');
   assert.match(PAGE, /changes nothing/i, 'the review-only promise must be stated');
   assert.match(PAGE, /Showing .* of .* matching/s, 'the shown-vs-total honesty count must exist');
 });
