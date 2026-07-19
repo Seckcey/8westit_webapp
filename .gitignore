@@ -42,3 +42,6 @@ milepost.code-workspace
 agent/signing/signing-receipt.json
 agent/signing/*.receipt.json
 agent/signing/receipts/
+
+# Claude Code local settings (never tracked)
+.claude/
