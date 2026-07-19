@@ -3,9 +3,11 @@
  * Milepost — Phase 2.3 slice: dynamic-baseline anomaly review (READ-ONLY).
  *
  * Shows, per device, how the last few hours compare with that device's OWN learned baseline
- * (14 days of hourly telemetry rollups, hour-of-day aware). DETECTS AND REPORTS ONLY: this page
- * raises no alert, writes nothing, suppresses nothing, and triggers nothing — wiring baselines
- * into alerting is a separate, approval-gated future slice.
+ * (14 days of hourly telemetry rollups, hour-of-day aware). This page DETECTS AND REPORTS ONLY:
+ * it raises no alert, writes nothing, suppresses nothing, and triggers nothing. Baseline-driven
+ * alert OPENING is the separate Phase 2.3 slice 2 (DEFAULT-OFF `alerts.baseline`, applied by the
+ * dispatch cron, docs/PHASE_2_3_2_BASELINE_ALERTING.md) — this page states that feature's
+ * configured state truthfully, from the same fail-closed parse the cron uses.
  *
  * Gathers with two aggregate queries (profile + recent) and folds through the PURE
  * baseline_stats()/baseline_assess() (lib/baseline.php), which the hermetic suite proves.
@@ -13,9 +15,14 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/baseline.php';
+require_once __DIR__ . '/../lib/baseline_alerts.php';   // pure parse — for the truthful alerting-status line
 
 enforce_https();
 $user = require_login();
+
+$alertsCfg = cfg('alerts', []);
+$bacfg = (is_array($alertsCfg) && !empty($alertsCfg['enabled']))
+    ? mp_baseline_alert_config($alertsCfg) : null;   // master alerts gate off => baseline alerting off too
 
 $METRICS = ['cpu', 'mem'];
 $PROFILE_DAYS = 14;
@@ -105,7 +112,15 @@ layout_header('Baselines', $user);
   </div>
 </div>
 <p class="page-sub">Each computer compared with its <em>own</em> learned behaviour — hour-of-day aware, from 14 days of telemetry.</p>
-<p class="muted small">This page detects and reports only — it raises no alert and changes nothing. A "No recent data" row cannot tell an offline device from unavailable telemetry apart, and is never presented as healthy. Baseline-driven alerting is a separate, approval-gated step.</p>
+<p class="muted small">
+  This page detects and reports only — it raises no alert and changes nothing.
+  <?php if ($bacfg === null): ?>
+    Baseline <b>alerting</b> is <b>off</b> (no <code>alerts.baseline</code> configured) — anomalies appear here and nowhere else.
+  <?php else: ?>
+    Baseline <b>alerting</b> is <b>on</b>: the dispatch cron opens a <b><?= e($bacfg['severity']) ?></b> alert while <?= e(strtoupper(implode(' / ', $bacfg['metrics']))) ?> stays anomalous, and auto-resolves it on return to normal.
+  <?php endif; ?>
+  A "No recent data" row cannot tell an offline device from unavailable telemetry apart, and is never presented as healthy.
+</p>
 
 <?php if ($rows === []): ?>
   <div class="mp-panel is-info">

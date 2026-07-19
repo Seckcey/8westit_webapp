@@ -180,6 +180,17 @@ return [
         //     ['after_min' => 120, 'email_to' => ['lead@8westit.com']],
         //     ['after_min' => 480, 'email_to' => ['owner@8westit.com']],
         // ]],
+        //
+        // Optional baseline-anomaly alerting (Phase 2.3 slice 2) — ABSENT = OFF (the default).
+        // Every 15 minutes the dispatch cron compares each device's recent behaviour (last 3 h)
+        // with that device's OWN learned baseline (14 days of hourly rollups, hour-of-day aware)
+        // and opens a standard alert (rule_key 'baseline:cpu' / 'baseline:mem') while a metric is
+        // ANOMALOUS (≥3σ AND ≥15 points off the learned band); it auto-resolves once behaviour is
+        // back to normal. Flows through the same alert engine, outbox, reminders, and maintenance
+        // windows as every other alert. 'severity' info|warning|critical (default warning);
+        // 'metrics' a subset of ['cpu','mem'] (default both). An invalid value turns the whole
+        // feature OFF — it never half-runs. Uncomment to turn on:
+        // 'baseline' => ['severity' => 'warning', 'metrics' => ['cpu', 'mem']],
 
         'webhooks' => [
             // ['type' => 'slack',    'url'   => 'https://hooks.slack.com/services/XXX/YYY/ZZZ'],
