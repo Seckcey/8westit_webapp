@@ -25,6 +25,7 @@ if (PHP_SAPI !== 'cli') {
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/alerts.php';   // maintenance_active_for_agent() + mw_is_active_now()
 require_once __DIR__ . '/../lib/jobs.php';     // mp_job_insert() — the canonical jobs-row mint
+require_once __DIR__ . '/../lib/patch_health_gate.php';   // pure ring-promotion gate (DEFAULT OFF)
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 if (!patch_enabled()) { $line('patch disabled — nothing to do.'); exit(0); }
@@ -95,6 +96,24 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     if ($complete && ($total === 0 || $baked)) {
         $idx = array_search($ring, $rings, true);
         if ($idx !== false && $idx + 1 < count($rings)) {
+            // Health gate (DEFAULT OFF — `patch.rollout_health_gate` absent = byte-identical):
+            // HOLD the promotion while this ring's devices carry active alerts. Re-checked every
+            // tick; never halts or mutates state — max_failure_pct auto-halt is unchanged.
+            $gcfg = mp_ring_gate_config(cfg('patch', []));
+            if ($gcfg !== null && $total > 0) {
+                $sv = $pdo->prepare(
+                    "SELECT al.severity
+                       FROM alerts al
+                       JOIN patch_rollout_targets t ON t.agent_id = al.agent_id
+                      WHERE t.rollout_id = ? AND t.ring = ? AND al.status IN ('open','acked')"
+                );
+                $sv->execute([$roId, $ring]);
+                $verdict = mp_ring_gate_verdict($gcfg, array_column($sv->fetchAll(), 'severity'));
+                if ($verdict['blocked']) {
+                    $line("rollout $roId: ring '$ring' complete but promotion HELD by health gate: {$verdict['reason']}");
+                    return;
+                }
+            }
             $next = (string)$rings[$idx + 1];
             $pdo->prepare('UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=?')->execute([$next, $now, $roId]);
             $line("rollout $roId: ring '$ring' done ({$by['verified']} ok / {$by['failed']} failed) → advance to '$next'");

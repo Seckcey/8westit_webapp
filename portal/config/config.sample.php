@@ -188,6 +188,12 @@ return [
     'patch' => [
         'enabled'             => false,  // master gate
         'scan_interval_hours' => 8,      // how often a supporting agent runs a Windows Update scan
+
+        // Optional health-gated ring promotion — ABSENT = OFF (the default). When enabled, a
+        // rollout will not promote to the next ring while the current ring's devices carry active
+        // (open/acked) alerts: 'critical' holds on critical alerts only, 'any' on any severity.
+        // It only ever HOLDS (re-checked each minute) — the max_failure_pct auto-halt is unchanged.
+        // 'rollout_health_gate' => ['enabled' => true, 'block_on' => 'critical'],
     ],
 
     // --- Third-party app patching (Phase 3, winget) ---
