@@ -178,12 +178,12 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
         if (!$active) {
             $msg = alert_message($mk, $inst, $val, $thr, $rule['op']);
             $id  = alert_insert($pdo, $agentId, $ruleKey, $mk, $inst, $level, $rule['op'], $thr, $val, $msg, $now);
-            alert_enqueue($pdo, $id, 'open');
+            alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $agentId));
         } elseif ($level === 'critical' && $active['severity'] !== 'critical') {
             $msg = alert_message($mk, $inst, $val, $thr, $rule['op']);
             $pdo->prepare('UPDATE alerts SET severity=?, threshold=?, last_val=?, message=? WHERE id=?')
                 ->execute(['critical', $thr, $val, $msg, (int)$active['id']]);
-            alert_enqueue($pdo, (int)$active['id'], 'escalate');
+            alert_enqueue($pdo, (int)$active['id'], 'escalate', [], alert_dependency_reason($pdo, $agentId));
         } else {
             $pdo->prepare('UPDATE alerts SET last_val=? WHERE id=?')->execute([$val, (int)$active['id']]);
         }
@@ -195,7 +195,7 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
             alert_state_upsert($pdo, $agentId, $ruleKey, 'none', null, $clearedFor ? null : $clearSince, $val, $now);
             if ($clearedFor) {
                 alert_resolve($pdo, (int)$active['id'], $val, $now);
-                alert_enqueue($pdo, (int)$active['id'], 'resolve');
+                alert_enqueue($pdo, (int)$active['id'], 'resolve', [], alert_dependency_reason($pdo, $agentId));
             } else {
                 $pdo->prepare('UPDATE alerts SET last_val=? WHERE id=?')->execute([$val, (int)$active['id']]);
             }
@@ -238,21 +238,27 @@ function alert_resolve(PDO $pdo, int $alertId, ?float $val, string $now): void
  * time. No recipients configured => in-app only (nothing queued, alert still shows in the portal).
  * $extraEmailTo (Phase 2.2 escalation tiers) ADDS recipients for this enqueue only — reminders for
  * an aged unacked alert widen the audience; the base recipients always stay included.
+ * $suppressReason (Phase 2.3 slice 3 dependency suppression): when non-null the SAME rows are
+ * written with status='skipped' and the reason instead of 'pending' — an auditable record of
+ * every notification that was withheld, never a silent drop. The alert itself is untouched.
  */
-function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailTo = []): void
+function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailTo = [],
+                       ?string $suppressReason = null): void
 {
     $a   = cfg('alerts', []);
     $now = gmdate('Y-m-d H:i:s');
+    $status = $suppressReason !== null ? 'skipped' : 'pending';
+    $err    = $suppressReason !== null ? mb_substr($suppressReason, 0, 255) : '';
     $ins = $pdo->prepare(
-        "INSERT INTO alert_deliveries (alert_id, event, channel, target, status, next_try_at)
-         VALUES (?,?,?,?,'pending',?)"
+        "INSERT INTO alert_deliveries (alert_id, event, channel, target, status, last_error, next_try_at)
+         VALUES (?,?,?,?,?,?,?)"
     );
     // Email — one row addressed to all recipients (empty list => in-app only, no email row).
     $to = (isset($a['email_to']) && is_array($a['email_to']))
         ? array_values(array_filter(array_map('trim', $a['email_to']), 'strlen')) : [];
     $to = array_values(array_unique(array_merge($to, array_filter(array_map('trim', $extraEmailTo), 'strlen'))));
     if ($to) {
-        $ins->execute([$alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $now]);
+        $ins->execute([$alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $status, $err, $now]);
     }
     // Webhooks — one row per configured target (Slack/Discord/Telegram/generic).
     $webhooks = (isset($a['webhooks']) && is_array($a['webhooks'])) ? $a['webhooks'] : [];
@@ -260,8 +266,67 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
         if (!is_array($w)) continue;
         $target = webhook_target_string($w);
         if ($target === '') continue;
-        $ins->execute([$alertId, $event, 'webhook', mb_substr($target, 0, 255), $now]);
+        $ins->execute([$alertId, $event, 'webhook', mb_substr($target, 0, 255), $status, $err, $now]);
     }
+}
+
+/* ── Dependency-aware notification suppression (Phase 2.3 slice 3; DEFAULT OFF) ─────────────── */
+
+/**
+ * DB glue around the pure mp_alert_dependency_decide() (lib/alert_dependency.php): resolves the
+ * device's policy-declared gateway and that gateway's offline state, then decides. Per-request
+ * cached. FAIL-CLOSED TOWARD DELIVERY: any error, malformed policy, or missing data means "do
+ * not suppress" — a broken config can only ever mean too many notifications, never too few.
+ * No `alert_dependency` policy key anywhere = byte-identical behaviour.
+ */
+function alert_dependency_suppression(PDO $pdo, int $agentId): array
+{
+    static $cache = [];
+    if (isset($cache[$agentId])) return $cache[$agentId];
+    $no = ['suppress' => false, 'reason' => ''];
+    try {
+        // Lazy on purpose: the pure decision lib is only needed on notification paths, so
+        // hermetic fixture trees that copy alerts.php but never notify need not carry it.
+        require_once __DIR__ . '/alert_dependency.php';
+        $eff  = effective_policy_for_agent($agentId)['effective'];
+        $gwId = mp_alert_dependency_gateway(is_array($eff) ? $eff : []);
+        if ($gwId === null || $gwId === $agentId) return $cache[$agentId] = $no;
+
+        $chain       = policy_agent_chain($agentId);
+        $agentClient = ($chain && $chain['client_id'] !== null) ? (int)$chain['client_id'] : null;
+
+        $st = $pdo->prepare('SELECT id, client_id, is_archived, last_seen_at FROM agents WHERE id=?');
+        $st->execute([$gwId]);
+        $row = $st->fetch();
+        $gw  = $row ? ['id' => (int)$row['id'],
+                      'client_id' => $row['client_id'] !== null ? (int)$row['client_id'] : null,
+                      'is_archived' => (int)$row['is_archived'],
+                      'has_checked_in' => !empty($row['last_seen_at'])] : null;
+
+        $gwOffline = false;
+        if ($gw !== null && $gw['has_checked_in']) {
+            $q = $pdo->prepare("SELECT 1 FROM alerts WHERE agent_id=? AND rule_key='offline' AND status IN('open','acked') LIMIT 1");
+            $q->execute([$gwId]);
+            $gwOffline = (bool)$q->fetchColumn();
+            if (!$gwOffline) {
+                // Same-sweep ordering must not matter: a gateway already past its own offline
+                // window is down even if its own offline alert opens later in this very sweep.
+                $rule = alert_offline_rule($gwId);
+                $seen = strtotime((string)$row['last_seen_at'] . ' UTC');
+                $gwOffline = ($seen !== false) && ((time() - $seen) >= $rule['for_min'] * 60);
+            }
+        }
+        return $cache[$agentId] = mp_alert_dependency_decide($agentId, $agentClient, $gwId, $gw, $gwOffline);
+    } catch (Throwable $e) {
+        return $cache[$agentId] = $no;   // fail toward delivery — never toward silence
+    }
+}
+
+/** Convenience for enqueue call sites: the suppression reason, or null to deliver normally. */
+function alert_dependency_reason(PDO $pdo, int $agentId): ?string
+{
+    $s = alert_dependency_suppression($pdo, $agentId);
+    return $s['suppress'] ? $s['reason'] : null;
 }
 
 /**
@@ -361,11 +426,15 @@ function alerts_sweep_offline(PDO $pdo, string $now): array
             $mins = $lastSeen ? (int)floor(($nowTs - $lastSeen) / 60) : 0;
             $msg  = $lastSeen ? "Offline — last seen {$mins}m ago" : 'Offline — never checked in';
             $id   = alert_insert($pdo, $aid, 'offline', 'offline', '', $orule['severity'], 'gt', (float)$offMin, (float)$mins, $msg, $now);
-            alert_enqueue($pdo, $id, 'open');
+            // Dependency suppression (Phase 2.3 slice 3): while this device's policy-declared
+            // gateway is down, the offline page for each device BEHIND it is recorded as skipped
+            // (the alert still opens). The gateway's own alert is never suppressed (self-check
+            // inside the decision), so the one page that explains the outage always goes out.
+            alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $aid));
             $opened++;
         } elseif (!$isOffline && $active) {
             alert_resolve($pdo, $active, null, $now);
-            alert_enqueue($pdo, $active, 'resolve');
+            alert_enqueue($pdo, $active, 'resolve', [], alert_dependency_reason($pdo, $aid));
             $resolved++;
         }
     }

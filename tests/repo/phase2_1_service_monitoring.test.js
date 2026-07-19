@@ -64,7 +64,7 @@ test('charset parity: ingest, serve-side sanitize, and agent sanitize accept the
 });
 
 test('authoring is strict, the allowlist is lockstep, and the alert defaults are sane', () => {
-  assert.match(PADMIN, /'monitor_services'\]/, 'the authorable-keys list must include monitor_services');
+  assert.match(PADMIN, /'monitor_services'[,\]]/, 'the authorable-keys list must include monitor_services');
   assert.match(PADMIN, /case 'monitor_services':/, 'the validator must have the strict case');
   assert.match(PADMIN, /at most 32 services/, 'the authoring cap must match the serve/agent caps');
   assert.match(ALERTS, /'svc_running'\s*=> \['op' => 'lt', 'critical' => 1, 'for_min' => 3\]/,

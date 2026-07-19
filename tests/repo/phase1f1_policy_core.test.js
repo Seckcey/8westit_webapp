@@ -91,8 +91,11 @@ test('deny stays a fail-closed union in the merge', () => {
 /* ── 3. Server-only exclusion — agent payload AND etag ──────────────────────────────────── */
 
 test('agent payload strips the server-only keys', () => {
-  assert.match(SVC, /unset\(\$effective\['thresholds'\], \$effective\['patch_settings'\]\);/,
-    'api/svc/agent_policy.php must strip thresholds + patch_settings from the agent payload');
+  // alert_dependency joined the server-only set in Phase 2.3 slice 3 (notification suppression):
+  // the agent evaluates nothing from it, and keeping it out of payload + etag means authoring a
+  // gateway mapping never forces a fleet-wide policy refetch.
+  assert.match(SVC, /unset\(\$effective\['thresholds'\], \$effective\['patch_settings'\], \$effective\['alert_dependency'\]\);/,
+    'api/svc/agent_policy.php must strip thresholds + patch_settings + alert_dependency from the agent payload');
   assert.match(SVC, /require_service\(\);/, 'the endpoint must stay service-signed');
   assert.match(SVC, /!== 'GET'\) json_err\('GET required', 405\)/, 'the endpoint must stay GET-only');
 });
@@ -103,8 +106,8 @@ test('the policy etag excludes the server-only keys (no fleet refetch on alert/p
   const fnStart = POLICY.indexOf('function policy_agent_etag(');
   assert.ok(fnStart >= 0, 'policy_agent_etag() must exist');
   const fnBody = POLICY.slice(fnStart, POLICY.indexOf('function ', fnStart + 10));
-  assert.match(fnBody, /unset\(\$effective\['thresholds'\], \$effective\['patch_settings'\]\);/,
-    'policy_agent_etag() must strip thresholds + patch_settings before hashing');
+  assert.match(fnBody, /unset\(\$effective\['thresholds'\], \$effective\['patch_settings'\], \$effective\['alert_dependency'\]\);/,
+    'policy_agent_etag() must strip thresholds + patch_settings + alert_dependency before hashing');
   assert.match(fnBody, /return policy_etag\(\$effective\);/,
     'policy_agent_etag() must hash through the canonical policy_etag()');
 });

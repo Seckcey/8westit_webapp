@@ -28,7 +28,7 @@ function policy_admin_scope_types(): array
  */
 function policy_admin_authorable_keys(): array
 {
-    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services'];
+    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency'];
 }
 
 /** Max entries in a tool list — a defensive cap (admin-only, but bounds doc size / etag work). */
@@ -102,6 +102,29 @@ function policy_validate_doc(array $doc): array
                     return ['ok' => false, 'error' => 'monitor_services may list at most 32 services.'];
                 }
                 $out[$key] = $clean;
+                break;
+            case 'alert_dependency':
+                // Phase 2.3 slice 3: name the gateway device this scope's devices sit behind.
+                // While that gateway is offline, alert NOTIFICATIONS for devices in scope are
+                // recorded as skipped instead of sent (alerts still open — see lib/alert_dependency.php).
+                // Cross-client references are refused AT RESOLUTION TIME structurally; authoring
+                // validates the shape only (the id is checked against the same-client rule when
+                // the engine consults it, failing toward delivery on any mismatch).
+                if (!is_array($value) || !policy_is_assoc($value)) {
+                    return ['ok' => false, 'error' => 'alert_dependency must be an object like {"gateway_device": <device id>}.'];
+                }
+                foreach ($value as $sub => $sv) {
+                    if ($sub !== 'gateway_device') {
+                        return ['ok' => false, 'error' => "alert_dependency does not accept '" . (string)$sub . "' — only gateway_device."];
+                    }
+                }
+                $gwRaw = $value['gateway_device'] ?? null;
+                $gw = (is_int($gwRaw) && $gwRaw >= 1) ? $gwRaw
+                    : ((is_numeric($gwRaw) && (float)$gwRaw >= 1 && (float)$gwRaw === floor((float)$gwRaw)) ? (int)$gwRaw : null);
+                if ($gw === null) {
+                    return ['ok' => false, 'error' => 'alert_dependency.gateway_device must be a positive device id (the number in the device page URL).'];
+                }
+                $out[$key] = ['gateway_device' => $gw];
                 break;
             case 'max_blast_radius':
                 if (!is_int($value) || $value < 1 || $value > 100) {

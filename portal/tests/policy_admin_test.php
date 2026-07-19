@@ -102,6 +102,20 @@ t('B: max_blast_radius in range ok', policy_validate_doc(['max_blast_radius' => 
 t('B: max_blast_radius zero refused', policy_validate_doc(['max_blast_radius' => 0])['ok'] === false);
 t('B: max_blast_radius over cap refused', policy_validate_doc(['max_blast_radius' => 101])['ok'] === false);
 
+/* ── B4. alert_dependency (Phase 2.3 slice 3): strict shape, one subkey, positive id ─────── */
+$r = policy_validate_doc(['alert_dependency' => ['gateway_device' => 12]]);
+t('B4: valid gateway_device accepted + normalized', $r['ok'] === true && $r['doc']['alert_dependency'] === ['gateway_device' => 12]);
+$r = policy_validate_doc(['alert_dependency' => ['gateway_device' => '12']]);
+t('B4: JSON numeric-string id normalizes to int', $r['ok'] === true && $r['doc']['alert_dependency'] === ['gateway_device' => 12]);
+t('B4: non-object refused', policy_validate_doc(['alert_dependency' => 12])['ok'] === false);
+t('B4: list refused', policy_validate_doc(['alert_dependency' => [12]])['ok'] === false);
+t('B4: empty object refused', policy_validate_doc(['alert_dependency' => []])['ok'] === false);
+t('B4: unknown subkey refused', policy_validate_doc(['alert_dependency' => ['gateway_device' => 12, 'chain' => true]])['ok'] === false);
+t('B4: zero id refused', policy_validate_doc(['alert_dependency' => ['gateway_device' => 0]])['ok'] === false);
+t('B4: negative id refused', policy_validate_doc(['alert_dependency' => ['gateway_device' => -1]])['ok'] === false);
+t('B4: fractional id refused', policy_validate_doc(['alert_dependency' => ['gateway_device' => 3.5]])['ok'] === false);
+t('B4: non-numeric id refused', policy_validate_doc(['alert_dependency' => ['gateway_device' => 'router']])['ok'] === false);
+
 /* ── C. Normalization is loss-free (dedup only) ──────────────────────────────────────────── */
 $r = policy_validate_doc(['deny' => ['cmd', 'cmd', 'powershell'], 'allow_remote' => false]);
 t('C: valid doc accepted with dedup', $r['ok'] === true && $r['doc']['deny'] === ['cmd', 'powershell']);
@@ -147,7 +161,8 @@ foreach ($authorable as $k) {
     // a representative valid value per key
     $sample = ['metrics_interval_s' => 60, 'allow_remote' => true, 'allowed_tools' => ['x'],
                'deny' => ['x'], 'auto_approve_tiers' => ['read'], 'max_blast_radius' => 1,
-               'monitor_services' => ['Spooler']][$k] ?? null;
+               'monitor_services' => ['Spooler'],
+               'alert_dependency' => ['gateway_device' => 5]][$k] ?? null;
     if ($sample === null || policy_validate_doc([$k => $sample])['ok'] !== true) $eachValidates = false;
 }
 t('D: every authorable key is accepted by the validator (list ⇄ validator lockstep)', $eachValidates);
