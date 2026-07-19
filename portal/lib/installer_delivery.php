@@ -212,7 +212,7 @@ function id_delivery_config($raw): array
         'mode'                       => $mode,
         'install_ticket_ttl_seconds' => $ttl,
         'require_authenticode'       => (bool)($raw['require_authenticode'] ?? false),
-        'expected_publisher'         => (string)($raw['expected_publisher'] ?? '8 West IT, LLC'),
+        'expected_publisher'         => (string)($raw['expected_publisher'] ?? '8 West Ventures, LLC'),
         'allowed_thumbprints'        => array_values(array_unique($thumbs)),
     ];
 }

@@ -51,7 +51,7 @@ return [
         'install_ticket_ttl_seconds' => 1800,            // install-ticket lifetime; HARD max 3600 (60 min)
         'require_authenticode'       => false,           // when true, the bootstrap fails closed unless the
                                                          //   MSI is Authenticode-valid with an allowed signer
-        'expected_publisher'         => '8 West IT, LLC', // required signer subject substring (when required)
+        'expected_publisher'         => '8 West Ventures, LLC', // required signer subject substring (when required; matches the issued Trusted Signing subject CN/O)
         'allowed_thumbprints'        => [],              // allowed 40-hex signer thumbprints (when required)
     ],
 
