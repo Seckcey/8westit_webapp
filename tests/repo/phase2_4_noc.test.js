@@ -52,7 +52,8 @@ test('the NOC surfaces are READ-ONLY: no POST handling, no writes, no execution'
   for (const [name, src] of [['noc.php', PAGE], ['noc_data.php', DATA], ['lib/noc.php', LIB]]) {
     for (const forbidden of [
       /REQUEST_METHOD[^\n]*POST/, /csrf_check\(/, /<form/i,
-      /INSERT\s/i, /UPDATE\s/i, /DELETE\s/i, /REPLACE\s/i,
+      // SQL-shaped write verbs only — page prose may legitimately say "auto-update" etc.
+      /INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i, /DELETE\s+FROM/i, /REPLACE\s+INTO/i,
       /mp_job_insert\(/, /script_run_on_agent\(/, /rt_dispatch/, /set_enabled/, /audit\(/,
     ]) {
       assert.doesNotMatch(src, forbidden, `${name} must not match ${forbidden} — this slice only reads`);
