@@ -15,8 +15,10 @@
     CertificateStore  A code-signing certificate exposed through the Windows certificate store, selected by
                       exact thumbprint. Includes hardware-token-backed certificates. EXECUTES signing.
     ArtifactSigning   Microsoft Artifact Signing (formerly Trusted Signing) - the official SignTool /dlib
-                      /dmdf flow. Phase 1C constructs the argument PLAN only; it does NOT authenticate,
-                      create any Azure resource, use OIDC, or actually sign. Proven only in a later sprint.
+                      /dmdf flow. Plan mode constructs the argument plan; Production EXECUTES it (approved
+                      signing sprint, 2026-07-19, Mary + Frankie). Authentication is ambient OIDC
+                      established by the calling workflow (azure/login) - this script takes NO credential,
+                      and the private key never leaves Azure's HSM.
 
   Hard rules enforced below: no PFX/P12 path, no password parameter, no private-key export, no SHA-1, no
   secret logging, argument arrays only (never a shell-constructed command string), fail closed.
@@ -36,6 +38,11 @@ param(
   # ArtifactSigning: path to a NON-SECRET metadata JSON (Endpoint / CodeSigningAccountName /
   # CertificateProfileName / CorrelationId). No credentials belong in that file.
   [string]$ArtifactSigningMetadataPath,
+
+  # ArtifactSigning: path to the Azure Artifact Signing SignTool dlib (Azure.CodeSigning.Dlib.dll, x64).
+  # Required in Production with the ArtifactSigning provider. There is deliberately NO credential
+  # parameter beside it: auth is ambient OIDC from the calling workflow.
+  [string]$TrustedSigningDlibPath,
 
   # RFC 3161 timestamp authority URL. MANDATORY in Production; optional in Test.
   [string]$TimestampUrl,
@@ -272,7 +279,13 @@ function Assert-ProductionPolicy {
     }
   }
   if ($Provider -eq 'ArtifactSigning') {
-    Fail 'ArtifactSigning production signing is NOT wired up in Phase 1C (no Azure account / auth / OIDC is authorized). Use Plan mode to construct the command, or CertificateStore for real signing in a later authorized sprint.'
+    # Approved signing sprint (2026-07-19): ArtifactSigning Production executes the real SignTool /dlib
+    # flow, fail-closed. Auth is ambient OIDC established by the calling workflow (azure/login); this
+    # script still takes NO credential and logs NO secret.
+    if ([string]::IsNullOrWhiteSpace($ArtifactSigningMetadataPath)) { Fail 'ArtifactSigning Production requires -ArtifactSigningMetadataPath (non-secret Endpoint/Account/Profile JSON).' }
+    if ([string]::IsNullOrWhiteSpace($TrustedSigningDlibPath)) { Fail 'ArtifactSigning Production requires -TrustedSigningDlibPath (Azure.CodeSigning.Dlib.dll).' }
+    if (-not (Test-Path $TrustedSigningDlibPath)) { Fail "ArtifactSigning dlib not found: $TrustedSigningDlibPath" }
+    if ([IO.Path]::GetExtension($TrustedSigningDlibPath).ToLowerInvariant() -ne '.dll') { Fail 'TrustedSigningDlibPath must point at the Azure.CodeSigning dlib DLL.' }
   }
 }
 
@@ -302,7 +315,7 @@ switch ($Mode) {
       }
     } else {
       $meta = if ($ArtifactSigningMetadataPath) { Read-ArtifactSigningMetadata $ArtifactSigningMetadataPath } else { $null }
-      Write-Host "  Artifact Signing (Microsoft; formerly Trusted Signing): argument PLAN only - no Azure resource, no auth, no OIDC in Phase 1C."
+      Write-Host "  Artifact Signing (Microsoft; formerly Trusted Signing): argument PLAN only in Plan mode - Production executes it under the approved signing sprint."
       if ($meta) { Write-Host "    endpoint=$($meta.Endpoint) account=$($meta.CodeSigningAccountName) profile=$($meta.CertificateProfileName)" }
       foreach ($a in $Artifact) { Write-Host "  would plan (artifact-signing): signtool $((Get-ArtifactSigningSignArgs $meta '<Azure.CodeSigning.Dlib.dll>' '<metadata.json>' $TimestampUrl $a) -join ' ')" }
     }
@@ -347,23 +360,47 @@ switch ($Mode) {
       if (-not $d.Allowed) { Fail "Manifest refuses to sign '$a': $($d.Reason)" }
       $decisions[$a] = $d
     }
-    $resolved = Resolve-CodeSigningCertificate $CertificateThumbprint
-    $cert  = $resolved.Certificate
-    $store = $resolved.StoreLocation
     $results = @()
-    foreach ($a in $Artifact) {
-      Write-Step "Production-sign $a (store=$store, manifest=$($decisions[$a].LogicalName))"
-      $signArgs = Get-CertStoreSignArgs -Thumbprint $CertificateThumbprint -StoreLocation $store -TimestampUrl $TimestampUrl -Artifact $a -FileDigest $Script:FILE_DIGEST -TimestampDigest $Script:TS_DIGEST
-      Invoke-Sign $signtool $signArgs $true    # timestamp MANDATORY
-      $v = Invoke-Verify $signtool $a $true
-      if ($v.SignatureDigestAlgorithm -ne 'SHA256') { Fail "Expected SHA-256 signature on $a." }
-      # M4: the receipt timestamp is the ACTUAL parsed TSA time from verification - never Get-Date.
-      $results += [pscustomobject]@{ Path = $a; LogicalRole = $decisions[$a].LogicalName; ProductVersion = ((Get-Item $a).VersionInfo.ProductVersion); Verify = $v
-        CertNotBefore = $cert.NotBefore.ToString('o'); CertNotAfter = $cert.NotAfter.ToString('o'); TimestampUrl = $TimestampUrl; TimestampTimeUtc = $v.TimestampTimeUtc }
+    if ($Provider -eq 'ArtifactSigning') {
+      # Approved signing sprint: the real /dlib flow. No store certificate exists in this path - the key
+      # is HSM-held in Azure - so certificate-validity evidence is read back from the SIGNED ARTIFACT.
+      $meta = Read-ArtifactSigningMetadata $ArtifactSigningMetadataPath
+      $subjectMustContain = [string]$manifest.signingPolicy.firstPartyPublisherSubjectContains
+      if ([string]::IsNullOrWhiteSpace($subjectMustContain)) { Fail 'Manifest firstPartyPublisherSubjectContains is empty; refusing to sign without a required publisher subject.' }
+      foreach ($a in $Artifact) {
+        Write-Step "Production-sign $a (artifact-signing account=$($meta.CodeSigningAccountName), manifest=$($decisions[$a].LogicalName))"
+        $signArgs = Get-ArtifactSigningSignArgs $meta $TrustedSigningDlibPath $ArtifactSigningMetadataPath $TimestampUrl $a
+        Invoke-Sign $signtool $signArgs $true    # timestamp MANDATORY
+        $v = Invoke-Verify $signtool $a $true
+        if ($v.SignatureDigestAlgorithm -ne 'SHA256') { Fail "Expected SHA-256 signature on $a." }
+        # The signer must be the approved legal entity - signing with a wrong profile fails closed.
+        if ($v.SignerSubject -notlike "*$subjectMustContain*") {
+          Fail "Signer subject '$($v.SignerSubject)' does not contain the required publisher '$subjectMustContain'."
+        }
+        $sc = (Get-AuthenticodeSignature -LiteralPath $a).SignerCertificate
+        if (-not $sc) { Fail "Cannot read the signer certificate back from signed artifact $a." }
+        # M4: the receipt timestamp is the ACTUAL parsed TSA time from verification - never Get-Date.
+        $results += [pscustomobject]@{ Path = $a; LogicalRole = $decisions[$a].LogicalName; ProductVersion = ((Get-Item $a).VersionInfo.ProductVersion); Verify = $v
+          CertNotBefore = $sc.NotBefore.ToString('o'); CertNotAfter = $sc.NotAfter.ToString('o'); TimestampUrl = $TimestampUrl; TimestampTimeUtc = $v.TimestampTimeUtc }
+      }
+    } else {
+      $resolved = Resolve-CodeSigningCertificate $CertificateThumbprint
+      $cert  = $resolved.Certificate
+      $store = $resolved.StoreLocation
+      foreach ($a in $Artifact) {
+        Write-Step "Production-sign $a (store=$store, manifest=$($decisions[$a].LogicalName))"
+        $signArgs = Get-CertStoreSignArgs -Thumbprint $CertificateThumbprint -StoreLocation $store -TimestampUrl $TimestampUrl -Artifact $a -FileDigest $Script:FILE_DIGEST -TimestampDigest $Script:TS_DIGEST
+        Invoke-Sign $signtool $signArgs $true    # timestamp MANDATORY
+        $v = Invoke-Verify $signtool $a $true
+        if ($v.SignatureDigestAlgorithm -ne 'SHA256') { Fail "Expected SHA-256 signature on $a." }
+        # M4: the receipt timestamp is the ACTUAL parsed TSA time from verification - never Get-Date.
+        $results += [pscustomobject]@{ Path = $a; LogicalRole = $decisions[$a].LogicalName; ProductVersion = ((Get-Item $a).VersionInfo.ProductVersion); Verify = $v
+          CertNotBefore = $cert.NotBefore.ToString('o'); CertNotAfter = $cert.NotAfter.ToString('o'); TimestampUrl = $TimestampUrl; TimestampTimeUtc = $v.TimestampTimeUtc }
+      }
     }
     # Receipt is MANDATORY in Production (Assert-ProductionPolicy enforces -ReceiptPath) and is written ONLY
     # after every artifact verified. Never uploads or publishes.
-    New-Receipt $ReceiptPath $signtool 'CertificateStore' 'Production' $results
+    New-Receipt $ReceiptPath $signtool $Provider 'Production' $results
     Write-Host "==> Production signing complete and verified. No artifact was uploaded or published." -ForegroundColor Green
     return
   }

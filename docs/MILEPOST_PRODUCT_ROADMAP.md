@@ -78,7 +78,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 |---|---|---|
 | Real-Time Foundation & Core Hardening | (see official status wording below) | in progress — verification/consolidation ongoing |
 | 1B | CI baseline | implemented (CI green on `main`) |
-| 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
+| 1C | Authenticode readiness | implemented; production signing pipeline WIRED 2026-07-19 (approved sprint: `sign-release.yml`, Azure Trusted Signing under 8 West Ventures, LLC — first signed release pending the `milepost-signing` environment confirmation + a dispatched run; gate CLOSED) |
 | 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
 | **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). The EC2 adoption baseline `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15` and the July 18 EC2 deploys `e053b2ffad87b85533d0e98aebc948c2f91b92f6`, `710f8e941fb7eaf6c17462473b5309857994b195`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f` (all **historical**). The Phase 1.6.2 release `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e` (PR #41; audit `29668745094`, deploy `29669043091`, 2026-07-19; shipped PRs #34–#41) is now **historical**. The velocity-sprint batch `bc6ea86676647a8b90ce5821869c77c9a028331d` (PRs #43–#48; audit `29670670450`, deploy `29670761906`, 2026-07-19) is now **historical**. The round-2 batch `80fd44a734af89aea342e0288ff4ce480dfb6243` (PRs #50–#51; audit `29671978944`, deploy `29672207085`), the round-3 batch `caf7e2690b7997ab533115a14c459364d69301a0` (PRs #53–#55; audit `29672962497`, deploy `29673257557`), and the round-4 batch `0754efea83cea2ef6379ebff66767f9818508cc8` (PRs #57–#59; audit `29674381322`, deploy `29674442850`) are now **historical**. **Current accepted production SHA `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`** (round-5 batch; audit run `29674923922` `AUDIT OK`, protected deployment run `29675015671` `DEPLOY OK`, 2026-07-19; ships PRs #61–#62 — the NOC per-site drill-down and the Alerts-page escalation-status visibility — `config.php` untouched, no migration, no rollback); **next `expected_current_sha=bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`.** The deploy target is now EC2 — see 1E.2. |
 | **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **COMPLETE (2026-07-18).** Receiver retargeted to EC2; audit reconciled to `AUDIT OK`; controlled adoption recorded `28b8d537…`; protected deployments are operational. This is infrastructure/deployment completion, not product-v1.0 completion. |
@@ -313,7 +313,14 @@ development; they do not collapse or supersede the original nine-phase product r
 ## Production Authenticode — separate track
 
 Production code-signing (Authenticode) work continues on its own track. It **does not block feature
-development**, but it **still blocks wider agent rollout**: the agent MSI and service binary remain
-UNSIGNED, and the wider-rollout gate stays **CLOSED** until a real certificate is procured and production
-signing is performed. See `docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`,
+development**, but it **still blocks wider agent rollout**. Status 2026-07-19 (approved signing sprint,
+Mary + Frankie): the certificate exists — **Azure Trusted Signing under 8 West Ventures, LLC**, identity
+validation passed, issued subject `CN=8 West Ventures, LLC` — and the production signing pipeline is
+**implemented**: the manual, dispatch-only `.github/workflows/sign-release.yml` (milepost-signing
+environment, OIDC, confirmation phrase `SIGN MILEPOST RELEASE`) signs exe-then-MSIs through the Phase 1C
+fail-closed pipeline and emits receipts + Phase 1D immutable-artifact evidence as workflow artifacts only.
+**Production installers remain UNSIGNED until the first dispatched run** (pending the environment
+confirmation — unlock item (c)), signed templates ship only via the Phase 1D immutable delivery (the
+`installer_delivery.mode` flip is its own release), and the wider-rollout gate stays **CLOSED**. See
+`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`, `docs/PHASE_SIGNING_SPRINT_PLAN.md`,
 `docs/PHASE_1C_AUTHENTICODE_READINESS.md`, and `docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`.

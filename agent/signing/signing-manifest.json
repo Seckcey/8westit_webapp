@@ -10,7 +10,7 @@
     "rejectSha1": true,
     "rejectExportablePfx": true,
     "verifyCommand": "signtool verify /pa /all /v",
-    "firstPartyPublisherSubjectContains": "8 West IT",
+    "firstPartyPublisherSubjectContains": "8 West Ventures, LLC",
     "gateStatus": "CLOSED"
   },
   "immutabilityContract": {
@@ -46,7 +46,7 @@
       "signAfterPackaging": false,
       "requiredForRelease": true,
       "expectedVerificationPolicy": "signtool verify /pa /all /v",
-      "expectedPublisher": "8 West IT, LLC",
+      "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": false,
       "notes": "The ONLY first-party signable executable the Release build produces. There are no first-party DLLs (all references are .NET Framework BCL assemblies; the only NuGet reference, Microsoft.NETFramework.ReferenceAssemblies, is build-time only and ships nothing). EightWestAgent.exe.config is XML configuration, not a PE binary, and is not signed."
@@ -61,7 +61,7 @@
       "signAfterPackaging": true,
       "requiredForRelease": true,
       "expectedVerificationPolicy": "signtool verify /pa /all /v",
-      "expectedPublisher": "8 West IT, LLC",
+      "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": false,
       "notes": "Lite template: the agent downloads RustDesk on first run (nothing bundled). Signed only after WiX packaging is complete."
@@ -76,7 +76,7 @@
       "signAfterPackaging": true,
       "requiredForRelease": true,
       "expectedVerificationPolicy": "signtool verify /pa /all /v",
-      "expectedPublisher": "8 West IT, LLC",
+      "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": false,
       "notes": "Full template: bundles the vendor-signed RustDesk installer (see rustdesk-bundled-installer). The MSI is signed by 8 West IT; the RustDesk payload inside keeps its own vendor signature and is NOT re-signed."
@@ -91,7 +91,7 @@
       "signAfterPackaging": false,
       "requiredForRelease": false,
       "expectedVerificationPolicy": "signtool verify /pa /all /v",
-      "expectedPublisher": "8 West IT, LLC",
+      "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": true,
       "notes": "A byte-for-byte copy made AFTER signing, so it carries the same embedded, valid signature. It is never re-signed and never mutated. Reference/archive only."
@@ -106,7 +106,7 @@
       "signAfterPackaging": false,
       "requiredForRelease": false,
       "expectedVerificationPolicy": "signtool verify /pa /all /v",
-      "expectedPublisher": "8 West IT, LLC",
+      "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": true,
       "notes": "Copy of the signed full MSI. Carries the embedded signature; never re-signed or mutated."

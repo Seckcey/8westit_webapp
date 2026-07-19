@@ -1,10 +1,16 @@
-# Production-Signing Sprint — Plan (awaiting Mary + Frankie approval)
+# Production-Signing Sprint — Plan (APPROVED and IMPLEMENTED 2026-07-19)
 
-**Status: PLAN. Nothing here is implemented, and the wider-rollout gate stays CLOSED regardless
-of this sprint.** The Authenticode gate doc requires **Mary + Frankie approval** before production
-signing is implemented; this document is what that approval approves. Prerequisite: the Azure
-Trusted Signing account under **8 West Ventures, LLC** with a **Completed** identity validation
-and an issued **Public Trust certificate profile** (in progress, founder-side, 2026-07-19).
+**Status: IMPLEMENTED (the wider-rollout gate stays CLOSED regardless of this sprint).**
+Approved 2026-07-19 with the verbatim line **"Mary and Frankie approve the signing sprint"**
+(unlock item (a)); identity validation **passed** under **8 West Ventures, LLC** and the issued
+subject is on record below (unlock item (b)). The implementation landed the same day:
+`.github/workflows/sign-release.yml`, the ArtifactSigning Production wiring in
+`agent/signing/Invoke-MilepostAuthenticode.ps1` + `agent/build-templates.ps1`, the evidence emitter
+`agent/signing/New-ImmutableArtifactEvidence.ps1`, publisher alignment in
+`agent/signing/signing-manifest.json`, and the posture guard
+`tests/repo/sign_release_workflow.test.js`. **The first signed release still requires unlock
+item (c)** — the `milepost-signing` environment with the six variables + federated credential —
+and a founder-dispatched run verified by its `SIGN RELEASE OK` log marker and receipts.
 
 ## What this sprint delivers
 
@@ -71,5 +77,10 @@ environment exists with `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_SUBSCRIPT
 > S=California, C=US, PC=92021`
 > The fail-closed substring configured in `expected_publisher` (and the agent `<Company>` /
 > installer `Manufacturer`) is **`8 West Ventures, LLC`** — matching CN and O; alignment landed
-> ahead of the sprint in the publisher-legal-entity PR. Outstanding: **(a)** the joint approval
-> line and **(c)** the environment confirmation.
+> ahead of the sprint in the publisher-legal-entity PR.
+>
+> **(a) RECEIVED — 2026-07-19, verbatim: "Mary and Frankie approve the signing sprint."**
+> Outstanding: **(c)** the environment confirmation only. When (c) is confirmed, dispatch
+> `sign-release.yml` from `main` with the current main-tip SHA and the confirmation phrase
+> `SIGN MILEPOST RELEASE`; verify by the `SIGN RELEASE OK` log marker + receipts in the run's
+> workflow artifact.
