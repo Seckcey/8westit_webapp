@@ -53,6 +53,18 @@ Turning reminders on = adding `alerts.escalation` to production `config.php`, wh
 config decision on an already-gated subsystem (`alerts.enabled`) — same class as configuring
 `email_to` or a webhook. Recommended first setting: `after_min 30, repeat_min 60, critical`.
 
+## Follow-up slice (same capability): escalation tiers (v2)
+
+Multi-tier escalation targets: optional `tiers` inside `alerts.escalation` — as an unacked alert
+ages past each tier's `after_min`, that tier's addresses are **added** to subsequent reminders
+(union of all reached tiers; the base recipients always stay included — escalation widens the
+audience, never replaces it). Parsing is tolerant-fail-closed per tier (bad shape/no plausible
+address ⇒ the tier is dropped — invalid config can only ever mean "no extra recipients", never
+"spam someone unintended"), tiers sort ascending and cap at 5, and `alert_enqueue()` gained an
+optional additive-recipients parameter (back-compatible; same outbox, same channels, same
+backoff). Hermetic coverage in the reminder suite (section T); the guard pins the tier fn, the
+widened enqueue call, and the fail-closed posture.
+
 ## Follow-up slice (same capability): Microsoft Teams channel
 
 A second bounded 2.2 slice added `'teams'` to the webhook types: `webhook_target_string()`

@@ -236,8 +236,10 @@ function alert_resolve(PDO $pdo, int $alertId, ?float $val, string $now): void
 /**
  * Enqueue an email delivery for an alert event. Recipients are snapshotted from config at enqueue
  * time. No recipients configured => in-app only (nothing queued, alert still shows in the portal).
+ * $extraEmailTo (Phase 2.2 escalation tiers) ADDS recipients for this enqueue only — reminders for
+ * an aged unacked alert widen the audience; the base recipients always stay included.
  */
-function alert_enqueue(PDO $pdo, int $alertId, string $event): void
+function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailTo = []): void
 {
     $a   = cfg('alerts', []);
     $now = gmdate('Y-m-d H:i:s');
@@ -248,6 +250,7 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event): void
     // Email — one row addressed to all recipients (empty list => in-app only, no email row).
     $to = (isset($a['email_to']) && is_array($a['email_to']))
         ? array_values(array_filter(array_map('trim', $a['email_to']), 'strlen')) : [];
+    $to = array_values(array_unique(array_merge($to, array_filter(array_map('trim', $extraEmailTo), 'strlen'))));
     if ($to) {
         $ins->execute([$alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $now]);
     }
