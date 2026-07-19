@@ -24,7 +24,7 @@ $user = require_login();
 $agents = [];
 try {
     $agents = db()->query(
-        'SELECT a.id, a.hostname, a.display_name, a.client_id, a.last_seen_at, a.heartbeat_secs, a.agent_version, c.name AS client_name
+        'SELECT a.id, a.hostname, a.display_name, a.client_id, a.site, a.last_seen_at, a.heartbeat_secs, a.agent_version, c.name AS client_name
            FROM agents a LEFT JOIN clients c ON c.id = a.client_id
           WHERE a.is_archived = 0
           ORDER BY c.name IS NULL, c.name, a.hostname'
@@ -151,6 +151,31 @@ layout_header('NOC', $user);
         ?></td>
         <?php endif; ?>
       </tr>
+      <?php // Per-site drill-down: shown when the client spans more than one site (or a named one).
+            $showSites = count($c['sites']) > 1 || ($c['sites'] !== [] && $c['sites'][0]['site'] !== '(no site)');
+            if ($showSites): foreach ($c['sites'] as $s): ?>
+      <tr class="muted">
+        <td><span class="tag <?= e($healthTag[$s['health']] ?? 'tag') ?>"><?= e(ucfirst($s['health'])) ?></span></td>
+        <td class="muted small" style="padding-left:26px">↳ <?= e($s['site']) ?></td>
+        <td class="muted small"><?= (int)$s['online'] ?>/<?= (int)$s['devices'] ?> online</td>
+        <td class="muted small"><?= $s['offline'] > 0 ? (int)$s['offline'] : '—' ?></td>
+        <td class="muted small"><?php
+            $bits = [];
+            if ($s['alerts_critical'] > 0) $bits[] = (int)$s['alerts_critical'] . ' critical';
+            if ($s['alerts_warning'] > 0)  $bits[] = (int)$s['alerts_warning'] . ' warning';
+            echo $bits ? e(implode(', ', $bits)) : '—';
+        ?></td>
+        <?php if ($k['patch_enabled']): ?>
+        <td class="muted small"><?php
+            $bits = [];
+            if ($s['patch_critical'] > 0)  $bits[] = (int)$s['patch_critical'] . ' critical';
+            if ($s['patch_pending'] > 0)   $bits[] = (int)$s['patch_pending'] . ' pending';
+            if ($s['reboot_pending'] > 0)  $bits[] = (int)$s['reboot_pending'] . ' reboot';
+            echo $bits ? e(implode(', ', $bits)) : '—';
+        ?></td>
+        <?php endif; ?>
+      </tr>
+      <?php endforeach; endif; ?>
     <?php endforeach; ?>
     </tbody>
   </table>

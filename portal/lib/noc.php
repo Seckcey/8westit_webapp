@@ -36,11 +36,14 @@ function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $pat
 
     $clients = [];       // key => aggregate row
     $agentClient = [];   // agent_id => client key
+    $agentSite = [];     // agent_id => [client key, site label]
     $ckey = static fn ($cid) => $cid === null ? 'u' : 'c' . (int)$cid;
 
     foreach ($agents as $a) {
         $cid  = isset($a['client_id']) && $a['client_id'] !== null ? (int)$a['client_id'] : null;
         $k    = $ckey($cid);
+        $site = trim((string)($a['site'] ?? ''));
+        if ($site === '') $site = '(no site)';
         if (!isset($clients[$k])) {
             $clients[$k] = [
                 'client_id' => $cid,
@@ -48,38 +51,64 @@ function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $pat
                 'devices' => 0, 'online' => 0, 'offline' => 0,
                 'alerts_critical' => 0, 'alerts_warning' => 0,
                 'patch_pending' => 0, 'patch_critical' => 0, 'reboot_pending' => 0,
+                'health' => 'ok', 'sites' => [],
+            ];
+        }
+        if (!isset($clients[$k]['sites'][$site])) {
+            $clients[$k]['sites'][$site] = [
+                'site' => $site, 'devices' => 0, 'online' => 0, 'offline' => 0,
+                'alerts_critical' => 0, 'alerts_warning' => 0,
+                'patch_pending' => 0, 'patch_critical' => 0, 'reboot_pending' => 0,
                 'health' => 'ok',
             ];
         }
+        $s =& $clients[$k]['sites'][$site];
         $aid = (int)($a['id'] ?? 0);
         $agentClient[$aid] = $k;
+        $agentSite[$aid] = [$k, $site];
         $clients[$k]['devices']++;
+        $s['devices']++;
         $kpis['devices']++;
-        if (!empty($a['_online'])) { $clients[$k]['online']++; $kpis['online']++; }
-        else                       { $clients[$k]['offline']++; $kpis['offline']++; }
+        if (!empty($a['_online'])) { $clients[$k]['online']++; $s['online']++; $kpis['online']++; }
+        else                       { $clients[$k]['offline']++; $s['offline']++; $kpis['offline']++; }
 
         if ($patchOn && isset($patchFleet[$aid])) {
             $p = $patchFleet[$aid];
-            if ((int)($p['pending_count'] ?? 0) > 0)  { $clients[$k]['patch_pending']++;  $kpis['patch_devices_pending']++; }
-            if ((int)($p['critical_count'] ?? 0) > 0) { $clients[$k]['patch_critical']++; $kpis['patch_devices_critical']++; }
-            if ((int)($p['reboot_pending'] ?? 0) === 1) { $clients[$k]['reboot_pending']++; $kpis['reboot_pending']++; }
+            if ((int)($p['pending_count'] ?? 0) > 0)  { $clients[$k]['patch_pending']++;  $s['patch_pending']++;  $kpis['patch_devices_pending']++; }
+            if ((int)($p['critical_count'] ?? 0) > 0) { $clients[$k]['patch_critical']++; $s['patch_critical']++; $kpis['patch_devices_critical']++; }
+            if ((int)($p['reboot_pending'] ?? 0) === 1) { $clients[$k]['reboot_pending']++; $s['reboot_pending']++; $kpis['reboot_pending']++; }
         }
+        unset($s);
     }
 
     foreach ($alerts as $al) {
         $sev = in_array($al['severity'] ?? '', ['critical', 'warning', 'info'], true) ? $al['severity'] : 'warning';
         $kpis['alerts_' . $sev]++;
-        // Per-client attribution only for agents in the (non-archived) fleet we were handed.
-        $k = $agentClient[(int)($al['agent_id'] ?? 0)] ?? null;
-        if ($k !== null && $sev !== 'info') $clients[$k]['alerts_' . $sev]++;
+        // Per-client/site attribution only for agents in the (non-archived) fleet we were handed.
+        $loc = $agentSite[(int)($al['agent_id'] ?? 0)] ?? null;
+        if ($loc !== null && $sev !== 'info') {
+            $clients[$loc[0]]['alerts_' . $sev]++;
+            $clients[$loc[0]]['sites'][$loc[1]]['alerts_' . $sev]++;
+        }
     }
 
+    $classify = static function (array $row): string {
+        if ($row['alerts_critical'] > 0 || $row['patch_critical'] > 0) return 'critical';
+        if ($row['offline'] > 0 || $row['alerts_warning'] > 0 || $row['patch_pending'] > 0 || $row['reboot_pending'] > 0) return 'warning';
+        return 'ok';
+    };
+    $rank = ['critical' => 0, 'warning' => 1, 'ok' => 2];
     foreach ($clients as &$c) {
-        if ($c['alerts_critical'] > 0 || $c['patch_critical'] > 0) {
-            $c['health'] = 'critical';
-        } elseif ($c['offline'] > 0 || $c['alerts_warning'] > 0 || $c['patch_pending'] > 0 || $c['reboot_pending'] > 0) {
-            $c['health'] = 'warning';
-        }
+        $c['health'] = $classify($c);
+        foreach ($c['sites'] as &$s2) $s2['health'] = $classify($s2);
+        unset($s2);
+        // Sites worst-first, then by name; flatten to a list for stable rendering.
+        $siteRows = array_values($c['sites']);
+        usort($siteRows, static function ($a, $b) use ($rank) {
+            $r = $rank[$a['health']] <=> $rank[$b['health']];
+            return $r !== 0 ? $r : strcasecmp($a['site'], $b['site']);
+        });
+        $c['sites'] = $siteRows;
     }
     unset($c);
 
