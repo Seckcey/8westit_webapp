@@ -49,6 +49,21 @@ test('the hermetic job-mint suite passes', (t) => {
   assert.match(stdout, /PHASE 1\.6\.2 JOB-MINT TESTS PASSED/, stdout);
 });
 
+test('the hermetic dispatch-orchestration suite passes (slice 3)', (t) => {
+  let stdout;
+  try {
+    stdout = execFileSync('php', ['portal/tests/job_dispatch_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (e) {
+    if (e && e.code === 'ENOENT') {
+      if (IN_CI) assert.fail('php is unavailable in CI — the dispatch test must not skip');
+      t.skip('php CLI not available locally');
+      return;
+    }
+    assert.fail(`PHP dispatch test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+  assert.match(stdout, /PHASE 1\.6\.3 DISPATCH TESTS PASSED/, stdout);
+});
+
 /* ── 2. The lib is pure plumbing, fail-closed, and keeps the no-double-run guard. ────────────────── */
 
 test('lib/jobs.php is the one pure, fail-closed mint helper', () => {
@@ -70,38 +85,49 @@ test('lib/jobs.php is the one pure, fail-closed mint helper', () => {
 
 /* ── 3. The routed files consume the helper and carry no raw INSERT anymore. ─────────────────────── */
 
+// Slice 3 moved the RT-first ORCHESTRATION (mint → dispatch → demote/fallback) out of agent.php
+// and tools.php into lib/job_dispatch.php — those two now call mp_job_dispatch_rt() and hold no
+// direct RT mint or demotion at all. The dispatcher is the only place (besides the frozen
+// terminal) where the pre-claimed mint and the guarded demotion live.
 const ROUTED = {
-  'portal/public/agent.php':            { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 9, demotes: true },
-  'portal/lib/tools.php':               { requires: "require_once __DIR__ . '/jobs.php'",        mints: 2, demotes: true },
-  'portal/public/patches_action.php':   { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, demotes: false },
-  'portal/cron/patch_rollout.php':      { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, demotes: false },
-  'portal/public/api/svc/job_create.php': { requires: "require_once __DIR__ . '/../../../lib/jobs.php'", mints: 2, demotes: false },
+  'portal/public/agent.php':            { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 7, dispatches: 1 },
+  'portal/lib/tools.php':               { requires: "require_once __DIR__ . '/job_dispatch.php'",        mints: 0, dispatches: 1 },
+  'portal/public/patches_action.php':   { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
+  'portal/cron/patch_rollout.php':      { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, dispatches: 0 },
+  'portal/public/api/svc/job_create.php': { requires: "require_once __DIR__ . '/../../../lib/jobs.php'", mints: 2, dispatches: 0 },
+  'portal/lib/job_dispatch.php':        { requires: "require_once __DIR__ . '/jobs.php'",        mints: 2, dispatches: 0 },
 };
 
-test('every routed file requires the lib, mints only via mp_job_insert, and demotes only via the helper', () => {
+test('every routed file mints only via the helpers, in the expected counts', () => {
   for (const [rel, want] of Object.entries(ROUTED)) {
     const raw = readN(rel);
     const src = stripPhpComments(raw);   // counts/pins are about CODE, not docblock prose
-    assert.ok(raw.includes(want.requires), `${rel} must require the jobs lib (${want.requires})`);
-    assert.ok(!/INSERT INTO jobs/i.test(src), `${rel} must not hand-inline INSERT INTO jobs anymore`);
+    assert.ok(raw.includes(want.requires), `${rel} must require its lib (${want.requires})`);
+    assert.ok(!/INSERT INTO jobs/i.test(src), `${rel} must not hand-inline INSERT INTO jobs`);
     const mints = (src.match(/mp_job_insert\(/g) || []).length;
     assert.equal(mints, want.mints, `${rel} must call mp_job_insert exactly ${want.mints}× (found ${mints})`);
-    if (want.demotes) {
-      assert.match(src, /mp_job_demote_to_poll\(db\(\), \$jobId\)/, `${rel} must demote via the guarded helper`);
-      assert.ok(!/UPDATE jobs SET status=/i.test(src), `${rel} must not hand-inline the demotion UPDATE`);
-    }
+    const disp = (src.match(/mp_job_dispatch_rt\(/g) || []).length;
+    assert.equal(disp, want.dispatches, `${rel} must call mp_job_dispatch_rt exactly ${want.dispatches}× (found ${disp})`);
+    assert.ok(!/UPDATE jobs SET status=/i.test(src) || rel === 'portal/lib/jobs.php',
+      `${rel} must not hand-inline the demotion UPDATE`);
+  }
+  // The guarded demotion lives ONLY in the dispatcher now (plus the frozen terminal + jobs.php itself).
+  const dispatcher = stripPhpComments(readN('portal/lib/job_dispatch.php'));
+  assert.match(dispatcher, /mp_job_demote_to_poll\(\$pdo, \$jobId\)/, 'the dispatcher must demote via the guarded helper');
+  for (const rel of ['portal/public/agent.php', 'portal/lib/tools.php']) {
+    assert.ok(!/mp_job_demote_to_poll\(/.test(stripPhpComments(readN(rel))),
+      `${rel} must no longer demote directly — the dispatcher owns the fallback`);
   }
 });
 
-test('the RT-first mints stay born-claimed (running + realtime) at each RT call site', () => {
-  const agent = readN('portal/public/agent.php');
-  const tools = readN('portal/lib/tools.php');
+test('the RT-first mint stays born-claimed (running + realtime) where minting still happens', () => {
+  const dispatcher = readN('portal/lib/job_dispatch.php');
   const svc = readN('portal/public/api/svc/job_create.php');
-  for (const [name, src] of [['agent.php', agent], ['tools.php', tools], ['job_create.php', svc]]) {
-    assert.match(src, /mp_job_insert\([^;]*'status' => 'running', 'delivered_via' => 'realtime'/s,
-      `${name} must keep the pre-claimed RT mint (status=running, delivered_via=realtime)`);
-  }
-  // The svc poll mint keeps its explicit queued_at semantics (status queued, via poll).
+  assert.match(dispatcher, /'status' => 'running', 'delivered_via' => 'realtime'/,
+    'the dispatcher must mint pre-claimed for RT (status=running, delivered_via=realtime)');
+  assert.match(dispatcher, /'path' => 'rt_fallback'/, 'the guarded demotion path must survive');
+  assert.match(svc, /mp_job_insert\([^;]*'status' => 'running', 'delivered_via' => 'realtime'/s,
+    'job_create.php must keep the pre-claimed RT mint');
   assert.match(svc, /'status' => 'queued', 'delivered_via' => 'poll'/, 'job_create.php poll mint must stay queued-explicit');
 });
 
