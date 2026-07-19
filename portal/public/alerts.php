@@ -1,10 +1,17 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/alert_reminders.php';   // pure parse — for the truthful escalation-status line
 enforce_https();
 $user = require_login();
 $isAdmin = (($user['role'] ?? '') === 'admin');   // maintenance-window mutations are admin-only (mirrors the server gate)
 $csrf = csrf_token();
+
+// Escalation visibility (Phase 2.2): state the reminder chain's REAL configured state, from the
+// same fail-closed parse the cron uses — never a hardcoded claim. Read-only.
+$alertsCfg = cfg('alerts', []);
+$rcfg = mp_reminder_config(is_array($alertsCfg) ? $alertsCfg : []);
+
 layout_header('Alerts', $user);
 ?>
 <div class="page-head">
@@ -16,6 +23,15 @@ layout_header('Alerts', $user);
   </div>
 </div>
 <p class="page-sub">Problems Milepost noticed, and the rules that decide when to warn you.</p>
+<p class="muted small">
+  <?php if ($rcfg === null): ?>
+    Unacked-alert reminders are <b>off</b> (no <code>alerts.escalation</code> configured) — an open alert notifies once and then waits.
+  <?php else: ?>
+    Unacked-alert reminders are <b>on</b>: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
+    <?= $rcfg['severity'] === 'any' ? 'any severity' : 'critical alerts only' ?><?= count($rcfg['tiers']) > 0 ? ', escalating to ' . count($rcfg['tiers']) . ' additional recipient tier(s) as an alert ages' : '' ?>.
+    Acknowledging an alert stops its reminders.
+  <?php endif; ?>
+</p>
 
 <div class="seg-switched" data-section="alerts">
   <section class="card">
