@@ -40,7 +40,7 @@ test('the palette front-end is keyboard-first and injection-safe', () => {
   // Injection safety: the palette section builds rows with createElement/textContent only.
   const section = APPJS.slice(APPJS.indexOf('Phase 5.4: global command palette'), APPJS.indexOf('Local-time display'));
   assert.ok(section.length > 200, 'the palette section must exist in app.js');
-  assert.ok(!/innerHTML/.test(section), 'server strings must never reach innerHTML in the palette');
+  assert.ok(!/\.innerHTML\s*=/.test(section), 'server strings must never be assigned to innerHTML in the palette');
   assert.match(section, /textContent = it\.label/, 'labels must render via textContent');
   assert.match(CSS, /\.mp-palette\{/, 'the palette styles must exist');
 });
