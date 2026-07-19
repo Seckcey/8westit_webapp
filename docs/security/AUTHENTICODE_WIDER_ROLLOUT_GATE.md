@@ -22,6 +22,14 @@ decisions and the enrollment-delivery mode flip.
 > must never be served through the byte-patched path, and wider rollout still requires the §4 founder
 > decisions. Verify any signed release by its run log marker `SIGN RELEASE OK` plus receipts — never by
 > a green check alone. Guard: `tests/repo/sign_release_workflow.test.js`.
+>
+> **First signed release — PROVEN 2026-07-19:** run `29684322892` (commit `b68e338d…`) signed
+> `EightWestAgent.exe`, `agent-template-lite.msi`, and `agent-template-full.msi` under
+> `CN=8 West Ventures, LLC` (thumbprint `9E9889775CCA07335FD542B60FBBFA69EC329EC3`), RFC 3161
+> timestamped, independently verified; `SIGN RELEASE OK` with per-artifact SHA-256 digests in the run
+> log; receipts + immutable-artifact evidence in the workflow artifact
+> `milepost-signed-release-b68e338d…`. Production still serves the unsigned legacy templates; this
+> release ships only with the future `installer_delivery.mode` flip. **The gate remains CLOSED.**
 
 ---
 
