@@ -196,11 +196,25 @@ test('Production requires RFC 3161 timestamping and rejects SHA-1 / PFX / missin
   // Production refuses to run without a timestamp URL.
   assert.ok(/Production requires -TimestampUrl/i.test(s) && /\/tr\b/.test(s) && /\/td\b/.test(s),
     'Production must require -TimestampUrl and use /tr + /td');
-  // Refuses SHA-1, missing artifacts, byte-patch path, and ArtifactSigning production.
+  // Refuses SHA-1, missing artifacts, and the byte-patch path. ArtifactSigning Production is WIRED
+  // (approved signing sprint, 2026-07-19, Mary + Frankie — the Phase 1C "not wired up" latch was
+  // renegotiated, not silently dropped) but stays fail-closed: the non-secret metadata JSON and the
+  // signing dlib are hard prerequisites, the signer subject must contain the manifest's required
+  // publisher, and the receipt records the REAL provider.
   assert.ok(/SHA-1 is prohibited/i.test(s), 'Production must reject SHA-1');
   assert.ok(/Missing artifact/i.test(s), 'Production must refuse missing artifacts');
   assert.ok(/byte-patched delivery path/i.test(s), 'Production must refuse the byte-patched delivery path');
-  assert.ok(/ArtifactSigning production signing is NOT wired up/i.test(s), 'ArtifactSigning production must be refused in Phase 1C');
+  assert.ok(/ArtifactSigning Production requires -ArtifactSigningMetadataPath/.test(s),
+    'ArtifactSigning Production must hard-require the non-secret metadata JSON');
+  assert.ok(/ArtifactSigning Production requires -TrustedSigningDlibPath/.test(s),
+    'ArtifactSigning Production must hard-require the signing dlib');
+  assert.ok(/does not contain the required publisher/.test(s),
+    'the Production signer subject must be enforced against the manifest publisher');
+  assert.ok(/New-Receipt \$ReceiptPath \$signtool \$Provider 'Production'/.test(s),
+    'the Production receipt must record the REAL provider, never a hardcoded one');
+  // The credential-free posture survives the wiring: no credential parameter sits beside the dlib path.
+  assert.ok(!/\$\w*(ClientSecret|AccessToken|Credential)\w*\s*,/i.test(stripPsComments(s)),
+    'the signer must not gain a credential parameter for ArtifactSigning');
 });
 
 test('verification is mandatory, and timestamp/verification failures are fatal', () => {

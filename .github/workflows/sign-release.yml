@@ -1,0 +1,192 @@
+name: Milepost Release Signing
+
+# =====================================================================================================
+# MANUAL-ONLY release signing (approved signing sprint, 2026-07-19, Mary + Frankie). This workflow is
+# the ONLY place production Authenticode signing happens, and it is deliberately SEPARATE from the
+# test-only .github/workflows/ci.yml and from the production deployment workflow.
+#
+#   - workflow_dispatch ONLY. There is intentionally NO push, pull_request, pull_request_target,
+#     schedule, release, or workflow_run trigger: a release is never signed automatically.
+#   - Runs only from refs/heads/main, only for the exact current main-tip SHA, and only with the
+#     literal confirmation phrase.
+#   - CREDENTIAL-FREE: Azure OIDC federation (job-scoped id-token) through the `milepost-signing`
+#     environment. The six identifiers (tenant/client/subscription + endpoint/account/profile) are
+#     non-secret environment VARIABLES; there is no `secrets.` reference anywhere in this file.
+#     No PFX, no client secret, no key material - the private key never leaves Azure's HSM.
+#   - OUTPUT IS WORKFLOW ARTIFACTS ONLY: signed exe + both signed template MSIs + per-artifact
+#     receipts + the Phase 1D immutable-artifact evidence. This workflow has NO production-server
+#     access: no SSH, no deploy step, nothing is placed on any server. The founders place artifacts
+#     by hand, and ONLY behind the Phase 1D immutable delivery path - a production-signed template
+#     must never be served through the byte-patched legacy mode (the patch breaks the signature).
+#   - Signing is NOT rollout: the wider-rollout gate stays CLOSED, and the `installer_delivery.mode`
+#     flip remains a separate, founder-gated release.
+# =====================================================================================================
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact 40-hex commit to sign. MUST equal the current main tip.'
+        required: true
+        type: string
+      confirmation:
+        description: 'Type exactly: SIGN MILEPOST RELEASE'
+        required: true
+        type: string
+
+# No default permissions; the sign job requests exactly what it needs.
+permissions: {}
+
+# Never sign two releases at once, and never cancel one in flight.
+concurrency:
+  group: milepost-release-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Sign release artifacts (Artifact Signing, OIDC)
+    runs-on: windows-2022
+    environment: milepost-signing
+    timeout-minutes: 45
+    permissions:
+      id-token: write   # OIDC federation to Azure - the only credential mechanism in this workflow
+      contents: read
+    steps:
+      - name: Fail-closed gate (branch, confirmation phrase, exact main tip)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw "REFUSED: this workflow may run only from refs/heads/main (got $env:GITHUB_REF)." }
+          if ($env:CONFIRMATION -cne 'SIGN MILEPOST RELEASE') { throw 'REFUSED: confirmation phrase mismatch. Type exactly: SIGN MILEPOST RELEASE' }
+          if ($env:EXPECTED_SHA -notmatch '^[0-9a-f]{40}$') { throw 'REFUSED: expected_sha must be exactly 40 lowercase hex characters.' }
+          $r = Invoke-RestMethod -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $tip = $r.object.sha
+          if ($tip -ne $env:EXPECTED_SHA) { throw "REFUSED: expected_sha $env:EXPECTED_SHA is not the current main tip ($tip)." }
+          if ($env:GITHUB_SHA -ne $env:EXPECTED_SHA) { throw "REFUSED: the run's own SHA $env:GITHUB_SHA does not equal expected_sha (main moved between dispatch and run)." }
+
+      - name: Preflight - the six signing identifiers must exist as environment VARIABLES
+        shell: pwsh
+        env:
+          AZ_TENANT: ${{ vars.AZURE_TENANT_ID }}
+          AZ_CLIENT: ${{ vars.AZURE_CLIENT_ID }}
+          AZ_SUB: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          TS_ENDPOINT: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          TS_ACCOUNT: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          TS_PROFILE: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($n in @('AZ_TENANT', 'AZ_CLIENT', 'AZ_SUB', 'TS_ENDPOINT', 'TS_ACCOUNT', 'TS_PROFILE')) {
+            $val = [Environment]::GetEnvironmentVariable($n)
+            if ([string]::IsNullOrWhiteSpace($val)) {
+              throw "REFUSED: $n is empty. The milepost-signing environment must define it as a VARIABLE (not a secret) - unlock item (c)."
+            }
+          }
+          if ($env:TS_ENDPOINT -notmatch '^https://') { throw 'REFUSED: TRUSTED_SIGNING_ENDPOINT must be an https URL.' }
+
+      - name: Checkout the approved commit (no persisted credentials)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+
+      - name: Azure OIDC login (federated token only - no secret exists)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install WiX 5.0.2
+        shell: pwsh
+        run: dotnet tool install --global wix --version 5.0.2
+
+      - name: Acquire the Artifact Signing dlib (pinned package version)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '1.0.60'
+          $nupkg = Join-Path $env:RUNNER_TEMP "Microsoft.Trusted.Signing.Client.$ver.nupkg"
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.Trusted.Signing.Client/$ver" -OutFile $nupkg
+          $dir = Join-Path $env:RUNNER_TEMP 'trusted-signing-client'
+          Expand-Archive -LiteralPath $nupkg -DestinationPath $dir -Force
+          $dlib = Join-Path $dir 'bin\x64\Azure.CodeSigning.Dlib.dll'
+          if (-not (Test-Path $dlib)) { throw "Artifact Signing dlib not found after extraction: $dlib" }
+          "MP_DLIB=$dlib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Write the non-secret signing metadata JSON
+        shell: pwsh
+        env:
+          TS_ENDPOINT: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          TS_ACCOUNT: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          TS_PROFILE: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $meta = [ordered]@{
+            Endpoint               = $env:TS_ENDPOINT
+            CodeSigningAccountName = $env:TS_ACCOUNT
+            CertificateProfileName = $env:TS_PROFILE
+            CorrelationId          = "milepost-sign-$env:GITHUB_RUN_ID"
+          }
+          $p = Join-Path $env:RUNNER_TEMP 'artifact-signing-metadata.json'
+          [IO.File]::WriteAllText($p, [string]($meta | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+          "MP_SIGN_META=$p" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build + sign (exe BEFORE packaging, MSIs AFTER; fail-closed pipeline)
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/build-templates.ps1 -Variant Both -SigningMode Production -Provider ArtifactSigning `
+            -ArtifactSigningMetadataPath $env:MP_SIGN_META -TrustedSigningDlibPath $env:MP_DLIB `
+            -TimestampUrl 'http://timestamp.acs.microsoft.com' `
+            -ReceiptDir agent/dist/receipts -BuildCommitSha $env:EXPECTED_SHA
+
+      - name: Independent verify pass (signtool verify /pa /all /v on every artifact)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Verify -Artifact @(
+            'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
+            'agent/dist/templates/agent-template-lite.msi',
+            'agent/dist/templates/agent-template-full.msi'
+          )
+
+      - name: Immutable-artifact evidence (portal-schema anchored, per signed template)
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/signing/New-ImmutableArtifactEvidence.ps1 -TemplatesDir agent/dist/templates `
+            -OutPath agent/dist/templates/immutable-artifact-evidence.json -BuildCommitSha $env:EXPECTED_SHA
+
+      - name: Release summary (log markers + digests)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in @('agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
+                           'agent/dist/templates/agent-template-lite.msi',
+                           'agent/dist/templates/agent-template-full.msi')) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host ("ARTIFACT {0}  sha256={1}" -f (Split-Path $f -Leaf), $h)
+          }
+          Write-Host 'SIGN RELEASE OK - every artifact signed, timestamped, and verified; receipts + evidence emitted.'
+          Write-Host 'Nothing was deployed or published: signed templates are for the Phase 1D immutable delivery path'
+          Write-Host 'only, and the wider-rollout gate stays CLOSED.'
+
+      - name: Upload signed artifacts + receipts + evidence (workflow artifact only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: milepost-signed-release-${{ inputs.expected_sha }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe
+            agent/dist/templates/agent-template-lite.msi
+            agent/dist/templates/agent-template-full.msi
+            agent/dist/templates/immutable-artifact-evidence.json
+            agent/dist/receipts/

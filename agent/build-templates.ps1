@@ -18,10 +18,14 @@
     * SigningMode None       - current dogfood behaviour, unchanged.
     * SigningMode Test       - signs with an in-store certificate (e.g. ephemeral) to validate the
                                pipeline. These signed templates are NOT for the byte-patched portal path.
-    * SigningMode Production - REFUSED here. The templates feed the byte-patching delivery path, which is
-                               incompatible with signing. Production-signed immutable MSIs ship enrollment
-                               via `msiexec ENROLLKEY=<key>` and require the enrollment-delivery migration
-                               (a later, separately approved sprint). The wider-rollout gate stays CLOSED.
+    * SigningMode Production - real signing (approved signing sprint, 2026-07-19, Mary + Frankie).
+                               Fail-closed: receipts are mandatory (-ReceiptDir), timestamping is
+                               mandatory, and the output is for the Phase 1D IMMUTABLE delivery path
+                               ONLY (`msiexec ENROLLKEY=<key>`; `installer_delivery.mode='immutable'`).
+                               A production-signed template must NEVER be served through the byte-patched
+                               legacy path - download.php's placeholder patch would break the signature.
+                               Flipping the delivery mode is a separate, founder-gated release, and the
+                               wider-rollout gate stays CLOSED regardless of signing.
 
   Signing order when enabled: build agent -> sign EightWestAgent.exe -> WiX package -> placeholder sanity
   -> sign MSI -> verify -> versioned copies FROM the signed MSI. No byte change occurs after MSI signing.
@@ -34,7 +38,12 @@ param(
   [ValidateSet('CertificateStore', 'ArtifactSigning')] [string]$Provider = 'CertificateStore',
   [string]$CertificateThumbprint,
   [string]$TimestampUrl,
-  [string]$ArtifactSigningMetadataPath
+  [string]$ArtifactSigningMetadataPath,
+  # ArtifactSigning Production: the Azure Artifact Signing SignTool dlib (no credential - OIDC is ambient).
+  [string]$TrustedSigningDlibPath,
+  # Production: directory receiving one signing receipt per artifact (mandatory in Production).
+  [string]$ReceiptDir,
+  [string]$BuildCommitSha = ''
 )
 
 $ErrorActionPreference = "Stop"
@@ -54,16 +63,17 @@ $rdSha   = "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2"
 $placeholder = "8WESTIT-ENROLLKEY-PLACEHOLDER-" + ("0" * (64 - "8WESTIT-ENROLLKEY-PLACEHOLDER-".Length))
 if ($placeholder.Length -ne 64) { throw "Placeholder must be 64 chars (is $($placeholder.Length))." }
 
-# -- Production is refused: the template path is byte-patched and incompatible with signing. --
+# -- Production signing (approved signing sprint, 2026-07-19): allowed, fail-closed, IMMUTABLE-DELIVERY
+#    ONLY. A production-signed template must NEVER be served through the byte-patched legacy path
+#    (portal/public/download.php mutates the ENROLLKEY placeholder, which would break the signature).
+#    Signed templates ship only via the Phase 1D immutable delivery ('msiexec ENROLLKEY=<64-hex-key>');
+#    flipping installer_delivery.mode is a separate, founder-gated release. The wider-rollout gate stays
+#    CLOSED regardless of signing. Receipts are mandatory so every Production run leaves evidence.
 if ($SigningMode -eq 'Production') {
-  throw @"
-SigningMode Production is refused for the installer TEMPLATES.
-The portal serves these templates and byte-patches the ENROLLKEY placeholder (portal/public/download.php),
-which invalidates any Authenticode signature. Production-signed immutable MSIs must deliver enrollment via
-'msiexec ENROLLKEY=<64-hex-key>' instead, which requires the enrollment-delivery migration (a later,
-separately approved sprint). The wider-rollout gate remains CLOSED. Use -SigningMode Test to validate the
-signing pipeline, or agent/signing/Test-AuthenticodeReadiness.ps1 for the ephemeral end-to-end proof.
-"@
+  if ([string]::IsNullOrWhiteSpace($ReceiptDir)) { throw "SigningMode Production requires -ReceiptDir (signing receipts are mandatory)." }
+  New-Item -ItemType Directory -Force -Path $ReceiptDir | Out-Null
+  Write-Host "==> PRODUCTION signing build. Output templates are for the IMMUTABLE delivery path only -" -ForegroundColor Yellow
+  Write-Host "    never for the byte-patched legacy path. The wider-rollout gate stays CLOSED." -ForegroundColor Yellow
 }
 
 $signing = $SigningMode -ne 'None'
@@ -78,6 +88,23 @@ foreach ($cmd in @("dotnet", "wix")) {
 if ($signing -and $Provider -eq 'CertificateStore' -and [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
   throw "SigningMode $SigningMode with CertificateStore requires -CertificateThumbprint."
 }
+if ($signing -and $Provider -eq 'ArtifactSigning' -and [string]::IsNullOrWhiteSpace($ArtifactSigningMetadataPath)) {
+  throw "SigningMode $SigningMode with ArtifactSigning requires -ArtifactSigningMetadataPath."
+}
+
+# One place builds the signer's argument set, so every call site passes the same fail-closed surface.
+# ($sargs, not $args: $args is a PowerShell automatic variable and must not be assigned.)
+function Invoke-MilepostSigner([string]$ArtifactPath, [string]$ReceiptName) {
+  $sargs = @{ Mode = $SigningMode; Provider = $Provider; Artifact = $ArtifactPath }
+  if ($CertificateThumbprint)       { $sargs.CertificateThumbprint = $CertificateThumbprint }
+  if ($TimestampUrl)                { $sargs.TimestampUrl = $TimestampUrl }
+  if ($ArtifactSigningMetadataPath) { $sargs.ArtifactSigningMetadataPath = $ArtifactSigningMetadataPath }
+  if ($TrustedSigningDlibPath)      { $sargs.TrustedSigningDlibPath = $TrustedSigningDlibPath }
+  if ($BuildCommitSha)              { $sargs.BuildCommitSha = $BuildCommitSha }
+  if ($ReceiptDir)                  { $sargs.ReceiptPath = (Join-Path $ReceiptDir $ReceiptName) }
+  & $signer @sargs
+  if ($LASTEXITCODE -ne 0) { throw "Signing $ArtifactPath failed." }
+}
 
 Write-Host "==> Building agent ($Configuration)" -ForegroundColor Cyan
 dotnet build $proj -c $Configuration --nologo
@@ -89,9 +116,7 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 # -- STEP: sign the first-party executable BEFORE packaging (so the MSI packages the signed exe). --
 if ($signing) {
   Write-Host "==> [$SigningMode] Signing EightWestAgent.exe before packaging" -ForegroundColor Cyan
-  & $signer -Mode $SigningMode -Provider $Provider -CertificateThumbprint $CertificateThumbprint `
-    -TimestampUrl $TimestampUrl -ArtifactSigningMetadataPath $ArtifactSigningMetadataPath -Artifact $agentExe
-  if ($LASTEXITCODE -ne 0) { throw "Signing EightWestAgent.exe failed." }
+  Invoke-MilepostSigner -ArtifactPath $agentExe -ReceiptName 'receipt-agent-exe.json'
 }
 
 # -- RustDesk bundle - ONLY for full/both. A Lite-only build must NOT download RustDesk. --
@@ -148,15 +173,19 @@ foreach ($m in $builtMsis) {
 # -- STEP: sign each MSI AFTER packaging, then verify. No byte change occurs after this point. --
 if ($signing) {
   foreach ($m in $builtMsis) {
-    Write-Host "==> [$SigningMode] Signing MSI $(Split-Path $m -Leaf) after packaging" -ForegroundColor Cyan
-    & $signer -Mode $SigningMode -Provider $Provider -CertificateThumbprint $CertificateThumbprint `
-      -TimestampUrl $TimestampUrl -ArtifactSigningMetadataPath $ArtifactSigningMetadataPath -Artifact $m
-    if ($LASTEXITCODE -ne 0) { throw "Signing $m failed." }
+    $leaf = Split-Path $m -Leaf
+    Write-Host "==> [$SigningMode] Signing MSI $leaf after packaging" -ForegroundColor Cyan
+    Invoke-MilepostSigner -ArtifactPath $m -ReceiptName ("receipt-" + [IO.Path]::GetFileNameWithoutExtension($leaf) + ".json")
     & $signer -Mode Verify -Artifact $m
     if ($LASTEXITCODE -ne 0) { throw "Verification of $m failed." }
   }
-  Write-Host "    NOTE: signed templates are for pipeline validation only. They are NOT for the byte-patched" -ForegroundColor Yellow
-  Write-Host "    portal delivery path (download.php would mutate them and break the signature)." -ForegroundColor Yellow
+  if ($SigningMode -eq 'Test') {
+    Write-Host "    NOTE: Test-signed templates are for pipeline validation only. They are NOT for the byte-patched" -ForegroundColor Yellow
+    Write-Host "    portal delivery path (download.php would mutate them and break the signature)." -ForegroundColor Yellow
+  } else {
+    Write-Host "    PRODUCTION-SIGNED templates: Phase 1D immutable delivery only (msiexec ENROLLKEY=<key>)." -ForegroundColor Yellow
+    Write-Host "    Never place them behind the byte-patched legacy mode - the patch would break the signature." -ForegroundColor Yellow
+  }
 }
 
 # -- Version-stamped COPIES, made AFTER signing so the embedded signature is preserved byte-for-byte. --
