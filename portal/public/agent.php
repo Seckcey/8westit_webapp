@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/winget.php';
@@ -51,13 +52,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $delivered = false;
             if (rt_enabled() && rt_agent_online($id)) {
                 // Mint the row already claimed for RT so the 60s poller (status=queued) can't grab it.
-                $ins = db()->prepare(
-                    'INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at,
-                        picked_at, delivered_via)
-                     VALUES (?,?,?,?,\'running\',NOW(),NOW(),\'realtime\')'
-                );
-                $ins->execute([$id, $user['id'], $type, $payload]);
-                $jobId = (int) db()->lastInsertId();
+                $jobId = mp_job_insert(db(), $id, (int)$user['id'], $type, $payload,
+                    ['status' => 'running', 'delivered_via' => 'realtime']);
 
                 $res = rt_dispatch_command($id, $jobId, $type, $payload);
                 if (!empty($res['delivered'])) {
@@ -66,10 +62,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
                 } else {
                     // Backend accepted us but couldn't deliver (agent dropped): drop back to polling.
-                    db()->prepare(
-                        'UPDATE jobs SET status=\'queued\', picked_at=NULL, delivered_via=\'poll\'
-                          WHERE id=? AND status=\'running\''
-                    )->execute([$jobId]);
+                    mp_job_demote_to_poll(db(), $jobId);
                     audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job=$jobId");
                     $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
                     $delivered = true; // job already created; skip the plain insert below
@@ -77,10 +70,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
 
             if (!$delivered) {
-                $ins = db()->prepare(
-                    'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)'
-                );
-                $ins->execute([$id, $user['id'], $type, $payload]);
+                mp_job_insert(db(), $id, (int)$user['id'], $type, $payload);
                 audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll");
                 $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
             }
@@ -121,8 +111,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     } elseif ($action === 'patch_scan') {
         // On-demand Windows Update scan (read-only; login-only). Queued job the agent runs at check-in.
-        db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_scan\',\'\')')
-            ->execute([$id, $user['id']]);
+        mp_job_insert(db(), $id, (int)$user['id'], 'patch_scan', '');
         audit((int)$user['id'], $id, 'patch_scan', '');
         $_SESSION['mp_flash'] = ['ok', 'Windows Update scan queued — results appear within a minute.'];
     } elseif ($action === 'patch_install') {
@@ -134,8 +123,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$kbs) {
                 $_SESSION['mp_flash'] = ['err', 'No updates selected.'];
             } else {
-                db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_install\',?)')
-                    ->execute([$id, $user['id'], implode(',', $kbs)]);
+                mp_job_insert(db(), $id, (int)$user['id'], 'patch_install', implode(',', $kbs));
                 audit((int)$user['id'], $id, 'patch_install', count($kbs) . ' KBs: ' . implode(',', $kbs));
                 $_SESSION['mp_flash'] = ['ok', count($kbs) . ' update(s) queued to install — this can take several minutes. Use "Scan now" afterward to refresh.'];
             }
@@ -150,16 +138,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$kbs) {
                 $_SESSION['mp_flash'] = ['err', 'No updates selected.'];
             } else {
-                db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_rollback\',?)')
-                    ->execute([$id, $user['id'], implode(',', $kbs)]);
+                mp_job_insert(db(), $id, (int)$user['id'], 'patch_rollback', implode(',', $kbs));
                 audit((int)$user['id'], $id, 'patch_rollback', count($kbs) . ' KBs: ' . implode(',', $kbs));
                 $_SESSION['mp_flash'] = ['ok', count($kbs) . ' update(s) queued to roll back — best-effort (some may not be reversible). Use "Scan now" afterward to refresh.'];
             }
         }
     } elseif ($action === 'winget_scan') {
         // On-demand winget upgrade scan (read-only; login-only). Queued job the agent runs at check-in.
-        db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'winget_scan\',\'\')')
-            ->execute([$id, $user['id']]);
+        mp_job_insert(db(), $id, (int)$user['id'], 'winget_scan', '');
         audit((int)$user['id'], $id, 'winget_scan', '');
         $_SESSION['mp_flash'] = ['ok', 'App update scan queued — results appear within a minute.'];
     } elseif ($action === 'winget_install') {
@@ -171,8 +157,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$ids) {
                 $_SESSION['mp_flash'] = ['err', 'No apps selected.'];
             } else {
-                db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'winget_install\',?)')
-                    ->execute([$id, $user['id'], implode(',', $ids)]);
+                mp_job_insert(db(), $id, (int)$user['id'], 'winget_install', implode(',', $ids));
                 audit((int)$user['id'], $id, 'winget_install', count($ids) . ' apps: ' . implode(',', $ids));
                 $_SESSION['mp_flash'] = ['ok', count($ids) . ' app upgrade(s) queued — this runs in the background. Use "Scan now" afterward to refresh.'];
             }
@@ -191,8 +176,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 . ' — credential repair needs agent ' . rustdesk_agent_min_version()
                 . ' or newer. Update the Milepost agent on this computer first, then repair.'];
         } else {
-            db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'rustdesk_refresh\',\'\')')
-                ->execute([$id, $user['id']]);
+            mp_job_insert(db(), $id, (int)$user['id'], 'rustdesk_refresh', '');
             audit((int)$user['id'], $id, 'rustdesk_repair', '');
             $_SESSION['mp_flash'] = ['ok', 'Credential repair queued — the endpoint sets and verifies a new password on its next check-in.'];
         }
@@ -221,8 +205,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             } else {
                 $payload = json_encode(['version' => $tv, 'url' => $url, 'sha256' => $sha], JSON_UNESCAPED_SLASHES);
                 try {
-                    db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'rustdesk_update\',?)')
-                        ->execute([$id, $user['id'], $payload]);
+                    mp_job_insert(db(), $id, (int)$user['id'], 'rustdesk_update', $payload);
                     audit((int)$user['id'], $id, 'rustdesk_update', 'target=' . $tv);
                     $_SESSION['mp_flash'] = ['ok', 'RustDesk update to ' . $tv . ' queued — hash-verified, credentials preserved (requires agent 1.6.0+).'];
                 } catch (PDOException $e) {

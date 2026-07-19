@@ -24,6 +24,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/alerts.php';   // maintenance_active_for_agent() + mw_is_active_now()
+require_once __DIR__ . '/../lib/jobs.php';     // mp_job_insert() — the canonical jobs-row mint
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 if (!patch_enabled()) { $line('patch disabled — nothing to do.'); exit(0); }
@@ -124,12 +125,10 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
         $appPayload = implode(',', $apps);
         $installJob = null; $wingetJob = null;
         if ($kbs) {
-            $pdo->prepare("INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,NULL,'patch_install',?)")->execute([$aid, $kbPayload]);
-            $installJob = (int)$pdo->lastInsertId();
+            $installJob = mp_job_insert($pdo, $aid, null, 'patch_install', $kbPayload);
         }
         if ($apps) {
-            $pdo->prepare("INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,NULL,'winget_install',?)")->execute([$aid, $appPayload]);
-            $wingetJob = (int)$pdo->lastInsertId();
+            $wingetJob = mp_job_insert($pdo, $aid, null, 'winget_install', $appPayload);
         }
         $pdo->prepare("UPDATE patch_rollout_targets SET state='installing', install_job_id=?, winget_job_id=?, kb_list=?, app_list=?, attempts=attempts+1 WHERE id=?")
             ->execute([$installJob, $wingetJob, $kbPayload, $appPayload, $tid]);
@@ -216,8 +215,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $graceOk     = $installDone === 0 || ($nowTs >= $installDone + $graceMin * 60);
             $canBoot     = ($policy === 'force') || rollout_in_window($pdo, $ro, $aid, $nowTs);
             if ($graceOk && $canBoot && rollout_online($pdo, $aid, $nowTs)) {
-                $pdo->prepare("INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,NULL,'restart','')")->execute([$aid]);
-                $pdo->prepare('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?')->execute([(int)$pdo->lastInsertId(), $tid]);
+                $rebootJob = mp_job_insert($pdo, $aid, null, 'restart', '');
+                $pdo->prepare('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?')->execute([$rebootJob, $tid]);
             }
             return;   // wait for grace / window / reboot to clear reboot_pending
         }
