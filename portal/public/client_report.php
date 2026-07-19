@@ -1,0 +1,237 @@
+<?php
+/**
+ * Milepost — Phase 8.2 slice: per-client executive report (READ-ONLY).
+ *
+ * Print-friendly period summary for ONE client — fleet/online, telemetry coverage, alert
+ * statistics (incl. MTTR), patch compliance, and a per-device appendix. Reads existing tables
+ * only (clients/agents, alerts, agent_patch_status via patch_fleet(), agent_metric_rollup);
+ * writes nothing, triggers nothing, and exposes no raw internals — aggregates and device names
+ * only. This is an OPERATOR page (staff session): it is NOT a customer portal, and it grants
+ * Mission Control nothing.
+ *
+ * All numbers fold through the PURE mp_client_report() (lib/client_report.php), which the
+ * hermetic suite proves — including the fail-closed cross-client row isolation.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/client_dashboard.php';
+require_once __DIR__ . '/../lib/client_report.php';
+
+enforce_https();
+$user = require_login();
+
+/** Neutral 404 — same posture as client.php: invalid, unknown, and archived are identical. */
+function report_unavailable(array $user): void
+{
+    http_response_code(404);
+    layout_header('Report unavailable', $user, false);
+    echo '<div class="mp-panel is-info"><div class="mp-panel-title">This report is unavailable.</div>'
+       . '<div class="mp-panel-sub muted">The client does not exist or cannot be shown.</div></div>';
+    layout_footer();
+    exit;
+}
+
+$rawQuery = array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY_STRING'] : null;
+$clientId = client_dashboard_requested_id($_GET, $rawQuery);
+if ($clientId === null) report_unavailable($user);
+$client = client_dashboard_find_client(db(), $clientId);
+if ($client === null) report_unavailable($user);
+
+// Range is a strict whitelist — anything else silently becomes the default.
+$days = 30;
+if (isset($_GET['range'])) {
+    $rq = (string)$_GET['range'];
+    if ($rq === '7' || $rq === '30' || $rq === '90') $days = (int)$rq;
+}
+$now = time();
+$fromUtc = gmdate('Y-m-d H:i:s', $now - $days * 86400);
+
+// --- Gather (every query fails soft to [] — the lib reports honest ambiguity, not fake zeros). ---
+$agents = [];
+try {
+    $st = db()->prepare(
+        'SELECT id, hostname, display_name, site, last_seen_at, heartbeat_secs, agent_version
+           FROM agents WHERE client_id = ? AND is_archived = 0 ORDER BY hostname'
+    );
+    $st->execute([$clientId]);
+    $agents = $st->fetchAll();
+} catch (Throwable $e) { $agents = []; }
+
+$ids = array_map(static fn ($r) => (int)$r['id'], $agents);
+$live = rt_enabled() ? rt_presence($ids) : [];
+foreach ($agents as $i => $r) $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
+
+$alerts = [];
+$covRows = [];
+if ($ids !== []) {
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    try {
+        $st = db()->prepare(
+            "SELECT agent_id, severity, status, rule_key, opened_at, resolved_at
+               FROM alerts WHERE agent_id IN ($ph) AND opened_at >= ?"
+        );
+        $st->execute([...$ids, $fromUtc]);
+        $alerts = $st->fetchAll();
+    } catch (Throwable $e) { $alerts = []; }
+    try {
+        /* bucket MUST be the enum value 'hour' and the metric key 'cpu' — the canonical literals the
+           telemetry resolver, noc_data.php and metrics_history.php use (guard-pinned). */
+        $st = db()->prepare(
+            "SELECT agent_id, COUNT(DISTINCT bucket_at) AS hours
+               FROM agent_metric_rollup
+              WHERE bucket = 'hour' AND metric_key = 'cpu' AND agent_id IN ($ph) AND bucket_at >= ?
+           GROUP BY agent_id"
+        );
+        $st->execute([...$ids, $fromUtc]);
+        $covRows = $st->fetchAll();
+    } catch (Throwable $e) { $covRows = []; }
+}
+
+$patchFleet = patch_fleet($clientId);
+$report = mp_client_report(
+    ['id' => $clientId, 'name' => (string)$client['name']],
+    $agents, $alerts, $patchFleet, $covRows,
+    ['now' => $now, 'days' => $days, 'patch_on' => patch_enabled()]
+);
+
+$f  = $report['fleet'];
+$al = $report['alerts'];
+$pt = $report['patch'];
+$cv = $report['coverage'];
+$fmtN = static fn ($v, string $suffix = '') => $v === null ? '—' : number_format((float)$v, 1) . $suffix;
+
+layout_header('Report · ' . (string)$client['name'], $user, false);
+?>
+<style media="print">
+  .topbar, .foot, .no-print { display: none !important; }
+  body { background: #fff; }
+  .card { break-inside: avoid; }
+</style>
+<div class="page-head">
+  <h2><?= e((string)$client['name']) ?> — Executive report</h2>
+  <div class="stat-pills no-print">
+    <?php foreach ([7 => '7 days', 30 => '30 days', 90 => '90 days'] as $d => $label): ?>
+      <?php if ($d === $days): ?>
+        <span class="pill"><b><?= e($label) ?></b></span>
+      <?php else: ?>
+        <a class="pill" href="client_report.php?id=<?= (int)$clientId ?>&amp;range=<?= (int)$d ?>"><?= e($label) ?></a>
+      <?php endif; ?>
+    <?php endforeach; ?>
+    <button type="button" class="pill" id="mp-print-btn">Print / PDF</button>
+    <a class="pill" href="client.php?id=<?= (int)$clientId ?>">Live board</a>
+  </div>
+</div>
+<p class="page-sub">Last <?= (int)$days ?> days · generated <?= e(gmdate('Y-m-d H:i', $report['generated_ts'])) ?> UTC · Milepost by 8 West IT</p>
+
+<?php if ($f['devices'] === 0): ?>
+  <div class="mp-panel is-info">
+    <div class="mp-panel-title">No devices to report on.</div>
+    <div class="mp-panel-sub muted">This client has no active devices — or the device reader was
+      temporarily unavailable. An empty report cannot tell those apart, and is never proof of health.</div>
+  </div>
+<?php else: ?>
+
+<section class="card">
+  <h3>Fleet</h3>
+  <div class="stat-pills">
+    <span class="pill"><b><?= (int)$f['devices'] ?></b> devices</span>
+    <span class="pill"><b><?= (int)$f['online'] ?></b> online now</span>
+    <span class="pill<?= $f['offline'] > 0 ? ' pill-off' : '' ?>"><b><?= (int)$f['offline'] ?></b> offline now</span>
+    <span class="pill"><b><?= (int)$f['sites'] ?></b> site<?= $f['sites'] === 1 ? '' : 's' ?></span>
+  </div>
+  <p class="muted small">Agent versions:
+    <?php $parts = []; foreach ($f['versions'] as $ver => $n) { $parts[] = e($ver) . ' × ' . (int)$n; } ?>
+    <?= $parts !== [] ? implode(' · ', $parts) : '—' ?><?= $f['version_unknown'] > 0 ? ' · ' . (int)$f['version_unknown'] . ' not reported' : '' ?>
+  </p>
+</section>
+
+<section class="card">
+  <h3>Telemetry coverage</h3>
+  <?php if (!$cv['available']): ?>
+    <p class="muted small">Telemetry coverage is not available for this period — rollups may be off,
+      the reporting job unavailable, or nothing reported yet. Absence of telemetry is not proof of
+      downtime (and cannot tell those causes apart).</p>
+  <?php else: ?>
+    <div class="stat-pills">
+      <span class="pill"><b><?= e($fmtN($cv['pct'], '%')) ?></b> of expected hourly telemetry present</span>
+      <span class="pill"><b><?= (int)$cv['devices_full'] ?></b> full</span>
+      <span class="pill"><b><?= (int)$cv['devices_partial'] ?></b> partial</span>
+      <span class="pill<?= $cv['devices_none'] > 0 ? ' pill-off' : '' ?>"><b><?= (int)$cv['devices_none'] ?></b> none</span>
+    </div>
+    <p class="muted small">Coverage is telemetry <em>presence</em> (<?= (int)$cv['expected_hours'] ?> expected
+      hourly buckets per device), not uptime: a device enrolled mid-period shows lower coverage without
+      having been down.</p>
+  <?php endif; ?>
+</section>
+
+<section class="card">
+  <h3>Alerts (opened in period)</h3>
+  <div class="stat-pills">
+    <span class="pill"><b><?= (int)$al['opened'] ?></b> opened</span>
+    <span class="pill<?= $al['critical'] > 0 ? ' pill-off' : '' ?>"><b><?= (int)$al['critical'] ?></b> critical</span>
+    <span class="pill"><b><?= (int)$al['warning'] ?></b> warning</span>
+    <span class="pill"><b><?= (int)$al['resolved'] ?></b> resolved</span>
+    <span class="pill"><b><?= (int)$al['still_open'] ?></b> still open</span>
+  </div>
+  <p class="muted small">Mean time to resolve: <b><?= e($fmtN($al['mttr_minutes'], ' min')) ?></b>
+    (resolved alerts with both timestamps only<?= $al['mttr_minutes'] === null ? '; none in this period' : '' ?>).</p>
+  <?php if ($al['top_rules'] !== []): ?>
+    <table class="grid mini">
+      <thead><tr><th>Most frequent alert rules</th><th>Count</th></tr></thead>
+      <tbody>
+      <?php foreach ($al['top_rules'] as $tr): ?>
+        <tr><td><?= e($tr['rule_key']) ?></td><td class="muted small"><?= (int)$tr['count'] ?></td></tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php endif; ?>
+</section>
+
+<section class="card">
+  <h3>Patch compliance</h3>
+  <?php if (empty($pt['enabled'])): ?>
+    <p class="muted small">Patch reporting is not enabled — no compliance numbers are available
+      (unavailable is not the same as compliant).</p>
+  <?php elseif ($pt['reporting'] === 0): ?>
+    <p class="muted small">No device reported patch status in this period — reporting may be off or
+      the devices have not scanned yet. This cannot tell those apart and is never proof of compliance.</p>
+  <?php else: ?>
+    <div class="stat-pills">
+      <span class="pill"><b><?= (int)$pt['reporting'] ?></b> reporting</span>
+      <span class="pill"><b><?= (int)$pt['compliant'] ?></b> fully patched</span>
+      <span class="pill"><b><?= (int)$pt['devices_pending'] ?></b> with pending updates</span>
+      <span class="pill<?= $pt['devices_critical'] > 0 ? ' pill-off' : '' ?>"><b><?= (int)$pt['devices_critical'] ?></b> with critical</span>
+      <span class="pill"><b><?= (int)$pt['reboot_pending'] ?></b> awaiting reboot</span>
+    </div>
+    <p class="muted small">Average compliance across reporting devices: <b><?= e($fmtN($pt['avg_compliance'], '%')) ?></b>.</p>
+  <?php endif; ?>
+</section>
+
+<section class="card">
+  <h3>Devices</h3>
+  <table class="grid mini">
+    <thead><tr><th>Computer</th><th>Site</th><th>Status</th><th>Agent</th><th>Pending updates</th></tr></thead>
+    <tbody>
+    <?php foreach ($agents as $a): $aid = (int)$a['id']; $p = $patchFleet[$aid] ?? null; ?>
+      <tr>
+        <td><a href="agent.php?id=<?= $aid ?>"><?= e((string)($a['display_name'] ?: $a['hostname'])) ?></a></td>
+        <td class="muted small"><?= e(trim((string)($a['site'] ?? '')) !== '' ? (string)$a['site'] : '—') ?></td>
+        <td><?php if (!empty($a['_online'])): ?><span class="tag tag-done">Online</span><?php else: ?><span class="tag">Offline</span><?php endif; ?></td>
+        <td class="muted small"><?= e(trim((string)($a['agent_version'] ?? '')) !== '' ? (string)$a['agent_version'] : '—') ?></td>
+        <td class="muted small"><?= $p !== null ? (int)($p['pending_count'] ?? 0) : '—' ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+</section>
+
+<?php endif; ?>
+<script>
+  (function () {
+    var b = document.getElementById('mp-print-btn');
+    if (b) b.addEventListener('click', function () { window.print(); });
+  })();
+</script>
+<?php layout_footer();

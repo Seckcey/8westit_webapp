@@ -37,6 +37,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `automation_closeout.php` | session-page | Read-only Phase 4A.6 review closeout surface. |
 | `automation_review.php` | session-page | Read-only Phase 4A.3 automation safety inventory. |
 | `client.php` | session-page | Accepted client-dashboard route (see the Mission Control read contract). |
+| `client_report.php` | session-page | Per-client executive report (read-only period summary; print-friendly; operator-facing). |
 | `clients.php` | session-page | Client management. |
 | `deploy.php` | session-page | Agent deployment page (installer generation / enrollment flow). |
 | `enroll-keys.php` | session-page | Enrollment-key management (staff; key values are the sensitive output). |
