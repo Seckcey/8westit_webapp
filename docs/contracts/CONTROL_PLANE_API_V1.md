@@ -38,6 +38,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `client.php` | session-page | Accepted client-dashboard route (see the Mission Control read contract). |
 | `clients.php` | session-page | Client management. |
 | `deploy.php` | session-page | Agent deployment page (installer generation / enrollment flow). |
+| `enroll-keys.php` | session-page | Enrollment-key management (staff; key values are the sensitive output). |
 | `index.php` | session-page | Fleet dashboard. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
@@ -50,7 +51,6 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
-| `enroll-keys.php` | session-page-admin | Enrollment-key management. |
 | `policies.php` | session-page-admin | Policy & device-group authoring (Phase 1F.2). |
 | `policy_preview.php` | session-page-admin | Read-only effective-policy preview (Phase 1F.1). |
 | `users.php` | session-page-admin | User management. |
