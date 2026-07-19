@@ -80,7 +80,15 @@ environment exists with `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_SUBSCRIPT
 > ahead of the sprint in the publisher-legal-entity PR.
 >
 > **(a) RECEIVED — 2026-07-19, verbatim: "Mary and Frankie approve the signing sprint."**
-> Outstanding: **(c)** the environment confirmation only. When (c) is confirmed, dispatch
-> `sign-release.yml` from `main` with the current main-tip SHA and the confirmation phrase
-> `SIGN MILEPOST RELEASE`; verify by the `SIGN RELEASE OK` log marker + receipts in the run's
-> workflow artifact.
+> **(c) SATISFIED — 2026-07-19:** the `milepost-signing` environment holds the six variables and the
+> federated credential (scoped to the environment after an initial `milepost-production` mis-scope
+> was corrected in place).
+>
+> **EXECUTED — 2026-07-19: the first signed release exists.** Run `29684322892` (commit
+> `b68e338d…`): exe + both template MSIs signed under `CN=8 West Ventures, LLC`
+> (thumbprint `9E9889775CCA07335FD542B60FBBFA69EC329EC3`), timestamped, verified, `SIGN RELEASE OK`;
+> receipts + immutable-artifact evidence in the workflow artifact (founder-downloaded). The shakeout
+> fixed three real defects en route: the leaf-vs-root verify-evidence parser (PR #73), the WiX Util
+> extension missing on fresh runners (PR #74), and the manifest publisher substring that predated the
+> issued subject (PR #70). Production installers remain the unsigned legacy templates until the
+> `installer_delivery.mode` flip; the wider-rollout gate stays CLOSED.
