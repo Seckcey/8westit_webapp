@@ -1,0 +1,92 @@
+# `service_secret` Rotation — Operator Runbook (PROCEDURE ONLY)
+
+**Status: runbook only. Nothing here has been executed.** Executing this rotation is a
+founder-authorized production action (secret rotation is explicitly approval-gated in `CLAUDE.md`),
+and it is **blocked** until its prerequisite is met. This document exists so that the moment the
+blocker clears, the rotation is a checklist, not a research project. It de-risks prerequisite **P3**
+of [`../V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](../V1_0_RELEASE_BOUNDARY_PROPOSAL.md).
+
+Context: the 2026-07 public-backup exposure
+([`INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md))
+compromised `service_secret` — the symmetric HMAC secret guarding the portal's `/api/svc/*`
+endpoints, including job creation (remote command execution). It is the only remotely exploitable
+compromised secret and remains **NOT ROTATED**.
+
+## 0. The prerequisite (unchanged, still open)
+
+**The realtime host must be identified and its access authorized first.** Per
+[`../deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](../deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md)
+§0: no authorized credential/alias exists for the RT host, no host-key trust exists, and it cannot
+currently be proven from the Milepost side that the host is not Mission Control infrastructure
+(which would make touching it forbidden without separate authorization). **Do not improvise access.**
+The founders authorize the host + access path; only then does the rest of this runbook apply.
+
+## 1. Why this rotation is a hard cutover
+
+`lib/svc_auth.php` validates against a **single** configured secret — there is no
+current-plus-previous window. The portal and the RT backend must therefore change **together**;
+between the two changes, every `/api/svc/*` call fails authentication (fail-closed — nothing runs
+with a wrong secret, requests are simply rejected 401).
+
+**What degrades during the gap, and what does not:**
+- Real-time job dispatch, RT-side result persistence, and live-metrics batches **pause** (the RT
+  backend's calls are rejected).
+- **Nothing is lost**: agents keep working via HTTPS polling (the permanent fallback), job results
+  re-deliver via the REST outbox drain, and metrics resume on the next batch. Real-time is additive
+  by design; the polling floor carries the fleet.
+- Alerts detection embedded in `metrics_snapshot` pauses with the metrics stream and resumes with it.
+
+A future, **separately approved** code slice could add current+previous dual validation to
+`svc_auth.php` to make rotation non-atomic; that changes an auth surface and is deliberately NOT
+part of this runbook.
+
+## 2. Preconditions checklist
+
+- [ ] Founder authorization for this execution, recorded (date + who).
+- [ ] RT host identified + access authorized per §0 (record how).
+- [ ] Confirmed maintenance moment (low activity; the RT gap is minutes, but pick a quiet window).
+- [ ] Operator has: EC2 access (existing authorized path) AND the authorized RT host access.
+- [ ] Confirm current portal value location: the live `config.php` (outside the DocumentRoot on the
+      EC2 application root) key `service_secret`; RT backend value: environment
+      `MILEPOST_SERVICE_SECRET` (per `realtime/backend` docs).
+- [ ] **No Mission Control involvement exists in this procedure** — `service_secret` is not a
+      database credential; if anything unexpected suggests MC infrastructure, STOP (per §0).
+
+## 3. Procedure (hard cutover, portal first)
+
+Portal-first ordering is deliberate: the moment the portal changes, the OLD (compromised) secret is
+dead everywhere — the remaining gap only delays the NEW secret becoming live, which is the safe
+direction of failure.
+
+1. **Generate** a new 64-hex secret on the operator machine (e.g. `openssl rand -hex 32`). Never
+   paste it into chat logs, tickets, commits, or this repo. It exists only in the two runtime
+   locations below.
+2. **Portal:** edit the live `config.php` → set `service_secret` to `<new-64-hex-secret>`. From this
+   instant the compromised value is rejected portal-side. (No deploy pipeline involvement:
+   `config.php` is never touched by the protected workflow.)
+3. **Verify old-secret death** (optional but recommended): a single svc call signed with the old
+   secret must return 401. Absence of proof here is acceptable; step 5 is the load-bearing check.
+4. **RT backend:** set `MILEPOST_SERVICE_SECRET` to the same new value and restart the backend
+   service (per the RT deployment record's authorized procedure).
+5. **Verify recovery, from evidence:**
+   - [ ] RT backend log shows successful portal calls (no 401s) after restart.
+   - [ ] A device page shows live metrics updating (metrics_snapshot flowing).
+   - [ ] Queue a harmless job (e.g. an admin `powershell` echo via the terminal) on an online
+         dogfood device → delivered `realtime`, result persists.
+   - [ ] `alert_deliveries` / alerts behavior normal on the next cron minute.
+6. **Record completion:** update the incident doc's `service_secret` row (❌ → rotated, with date,
+   run evidence, and who executed), and the roadmap's unresolved-secrets paragraph. Do NOT edit
+   history — append the resolution.
+
+## 4. Rollback
+
+If the RT backend cannot be updated after step 2: the system is safe (polling floor active, old
+secret dead). Either complete step 4 when access is restored, or — only if real-time must be
+restored urgently and the new secret is suspected mis-set — repeat steps 1–5 with a **fresh**
+secret. **Never** roll back to the compromised value.
+
+## 5. What this runbook explicitly does not do
+
+No secret value appears here or ever should. No RT-host access path is invented here. No
+`svc_auth.php` code change is authorized here. Executing any of this without the §0 prerequisite
+and founder authorization is out of bounds.
