@@ -53,6 +53,15 @@ Turning reminders on = adding `alerts.escalation` to production `config.php`, wh
 config decision on an already-gated subsystem (`alerts.enabled`) — same class as configuring
 `email_to` or a webhook. Recommended first setting: `after_min 30, repeat_min 60, critical`.
 
+## Follow-up slice (same capability): Microsoft Teams channel
+
+A second bounded 2.2 slice added `'teams'` to the webhook types: `webhook_target_string()`
+accepts it (same https-only rule), and `webhook_send()` delivers the **Adaptive Card envelope**
+the Teams Workflows incoming-webhook mechanism expects — built by the pure, hermetically-tested
+`mp_teams_webhook_payload()` (`lib/webhook_payloads.php`), where everything flows through
+`json_encode` so alert text can never inject card structure. Configured like every other webhook
+(commented example in the sample config); guard: `tests/repo/phase2_2_teams_channel.test.js`.
+
 ## Mission Control
 
 Nothing MC reads was touched: no schema change, no new table; only additional rows in the
