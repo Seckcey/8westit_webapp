@@ -74,9 +74,10 @@ direction of failure.
    - [ ] Queue a harmless job (e.g. an admin `powershell` echo via the terminal) on an online
          dogfood device → delivered `realtime`, result persists.
    - [ ] `alert_deliveries` / alerts behavior normal on the next cron minute.
-6. **Record completion:** update the incident doc's `service_secret` row (❌ → rotated, with date,
-   run evidence, and who executed), and the roadmap's unresolved-secrets paragraph. Do NOT edit
-   history — append the resolution.
+6. **Record completion:** only after steps 1–5 are done with evidence may the incident doc's
+   `service_secret` row move off NOT ROTATED (date, run evidence, who executed), and the roadmap's
+   unresolved-secrets paragraph with it. Until that evidence exists it remains unresolved. Do NOT
+   edit history — append the outcome.
 
 ## 4. Rollback
 
