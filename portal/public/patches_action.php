@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/jobs.php';
 enforce_https();
 $user = current_user();
 if (!$user) json_err('Unauthorized', 401);
@@ -102,8 +103,7 @@ if ($action === 'rollout_rollback') {
     foreach ($st->fetchAll() as $t) {
         $kbs = patch_kb_sanitize((string)$t['kb_list']);
         if (!$kbs) continue;
-        $pdo->prepare("INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,'patch_rollback',?)")
-            ->execute([(int)$t['agent_id'], $uid, implode(',', $kbs)]);
+        mp_job_insert($pdo, (int)$t['agent_id'], $uid, 'patch_rollback', implode(',', $kbs));
         $n++;
     }
     audit($uid, null, 'patch_rollout_rollback', "rollout#$rid ring=$ring targets=$n");
