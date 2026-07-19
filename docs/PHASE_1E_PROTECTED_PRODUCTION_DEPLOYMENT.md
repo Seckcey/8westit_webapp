@@ -49,15 +49,18 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > The round-3 batch then advanced production to `caf7e2690b7997ab533115a14c459364d69301a0`
 > (audit `29672962497`, deploy `29673257557`, 2026-07-19) — now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-4 batch
-> (PRs #57–#59) advanced production to accepted SHA
-> **`0754efea83cea2ef6379ebff66767f9818508cc8`** — pre-deploy read-only audit run **`29674381322`**
+> The round-4 batch then advanced production to `0754efea83cea2ef6379ebff66767f9818508cc8`
+> (audit `29674381322`, deploy `29674442850`, 2026-07-19) — now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-5 batch
+> (PRs #61–#62) advanced production to accepted SHA
+> **`bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`** — pre-deploy read-only audit run **`29674923922`**
 > (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the live tree matched
-> `caf7e26…` with zero drift), then protected deployment run **`29674442850`**
-> (`DEPLOY OK: now at 0754efea83cea2ef6379ebff66767f9818508cc8`, backup + receipt written under the
+> `0754efe…` with zero drift), then protected deployment run **`29675015671`**
+> (`DEPLOY OK: now at bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`, backup + receipt written under the
 > deploy-state backups); `config.php` was untouched, no migration was selected, and no rollback occurred.
 > **The next production deployment must therefore use
-> `expected_current_sha=0754efea83cea2ef6379ebff66767f9818508cc8`.**
+> `expected_current_sha=bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
