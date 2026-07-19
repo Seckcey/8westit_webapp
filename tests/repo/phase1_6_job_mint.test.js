@@ -92,6 +92,10 @@ test('lib/jobs.php is the one pure, fail-closed mint helper', () => {
 const ROUTED = {
   'portal/public/agent.php':            { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 7, dispatches: 1 },
   'portal/lib/tools.php':               { requires: "require_once __DIR__ . '/job_dispatch.php'",        mints: 0, dispatches: 1 },
+  // terminal_panel.php is standalone-loadable BY DESIGN (its hermetic fixture requires it without
+  // the portal tree), so helpers resolve at call time — its CALLERS load lib/job_dispatch.php.
+  'portal/lib/terminal_panel.php':      { requires: null, mints: 0, dispatches: 1 },
+  'portal/public/terminal_action.php':  { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 0, dispatches: 0 },
   'portal/public/patches_action.php':   { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
   'portal/cron/patch_rollout.php':      { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, dispatches: 0 },
   'portal/public/api/svc/job_create.php': { requires: "require_once __DIR__ . '/../../../lib/jobs.php'", mints: 2, dispatches: 0 },
@@ -102,7 +106,7 @@ test('every routed file mints only via the helpers, in the expected counts', () 
   for (const [rel, want] of Object.entries(ROUTED)) {
     const raw = readN(rel);
     const src = stripPhpComments(raw);   // counts/pins are about CODE, not docblock prose
-    assert.ok(raw.includes(want.requires), `${rel} must require its lib (${want.requires})`);
+    if (want.requires !== null) assert.ok(raw.includes(want.requires), `${rel} must require its lib (${want.requires})`);
     assert.ok(!/INSERT INTO jobs/i.test(src), `${rel} must not hand-inline INSERT INTO jobs`);
     const mints = (src.match(/mp_job_insert\(/g) || []).length;
     assert.equal(mints, want.mints, `${rel} must call mp_job_insert exactly ${want.mints}× (found ${mints})`);
@@ -137,15 +141,12 @@ test('the RT-first mint stays born-claimed (running + realtime) where minting st
 //                    byte-identical by phase4a2_containment.test.js and mp_enqueue_locked_script()
 //                    is pinned by phase4a4_automation_approval.test.js. Routing them is a Phase 4A
 //                    decision, not a refactor.
-// lib/terminal_panel.php — mp_terminal_enqueue()'s INSERT SQL is pinned in-body by
-//                    live_terminal.test.js; converging it onto the shared helper is tracked
-//                    follow-up work (its docblock says so).
-// portal/tests/jobs_lib_test.php — the hermetic suite ASSERTS the exact SQL strings the helper must
-//                    emit; those expected-value literals are the test, not a write path.
+// (terminal_panel.php left this list in Phase 1.6 slice 4 — it now delegates to the dispatcher.)
+// portal/tests/*_test.php — the hermetic suites ASSERT the exact SQL strings the helpers must
+//                    emit; those expected-value literals are the tests, not write paths.
 const RAW_INSERT_ALLOWLIST = new Set([
   'portal/lib/jobs.php',
   'portal/lib/scripts.php',
-  'portal/lib/terminal_panel.php',
   'portal/tests/jobs_lib_test.php',
   'portal/tests/job_dispatch_test.php',
 ]);
@@ -176,11 +177,9 @@ test('no raw INSERT INTO jobs exists anywhere in portal/ outside the reviewed al
     '(portal/lib/jobs.php) instead:\n  ' + offenders.join('\n  '));
 });
 
-test('the two excluded frozen sites still exist exactly as documented (exclusion stays honest)', () => {
-  // If either loses its raw INSERT (e.g. a future sprint routes it), remove it from the allowlist
-  // in the SAME change — an allowlist entry with no raw INSERT is a stale exemption.
-  for (const rel of ['portal/lib/scripts.php', 'portal/lib/terminal_panel.php']) {
-    assert.match(readN(rel), /INSERT INTO jobs/,
-      `${rel} no longer contains a raw INSERT INTO jobs — remove it from RAW_INSERT_ALLOWLIST`);
-  }
+test('the excluded frozen site still exists exactly as documented (exclusion stays honest)', () => {
+  // If it loses its raw INSERT (e.g. a future Phase 4A sprint routes it), remove it from the
+  // allowlist in the SAME change — an allowlist entry with no raw INSERT is a stale exemption.
+  assert.match(readN('portal/lib/scripts.php'), /INSERT INTO jobs/,
+    'portal/lib/scripts.php no longer contains a raw INSERT INTO jobs — remove it from RAW_INSERT_ALLOWLIST');
 });

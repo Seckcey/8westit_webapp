@@ -18,6 +18,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/job_dispatch.php';   // the shared RT-first orchestration the enqueue delegates to
 require_once __DIR__ . '/../lib/terminal_panel.php';
 
 enforce_https();

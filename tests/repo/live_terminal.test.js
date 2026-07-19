@@ -133,14 +133,21 @@ test('terminal_action.php gates in the correct order and is admin-only server-si
 
 /* ── 3. Enqueue reuses the authoritative RT-first / poll-fallback pattern. ─────────────────────────── */
 
-test('mp_terminal_enqueue() mirrors the queue_job pattern (pre-claimed RT mint, guarded demotion, poll fallback)', () => {
-  const fn = unescape(phpFunction(LIB, 'mp_terminal_enqueue'));   // unescape PHP \' so SQL literals match
-  assert.match(fn, /rt_enabled\(\) && rt_agent_online\(\$agentId\)/, 'RT-first gate');
-  assert.match(fn, /INSERT INTO jobs[\s\S]*'running'[\s\S]*NOW\(\)[\s\S]*'realtime'/, 'pre-claimed RT mint (status=running, delivered_via=realtime)');
-  assert.match(fn, /rt_dispatch_command\(\$agentId, \$jobId, \$type, \$payload\)/, 'dispatch over the RT channel');
-  assert.match(fn, /UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'\s*WHERE id=\? AND status='running'/,
-    'the demotion MUST keep the AND status=running guard (no double-run)');
-  assert.match(fn, /INSERT INTO jobs \(agent_id, created_by, job_type, payload\) VALUES/, 'plain poll fallback insert');
+test('mp_terminal_enqueue() delegates to the SHARED RT-first orchestration (Phase 1.6 slice 4)', () => {
+  // The tracked follow-up this guard's original in-body SQL pins anticipated: the third inline
+  // copy of the mint→push→demote pattern is gone. The safety semantics it pinned (pre-claimed RT
+  // mint, the AND status='running' no-double-run demotion, the polling floor) now live in — and
+  // are pinned + hermetically proven for — lib/job_dispatch.php (phase1_6_job_mint.test.js +
+  // portal/tests/job_dispatch_test.php). Here we pin the delegation itself, so the terminal can
+  // never drift back to a private transport copy.
+  const fn = unescape(phpFunction(LIB, 'mp_terminal_enqueue'));
+  assert.match(fn, /mp_job_dispatch_rt\(db\(\), \$agentId, \$userId, \$type, \$payload\)/,
+    'the enqueue must delegate to the shared dispatcher');
+  assert.ok(!/INSERT INTO jobs|UPDATE jobs/i.test(fn), 'no inline transport SQL may return to the terminal');
+  // The dispatcher itself must still carry the load-bearing semantics this test historically pinned.
+  const dispatcher = readN('portal/lib/job_dispatch.php');
+  assert.match(dispatcher, /'status' => 'running', 'delivered_via' => 'realtime'/, 'pre-claimed RT mint survives in the dispatcher');
+  assert.match(readN('portal/lib/jobs.php'), /WHERE id=\? AND status='running'/, "the AND status='running' demotion guard survives in the mint lib");
   // It must NOT invent a new transport/table or write output/exit itself.
   for (const forbidden of [/CREATE TABLE/i, /websocket/i, /new PDO/i, /'exit_code'/, /SET output/i]) {
     assert.doesNotMatch(fn, forbidden, `enqueue must not ${forbidden} — it only mints a jobs row`);

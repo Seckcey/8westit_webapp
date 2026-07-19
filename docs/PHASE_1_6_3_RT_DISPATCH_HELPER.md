@@ -26,13 +26,23 @@ Database behaviour unchanged; no schema, no gate, nothing Mission Control reads 
 - **Call sites:** `agent.php` queue_job and `tools.php` tool_invoke each collapse to one
   `mp_job_dispatch_rt()` call plus their own messaging/audit branches.
 
+## Slice 4 follow-up (same day): the terminal adopted the dispatcher
+
+`mp_terminal_enqueue()` — the third and last inline copy — now delegates to
+`mp_job_dispatch_rt()` too. This was the renegotiation the live-terminal guard's own docblock
+tracked: its in-body SQL pins became **delegation pins** (the enqueue must call the shared
+dispatcher and may contain no inline transport SQL), while the safety semantics it historically
+pinned (pre-claimed RT mint, the `AND status='running'` no-double-run demotion) are asserted where
+they now live — the dispatcher and the mint lib, both hermetically proven. `terminal_panel.php`
+stays standalone-loadable (no top-level requires): its callers (`terminal_action.php`, `agent.php`)
+load `lib/job_dispatch.php`, exactly like every other call-time-resolved helper it uses.
+
 ## Deliberately NOT routed
 
-- **`lib/terminal_panel.php` `mp_terminal_enqueue()`** — `live_terminal.test.js` pins its inline
-  copy of this exact pattern in-body; adopting the dispatcher there means renegotiating that
-  guard's assertions in a dedicated slice.
 - **`api/svc/job_create.php`** — the RT *backend* is the dispatcher in that flow; the endpoint
   only mints, so there is no orchestration to converge.
+- **`lib/scripts.php`** — the Phase 4A-frozen engine remains the ONLY raw `INSERT INTO jobs` in
+  the tree, by explicit allowlist.
 
 ## Tests
 
