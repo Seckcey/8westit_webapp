@@ -233,6 +233,38 @@ function Get-ManifestSigningDecision {
     Reason = "first-party, signable ($name)" }
 }
 
+function Get-LeafSignerEvidence {
+  <#
+    Extract the LEAF (end-entity) signer's Subject/Issuer/Thumbprint from 'signtool verify /v' output.
+
+    signtool prints the signing certificate chain ROOT-FIRST (increasing indentation), then the
+    timestamp chain - which contains its own 'Issued to:' lines. A naive first-match therefore reads
+    the chain ROOT: the first real-chain artifact signed via Azure Artifact Signing was reported as
+    'Microsoft Identity Verification Root Certificate Authority 2020' instead of the leaf, and the
+    fail-closed publisher enforcement (correctly) refused a genuinely well-signed exe (2026-07-19).
+    Phase 1C's ephemeral self-signed proof never exposed this: a one-element chain has leaf == first.
+
+    Rule: consider ONLY the text BEFORE the timestamp section ('The signature is timestamped:' /
+    'Timestamp Verified by:'), then take the LAST 'Issued to:' / 'Issued by:' / 'SHA1 hash:' in it -
+    the deepest chain entry printed, i.e. the leaf. Absent fields return $null; nothing is guessed.
+  #>
+  param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$VerifyOutput)
+  $cut = [regex]::Split($VerifyOutput, '(?im)^\s*(?:The signature is timestamped:|Timestamp Verified by:)')[0]
+  $subj  = [regex]::Matches($cut, '(?im)^\s*Issued to:\s*(.+?)\s*$')
+  $issu  = [regex]::Matches($cut, '(?im)^\s*Issued by:\s*(.+?)\s*$')
+  $thumb = [regex]::Matches($cut, '(?im)^\s*SHA1 hash:\s*([0-9A-Fa-f]{40})\s*$')
+  $pickLast = {
+    param($mc)
+    if ($mc.Count -gt 0) { $mc[$mc.Count - 1].Groups[1].Value.Trim() } else { $null }
+  }
+  return [pscustomobject]@{
+    Subject    = (& $pickLast $subj)
+    Issuer     = (& $pickLast $issu)
+    Thumbprint = (& $pickLast $thumb)
+  }
+}
+
 Export-ModuleMember -Function `
   Get-SignatureDigest, Assert-Sha256Digest, Get-TimestampEvidence, Get-CertStoreSignArgs, `
-  ConvertTo-CanonicalRepoPath, ConvertFrom-ManifestPathTemplate, Get-ManifestSigningDecision
+  ConvertTo-CanonicalRepoPath, ConvertFrom-ManifestPathTemplate, Get-ManifestSigningDecision, `
+  Get-LeafSignerEvidence

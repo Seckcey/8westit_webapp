@@ -126,6 +126,65 @@ Check 'ambiguous rejection reason mentions ambiguity' {
   (Get-ManifestSigningDecision -Manifest $ambig -RepoRoot $root -ArtifactPath 'agent/x/thing.msi').Reason -match 'ambiguous'
 }
 
+Write-Host '== leaf signer evidence (chain is printed root-first) =='
+# Realistic Artifact Signing chain excerpt: root -> intermediate -> LEAF, then the timestamp chain
+# (which has its own Issued to:/SHA1 hash: lines that must NOT be picked up). This is the shape that
+# broke the first real signed run on 2026-07-19: a first-match regex read the ROOT.
+$OUT_CHAIN = @'
+Verifying: D:\a\agent\EightWestAgent.exe
+Signature Index: 0 (Primary Signature)
+Hash of file (sha256): <hash>
+Signing Certificate Chain:
+    Issued to: Microsoft Identity Verification Root Certificate Authority 2020
+    Issued by: Microsoft Identity Verification Root Certificate Authority 2020
+    Expires:   Sun Apr 16 00:00:00 2045
+    SHA1 hash: F40042E2E5F7E8EF8189FED15519AECE42C3BFA2
+
+        Issued to: Microsoft ID Verified CS EOC CA 01
+        Issued by: Microsoft Identity Verification Root Certificate Authority 2020
+        Expires:   Mon Apr 13 17:31:54 2026
+        SHA1 hash: 0AA383BFA6E29295DB655A5B0B7F3BC0D0FB58A8
+
+            Issued to: 8 West Ventures, LLC
+            Issued by: Microsoft ID Verified CS EOC CA 01
+            Expires:   Wed Jul 22 10:28:02 2026
+            SHA1 hash: 1111222233334444555566667777888899990000
+
+The signature is timestamped: Sat Jul 19 10:30:12 2026
+Timestamp Verified by:
+    Issued to: Microsoft Public RSA Timestamping CA 2020
+    Issued by: Microsoft Identity Verification Root Certificate Authority 2020
+    Expires:   Mon Nov 19 20:42:31 2035
+    SHA1 hash: AAAA22223333444455556666777788889999BBBB
+
+Successfully verified: D:\a\agent\EightWestAgent.exe
+Number of warnings: 0
+Number of errors: 0
+'@
+$leaf = Get-LeafSignerEvidence -VerifyOutput $OUT_CHAIN
+Check 'leaf subject is the END-ENTITY, not the root'   { $leaf.Subject -eq '8 West Ventures, LLC' }
+Check 'leaf issuer is the issuing CA'                  { $leaf.Issuer -eq 'Microsoft ID Verified CS EOC CA 01' }
+Check 'leaf thumbprint is the deepest chain entry'     { $leaf.Thumbprint -eq '1111222233334444555566667777888899990000' }
+Check 'timestamp chain certs are NEVER selected'       { $leaf.Subject -notmatch 'Timestamping' -and $leaf.Thumbprint -ne 'AAAA22223333444455556666777788889999BBBB' }
+
+# One-element (self-signed) chain - the Phase 1C ephemeral shape - still resolves to itself.
+$OUT_SELF = @'
+Verifying: C:\x\EightWestAgent.exe
+Hash of file (sha256): <hash>
+Signing Certificate Chain:
+    Issued to: Milepost TEST
+    Issued by: Milepost TEST
+    SHA1 hash: ABCDEF0123456789ABCDEF0123456789ABCDEF01
+File is not timestamped.
+Number of errors: 0
+'@
+$self = Get-LeafSignerEvidence -VerifyOutput $OUT_SELF
+Check 'self-signed single-entry chain resolves to itself' { $self.Subject -eq 'Milepost TEST' -and $self.Thumbprint -eq 'ABCDEF0123456789ABCDEF0123456789ABCDEF01' }
+
+# No chain at all: nulls, never a guess.
+$none = Get-LeafSignerEvidence -VerifyOutput 'Verifying: x'
+Check 'absent chain yields nulls (no fabricated evidence)' { $null -eq $none.Subject -and $null -eq $none.Issuer -and $null -eq $none.Thumbprint }
+
 Write-Host ''
 if ($script:Failures -gt 0) {
   Write-Host "SIGNING-POLICY TESTS FAILED: $script:Failures of $script:Count checks failed." -ForegroundColor Red
