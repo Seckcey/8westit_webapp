@@ -43,7 +43,9 @@ try {
           WHERE r.bucket = ? AND r.bucket_at >= ? AND r.avg_v IS NOT NULL
             AND r.metric_key IN (?,?)'
     );
-    $st->execute(['hourly', gmdate('Y-m-d H:i:s', time() - $PROFILE_DAYS * 86400), $METRICS[0], $METRICS[1]]);
+    /* bucket MUST be the enum value 'hour' (agent_metric_rollup.bucket ENUM('hour','day')) — the page
+       shipped passing 'hourly', which matches ZERO rows and silently reported "learning" forever. */
+    $st->execute(['hour', gmdate('Y-m-d H:i:s', time() - $PROFILE_DAYS * 86400), $METRICS[0], $METRICS[1]]);
     $profileRows = $st->fetchAll();
 } catch (Throwable $e) { $profileRows = []; }
 

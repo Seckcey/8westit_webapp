@@ -70,6 +70,14 @@ test('baselines.php is a read-only session page folding through the pure lib', (
   assert.match(RENDER, /mp_nav_link\('baselines\.php'/, 'the nav must link the page');
 });
 
+test('the rollup reader passes the CANONICAL bucket enum value (regression: 2026-07-19)', () => {
+  // agent_metric_rollup.bucket is ENUM('hour','day'). The page shipped passing 'hourly', which matches
+  // ZERO rows in MySQL — no error, no warning, every device permanently "learning". The hermetic suite
+  // proves the pure lib but cannot see a page's SQL parameter, so this literal is pinned here.
+  assert.match(PAGE, /\$st->execute\(\['hour',/, "the profile query must bind bucket='hour'");
+  assert.doesNotMatch(PAGE, /'hourly'/, "the invalid 'hourly' bucket value must never return");
+});
+
 test('baseline-driven ALERTING stays unwired (a separate approval-gated slice)', () => {
   // The alerting engine must not consume the baseline lib yet — wiring it in changes what pages
   // operators get paged for, which is a founder-approved release, not a refactor.
