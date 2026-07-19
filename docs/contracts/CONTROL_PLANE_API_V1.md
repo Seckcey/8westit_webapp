@@ -1,0 +1,137 @@
+# Milepost Control-Plane API — Contract V1
+
+**Status:** authoritative inventory of every HTTP endpoint the portal exposes, with its
+authentication class. This is the Phase 1.5 ("API-first control plane") **documentation slice**: it
+makes the existing control plane explicit and machine-guarded. It does **not** add scoped tokens or
+an external-integration API — see *Known gaps* at the end, which is why capability 1.5 remains
+PARTIAL.
+
+Guarded by `tests/repo/control_plane_contract.test.js`, in both directions: every endpoint file must
+appear in this inventory with a class whose required auth markers are present in its code, and any
+new endpoint file that is not added here — or that matches no known auth class — fails CI.
+
+## Authentication classes
+
+| Class | Mechanism | Rules |
+|---|---|---|
+| `session-page` | Browser session (`require_login()`) | HTML pages for 8 West staff (admin + tech). Any state-changing POST must `csrf_check()`. Single-tenant: every logged-in user may view any non-archived agent. |
+| `session-page-admin` | `require_admin()` | Admin-only surfaces (user/key/policy management, approvals). CSRF on POST. |
+| `session-json-read` | Session (`current_user()` else `json_err('Unauthorized', 401)`) | GET JSON endpoints for the UI. 404 (never 403) for missing/archived ids. No CSRF (no state change). |
+| `session-json-action` | Session + `csrf_check()` | POST JSON endpoints that change state. Same 401/404 discipline. |
+| `agent` | Per-device credential via `require_agent()` | The Windows agent's own endpoints (`api/*.php`). Never session-authed, never service-signed. |
+| `service` | HMAC service signature via `require_service()` | Backend-only (`api/svc/*.php`); the real-time backend's ONLY persistence path. Timestamped, signed with `service_secret`. |
+| `public-special` | Documented per-endpoint mechanism | The closed list below. Anything else unauthenticated is a contract violation. |
+
+## Endpoint inventory
+
+### Operator pages (session)
+
+| Endpoint | Class | Purpose |
+|---|---|---|
+| `account.php` | session-page | Own-account settings (password change). |
+| `agent.php` | session-page | Device detail page (workspace/classic) + operator actions. |
+| `alerts.php` | session-page | Alerts dashboard. |
+| `automation.php` | session-page | Automatic Fixes page + Phase 4A readiness panel. |
+| `automation_assistant.php` | session-page | AI Automation Assistant page (gated by `ai.enabled`). |
+| `automation_closeout.php` | session-page | Read-only Phase 4A.6 review closeout surface. |
+| `automation_review.php` | session-page | Read-only Phase 4A.3 automation safety inventory. |
+| `client.php` | session-page | Accepted client-dashboard route (see the Mission Control read contract). |
+| `clients.php` | session-page | Client management. |
+| `deploy.php` | session-page | Agent deployment page (installer generation / enrollment flow). |
+| `enroll-keys.php` | session-page | Enrollment-key management (staff; key values are the sensitive output). |
+| `index.php` | session-page | Fleet dashboard. |
+| `patches.php` | session-page | Patch & app-update management. |
+| `remote.php` | session-page | Remote access (RustDesk) page. |
+| `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
+| `software.php` | session-page | Software inventory + script library. |
+| `work_queue.php` | session-page | Technician work queue. |
+
+### Admin-only pages (session, admin)
+
+| Endpoint | Class | Purpose |
+|---|---|---|
+| `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
+| `policies.php` | session-page-admin | Policy & device-group authoring (Phase 1F.2). |
+| `policy_preview.php` | session-page-admin | Read-only effective-policy preview (Phase 1F.1). |
+| `users.php` | session-page-admin | User management. |
+
+### UI JSON — read (session)
+
+| Endpoint | Class | Purpose |
+|---|---|---|
+| `agent_jobs.php` | session-json-read | Device job list. |
+| `agent_live.php` | session-json-read | Live metrics for the device page. |
+| `agent_timeline.php` | session-json-read | Unified activity timeline (keyset-paginated; shared event model). |
+| `alerts_data.php` | session-json-read | Alerts list data. |
+| `job_status.php` | session-json-read | Job status/output polling. |
+| `metrics_history.php` | session-json-read | Metrics history chart ranges (raw + hourly/daily rollups). |
+| `patches_data.php` | session-json-read | Patch/rollout data. |
+| `status.php` | session-json-read | Fleet status polling for the dashboard. |
+| `tools_data.php` | session-json-read | Governed quick-action catalog/status. |
+
+### UI JSON — actions (session + CSRF)
+
+| Endpoint | Class | Purpose |
+|---|---|---|
+| `alerts_action.php` | session-json-action | Alert acknowledge/close. |
+| `assistant_action.php` | session-json-action | AI assistant actions (gated by `ai.enabled`). |
+| `patches_action.php` | session-json-action | Patch rollout + patch-policy mutations (admin-checked in-file). |
+| `terminal_action.php` | session-json-action | Live terminal enqueue/poll (admin + `terminal.enabled`, checked in-file). |
+| `tools_action.php` | session-json-action | Governed quick-action invocation (tier/role gates in `lib/tools.php`). |
+
+### Agent endpoints (per-device credential)
+
+| Endpoint | Class | Purpose |
+|---|---|---|
+| `api/agent_update.php` | agent | Self-update check/download directives. |
+| `api/heartbeat.php` | agent | Heartbeat + directives. |
+| `api/inventory.php` | agent | Inventory report. |
+| `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
+| `api/patch_report.php` | agent | Windows Update scan results. |
+| `api/winget_report.php` | agent | winget scan results. |
+
+### Service-signed endpoints (backend-only)
+
+| Endpoint | Class | Purpose |
+|---|---|---|
+| `api/svc/agent_policy.php` | service | Agent policy for the RT backend (server-only keys stripped). |
+| `api/svc/job_create.php` | service | Canonical job mint for RT dispatch (realtime/poll). |
+| `api/svc/job_requeue.php` | service | RT→poll demotion after failed WS delivery (`agent_id`-bound). |
+| `api/svc/job_result.php` | service | Job result persistence from the RT channel. |
+| `api/svc/metrics_snapshot.php` | service | Throttled, batched live-metrics persistence — the RT backend's only write path. |
+| `api/svc/verify_agent.php` | service | Agent credential verification for RT connects. |
+
+### Public / special (closed list)
+
+| Endpoint | Class | Mechanism & rationale |
+|---|---|---|
+| `login.php` | public-special | The login form itself (CSRF-protected POST; rate limiting in-file). |
+| `logout.php` | public-special | Session destroy + redirect; no content is served. |
+| `setup.php` | public-special | First-run admin creation; **self-disables** (403) once any user exists. |
+| `download.php` | public-special | Legacy installer download via enrollment-key token (byte-patch path; see Phase 1D). |
+| `installer_manifest.php` | public-special | Immutable-delivery manifest via short-lived install ticket (Phase 1D, DEFAULT-OFF mode). |
+| `installer_artifact.php` | public-special | Immutable-delivery verbatim artifact stream via install ticket (Phase 1D). |
+| `api/enroll.php` | public-special | Agent enrollment: enrollment key → per-device credential. |
+
+## Cross-cutting invariants (guarded)
+
+- Every endpoint calls `enforce_https()` (exception: `logout.php`, which only destroys the session).
+- `require_service()` appears **only** under `api/svc/`; `require_agent()` appears **only** under
+  `api/` (non-svc). Neither ever appears in a session surface.
+- The real-time backend has no database: its writes exist only as `service` endpoints above.
+- `jobs.id` stays the canonical idempotency key; jobs rows are minted only via `mp_job_insert()`
+  (see `docs/PHASE_1_6_2_JOB_MINT_HELPER.md`) plus the two frozen engine sites.
+- No customer identity: every session class authenticates 8 West staff only (see the Mission
+  Control boundary in `CLAUDE.md`).
+
+## Known gaps (why capability 1.5 stays PARTIAL)
+
+- **No scoped API tokens** — no personal-access-token or per-integration credential exists; the only
+  non-human credentials are the per-device agent key and the single backend `service_secret`.
+- **No external-integration surface** — no versioned `/api/v1` for third parties, no OpenAPI
+  description, no rate-limited public token auth.
+- **Technician actions are not all API-first** — several operator actions exist only as HTML form
+  POSTs on pages, not as JSON endpoints an integration could call.
+
+Closing these is future approval-gated work (a token store implies a schema migration and a
+security review); this contract is the baseline they will be measured against.
