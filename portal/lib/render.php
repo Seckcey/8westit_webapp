@@ -137,6 +137,7 @@ function mp_nav_icon(string $name): string
         'users'     => '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/>',
         'policies'  => '<path d="M12 3l7.5 3v5.2c0 4.6-3 8.1-7.5 9.8-4.5-1.7-7.5-5.2-7.5-9.8V6z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/>',
         'noc'       => '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
+        'baseline'  => '<path d="M3 17c3-6 6-6 9 0s6 6 9 0"/><path d="M3 8h18" stroke-dasharray="2.5 2.5"/>',
     ];
     $d = $paths[$name] ?? '';
     return '<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
@@ -204,6 +205,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <?php mp_nav_link('work_queue.php', 'queue', 'Work&nbsp;Queue', $mpActive); ?>
     <span class="nav-sec">Monitor</span>
     <?php mp_nav_link('noc.php', 'noc', 'NOC', $mpActive); ?>
+    <?php mp_nav_link('baselines.php', 'baseline', 'Baselines', $mpActive); ?>
     <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
     <?php mp_nav_link('alerts.php', 'alerts', 'Alerts', $mpActive, 'nav-alerts', $openAlerts); ?>
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>

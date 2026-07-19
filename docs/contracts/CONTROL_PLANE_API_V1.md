@@ -32,6 +32,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `agent.php` | session-page | Device detail page (workspace/classic) + operator actions. |
 | `alerts.php` | session-page | Alerts dashboard. |
 | `automation.php` | session-page | Automatic Fixes page + Phase 4A readiness panel. |
+| `baselines.php` | session-page | Dynamic-baseline anomaly review (read-only; detects and reports, never alerts). |
 | `automation_assistant.php` | session-page | AI Automation Assistant page (gated by `ai.enabled`). |
 | `automation_closeout.php` | session-page | Read-only Phase 4A.6 review closeout surface. |
 | `automation_review.php` | session-page | Read-only Phase 4A.3 automation safety inventory. |
