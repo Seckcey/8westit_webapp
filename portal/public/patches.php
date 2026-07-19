@@ -25,7 +25,9 @@ foreach (($compliance ?: []) as $c) {
 }
 ?>
 <section class="card">
-  <div class="card-head"><h3>Update status</h3></div>
+  <div class="card-head"><h3>Update status</h3>
+    <a class="btn-sm btn-ghost" href="patches_export.php" title="Download this report as a CSV spreadsheet">Export CSV</a>
+  </div>
   <p class="muted small">How up to date your computers are, grouped by client and site. A computer counts as up to date once it has checked in and has no updates waiting.
      "App updates" counts non-Microsoft app updates (Chrome, Zoom, etc.).</p>
   <?php if (!$compliance): ?>
