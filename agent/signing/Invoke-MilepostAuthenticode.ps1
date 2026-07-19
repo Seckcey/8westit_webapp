@@ -198,10 +198,14 @@ function Invoke-Verify([string]$signtool, [string]$artifact, [bool]$requireTimes
   if ($wm.Success) { $warnCount = [int]$wm.Groups[1].Value }
   if ($warnCount -gt 0) { Write-Host $text; Fail "Verification produced a warning (count=$warnCount) for $artifact; treated as failure." }
 
-  # Extract evidence from the verbose output.
-  $subject   = ([regex]::Match($text, '(?im)Issued to:\s*(.+)$')).Groups[1].Value.Trim()
-  $issuer    = ([regex]::Match($text, '(?im)Issued by:\s*(.+)$')).Groups[1].Value.Trim()
-  $thumb     = ([regex]::Match($text, '(?im)^\s*SHA1 hash:\s*([0-9A-Fa-f]{40})')).Groups[1].Value.Trim()
+  # Extract LEAF signer evidence via the module parser. signtool prints the certificate chain
+  # ROOT-FIRST, so a first-match regex reads the root - the real Artifact Signing chain exposed
+  # this (root reported instead of the 8 West Ventures leaf) and the publisher enforcement
+  # correctly refused. The leaf is the LAST chain entry before the timestamp section.
+  $leaf      = Get-LeafSignerEvidence -VerifyOutput $text
+  $subject   = [string]$leaf.Subject
+  $issuer    = [string]$leaf.Issuer
+  $thumb     = [string]$leaf.Thumbprint
   # M1: parse the ACTUAL signature digest and fail closed. Assert-Sha256Digest throws when the digest is
   # absent, SHA-1, or anything other than SHA256 - it never defaults. The RETURNED value is what we record,
   # so the receipt reflects what was really parsed.
