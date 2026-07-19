@@ -21,7 +21,10 @@ The June 29 strategic document is titled *Milepost — Product Strategy & Phased
 "Version 1.0" identifies the **document version**, not a shipped product version. It defines nine broad
 product phases and does not establish a product-v1.0 cutoff or acceptance gate. **Product v1.0 remains NOT
 DECLARED.** A future v1.0 declaration requires a founder-approved release boundary, explicit acceptance
-criteria, and evidence against the original capability baseline below.
+criteria, and evidence against the original capability baseline below. A concrete boundary **PROPOSAL**
+(inclusion/deferral per capability, hard prerequisites P1–P6, and an acceptance process) is drafted for
+founder review at [`docs/V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md) — it
+approves and declares nothing by itself.
 
 ## EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline COMPLETE (2026-07-18)
 
