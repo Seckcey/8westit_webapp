@@ -65,3 +65,11 @@ Reply with: **(a)** "Mary and Frankie approve the signing sprint", **(b)** the e
 subject string from the issued profile, and **(c)** confirmation the `milepost-signing` GitHub
 environment exists with `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_SUBSCRIPTION_ID` /
 `TRUSTED_SIGNING_ENDPOINT` / `TRUSTED_SIGNING_ACCOUNT` / `TRUSTED_SIGNING_PROFILE` set.
+
+> **(b) RECEIVED — 2026-07-19, founder-supplied after `Validation Pass`:**
+> `CN=8 West Ventures, LLC, O=8 West Ventures, LLC, STREET=1980 Longs Hill Rd, L=El Cajon,
+> S=California, C=US, PC=92021`
+> The fail-closed substring configured in `expected_publisher` (and the agent `<Company>` /
+> installer `Manufacturer`) is **`8 West Ventures, LLC`** — matching CN and O; alignment landed
+> ahead of the sprint in the publisher-legal-entity PR. Outstanding: **(a)** the joint approval
+> line and **(c)** the environment confirmation.

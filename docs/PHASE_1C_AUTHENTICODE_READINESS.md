@@ -182,7 +182,7 @@ repository — only a placeholder metadata schema (`Endpoint`, `CodeSigningAccou
 | Auditability | Central, per-signing audit trail in Azure. | Whatever the operator records; weaker. |
 | Availability | Service-backed; no single physical dependency. | Single physical token = single point of failure. |
 | Recovery | Re-issue via the service. | Re-ship a token; slower. |
-| Identity validation | Azure-verified subscriber + a certificate profile tied to the legal entity. | CA performs OV/EV identity validation on **8 West IT, LLC**. |
+| Identity validation | Azure-verified subscriber + a certificate profile tied to the legal entity. | CA performs OV/EV identity validation on **8 West IT, LLC** *[correction 2026-07-19: the legal entity is **8 West Ventures, LLC** (California); "8 West IT" is its DBA — validation filed and passed under the Ventures name]*. |
 | Recurring cost | Subscription/usage-based. | Per-cert (1–3 yr) + token hardware. |
 | Operator dependency | Low — any authorized identity can sign. | High — tied to the token holder. |
 | Timestamp behaviour | RFC 3161 timestamping (same requirement either way). | RFC 3161 timestamping. |
@@ -200,7 +200,9 @@ in this repo. None of this is procured or configured here.
 ## 13. Remaining decisions for Mary and Frankie
 
 1. **Signing approach:** Artifact Signing vs hardware-token public cert (§12). Recommended: Artifact Signing.
-2. **Procure the certificate/service** — including CA/issuer, legal subject (**8 West IT, LLC**), budget,
+2. **Procure the certificate/service** — including CA/issuer, legal subject (**8 West IT, LLC**
+   *[correction 2026-07-19: the correct legal subject is **8 West Ventures, LLC** — the issued Azure
+   Trusted Signing subject reads `CN=8 West Ventures, LLC`; see the signing sprint plan]*), budget,
    and issuance lead time. (Not authorized in this sprint.)
 3. **Authorize the enrollment-delivery migration** (§14) — required before any signed installer can ship.
 4. **Wire `ci-gate` into a branch-protection required check** — a separate GitHub-settings decision.
