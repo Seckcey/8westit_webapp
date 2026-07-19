@@ -534,3 +534,19 @@ button:not(.ws-tab):not(.nav-toggle):focus-visible,
 /* stat-card values that are links (e.g. the open-alerts card) keep the ink color, not link blue */
 .mp-stat-val a{color:inherit}
 
+
+/* ── Phase 5.4: command palette (Ctrl/Cmd-K) ─────────────────────────────────────────────── */
+.mp-palette{display:none;position:fixed;inset:0;background:rgba(10,20,35,.45);z-index:200;
+  padding:12vh 16px 0;justify-content:center;align-items:flex-start}
+.mp-palette.open{display:flex}
+.mp-palette-box{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);
+  width:100%;max-width:560px;box-shadow:0 18px 50px rgba(10,20,35,.28);overflow:hidden}
+.mp-palette-box input{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;
+  color:var(--ink);font-size:1.02rem;padding:14px 18px;outline:none}
+.mp-palette-list{list-style:none;margin:0;padding:6px;max-height:46vh;overflow-y:auto}
+.mp-palette-list li{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:var(--r-md);
+  cursor:pointer;color:var(--ink)}
+.mp-palette-list li.active{background:var(--mist)}
+.mp-pal-kind{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;
+  color:var(--slate);min-width:52px}
+.mp-pal-sub{margin-left:auto;color:var(--slate);font-size:.82rem}

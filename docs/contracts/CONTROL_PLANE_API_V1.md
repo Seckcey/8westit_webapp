@@ -68,6 +68,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `job_status.php` | session-json-read | Job status/output polling. |
 | `metrics_history.php` | session-json-read | Metrics history chart ranges (raw + hourly/daily rollups). |
 | `noc_data.php` | session-json-read | Fleet-average performance time-series for the NOC graph (same shape as `metrics_history.php`). |
+| `palette_data.php` | session-json-read | Command-palette data: navigable pages (admin-gated) + device labels for jump-to-device. |
 | `patches_data.php` | session-json-read | Patch/rollout data. |
 | `patches_export.php` | session-json-read | Patch-compliance report as a CSV download (aggregate counts only; same auth contract, `text/csv` body). |
 | `status.php` | session-json-read | Fleet status polling for the dashboard. |
