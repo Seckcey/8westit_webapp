@@ -28,10 +28,11 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '0754efea83cea2ef6379ebff66767f9818508cc8';
+const CURRENT_PRODUCTION_SHA = 'bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '0754efea83cea2ef6379ebff66767f9818508cc8',  // round-4 batch (PRs #57–#59)
   'caf7e2690b7997ab533115a14c459364d69301a0',  // round-3 batch (PRs #53–#55)
   '80fd44a734af89aea342e0288ff4ce480dfb6243',  // round-2 batch (PRs #50–#51)
   'bc6ea86676647a8b90ce5821869c77c9a028331d',  // velocity-sprint batch (PRs #43–#48)
