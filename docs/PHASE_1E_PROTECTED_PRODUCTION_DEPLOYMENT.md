@@ -58,15 +58,21 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > The round-6 batch (PRs #69, #71, #72) advanced production to `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54`
 > (audit `29682917232`, deploy `29682970968`, 2026-07-19) — now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-7 batch
-> (PR #77) advanced production to accepted SHA
-> **`6af5fa78c18413ecd6eab47bd41183c874d8cb58`** — pre-deploy read-only audit run **`29684988732`**
+> The round-7 batch (PR #77) advanced production to `6af5fa78c18413ecd6eab47bd41183c874d8cb58`
+> (audit `29684988732`, deploy `29685039640`, 2026-07-19) — now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-8 release
+> (PR #81 — Phase 2.3 slices 2–3: baseline-anomaly alerting + dependency-aware notification
+> suppression, both DEFAULT-OFF) advanced production to accepted SHA
+> **`301ede2c3bff987d42e56bc52d73d4bda12be371`** — pre-deploy read-only audit run **`29707954742`**
 > (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the live tree matched
-> `f0fe9c7…` with zero drift), then protected deployment run **`29685039640`**
-> (`DEPLOY OK: now at 6af5fa78c18413ecd6eab47bd41183c874d8cb58`, backup + receipt written under the
+> `6af5fa7…` with zero drift), then protected deployment run **`29707979369`**
+> (`DEPLOY OK: now at 301ede2c3bff987d42e56bc52d73d4bda12be371`, backup + receipt written under the
 > deploy-state backups); `config.php` was untouched, no migration was selected, and no rollback occurred.
+> Runtime behaviour is byte-identical until `alerts.baseline` is configured or an `alert_dependency`
+> policy is authored — each its own approval-gated release.
 > **The next production deployment must therefore use
-> `expected_current_sha=6af5fa78c18413ecd6eab47bd41183c874d8cb58`.**
+> `expected_current_sha=301ede2c3bff987d42e56bc52d73d4bda12be371`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a

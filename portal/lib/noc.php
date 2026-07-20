@@ -124,6 +124,65 @@ function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $pat
 }
 
 /**
+ * Phase 2.4 slice 3 — the board's actionable alert list (PURE fold; the ACTION itself is not here).
+ *
+ * Folds alerts_list('active', …) rows into the worst-first list the NOC renders with Acknowledge
+ * buttons. This lib stays pure and decision-free: the acknowledge action is performed by the
+ * browser against the EXISTING, already-reviewed alerts_action.php endpoint (session + CSRF +
+ * audit live there) — no NOC file gains a write path.
+ *
+ * Ordering: severity (critical → warning → info), then unacknowledged before acked, then the
+ * OLDEST open first — the longest-neglected problem tops the board. Capped at $limit with the
+ * truncation reported honestly (`total` vs the returned rows), never silently.
+ *
+ * @param array $alerts alerts_list('active', …) rows (id, agent_id, severity, status, message,
+ *                      opened_at, hostname, display_name)
+ * @param int   $nowTs  current UTC unix time (injected — keeps the fold deterministic for tests)
+ * @param int   $limit  max rows returned (>=1)
+ * @return array ['rows' => list of ['id','agent_id','device','severity','status','message',
+ *                                   'opened_at','age_min'|null],
+ *                'total' => int, 'truncated' => bool]
+ */
+function noc_top_alerts(array $alerts, int $nowTs, int $limit = 10): array
+{
+    $sevRank = ['critical' => 0, 'warning' => 1, 'info' => 2];
+    $rows = [];
+    foreach ($alerts as $al) {
+        if (!is_array($al)) continue;
+        $id = (int)($al['id'] ?? 0);
+        $status = (string)($al['status'] ?? '');
+        if ($id <= 0 || !in_array($status, ['open', 'acked'], true)) continue;
+        $sev = in_array($al['severity'] ?? '', ['critical', 'warning', 'info'], true) ? (string)$al['severity'] : 'warning';
+        $opened = (string)($al['opened_at'] ?? '');
+        $openedTs = $opened !== '' ? strtotime($opened . ' UTC') : false;
+        $device = trim((string)($al['display_name'] ?? ''));
+        if ($device === '') $device = trim((string)($al['hostname'] ?? ''));
+        if ($device === '') $device = 'agent#' . (int)($al['agent_id'] ?? 0);
+        $rows[] = [
+            'id'        => $id,
+            'agent_id'  => (int)($al['agent_id'] ?? 0),
+            'device'    => $device,
+            'severity'  => $sev,
+            'status'    => $status,
+            'message'   => (string)($al['message'] ?? ''),
+            'opened_at' => $opened,
+            // An unparseable timestamp yields null, shown as unknown — never a fabricated age.
+            'age_min'   => ($openedTs !== false && $nowTs >= $openedTs) ? (int)floor(($nowTs - $openedTs) / 60) : null,
+        ];
+    }
+    usort($rows, static function ($a, $b) use ($sevRank) {
+        $r = $sevRank[$a['severity']] <=> $sevRank[$b['severity']];
+        if ($r !== 0) return $r;
+        $r = ($a['status'] === 'acked' ? 1 : 0) <=> ($b['status'] === 'acked' ? 1 : 0);
+        if ($r !== 0) return $r;
+        return strcmp($a['opened_at'], $b['opened_at']);   // oldest (longest-neglected) first
+    });
+    $total = count($rows);
+    $limit = max(1, $limit);
+    return ['rows' => array_slice($rows, 0, $limit), 'total' => $total, 'truncated' => $total > $limit];
+}
+
+/**
  * Phase 1.3 visibility slice — fleet agent-version snapshot (READ-ONLY, PURE).
  *
  * Folds the fleet rows into the version picture the (future, gated) agent rollout needs: how many

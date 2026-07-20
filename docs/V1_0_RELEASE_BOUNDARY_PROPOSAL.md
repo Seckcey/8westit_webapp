@@ -56,10 +56,10 @@ roadmap. **OUT** = post-1.0, no v1.0 claim of any kind.
 
 | Cap | Proposal | Acceptance criteria / deferrals |
 |---|---|---|
-| 2.1 broad endpoint metrics | IN-PARTIAL | CPU/mem/disk/network/SMART/temp accepted. Defer: event-log + custom metrics (needs agent work). |
-| 2.2 thresholds, windows, escalation, delivery | IN-PARTIAL | Policy-inherited thresholds, maintenance windows, email+webhook delivery, reminder chain (founders may enable `alerts.escalation`). Defer: SMS/push/Teams, multi-tier targets. |
-| 2.3 baselines & anomaly detection | IN-PARTIAL | Detection-only review surface. Defer: baseline-driven alerting (own approval), dependency suppression. |
-| 2.4 NOC + performance graphs | IN-PARTIAL | Device + fleet graphs, NOC board accepted. Defer: NOC actions, per-site drill-down. |
+| 2.1 broad endpoint metrics | IN-PARTIAL | CPU/mem/disk/network/SMART/temp + policy-driven service monitoring accepted. Defer: process/event-log + custom metrics (needs agent work). |
+| 2.2 thresholds, windows, escalation, delivery | IN-PARTIAL | Policy-inherited thresholds, maintenance windows, email+webhook delivery (incl. Teams), reminder chain + multi-tier targets *(all shipped 2026-07-19; founders may enable `alerts.escalation`)*. Defer: SMS/push. |
+| 2.3 baselines & anomaly detection | IN-PARTIAL | Detection-only review surface, plus baseline-driven alerting and dependency-aware notification suppression *(both shipped 2026-07-19, DEFAULT-OFF — each activation stays its own founder release)*. Defer: broader metric coverage, richer dependency modelling. |
+| 2.4 NOC + performance graphs | IN-PARTIAL | Device + fleet graphs, NOC board, per-site drill-down, acknowledge-from-the-board *(shipped 2026-07-19)*. Defer: assign/mute workflow, non-% gauges. |
 
 ### Phase 3 — patching
 
@@ -85,7 +85,7 @@ activation (Phase 4A completion) is post-1.0 (or a founder-chosen later v1.x mil
 | 5.1 background tools | IN-PARTIAL | Workspace, Live Terminal, Governed Quick Actions (already founder-accepted). Defer: file manager, registry, event viewer, service/task managers. |
 | 5.2 remote-session hardening | IN-PARTIAL | RustDesk credential repair/update as built. Defer: session recording/audit. |
 | 5.3 mobile app | OUT | Post-1.0. |
-| 5.4 command palette | OUT | Post-1.0. |
+| 5.4 command palette | IN-PARTIAL *(revised: slice 1 shipped 2026-07-19 after the original OUT call)* | Keyboard-first navigation palette (pages + devices, admin-gated server-side) as built. Defer: in-palette actions, fuzzy ranking, broader keyboard workflow. Founders may strike this row back to OUT. |
 
 ### Phases 6–9
 
@@ -114,8 +114,12 @@ groundwork.
 
 ## 6. Open founder decisions (beyond approving the boundary)
 
-- Certificate procurement path for P1 (Artifact Signing was recommended) and its budget.
+- ~~Certificate procurement path for P1 (Artifact Signing was recommended) and its budget.~~
+  **RESOLVED 2026-07-19** — Azure Trusted Signing procured under 8 West Ventures, LLC; first
+  signed release exists (see P1). No longer an open decision.
 - Whether the reminder chain (§3, 2.2) is enabled for production at v1.0, and with what cadence.
+- Whether baseline-anomaly alerting and/or dependency suppression (§3, 2.3 — both code-present,
+  DEFAULT-OFF) are configured for production at v1.0, or stay off until after it.
 - Whether Phase 4A controlled activation is pre-v1.0, v1.x, or post-1.0 (this proposal says
   post-1.0).
 - The v1.0 marketing/naming moment relative to the Mission Control launch.
