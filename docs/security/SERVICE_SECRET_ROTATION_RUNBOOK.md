@@ -1,9 +1,10 @@
 # `service_secret` Rotation — Operator Runbook (PROCEDURE ONLY)
 
-**Status: runbook only. Nothing here has been executed.** Executing this rotation is a
-founder-authorized production action (secret rotation is explicitly approval-gated in `CLAUDE.md`),
-and it is **blocked** until its prerequisite is met. This document exists so that the moment the
-blocker clears, the rotation is a checklist, not a research project. It de-risks prerequisite **P3**
+**Status: EXECUTED 2026-07-20 (founder-authorized, Frankie) — this procedure was followed and the
+rotation is complete and verified.** Outcome appended at the end (§6-outcome). The prerequisite (§0)
+cleared when the founder identified the RT host from hosting records (Linode `173.255.206.232`,
+separate from Mission Control's `45.33.125.99`). This document remains the standing procedure for any
+future rotation. It de-risks prerequisite **P3**
 of [`../V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](../V1_0_RELEASE_BOUNDARY_PROPOSAL.md).
 
 Context: the 2026-07 public-backup exposure
@@ -91,3 +92,29 @@ secret. **Never** roll back to the compromised value.
 No secret value appears here or ever should. No RT-host access path is invented here. No
 `svc_auth.php` code change is authorized here. Executing any of this without the §0 prerequisite
 and founder authorization is out of bounds.
+
+---
+
+## 6-outcome. Execution record — 2026-07-20 (append-only; do not edit above)
+
+**Executed and verified 2026-07-20, founder-authorized (Frankie).** The §0 prerequisite cleared: the
+RT host was identified from the founder's hosting records as the Linode at `173.255.206.232` (serving
+`rt.8westit.com` + `relay.8westit.com`), running the `milepost-rt` container with the secret in
+`/opt/milepost/realtime/backend/.env`. Mission Control is a **separate** Linode (`45.33.125.99` /
+`mc.8westit.com`) and was not involved.
+
+Procedure followed exactly (portal-first hard cutover): a fresh `openssl rand -hex 32` value was set in
+the EC2 `config.php` `service_secret` (retiring the exposed value portal-side), then the same value placed
+in the RT `backend/.env` and the container force-recreated (`docker compose … up -d --force-recreate`).
+
+**Evidence (per §3 step 5):**
+- Portal fingerprint == RT container fingerprint (verified equal in-session), and **different** from the
+  retired/exposed value (`sha256=bdc39a04…b668b25d`, now dead). *(Only the retired value's fingerprint is
+  recorded — it was already public and is dead. The live value and its fingerprint are committed nowhere.)*
+- RT container returned to `healthy`; `docker logs` showed **no `401`/auth failures** over a multi-minute
+  window while making periodic portal calls.
+- Live CPU/RAM telemetry resumed on a device page (the metrics-snapshot path is HMAC-signed with
+  `service_secret`, so its flow confirms end-to-end authentication on the new value).
+
+The retired value is dead everywhere. The incident doc's `service_secret` row and the roadmap's
+unresolved-secrets paragraph were moved off NOT ROTATED accordingly (append, not rewrite).

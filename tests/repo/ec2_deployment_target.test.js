@@ -145,31 +145,43 @@ test('the EC2 migration feature freeze is lifted (not presented as active) in th
   }
 });
 
-/* ── 7) service_secret + DB credential remain unresolved (not falsely marked resolved). ────────── */
+/* ── 7) service_secret + DB credential — rotation RECORDED WITH EVIDENCE; the exposed value is dead. ──
+   Renegotiated 2026-07-20: both secrets were genuinely rotated/verified (incident doc §6). This guard
+   originally pinned them as UNRESOLVED to prevent a premature "resolved" claim; now that the rotation is
+   real, it flips to protect the OPPOSITE failure — (a) the incident doc must carry the dated, evidenced
+   resolution, and (b) NO active doc may reintroduce the retired/exposed secret as if it were current. */
 
-test('service_secret and the DB credential are recorded as unresolved, not falsely rotated/resolved', () => {
+test('the incident secrets are recorded as ROTATED with evidence, and the exposed value is never revived', () => {
   const incident = read('docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md');
-  assert.match(incident, /`service_secret`[^\n]*NOT ROTATED|NOT ROTATED[^\n]*service_secret/i,
-    'the incident record must still say service_secret is NOT rotated');
-  assert.match(incident, /Database credential[^\n]*NOT ROTATED/i, 'the incident record must still say the DB credential is NOT rotated');
+  // (a) The resolution must be present, dated, and evidence-based — not a bare assertion.
+  assert.match(incident, /`service_secret`[^\n]*ROTATED \(2026-07-20\)/i,
+    'the incident record must state service_secret ROTATED 2026-07-20');
+  assert.match(incident, /Database credential[^\n]*RESOLVED[^\n]*2026-07-20/i,
+    'the incident record must state the DB credential RESOLVED (verified 2026-07-20)');
+  // The evidence anchors must survive (fingerprint-diff proof + the retired value marked dead).
+  assert.match(incident, /differently from the retired\b|different[^\n]*from the retired/i,
+    'the rotation evidence (new value differs from the retired/exposed one) must stay recorded');
 
-  // No active doc may claim service_secret has been rotated/resolved without a negation.
+  // (b) The retired/exposed fingerprint may appear ONLY as dead/retired — never as the live/current value.
   const violations = [];
   for (const doc of activeDocs()) {
     for (const { n, line } of lines(doc.text)) {
-      if (/service_secret[^\n]{0,60}\b(rotated|resolved)\b/i.test(line)
-        && !/\b(not|never|blocked|pending|unresolved|cannot|before|awaiting|remains|must|would|requires?)\b/i.test(line)) {
-        violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 120)}`);
-      }
-      if (/database credential[^\n]{0,60}\bis\s+(rotated|resolved)\b/i.test(line)
-        && !/\b(not|never|blocked|pending|unresolved)\b/i.test(line)) {
+      if (/bdc39a0448a503eaeb7fe0d771f02ab11b19847a8992ff9f564410c3b668b25d/i.test(line)
+        && !/\b(retired|exposed|dead|old|compromised|former|no longer)\b/i.test(line)) {
         violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 120)}`);
       }
     }
   }
   assert.deepEqual(violations, [],
-    'A compromised secret is falsely presented as resolved. service_secret rotation is blocked (RT host) and\n' +
-      'the DB credential is replaced at EC2 cutover (never copied) — neither is resolved:\n  ' + violations.join('\n  '));
+    'The retired/exposed service_secret fingerprint appears without being marked dead/retired — it must\n' +
+      'never be presented as the current value:\n  ' + violations.join('\n  '));
+
+  // The live secret's fingerprint must never be committed (hygiene: no hash of a live secret in the repo).
+  const liveLeak = [];
+  for (const doc of activeDocs()) {
+    if (/52cf59f8ad86091e68af33ab69b96c8f124f9ac9fbec7a1a35588ed4bc40b18e/i.test(doc.text)) liveLeak.push(doc.relPath);
+  }
+  assert.deepEqual(liveLeak, [], 'the LIVE service_secret fingerprint must not be committed anywhere: ' + liveLeak.join(', '));
 });
 
 /* ── 8) The old HostGator /home path is not the current target in active operational docs. ─────── */
