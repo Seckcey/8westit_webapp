@@ -90,6 +90,35 @@ value), no `401`s post-cutover, live telemetry resumed. Recorded in
 No secret value or live fingerprint is committed. §0 and §1 are left intact as the historical
 repository-claims record; where they disagree with the rows above, **these host-verified values win.**
 
+### ⚠️ M15 — The proxy network MUST be declared in the compose file, or a recreate breaks telemetry
+
+**Incident (2026-07-20):** during the `service_secret` rotation, `milepost-rt` was recreated with
+`docker compose … up -d --force-recreate`. Telemetry and service alerts then **stopped** until the
+container's network attachment was restored by hand. Root cause:
+
+- `milepost-rt` was attached to **two** Docker networks — `realtime_default` (auto-created and managed by
+  this compose project) **and** `8westbio-lots_default` (the default network of a *different* compose
+  project, which is where the `jc21/nginx-proxy-manager` reverse proxy reaches it so `wss://rt.8westit.com`
+  routes to `milepost-rt:8090`).
+- The `8westbio-lots_default` attachment was made **manually** (`docker network connect`), so it was **not**
+  in `docker-compose.app-relay.yml`. `docker compose up` (and any `--force-recreate`) only reattaches
+  compose-declared networks, so the manual attachment was silently dropped — the proxy could no longer reach
+  the container, the agent WSS path died, and live metrics/alerts stopped (polling still carried the fleet;
+  nothing was lost, per the additive-RT design).
+
+**Fix / standing rule:** the proxy network is now declared `external: true` in
+`docker-compose.app-relay.yml` and listed on the `milepost-rt` service, so every `up`/recreate reattaches
+it. **Never rely on a manual `docker network connect` for `milepost-rt`'s proxy path** — if it isn't in the
+compose file, the next recreate will break telemetry again.
+
+- **Fragility to clean up later (not urgent):** `milepost-rt` rides on a network named for an *unrelated*
+  project (`8westbio-lots_default`); if that stack is torn down the network vanishes and this breaks. The
+  durable end-state is a **dedicated proxy network** shared only by nginx-proxy-manager and `milepost-rt`.
+- **Operator note for any future `--force-recreate`** (e.g. a `service_secret` rotation): after recreating,
+  verify BOTH networks are attached —
+  `docker inspect milepost-rt --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}'`
+  — and confirm live telemetry on a device page before walking away.
+
 ---
 
 ## 1. Field record
