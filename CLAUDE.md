@@ -1,8 +1,12 @@
 # Milepost Core — an 8 West IT product
 
-Open-source-first RMM (remote monitoring & management) SaaS for the MSP **8 West IT**
+Proprietary, closed-source RMM (remote monitoring & management) SaaS for the MSP **8 West IT**
 (a DBA of **8 West Ventures, LLC**, the registered California legal entity — the name that appears
 on the Authenticode certificate subject and all agent/installer publisher metadata).
+**Milepost is a commercial, subscription/licensed product — NOT open source. The source is
+proprietary and all rights are reserved; no open-source license is applied and the repository stays
+private.** (Founder decision 2026-07-20, superseding the earlier "open-source-first" strategy — see
+[`docs/MONETIZATION_STRATEGY.md`](docs/MONETIZATION_STRATEGY.md).)
 Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo is currently PRIVATE.** The
 secret-handling rules below are absolute regardless of repository visibility — treat every commit as if the
 repository were public.

@@ -1,14 +1,18 @@
-# Milepost — Monetization Strategy (research + options)
+# Milepost — Monetization Strategy
 
-**Status: REFERENCE / ADVISORY. This document decides nothing.** It captures market research and
-Milepost-specific analysis to inform founder decisions on licensing and monetization. The founders
-own every choice below. The v1.0 boundary itself is unchanged by this document — v1.0 ships as
-8 West IT's own single-operator daily driver (see
-[`V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md)); nothing here is a v1.0
+> **DECISION (founder, 2026-07-20): Milepost is PROPRIETARY, closed-source, commercial software —
+> sold under a subscription/commercial license, the same model as Atera, Kaseya, and NinjaOne.**
+> The earlier "open-source-first" strategy is **superseded**. No open-source license is applied; the
+> source stays proprietary (all rights reserved) and the repository stays private. There is no
+> licensing decision to make and no CLA — the source is simply not published. This section §6 records
+> the decision; the market research below (§2–§3, §5, §7) is retained as reference and to show why the
+> closed-subscription route is the market-proven one.
+
+**Status: the licensing/business-model question is DECIDED (§6). Market figures are point-in-time and
+drawn from the sources in §7; treat quote-only vendor pricing as analyst/street estimates, not list
+prices.** The v1.0 boundary is unchanged — v1.0 ships as 8 West IT's own single-operator daily driver
+(see [`V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md)); nothing here is a v1.0
 requirement.
-
-Prepared 2026-07-20. Market figures are point-in-time and drawn from the sources in §7; treat
-quote-only vendor pricing as analyst/street estimates, not list prices.
 
 ---
 
@@ -22,12 +26,14 @@ Before any "sell to MSPs" question, the load-bearing fact:
 - The `Client → Site → Group → Device` hierarchy is **one MSP's customers**, not multi-MSP tenancy.
 - Mission Control is the **customer-facing** product for **one** MSP (8 West), not a multi-MSP control
   plane.
-- The repository is currently **PRIVATE** and carries **no `LICENSE` file** — Milepost has not actually
-  been open-sourced yet, despite the "open-source-first" strategy.
+- The repository is **PRIVATE** and carries **no `LICENSE` file** — and per the 2026-07-20 decision it
+  **stays that way**: the source is proprietary and never open-sourced.
 
 **Consequence:** Milepost cannot be sold to other MSPs as a hosted multi-tenant SaaS today, and that
 is by design, not a defect. The strategic roadmap always placed multi-tenant SaaS in "Stage B"
-(post-1.0). What *is* reachable near-term is a different, lower-lift model (§4).
+(post-1.0). What *is* reachable near-term is a different, lower-lift model (§4). **Note: going
+closed-source does not change any of this** — the single-tenant architecture and the multi-tenancy
+requirement for selling to other MSPs are the same regardless of the source-code license.
 
 ## 2. How the market monetizes (2025–2026)
 
@@ -54,9 +60,10 @@ Two pricing camps, with momentum toward the second:
   community aggressively calls out astroturfing via post-history forensics. A new vendor's path in is
   candid participation and peer stack-ratings, not ads.
 
-## 3. How open-source RMMs actually make money (the relevant playbook)
+## 3. How open-source RMMs make money (reference — NOT Milepost's path)
 
-The incumbents matter less to Milepost than the open-source analogs:
+*Retained as reference only. Milepost chose the closed-source subscription model (§6); this section
+documents the road not taken.* The open-source analogs monetize like this:
 
 - **Tactical RMM** — the near-exact analog. *Source-available* license (a bespoke license that
   **forbids offering it as a competing SaaS** without written permission). Self-host free for your own
@@ -115,23 +122,38 @@ Three canonical isolation models (Azure/AWS terms), by effort:
   kill-switch / no-autonomous-remediation / signed-agent posture is the right defense, and is exactly
   why real multi-tenancy shouldn't ship without a security review.
 
-## 6. Recommendations (for founder decision — nothing here is decided)
+## 6. Decision (2026-07-20) and plan
 
-1. **v1.0:** do **not** sell to other MSPs. Ship as 8 West's daily driver, dogfood, build the reference
-   deployment and credibility. (This is already the plan.)
-2. **Licensing (a one-way door — decide before open-sourcing):**
-   - **AGPLv3** fits "open-source-first" best — genuinely open (drives adoption), its §13 network
-     copyleft blocks a competitor from taking it closed-SaaS, **and** because 8 West owns 100% of the
-     copyright it can sell commercial exceptions later (Grafana/MongoDB model). *Require a CLA from any
-     outside contributor, or the dual-license option is lost.*
-   - **Alternative:** a Tactical-RMM-style **source-available** license that forbids competing SaaS —
-     if reserving hosting rights entirely to 8 West matters more than "pure" OSS goodwill.
-   - Tracked as its own decision issue.
-3. **Near-term revenue (v1.x, no multi-tenancy):** the Tactical RMM playbook — open-source the core,
-   gate **code-signed agents** + support SLA behind paid tiers, offer instance-per-MSP hosting. 8 West
-   already holds the strongest card (the signing pipeline).
-4. **True multi-tenant SaaS:** Stage B — a deliberate, security-reviewed build. Design the tenant
-   boundary now; build it when monetization is the priority.
+**Milepost is proprietary, closed-source, commercial software** — sold under a subscription/commercial
+license like Atera, Kaseya, and NinjaOne. The source is not published; the repo stays private. This
+supersedes "open-source-first." What that means concretely:
+
+1. **Licensing: settled.** No open-source license, no AGPL, no CLA — the source is proprietary, all
+   rights reserved. Customers get a **subscription/commercial license to use the product**, not the
+   code. (The only "license" is the customer terms of service, exactly like the incumbents.)
+2. **v1.0:** unchanged — ship as 8 West's own single-operator daily driver. Do not sell to other MSPs
+   yet. Dogfood and build the reference deployment.
+3. **Pricing model when selling begins:** the market is splitting into **per-endpoint** (NinjaOne,
+   Kaseya) and **per-technician / unlimited-endpoint** (Atera, Syncro), with momentum toward
+   per-technician because it doesn't punish an MSP for growing its device count. A challenger's proven
+   wedge is **transparent, published, month-to-month pricing with no multi-year lock-in** — the exact
+   thing MSPs most resent about the incumbents. Lead with that.
+4. **Delivery model:** closed-source subscription is normally **vendor-hosted SaaS**. Selling to other
+   MSPs therefore still requires the **multi-tenancy** work in §5 (Stage B, security-reviewed) — closed
+   source does not shortcut it. An interim option is **8 West-hosted, one dedicated instance per MSP**
+   (works with today's single-tenant code; ops-heavy but no shared-tenancy build).
+5. **The signed agent is still an asset, not a paywall now.** Under open-source it would have been the
+   thing you charge for; under closed-source the whole product is paid, and Authenticode signing is
+   simply table-stakes security/trust (and required for wider rollout regardless).
+6. **A migration path** (agent-push from the incumbent RMM + script import) is worth building before
+   any real go-to-market, because switching cost is the #1 reason MSPs stay put (§2).
+
+## 6a. What was NOT chosen, and why it's recorded
+
+The open-source options (AGPLv3 with commercial exceptions; a Tactical-RMM-style source-available
+license) are **rejected** as of 2026-07-20 — the founders chose to keep the source proprietary to
+protect the work and monetize the whole product directly. The analysis is retained above only as the
+reasoning behind the decision, not as a live choice.
 
 ## 7. Sources
 
