@@ -1,6 +1,6 @@
 # Milepost — RMM (Remote Monitoring & Management)
 
-**Milepost** is an open-source RMM by **8 West IT** (a DBA of 8 West Ventures, LLC) — a self-hosted platform to track client
+**Milepost** is a closed-source RMM by **8 West IT** (a DBA of 8 West Ventures, LLC) — a self-hosted platform to track client
 computers and remote into them for support. *Every endpoint, every mile.*
 
 > **Deploying it? Follow [DEPLOYMENT.md](DEPLOYMENT.md)** — a detailed, step-by-step guide
