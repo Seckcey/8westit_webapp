@@ -338,11 +338,14 @@ Scope, blockers and evidence:
 
 ## The Authenticode wider-rollout gate (blocking)
 
-**The agent MSI and the `EightWestAgent.exe` service binary are currently UNSIGNED.**
-**Authenticode signing is MANDATORY before any wider agent rollout.** Existing dogfood/canary endpoints are
-the only exception. Requirements, definitions, and the open decisions are in
+**Production signing is LIVE (2026-07-19): the served installer templates and the agent service binary are
+Authenticode-signed** under `CN=8 West Ventures, LLC` (Azure Trusted Signing, HSM-held key), delivered via
+the Phase 1D immutable path — verified end-to-end by a founder dogfood enrollment. **The wider-rollout gate
+nevertheless REMAINS CLOSED: signing is necessary, not sufficient.** Authenticode signing is MANDATORY for
+any wider agent rollout, and the §4 founder decisions in the gate doc are still open. Existing dogfood/canary
+endpoints are the only permitted install base. Requirements, definitions, and the open decisions are in
 [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
-Do not implement production signing without Mary + Frankie approval; do not widen rollout without signing.
+Do not widen rollout without a separate Mary + Frankie decision.
 
 - **Phase 1C shipped signing READINESS, not production signing.** `agent/signing/` implements a fail-closed
   Authenticode pipeline that CI proves with a **disposable self-signed** certificate — no production
@@ -359,8 +362,9 @@ Do not implement production signing without Mary + Frankie approval; do not wide
   path (`installer_delivery.mode = 'immutable'`) delivers a **byte-for-byte unmodified** MSI via a signed
   deployment-share token → short-lived install ticket → verbatim artifact stream →
   `msiexec ENROLLKEY=<key> PORTAL=<url>`; the raw enrollment key never appears in a URL, the generated
-  `.cmd`, HTML/JS, logs, or audit details. **Production stays in `legacy` byte-patch mode by default**
-  (flipping to immutable is a release — Prompt-2, approval-gated). No production certificate exists;
-  production installers are unsigned; **the wider-rollout gate remains CLOSED.** Token logic lives only in
-  `portal/lib/installer_delivery.php`. See
+  `.cmd`, HTML/JS, logs, or audit details. `legacy` remains the CODE default and the documented rollback
+  path; **production was flipped to `immutable` on 2026-07-19 with Mary + Frankie approval** (signed
+  templates + evidence placed in the trusted installers directory; verified by a fresh dogfood enrollment —
+  status and evidence live in the roadmap). **The wider-rollout gate remains CLOSED.** Token logic lives only
+  in `portal/lib/installer_delivery.php`. See
   [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).

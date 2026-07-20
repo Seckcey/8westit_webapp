@@ -28,8 +28,16 @@ decisions and the enrollment-delivery mode flip.
 > `CN=8 West Ventures, LLC` (thumbprint `9E9889775CCA07335FD542B60FBBFA69EC329EC3`), RFC 3161
 > timestamped, independently verified; `SIGN RELEASE OK` with per-artifact SHA-256 digests in the run
 > log; receipts + immutable-artifact evidence in the workflow artifact
-> `milepost-signed-release-b68e338d…`. Production still serves the unsigned legacy templates; this
-> release ships only with the future `installer_delivery.mode` flip. **The gate remains CLOSED.**
+> `milepost-signed-release-b68e338d…`.
+>
+> **Immutable delivery of that release went LIVE the same day (Mary + Frankie approved):** signed
+> templates + evidence placed in the trusted installers directory, `installer_delivery.mode='immutable'`
+> with `require_authenticode=true` + pinned publisher/thumbprint, and a fresh founder-laptop dogfood
+> enrollment verified the whole chain (installed binary `Valid / CN=8 West Ventures, LLC`, real
+> enrollment key, device online). This satisfies the R1/R2/R6 signing requirements *for the dogfood
+> path* and supersedes §1's "ships completely unsigned" as a description of the present. **The GATE
+> ITSELF REMAINS CLOSED:** wider rollout (§2 — any non-8-West endpoint, public distribution, fleet-wide
+> auto-update) still requires the §4 founder decisions. Signing is necessary, not sufficient.
 
 ---
 
