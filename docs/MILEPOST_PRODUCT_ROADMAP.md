@@ -4,10 +4,11 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-07-20 — **the dogfood fleet now runs the SIGNED agent 1.6.1, delivered by the
-built-in self-update** (sign-release run `29715740616` at `4e0de2e0…`; 3 of 4 online devices updated
-autonomously, 1 by operator click — v1.0 prerequisite **P5 SATISFIED**, with the fleet-wide-not-canary
-deviation recorded in the proposal's P5 row). Earlier the same day: round-9 release deployed (PR #83:
+Last revised: 2026-07-20 — **PRODUCT v1.0 DECLARED** (see the v1.0 section immediately below).
+Earlier the same day: **the dogfood fleet self-updated to the SIGNED agent 1.6.1** via the built-in
+path (sign-release run `29715740616` at `4e0de2e0…`; 3 of 4 online devices updated autonomously, 1 by
+operator click — v1.0 prerequisite **P5 SATISFIED**, with the fleet-wide-not-canary deviation recorded
+in the proposal's P5 row). Earlier still: round-9 release deployed (PR #83:
 Phase 2.4 slice 3, acknowledge from the NOC board — the ack delegates to the existing reviewed
 `alerts_action.php`; plus the v1.0 proposal rows refreshed to current facts); current production
 advanced to `8405e8e04249387f2e9ef9d278724b49a4a071cf` (see the Phase 1E row). The day before (2026-07-19):
@@ -21,22 +22,58 @@ immutable delivery) are now met, but widening rollout remains its own founder de
 
 ---
 
-## PRE-v1.0 PRODUCTION MILESTONE SHIPPED (2026-07-18) — product v1.0 NOT declared
+## PRODUCT v1.0 DECLARED — 2026-07-20 (founder-accepted)
 
-The July 18 work is a **pre-v1.0 production milestone**, not a product-v1.0 release. It completed the EC2
-protected-deployment re-baseline, shipped three protected deployments, delivered the Phase 5.3 UI redesign,
-and recorded founder acceptance of the Phase 5.1 Workspace and Phase 5.2 Live Terminal slices. Those
-operational facts remain valid; only the premature product-release label is retracted. Evidence:
+**Milepost v1.0 is declared, with both founders' acceptance.** This is the founder declaration the
+product-version rule requires — an infrastructure milestone never earned the label by itself, but the
+full boundary + acceptance process is now complete:
+
+- **Boundary approved** (Mary + Frankie): [`V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md)
+  flipped to APPROVED on merge of PR #93 (2026-07-20).
+- **Hard prerequisites P1–P6 all SATISFIED** — P1 production signing, P2 immutable delivery, P3
+  `service_secret` rotation (evidence-verified), P4 DB-credential replacement (verified), P5
+  fleet-proven signed self-update to agent 1.6.1, and P6 the founder acceptance pass.
+- **P6 acceptance pass:** executed against production and **accepted by both founders 2026-07-20**.
+  Full evidence: [`docs/releases/V1_0_ACCEPTANCE_2026-07-20.md`](releases/V1_0_ACCEPTANCE_2026-07-20.md)
+  (checklist issue #88). Every core row passed; #9 passed-with-note (in-app alert lifecycle verified,
+  email deferred post-1.0 as #96/#97); optional/config-gated rows accepted-dormant.
+- **Accepted production code:** `8405e8e04249387f2e9ef9d278724b49a4a071cf` (round-9) — the code running
+  in production at acceptance. The declaration is documentation-only and deploys nothing. Tagged
+  **`v1.0.0`**.
+- **Shipped v1.0 posture:** ON — alerts, patch, winget, tools, terminal, workspace, agent_update,
+  realtime; **OFF — automation (master + scheduled) and ai.** Milepost monitors and lets an operator
+  act, but takes **no autonomous action** on endpoints (Phase 4 automation and Phase 9 AI ship OFF, per
+  the boundary). The version-bound approval layer stays fail-closed (zero approval rows).
+
+**What v1.0 is (and is not):** v1.0 is the **single-operator MSP daily driver** — one 8 West technician
+runs the MSP day on Milepost with signed agents, hardened auth, and honest telemetry. It is deliberately
+**not** the full nine-phase vision: Phases 6–9 remain post-1.0, and several Phase 1–5 capabilities ship
+at a founder-accepted PARTIAL scope (recorded in the capability baseline). Declaring v1.0 flipped no
+kill-switch by itself and changed no boundary — it marks a founder-accepted line on the honest scoreboard,
+not the roadmap's completion.
+
+**Product-model note:** as of 2026-07-20 the founders chose the **proprietary / closed-source /
+commercial-subscription** model (superseding "open-source-first") — see
+[`docs/MONETIZATION_STRATEGY.md`](MONETIZATION_STRATEGY.md).
+
+---
+
+## PRE-v1.0 PRODUCTION MILESTONE (2026-07-18) — historical (v1.0 declared 2026-07-20)
+
+The July 18 work was a **pre-v1.0 production milestone**, not the product-v1.0 release (v1.0 was declared
+later, 2026-07-20, above). It completed the EC2 protected-deployment re-baseline, shipped three protected
+deployments, delivered the Phase 5.3 UI redesign, and recorded founder acceptance of the Phase 5.1
+Workspace and Phase 5.2 Live Terminal slices. Evidence:
 [`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md).
 
 The June 29 strategic document is titled *Milepost — Product Strategy & Phased Roadmap*. Its cover's
 "Version 1.0" identifies the **document version**, not a shipped product version. It defines nine broad
-product phases and does not establish a product-v1.0 cutoff or acceptance gate. **Product v1.0 remains NOT
-DECLARED.** A future v1.0 declaration requires a founder-approved release boundary, explicit acceptance
-criteria, and evidence against the original capability baseline below. A concrete boundary **PROPOSAL**
-(inclusion/deferral per capability, hard prerequisites P1–P6, and an acceptance process) is drafted for
-founder review at [`docs/V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md) — it
-approves and declares nothing by itself.
+product phases and did not itself establish a product-v1.0 cutoff — that cutoff was set by the
+founder-approved release boundary and the acceptance process completed 2026-07-20. That gate — a
+founder-approved release boundary, explicit acceptance criteria, and evidence against the original
+capability baseline below — was **met** via
+[`docs/V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md) (APPROVED, PR #93) and
+[`docs/releases/V1_0_ACCEPTANCE_2026-07-20.md`](releases/V1_0_ACCEPTANCE_2026-07-20.md).
 
 ## EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline COMPLETE (2026-07-18)
 
