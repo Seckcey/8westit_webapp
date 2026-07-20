@@ -1,13 +1,20 @@
-# Milepost v1.0 — Release-Boundary PROPOSAL (awaiting founder decision)
+# Milepost v1.0 — Release-Boundary (APPROVED on merge)
 
-**Status: PROPOSAL ONLY. This document approves nothing and declares nothing.** Product v1.0
-remains **NOT DECLARED** and stays undeclared until Mary and Frankie approve a release boundary
-and acceptance criteria against the original June 29 strategic roadmap (per the product-version
-rule in `CLAUDE.md`). This document exists so that decision has something concrete to approve,
-amend, or reject. The capability evidence base is
-[`ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md`](ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md).
+> **⚠️ Merge = the approval act.** This PR flips the boundary from PROPOSAL to APPROVED. **Do not
+> merge until the founder acceptance pass (Issue #88 / the acceptance checklist) is signed by BOTH
+> Mary and Frankie.** When the founders merge this PR, that merge *is* the recorded approval of the
+> boundary below. If approval lands on a day other than 2026-07-20, update the date in the status
+> line and sign-off block before merging. Declaring v1.0 itself is a *separate* subsequent PR to the
+> roadmap (§5 step 4).
 
-Prepared 2026-07-19 by the sprint owner; the founders own every decision below.
+**Status: APPROVED by Mary + Frankie, 2026-07-20 (on merge of this PR).** This establishes the
+founder-approved v1.0 release boundary — the scope, the hard prerequisites (all satisfied, §2), and
+the acceptance process (§5) — against the original June 29 strategic roadmap (per the product-version
+rule in `CLAUDE.md`). It does **not** by itself declare the product released: **v1.0 is DECLARED only
+by the separate roadmap PR in §5 step 4, citing the completed acceptance evidence.** The capability
+evidence base is [`ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md`](ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md).
+
+Prepared 2026-07-19 by the sprint owner; approved 2026-07-20 by the founders, who own every decision below.
 
 ---
 
@@ -101,16 +108,19 @@ groundwork.
 - The capability baseline stays the honest scoreboard; v1.0 marks a founder-accepted boundary on
   it, not its completion.
 
-## 5. Proposed acceptance process
+## 5. Acceptance process
 
-1. Founders review this boundary; amend/strike/add rows; approve a final version (a PR editing
-   this file to **APPROVED** status with both names and date).
-2. Close P1–P5 with evidence links recorded per item.
-3. Founder UAT pass over the v1.0 surface (dashboard, NOC, baselines, alerts incl. one live
+1. **✅ Boundary approved.** Founders reviewed this boundary and approved it by merging this PR
+   (status line above). Amendments, if any, were made before merge.
+2. **✅ P1–P5 closed with evidence** — all five hard prerequisites are SATISFIED with evidence
+   recorded per item (§2); only P6 (this acceptance pass) remained open at approval time.
+3. **Founder UAT pass** over the v1.0 surface (dashboard, NOC, baselines, alerts incl. one live
    email/webhook + reminder, patch scan/install on a dogfood device, script run, quick action,
-   terminal, remote, policies, work queue) — recorded in a dated acceptance doc.
-4. Declare v1.0 in `MILEPOST_PRODUCT_ROADMAP.md` (the only place status lives), citing the
-   acceptance evidence. Tag the repo `v1.0.0`.
+   terminal, remote, policies, work queue) — executed via the acceptance checklist (Issue #88),
+   then recorded in a dated acceptance doc (`docs/releases/V1_0_ACCEPTANCE_<date>.md`). **This is
+   P6, and it must be signed by both founders before step 4.**
+4. **Declare v1.0** in `MILEPOST_PRODUCT_ROADMAP.md` (the only place status lives), citing the
+   acceptance evidence — a **separate** PR from this one. Tag the repo `v1.0.0`.
 
 ## 6. Open founder decisions (beyond approving the boundary)
 
@@ -123,3 +133,16 @@ groundwork.
 - Whether Phase 4A controlled activation is pre-v1.0, v1.x, or post-1.0 (this proposal says
   post-1.0).
 - The v1.0 marketing/naming moment relative to the Mission Control launch.
+
+---
+
+## 7. Boundary approval sign-off
+
+By merging this PR, the founders approve the v1.0 release boundary defined above (scope §3, hard
+prerequisites §2, acceptance process §5). This approves the **boundary**, not the release; v1.0 is
+declared only by the separate roadmap PR of §5 step 4, after the P6 acceptance pass is signed.
+
+- **Mary** — approves the v1.0 boundary: ☐  (date/initials on merge)
+- **Frankie** — approves the v1.0 boundary: ☐  (date/initials on merge)
+
+*The GitHub merge record (who merged, when) is itself part of this approval evidence.*
