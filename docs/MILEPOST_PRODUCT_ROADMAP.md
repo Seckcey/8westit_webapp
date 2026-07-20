@@ -4,10 +4,13 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-07-20 — round-9 release deployed (PR #83: Phase 2.4 slice 3, acknowledge from
-the NOC board — the ack delegates to the existing reviewed `alerts_action.php`; plus the v1.0
-proposal rows refreshed to current facts); current production advanced to
-`8405e8e04249387f2e9ef9d278724b49a4a071cf` (see the Phase 1E row). The day before (2026-07-19):
+Last revised: 2026-07-20 — **the dogfood fleet now runs the SIGNED agent 1.6.1, delivered by the
+built-in self-update** (sign-release run `29715740616` at `4e0de2e0…`; 3 of 4 online devices updated
+autonomously, 1 by operator click — v1.0 prerequisite **P5 SATISFIED**, with the fleet-wide-not-canary
+deviation recorded in the proposal's P5 row). Earlier the same day: round-9 release deployed (PR #83:
+Phase 2.4 slice 3, acknowledge from the NOC board — the ack delegates to the existing reviewed
+`alerts_action.php`; plus the v1.0 proposal rows refreshed to current facts); current production
+advanced to `8405e8e04249387f2e9ef9d278724b49a4a071cf` (see the Phase 1E row). The day before (2026-07-19):
 round-8 (PR #81, Phase 2.3 slices 2–3 — baseline-anomaly alerting + dependency-aware notification
 suppression, both DEFAULT-OFF and still unconfigured in production), round-7 (PR #77), the
 **first production-signed release** (`sign-release.yml` run `29684322892` under
