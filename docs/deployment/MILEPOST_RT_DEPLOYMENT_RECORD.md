@@ -66,6 +66,32 @@ founder-supplied host identity plus an authorization that is demonstrably **not*
 
 ---
 
+## 0.5. HOST-ENTERED EVIDENCE — added 2026-07-20 (founder-authorized; takes precedence over §0 and §1)
+
+**The blocker above cleared on 2026-07-20.** The founder identified and authorized the RT host from hosting
+records, and — for the first time — the host was entered (founder-driven, during the `service_secret`
+rotation). The rows below are **HOST-VERIFIED** and supersede the earlier UNKNOWN/CONFLICTING entries for the
+same fields. Mission Control was confirmed to be a **different** box and was not touched.
+
+| # | Field | Host-verified value |
+|---|---|---|
+| M8 | **RT host IP** (was row 3, UNKNOWN) | **`173.255.206.232`** (Linode) — the **same box** as the RustDesk relay (`relay.8westit.com`); both DNS names point here |
+| M9 | **Distinct from Mission Control** | MC is a **separate** Linode, `45.33.125.99` / `mc.8westit.com` — a different IP entirely; nothing MC runs on the RT box |
+| M10 | **Compose project dir** (was row 6, CONFLICTING) | **`/opt/milepost/realtime`** — the parent is `/opt/milepost`, resolving the `/opt/milepost` vs `/opt/milepost-rt` conflict in favor of the former |
+| M11 | **Compose file** (was row 7) | `docker-compose.app-relay.yml` — `build:` from `./backend`, `container_name: milepost-rt`, `restart: unless-stopped`, published `127.0.0.1:8090:8090` (loopback-only, as designed) |
+| M12 | **Secret mechanism** | `MILEPOST_SERVICE_SECRET` is supplied via **`env_file: ./backend/.env`** (not inline, not baked into the image, not a shell var) — this is where a future rotation edits the RT side |
+| M13 | **Reverse proxy** (was rows 13/14, UNKNOWN; §0 M5 saw `openresty`) | **`jc21/nginx-proxy-manager`** container on the same box (publishes `:80/:81/:443`). The `openresty` banner M5 measured is NPM's frontend — reconciles M5 with a concrete identity. **Neither** Caddy nor the plain `nginx-proxy` compose the repo claimed |
+| M14 | **Other tenants on the box** (was row 18, SHARED/CONFLICTING) | RustDesk `hbbs`+`hbbr`, and an unrelated **NocoDB + Postgres** stack (founder's own, not Milepost). All are the founder's; none is Mission Control |
+
+**Verification action taken here (2026-07-20):** the `service_secret` rotation itself — portal-first hard
+cutover, both sides re-fingerprinted (new value matches across portal+RT and differs from the retired exposed
+value), no `401`s post-cutover, live telemetry resumed. Recorded in
+[`../security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](../security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md) §6.
+No secret value or live fingerprint is committed. §0 and §1 are left intact as the historical
+repository-claims record; where they disagree with the rows above, **these host-verified values win.**
+
+---
+
 ## 1. Field record
 
 | # | Field | Value | Evidence (file:line) | Status |

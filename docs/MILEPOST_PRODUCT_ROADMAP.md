@@ -66,16 +66,18 @@ historical). Evidence:
 historical snapshot commit `5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must
 never be merged. Feature development is unblocked.
 
-**Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
-coordination — **still OPEN, NOT marked resolved**: a founder attestation (Frankie, 2026-07-19) states a
-past rotation "touched the realtime VPS too", dated by the founder as **after mid-July 2026** — i.e.
-post-incident, which is CONSISTENT with the incident's finding that the leaked value was live at incident
-time. Recorded as attestation only: resolution still requires verification evidence from the RT host
-itself (whose identity/authorization remains the open blocker). And replacement/rotation of the production
-database credential (a **new** credential is created at EC2 cutover; the exposed HostGator credential is
-**never** copied, and any DB credential change must be coordinated with Mission Control). All automation gates
-remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the last verified stopping
-point — nothing is approved for activation.
+**Incident secrets — both RESOLVED 2026-07-20 (founder-authorized, Frankie), verified by evidence.**
+`service_secret` was **rotated for real**: the RT host was identified (Linode `173.255.206.232`, separate from
+Mission Control's `45.33.125.99`), then a portal-first hard cutover to a fresh secret was executed and
+verified — portal and RT container fingerprint identically to each other and differently from the retired
+exposed value, no `401`s after cutover, and live telemetry resumed (the HMAC-signed `/api/svc/*` path proves
+the new secret authenticates). The production **database credential** is confirmed resolved: EC2 `mysql.user`
+shows the portal account's password set fresh at cutover (`2026-07-17`, post-containment) and Mission Control's
+read-only account distinct and scoped to `mc.8westit.com` (nuance recorded: the DB username retains the
+historical `qygiabte_` prefix — password new, username reused). Evidence:
+[`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md)
+§6. All automation gates remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the
+last verified stopping point — nothing is approved for activation.
 
 > **🧊 Historical evidence — the EC2-migration feature freeze this supersedes (declared 2026-07-17, now
 > LIFTED).** Milepost was frozen at the EC2 migration stopping point: no Script Library v1 or new product
