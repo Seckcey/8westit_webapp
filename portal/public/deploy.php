@@ -18,6 +18,16 @@ $deployLink = static function (int $rowId, string $keyValue) use ($baseUrl, $imm
     return $baseUrl . '/download.php?k=' . $keyValue;
 };
 
+// macOS one-liner (Slice 7.1b). Behind the mac_agent kill-switch. Always carries a signed SHARE token
+// (never the raw key) regardless of the Windows installer_delivery.mode; the Mac endpoint delivers the
+// key over a short-lived ticket. Uses its own subkey derivation so it works even in Windows-legacy mode.
+$macRaw     = cfg('mac_agent');
+$macEnabled = is_array($macRaw) && !empty($macRaw['enabled']) && id_app_secret_ok(cfg('app_secret', ''));
+$macSubkey  = $macEnabled ? id_derive_subkey((string)cfg('app_secret', '')) : '';
+$macOneLiner = static function (int $rowId) use ($baseUrl, $macSubkey): string {
+    return 'curl -fsSL "' . $baseUrl . '/mac-install.php?t=' . id_make_share_token($macSubkey, $rowId) . '" | sudo bash';
+};
+
 // PRG: read + clear the typed flash and any freshly-created key id stashed by the last POST.
 $flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);          // ['ok'|'err', msg] or null
 $newKeyId = (int)($_SESSION['mp_deploy_newkey'] ?? 0); unset($_SESSION['mp_deploy_newkey']);
@@ -124,10 +134,17 @@ layout_header('Add Computers', $user);
   <div class="deploy-share">
     <div class="qr" id="qr-new"></div>
     <div class="deploy-link">
-      <label>Download link</label>
+      <label>Windows — download link</label>
       <div class="copy-row"><code id="dl-url"><?= e($url) ?></code>
         <button class="btn-sm btn-ghost" data-copy="dl-url">Copy</button></div>
       <p><a class="btn-primary" href="<?= e($url) ?>">Download the installer</a></p>
+      <?php if ($macEnabled): ?>
+      <label style="margin-top:.75rem;">macOS — paste in Terminal (no key needed)</label>
+      <div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code>
+        <button class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div>
+      <p class="muted small">On the Mac: open Terminal, paste, press Return, enter the Mac password when
+        asked. Presence &amp; inventory only — no remote control.</p>
+      <?php endif; ?>
     </div>
   </div>
 </section>
@@ -199,7 +216,11 @@ layout_header('Add Computers', $user);
         </td>
         <td><?= (int)($k['use_count'] ?? 0) ?></td>
         <td><span id="u<?= (int)$k['id'] ?>" hidden><?= e($url) ?></span>
-            <button class="btn-sm btn-ghost" data-copy="u<?= (int)$k['id'] ?>">Copy</button></td>
+            <button class="btn-sm btn-ghost" data-copy="u<?= (int)$k['id'] ?>" title="Windows installer link">Copy</button>
+            <?php if ($macEnabled): ?>
+            <span id="m<?= (int)$k['id'] ?>" hidden><?= e($macOneLiner((int)$k['id'])) ?></span>
+            <button class="btn-sm btn-ghost" data-copy="m<?= (int)$k['id'] ?>" title="macOS Terminal one-liner">Mac</button>
+            <?php endif; ?></td>
         <td><button class="btn-sm btn-ghost qr-btn" data-url="<?= e($url) ?>">QR</button></td>
         <td>
           <form method="post">

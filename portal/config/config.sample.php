@@ -55,6 +55,17 @@ return [
         'allowed_thumbprints'        => [],              // allowed 40-hex signer thumbprints (when required)
     ],
 
+    // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false, the public macOS installer endpoint
+    // (public/mac-install.php) does not exist: every request fails closed with a generic 404, and the
+    // Add-Computers page shows no Mac one-liner. Flipping it ON is a release — it exposes a new public
+    // download surface (the presence/inventory Mac agent, Slice 7.1). The one-liner it serves carries only
+    // a signed share token; the enrollment key is delivered solely over a short-lived ticket, never in the
+    // URL. Requires the arch binaries to be present in APP_ROOT/installers/mac/ (placed out-of-band, like
+    // the Windows MSI templates).
+    'mac_agent' => [
+        'enabled' => false,  // master gate for the macOS installer endpoint + Add-Computers one-liner
+    ],
+
     // --- RustDesk self-hosted relay (your $5 VPS) ---
     // Agents are configured to use this relay; the portal deep-links into it.
     'rustdesk' => [

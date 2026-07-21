@@ -124,10 +124,13 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (!authed && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
-    // And the closed list is CLOSED: a public-special row must be one of the seven known mechanisms.
+    // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.
     if (map.get(endpoint) === 'public-special') {
       const KNOWN = ['login.php', 'logout.php', 'setup.php', 'download.php',
-        'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php'];
+        'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php',
+        // Slice 7.1b (reviewed): macOS one-liner — share token + install ticket, behind the
+        // DEFAULT-OFF mac_agent.enabled switch; pinned by tests/repo/mac_install.test.js.
+        'mac-install.php'];
       if (!KNOWN.includes(endpoint)) {
         bad.push(`${endpoint}: new public-special endpoints need a reviewed mechanism + guard update`);
       }
