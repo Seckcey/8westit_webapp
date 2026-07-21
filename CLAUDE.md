@@ -280,8 +280,8 @@ adoption recorded the accepted baseline**, and protected deployments now run aga
 [`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md)). Feature development
 is unblocked. **Permanent rules unchanged:** the manual protected workflow (audit-gated, fail-closed,
 auto-rollback) is the ONLY production deploy path; no schema, agent, or installer change and no automation
-activation are approved by this gate; a deploy still needs Mary + Frankie approval (the two-prompt routine
-applies).
+activation are approved by this gate; a deploy still needs founder approval (Frankie — post-v1.0
+governance; the two-prompt routine applies).
 
 Two compromised secrets remain **unresolved — do not mark either resolved without evidence:** `service_secret`
 (blocked on identifying/authorizing the realtime host) and the production database credential (deliberately
@@ -321,18 +321,22 @@ Scope, blockers and evidence:
   blocked. A browser confirmation is an operator speed bump, never the boundary. This rule exists because a
   pre-checked "Enabled" box and an enabled-by-default save path put an unreviewed automation into production.
   Rationale: [`docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`](docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md).
-- **Mary + Frankie approve** feature work, switch flips, identity/tenancy decisions, and rollout.
+- **Frankie approves** feature work, switch flips, identity/tenancy decisions, and rollout.
+  **Post-v1.0 governance (founder decision, Frankie, 2026-07-21): approvals are Frankie-only — Mary is no
+  longer a required approver.** Pre-v1.0 records that say "Mary + Frankie approved" are historical fact and
+  stay as written; forward-looking gates in active docs now require Frankie's approval alone.
 - **A destructive or outward-facing action needs explicit approval**: production access, migrations,
   deploys, agent rollout, secret rotation, endpoint enrollment, remote commands.
-- **Roles.** Opus implements Milepost work. **Mary and Frankie** review it, request changes, approve merges,
-  and authorize deployments. **Fable is an optional milestone-audit tool** — used only when Mary and Frankie
-  explicitly ask for a milestone audit between major updates. Fable is **not** a per-PR or per-sprint merge
-  prerequisite; do not make Milepost CI or a merge conditional on a Fable review. (Fable audits already
+- **Roles.** Claude (the assistant) implements Milepost work. **Frankie** reviews it, requests changes,
+  approves merges, and authorizes deployments (post-v1.0 governance; previously Mary + Frankie — preserved
+  in the historical records). **A separate milestone-audit pass remains an optional tool** — used only when
+  Frankie explicitly asks for a milestone audit between major updates; it is **not** a per-PR or per-sprint
+  merge prerequisite, and Milepost CI or a merge must never be made conditional on one. (Audits already
   performed remain valid history.)
 - **Two-prompt deployment workflow.** Once an approved sprint is pushed to GitHub, routine completion should
   take at most two Opus prompts: **(1)** implement, push, and get green PR CI; **(2)** merge, deploy, and
-  complete acceptance. Mary may authorize the routine merge and deployment after reviewing the result —
-  without a repeated Frankie approval for the **same unchanged head and scope**. **Documentation-, test-, and
+  complete acceptance. Frankie's single approval covers the routine merge and deployment for the
+  **same unchanged head and scope** — no second sign-off exists post-v1.0. **Documentation-, test-, and
   CI-only work is deployed when it is merged to `main` and its push-to-`main` CI is green** (no application
   server step). **Do not build ceremonial approval loops.** Stop for another approval only on a **material
   blocker**: changed/unexpected scope, head movement after review, red CI without an isolated diagnosis,
@@ -349,7 +353,7 @@ nevertheless REMAINS CLOSED: signing is necessary, not sufficient.** Authenticod
 any wider agent rollout, and the §4 founder decisions in the gate doc are still open. Existing dogfood/canary
 endpoints are the only permitted install base. Requirements, definitions, and the open decisions are in
 [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
-Do not widen rollout without a separate Mary + Frankie decision.
+Do not widen rollout without a separate, explicit founder (Frankie) decision.
 
 - **Phase 1C shipped signing READINESS, not production signing.** `agent/signing/` implements a fail-closed
   Authenticode pipeline that CI proves with a **disposable self-signed** certificate — no production

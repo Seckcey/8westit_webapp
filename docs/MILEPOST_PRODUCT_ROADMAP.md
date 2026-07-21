@@ -12,8 +12,9 @@ row), and the **2026-07-04 script-metadata migration was applied to the producti
 import failure it fixed is why PR #103 exists). First real import completed: 18 catalog scripts in
 the production library with correct risk/review/provenance metadata. **Governance (founder decision,
 Frankie, 2026-07-21): after the v1.0 declaration, routine approvals are Frankie-only — Mary is no
-longer a required approver.** (CLAUDE.md and the four guards that still name the Mary+Frankie pair
-are updated in a dedicated follow-up slice.) Earlier the same day: round-10 deployed — the Script
+longer a required approver.** (CLAUDE.md and the active gate docs were aligned in the dedicated
+governance slice later the same day; the four guards referencing the pair needed no changes — their
+references are historical comments and one approval-wording regex that already accepts the new text.) Earlier the same day: round-10 deployed — the Script
 Library v1.1 built-in catalog (PR #101 — 40 curated scripts, code-defined, admin import-on-demand;
 imports are inert library rows, activates nothing) plus PR #100 (privacy-safe sanitized pageview
 analytics on the shared layout + login page) — advancing production to
@@ -260,7 +261,8 @@ behind its existing DEFAULT-OFF `config.php` kill-switch:
 **Do not claim the script library, scheduled scripts, event-driven automation, self-healing playbooks, the
 AI Automation Assistant, or activity history are production-ready until Phase 4A audits them.** Until Phase
 4A completes its audit + controlled activation, these features remain code-present but not
-production-activated. Flipping any of these switches is a release and requires Mary + Frankie approval.
+production-activated. Flipping any of these switches is a release and requires founder (Frankie) approval
+(post-v1.0 governance, 2026-07-21).
 
 **Phase 4A is in progress and is NOT complete.**
 
@@ -347,7 +349,7 @@ no migration, schema, cron, or config changed; `production_ready` stays false. S
 
 **No automation is approved for unrestricted production use, and Phase 4A remains NOT complete.** Until Phase
 4A completes, no event rule or scheduled task should be re-enabled, and flipping either master gate remains a
-release requiring Mary + Frankie approval.
+release requiring founder (Frankie) approval.
 
 ---
 
