@@ -135,6 +135,33 @@ func TestRdProvisionerTargetsConsoleUserContext(t *testing.T) {
 	}
 }
 
+func TestRdEvaluateApply(t *testing.T) {
+	// Ported from the Windows EvaluateApplyResult semantics (RustDesk exit code is always 0;
+	// "Done!" is the daemon ack; before/after are tri-state definitive config snapshots).
+	s := func(v string) *string { return &v }
+	cases := []struct {
+		name     string
+		doneSeen bool
+		before   *string
+		after    *string
+		want     bool
+	}{
+		{"ack + verified change", true, s(""), s("ENC1"), true},
+		{"ack, definitively unchanged", true, s("ENC1"), s("ENC1"), false},
+		{"ack, config unreadable", true, nil, nil, true},
+		{"no ack, verified change", false, s("ENC1"), s("ENC2"), true},
+		{"no ack, unchanged", false, s("ENC1"), s("ENC1"), false},
+		{"no ack, before unreadable", false, nil, s("ENC2"), false}, // ENC2 could be the OLD value
+		{"no ack, nothing read", false, nil, nil, false},
+		{"no ack, changed to empty", false, s("ENC1"), s(""), false},
+	}
+	for _, c := range cases {
+		if got, _ := rdEvaluateApply(c.doneSeen, c.before, c.after); got != c.want {
+			t.Fatalf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestRdPinForArch(t *testing.T) {
 	for _, arch := range []string{"arm64", "amd64"} {
 		u, s, err := rdPinForArch(arch)
