@@ -1,0 +1,60 @@
+name: Milepost Analytics Artifact
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify approved source boundary
+        run: |
+          APPROVED_SHA="70f351d68e6b63e928728e78e154fbcf0966153f"
+          git cat-file -e "$APPROVED_SHA^{commit}"
+          git diff --exit-code "$APPROVED_SHA" -- \
+            portal/lib/render.php \
+            portal/public/login.php \
+            portal/public/assets/js/analytics.js \
+            tests/repo/analytics_privacy.test.js
+
+      - name: Run analytics privacy contract
+        run: node --test tests/repo/analytics_privacy.test.js
+
+      - name: Validate PHP syntax
+        run: |
+          php -l portal/lib/render.php
+          php -l portal/public/login.php
+
+      - name: Build exact deployment artifact
+        run: |
+          set -Eeuo pipefail
+          OUT="$RUNNER_TEMP/milepost-analytics"
+          install -d -m 0755 "$OUT/lib" "$OUT/public/assets/js"
+          install -m 0644 portal/lib/render.php "$OUT/lib/render.php"
+          install -m 0644 portal/public/login.php "$OUT/public/login.php"
+          install -m 0644 portal/public/assets/js/analytics.js "$OUT/public/assets/js/analytics.js"
+          printf '%s\n' '70f351d68e6b63e928728e78e154fbcf0966153f' > "$OUT/SOURCE_COMMIT"
+          printf '%s\n' '6ae66788-b69e-408d-962b-83c1b072eb6d' > "$OUT/UMAMI_PROPERTY_ID"
+          (
+            cd "$OUT"
+            find lib public SOURCE_COMMIT UMAMI_PROPERTY_ID -type f -print0 \
+              | sort -z \
+              | xargs -0 sha256sum > SHA256SUMS
+          )
+
+      - name: Upload deployment artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: milepost-analytics-70f351d
+          path: ${{ runner.temp }}/milepost-analytics
+          if-no-files-found: error
+          retention-days: 14
