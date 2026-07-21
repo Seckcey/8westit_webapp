@@ -41,7 +41,24 @@ that also reads well on mobile. Keep the cascading behavior and the values uncha
 only. Touches `app.css` (and possibly a small `app.js` enhancement) → bump `MP_ASSET_VER`; keep the
 mobile-UX guard green.
 
-## 5. Sticky action buttons (portal-wide sweep)
+## 5. Outbound email / SMTP setup (functional — prerequisite for #6 and alert emails)
+
+(Added 2026-07-21.) The portal has a hand-rolled mailer but production has no working outbound email
+configured, so it can't send anything. Stand up SMTP delivery (server-side `config.php` SMTP settings —
+host/port/TLS/auth/from — plus a small send/verify path) so the portal can send mail. This unblocks the
+password-reset flow (#6) **and** the alert-email lifecycle that was deferred at v1.0 (issues #96/#97,
+in-app alerts shipped, email deferred). Not UI styling — it's mail infrastructure + a bit of config;
+keys/creds stay server-side in gitignored `config.php`.
+
+## 6. "Forgot password" on the sign-in page (functional — depends on #5)
+
+(Added 2026-07-21.) The login page has no self-service password reset. Add a "Forgot password?" link →
+enter email → emailed a single-use, expiring reset token → set a new password. Requires working SMTP
+(#5). Security must match the existing auth model: tokens hashed at rest, short expiry, single-use,
+rate-limited, no account-existence disclosure, CSRF-protected, and audited — same rigor as the rest of
+`lib/auth.php`. Reset is for the single-tenant 8 West staff accounts only.
+
+## 7. Sticky action buttons (portal-wide sweep)
 
 Primary action buttons (Import / Save / Update) should stay visible — sticky at the bottom of the
 viewport — on any page where the user ticks/edits things in a long list and would otherwise scroll
