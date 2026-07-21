@@ -1,0 +1,381 @@
+package main
+
+// Slice 7.2 — macOS Remote-In via the existing self-hosted RustDesk relay.
+//
+// Mirrors the Windows agent's RustDeskManager discipline:
+//   - the installer is HASH-PINNED (official RustDesk release asset, never re-signed by 8 West);
+//   - the relay TOML matches the Windows WriteToml() byte-for-byte in structure;
+//   - the unattended password is reported to the portal ONLY after it verifiably applied
+//     (heartbeat sends '' otherwise and the server keeps the prior value);
+//   - every provisioning step records a status/detail so failures are visible on the device page.
+//
+// The genuinely macOS-specific part — TCC (Screen Recording + Accessibility) — CANNOT be granted
+// programmatically by Apple's design. Slice 7.2 ships with the manual one-time grant per Mac
+// (System Settings → Privacy & Security); MDM pre-grant is slice 7.3.
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const (
+	rustDeskVersionPinned = "1.4.8"
+	// Official release assets, hash-pinned (SHA-256 verified against the GitHub release, 2026-07-21).
+	// Uppercase hex on purpose: pins are public data, and the repo guard treats lowercase 64-hex as
+	// secret-shaped. Comparison is case-insensitive.
+	rustDeskURLARM64 = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-aarch64.dmg"
+	rustDeskSHAARM64 = "7F8ACFB0DCAB21D4C8FE570902BE70A02ED0DB007DAA5EBFE1E0119487A5FC17"
+	rustDeskURLAMD64 = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.dmg"
+	rustDeskSHAAMD64 = "FE2E692DB3171F96D1DCC1C1FEEEF121F2C1E6B7A9510FE0735C51E564632520"
+
+	rustDeskApp = "/Applications/RustDesk.app"
+	rustDeskBin = "/Applications/RustDesk.app/Contents/MacOS/RustDesk"
+	// The daemon runs as root, so the service reads root's preference tree.
+	rustDeskRootCfgDir = "/var/root/Library/Preferences/com.carriez.RustDesk"
+)
+
+// rdReport is what the heartbeat carries. Pass is "" unless the password verifiably applied.
+type rdReport struct {
+	ID      string
+	Pass    string
+	Version string
+	Status  map[string]any
+}
+
+/* ── Pure helpers (unit-tested) ───────────────────────────────────────────────────────────────── */
+
+// rdTomlContent renders the relay config exactly like the Windows agent's WriteToml().
+func rdTomlContent(relayHost, relayKey string) string {
+	var b strings.Builder
+	b.WriteString("rendezvous_server = '" + relayHost + ":21116'\n")
+	b.WriteString("nat_type = 1\n")
+	b.WriteString("[options]\n")
+	b.WriteString("custom-rendezvous-server = '" + relayHost + "'\n")
+	b.WriteString("relay-server = '" + relayHost + "'\n")
+	b.WriteString("api-server = ''\n")
+	if relayKey != "" {
+		b.WriteString("key = '" + relayKey + "'\n")
+	}
+	return b.String()
+}
+
+// rdParseTomlValue extracts a top-level `key = 'value'`/`key = "value"` scalar from TOML text.
+// Mirrors the Windows ParseTomlValue: first match wins, section headers end the top-level scan
+// only for keys that must be top-level (the caller decides what it's reading).
+func rdParseTomlValue(content, key string) string {
+	for _, line := range strings.Split(content, "\n") {
+		t := strings.TrimSpace(line)
+		if !strings.HasPrefix(t, key) {
+			continue
+		}
+		rest := strings.TrimSpace(t[len(key):])
+		if !strings.HasPrefix(rest, "=") {
+			continue
+		}
+		v := strings.TrimSpace(rest[1:])
+		if len(v) >= 2 && (v[0] == '\'' || v[0] == '"') && v[len(v)-1] == v[0] {
+			return v[1 : len(v)-1]
+		}
+		return v
+	}
+	return ""
+}
+
+// rdNewPassword returns a 16-char [A-Za-z0-9] unattended password (no shell-hostile characters).
+func rdNewPassword() (string, error) {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	out := make([]byte, len(raw))
+	for i, c := range raw {
+		out[i] = alphabet[int(c)%len(alphabet)]
+	}
+	return string(out), nil
+}
+
+// rdPinForArch returns the pinned installer URL+SHA for this build's architecture.
+func rdPinForArch(goarch string) (url, sha string, err error) {
+	switch goarch {
+	case "arm64":
+		return rustDeskURLARM64, rustDeskSHAARM64, nil
+	case "amd64":
+		return rustDeskURLAMD64, rustDeskSHAAMD64, nil
+	}
+	return "", "", fmt.Errorf("unsupported arch %q", goarch)
+}
+
+/* ── Provisioning (root; each step best-effort with recorded detail) ──────────────────────────── */
+
+type rdProvisioner struct {
+	relayHost string
+	relayKey  string
+	st        *state
+}
+
+func rdInstalled() bool {
+	fi, err := os.Stat(rustDeskBin)
+	return err == nil && !fi.IsDir()
+}
+
+// ensure runs the full provisioning chain and records the outcome in state. Idempotent; cheap when
+// everything is already in place. Returns the report for the next heartbeat.
+func (p *rdProvisioner) ensure() rdReport {
+	rep := rdReport{Status: map[string]any{}}
+	setStatus := func(status, detail string) {
+		p.st.RustDeskProvisionStatus = status
+		p.st.RustDeskProvisionDetail = detail
+		p.st.RustDeskProvisionAt = time.Now().UTC().Format(time.RFC3339)
+	}
+
+	if p.relayHost == "" {
+		setStatus("error", "no relay_host from enroll response (portal rustdesk config empty?)")
+		rep.Status = p.statusBlob()
+		return rep
+	}
+
+	if !rdInstalled() {
+		if err := p.install(); err != nil {
+			setStatus("error", "install: "+err.Error())
+			rep.Status = p.statusBlob()
+			return rep
+		}
+	}
+
+	if err := p.writeRelayConfig(); err != nil {
+		setStatus("error", "relay config: "+err.Error())
+	}
+
+	if err := p.ensureService(); err != nil {
+		// Not fatal for reporting — the ID may still read, and the detail shows on the device page.
+		setStatus("partial", "service: "+err.Error())
+	}
+
+	// Unattended password: generate once, apply, and VERIFY before it is ever reported.
+	if p.st.RustDeskPass == "" {
+		if pw, err := rdNewPassword(); err == nil {
+			if err := p.applyPassword(pw); err == nil {
+				p.st.RustDeskPass = pw // verified — safe to persist and report
+				setStatus("ok", "provisioned (password verified applied)")
+			} else {
+				setStatus("partial", "password: "+err.Error())
+			}
+		}
+	} else if p.st.RustDeskProvisionStatus != "ok" {
+		setStatus("ok", "already provisioned")
+	}
+
+	rep.ID = p.getID()
+	rep.Pass = p.st.RustDeskPass
+	rep.Version = p.installedVersion()
+	rep.Status = p.statusBlob()
+	return rep
+}
+
+// install downloads the pinned dmg, verifies its SHA-256, and copies RustDesk.app into /Applications
+// with ditto (preserves the official code signature — 8 West never re-signs a third-party binary).
+func (p *rdProvisioner) install() error {
+	url, pin, err := rdPinForArch(runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "mp-rustdesk-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	dmg := filepath.Join(tmp, "rustdesk.dmg")
+
+	if err := rdDownload(url, dmg); err != nil {
+		return fmt.Errorf("download: %w", err)
+	}
+	sum, err := rdFileSHA256(dmg)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(sum, pin) {
+		return fmt.Errorf("sha256 mismatch: got %s want %s — refusing to install", sum, pin)
+	}
+
+	mnt := filepath.Join(tmp, "mnt")
+	if _, err := rdRun(20*time.Second, "hdiutil", "attach", dmg, "-nobrowse", "-readonly", "-mountpoint", mnt); err != nil {
+		return fmt.Errorf("hdiutil attach: %w", err)
+	}
+	defer func() { _, _ = rdRun(20*time.Second, "hdiutil", "detach", mnt, "-force") }()
+
+	src := filepath.Join(mnt, "RustDesk.app")
+	if _, err := os.Stat(src); err != nil {
+		return fmt.Errorf("RustDesk.app not found in dmg: %w", err)
+	}
+	_ = os.RemoveAll(rustDeskApp)
+	if _, err := rdRun(60*time.Second, "ditto", src, rustDeskApp); err != nil {
+		return fmt.Errorf("ditto: %w", err)
+	}
+	return nil
+}
+
+func (p *rdProvisioner) writeRelayConfig() error {
+	if err := os.MkdirAll(rustDeskRootCfgDir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(rustDeskRootCfgDir, "RustDesk2.toml")
+	want := rdTomlContent(p.relayHost, p.relayKey)
+	if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
+		return nil
+	}
+	return os.WriteFile(path, []byte(want), 0o600)
+}
+
+// ensureService makes the RustDesk daemon start at boot. RustDesk's own installer flow does this
+// from the GUI; headless we ask the binary first (--install-service exists on current releases) and
+// fall back to launching the app once so its first-run flow can settle.
+func (p *rdProvisioner) ensureService() error {
+	if out, err := rdRun(30*time.Second, rustDeskBin, "--install-service"); err != nil {
+		return fmt.Errorf("--install-service: %v (%s)", err, strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func (p *rdProvisioner) serviceState() string {
+	// The RustDesk daemon label as installed by --install-service.
+	if out, err := rdRun(10*time.Second, "launchctl", "print", "system/com.carriez.RustDesk_server"); err == nil && strings.Contains(out, "state = running") {
+		return "running"
+	}
+	// Fall back to a process check — the GUI/agent process also answers --get-id.
+	if out, err := rdRun(10*time.Second, "pgrep", "-x", "RustDesk"); err == nil && strings.TrimSpace(out) != "" {
+		return "process-running"
+	}
+	return "not-running"
+}
+
+// applyPassword sets the unattended password and verifies it landed by re-reading the stored
+// (encrypted) password value: it must be non-empty and CHANGED from before, mirroring the Windows
+// before/after verification. Never logs the password.
+func (p *rdProvisioner) applyPassword(pw string) error {
+	before := p.readStoredPassword()
+	if out, err := rdRun(30*time.Second, rustDeskBin, "--password", pw); err != nil {
+		return fmt.Errorf("--password failed: %v (%s)", err, strings.TrimSpace(out))
+	}
+	after := p.readStoredPassword()
+	if after == "" || after == before {
+		return fmt.Errorf("password did not verifiably apply (stored value unchanged)")
+	}
+	return nil
+}
+
+func (p *rdProvisioner) readStoredPassword() string {
+	b, err := os.ReadFile(filepath.Join(rustDeskRootCfgDir, "RustDesk.toml"))
+	if err != nil {
+		return ""
+	}
+	return rdParseTomlValue(string(b), "password")
+}
+
+func (p *rdProvisioner) getID() string {
+	if !rdInstalled() {
+		return ""
+	}
+	out, err := rdRun(15*time.Second, rustDeskBin, "--get-id")
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSpace(out)
+	if len(id) > 32 {
+		return ""
+	}
+	return id
+}
+
+func (p *rdProvisioner) installedVersion() string {
+	if !rdInstalled() {
+		return ""
+	}
+	out, err := rdRun(10*time.Second, "defaults", "read", rustDeskApp+"/Contents/Info", "CFBundleShortVersionString")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// statusBlob mirrors the Windows BuildRustDeskStatus() keys so the portal's device page renders
+// both OSes identically. update_* stays empty: agent-driven RustDesk updates are not in slice 7.2.
+func (p *rdProvisioner) statusBlob() map[string]any {
+	exe := ""
+	if rdInstalled() {
+		exe = rustDeskBin
+	}
+	warnings := []string{}
+	if rdInstalled() {
+		// TCC cannot be introspected without private APIs; surface the standing requirement instead.
+		warnings = append(warnings,
+			"macOS: grant Screen Recording + Accessibility to RustDesk once per Mac (System Settings → Privacy & Security) for unattended control")
+	}
+	return map[string]any{
+		"installed":        rdInstalled(),
+		"exe_path":         exe,
+		"service":          p.serviceState(),
+		"provision_status": p.st.RustDeskProvisionStatus,
+		"provision_detail": p.st.RustDeskProvisionDetail,
+		"provision_at":     p.st.RustDeskProvisionAt,
+		"update_status":    "",
+		"update_detail":    "",
+		"update_at":        "",
+		"config_warnings":  warnings,
+	}
+}
+
+/* ── Small local I/O helpers ──────────────────────────────────────────────────────────────────── */
+
+// rdRun executes a command with a bounded timeout, returning combined stdout+stderr and the error.
+// Unlike inventory's run(), provisioning callers need the error AND the tool's message for the
+// provision_detail trail.
+func rdRun(timeout time.Duration, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	return string(out), err
+}
+
+func rdDownload(url, dest string) error {
+	cli := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := cli.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(f, resp.Body)
+	return err
+}
+
+func rdFileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

@@ -30,10 +30,20 @@ type config struct {
 	EnrollmentKey string `json:"enrollment_key,omitempty"`
 }
 
-// state is agent-written: the self-generated UUID and the bearer token issued by enroll. Stored 0600.
+// state is agent-written: the self-generated UUID, the bearer token issued by enroll, and the
+// RustDesk provisioning record (slice 7.2). Stored 0600 — RelayKey is the relay's public key;
+// RustDeskPass is the verified unattended password (reported to the portal over HTTPS, like Windows).
 type state struct {
 	AgentUID string `json:"agent_uid"`
 	Token    string `json:"token"`
+
+	RelayHost string `json:"relay_host,omitempty"`
+	RelayKey  string `json:"relay_key,omitempty"`
+
+	RustDeskPass            string `json:"rustdesk_pass,omitempty"`
+	RustDeskProvisionStatus string `json:"rustdesk_provision_status,omitempty"`
+	RustDeskProvisionDetail string `json:"rustdesk_provision_detail,omitempty"`
+	RustDeskProvisionAt     string `json:"rustdesk_provision_at,omitempty"`
 }
 
 func loadConfig() (config, error) {
