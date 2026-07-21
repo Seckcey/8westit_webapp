@@ -164,12 +164,20 @@ return [
         'email_to'  => [],                          // recipients, e.g. ['ops@8westit.com']; [] = in-app only
         'from'      => 'milepost-alerts@8westit.com',
         'from_name' => 'Milepost Alerts',
+        // Microsoft 365 / Exchange Online recipe (verified 2026-07): host 'smtp.office365.com',
+        // port 587, secure 'tls', user = the FULL mailbox address, pass = the mailbox password,
+        // and 'from' above MUST be that same mailbox (or one of its aliases) or Exchange rejects
+        // the send. Prerequisite: "Authenticated SMTP" enabled on the mailbox (M365 admin center →
+        // user → Mail → Manage email apps). NOTE: Microsoft disables basic-auth SMTP by default at
+        // the END OF DEC 2026 (re-enablable per tenant; final removal announced later) — an OAuth /
+        // Graph migration is a tracked follow-up in docs/UX_SWEEP_BACKLOG.md #5. Verify delivery
+        // any time from the admin-only portal page /email_test.php.
         'smtp' => [
-            'host'   => '',        // e.g. 'mail.8westit.com'; empty = use PHP mail()
+            'host'   => '',        // e.g. 'smtp.office365.com'; empty = use PHP mail()
             'port'   => 587,       // 587 for STARTTLS, 465 for implicit SSL, 25 for none
             'secure' => 'tls',     // 'tls' (STARTTLS) | 'ssl' (implicit) | '' (none)
-            'user'   => '',
-            'pass'   => '',
+            'user'   => '',        // e.g. 'missioncontrol@8westit.com' (a plain M365 mailbox login — no Mission Control system involvement)
+            'pass'   => '',        // set ONLY in the real gitignored config.php — never committed
         ],
         'max_attempts'      => 5,   // per-delivery send attempts before it is marked failed
         'offline_after_min' => 10,  // default: alert when an agent has not been seen for this long

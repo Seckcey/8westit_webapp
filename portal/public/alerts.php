@@ -16,6 +16,7 @@ layout_header('Alerts', $user);
 ?>
 <div class="page-head">
   <h2>Alerts</h2>
+  <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="email_test.php" style="margin-left:auto">Email delivery</a><?php endif; ?>
   <div class="seg" id="section-tabs" role="tablist">
     <button class="seg-btn is-on" data-section="alerts">Alerts</button>
     <button class="seg-btn" data-section="rules">Alert rules</button>
