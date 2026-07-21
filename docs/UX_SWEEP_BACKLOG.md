@@ -21,7 +21,16 @@ Drag-to-resize the main navigation sidebar, with the chosen width persisted (loc
 double-click-to-reset affordance. Touches `app.css`/`app.js` (vanilla JS, no build step) → bump
 `MP_ASSET_VER`. Keep the existing mobile behavior intact (the mobile-UX guard pins it).
 
-## 3. Sticky action buttons (portal-wide sweep)
+## 3. Script library view menu (explorer-style views)
+
+(Added 2026-07-21, after the first real catalog import.) The script library's single list view is
+limiting. Add a Windows-Explorer-style view menu: at minimum **list / details (sortable columns:
+name, category prefix, language, risk, review-required, version, last run) / compact grid**, with
+the chosen view persisted (localStorage). Applies to the library list on the Automatic Fixes hub
+and the Script Catalog page. Vanilla JS + `app.css` → bump `MP_ASSET_VER`; keep the mobile-UX
+guard's responsive requirements intact.
+
+## 4. Sticky action buttons (portal-wide sweep)
 
 Primary action buttons (Import / Save / Update) should stay visible — sticky at the bottom of the
 viewport — on any page where the user ticks/edits things in a long list and would otherwise scroll
