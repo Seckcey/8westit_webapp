@@ -416,10 +416,17 @@ func (p *rdProvisioner) statusBlob() map[string]any {
 // rdRun executes a command with a bounded timeout, returning combined stdout+stderr and the error.
 // Unlike inventory's run(), provisioning callers need the error AND the tool's message for the
 // provision_detail trail.
+//
+// WaitDelay is load-bearing (2026-07-21 dogfood hang): rustdesk --install-service spawns a
+// background child that inherits the output pipe, and without WaitDelay CombinedOutput blocks on
+// pipe-EOF FOREVER even after the context kills the direct child — which froze the whole agent
+// loop before its first heartbeat (device showed offline while the daemon ran).
 func rdRun(timeout time.Duration, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 5 * time.Second // force Wait to return even if a grandchild holds the pipe open
+	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
