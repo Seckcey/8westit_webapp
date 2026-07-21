@@ -17,7 +17,22 @@ grok-4.20-0309-reasoning. **Scope of this enablement: the generate/analyze scrip
 returns text/structured reviews and executes nothing; it flips no automation. Phase 4 automation
 (`automation.*`) and any autonomous execution remain OFF, and the Phase-4A rule stands: the AI assistant is
 not "production-ready" in the full Phase-4 sense until 4A audits it. (`config.php` is server-side and
-gitignored; this enablement is a production config change, not a repo change.) Earlier the same day: **round-11 deployed
+gitignored; this enablement is a production config change, not a repo change.)
+
+**Production switch changes (2026-07-21, Frankie-authorized) — recorded for the honest scoreboard.** Same
+day, three more DEFAULT-OFF surfaces were changed in production `config.php` (a server-side change, not a
+repo change): **baseline-anomaly alerting was ENABLED** (`alerts.baseline = {severity: warning, metrics:
+[cpu, mem]}`; the `alerts.enabled` master was already on) — it will open `baseline:cpu` / `baseline:mem`
+alerts once devices have ~14 days of learned baseline; and the two automation master gates were **ARMED** —
+`automation.enabled` (event-driven self-healing) and `automation.scheduled_enabled` (scheduled-script
+dispatch) flipped true. **Arming runs nothing by itself:** at the time production had **0 enabled schedules,
+0 enabled automations, and 0 `automation_approval_decisions` rows**, and both autonomous dispatchers still
+refuse without a version-bound approval — so no script self-heals or runs on a schedule until an operator
+individually enables a rule/schedule **and** approves its exact revision (Automation Approvals). `tools.enabled`
+(Governed Quick Actions) was already on. Dependency-aware alert suppression (2.3 slice 3) has **no config
+switch** — it activates when an admin authors an `alert_dependency` policy in the UI. **This does NOT complete
+Phase 4 / 4A:** the audit + controlled-activation work stands and no automation is production-ready; arming the
+masters changes the posture from *contained* to *armed*, nothing more. Earlier the same day: **round-11 deployed
 and the Script Library v1.1 catalog became operational in production**: PR #103 (typed, self-diagnosing
 import errors; sticky import action bar; UX-sweep backlog) advanced production to
 `632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`, and the **2026-07-04 script-metadata migration was applied to
