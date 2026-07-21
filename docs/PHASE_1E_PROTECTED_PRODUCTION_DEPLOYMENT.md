@@ -91,19 +91,23 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK` against `632aaa7c…`, deploy `29799804879` `DEPLOY OK`) and is now **historical**, as is the
 > round-13 release `a8e41d86ca66bd4245e31a1c77a73ffaad005a97` (PR #116 — hosted macOS one-liner installer,
 > dark behind DEFAULT-OFF `mac_agent.enabled`; audit `29818000583` `AUDIT OK` against `574c331a…`, deploy
-> `29818629122` `DEPLOY OK`, 2026-07-21).
+> `29818629122` `DEPLOY OK`, 2026-07-21), and the round-14 release
+> `817143f559f22d627b7b7a17c6df7cdde46830b1` (PR #117 — macOS double-enroll fix: the installers run `-once`
+> (persisting the agent identity) BEFORE `launchctl bootstrap`, guard-pinned in
+> `tests/repo/mac_install.test.js`; deploy `29822213134` `DEPLOY OK`, 2026-07-21; separately the same day,
+> founder-executed via SSH: the Mac agent binaries were staged in `…/current/installers/mac/` — outside the
+> deployable tree and the DocumentRoot — and `mac_agent.enabled` was flipped ON in production `config.php`
+> with a timestamped backup + lint — operational/config changes recorded in the roadmap, not repo
+> deployments).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-14 release
-> (PR #117 — macOS double-enroll fix: the installers run `-once` (persisting the agent identity) BEFORE
-> `launchctl bootstrap`, guard-pinned in `tests/repo/mac_install.test.js`) advanced production to accepted
-> SHA **`817143f559f22d627b7b7a17c6df7cdde46830b1`** — protected deployment run **`29822213134`**
-> (`DEPLOY OK`, 2026-07-21); `config.php` was untouched by the workflow, no workflow migration was
-> selected, and no rollback occurred. (Separately the same day, founder-executed via SSH: the Mac agent
-> binaries were staged in `…/current/installers/mac/` — outside the deployable tree and the DocumentRoot —
-> and `mac_agent.enabled` was flipped ON in production `config.php` with a timestamped backup + lint. Those
-> are operational/config changes, recorded in the roadmap, not repo deployments.) **The next production
+> **Current accepted production (verified by the protected workflow's own gates).** The round-15 release
+> (PR #126 — UX sweep: resizable sidebar, script-library List/Details/Grid views, AI-picker restyle, shared
+> `.mp-sticky-actions` bars; presentation-only, `MP_ASSET_VER` → `20260721a`) advanced production to accepted
+> SHA **`b6e665220c972ac047a3517fa3e6e188349a42b9`** — protected deployment run **`29874695917`**
+> (`DEPLOY OK`, 2026-07-21, dispatched with `expected_current_sha=817143f5…`); `config.php` was untouched by
+> the workflow, no workflow migration was selected, and no rollback occurred. **The next production
 > deployment must therefore use
-> `expected_current_sha=817143f559f22d627b7b7a17c6df7cdde46830b1`.**
+> `expected_current_sha=b6e665220c972ac047a3517fa3e6e188349a42b9`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
