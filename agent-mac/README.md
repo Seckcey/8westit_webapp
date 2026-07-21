@@ -16,13 +16,25 @@ third-party dependencies), and runs as a launchd **LaunchDaemon** (root).
 - **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}` (public IP is taken from the connection server-side; `rustdesk_pass` is `''` unless the password **verifiably applied** — the server keeps prior values on `''`, the same reliability rule as Windows).
 - **inventory** (every ~30 min) → `system{manufacturer,model,serial,ram_gb,os,os_build,uptime}`, `cpu{name,cores}`, `disks[]`, `network[]`, `software[]` — the exact keys `portal/lib/inventory_view.php` renders.
 
-## Remote-in (RustDesk) — one manual step per Mac
-The agent installs the **official RustDesk 1.4.8** (SHA-256 hash-pinned per-arch, signature preserved with
-`ditto` — 8 West never re-signs a third-party binary), points it at the 8 West relay, and sets a generated
-unattended password. **Apple requires a human to grant two permissions once per Mac** before unattended
-control works: **System Settings → Privacy & Security → Screen Recording** (add RustDesk) **and →
-Accessibility** (add RustDesk). Until granted, the device page shows the standing warning in the RustDesk
-status ("config_warnings"). MDM pre-grant removes this step at scale — that is Slice 7.3.
+## Remote-in (RustDesk) — automated parts + a one-time manual admin step per Mac
+The agent **automates** the reliable pieces: installs the **official RustDesk 1.4.8** (SHA-256 hash-pinned
+per-arch, signature preserved with `ditto` — 8 West never re-signs a third-party binary), points it at the
+8 West relay, restarts it so it registers, and reports its **Device ID** + status to the portal.
+
+**macOS forces two admin actions that cannot be scripted headlessly** (Apple's design), so on macOS these are
+a documented **one-time setup per Mac**, done by the technician/owner at the machine:
+
+1. **Set the unattended password** — open RustDesk → **Settings → Security** → set a permanent password.
+   (RustDesk's `--password` CLI requires admin *and* an installed service, and the password belongs to the
+   user-session instance that serves the screen — a root/user split that isn't reliably scriptable; see
+   upstream issue #11932. The agent makes one best-effort attempt and otherwise reports `manual_password`.)
+2. **Grant TCC permissions** — **System Settings → Privacy & Security → Screen Recording** (add RustDesk)
+   **and → Accessibility** (add RustDesk).
+
+Until done, the device page's RustDesk status carries these as `config_warnings`, and the Remote-In page
+shows the password as "not set — applied on the computer itself." Once done, **Remote In** connects through
+the relay using the Device ID + that password. **Slice 7.3 (MDM) removes both manual steps at fleet scale**
+(a PPPC/TCC profile pre-grants the permissions and can push the install/config).
 
 ## Files on disk
 | Path | Purpose |
