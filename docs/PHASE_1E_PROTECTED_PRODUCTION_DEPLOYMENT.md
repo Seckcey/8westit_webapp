@@ -86,17 +86,24 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > under the deploy-state backups) and verified read-only afterwards — recorded in the roadmap's Phase 1E
 > row. Round-11 is now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-12 release
-> (PR #107 — multi-provider AI Automation Assistant: per-request Claude / ChatGPT / Grok → model → effort
-> selection, validated server-side, plus editable generated scripts; ships **dark** behind the DEFAULT-OFF
-> `ai.enabled` gate) advanced production to accepted SHA
-> **`574c331a923cd3651cbce56f032dda7d35811867`** — pre-deploy read-only audit run **`29799770056`**
-> (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the live tree matched
-> `632aaa7c…` with zero drift), then protected deployment run **`29799804879`**
-> (`DEPLOY OK: now at 574c331a923cd3651cbce56f032dda7d35811867`, backup + receipt written under the
-> deploy-state backups); `config.php` was untouched, no workflow migration was selected, and no rollback
-> occurred. **The next production deployment must therefore use
-> `expected_current_sha=574c331a923cd3651cbce56f032dda7d35811867`.**
+> The round-12 release (PR #107 — multi-provider AI Automation Assistant, dark behind DEFAULT-OFF
+> `ai.enabled`) advanced production to `574c331a923cd3651cbce56f032dda7d35811867` (audit `29799770056`
+> `AUDIT OK` against `632aaa7c…`, deploy `29799804879` `DEPLOY OK`) and is now **historical**, as is the
+> round-13 release `a8e41d86ca66bd4245e31a1c77a73ffaad005a97` (PR #116 — hosted macOS one-liner installer,
+> dark behind DEFAULT-OFF `mac_agent.enabled`; audit `29818000583` `AUDIT OK` against `574c331a…`, deploy
+> `29818629122` `DEPLOY OK`, 2026-07-21).
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-14 release
+> (PR #117 — macOS double-enroll fix: the installers run `-once` (persisting the agent identity) BEFORE
+> `launchctl bootstrap`, guard-pinned in `tests/repo/mac_install.test.js`) advanced production to accepted
+> SHA **`817143f559f22d627b7b7a17c6df7cdde46830b1`** — protected deployment run **`29822213134`**
+> (`DEPLOY OK`, 2026-07-21); `config.php` was untouched by the workflow, no workflow migration was
+> selected, and no rollback occurred. (Separately the same day, founder-executed via SSH: the Mac agent
+> binaries were staged in `…/current/installers/mac/` — outside the deployable tree and the DocumentRoot —
+> and `mac_agent.enabled` was flipped ON in production `config.php` with a timestamped backup + lint. Those
+> are operational/config changes, recorded in the roadmap, not repo deployments.) **The next production
+> deployment must therefore use
+> `expected_current_sha=817143f559f22d627b7b7a17c6df7cdde46830b1`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
