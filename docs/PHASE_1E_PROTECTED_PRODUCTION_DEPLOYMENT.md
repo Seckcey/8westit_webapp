@@ -77,21 +77,26 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > sanitized pageview analytics) advanced production to `e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`
 > (audit `29794041958`, deploy `29794071798`, 2026-07-21) — now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-11 release
-> (PR #103 — typed, self-diagnosing catalog-import errors that refuse rather than degrade; the sticky
-> import action bar; and `docs/UX_SWEEP_BACKLOG.md`) advanced production to accepted SHA
-> **`632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`** — pre-deploy read-only audit run **`29795855282`**
+> The round-11 release (PR #103 — typed, self-diagnosing catalog-import errors; the sticky import action
+> bar; and `docs/UX_SWEEP_BACKLOG.md`) advanced production to `632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`
+> (audit `29795855282`, deploy `29796076963`, 2026-07-21). **Separately the same day** (not via this
+> workflow, whose pinned migration list still knows only `phase4a4_approval_table`): the additive
+> `2026-07-04_phase4_ai_scripting.sql` migration was applied to the production database, founder-authorized
+> and founder-executed after a verified full backup (`db-migration-2026-07-04-ai-scripting-20260721T022340Z`
+> under the deploy-state backups) and verified read-only afterwards — recorded in the roadmap's Phase 1E
+> row. Round-11 is now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-12 release
+> (PR #107 — multi-provider AI Automation Assistant: per-request Claude / ChatGPT / Grok → model → effort
+> selection, validated server-side, plus editable generated scripts; ships **dark** behind the DEFAULT-OFF
+> `ai.enabled` gate) advanced production to accepted SHA
+> **`574c331a923cd3651cbce56f032dda7d35811867`** — pre-deploy read-only audit run **`29799770056`**
 > (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the live tree matched
-> `e6a08ee…` with zero drift), then protected deployment run **`29796076963`**
-> (`DEPLOY OK: now at 632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`, backup + receipt written under the
+> `632aaa7c…` with zero drift), then protected deployment run **`29799804879`**
+> (`DEPLOY OK: now at 574c331a923cd3651cbce56f032dda7d35811867`, backup + receipt written under the
 > deploy-state backups); `config.php` was untouched, no workflow migration was selected, and no rollback
-> occurred. **Separately the same day** (not via this workflow, whose pinned migration list still knows
-> only `phase4a4_approval_table`): the additive `2026-07-04_phase4_ai_scripting.sql` migration was
-> applied to the production database, founder-authorized and founder-executed after a verified full
-> backup (`db-migration-2026-07-04-ai-scripting-20260721T022340Z` under the deploy-state backups) and
-> verified read-only afterwards — recorded in the roadmap's Phase 1E row.
-> **The next production deployment must therefore use
-> `expected_current_sha=632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`.**
+> occurred. **The next production deployment must therefore use
+> `expected_current_sha=574c331a923cd3651cbce56f032dda7d35811867`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
