@@ -58,6 +58,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
 | `policies.php` | session-page-admin | Policy & device-group authoring (Phase 1F.2). |
 | `policy_preview.php` | session-page-admin | Read-only effective-policy preview (Phase 1F.1). |
+| `script_catalog.php` | session-page-admin | Built-in script catalog review + import into the library (Script Library v1.1; import creates inert `scripts` rows only — activates nothing). |
 | `users.php` | session-page-admin | User management. |
 
 ### UI JSON — read (session)
