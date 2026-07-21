@@ -71,6 +71,16 @@ or the portal. Cosmetic follow-up (not blocking): the device page offers Windows
 
 ## Slice 7.1b — Client-friendly `.pkg` installer + "Add Computer" integration
 
+**Status: STAGE 1 (hosted one-liner) IMPLEMENTED — 2026-07-21.** The founder-chosen interim delivery is a
+**hosted one-liner**: `portal/public/mac-install.php` (behind the DEFAULT-OFF `mac_agent.enabled`
+kill-switch) serves a bash installer whose shareable URL carries only a **signed share token** — the
+enrollment key travels solely over a short-lived, ticket-authenticated sub-request (the Phase 1D pattern),
+never in a URL. The Add Computers page shows a copyable
+`curl -fsSL "…/mac-install.php?t=<token>" | sudo bash` line per deployment when the switch is on. The
+pre-built arch binaries live in `installers/mac/` (outside the DocumentRoot, placed out-of-band like the MSI
+templates). Guard: `tests/repo/mac_install.test.js`. The `.pkg` double-click experience below remains the
+**Stage 2** end-state and still needs the Apple Developer ID.
+
 **Goal.** A non-technical client downloads a Mac installer from the portal's **Add Computer** menu and
 **double-clicks** it — no Terminal, no CLI — the macOS analog of the served Windows MSI. (Slice 7.1's
 `install.sh` is fine for 8 West technicians dogfooding; this slice is what clients use.)

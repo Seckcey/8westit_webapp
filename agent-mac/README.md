@@ -31,12 +31,23 @@ Requires the Go toolchain (`brew install go` or the official installer). From `a
 ```
 Cross-building from another OS works too (`GOOS=darwin GOARCH=arm64 go build .`).
 
-## Install (dogfood, on the Mac, as root)
+## Install — hosted one-liner (preferred; Slice 7.1b Stage 1)
+When `mac_agent.enabled` is on and the arch binaries are staged in `installers/mac/`, the portal's
+**Add Computers** page shows a copyable macOS line per deployment. On the Mac, open Terminal and paste it:
+```bash
+curl -fsSL "https://support.8westit.com/mac-install.php?t=<share-token>" | sudo bash
+```
+No build tools, no key to copy — the URL carries only a signed share token; the enrollment key is fetched
+over a short-lived ticket (never in the URL). Served by `portal/public/mac-install.php`; guarded by
+`tests/repo/mac_install.test.js`.
+
+## Install — manual (technician fallback, on the Mac, as root)
+Build first (previous section), then:
 ```bash
 sudo ./install.sh --portal https://support.8westit.com --key <64-hex-enrollment-key>
 ```
-Generate the enrollment key in the portal (**Agents & Keys → Generate**). Within ~1 minute the Mac appears
-on the Dashboard. Verify immediately:
+Generate the enrollment key in the portal (**Agents & Enrollment Keys**, `enroll-keys.php` → Generate →
+Copy). Within ~1 minute the Mac appears on the Dashboard. Verify immediately:
 ```bash
 sudo /usr/local/bin/milepost-agent -once   # one enroll+heartbeat+inventory cycle, prints results
 tail -f /Library/Logs/8WestIT/agent.log

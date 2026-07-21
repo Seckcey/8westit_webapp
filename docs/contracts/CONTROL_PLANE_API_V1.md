@@ -120,6 +120,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `download.php` | public-special | Legacy installer download via enrollment-key token (byte-patch path; see Phase 1D). |
 | `installer_manifest.php` | public-special | Immutable-delivery manifest via short-lived install ticket (Phase 1D, DEFAULT-OFF mode). |
 | `installer_artifact.php` | public-special | Immutable-delivery verbatim artifact stream via install ticket (Phase 1D). |
+| `mac-install.php` | public-special | macOS installer one-liner (Slice 7.1b): share-token → bash script; binary/key only via short-lived install ticket. Behind DEFAULT-OFF `mac_agent.enabled` (404 while off). |
 | `api/enroll.php` | public-special | Agent enrollment: enrollment key → per-device credential. |
 
 ## Cross-cutting invariants (guarded)
