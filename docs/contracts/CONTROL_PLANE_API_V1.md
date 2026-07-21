@@ -56,6 +56,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
 | `audit_trail.php` | session-page-admin | Fleet-wide audit-trail review (read-only; filterable; exposes usernames/IPs, hence admin). |
 | `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
+| `email_test.php` | session-page-admin | Outbound-email delivery check: non-secret SMTP config summary + send one test message via mailer_send() (CSRF, PRG, audited; changes no config, flips no switch). |
 | `policies.php` | session-page-admin | Policy & device-group authoring (Phase 1F.2). |
 | `policy_preview.php` | session-page-admin | Read-only effective-policy preview (Phase 1F.1). |
 | `script_catalog.php` | session-page-admin | Built-in script catalog review + import into the library (Script Library v1.1; import creates inert `scripts` rows only — activates nothing). |

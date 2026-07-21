@@ -58,7 +58,7 @@ mobile-UX guard green.
   chevron with light/dark variants, consistent height/weight/hover, sensible per-select widths,
   full-width stacking ≤780px). Markup, values, and the cascading JS are unchanged.
 
-## 5. Outbound email / SMTP setup (functional — prerequisite for #6 and alert emails)
+## 5. Outbound email / SMTP setup (functional — prerequisite for #6 and alert emails) — CODE DONE (2026-07-21); production config is a founder step
 
 (Added 2026-07-21.) The portal has a hand-rolled mailer but production has no working outbound email
 configured, so it can't send anything. Stand up SMTP delivery (server-side `config.php` SMTP settings —
@@ -66,6 +66,21 @@ host/port/TLS/auth/from — plus a small send/verify path) so the portal can sen
 password-reset flow (#6) **and** the alert-email lifecycle that was deferred at v1.0 (issues #96/#97,
 in-app alerts shipped, email deferred). Not UI styling — it's mail infrastructure + a bit of config;
 keys/creds stay server-side in gitignored `config.php`.
+
+- **Shipped (2026-07-21):** the hand-rolled SMTP mailer (`portal/lib/mailer.php`: STARTTLS/SSL +
+  AUTH LOGIN) already covered the transport; this slice added the missing **verify path** — the
+  admin-only `portal/public/email_test.php` page (non-secret config summary + send one test email
+  through the same `mailer_send()` path the alert dispatcher uses; CSRF, PRG, audited; inventoried
+  in `CONTROL_PLANE_API_V1.md`) — plus the Microsoft 365 recipe in `config.sample.php`.
+- **Founder decision (Frankie, 2026-07-21):** deliver via the Microsoft 365 mailbox
+  `missioncontrol@8westit.com` (Exchange Online Plan 1) using basic-auth SMTP client submission
+  (`smtp.office365.com:587`, STARTTLS). Verified against Microsoft's 2026-01-27 timeline update:
+  basic-auth SMTP works unchanged through Dec 2026, then default-off (tenant re-enablable);
+  **follow-up:** migrate to OAuth (XOAUTH2 or Graph sendMail) before Microsoft's final removal.
+  (The mailbox name is coincidental — plain M365 mailbox; no Mission Control system involvement.)
+- **Remaining (founder-executed, production):** add the `alerts.smtp` block + password and the
+  `from`/`email_to` values to production `config.php`, confirm "Authenticated SMTP" is enabled on
+  the mailbox, then verify from `/email_test.php`.
 
 ## 6. "Forgot password" on the sign-in page (functional — depends on #5)
 
