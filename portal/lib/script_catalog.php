@@ -950,6 +950,26 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid): array
         }
         return ['ok' => true, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => null];
     } catch (Throwable $e) {
-        return ['ok' => false, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => 'Import failed.'];
+        // Server-side detail goes to the private PHP log ONLY (bounded; never surfaced to the UI).
+        $code = $e instanceof PDOException ? (string)$e->getCode() : '';
+        error_log('[milepost] script catalog import failed (SQLSTATE ' . $code . '): '
+            . substr((string)$e->getMessage(), 0, 300));
+        // Typed, honest UI messages for the two diagnosable classes — never a driver message.
+        // 42S22/42S02 = unknown column / table: the live scripts table predates the 2026-07-04
+        // script-metadata migration (platform/risk_level/generated_by_ai/ai_review_status/
+        // review_required), which the import INSERT requires. The read path tolerates that schema
+        // (everything shows "Not imported"), so this is the first write that trips over it.
+        $error = 'Import failed.';
+        if ($code === '42S22' || $code === '42S02') {
+            $error = 'Import failed: the script library database schema is missing the script-metadata '
+                . 'columns added by the 2026-07-04 migration (platform, risk_level, and the AI-review '
+                . 'fields). That migration must be applied to the production database through the '
+                . 'protected, approval-gated mechanism before catalog import can work — importing is '
+                . 'refused rather than degraded, so no script is ever saved without its risk metadata.';
+        } elseif ($code === '23000') {
+            $error = 'Import failed: a library script with one of these names already exists in a way '
+                . 'that conflicts with the import. Rename the existing script, then retry.';
+        }
+        return ['ok' => false, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => $error];
     }
 }

@@ -197,6 +197,18 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     t('an AI-generated same-name row is refused and untouched', $r5['ok'] && $r5['created'] === 0 && $r5['updated'] === 0
         && $rowAi['body'] === 'ai body' && (int)$rowAi['generated_by_ai'] === 1 && $rowAi['ai_review_status'] === 'pending');
 
+    // A PRE-MIGRATION scripts table (no 2026-07-04 metadata columns) must fail CLOSED: ok=false, a
+    // non-empty honest error, no exception escaping, and no partial row surviving. (The 42S22-specific
+    // message is MySQL-only — SQLite reports a generic code — so the mapping text itself is exercised in
+    // production MySQL; here we prove the failure contract.)
+    $pdoOld = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdoOld->exec('CREATE TABLE scripts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
+        description TEXT, language TEXT, body TEXT, version INTEGER DEFAULT 1, created_by INTEGER)');
+    $rOld = mp_catalog_import($pdoOld, mp_catalog_import_plan([$eLow], ['imp_low'], []), 42);
+    $nOld = (int)$pdoOld->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
+    t('a pre-migration schema fails closed (ok=false, honest error, no partial row)',
+        $rOld['ok'] === false && is_string($rOld['error']) && $rOld['error'] !== '' && $nOld === 0);
+
     // The full real catalog imports cleanly end-to-end.
     $pdo->exec('DELETE FROM scripts');
     $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1);

@@ -133,7 +133,9 @@ layout_header('Script Catalog', $user);
   </section>
   <?php endforeach; ?>
 
-  <section class="card">
+  <!-- Sticky action bar: stays visible while ticking entries, so importing never requires scrolling
+       back down. Inline styles only (no app.css change → no MP_ASSET_VER bump needed). -->
+  <section class="card" style="position:sticky;bottom:0;z-index:5;box-shadow:0 -4px 12px rgba(0,0,0,.08)">
     <p class="muted small">Importing creates or updates rows in the script library only. It cannot enable, schedule, or run anything.</p>
     <button class="btn-sm btn-primary">Import selected scripts</button>
   </section>

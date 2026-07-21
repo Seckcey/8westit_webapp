@@ -1,0 +1,34 @@
+# UI / UX Sweep Backlog
+
+Founder-requested items (Frankie, 2026-07-21) for the next UI & User Experience sweep. Recorded here
+so they survive between sprints; each becomes its own bounded slice with normal review. **Recording an
+item here activates nothing and approves nothing.**
+
+## 1. Trusted device / browser — persistent login
+
+Users on a trusted computer should not have to log in every time they open the dashboard.
+
+- This is an **authentication-surface change**, so it gets a real design, not a quick cookie:
+  long-lived rotating remember-me tokens (`selector:validator`, hashed validator server-side,
+  per-device rows, revocation UI, absolute lifetime cap, re-auth for sensitive actions), never
+  "session that lasts forever."
+- Needs a small schema addition (device-token table) → protected-migration path.
+- Security review + Mary/Frankie sign-off required before it ships.
+
+## 2. Resizable sidebar
+
+Drag-to-resize the main navigation sidebar, with the chosen width persisted (localStorage) and a
+double-click-to-reset affordance. Touches `app.css`/`app.js` (vanilla JS, no build step) → bump
+`MP_ASSET_VER`. Keep the existing mobile behavior intact (the mobile-UX guard pins it).
+
+## 3. Sticky action buttons (portal-wide sweep)
+
+Primary action buttons (Import / Save / Update) should stay visible — sticky at the bottom of the
+viewport — on any page where the user ticks/edits things in a long list and would otherwise scroll
+back down to submit.
+
+- **Done 2026-07-21:** the Script Catalog import bar (`portal/public/script_catalog.php`) is sticky.
+- **To sweep:** the Automatic Fixes hub editors (`automation.php`), Policies (`policies.php`),
+  device-group membership, user management, and any other long-form page with a bottom submit.
+  Prefer one shared `.mp-sticky-actions` class in `app.css` (with `MP_ASSET_VER` bump) over
+  per-page inline styles once the pattern repeats.
