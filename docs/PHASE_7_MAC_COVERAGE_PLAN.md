@@ -113,16 +113,24 @@ non-technical user double-clicks it (no Gatekeeper block) → the Mac enrolls an
 
 ## Slice 7.2 — macOS Remote-In (the important one)
 
-**Status: IMPLEMENTED (agent code) — 2026-07-21; dogfood on the Mac pending.** `agent-mac/rustdesk.go`
-provisions the **official, hash-pinned** RustDesk 1.4.8 macOS build (SHA-256 verified per-arch against the
-GitHub release assets; never re-signed), writes the relay TOML matching the Windows agent's `WriteToml()`,
-sets a generated unattended password with the Windows **verified-apply** discipline (reported to the portal
-only after it verifiably landed; `''` otherwise so the server keeps prior values), and reports
-`rustdesk_id / rustdesk_pass / rustdesk_version / rustdesk_status` on the heartbeat — the same fields the
-Windows agent sends, so the portal needed **zero changes**. Agents enrolled before 7.2 backfill the relay
-host/key by re-enrolling with their stored key + UUID (same row). Agent version 0.2.0. The **manual TCC
-grant** (Screen Recording + Accessibility, once per Mac) remains, as planned; the status blob's
-`config_warnings` states it. Guard: `tests/repo/agent_mac.test.js` (pin/verify/scope assertions).
+**Status: IMPLEMENTED with a documented one-time manual admin step per Mac — 2026-07-21 (agent 0.2.5);
+dogfood on SCOTTs-Mac-mini.** `agent-mac/rustdesk.go` **automates** the reliable pieces: installs the
+**official, hash-pinned** RustDesk 1.4.8 (SHA-256 verified per-arch; never re-signed), writes the relay TOML
+matching the Windows `WriteToml()`, **restarts** RustDesk so it registers with the relay, reads the
+**Device ID** in the console-user (serving) context, and reports `rustdesk_id / rustdesk_version /
+rustdesk_status` on the heartbeat — the same fields the Windows agent sends, so the portal needed **zero
+changes**. Agents enrolled before 7.2 backfill the relay host/key by re-enrolling (same row).
+
+**The unattended password is a documented ONE-TIME MANUAL step on macOS, not a defect.** Confirmed in the
+2026-07-21 dogfood (RustDesk error `Installation and administrative privileges required!` + upstream issue
+#11932): `--password` needs admin **and** an installed service, while the serving instance runs in the user
+session — a root/user split that isn't reliably scriptable headlessly. The agent makes ONE best-effort root
+attempt and otherwise reports `manual_password` (no churn), surfacing both this and the TCC grants in
+`config_warnings`. **Per-Mac one-time setup (technician/owner at the machine):** (1) RustDesk → Settings →
+Security → set a permanent password; (2) grant Screen Recording + Accessibility. Then **Remote In** connects
+via Device ID + password. This is the same class of manual admin action Apple already forces for TCC; **full
+automation of both is Slice 7.3 (MDM: PPPC/TCC profile + pushed install)** — the honest boundary for 7.2.
+Guard: `tests/repo/agent_mac.test.js`.
 
 **Goal.** The Dashboard "Remote In" button works for a Mac, through the **existing** RustDesk relay, with
 the same operator experience as Windows.

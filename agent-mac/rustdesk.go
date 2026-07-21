@@ -209,25 +209,24 @@ func (p *rdProvisioner) ensure() rdReport {
 		setStatus("partial", "service: "+err.Error())
 	}
 
-	// Unattended password: generate once, apply, and VERIFY before it is ever reported. If the
-	// SERVING context's config carries no password (e.g. it was applied to the wrong context by an
-	// earlier build, or the console user changed), re-apply the known one there.
+	// Unattended password — DELIBERATELY best-effort, one attempt, then a clean manual fallback.
+	//
+	// macOS reality (confirmed 2026-07-21 via RustDesk's own error + upstream issue #11932): setting
+	// the unattended password requires an ADMIN on an INSTALLED RustDesk, while the instance that
+	// serves the screen runs in the USER session. That root/user split can't be reliably scripted
+	// headlessly (as the user → "administrative privileges required"; as root → may land in a context
+	// that doesn't serve). So on macOS this is a documented ONE-TIME manual step per Mac, in the same
+	// bucket as the TCC grants Apple already forces. We make a single best-effort ROOT attempt and, if
+	// it can't be VERIFIED in the serving context, fall back to "manual_password" WITHOUT churning —
+	// presence, ID, relay, and inventory are unaffected. Full automation is slice 7.3 (MDM).
 	if p.st.RustDeskPass == "" {
-		if pw, err := rdNewPassword(); err == nil {
-			if err := p.applyPassword(pw); err == nil {
-				p.st.RustDeskPass = pw // verified — safe to persist and report
-				setStatus("ok", "provisioned (password verified applied)")
-			} else {
-				setStatus("partial", "password: "+err.Error())
-			}
-		}
-	} else if sp := p.readStoredPassword(); sp != nil && *sp == "" {
-		// Definitively read and definitively empty — re-apply the known verified password. A nil
-		// (unreadable) snapshot must NOT trigger a re-apply: it may just be a transient read miss.
-		if err := p.applyPassword(p.st.RustDeskPass); err != nil {
-			setStatus("partial", "password re-apply: "+err.Error())
+		if pw, err := rdNewPassword(); err == nil && p.applyPasswordRoot(pw) == nil {
+			p.st.RustDeskPass = pw // verified in the serving context — safe to report
+			setStatus("ok", "provisioned (password verified applied)")
 		} else {
-			setStatus("ok", "password re-applied to the serving context")
+			setStatus("manual_password",
+				"macOS one-time step: open RustDesk on the Mac → set an unattended password (Settings → Security). "+
+					"Presence/ID/relay are automated; this admin step can't be scripted headlessly (slice 7.3/MDM removes it).")
 		}
 	} else if p.st.RustDeskProvisionStatus != "ok" {
 		setStatus("ok", "already provisioned")
@@ -359,18 +358,19 @@ func (p *rdProvisioner) serviceState() string {
 	return "not-running"
 }
 
-// applyPassword sets the unattended password IN THE SERVING CONTEXT, mirroring the Windows agent's
-// TryApplyPassword verbatim (that logic is battle-tested):
+// applyPasswordRoot makes ONE best-effort attempt to set the unattended password as ROOT (RustDesk's
+// --password requires admin — running it as the user returns "administrative privileges required"),
+// then VERIFIES it landed in the SERVING (console-user) context before it is ever reported.
+// Verification borrows the Windows TryApplyPassword discipline:
 //   - RustDesk's exit code is ALWAYS 0; the daemon-ack text "Done!" is the success signal;
-//   - the daemon persists the (re-encrypted) value ASYNCHRONOUSLY — poll up to 20s for the change
-//     (an immediate read races the write and falsely reports "unchanged");
-//   - the verdict comes from the same decision table (rdEvaluateApply), and on failure the redacted
-//     CLI output is preserved in the error so the device page shows WHY.
+//   - the value is persisted ASYNCHRONOUSLY — poll up to 20s (an immediate read races the write);
+//   - the verdict comes from the shared decision table (rdEvaluateApply).
 //
-// Never logs the password.
-func (p *rdProvisioner) applyPassword(pw string) error {
+// Returns nil ONLY when the serving-context config verifiably changed to the new value; otherwise the
+// caller falls back to the documented one-time manual step. Never logs the password.
+func (p *rdProvisioner) applyPasswordRoot(pw string) error {
 	before := p.readStoredPassword()
-	out, runErr := p.rdRunCtx(30*time.Second, "--password", pw)
+	out, runErr := rdRun(30*time.Second, rustDeskBin, "--password", pw) // root = the agent's own context
 	doneSeen := strings.Contains(out, "Done!")
 
 	var after *string // last DEFINITIVE post-apply read (nil = none succeeded)
@@ -480,6 +480,10 @@ func (p *rdProvisioner) statusBlob() map[string]any {
 		// TCC cannot be introspected without private APIs; surface the standing requirement instead.
 		warnings = append(warnings,
 			"macOS: grant Screen Recording + Accessibility to RustDesk once per Mac (System Settings → Privacy & Security) for unattended control")
+		if p.st.RustDeskPass == "" {
+			warnings = append(warnings,
+				"macOS: set an unattended password in RustDesk on the Mac once (Settings → Security) — Apple requires this admin step; it can't be scripted headlessly")
+		}
 	}
 	return map[string]any{
 		"installed":        rdInstalled(),
