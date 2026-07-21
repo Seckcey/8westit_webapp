@@ -73,17 +73,25 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > verify the main tip + green-CI preconditions; this SHA is also the v1.0-acceptance production
 > code) — now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-10 release
-> (PR #101 — Script Library v1.1 built-in catalog: 40 curated scripts, code-defined, admin-only review +
-> import page whose imports are inert `scripts` rows only and activate nothing; and PR #100 —
-> privacy-safe sanitized pageview analytics on the shared layout + login page) advanced production to
-> accepted SHA **`e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`** — pre-deploy read-only audit run
-> **`29794041958`** (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the
-> live tree matched `8405e8e…` with zero drift), then protected deployment run **`29794071798`**
-> (`DEPLOY OK: now at e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`, backup + receipt written under the
-> deploy-state backups); `config.php` was untouched, no migration was selected, and no rollback occurred.
+> The round-10 release (PR #101 — Script Library v1.1 built-in catalog; and PR #100 — privacy-safe
+> sanitized pageview analytics) advanced production to `e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`
+> (audit `29794041958`, deploy `29794071798`, 2026-07-21) — now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-11 release
+> (PR #103 — typed, self-diagnosing catalog-import errors that refuse rather than degrade; the sticky
+> import action bar; and `docs/UX_SWEEP_BACKLOG.md`) advanced production to accepted SHA
+> **`632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`** — pre-deploy read-only audit run **`29795855282`**
+> (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the live tree matched
+> `e6a08ee…` with zero drift), then protected deployment run **`29796076963`**
+> (`DEPLOY OK: now at 632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`, backup + receipt written under the
+> deploy-state backups); `config.php` was untouched, no workflow migration was selected, and no rollback
+> occurred. **Separately the same day** (not via this workflow, whose pinned migration list still knows
+> only `phase4a4_approval_table`): the additive `2026-07-04_phase4_ai_scripting.sql` migration was
+> applied to the production database, founder-authorized and founder-executed after a verified full
+> backup (`db-migration-2026-07-04-ai-scripting-20260721T022340Z` under the deploy-state backups) and
+> verified read-only afterwards — recorded in the roadmap's Phase 1E row.
 > **The next production deployment must therefore use
-> `expected_current_sha=e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`.**
+> `expected_current_sha=632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
