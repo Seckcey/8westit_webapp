@@ -65,19 +65,25 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `301ede2c3bff987d42e56bc52d73d4bda12be371` (audit `29707954742`, deploy `29707979369`,
 > 2026-07-19) — now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-9 release
-> (PR #83 — Phase 2.4 slice 3: acknowledge from the NOC board, delegating to the existing reviewed
-> `alerts_action.php`; plus the v1.0-proposal row refresh) advanced production to accepted SHA
-> **`8405e8e04249387f2e9ef9d278724b49a4a071cf`** — pre-deploy read-only audit run **`29710507296`**
-> (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the live tree matched
-> `301ede2…` with zero drift), then protected deployment run **`29712705909`**
-> (`DEPLOY OK: now at 8405e8e04249387f2e9ef9d278724b49a4a071cf`, backup + receipt written under the
+> The round-9 release (PR #83 — Phase 2.4 slice 3: acknowledge from the NOC board, delegating to the
+> existing reviewed `alerts_action.php`; plus the v1.0-proposal row refresh) advanced production to
+> `8405e8e04249387f2e9ef9d278724b49a4a071cf` (audit `29710507296`, deploy `29712705909`, 2026-07-20;
+> two earlier dispatches for the same SHA, `29709029723` and `29709098613`, failed **CLOSED** at the
+> validate gate during a GitHub API partial outage — live evidence the gate refuses when it cannot
+> verify the main tip + green-CI preconditions; this SHA is also the v1.0-acceptance production
+> code) — now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-10 release
+> (PR #101 — Script Library v1.1 built-in catalog: 40 curated scripts, code-defined, admin-only review +
+> import page whose imports are inert `scripts` rows only and activate nothing; and PR #100 —
+> privacy-safe sanitized pageview analytics on the shared layout + login page) advanced production to
+> accepted SHA **`e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`** — pre-deploy read-only audit run
+> **`29794041958`** (`AUDIT OK: live deployable tree matches expected_current baseline`, proving the
+> live tree matched `8405e8e…` with zero drift), then protected deployment run **`29794071798`**
+> (`DEPLOY OK: now at e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`, backup + receipt written under the
 > deploy-state backups); `config.php` was untouched, no migration was selected, and no rollback occurred.
-> Two earlier dispatches for this same SHA (`29709029723`, `29709098613`) failed **CLOSED** at the
-> validate gate during a GitHub API partial outage — before any build, artifact, or server contact —
-> live evidence that the gate refuses when it cannot verify the main tip + green-CI preconditions.
 > **The next production deployment must therefore use
-> `expected_current_sha=8405e8e04249387f2e9ef9d278724b49a4a071cf`.**
+> `expected_current_sha=e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
