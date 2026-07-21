@@ -30,7 +30,18 @@ the chosen view persisted (localStorage). Applies to the library list on the Aut
 and the Script Catalog page. Vanilla JS + `app.css` → bump `MP_ASSET_VER`; keep the mobile-UX
 guard's responsive requirements intact.
 
-## 4. Sticky action buttons (portal-wide sweep)
+## 4. Modernize the AI model dropdowns
+
+(Added 2026-07-21, after the multi-provider AI assistant went live.) The Provider → Model → Effort
+selects on the Automation Assistant page (`portal/public/automation_assistant.php`, the `#ai-picker`
+row) are bare native `<select>` elements — functional but visually dated. Restyle them to match the
+Milepost design language: clean, modern controls (consistent height/padding/focus states, a proper
+custom-styled select or a lightweight accessible dropdown), sensible widths, and a tidy inline layout
+that also reads well on mobile. Keep the cascading behavior and the values unchanged — this is styling
+only. Touches `app.css` (and possibly a small `app.js` enhancement) → bump `MP_ASSET_VER`; keep the
+mobile-UX guard green.
+
+## 5. Sticky action buttons (portal-wide sweep)
 
 Primary action buttons (Import / Save / Update) should stay visible — sticky at the bottom of the
 viewport — on any page where the user ticks/edits things in a long list and would otherwise scroll
