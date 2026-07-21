@@ -117,17 +117,57 @@ func rdPinForArch(goarch string) (url, sha string, err error) {
 	return "", "", fmt.Errorf("unsupported arch %q", goarch)
 }
 
-/* ── Provisioning (root; each step best-effort with recorded detail) ──────────────────────────── */
+/* ── Provisioning (root; best-effort with recorded detail) ────────────────────────────────────────
+ *
+ * CONTEXT MATTERS ON macOS (bug found in the 2026-07-21 dogfood): RustDesk keeps its identity
+ * (ID, password, relay) per user context, and the instance that actually serves the screen runs in
+ * the CONSOLE USER's session (macOS only allows screen capture there). Running --get-id/--password
+ * as root talks to a second, invisible root-context identity — the portal then shows the wrong ID
+ * and the password lands where nothing serves. Every identity operation below therefore targets the
+ * console user's context (sudo -u <user> -H), falling back to root only when nobody is logged in. */
 
 type rdProvisioner struct {
-	relayHost string
-	relayKey  string
-	st        *state
+	relayHost   string
+	relayKey    string
+	consoleUser string // logged-in console user ("" = login window; fall back to root context)
+	st          *state
 }
 
 func rdInstalled() bool {
 	fi, err := os.Stat(rustDeskBin)
 	return err == nil && !fi.IsDir()
+}
+
+// rdHomeDir resolves a macOS user's home directory (dscl is authoritative; /Users/<u> fallback).
+func rdHomeDir(user string) string {
+	if out, err := rdRun(10*time.Second, "dscl", ".", "-read", "/Users/"+user, "NFSHomeDirectory"); err == nil {
+		for _, f := range strings.Fields(out) {
+			if strings.HasPrefix(f, "/") {
+				return f
+			}
+		}
+	}
+	return "/Users/" + user
+}
+
+// rdCfgDir returns the RustDesk preference dir for the provisioning target context. Joined with
+// plain "/" (not filepath.Join): the target is always darwin, and the pure helper is unit-tested on
+// any development host.
+func (p *rdProvisioner) rdCfgDir() string {
+	if p.consoleUser != "" {
+		return strings.TrimRight(rdHomeDir(p.consoleUser), "/") + "/Library/Preferences/com.carriez.RustDesk"
+	}
+	return rustDeskRootCfgDir
+}
+
+// rdRunCtx runs the RustDesk binary in the target context: as the console user when one is logged
+// in (identity ops must hit the serving instance), else directly as root.
+func (p *rdProvisioner) rdRunCtx(timeout time.Duration, args ...string) (string, error) {
+	if p.consoleUser != "" {
+		full := append([]string{"-u", p.consoleUser, "-H", rustDeskBin}, args...)
+		return rdRun(timeout, "sudo", full...)
+	}
+	return rdRun(timeout, rustDeskBin, args...)
 }
 
 // ensure runs the full provisioning chain and records the outcome in state. Idempotent; cheap when
@@ -163,7 +203,9 @@ func (p *rdProvisioner) ensure() rdReport {
 		setStatus("partial", "service: "+err.Error())
 	}
 
-	// Unattended password: generate once, apply, and VERIFY before it is ever reported.
+	// Unattended password: generate once, apply, and VERIFY before it is ever reported. If the
+	// SERVING context's config carries no password (e.g. it was applied to the wrong context by an
+	// earlier build, or the console user changed), re-apply the known one there.
 	if p.st.RustDeskPass == "" {
 		if pw, err := rdNewPassword(); err == nil {
 			if err := p.applyPassword(pw); err == nil {
@@ -172,6 +214,12 @@ func (p *rdProvisioner) ensure() rdReport {
 			} else {
 				setStatus("partial", "password: "+err.Error())
 			}
+		}
+	} else if p.readStoredPassword() == "" {
+		if err := p.applyPassword(p.st.RustDeskPass); err != nil {
+			setStatus("partial", "password re-apply: "+err.Error())
+		} else {
+			setStatus("ok", "password re-applied to the serving context")
 		}
 	} else if p.st.RustDeskProvisionStatus != "ok" {
 		setStatus("ok", "already provisioned")
@@ -226,26 +274,51 @@ func (p *rdProvisioner) install() error {
 	return nil
 }
 
+// writeRelayConfig writes RustDesk2.toml into the TARGET context's preference dir (console user
+// when present — that's the serving instance — plus root's as harmless defense in depth).
 func (p *rdProvisioner) writeRelayConfig() error {
-	if err := os.MkdirAll(rustDeskRootCfgDir, 0o700); err != nil {
+	want := rdTomlContent(p.relayHost, p.relayKey)
+	write := func(dir string) error {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		path := filepath.Join(dir, "RustDesk2.toml")
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
+			return nil
+		}
+		return os.WriteFile(path, []byte(want), 0o600)
+	}
+	if err := write(rustDeskRootCfgDir); err != nil {
 		return err
 	}
-	path := filepath.Join(rustDeskRootCfgDir, "RustDesk2.toml")
-	want := rdTomlContent(p.relayHost, p.relayKey)
-	if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
-		return nil
+	if p.consoleUser != "" {
+		dir := p.rdCfgDir()
+		if err := write(dir); err != nil {
+			return err
+		}
+		// Written as root into the user's tree — hand it (and the dir) back to the user so the
+		// user-session RustDesk can read AND update it.
+		_, _ = rdRun(10*time.Second, "chown", "-R", p.consoleUser, dir)
 	}
-	return os.WriteFile(path, []byte(want), 0o600)
+	return nil
 }
 
 // ensureService makes the RustDesk daemon start at boot. RustDesk's own installer flow does this
 // from the GUI; headless we ask the binary first (--install-service exists on current releases) and
-// fall back to launching the app once so its first-run flow can settle.
+// additionally make sure the user-session instance (the one that can capture the screen) is up.
 func (p *rdProvisioner) ensureService() error {
+	var firstErr error
 	if out, err := rdRun(30*time.Second, rustDeskBin, "--install-service"); err != nil {
-		return fmt.Errorf("--install-service: %v (%s)", err, strings.TrimSpace(out))
+		firstErr = fmt.Errorf("--install-service: %v (%s)", err, strings.TrimSpace(out))
 	}
-	return nil
+	// The serving instance lives in the console user's session; launch it hidden if not running.
+	if p.consoleUser != "" {
+		if out, err := rdRun(10*time.Second, "pgrep", "-x", "RustDesk"); err != nil || strings.TrimSpace(out) == "" {
+			_, _ = rdRun(20*time.Second, "sudo", "-u", p.consoleUser, "open", "-gj", "-a", "RustDesk")
+			time.Sleep(3 * time.Second) // give first-run a moment before the ID read below
+		}
+	}
+	return firstErr
 }
 
 func (p *rdProvisioner) serviceState() string {
@@ -260,34 +333,36 @@ func (p *rdProvisioner) serviceState() string {
 	return "not-running"
 }
 
-// applyPassword sets the unattended password and verifies it landed by re-reading the stored
-// (encrypted) password value: it must be non-empty and CHANGED from before, mirroring the Windows
-// before/after verification. Never logs the password.
+// applyPassword sets the unattended password IN THE SERVING CONTEXT and verifies it landed by
+// re-reading the stored (encrypted) password value from that context's config: it must be non-empty
+// and CHANGED from before, mirroring the Windows before/after verification. Never logs the password.
 func (p *rdProvisioner) applyPassword(pw string) error {
 	before := p.readStoredPassword()
-	if out, err := rdRun(30*time.Second, rustDeskBin, "--password", pw); err != nil {
+	if out, err := p.rdRunCtx(30*time.Second, "--password", pw); err != nil {
 		return fmt.Errorf("--password failed: %v (%s)", err, strings.TrimSpace(out))
 	}
 	after := p.readStoredPassword()
 	if after == "" || after == before {
-		return fmt.Errorf("password did not verifiably apply (stored value unchanged)")
+		return fmt.Errorf("password did not verifiably apply (stored value unchanged in %s)", p.rdCfgDir())
 	}
 	return nil
 }
 
 func (p *rdProvisioner) readStoredPassword() string {
-	b, err := os.ReadFile(filepath.Join(rustDeskRootCfgDir, "RustDesk.toml"))
+	b, err := os.ReadFile(filepath.Join(p.rdCfgDir(), "RustDesk.toml"))
 	if err != nil {
 		return ""
 	}
 	return rdParseTomlValue(string(b), "password")
 }
 
+// getID reads the SERVING instance's device ID — the console user's, not root's. A root --get-id
+// answers with a separate root-context identity that nothing serves (the wrong-ID dogfood bug).
 func (p *rdProvisioner) getID() string {
 	if !rdInstalled() {
 		return ""
 	}
-	out, err := rdRun(15*time.Second, rustDeskBin, "--get-id")
+	out, err := p.rdRunCtx(15*time.Second, "--get-id")
 	if err != nil {
 		return ""
 	}

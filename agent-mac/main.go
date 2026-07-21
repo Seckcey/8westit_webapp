@@ -20,7 +20,7 @@ import (
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.2.0"
+const agentVersion = "0.2.1"
 
 const inventoryInterval = 30 * time.Minute
 
@@ -150,7 +150,9 @@ func runLoop(cli *client, cfg config, st state) {
 func runCycle(cli *client, cfg config, st *state, doInventory bool, rd *rdReport, doProvision bool) {
 	if doProvision {
 		*st = ensureRelayInfo(cli, cfg, *st)
-		p := &rdProvisioner{relayHost: st.RelayHost, relayKey: st.RelayKey, st: st}
+		// Identity ops must target the console user's session — that's the RustDesk instance that
+		// actually serves the screen on macOS (root has a separate, non-serving identity).
+		p := &rdProvisioner{relayHost: st.RelayHost, relayKey: st.RelayKey, consoleUser: loggedInUser(), st: st}
 		*rd = p.ensure()
 		_ = saveState(*st) // persist the provisioning record (incl. a newly verified password)
 	}

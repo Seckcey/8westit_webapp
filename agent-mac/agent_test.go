@@ -120,6 +120,21 @@ func TestRdNewPassword(t *testing.T) {
 	}
 }
 
+func TestRdProvisionerTargetsConsoleUserContext(t *testing.T) {
+	// The serving RustDesk instance lives in the console user's session; identity ops must target
+	// that context (the root fallback exists only for the login window). Regression test for the
+	// wrong-ID / unapplied-password dogfood bug (2026-07-21).
+	withUser := &rdProvisioner{consoleUser: "frank"}
+	if got := withUser.rdCfgDir(); !strings.Contains(got, "/Library/Preferences/com.carriez.RustDesk") ||
+		strings.HasPrefix(got, "/var/root") {
+		t.Fatalf("console-user cfg dir wrong: %q", got)
+	}
+	noUser := &rdProvisioner{}
+	if got := noUser.rdCfgDir(); got != "/var/root/Library/Preferences/com.carriez.RustDesk" {
+		t.Fatalf("root fallback cfg dir wrong: %q", got)
+	}
+}
+
 func TestRdPinForArch(t *testing.T) {
 	for _, arch := range []string{"arm64", "amd64"} {
 		u, s, err := rdPinForArch(arch)
