@@ -45,6 +45,7 @@ $csrf = csrf_token();
     <button class="btn-primary" type="submit">Sign in</button>
   </form>
 </div>
+<script src="assets/js/analytics.js"></script>
 <script>
 (function () {
   var img = document.querySelector('.login-logo');
