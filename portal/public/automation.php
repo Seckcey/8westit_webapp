@@ -155,7 +155,7 @@ layout_header('Automatic Fixes', $user);
 ?>
 <div class="page-head"><h2>Automatic Fixes</h2></div>
 <p class="page-sub">Saved scripts, scheduled tasks, and automatic fixes — nothing runs until an administrator turns it on.</p>
-<div class="seg" style="margin-bottom:12px"><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><?php endif; ?></div>
+<div class="seg" style="margin-bottom:12px"><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_catalog.php">Script catalog</a><?php endif; ?></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="mp-panel is-info" aria-label="Phase 4 production-readiness">
