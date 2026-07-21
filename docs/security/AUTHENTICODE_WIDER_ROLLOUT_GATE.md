@@ -154,7 +154,10 @@ narrow, and it **ends at the first non-8-West endpoint.**
 
 ---
 
-## 4. Open questions — Mary and Frankie must decide before wider rollout
+## 4. Open questions — the founder (Frankie) must decide before wider rollout
+
+*(Post-v1.0 governance, 2026-07-21: these decisions are Frankie's alone; Mary is no longer a required
+approver. The section originally required both founders — preserved in the history above.)*
 
 **Status (Phase 1C, 2026-07-13):** the signing **readiness pipeline is implemented and CI-verified with a
 disposable self-signed certificate** — see [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../PHASE_1C_AUTHENTICODE_READINESS.md).
@@ -194,4 +197,4 @@ wider rollout.**
 - **Timestamping (R6–R8) and hardware key protection (R10) are the two requirements most likely to be
   skipped under time pressure, and are the two most expensive to get wrong** — an untimestamped signature
   breaks every deployed agent at certificate expiry, and a soft key undermines the entire exercise.
-- **Nothing here is implemented, and nothing may be implemented without Mary + Frankie approval on §4.**
+- **Nothing here is implemented, and nothing may be implemented without founder (Frankie) approval on §4.**
