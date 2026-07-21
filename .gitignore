@@ -12,6 +12,11 @@ agent/installer/*.wixobj
 agent/installer/*.wixpdb
 agent/dist/
 
+# macOS agent build output (Go; agent-mac/build.sh) — never commit compiled binaries
+agent-mac/dist/
+agent-mac/milepost-agent
+agent-mac/milepost-agent-*
+
 # Logs / scratch
 *.log
 .DS_Store
