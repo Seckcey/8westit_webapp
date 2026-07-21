@@ -1,7 +1,7 @@
 # Phase 7 — Broader Coverage: macOS endpoint support (PLAN)
 
-**Status: PLAN — not yet built.** This is a forward plan for founder approval, not a record of shipped
-work. Phase 7 overall is *Broader coverage* (macOS, Linux, network/SNMP, broader inventory). Founder-chosen
+**Status: Slice 7.1 IMPLEMENTED (agent code, merged PR #114 — dogfood on a Mac pending); 7.1b, 7.2, 7.3
+remain PLAN.** This is a forward plan for founder approval; only 7.1's agent code has landed. Phase 7 overall is *Broader coverage* (macOS, Linux, network/SNMP, broader inventory). Founder-chosen
 build order (2026-07-21): **macOS → Linux → network/SNMP → broader inventory**. This document scopes the
 macOS track into three additive slices; each is its own approval-gated increment.
 
@@ -29,6 +29,12 @@ before build.
 ---
 
 ## Slice 7.1 — macOS presence agent ("Macs show up")
+
+**Status: IMPLEMENTED** (agent code in `agent-mac/`, merged PR #114). It is a real compiled program (a Go
+binary) that runs as a launchd **daemon** — the macOS analog of the Windows service — not "just a script."
+The current `install.sh` is a **command-line** installer for dogfood/technicians; a **client-friendly
+double-click installer served from "Add Computer"** is Slice 7.1b below. End-to-end dogfood on a real Mac
+is still pending.
 
 **Goal.** A macOS endpoint enrolls, heartbeats, and reports basic inventory to the existing portal, so Macs
 appear on the Dashboard as online/offline with OS, IP, hardware basics, and logged-in user.
@@ -62,6 +68,38 @@ or the portal. Cosmetic follow-up (not blocking): the device page offers Windows
 (Run PowerShell, etc.) that don't apply to a Mac — per-OS hiding/adapting is a later polish slice.
 
 ---
+
+## Slice 7.1b — Client-friendly `.pkg` installer + "Add Computer" integration
+
+**Goal.** A non-technical client downloads a Mac installer from the portal's **Add Computer** menu and
+**double-clicks** it — no Terminal, no CLI — the macOS analog of the served Windows MSI. (Slice 7.1's
+`install.sh` is fine for 8 West technicians dogfooding; this slice is what clients use.)
+
+**What it takes:**
+- **A `.pkg`** (Apple's native double-click installer) that bundles the 7.1 agent binary + launchd plist,
+  with a `postinstall` script that writes `config.json` (portal URL + enrollment key) and loads the daemon.
+  Built with `pkgbuild`/`productbuild` — mechanically straightforward.
+- **The real gate — Gatekeeper.** A **downloaded** `.pkg` must be **Apple Developer ID-signed AND
+  notarized**, or macOS blocks it with a scary "unidentified developer / can't be opened" message — exactly
+  what breaks the client experience. So this slice depends on an **Apple Developer ID** (the same identity
+  needed for 7.3) — it is the macOS analog of the Windows Authenticode gate, and its own approval-gated step.
+- **Carrying the enrollment key** (like the Windows MSI carries `ENROLLKEY`): the **Add Computer → macOS**
+  flow generates/selects an enrollment key and produces a `.pkg` with that key embedded, `productsign`-signed
+  and notarized. A site reuses one key across many Macs, so notarize **once per key** and cache the `.pkg`
+  (notarization takes a few minutes; cached for every later download) — mirroring Milepost's existing Windows
+  installer-delivery discipline. *Alternative that avoids per-key notarization:* notarize **one generic**
+  `.pkg` and deliver the key via a downloadable **configuration profile** (`.mobileconfig`) the client
+  double-clicks and approves in System Settings — two double-clicks, still no CLI, simpler signing.
+- **Portal work (new — unlike 7.1, which touched no portal):** add a **macOS** option to the Add Computer /
+  installers page that serves the notarized `.pkg`, plus a small build/signing pipeline (the analog of the
+  Windows template + signing pipeline).
+
+**Dependency note:** 7.1b needs the Apple Developer ID before it can ship a clean double-click experience;
+until then, technicians can still install via 7.1's `install.sh`. Standing up the Developer ID here also
+satisfies the signing half of 7.3.
+
+**Acceptance:** from the portal, an operator picks Add Computer → macOS, downloads a `.pkg`, and a
+non-technical user double-clicks it (no Gatekeeper block) → the Mac enrolls and appears on the Dashboard.
 
 ## Slice 7.2 — macOS Remote-In (the important one)
 
@@ -146,6 +184,7 @@ profile and the zero-touch install path; it does **not** block 7.1 or the manual
 | Slice | You get | New moving parts | Gate |
 |---|---|---|---|
 | **7.1** | Macs on the dashboard (presence + inventory) | none server-side; new `agent-mac/` | founder go for build |
+| **7.1b** | Double-click `.pkg` installer in Add Computer (client-friendly, no CLI) | `.pkg` build + portal Add Computer integration; **Apple Developer ID (sign + notarize)** | founder go + macOS signing gate |
 | **7.2** | "Remote In" works for Macs | RustDesk-for-Mac in the agent; report ID/pass; **manual TCC** | founder go; dogfood Mac only |
 | **7.3** | Unattended Mac remote at scale | **MDM** + TCC profile; Developer ID signing + notarization | founder go + macOS rollout gate |
 
