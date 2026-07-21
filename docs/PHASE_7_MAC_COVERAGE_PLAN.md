@@ -113,6 +113,17 @@ non-technical user double-clicks it (no Gatekeeper block) → the Mac enrolls an
 
 ## Slice 7.2 — macOS Remote-In (the important one)
 
+**Status: IMPLEMENTED (agent code) — 2026-07-21; dogfood on the Mac pending.** `agent-mac/rustdesk.go`
+provisions the **official, hash-pinned** RustDesk 1.4.8 macOS build (SHA-256 verified per-arch against the
+GitHub release assets; never re-signed), writes the relay TOML matching the Windows agent's `WriteToml()`,
+sets a generated unattended password with the Windows **verified-apply** discipline (reported to the portal
+only after it verifiably landed; `''` otherwise so the server keeps prior values), and reports
+`rustdesk_id / rustdesk_pass / rustdesk_version / rustdesk_status` on the heartbeat — the same fields the
+Windows agent sends, so the portal needed **zero changes**. Agents enrolled before 7.2 backfill the relay
+host/key by re-enrolling with their stored key + UUID (same row). Agent version 0.2.0. The **manual TCC
+grant** (Screen Recording + Accessibility, once per Mac) remains, as planned; the status blob's
+`config_warnings` states it. Guard: `tests/repo/agent_mac.test.js` (pin/verify/scope assertions).
+
 **Goal.** The Dashboard "Remote In" button works for a Mac, through the **existing** RustDesk relay, with
 the same operator experience as Windows.
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -41,15 +42,93 @@ func TestEnrollBody(t *testing.T) {
 	}
 }
 
-func TestHeartbeatBodyOmitsRustDesk(t *testing.T) {
-	b := heartbeatBody("alice", "192.168.1.5", "0.1.0")
-	if len(b) != 3 {
-		t.Fatalf("heartbeat body should carry exactly last_user/local_ip/agent_version, got %+v", b)
+func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
+	// Slice 7.2: the RustDesk fields ride the heartbeat with Windows semantics — pass is "" unless
+	// verified (the server keeps prior values on ""), and public_ip is never sent (server derives it).
+	rd := rdReport{ID: "123456789", Pass: "", Version: "1.4.8",
+		Status: map[string]any{"installed": true}}
+	b := heartbeatBody("alice", "192.168.1.5", "0.2.0", rd)
+	if b["rustdesk_id"] != "123456789" || b["rustdesk_pass"] != "" || b["rustdesk_version"] != "1.4.8" {
+		t.Fatalf("rustdesk fields wrong: %+v", b)
 	}
-	for _, k := range []string{"rustdesk_id", "rustdesk_pass", "public_ip"} {
-		if _, ok := b[k]; ok {
-			t.Fatalf("heartbeat body must not include %q in slice 7.1 (%+v)", k, b)
+	if _, ok := b["rustdesk_status"]; !ok {
+		t.Fatalf("rustdesk_status missing: %+v", b)
+	}
+	if _, ok := b["public_ip"]; ok {
+		t.Fatalf("public_ip must never be sent (%+v)", b)
+	}
+	// No status blob -> key omitted entirely (older-portal friendliness).
+	b2 := heartbeatBody("alice", "10.0.0.2", "0.2.0", rdReport{})
+	if _, ok := b2["rustdesk_status"]; ok {
+		t.Fatalf("empty status must omit rustdesk_status (%+v)", b2)
+	}
+}
+
+func TestEnrollResponseCapturesRelay(t *testing.T) {
+	r, err := parseEnrollResponse(http.StatusOK,
+		[]byte(`{"ok":true,"token":"abc","heartbeat_secs":60,"rustdesk":{"relay_host":"relay.8westit.com","relay_key":"PUBKEY"}}`))
+	if err != nil || r.RustDesk.RelayHost != "relay.8westit.com" || r.RustDesk.RelayKey != "PUBKEY" {
+		t.Fatalf("relay block not captured: %+v err=%v", r, err)
+	}
+}
+
+func TestRdTomlContent(t *testing.T) {
+	got := rdTomlContent("relay.8westit.com", "PUBKEY")
+	for _, want := range []string{
+		"rendezvous_server = 'relay.8westit.com:21116'",
+		"custom-rendezvous-server = 'relay.8westit.com'",
+		"relay-server = 'relay.8westit.com'",
+		"api-server = ''",
+		"key = 'PUBKEY'",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("toml missing %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(rdTomlContent("h", ""), "key =") {
+		t.Fatal("empty relay key must omit the key line")
+	}
+}
+
+func TestRdParseTomlValue(t *testing.T) {
+	toml := "id = 'X'\npassword = 'ENCVALUE'\n[options]\nkey = 'k'\n"
+	if v := rdParseTomlValue(toml, "password"); v != "ENCVALUE" {
+		t.Fatalf("password parse: %q", v)
+	}
+	if v := rdParseTomlValue(toml, "missing"); v != "" {
+		t.Fatalf("missing key should be empty, got %q", v)
+	}
+	// "pass" must not match "password"'s prefix rule in reverse: an unrelated key is not found.
+	if v := rdParseTomlValue("passwordx = 'a'", "password"); v != "" {
+		t.Fatalf("prefix collision: %q", v)
+	}
+}
+
+func TestRdNewPassword(t *testing.T) {
+	pw, err := rdNewPassword()
+	if err != nil || len(pw) != 16 {
+		t.Fatalf("pw=%q err=%v", pw, err)
+	}
+	for _, c := range pw {
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			t.Fatalf("unsafe character %q in password", c)
+		}
+	}
+	pw2, _ := rdNewPassword()
+	if pw == pw2 {
+		t.Fatal("two generated passwords should differ")
+	}
+}
+
+func TestRdPinForArch(t *testing.T) {
+	for _, arch := range []string{"arm64", "amd64"} {
+		u, s, err := rdPinForArch(arch)
+		if err != nil || !strings.HasPrefix(u, "https://github.com/rustdesk/rustdesk/releases/download/") || len(s) != 64 {
+			t.Fatalf("%s: url=%q sha=%q err=%v", arch, u, s, err)
+		}
+	}
+	if _, _, err := rdPinForArch("mips"); err == nil {
+		t.Fatal("unknown arch must error")
 	}
 }
 

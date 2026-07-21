@@ -33,24 +33,36 @@ func enrollBody(enrollKey, agentUID, hostname, osName, osVersion, agentVersion s
 	}
 }
 
-// heartbeatBody builds the heartbeat payload. Pure. The RustDesk fields are intentionally omitted in
-// slice 7.1 (remote-in is slice 7.2); the server keeps prior values for absent fields. public_ip is
-// derived server-side from the connection, so it is not sent.
-func heartbeatBody(lastUser, localIP, agentVersion string) map[string]any {
-	return map[string]any{
-		"last_user":     lastUser,
-		"local_ip":      localIP,
-		"agent_version": agentVersion,
+// heartbeatBody builds the heartbeat payload. Pure. Slice 7.2 adds the RustDesk fields with the
+// Windows reliability semantics: rustdesk_pass is "" unless the password verifiably applied, and the
+// server's CASE guard keeps the prior stored value on "". public_ip is derived server-side from the
+// connection, so it is not sent.
+func heartbeatBody(lastUser, localIP, agentVersion string, rd rdReport) map[string]any {
+	body := map[string]any{
+		"last_user":        lastUser,
+		"local_ip":         localIP,
+		"agent_version":    agentVersion,
+		"rustdesk_id":      rd.ID,
+		"rustdesk_pass":    rd.Pass,
+		"rustdesk_version": rd.Version,
 	}
+	if rd.Status != nil {
+		body["rustdesk_status"] = rd.Status
+	}
+	return body
 }
 
-// enrollResponse is the subset of the enroll reply we consume. Unknown keys (rustdesk, realtime_url,
-// update, …) are ignored — the agent only handles what slice 7.1 needs.
+// enrollResponse is the subset of the enroll reply we consume. Remaining unknown keys (realtime_url,
+// update, …) are ignored. Slice 7.2 consumes the rustdesk relay block.
 type enrollResponse struct {
 	OK            bool   `json:"ok"`
 	Token         string `json:"token"`
 	HeartbeatSecs int    `json:"heartbeat_secs"`
 	Error         string `json:"error"`
+	RustDesk      struct {
+		RelayHost string `json:"relay_host"`
+		RelayKey  string `json:"relay_key"`
+	} `json:"rustdesk"`
 }
 
 // parseEnrollResponse maps an HTTP status + body to the token (and heartbeat cadence) or a clear error.
@@ -83,8 +95,8 @@ func (c *client) enroll(enrollKey, agentUID, hostname, osName, osVersion, agentV
 }
 
 // heartbeat reports liveness. Returns pending job count and the HTTP status (401 => token no longer valid).
-func (c *client) heartbeat(lastUser, localIP, agentVersion string) (status int, pending int, err error) {
-	st, body, err := c.post("/api/heartbeat.php", true, heartbeatBody(lastUser, localIP, agentVersion))
+func (c *client) heartbeat(lastUser, localIP, agentVersion string, rd rdReport) (status int, pending int, err error) {
+	st, body, err := c.post("/api/heartbeat.php", true, heartbeatBody(lastUser, localIP, agentVersion, rd))
 	if err != nil {
 		return 0, 0, err
 	}

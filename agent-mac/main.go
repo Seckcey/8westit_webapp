@@ -1,8 +1,10 @@
-// Command milepost-agent is the Milepost macOS endpoint agent (Phase 7, Slice 7.1 — presence + inventory).
+// Command milepost-agent is the Milepost macOS endpoint agent (Phase 7 — presence + inventory since
+// slice 7.1; RustDesk remote-in provisioning since slice 7.2).
 //
-// It enrolls with the portal, then heartbeats (so the device shows online/offline) and periodically uploads
-// a hardware/software inventory snapshot — using the SAME portal API the Windows agent uses. Slice 7.1 does
-// NOT do remote-in, job execution, patching, or self-update (those are later slices). Runs as a launchd
+// It enrolls with the portal, then heartbeats (so the device shows online/offline), periodically uploads
+// a hardware/software inventory snapshot, and provisions the hash-pinned RustDesk client against the
+// 8 West relay so the Dashboard "Remote In" button works — using the SAME portal API the Windows agent
+// uses. It still does NOT execute jobs, patch, or self-update (later slices). Runs as a launchd
 // LaunchDaemon (root). Config + state live under /Library/Application Support/8WestIT/Agent.
 package main
 
@@ -18,7 +20,7 @@ import (
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.1.0"
+const agentVersion = "0.2.0"
 
 const inventoryInterval = 30 * time.Minute
 
@@ -54,7 +56,8 @@ func main() {
 	}
 
 	if *once {
-		runCycle(cli, cfg, &st, true)
+		var rd rdReport
+		runCycle(cli, cfg, &st, true, &rd, true)
 		return
 	}
 
@@ -86,6 +89,8 @@ func ensureEnrolled(cli *client, cfg config, st state) (state, error) {
 		return st, err
 	}
 	st.Token = resp.Token
+	st.RelayHost = resp.RustDesk.RelayHost
+	st.RelayKey = resp.RustDesk.RelayKey
 	if err := saveState(st); err != nil {
 		return st, fmt.Errorf("saving token: %w", err)
 	}
@@ -94,20 +99,45 @@ func ensureEnrolled(cli *client, cfg config, st state) (state, error) {
 	return st, nil
 }
 
+// ensureRelayInfo backfills the RustDesk relay host/key for agents enrolled before slice 7.2: the
+// relay block arrives only in the enroll response, so re-enroll once (same UUID — enroll.php upserts
+// the same agent row) when it is missing and the pre-shared key is still on disk.
+func ensureRelayInfo(cli *client, cfg config, st state) state {
+	if st.RelayHost != "" || cfg.EnrollmentKey == "" || !validUUID(st.AgentUID) {
+		return st
+	}
+	resp, err := cli.enroll(cfg.EnrollmentKey, st.AgentUID, hostname(), "macOS", productVersion(), agentVersion)
+	if err != nil {
+		log.Printf("relay backfill enroll failed: %v", err)
+		return st
+	}
+	st.Token = resp.Token
+	st.RelayHost = resp.RustDesk.RelayHost
+	st.RelayKey = resp.RustDesk.RelayKey
+	cli.token = st.Token
+	if err := saveState(st); err != nil {
+		log.Printf("relay backfill save: %v", err)
+	}
+	return st
+}
+
 // runLoop heartbeats on the enroll-provided cadence and uploads inventory on its own slower timer,
-// re-enrolling if the token is ever rejected.
+// re-enrolling if the token is ever rejected. RustDesk provisioning runs on the inventory cadence
+// (first cycle + every 30 min): a full ensure() is subprocess-heavy, so between runs the heartbeat
+// re-sends the last report (the server keeps prior values regardless).
 func runLoop(cli *client, cfg config, st state) {
 	hb := 60 * time.Second
 	log.Printf("started (version %s, portal %s, heartbeat %s)", agentVersion, cfg.PortalURL, hb)
 	tick := time.NewTicker(hb)
 	defer tick.Stop()
 
-	runCycle(cli, cfg, &st, true) // first cycle immediately (heartbeat + inventory)
+	var rd rdReport
+	runCycle(cli, cfg, &st, true, &rd, true) // first cycle immediately (heartbeat + inventory + provision)
 	lastInv := time.Now()
 
 	for range tick.C {
 		doInv := time.Since(lastInv) >= inventoryInterval
-		runCycle(cli, cfg, &st, doInv)
+		runCycle(cli, cfg, &st, doInv, &rd, doInv)
 		if doInv {
 			lastInv = time.Now()
 		}
@@ -115,9 +145,17 @@ func runLoop(cli *client, cfg config, st state) {
 }
 
 // runCycle does one heartbeat and (when doInventory) one inventory upload. A 401 triggers a re-enroll so
-// the next cycle recovers automatically.
-func runCycle(cli *client, cfg config, st *state, doInventory bool) {
-	status, pending, err := cli.heartbeat(loggedInUser(), primaryLocalIP(), agentVersion)
+// the next cycle recovers automatically. When doProvision, the RustDesk chain runs first so the heartbeat
+// carries fresh remote-in state.
+func runCycle(cli *client, cfg config, st *state, doInventory bool, rd *rdReport, doProvision bool) {
+	if doProvision {
+		*st = ensureRelayInfo(cli, cfg, *st)
+		p := &rdProvisioner{relayHost: st.RelayHost, relayKey: st.RelayKey, st: st}
+		*rd = p.ensure()
+		_ = saveState(*st) // persist the provisioning record (incl. a newly verified password)
+	}
+
+	status, pending, err := cli.heartbeat(loggedInUser(), primaryLocalIP(), agentVersion, *rd)
 	switch {
 	case err != nil:
 		log.Printf("heartbeat error: %v", err)

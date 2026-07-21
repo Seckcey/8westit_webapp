@@ -1,19 +1,28 @@
-# Milepost macOS agent — Slice 7.1 (presence + inventory)
+# Milepost macOS agent — Slices 7.1 + 7.2 (presence, inventory, remote-in)
 
 A lightweight macOS endpoint agent that makes a Mac **appear on the Milepost dashboard** (online/offline,
-OS, IP, hardware, logged-in user) and uploads a hardware/software **inventory** snapshot. It speaks the
-**same portal API the Windows agent uses** — `enroll` / `heartbeat` / `inventory` — so it needs **no
-server, database, or Windows-agent change** (this is the deliberately low-risk first slice of Phase 7 macOS
-coverage; see `docs/PHASE_7_MAC_COVERAGE_PLAN.md`).
+OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot, and provisions
+**RustDesk remote-in** through the existing 8 West relay so the Dashboard "Remote In" button works. It
+speaks the **same portal API the Windows agent uses** — `enroll` / `heartbeat` / `inventory` — so it needs
+**no server, database, or Windows-agent change** (see `docs/PHASE_7_MAC_COVERAGE_PLAN.md`).
 
-**In scope (7.1):** enroll, heartbeat (presence), inventory. **Not yet (later slices):** remote-in
-(7.2, RustDesk), job/command execution, patching, self-update. Written in Go, standard library only (no
+**In scope (7.1 + 7.2):** enroll, heartbeat (presence), inventory, RustDesk provisioning (hash-pinned
+official build, relay config, verified unattended password). **Not yet (later slices):** job/command
+execution, patching, self-update, MDM/TCC pre-grant (7.3). Written in Go, standard library only (no
 third-party dependencies), and runs as a launchd **LaunchDaemon** (root).
 
 ## What it reports
-- **enroll** → `{enrollment_key, agent_uid (UUID), hostname, os_name:"macOS", os_version, agent_version}`; stores the returned bearer token.
-- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version}` (public IP is taken from the connection server-side; RustDesk fields are omitted in 7.1).
+- **enroll** → `{enrollment_key, agent_uid (UUID), hostname, os_name:"macOS", os_version, agent_version}`; stores the returned bearer token and the RustDesk relay host/key from the response.
+- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}` (public IP is taken from the connection server-side; `rustdesk_pass` is `''` unless the password **verifiably applied** — the server keeps prior values on `''`, the same reliability rule as Windows).
 - **inventory** (every ~30 min) → `system{manufacturer,model,serial,ram_gb,os,os_build,uptime}`, `cpu{name,cores}`, `disks[]`, `network[]`, `software[]` — the exact keys `portal/lib/inventory_view.php` renders.
+
+## Remote-in (RustDesk) — one manual step per Mac
+The agent installs the **official RustDesk 1.4.8** (SHA-256 hash-pinned per-arch, signature preserved with
+`ditto` — 8 West never re-signs a third-party binary), points it at the 8 West relay, and sets a generated
+unattended password. **Apple requires a human to grant two permissions once per Mac** before unattended
+control works: **System Settings → Privacy & Security → Screen Recording** (add RustDesk) **and →
+Accessibility** (add RustDesk). Until granted, the device page shows the standing warning in the RustDesk
+status ("config_warnings"). MDM pre-grant removes this step at scale — that is Slice 7.3.
 
 ## Files on disk
 | Path | Purpose |
