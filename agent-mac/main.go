@@ -20,7 +20,7 @@ import (
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.2.1"
+const agentVersion = "0.2.2"
 
 const inventoryInterval = 30 * time.Minute
 
@@ -144,19 +144,45 @@ func runLoop(cli *client, cfg config, st state) {
 	}
 }
 
-// runCycle does one heartbeat and (when doInventory) one inventory upload. A 401 triggers a re-enroll so
-// the next cycle recovers automatically. When doProvision, the RustDesk chain runs first so the heartbeat
-// carries fresh remote-in state.
-func runCycle(cli *client, cfg config, st *state, doInventory bool, rd *rdReport, doProvision bool) {
-	if doProvision {
-		*st = ensureRelayInfo(cli, cfg, *st)
-		// Identity ops must target the console user's session — that's the RustDesk instance that
-		// actually serves the screen on macOS (root has a separate, non-serving identity).
-		p := &rdProvisioner{relayHost: st.RelayHost, relayKey: st.RelayKey, consoleUser: loggedInUser(), st: st}
-		*rd = p.ensure()
-		_ = saveState(*st) // persist the provisioning record (incl. a newly verified password)
-	}
+// rdProvisionTimeout is the hard watchdog on one provisioning pass. Presence must NEVER be hostage
+// to provisioning (the 2026-07-21 dogfood hang) — the heartbeat runs first regardless, and a pass
+// that exceeds this budget is abandoned (its goroutine finishes on its own state copy and is
+// discarded; the next scheduled pass retries).
+const rdProvisionTimeout = 5 * time.Minute
 
+// provisionRustDesk runs one watchdog-bounded provisioning pass. On timely completion it merges the
+// provisioning record into st, persists it, and returns the fresh report; on timeout it leaves st
+// untouched and keeps the previous report.
+func provisionRustDesk(cli *client, cfg config, st *state, rd *rdReport) (fresh bool) {
+	*st = ensureRelayInfo(cli, cfg, *st)
+	// Identity ops must target the console user's session — that's the RustDesk instance that
+	// actually serves the screen on macOS (root has a separate, non-serving identity).
+	stCopy := *st
+	done := make(chan rdReport, 1)
+	go func() {
+		p := &rdProvisioner{relayHost: stCopy.RelayHost, relayKey: stCopy.RelayKey,
+			consoleUser: loggedInUser(), st: &stCopy}
+		done <- p.ensure()
+	}()
+	select {
+	case rep := <-done:
+		st.RustDeskPass = stCopy.RustDeskPass
+		st.RustDeskProvisionStatus = stCopy.RustDeskProvisionStatus
+		st.RustDeskProvisionDetail = stCopy.RustDeskProvisionDetail
+		st.RustDeskProvisionAt = stCopy.RustDeskProvisionAt
+		*rd = rep
+		_ = saveState(*st)
+		return true
+	case <-time.After(rdProvisionTimeout):
+		log.Printf("rustdesk provisioning exceeded %s — abandoned until the next pass", rdProvisionTimeout)
+		return false
+	}
+}
+
+// runCycle heartbeats FIRST (presence never waits on anything else), then optionally provisions
+// RustDesk and uploads inventory. A 401 triggers a re-enroll so the next cycle recovers
+// automatically. Fresh provisioning results are pushed in an immediate follow-up heartbeat.
+func runCycle(cli *client, cfg config, st *state, doInventory bool, rd *rdReport, doProvision bool) {
 	status, pending, err := cli.heartbeat(loggedInUser(), primaryLocalIP(), agentVersion, *rd)
 	switch {
 	case err != nil:
@@ -177,6 +203,16 @@ func runCycle(cli *client, cfg config, st *state, doInventory bool, rd *rdReport
 		if pending > 0 {
 			// Slice 7.1 has no job runner yet; note it so operators know jobs are queued for a Mac.
 			log.Printf("heartbeat ok (%d job(s) queued — job execution arrives in a later slice)", pending)
+		}
+	}
+
+	if doProvision {
+		if provisionRustDesk(cli, cfg, st, rd) {
+			// Push the fresh RustDesk state now (the Windows agent does the same after a repair)
+			// instead of waiting a full heartbeat interval.
+			if s2, _, e2 := cli.heartbeat(loggedInUser(), primaryLocalIP(), agentVersion, *rd); e2 != nil || s2 != 200 {
+				log.Printf("post-provision heartbeat: status=%d err=%v", s2, e2)
+			}
 		}
 	}
 
