@@ -24,8 +24,8 @@ function ai_config(): array
     if (!is_array($c)) $c = [];
     return $c + [
         'enabled'           => false,
-        'provider'          => 'anthropic',
-        'api_key'           => '',
+        'provider'          => 'anthropic',   // DEFAULT provider when a request doesn't pick one
+        'api_key'           => '',            // back-compat: the Anthropic key (also readable as providers.anthropic.api_key)
         'model'             => 'claude-opus-4-8',
         'effort'            => 'medium',
         'max_tokens'        => 8000,
@@ -33,22 +33,162 @@ function ai_config(): array
         'rate_limit'        => 20,
         'rate_window_min'   => 60,
         'allow_stub'        => false,   // DEV/TEST ONLY — the stub provider is inert unless this is true
-        'endpoint'          => 'https://api.anthropic.com/v1/messages',
+        'endpoint'          => 'https://api.anthropic.com/v1/messages',   // back-compat Anthropic endpoint
         'anthropic_version' => '2023-06-01',
+        // Per-provider block. Each entry may set api_key, endpoint, default_model, and a models[] list that
+        // REPLACES the built-in catalog for that provider (so model IDs can be corrected in config without a
+        // code change). Absent/empty keys fall back to the built-in defaults; anthropic.api_key falls back to
+        // the top-level api_key above. Keys are server-side only and never sent to the browser.
+        'providers'         => [],
     ];
+}
+
+/**
+ * Built-in provider catalog: provider key => [label, default_model, models[]]. Each model is
+ * ['id'=>, 'label'=>, 'efforts'=>[...]] where `efforts` is the list of reasoning-effort levels that model
+ * accepts ([] = no effort control for that model). This drives the UI's Provider → Model → Effort cascade
+ * and the server-side validation of a request's selection. A config `providers.<p>.models` list REPLACES the
+ * models here for that provider; `providers.<p>.default_model` overrides the default. PURE (config read only).
+ */
+function ai_provider_catalog(): array
+{
+    $cfg  = ai_config();
+    $pcfg = is_array($cfg['providers'] ?? null) ? $cfg['providers'] : [];
+
+    // Anthropic effort levels: low..max (Haiku 4.5 does not accept effort → []). OpenAI reasoning effort:
+    // minimal/low/medium/high. xAI: only grok-3-mini exposes reasoning_effort (low/high); grok-4/grok-3
+    // reason without an effort knob → [].
+    $builtin = [
+        'anthropic' => ['label' => 'Claude (Anthropic)', 'default_model' => 'claude-opus-4-8', 'models' => [
+            ['id' => 'claude-opus-4-8', 'label' => 'Opus 4.8',  'efforts' => ['low', 'medium', 'high', 'xhigh', 'max']],
+            ['id' => 'claude-sonnet-5', 'label' => 'Sonnet 5',  'efforts' => ['low', 'medium', 'high', 'xhigh', 'max']],
+            ['id' => 'claude-haiku-4-5','label' => 'Haiku 4.5', 'efforts' => []],
+            ['id' => 'claude-fable-5',  'label' => 'Fable 5',   'efforts' => ['low', 'medium', 'high', 'xhigh', 'max']],
+        ]],
+        'openai' => ['label' => 'ChatGPT (OpenAI)', 'default_model' => 'gpt-5', 'models' => [
+            ['id' => 'gpt-5',      'label' => 'GPT-5',      'efforts' => ['minimal', 'low', 'medium', 'high']],
+            ['id' => 'gpt-5-mini', 'label' => 'GPT-5 mini', 'efforts' => ['minimal', 'low', 'medium', 'high']],
+            ['id' => 'o4-mini',    'label' => 'o4-mini',    'efforts' => ['low', 'medium', 'high']],
+        ]],
+        'xai' => ['label' => 'Grok (xAI)', 'default_model' => 'grok-4', 'models' => [
+            ['id' => 'grok-4',      'label' => 'Grok 4',      'efforts' => []],
+            ['id' => 'grok-3',      'label' => 'Grok 3',      'efforts' => []],
+            ['id' => 'grok-3-mini', 'label' => 'Grok 3 mini', 'efforts' => ['low', 'high']],
+        ]],
+    ];
+
+    foreach ($builtin as $p => &$def) {
+        $o = is_array($pcfg[$p] ?? null) ? $pcfg[$p] : [];
+        if (isset($o['default_model']) && is_string($o['default_model']) && $o['default_model'] !== '') {
+            $def['default_model'] = $o['default_model'];
+        }
+        if (isset($o['models']) && is_array($o['models']) && $o['models']) {
+            // A config models list REPLACES the built-ins — normalize each row and drop malformed entries.
+            $clean = [];
+            foreach ($o['models'] as $m) {
+                if (!is_array($m) || !isset($m['id']) || !is_string($m['id']) || trim($m['id']) === '') continue;
+                $clean[] = [
+                    'id'      => (string)$m['id'],
+                    'label'   => isset($m['label']) && is_string($m['label']) ? (string)$m['label'] : (string)$m['id'],
+                    'efforts' => (isset($m['efforts']) && is_array($m['efforts']))
+                        ? array_values(array_filter($m['efforts'], 'is_string')) : [],
+                ];
+            }
+            if ($clean) $def['models'] = $clean;
+        }
+    }
+    unset($def);
+    return $builtin;
+}
+
+/** The effective model list for a provider (config override or built-in). [] for an unknown provider. */
+function ai_provider_models(string $provider): array
+{
+    $cat = ai_provider_catalog();
+    return isset($cat[$provider]) ? $cat[$provider]['models'] : [];
+}
+
+/**
+ * Per-provider API key (server-side only). anthropic falls back to the top-level `ai.api_key` for
+ * backward compatibility with existing single-provider config.php files.
+ */
+function ai_provider_key(string $provider): string
+{
+    $cfg  = ai_config();
+    $pcfg = is_array($cfg['providers'][$provider] ?? null) ? $cfg['providers'][$provider] : [];
+    $key  = trim((string)($pcfg['api_key'] ?? ''));
+    if ($key === '' && $provider === 'anthropic') $key = trim((string)($cfg['api_key'] ?? ''));
+    return $key;
+}
+
+/** Per-provider endpoint (config override, else the built-in default). */
+function ai_provider_endpoint(string $provider): string
+{
+    $cfg      = ai_config();
+    $pcfg     = is_array($cfg['providers'][$provider] ?? null) ? $cfg['providers'][$provider] : [];
+    $defaults = [
+        'anthropic' => 'https://api.anthropic.com/v1/messages',
+        'openai'    => 'https://api.openai.com/v1/chat/completions',
+        'xai'       => 'https://api.x.ai/v1/chat/completions',
+    ];
+    $e = trim((string)($pcfg['endpoint'] ?? ''));
+    if ($e === '' && $provider === 'anthropic') $e = trim((string)($cfg['endpoint'] ?? ''));   // back-compat
+    return $e !== '' ? $e : ($defaults[$provider] ?? '');
+}
+
+/** Does a provider have a usable API key configured? */
+function ai_provider_ready(string $provider): bool
+{
+    return isset(ai_provider_catalog()[$provider]) && ai_provider_key($provider) !== '';
+}
+
+/**
+ * Resolve + VALIDATE a request's provider/model/effort against the catalog, falling back to config
+ * defaults. A request can never select an unknown provider, a model not in that provider's list, or an
+ * effort the model doesn't accept — anything invalid falls back deterministically. PURE. Returns
+ * ['provider'=>, 'model'=>, 'effort'=>] where effort '' means "send no effort parameter".
+ */
+function ai_resolve_selection(array $in): array
+{
+    $cfg = ai_config();
+    $cat = ai_provider_catalog();
+
+    $provider = (string)($in['provider'] ?? '');
+    if (!isset($cat[$provider])) $provider = (string)($cfg['provider'] ?? 'anthropic');
+    if (!isset($cat[$provider])) $provider = (string)(array_key_first($cat) ?? 'anthropic');
+
+    $models = ai_provider_models($provider);
+    $ids    = array_column($models, 'id');
+    $model  = (string)($in['model'] ?? '');
+    if (!in_array($model, $ids, true)) {
+        $model = (string)($cat[$provider]['default_model'] ?? '');
+        if (!in_array($model, $ids, true)) $model = (string)($ids[0] ?? '');
+    }
+
+    $modelEfforts = [];
+    foreach ($models as $m) if ($m['id'] === $model) { $modelEfforts = $m['efforts']; break; }
+    $effort = (string)($in['effort'] ?? '');
+    if (!in_array($effort, $modelEfforts, true)) {
+        $cfgEffort = (string)($cfg['effort'] ?? 'medium');
+        $effort = in_array($cfgEffort, $modelEfforts, true) ? $cfgEffort
+            : (in_array('medium', $modelEfforts, true) ? 'medium' : (string)($modelEfforts[0] ?? ''));
+    }
+    return ['provider' => $provider, 'model' => $model, 'effort' => $effort];
 }
 
 /**
  * Is a REAL, usable provider configured? Controls whether the UI shows the Assistant or the
  * "not set up" notice. The `stub` provider counts as enabled ONLY when `ai.allow_stub` is true, so a
  * production config that (mis)sets provider=stub without the flag falls through to "not configured".
+ * With multi-provider config, the Assistant is enabled when ANY provider has a key.
  */
 function ai_enabled(): bool
 {
     $c = ai_config();
     if (empty($c['enabled'])) return false;
     if (($c['provider'] ?? '') === 'stub') return !empty($c['allow_stub']);   // dev/test only
-    return trim((string)($c['api_key'] ?? '')) !== '';
+    foreach (array_keys(ai_provider_catalog()) as $p) if (ai_provider_key($p) !== '') return true;
+    return false;
 }
 
 /**
@@ -219,7 +359,7 @@ function ai_generate(array $in): array
           . 'irreversible, or that touches security, Active Directory, or production data). '
           . 'suggested_approval_level should name who should approve before running.';
 
-    $r = ai_provider_complete(ai_system_prompt(), $user, ai_generate_schema());
+    $r = ai_provider_complete(ai_system_prompt(), $user, ai_generate_schema(), ai_resolve_selection($in));
     if (!empty($r['ok']) && is_array($r['data'] ?? null)) {
         $r['data']['platform'] = $type['key'];   // trust our catalog key, not the model's echo
     }
@@ -240,71 +380,63 @@ function ai_analyze(array $in): array
           . "destructive commands, list the permissions it needs, and suggest safer improvements. "
           . "Do NOT execute or deploy anything.\n\n---SCRIPT START---\n{$script}\n---SCRIPT END---";
 
-    return ai_provider_complete(ai_system_prompt(), $user, ai_analyze_schema());
+    return ai_provider_complete(ai_system_prompt(), $user, ai_analyze_schema(), ai_resolve_selection($in));
 }
 
 /* ── Provider dispatch ────────────────────────────────────────────────────────────────────────── */
 
-/** Route to the configured provider. Returns ['ok'=>bool, 'data'=>array] | ['ok'=>false,'error','refusal'?]. */
-function ai_provider_complete(string $system, string $user, array $schema): array
+/**
+ * Route to the selected provider. $sel is a validated selection from ai_resolve_selection() (null =
+ * resolve from config defaults). Returns ['ok'=>bool,'data'=>array] | ['ok'=>false,'error','refusal'?].
+ */
+function ai_provider_complete(string $system, string $user, array $schema, ?array $sel = null): array
 {
     $c = ai_config();
-    $provider = (string)($c['provider'] ?? 'anthropic');
 
-    if ($provider === 'stub') {
-        // HARD GATE: the stub returns canned, non-real output for local/dev testing ONLY. Without the
-        // explicit allow_stub flag it is inert — and callers surface this like "not configured", so
-        // production can never show canned output.
+    // Dev/test stub short-circuit — honored by the CONFIG default provider only, never a request selection.
+    if (($c['provider'] ?? '') === 'stub') {
         if (empty($c['allow_stub'])) {
             return ['ok' => false, 'error' => 'The stub AI provider is disabled (ai.allow_stub is not set).'];
         }
         return ai_stub_complete($schema);
     }
-    if ($provider === 'anthropic') {
-        return ai_anthropic_complete($system, $user, $schema, $c);
+
+    $sel      = $sel ?: ai_resolve_selection([]);
+    $provider = (string)$sel['provider'];
+    if (!ai_provider_ready($provider)) {
+        return ['ok' => false, 'error' => 'The selected AI provider (' . $provider . ') is not configured with an API key.'];
+    }
+    switch ($provider) {
+        case 'anthropic': return ai_anthropic_complete($system, $user, $schema, $sel);
+        case 'openai':    return ai_openai_style_complete($system, $user, $schema, $sel, 'openai');
+        case 'xai':       return ai_openai_style_complete($system, $user, $schema, $sel, 'xai');
     }
     return ['ok' => false, 'error' => 'Unknown AI provider: ' . $provider];
 }
 
-/** Anthropic Claude via raw cURL. No temperature/top_p/top_k (they 400 on Opus 4.8). */
-function ai_anthropic_complete(string $system, string $user, array $schema, array $c): array
+/* ── PURE request builders + response parsers (no network — unit-testable) ─────────────────────────
+   Each build_* returns the request body array; each parse_* maps (http, decoded-json) to the shared
+   result shape ['ok'=>true,'data'=>array] | ['ok'=>false,'error',...]. The *_complete() functions below
+   are the only ones that touch cURL. */
+
+/** Anthropic Messages request body. Effort is omitted when '' (e.g. Haiku 4.5, which rejects it). */
+function ai_anthropic_body(string $system, string $user, array $schema, array $sel, int $maxTokens): array
 {
-    $key = trim((string)($c['api_key'] ?? ''));
-    if ($key === '') return ['ok' => false, 'error' => 'AI is not configured (no API key).'];
-
-    $effort = in_array($c['effort'] ?? 'medium', ['low', 'medium', 'high'], true) ? (string)$c['effort'] : 'medium';
-    $body = [
-        'model'      => (string)($c['model'] ?? 'claude-opus-4-8'),
-        'max_tokens' => (int)($c['max_tokens'] ?? 8000),
-        'system'     => $system,
-        'thinking'   => ['type' => 'adaptive'],
-        'output_config' => [
-            'effort' => $effort,
-            'format' => ['type' => 'json_schema', 'schema' => $schema],
-        ],
-        'messages'   => [['role' => 'user', 'content' => $user]],
+    $out = ['format' => ['type' => 'json_schema', 'schema' => $schema]];
+    if (($sel['effort'] ?? '') !== '') $out['effort'] = (string)$sel['effort'];   // low..max; omit if none
+    return [
+        'model'         => (string)$sel['model'],
+        'max_tokens'    => $maxTokens,
+        'system'        => $system,
+        'thinking'      => ['type' => 'adaptive'],
+        'output_config' => $out,
+        'messages'      => [['role' => 'user', 'content' => $user]],
     ];
+}
 
-    $ch = curl_init((string)($c['endpoint'] ?? 'https://api.anthropic.com/v1/messages'));
-    curl_setopt_array($ch, [
-        CURLOPT_POST           => true,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => (int)($c['timeout'] ?? 180),
-        CURLOPT_HTTPHEADER     => [
-            'Content-Type: application/json',
-            'x-api-key: ' . $key,
-            'anthropic-version: ' . (string)($c['anthropic_version'] ?? '2023-06-01'),
-        ],
-        CURLOPT_POSTFIELDS     => json_encode($body, JSON_UNESCAPED_SLASHES),
-    ]);
-    $resp  = curl_exec($ch);
-    $errno = curl_errno($ch);
-    $cerr  = curl_error($ch);
-    $http  = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    if ($errno !== 0) return ['ok' => false, 'error' => 'Could not reach the AI provider (' . $cerr . ').'];
-    $j = json_decode((string)$resp, true);
+/** Parse an Anthropic Messages response. */
+function ai_parse_anthropic(int $http, $j): array
+{
     if (!is_array($j)) return ['ok' => false, 'error' => 'AI provider returned an unreadable response (HTTP ' . $http . ').'];
     if ($http !== 200 || ($j['type'] ?? '') === 'error') {
         return ['ok' => false, 'error' => 'AI provider error: ' . (string)($j['error']['message'] ?? ('HTTP ' . $http))];
@@ -313,20 +445,113 @@ function ai_anthropic_complete(string $system, string $user, array $schema, arra
         return ['ok' => false, 'refusal' => true, 'error' => 'The assistant declined this request.'];
     }
     if (($j['stop_reason'] ?? '') === 'max_tokens') {
-        // Hit the output ceiling — the structured JSON is truncated. Say so specifically; don't fabricate.
         return ['ok' => false, 'error' => 'AI response was truncated. Raise max_tokens or narrow the request.'];
     }
-    // The structured JSON lives in the first text block (thinking blocks come first — skip them).
     $text = '';
     foreach ((array)($j['content'] ?? []) as $blk) {
-        if (($blk['type'] ?? '') === 'text') { $text = (string)($blk['text'] ?? ''); break; }
+        if (($blk['type'] ?? '') === 'text') { $text = (string)($blk['text'] ?? ''); break; }   // skip thinking blocks
     }
     $data = json_decode($text, true);
-    if (!is_array($data)) {
-        // Structured output failed — do NOT fabricate; return a clear provider/config error.
-        return ['ok' => false, 'error' => 'The AI response was not valid structured output. Try again, or check the model/config.'];
-    }
+    if (!is_array($data)) return ['ok' => false, 'error' => 'The AI response was not valid structured output. Try again, or check the model/config.'];
     return ['ok' => true, 'data' => $data];
+}
+
+/**
+ * OpenAI / xAI chat-completions request body (both are OpenAI-compatible). `reasoning_effort` is included
+ * only when the model accepts one (sel.effort non-empty). OpenAI reasoning models require
+ * `max_completion_tokens`; xAI uses `max_tokens`.
+ */
+function ai_openai_body(string $system, string $user, array $schema, array $sel, string $provider, int $maxTokens): array
+{
+    $body = [
+        'model'    => (string)$sel['model'],
+        'messages' => [
+            ['role' => 'system', 'content' => $system],
+            ['role' => 'user',   'content' => $user],
+        ],
+        'response_format' => [
+            'type'        => 'json_schema',
+            'json_schema' => ['name' => 'milepost_script_review', 'strict' => true, 'schema' => $schema],
+        ],
+    ];
+    if ($provider === 'openai') $body['max_completion_tokens'] = $maxTokens;
+    else                        $body['max_tokens']            = $maxTokens;
+    if (($sel['effort'] ?? '') !== '') $body['reasoning_effort'] = (string)$sel['effort'];
+    return $body;
+}
+
+/** Parse an OpenAI / xAI chat-completions response (shared shape). */
+function ai_parse_openai(int $http, $j): array
+{
+    if (!is_array($j)) return ['ok' => false, 'error' => 'AI provider returned an unreadable response (HTTP ' . $http . ').'];
+    if ($http !== 200 || isset($j['error'])) {
+        $msg = is_array($j['error'] ?? null) ? (string)($j['error']['message'] ?? '') : (string)($j['error'] ?? '');
+        return ['ok' => false, 'error' => 'AI provider error: ' . ($msg !== '' ? $msg : ('HTTP ' . $http))];
+    }
+    $choice = (array)($j['choices'][0] ?? []);
+    $msg    = (array)($choice['message'] ?? []);
+    if (trim((string)($msg['refusal'] ?? '')) !== '') {
+        return ['ok' => false, 'refusal' => true, 'error' => 'The assistant declined this request.'];
+    }
+    if (($choice['finish_reason'] ?? '') === 'length') {
+        return ['ok' => false, 'error' => 'AI response was truncated. Raise max_tokens or narrow the request.'];
+    }
+    $data = json_decode((string)($msg['content'] ?? ''), true);
+    if (!is_array($data)) return ['ok' => false, 'error' => 'The AI response was not valid structured output. Try again, or check the model/config.'];
+    return ['ok' => true, 'data' => $data];
+}
+
+/** Anthropic Claude via raw cURL. No temperature/top_p/top_k (they 400 on Opus 4.8). */
+function ai_anthropic_complete(string $system, string $user, array $schema, array $sel): array
+{
+    $c   = ai_config();
+    $key = ai_provider_key('anthropic');
+    if ($key === '') return ['ok' => false, 'error' => 'Claude (Anthropic) is not configured (no API key).'];
+
+    $body = ai_anthropic_body($system, $user, $schema, $sel, (int)($c['max_tokens'] ?? 8000));
+    $res  = ai_http_post(ai_provider_endpoint('anthropic'), [
+        'Content-Type: application/json',
+        'x-api-key: ' . $key,
+        'anthropic-version: ' . (string)($c['anthropic_version'] ?? '2023-06-01'),
+    ], $body, (int)($c['timeout'] ?? 180));
+    if (!empty($res['error'])) return ['ok' => false, 'error' => $res['error']];
+    return ai_parse_anthropic($res['http'], json_decode((string)$res['body'], true));
+}
+
+/** OpenAI (ChatGPT) or xAI (Grok) via raw cURL — both OpenAI-compatible chat completions. */
+function ai_openai_style_complete(string $system, string $user, array $schema, array $sel, string $provider): array
+{
+    $c   = ai_config();
+    $key = ai_provider_key($provider);
+    if ($key === '') return ['ok' => false, 'error' => 'The selected AI provider (' . $provider . ') is not configured (no API key).'];
+
+    $body = ai_openai_body($system, $user, $schema, $sel, $provider, (int)($c['max_tokens'] ?? 8000));
+    $res  = ai_http_post(ai_provider_endpoint($provider), [
+        'Content-Type: application/json',
+        'Authorization: Bearer ' . $key,
+    ], $body, (int)($c['timeout'] ?? 180));
+    if (!empty($res['error'])) return ['ok' => false, 'error' => $res['error']];
+    return ai_parse_openai($res['http'], json_decode((string)$res['body'], true));
+}
+
+/** One place that touches cURL. Returns ['http'=>int,'body'=>string] or ['error'=>string]. */
+function ai_http_post(string $url, array $headers, array $body, int $timeout): array
+{
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => $timeout,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_POSTFIELDS     => json_encode($body, JSON_UNESCAPED_SLASHES),
+    ]);
+    $resp  = curl_exec($ch);
+    $errno = curl_errno($ch);
+    $cerr  = curl_error($ch);
+    $http  = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($errno !== 0) return ['error' => 'Could not reach the AI provider (' . $cerr . ').'];
+    return ['http' => $http, 'body' => (string)$resp];
 }
 
 /**
