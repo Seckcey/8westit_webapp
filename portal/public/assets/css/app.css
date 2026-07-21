@@ -436,7 +436,9 @@ html[data-theme="dark"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162
    CSS re-lays it out as a fixed-height left rail. No JS involvement — the hamburger contract and
    every nav id/ARIA attribute is untouched, and <=780px keeps the existing topbar + dropdown. */
 @media(min-width:781px){
-  body{display:grid;grid-template-columns:246px minmax(0,1fr);grid-template-rows:1fr auto;min-height:100vh}
+  /* --mp-sidebar-w is set inline by the resize handle in app.js (persisted in localStorage);
+     the 246px fallback keeps the shipped layout when JS is absent or nothing is stored. */
+  body{display:grid;grid-template-columns:var(--mp-sidebar-w,246px) minmax(0,1fr);grid-template-rows:1fr auto;min-height:100vh}
   .topbar{grid-column:1;grid-row:1/-1;position:sticky;top:0;height:100vh;overflow-y:auto;
     display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;
     padding:20px 14px 16px;box-shadow:none;border-right:1px solid rgba(255,255,255,.06);
@@ -534,6 +536,64 @@ button:not(.ws-tab):not(.nav-toggle):focus-visible,
 /* stat-card values that are links (e.g. the open-alerts card) keep the ink color, not link blue */
 .mp-stat-val a{color:inherit}
 
+
+/* ══ UX sweep 2026-07-21 (backlog #2 #3 #4 #7) — additive only; no :has(); no blanket .grid min-width ══ */
+
+/* #2: resizable desktop sidebar. The handle element is created by app.js only when a topbar exists;
+   <=780px it stays display:none so the mobile hamburger layout is completely untouched. */
+.mp-side-resize{display:none}
+body.mp-side-dragging{cursor:col-resize;user-select:none}
+@media(min-width:781px){
+  .mp-side-resize{display:block;position:fixed;top:0;left:calc(var(--mp-sidebar-w,246px) - 3px);
+    width:7px;height:100vh;cursor:col-resize;z-index:60;background:transparent;transition:background .15s ease}
+  .mp-side-resize:hover,.mp-side-resize:focus-visible,body.mp-side-dragging .mp-side-resize{background:rgba(31,143,214,.4)}
+  .mp-side-resize:focus-visible{outline:none}
+}
+
+/* #3: script-library view menu (list / details / grid; persisted as mp-lib-view in localStorage).
+   Cell visibility classes: .mp-vd = details-only (hidden in list AND grid); .mp-vl = hidden in grid.
+   Applied to th and td alike so the list view never misaligns headers against cells. */
+.mp-viewmenu{margin-left:auto}
+th.mp-sortable{cursor:pointer;user-select:none;white-space:nowrap}
+th.mp-sortable[data-sort="asc"]::after{content:" \25B4"}
+th.mp-sortable[data-sort="desc"]::after{content:" \25BE"}
+table[data-viewtarget][data-view="list"] .mp-vd{display:none}
+table[data-viewtarget][data-view="grid"]{display:block;border:0;background:transparent;box-shadow:none;overflow:visible}
+table[data-viewtarget][data-view="grid"] thead{display:none}
+table[data-viewtarget][data-view="grid"] tbody{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:10px}
+table[data-viewtarget][data-view="grid"] tbody tr{display:flex;flex-direction:column;gap:5px;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;box-shadow:var(--shadow-sm)}
+table[data-viewtarget][data-view="grid"] tbody tr:hover{background:var(--surface-hover)}
+table[data-viewtarget][data-view="grid"] td{display:block;border:0;padding:0}
+table[data-viewtarget][data-view="grid"] td.mp-vd,table[data-viewtarget][data-view="grid"] td.mp-vl{display:none}
+/* catalog page (panel-based, not a table): same three views over each category's entry stack */
+.mp-cat[data-view="grid"]{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.mp-cat[data-view="grid"] .mp-panel{margin:0}
+.mp-cat[data-view="list"] .mp-panel{padding:8px 14px;margin:6px 0 0}
+.mp-cat[data-view="list"] .mp-panel-sub,.mp-cat[data-view="list"] .mp-adv,
+.mp-cat[data-view="grid"] .mp-adv{display:none}
+
+/* #4: modern AI picker (Automation Assistant #ai-picker) — styling only; values/cascade unchanged. */
+#ai-picker label{flex:0 1 auto;min-width:150px}
+#ai-picker select{appearance:none;-webkit-appearance:none;-moz-appearance:none;width:auto;min-width:150px;
+  background-color:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);
+  padding:.55rem 2.2rem .55rem .9rem;font-weight:600;cursor:pointer;background-repeat:no-repeat;
+  background-position:right 12px center;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235a6b85' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+#ai-picker select:hover{background-color:var(--surface-hover)}
+#ai-picker select:disabled{opacity:.55;cursor:default}
+#ai-model{min-width:230px}
+html[data-theme="dark"] #ai-picker select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%239aa7bd' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+@media (prefers-color-scheme: dark){html[data-theme="system"] #ai-picker select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%239aa7bd' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}}
+@media(max-width:780px){#ai-picker label,#ai-picker select,#ai-model{min-width:100%;width:100%}}
+
+/* #7: shared sticky action bar — keeps the primary submit visible on long forms/lists.
+   Minimal on purpose (position + opaque backdrop + top shadow) so it composes with .card
+   (import bars) and .rule-editor-actions (editors) without fighting their padding. */
+.mp-sticky-actions{position:sticky;bottom:0;z-index:5;background:var(--surface);
+  box-shadow:0 -10px 22px -16px rgba(10,26,60,.5)}
+div.mp-sticky-actions{padding:12px 0;border-top:1px solid var(--line)}
+.card.mp-sticky-actions{margin-bottom:0}
 
 /* ── Phase 5.4: command palette (Ctrl/Cmd-K) ─────────────────────────────────────────────── */
 .mp-palette{display:none;position:fixed;inset:0;background:rgba(10,20,35,.45);z-index:200;

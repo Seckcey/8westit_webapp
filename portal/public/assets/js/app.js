@@ -602,4 +602,137 @@
       el.textContent = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     })(utcEls[ui]);
   }
+
+  // ── UX sweep #2: resizable desktop sidebar ─────────────────────────────────────────────────
+  // Drag the sidebar's right edge to resize (persisted as mp-sidebar-w); double-click resets.
+  // The handle is display:none at <=780px, so the mobile hamburger layout is untouched. Null-safe:
+  // pages without a topbar (login.php, setup.php) never create the handle. No innerHTML anywhere.
+  var mpSidebar = document.querySelector('header.topbar');
+  if (mpSidebar) {
+    var SIDE_KEY = 'mp-sidebar-w', SIDE_MIN = 180, SIDE_MAX = 420, SIDE_DEF = 246;
+    var sideRoot = document.documentElement;
+    var sideCur = SIDE_DEF;
+    function sideApply(w) {
+      if (w === null) sideRoot.style.removeProperty('--mp-sidebar-w');
+      else sideRoot.style.setProperty('--mp-sidebar-w', w + 'px');
+    }
+    function sideSet(w, persist) {
+      sideCur = Math.max(SIDE_MIN, Math.min(SIDE_MAX, Math.round(w)));
+      sideApply(sideCur);
+      if (persist) { try { localStorage.setItem(SIDE_KEY, String(sideCur)); } catch (e) {} }
+    }
+    try {
+      var sideStored = parseInt(localStorage.getItem(SIDE_KEY), 10);
+      if (!isNaN(sideStored)) sideSet(sideStored, false);
+    } catch (e) {}
+    var sideHandle = document.createElement('div');
+    sideHandle.className = 'mp-side-resize';
+    sideHandle.setAttribute('role', 'separator');
+    sideHandle.setAttribute('aria-orientation', 'vertical');
+    sideHandle.setAttribute('aria-label', 'Resize sidebar');
+    sideHandle.setAttribute('tabindex', '0');
+    sideHandle.title = 'Drag to resize the sidebar · double-click to reset';
+    document.body.appendChild(sideHandle);
+    var sideDragging = false;
+    sideHandle.addEventListener('pointerdown', function (ev) {
+      sideDragging = true;
+      if (sideHandle.setPointerCapture) sideHandle.setPointerCapture(ev.pointerId);
+      document.body.classList.add('mp-side-dragging');
+      ev.preventDefault();
+    });
+    sideHandle.addEventListener('pointermove', function (ev) {
+      if (sideDragging) sideSet(ev.clientX, false);
+    });
+    function sideDragEnd() {
+      if (!sideDragging) return;
+      sideDragging = false;
+      document.body.classList.remove('mp-side-dragging');
+      try { localStorage.setItem(SIDE_KEY, String(sideCur)); } catch (e) {}
+    }
+    sideHandle.addEventListener('pointerup', sideDragEnd);
+    sideHandle.addEventListener('pointercancel', sideDragEnd);
+    sideHandle.addEventListener('dblclick', function () {
+      sideCur = SIDE_DEF;
+      try { localStorage.removeItem(SIDE_KEY); } catch (e) {}
+      sideApply(null);
+    });
+    sideHandle.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); sideSet(sideCur - 16, true); }
+      else if (ev.key === 'ArrowRight') { ev.preventDefault(); sideSet(sideCur + 16, true); }
+      else if (ev.key === 'Home') { ev.preventDefault(); sideCur = SIDE_DEF; try { localStorage.removeItem(SIDE_KEY); } catch (e) {} sideApply(null); }
+    });
+  }
+
+  // ── UX sweep #3: script-library view menu (list / details / grid) ──────────────────────────
+  // A [data-viewmenu] button strip drives the data-view attribute on every [data-viewtarget]
+  // container on the page; the chosen view persists as mp-lib-view (shared across library pages).
+  var viewMenu = document.querySelector('[data-viewmenu]');
+  if (viewMenu) {
+    var VIEW_KEY = 'mp-lib-view', VIEWS = ['list', 'details', 'grid'];
+    function applyView(v) {
+      var targets = document.querySelectorAll('[data-viewtarget]');
+      for (var i = 0; i < targets.length; i++) targets[i].setAttribute('data-view', v);
+      var btns = viewMenu.querySelectorAll('[data-view-set]');
+      for (var j = 0; j < btns.length; j++) {
+        var on = btns[j].getAttribute('data-view-set') === v;
+        btns[j].classList.toggle('is-on', on);
+        btns[j].setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    }
+    viewMenu.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-view-set]') : null;
+      if (!b) return;
+      var v = b.getAttribute('data-view-set');
+      try { localStorage.setItem(VIEW_KEY, v); } catch (e) {}
+      applyView(v);
+    });
+    var savedView = 'details';
+    try { var vv = localStorage.getItem(VIEW_KEY); if (VIEWS.indexOf(vv) >= 0) savedView = vv; } catch (e) {}
+    applyView(savedView);
+  }
+
+  // Sortable table headers (details view): click/Enter on a th sorts tbody rows by that column.
+  // Numeric-aware; a cell can carry data-sortval (e.g. a UTC datetime) to sort by instead of its
+  // display text. Pure DOM reordering of existing rows — nothing is rebuilt, no innerHTML.
+  var sortTables = document.querySelectorAll('table[data-sortable]');
+  for (var sti = 0; sti < sortTables.length; sti++) {
+    (function (tbl) {
+      var ths = tbl.querySelectorAll('thead th');
+      var cellKey = function (tr, idx) {
+        var td = tr.children[idx];
+        if (!td) return '';
+        return (td.getAttribute('data-sortval') || td.textContent).trim();
+      };
+      for (var i = 0; i < ths.length; i++) {
+        (function (th, idx) {
+          if (!th.textContent.trim()) return;   // empty header (actions column) stays unsortable
+          th.classList.add('mp-sortable');
+          th.setAttribute('tabindex', '0');
+          th.setAttribute('role', 'button');
+          th.title = 'Sort by ' + th.textContent.trim();
+          var doSort = function () {
+            var body = tbl.querySelector('tbody');
+            if (!body) return;
+            var dir = th.getAttribute('data-sort') === 'asc' ? 'desc' : 'asc';
+            for (var k = 0; k < ths.length; k++) ths[k].removeAttribute('data-sort');
+            th.setAttribute('data-sort', dir);
+            var rows = [].slice.call(body.children);
+            rows.sort(function (a, b) {
+              var ta = cellKey(a, idx), tb = cellKey(b, idx);
+              var na = parseFloat(ta.replace(/[^0-9.\-]/g, '')), nb = parseFloat(tb.replace(/[^0-9.\-]/g, ''));
+              var c;
+              if (!isNaN(na) && !isNaN(nb) && /^[^A-Za-z]*$/.test(ta) && /^[^A-Za-z]*$/.test(tb)) c = na - nb;
+              else c = ta.localeCompare(tb, undefined, { sensitivity: 'base', numeric: true });
+              return dir === 'asc' ? c : -c;
+            });
+            for (var m = 0; m < rows.length; m++) body.appendChild(rows[m]);
+          };
+          th.addEventListener('click', doSort);
+          th.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); doSort(); }
+          });
+        })(ths[i], i);
+      }
+    })(sortTables[sti]);
+  }
 })();

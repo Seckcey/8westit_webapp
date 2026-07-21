@@ -202,22 +202,30 @@ layout_header('Automatic Fixes', $user);
 </details>
 
 <section class="card">
-  <div class="card-head"><h3>Reusable repair scripts</h3></div>
+  <div class="card-head"><h3>Reusable repair scripts</h3>
+    <!-- Explorer-style view menu (UX sweep #3). Display-only: it toggles data-view / reorders
+         existing rows client-side; the persisted choice is localStorage 'mp-lib-view'. -->
+    <div class="seg mp-viewmenu" data-viewmenu role="group" aria-label="Library view">
+      <button type="button" class="seg-btn" data-view-set="list">List</button>
+      <button type="button" class="seg-btn" data-view-set="details">Details</button>
+      <button type="button" class="seg-btn" data-view-set="grid">Grid</button>
+    </div>
+  </div>
   <p class="muted small">Saved scripts you can reuse to fix or maintain a computer. Run one from a computer's own page ("Run saved script"). Only admins can add or change these.</p>
   <?php if (!$scripts): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📄</span>No repair scripts yet — add one below, or save a ready-made fix.</div>
   <?php else: ?>
-    <table class="grid mini">
-      <thead><tr><th>Name</th><th>Type</th><th>Description</th><th>Version</th><th>Times&nbsp;run</th><th>Updated</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+    <table class="grid mini" data-viewtarget data-sortable>
+      <thead><tr><th>Name</th><th>Type</th><th class="mp-vl">Description</th><th class="mp-vd">Version</th><th class="mp-vd">Times&nbsp;run</th><th class="mp-vd">Updated</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($scripts as $s): ?>
         <tr>
           <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id'])) ?></td>
           <td class="muted small"><?= e($s['language']) ?></td>
-          <td class="muted small"><?= e($s['description']) ?></td>
-          <td class="muted small">v<?= (int)$s['version'] ?></td>
-          <td class="muted small"><?= (int)$s['run_count'] ?></td>
-          <td class="muted small"><?= e(time_ago($s['updated_at'])) ?></td>
+          <td class="muted small mp-vl"><?= e($s['description']) ?></td>
+          <td class="muted small mp-vd">v<?= (int)$s['version'] ?></td>
+          <td class="muted small mp-vd"><?= (int)$s['run_count'] ?></td>
+          <td class="muted small mp-vd" data-sortval="<?= e((string)$s['updated_at']) ?>"><?= e(time_ago($s['updated_at'])) ?></td>
           <?php if ($isAdmin): ?>
           <td style="white-space:nowrap">
             <a class="btn-sm btn-ghost" href="automation.php?edit=<?= (int)$s['id'] ?>">Edit</a>
@@ -251,7 +259,7 @@ layout_header('Automatic Fixes', $user);
     <div class="rule-editor-row">
       <label style="flex:1;display:block">Script<textarea name="body" rows="10" style="width:100%;font-family:ui-monospace,Consolas,monospace" placeholder="Write-Output 'hello'"><?= $editing ? e($editing['body']) : '' ?></textarea></label>
     </div>
-    <div class="rule-editor-actions">
+    <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary"><?= $editing ? 'Save changes' : 'Add script' ?></button>
       <?php if ($editing): ?><a class="btn-sm btn-ghost" href="automation.php">Cancel</a><?php endif; ?>
       <span class="muted small">Runs with full administrator rights on the device. Test on one computer before using it on all of them.</span>
@@ -342,7 +350,7 @@ layout_header('Automatic Fixes', $user);
       </select></label>
       <label id="sc-int-wrap" hidden>Every (min)<input type="number" name="interval_min" id="sc-int" value="60" min="1" style="width:90px"></label>
     </div>
-    <div class="rule-editor-actions">
+    <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary">Save schedule</button>
       <button type="button" class="btn-sm btn-ghost" onclick="scReset()">Clear</button>
       <span class="muted small">New and edited schedules stay Off. Review the saved schedule, then use the separate Turn on action.</span>
@@ -424,7 +432,7 @@ layout_header('Automatic Fixes', $user);
       <label>Wait between runs (min)<input type="number" name="cooldown_min" id="au-cool" value="60" min="0" style="width:90px"></label>
       <label>Max per day<input type="number" name="max_per_day" id="au-max" value="10" min="0" style="width:80px"></label>
     </div>
-    <div class="rule-editor-actions">
+    <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary">Save automatic fix</button>
       <button type="button" class="btn-sm btn-ghost" onclick="auReset()">Clear</button>
       <span class="muted small">New and edited automatic fixes stay Off. Review the saved rule, then use the separate Turn on action. Runs at most once per alert; the wait time limits how often it can run again on the same computer.</span>
