@@ -237,6 +237,7 @@ function layout_footer(): void
     ?>
 </main>
 <footer class="foot">Milepost · an 8 West IT product · <?= date('Y') ?></footer>
+<script src="assets/js/analytics.js?v=<?= MP_ASSET_VER ?>"></script>
 <script src="assets/js/app.js?v=<?= MP_ASSET_VER ?>"></script>
 </body>
 </html>
