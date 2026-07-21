@@ -215,7 +215,9 @@ func (p *rdProvisioner) ensure() rdReport {
 				setStatus("partial", "password: "+err.Error())
 			}
 		}
-	} else if p.readStoredPassword() == "" {
+	} else if sp := p.readStoredPassword(); sp != nil && *sp == "" {
+		// Definitively read and definitively empty — re-apply the known verified password. A nil
+		// (unreadable) snapshot must NOT trigger a re-apply: it may just be a transient read miss.
 		if err := p.applyPassword(p.st.RustDeskPass); err != nil {
 			setStatus("partial", "password re-apply: "+err.Error())
 		} else {
@@ -333,27 +335,85 @@ func (p *rdProvisioner) serviceState() string {
 	return "not-running"
 }
 
-// applyPassword sets the unattended password IN THE SERVING CONTEXT and verifies it landed by
-// re-reading the stored (encrypted) password value from that context's config: it must be non-empty
-// and CHANGED from before, mirroring the Windows before/after verification. Never logs the password.
+// applyPassword sets the unattended password IN THE SERVING CONTEXT, mirroring the Windows agent's
+// TryApplyPassword verbatim (that logic is battle-tested):
+//   - RustDesk's exit code is ALWAYS 0; the daemon-ack text "Done!" is the success signal;
+//   - the daemon persists the (re-encrypted) value ASYNCHRONOUSLY — poll up to 20s for the change
+//     (an immediate read races the write and falsely reports "unchanged");
+//   - the verdict comes from the same decision table (rdEvaluateApply), and on failure the redacted
+//     CLI output is preserved in the error so the device page shows WHY.
+//
+// Never logs the password.
 func (p *rdProvisioner) applyPassword(pw string) error {
 	before := p.readStoredPassword()
-	if out, err := p.rdRunCtx(30*time.Second, "--password", pw); err != nil {
-		return fmt.Errorf("--password failed: %v (%s)", err, strings.TrimSpace(out))
+	out, runErr := p.rdRunCtx(30*time.Second, "--password", pw)
+	doneSeen := strings.Contains(out, "Done!")
+
+	var after *string // last DEFINITIVE post-apply read (nil = none succeeded)
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if read := p.readStoredPassword(); read != nil {
+			after = read
+			if before != nil && *read != "" && *read != *before {
+				break // verified change
+			}
+		}
+		time.Sleep(1500 * time.Millisecond)
 	}
-	after := p.readStoredPassword()
-	if after == "" || after == before {
-		return fmt.Errorf("password did not verifiably apply (stored value unchanged in %s)", p.rdCfgDir())
+
+	ok, verdict := rdEvaluateApply(doneSeen, before, after)
+	if ok {
+		return nil
 	}
-	return nil
+	diag := strings.TrimSpace(out)
+	if runErr != nil {
+		diag = strings.TrimSpace(fmt.Sprintf("%v %s", runErr, diag))
+	}
+	diag = strings.ReplaceAll(diag, pw, "***") // redact BEFORE truncating
+	if len(diag) > 160 {
+		diag = diag[:160]
+	}
+	return fmt.Errorf("%s (output: %s)", verdict, diag)
 }
 
-func (p *rdProvisioner) readStoredPassword() string {
+// rdEvaluateApply is the Windows EvaluateApplyResult decision table, ported. Pure (unit-tested).
+//
+//	doneSeen       = the daemon printed "Done!" (the only success signal — exit code is always 0).
+//	before / after = tri-state config snapshots (nil = NOT definitively read; "" = definitively no
+//	                 password; else the encrypted value).
+//
+// The no-ack path succeeds ONLY on two DEFINITIVE reads showing a change to a non-empty value;
+// "Done!" is authoritative when the config could not be double-checked, but a DEFINITIVELY-observed
+// unchanged value overrules it.
+func rdEvaluateApply(doneSeen bool, before, after *string) (bool, string) {
+	bothDefinitive := before != nil && after != nil
+	changed := bothDefinitive && *after != "" && *after != *before
+	switch {
+	case doneSeen && changed:
+		return true, "applied (daemon ack + config verified)"
+	case doneSeen && bothDefinitive:
+		return false, "daemon acked but the stored password value did not change"
+	case doneSeen:
+		return true, "applied (daemon ack; config could not be double-checked)"
+	case changed:
+		return true, "applied (config verified; no ack text captured)"
+	}
+	return false, "password was NOT applied"
+}
+
+// readStoredPassword returns the raw (encrypted) `password` value from the serving context's
+// RustDesk.toml with read-success made EXPLICIT (the Windows tri-state):
+//
+//	nil  = NOT definitively read (file missing/unreadable);
+//	""   = definitively read, no password set;
+//	else = the stored encrypted value.
+func (p *rdProvisioner) readStoredPassword() *string {
 	b, err := os.ReadFile(filepath.Join(p.rdCfgDir(), "RustDesk.toml"))
 	if err != nil {
-		return ""
+		return nil
 	}
-	return rdParseTomlValue(string(b), "password")
+	v := rdParseTomlValue(string(b), "password")
+	return &v
 }
 
 // getID reads the SERVING instance's device ID — the console user's, not root's. A root --get-id
