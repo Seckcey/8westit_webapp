@@ -1,0 +1,132 @@
+# Phase 7 — Broader Coverage: macOS endpoint support (PLAN)
+
+**Status: PLAN — not yet built.** This is a forward plan for founder approval, not a record of shipped
+work. Phase 7 overall is *Broader coverage* (macOS, Linux, network/SNMP, broader inventory). Founder-chosen
+build order (2026-07-21): **macOS → Linux → network/SNMP → broader inventory**. This document scopes the
+macOS track into three additive slices; each is its own approval-gated increment.
+
+Guiding constraint (why this is low-risk): the portal API is already **agent-agnostic**. `enroll` /
+`heartbeat` / `inventory` are token-based JSON over HTTPS with no Windows assumptions, and the `agents` table
+keys off `os_name` / `os_version` (there is **no** "platform" column to add). A Mac appears on the dashboard
+with **zero server or schema change** — see the verified contract in slice 7.1. Remote access is purely
+**additive** on top of that, reusing the existing RustDesk relay and the `agents.rustdesk_id` /
+`rustdesk_pass` columns the heartbeat already accepts.
+
+The macOS wider-rollout gate is the analog of the Windows Authenticode gate
+(`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`): dogfood on one Mac needs no signing; a fleet needs
+Apple **Developer ID signing + notarization** and a founder go-decision.
+
+---
+
+## Runtime decision (applies to all macOS slices)
+
+Recommended: **Go** — a single self-contained universal binary (arm64 + x86_64), no runtime to install,
+easy to sign/notarize later. Alternatives: **Swift** (most native; revisit if a later slice needs deep
+macOS/MDM hooks) or **cross-platform .NET** (reuses the team's C#, but the current agent is net48/Windows-only
+so a cross-platform rewrite is a bigger lift than the first slice warrants). To be confirmed by the founder
+before build.
+
+---
+
+## Slice 7.1 — macOS presence agent ("Macs show up")
+
+**Goal.** A macOS endpoint enrolls, heartbeats, and reports basic inventory to the existing portal, so Macs
+appear on the Dashboard as online/offline with OS, IP, hardware basics, and logged-in user.
+
+**Non-goals (each a later slice):** remote-in, jobs/command execution, patching, self-update, Apple
+signing/notarization for wide rollout. Dogfood on **one** 8 West Mac only.
+
+**Architecture (mirrors the Windows agent):**
+- A **launchd LaunchDaemon** running as root at boot (`KeepAlive`) — the macOS analog of the Windows SYSTEM
+  service.
+- State in `/Library/Application Support/8WestIT/Agent/` — `agent_uid` (GUID) + bearer `token`, root-only
+  (chmod 600) — paralleling `C:\ProgramData\8WestIT\Agent\`.
+- Install parallels `msiexec ENROLLKEY=… PORTAL=…`: an install script (later a signed `.pkg`) takes the
+  enrollment key + portal URL, generates the GUID, enrolls, stores the token, loads the daemon.
+
+**Exact API it calls (verified against the live contract — proves no server change):**
+- `POST /api/enroll.php` → `{enrollment_key, agent_uid, hostname, os_name:"macOS", os_version,
+  agent_version}` → stores the returned `token` (ignores the `rustdesk` block).
+- `POST /api/heartbeat.php` (Bearer) every ~60s → `{last_user, public_ip, local_ip, agent_version}` (omits
+  the RustDesk fields — all optional server-side). Returns `{ok, pending_jobs}`.
+- `POST /api/inventory.php` (Bearer) periodically → a JSON snapshot from `sw_vers`, `system_profiler`,
+  `sysctl`, `scutil` (model, CPU, RAM, disks, OS, logged-in user via `stat -f%Su /dev/console`).
+
+**Deliverables / repo layout:** a new `agent-mac/` (sibling of `agent/`) — Go source, the LaunchDaemon
+plist, `install.sh` / `uninstall.sh`, `README.md`. Optional test-only CI job (macOS runner or linux
+cross-compile + `go vet`), no secrets. **No change** to `portal/`, the DB, or the Windows agent.
+
+**Acceptance:** install on one Mac → online on the Dashboard within ~1 min with correct macOS version + IP;
+the device page shows its inventory; stopping the daemon flips it offline; **zero** impact on Windows agents
+or the portal. Cosmetic follow-up (not blocking): the device page offers Windows-centric actions
+(Run PowerShell, etc.) that don't apply to a Mac — per-OS hiding/adapting is a later polish slice.
+
+---
+
+## Slice 7.2 — macOS Remote-In (the important one)
+
+**Goal.** The Dashboard "Remote In" button works for a Mac, through the **existing** RustDesk relay, with
+the same operator experience as Windows.
+
+**Why it's mostly reuse (no new server/relay):**
+- The **RustDesk relay** (`hbbs`/`hbbr`) already runs and is OS-agnostic — Macs connect to the *same* relay.
+- The `agents` table already has `rustdesk_id` / `rustdesk_pass`, and `heartbeat.php` already accepts
+  `rustdesk_id` / `rustdesk_pass` / `rustdesk_status`. The "Remote In" button reads those. **The server side
+  already works for any OS** — a Mac just has to populate those fields.
+
+**The Mac-agent work:**
+- Bundle + install **RustDesk for macOS** (hash-pinned `.dmg` / `.pkg`, same pinning discipline as the
+  Windows agent's pinned RustDesk), point it at the relay, set a strong **unattended password**, enable
+  unattended access.
+- Report the RustDesk **ID + password + status** up via the heartbeat fields the portal already consumes →
+  the button lights up for that Mac.
+
+**The genuinely Mac-specific hurdle — TCC permissions.** Unattended remote control on macOS requires the
+RustDesk helper to be granted, in System Settings → Privacy & Security: **Screen Recording** and
+**Accessibility** (sometimes **Full Disk Access**). By Apple's design these cannot be silently auto-granted.
+Two paths:
+- **Managed (fleet):** push a **PPPC / TCC configuration profile via MDM** that pre-grants those permissions
+  to the RustDesk helper's stable signed bundle ID → fully unattended, no user interaction. This is the
+  at-scale answer.
+- **Manual (dogfood / a few Macs):** grant the two toggles by hand once per Mac at install.
+
+**8 West reality (2026-07-21):** no MDM is in place today; adopting one is a near-term goal. So the practical
+sequencing is: **7.2 ships with the manual TCC grant** (fine for the first Macs), and full unattended remote
+is gated on 7.3.
+
+**Acceptance:** on the dogfood Mac, after granting Screen Recording + Accessibility to the RustDesk helper,
+"Remote In" opens a working unattended session through the relay; the Mac's RustDesk ID/status show on the
+device page.
+
+---
+
+## Slice 7.3 — Fleet-ready Mac remote (unattended at scale)
+
+**Goal.** Unattended Mac remote with no per-machine hand-clicking, safe to roll out beyond dogfood.
+
+**What it takes:**
+- **Adopt an MDM** (Jamf / Kandji / Mosyle / Apple Business Manager + profiles) — 8 West has none yet; this
+  is the prerequisite decision. The MDM pushes:
+  - a **PPPC/TCC profile** pre-granting Screen Recording + Accessibility to the RustDesk helper's signed
+    bundle ID (removes the manual step from 7.2), and
+  - optionally the agent `.pkg` itself for zero-touch install.
+- **Apple Developer ID signing + notarization** of the agent and a **stable signed bundle ID** for the
+  RustDesk helper (the TCC profile targets that bundle ID). This is the macOS analog of the Authenticode
+  wider-rollout gate — its own approval-gated step.
+- A **founder go-decision** to widen the Mac install base (parallels the Windows wider-rollout gate).
+
+**Open decision for the founder (not needed until 7.3):** which MDM to standardize on. It shapes the TCC
+profile and the zero-touch install path; it does **not** block 7.1 or the manual-TCC form of 7.2.
+
+---
+
+## Dependency summary
+
+| Slice | You get | New moving parts | Gate |
+|---|---|---|---|
+| **7.1** | Macs on the dashboard (presence + inventory) | none server-side; new `agent-mac/` | founder go for build |
+| **7.2** | "Remote In" works for Macs | RustDesk-for-Mac in the agent; report ID/pass; **manual TCC** | founder go; dogfood Mac only |
+| **7.3** | Unattended Mac remote at scale | **MDM** + TCC profile; Developer ID signing + notarization | founder go + macOS rollout gate |
+
+7.1 is the foundation; 7.2 and 7.3 are additive and add **no new server or relay** — only RustDesk-on-Mac in
+the agent plus the macOS permission story. Nothing here is built yet.

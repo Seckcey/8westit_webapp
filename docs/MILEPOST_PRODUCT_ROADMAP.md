@@ -197,7 +197,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5.1 | Technician Workspace slice | **COMPLETE as a bounded slice; founder-accepted 2026-07-18.** This does not complete original Phase 5. |
 | 5.2 | Live background terminal slice | **COMPLETE as a bounded slice; founder-accepted and activated 2026-07-18.** This does not complete original Phase 5. |
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
-| 6, 7, 8, 9 | Security; broader coverage; service operations; AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork for Phase 9, but it is not the Phase 9 product capability. |
+| 6, 7, 8, 9 | Security; broader coverage; service operations; AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork for Phase 9, but it is not the Phase 9 product capability. A first-slice **plan** for Phase 7 macOS coverage (presence → remote-in → fleet-ready) is captured in [`docs/PHASE_7_MAC_COVERAGE_PLAN.md`](PHASE_7_MAC_COVERAGE_PLAN.md) — planning only, nothing built. |
 
 ### Original strategic-roadmap capability re-baseline (2026-07-18)
 
