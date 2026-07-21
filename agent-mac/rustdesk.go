@@ -194,8 +194,14 @@ func (p *rdProvisioner) ensure() rdReport {
 		}
 	}
 
-	if err := p.writeRelayConfig(); err != nil {
-		setStatus("error", "relay config: "+err.Error())
+	cfgChanged, cfgErr := p.writeRelayConfig()
+	if cfgErr != nil {
+		setStatus("error", "relay config: "+cfgErr.Error())
+	}
+	if cfgChanged && cfgErr == nil {
+		// RustDesk only reads its config at startup — bounce the serving instance so it registers
+		// with OUR relay (else its ID stays unknown to the relay and connects report "offline").
+		p.restartServingInstance()
 	}
 
 	if err := p.ensureService(); err != nil {
@@ -277,32 +283,50 @@ func (p *rdProvisioner) install() error {
 }
 
 // writeRelayConfig writes RustDesk2.toml into the TARGET context's preference dir (console user
-// when present — that's the serving instance — plus root's as harmless defense in depth).
-func (p *rdProvisioner) writeRelayConfig() error {
+// when present — that's the serving instance — plus root's as harmless defense in depth). Returns
+// whether the SERVING context's file actually changed: the caller must then RESTART the serving
+// instance, because RustDesk reads its config only at startup (the Windows agent does exactly this
+// — RestartServiceQuiet() after WriteToml(); missing that restart left the Mac's RustDesk pointed
+// at its old servers forever, so the relay had never heard of its ID → "offline" when connecting).
+func (p *rdProvisioner) writeRelayConfig() (changed bool, err error) {
 	want := rdTomlContent(p.relayHost, p.relayKey)
-	write := func(dir string) error {
+	write := func(dir string) (bool, error) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
+			return false, err
 		}
 		path := filepath.Join(dir, "RustDesk2.toml")
 		if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
-			return nil
+			return false, nil
 		}
-		return os.WriteFile(path, []byte(want), 0o600)
+		return true, os.WriteFile(path, []byte(want), 0o600)
 	}
-	if err := write(rustDeskRootCfgDir); err != nil {
-		return err
+	if _, err := write(rustDeskRootCfgDir); err != nil {
+		return false, err
 	}
 	if p.consoleUser != "" {
 		dir := p.rdCfgDir()
-		if err := write(dir); err != nil {
-			return err
+		changed, err = write(dir)
+		if err != nil {
+			return changed, err
 		}
 		// Written as root into the user's tree — hand it (and the dir) back to the user so the
 		// user-session RustDesk can read AND update it.
 		_, _ = rdRun(10*time.Second, "chown", "-R", p.consoleUser, dir)
+		return changed, nil
 	}
-	return nil
+	return true, nil // root-context serving: treat as changed conservatively
+}
+
+// restartServingInstance bounces the console user's RustDesk so it re-reads RustDesk2.toml and
+// registers with OUR relay (config is only read at startup — the macOS analog of the Windows
+// RestartServiceQuiet).
+func (p *rdProvisioner) restartServingInstance() {
+	_, _ = rdRun(10*time.Second, "pkill", "-x", "RustDesk")
+	time.Sleep(2 * time.Second)
+	if p.consoleUser != "" {
+		_, _ = rdRun(20*time.Second, "sudo", "-u", p.consoleUser, "open", "-gj", "-a", "RustDesk")
+		time.Sleep(3 * time.Second) // let it start and register before the ID/password steps below
+	}
 }
 
 // ensureService makes the RustDesk daemon start at boot. RustDesk's own installer flow does this

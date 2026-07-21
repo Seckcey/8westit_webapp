@@ -20,7 +20,7 @@ import (
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.2.3"
+const agentVersion = "0.2.4"
 
 const inventoryInterval = 30 * time.Minute
 
