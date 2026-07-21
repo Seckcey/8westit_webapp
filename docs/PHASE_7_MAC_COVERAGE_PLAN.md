@@ -115,6 +115,27 @@ device page.
   wider-rollout gate — its own approval-gated step.
 - A **founder go-decision** to widen the Mac install base (parallels the Windows wider-rollout gate).
 
+**MDM options (all can push the PPPC/TCC profile we need). Every MDM — open-source or commercial — pushes
+through Apple's APNs, so an Apple Push certificate via Apple Business Manager is required regardless:**
+
+| Option | What it is | Fit |
+|---|---|---|
+| **Fleet** (fleetdm) | Open-source, osquery-based; real MDM (profile delivery incl. PPPC/TCC) **with a UI**; self-host or cloud | **Evaluate first** — has a UI, doubles as Mac inventory/telemetry (complements Milepost), does exactly the TCC-profile job |
+| **NanoMDM** | Minimal, modern, scalable MDM server (Go), self-hosted | Lean/self-hosted; you build tooling around it |
+| **MicroMDM** | The original open-source macOS MDM server (Go) | Proven but bare-bones; you build the UX |
+| Commercial (if not self-hosting) | Mosyle (cheap/free small-fleet tier), Kandji, Jamf | Turnkey; license cost |
+
+Adjacent, often paired (not MDMs): **Munki** (software deployment), **osquery** (telemetry).
+
+**Recommendation:** stand up **Fleet** (open-source) + an **Apple Business Manager** account for the APNs
+cert when 7.3 arrives — no license cost, a UI, and useful Mac inventory alongside the RustDesk TCC profile.
+
+**Strategic note (build-vs-buy, future):** an MDM is a whole platform (enrollment, config profiles, app
+deployment, FileVault escrow, lock/wipe, compliance), and parts of that overlap with what Milepost itself
+is. Long term there is a path where Milepost's own agent + Apple's MDM protocol (APNs, becoming an MDM
+vendor) handles this natively — a large separate bet, **not** part of 7.3. For now a third-party MDM is the
+pragmatic route to unattended Mac remote.
+
 **Open decision for the founder (not needed until 7.3):** which MDM to standardize on. It shapes the TCC
 profile and the zero-touch install path; it does **not** block 7.1 or the manual-TCC form of 7.2.
 
