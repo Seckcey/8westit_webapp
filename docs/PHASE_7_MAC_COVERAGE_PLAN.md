@@ -113,8 +113,18 @@ non-technical user double-clicks it (no Gatekeeper block) → the Mac enrolls an
 
 ## Slice 7.2 — macOS Remote-In (the important one)
 
-**Status: IMPLEMENTED with a documented one-time manual admin step per Mac — 2026-07-21 (agent 0.2.5);
-dogfood on SCOTTs-Mac-mini.** `agent-mac/rustdesk.go` **automates** the reliable pieces: installs the
+**Status: AGENT-SIDE IMPLEMENTED; end-to-end remote SESSION PAUSED / not yet working — 2026-07-21 (agent
+0.2.5); dogfood on SCOTTs-Mac-mini.** The agent automation below all works (install, relay config +
+restart-to-register, Device ID, presence, inventory; password = documented manual step). **But clicking
+"Connect to this computer" still fails with RustDesk "Failed to secure tcp: deadline has elapsed."** The
+relay VPS is healthy (ports 21116–21119 all reachable), so the remaining blocker is **operator/connecting-side
+relay+Key config** (the machine you connect FROM must have `relay.8westit.com` + the matching Key) — untested
+this round because the operator was inside another remote session and couldn't change that machine's RustDesk
+network settings. **Remote-in is paused as "unable to complete this round"; revisit deliberately (verify the
+connecting client's relay Key), not by churning agent versions.** Details/breadcrumbs in the session memory
+note `mac-72-rustdesk-password-open`.
+
+`agent-mac/rustdesk.go` **automates** the reliable pieces: installs the
 **official, hash-pinned** RustDesk 1.4.8 (SHA-256 verified per-arch; never re-signed), writes the relay TOML
 matching the Windows `WriteToml()`, **restarts** RustDesk so it registers with the relay, reads the
 **Device ID** in the console-user (serving) context, and reports `rustdesk_id / rustdesk_version /
