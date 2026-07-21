@@ -87,7 +87,17 @@ $riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => '
 
 layout_header('Script Catalog', $user);
 ?>
-<div class="page-head"><h2>Built-in Script Catalog</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
+<div class="page-head"><h2>Built-in Script Catalog</h2>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <!-- Explorer-style view menu (UX sweep #3). Display-only; persisted as localStorage 'mp-lib-view'. -->
+    <div class="seg" data-viewmenu role="group" aria-label="Catalog view">
+      <button type="button" class="seg-btn" data-view-set="list">List</button>
+      <button type="button" class="seg-btn" data-view-set="details">Details</button>
+      <button type="button" class="seg-btn" data-view-set="grid">Grid</button>
+    </div>
+    <a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a>
+  </div>
+</div>
 <p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing adds inert library content only</b> — nothing is enabled, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
@@ -106,6 +116,7 @@ layout_header('Script Catalog', $user);
   <?php foreach ($cats as $catKey => $catLabel): $entries = $byCat[$catKey] ?? []; if (!$entries) continue; ?>
   <section class="card">
     <div class="card-head"><h3><?= e($catLabel) ?> <span class="muted small">(<?= count($entries) ?>)</span></h3></div>
+    <div class="mp-cat" data-viewtarget>
     <?php foreach ($entries as $e0):
         $st = mp_catalog_entry_status($e0, $existing[(string)$e0['name']] ?? null);
         [$stLbl, $stCls] = $statusMeta[$st];
@@ -130,12 +141,13 @@ layout_header('Script Catalog', $user);
       </details>
     </div>
     <?php endforeach; ?>
+    </div>
   </section>
   <?php endforeach; ?>
 
   <!-- Sticky action bar: stays visible while ticking entries, so importing never requires scrolling
-       back down. Inline styles only (no app.css change → no MP_ASSET_VER bump needed). -->
-  <section class="card" style="position:sticky;bottom:0;z-index:5;box-shadow:0 -4px 12px rgba(0,0,0,.08)">
+       back down. Uses the shared .mp-sticky-actions class (UX sweep #7). -->
+  <section class="card mp-sticky-actions">
     <p class="muted small">Importing creates or updates rows in the script library only. It cannot enable, schedule, or run anything.</p>
     <button class="btn-sm btn-primary">Import selected scripts</button>
   </section>

@@ -15,13 +15,18 @@ Users on a trusted computer should not have to log in every time they open the d
 - Needs a small schema addition (device-token table) → protected-migration path.
 - Security review + Mary/Frankie sign-off required before it ships.
 
-## 2. Resizable sidebar
+## 2. Resizable sidebar — DONE (UX sweep 2026-07-21)
 
 Drag-to-resize the main navigation sidebar, with the chosen width persisted (localStorage) and a
 double-click-to-reset affordance. Touches `app.css`/`app.js` (vanilla JS, no build step) → bump
 `MP_ASSET_VER`. Keep the existing mobile behavior intact (the mobile-UX guard pins it).
 
-## 3. Script library view menu (explorer-style views)
+- **Shipped:** `.mp-side-resize` drag handle (app.js creates it only when a topbar exists; desktop
+  ≥781px only), width persisted as `mp-sidebar-w` (clamped 180–420px) via the `--mp-sidebar-w` CSS
+  variable, double-click/Home resets, ArrowLeft/ArrowRight keyboard resize. Mobile layout untouched
+  (handle is `display:none` ≤780px); mobile-UX guard green.
+
+## 3. Script library view menu (explorer-style views) — DONE (UX sweep 2026-07-21; sortable columns limited to existing data)
 
 (Added 2026-07-21, after the first real catalog import.) The script library's single list view is
 limiting. Add a Windows-Explorer-style view menu: at minimum **list / details (sortable columns:
@@ -30,7 +35,15 @@ the chosen view persisted (localStorage). Applies to the library list on the Aut
 and the Script Catalog page. Vanilla JS + `app.css` → bump `MP_ASSET_VER`; keep the mobile-UX
 guard's responsive requirements intact.
 
-## 4. Modernize the AI model dropdowns
+- **Shipped:** List / Details / Grid view menu on both pages (persisted as `mp-lib-view`,
+  shared), with click/keyboard-sortable columns on the Automatic Fixes library table
+  (`data-sortable` in app.js; datetime columns sort by a `data-sortval` UTC key).
+- **Deliberately not done:** the wished-for details columns *category prefix, risk,
+  review-required, last run* don't exist on the `scripts` table today — adding them is a data
+  change (schema/derivation), not a view change, so the details view sorts the columns the page
+  already has (name, type, description, version, times run, updated). Revisit if those fields land.
+
+## 4. Modernize the AI model dropdowns — DONE (UX sweep 2026-07-21)
 
 (Added 2026-07-21, after the multi-provider AI assistant went live.) The Provider → Model → Effort
 selects on the Automation Assistant page (`portal/public/automation_assistant.php`, the `#ai-picker`
@@ -40,6 +53,10 @@ custom-styled select or a lightweight accessible dropdown), sensible widths, and
 that also reads well on mobile. Keep the cascading behavior and the values unchanged — this is styling
 only. Touches `app.css` (and possibly a small `app.js` enhancement) → bump `MP_ASSET_VER`; keep the
 mobile-UX guard green.
+
+- **Shipped:** custom-styled `#ai-picker` selects in `app.css` only (appearance:none + inline-SVG
+  chevron with light/dark variants, consistent height/weight/hover, sensible per-select widths,
+  full-width stacking ≤780px). Markup, values, and the cascading JS are unchanged.
 
 ## 5. Outbound email / SMTP setup (functional — prerequisite for #6 and alert emails)
 
@@ -65,7 +82,9 @@ viewport — on any page where the user ticks/edits things in a long list and wo
 back down to submit.
 
 - **Done 2026-07-21:** the Script Catalog import bar (`portal/public/script_catalog.php`) is sticky.
-- **To sweep:** the Automatic Fixes hub editors (`automation.php`), Policies (`policies.php`),
-  device-group membership, user management, and any other long-form page with a bottom submit.
-  Prefer one shared `.mp-sticky-actions` class in `app.css` (with `MP_ASSET_VER` bump) over
-  per-page inline styles once the pattern repeats.
+- **Done (UX sweep 2026-07-21):** shared `.mp-sticky-actions` class added to `app.css`; the Script
+  Catalog import bar converted from inline styles to it; applied to the three Automatic Fixes hub
+  editors' action rows (`automation.php` script / schedule / automatic-fix forms) and the Policies
+  "Save policy" submit (`policies.php`).
+- **Reviewed, no change needed:** device-group membership and user management submit per-row
+  (each row's Save sits beside its own inputs), so a page-bottom sticky bar doesn't apply there.
