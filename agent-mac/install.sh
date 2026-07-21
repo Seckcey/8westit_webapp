@@ -76,6 +76,12 @@ install -m 0644 "$HERE/com.8westit.agent.plist" "$PLIST_DEST"
 
 # (Re)load the daemon. bootout is best-effort (fails harmlessly if not loaded).
 launchctl bootout system "$PLIST_DEST" 2>/dev/null || true
+
+# Enroll BEFORE starting the daemon: -once persists the agent identity (UUID + token) so the daemon
+# reuses it. Starting the daemon first races a fresh identity against any manual -once run and
+# double-enrolls the machine (duplicate dashboard row). Failure is fine — the daemon will retry.
+"$BIN_DEST" -once || true
+
 launchctl bootstrap system "$PLIST_DEST"
 launchctl enable "system/${LABEL}" 2>/dev/null || true
 
