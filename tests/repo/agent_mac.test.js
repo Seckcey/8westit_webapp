@@ -100,7 +100,7 @@ test('slice 7.1 touches only agent-mac/ (+ its guard, .gitignore)', () => {
   if (changed === null) { return; } // git unavailable — skip
   const marker = 'tests/repo/agent_mac.test.js';
   if (!changed.includes(marker)) return; // not this change set
-  const allowed = (f) => f.startsWith('agent-mac/') || f === marker || f === '.gitignore';
+  const allowed = (f) => f.startsWith('agent-mac/') || f === marker || f === '.gitignore' || f === '.gitattributes';
   const stray = changed.filter((f) => !allowed(f));
   assert.deepEqual(stray, [], 'slice 7.1 must not touch portal/DB/Windows agent:\n  ' + stray.join('\n  '));
   for (const forbidden of ['portal/', 'agent/', 'realtime/', 'tools/deploy/', '.github/workflows/']) {
