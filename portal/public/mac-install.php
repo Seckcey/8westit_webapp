@@ -197,11 +197,14 @@ $script = "#!/bin/bash\n"
     . "chmod 644 \"\$PLIST_DEST\"\n"
     . "\n"
     . "launchctl bootout system \"\$PLIST_DEST\" 2>/dev/null || true\n"
-    . "launchctl bootstrap system \"\$PLIST_DEST\"\n"
-    . "launchctl enable \"system/\${LABEL}\" 2>/dev/null || true\n"
     . "\n"
+    . "# Enroll BEFORE starting the daemon: -once persists the agent identity (UUID + token), so the\n"
+    . "# daemon reuses it instead of racing this run into a second enrollment (= duplicate dashboard row).\n"
     . "echo \"==> Enrolling now...\"\n"
     . "\"\$BIN_DEST\" -once || true\n"
+    . "\n"
+    . "launchctl bootstrap system \"\$PLIST_DEST\"\n"
+    . "launchctl enable \"system/\${LABEL}\" 2>/dev/null || true\n"
     . "echo \"==> Done. This Mac appears on your Milepost dashboard within ~1 minute.\"\n";
 
 foreach (id_no_store_headers() as $h) { header($h); }

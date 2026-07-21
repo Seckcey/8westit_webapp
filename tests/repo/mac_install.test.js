@@ -75,6 +75,19 @@ test('the served install script is root-gated and writes a 0600 config', () => {
   assert.ok(src.includes('launchctl bootstrap system'), 'script must load the LaunchDaemon');
 });
 
+test('enroll (-once) runs BEFORE the daemon starts — no double-enroll race', () => {
+  // Starting the daemon before -once races two fresh identities into two enrollments (a duplicate
+  // dashboard row per Mac — observed in the 2026-07-21 dogfood). Both installers must persist the
+  // identity via -once first; the daemon then reuses it (ensureEnrolled short-circuits on a token).
+  for (const rel of [EP, 'agent-mac/install.sh']) {
+    const s = read(rel);
+    const once = s.indexOf('-once');
+    const boot = s.indexOf('launchctl bootstrap system');
+    assert.ok(once !== -1 && boot !== -1, `${rel}: must contain both -once and bootstrap`);
+    assert.ok(once < boot, `${rel}: -once (enroll) must come before launchctl bootstrap (daemon start)`);
+  }
+});
+
 test('deploy.php Mac one-liner is switch-gated and share-token based', () => {
   const dp = read('portal/public/deploy.php');
   assert.ok(dp.includes("cfg('mac_agent')"), 'deploy.php must gate the Mac UI on the switch');
