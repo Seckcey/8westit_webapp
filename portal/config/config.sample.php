@@ -254,12 +254,25 @@ return [
     // is NEVER sent to the browser; all AI calls are made server-side. Generated scripts never auto-run.
     'ai' => [
         'enabled'    => false,               // master gate
-        'provider'   => 'anthropic',         // provider seam (swappable); 'stub' is DEV/TEST only — see allow_stub
-        'api_key'    => '',                  // Anthropic API key (server-side only; never committed / never sent to the browser)
-        'model'      => 'claude-opus-4-8',   // model id
-        'effort'     => 'medium',            // low | medium | high  (thinking depth / token spend)
+        'provider'   => 'anthropic',         // DEFAULT provider when a request doesn't pick one; 'stub' is DEV/TEST only
+        'api_key'    => '',                  // Anthropic API key (also readable as providers.anthropic.api_key). Server-side only.
+        'model'      => 'claude-opus-4-8',   // default model id
+        'effort'     => 'medium',            // default reasoning effort (low | medium | high | xhigh | max, per model)
         'max_tokens' => 8000,                // response ceiling (script + structured review)
         'timeout'    => 180,                 // seconds; cURL/PHP budget for one synchronous generate
+
+        // --- Multi-provider selection (Claude / ChatGPT / Grok) ---
+        // Each provider is chosen per request in the Assistant UI (Provider → Model → Effort); the SELECTION
+        // is validated server-side against the catalog in lib/ai.php. Set one api_key per provider you use.
+        // The Assistant is available while 'enabled' is true AND any provider below has a key. Keys are
+        // server-side only and never sent to the browser. Optional: 'default_model' overrides the built-in
+        // default, and a 'models' list REPLACES the built-in model catalog for that provider (use it to
+        // correct model IDs without a code change — each row is ['id'=>, 'label'=>, 'efforts'=>[...]]).
+        'providers'  => [
+            'anthropic' => ['api_key' => ''],   // Claude — falls back to the top-level api_key above if empty
+            'openai'    => ['api_key' => ''],   // ChatGPT (api.openai.com) — reasoning_effort maps to OpenAI's
+            'xai'       => ['api_key' => ''],   // Grok (api.x.ai, OpenAI-compatible)
+        ],
 
         // Server-side abuse/cost protection: a per-user sliding window over the audit log, shared by
         // generate + analyze. Throttled requests get HTTP 429 BEFORE any provider call. rate_limit = 0

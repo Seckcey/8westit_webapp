@@ -14,6 +14,17 @@ $isAdmin = $role === 'admin';
 $csrf    = csrf_token();
 $enabled = ai_enabled();
 $types   = ai_script_types();
+
+// Provider → Model → Effort picker data. Only providers that actually have a key are offered, so a user
+// can never pick an unconfigured provider. Keys are NEVER included — only the non-secret catalog.
+$aiCatalog = [];
+foreach (ai_provider_catalog() as $pk => $p) {
+    if (!ai_provider_ready($pk)) continue;
+    $aiCatalog[$pk] = ['label' => $p['label'], 'default_model' => $p['default_model'], 'models' => $p['models']];
+}
+$aiDefaultSel = ai_resolve_selection([]);
+$aiDefaultProvider = isset($aiCatalog[$aiDefaultSel['provider']]) ? $aiDefaultSel['provider'] : (string)array_key_first($aiCatalog);
+
 layout_header('Automation Assistant', $user);
 ?>
 <div class="page-head">
@@ -32,6 +43,17 @@ layout_header('Automation Assistant', $user);
   AI requests are sent to your configured provider for processing. Do not paste client secrets, passwords,
   private keys, tokens, or confidential customer data into the Assistant.
 </div>
+
+<section class="card">
+  <div class="card-head"><h3>AI model</h3></div>
+  <p class="muted small">Choose which model answers. Effort trades speed for depth; some models don't expose it.
+     This applies to both Generate and Analyze below.</p>
+  <div class="rule-editor-row" id="ai-picker">
+    <label>Provider<select id="ai-provider"></select></label>
+    <label>Model<select id="ai-model"></select></label>
+    <label>Effort<select id="ai-effort"></select></label>
+  </div>
+</section>
 
 <section class="card">
   <div class="card-head"><h3>Generate a script</h3></div>
@@ -101,6 +123,9 @@ layout_header('Automation Assistant', $user);
   const ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
   // key -> runnable (only powershell/cmd can be dispatched to a device)
   const RUNNABLE = <?= json_encode(array_column($types, 'runnable', 'key')) ?>;
+  // Provider → Model → Effort catalog (configured providers only; NO keys — non-secret catalog).
+  const CATALOG      = <?= json_encode($aiCatalog) ?>;
+  const DEF_PROVIDER = <?= json_encode($aiDefaultProvider) ?>;
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== null) n.textContent = text; return n; };
@@ -196,11 +221,21 @@ layout_header('Automation Assistant', $user);
       const codeHead = el('div', 'rule-editor-actions');
       codeHead.appendChild(el('h4', 'muted small', 'Script'));
       const copyBtn = el('button', 'btn-sm btn-ghost', 'Copy'); copyBtn.type = 'button';
-      copyBtn.addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(String(review.script || '')); copyBtn.textContent = 'Copied'; setTimeout(() => copyBtn.textContent = 'Copy', 1200); });
+      // Copy reflects any admin edits (lastSave.body tracks the textarea below).
+      copyBtn.addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(String(lastSave.body || '')); copyBtn.textContent = 'Copied'; setTimeout(() => copyBtn.textContent = 'Copy', 1200); });
       codeHead.appendChild(copyBtn);
       codeWrap.appendChild(codeHead);
-      const pre = el('pre', 'mp-code'); pre.appendChild(el('code', null, String(review.script || '')));
-      codeWrap.appendChild(pre);
+      if (ADMIN) {
+        // Editable before saving: what you leave in the box is exactly what Save stores.
+        const ta = el('textarea', 'mp-code'); ta.value = String(review.script || ''); ta.rows = 16; ta.spellcheck = false;
+        ta.setAttribute('aria-label', 'Generated script (editable)');
+        ta.addEventListener('input', () => { lastSave.body = ta.value; });
+        codeWrap.appendChild(ta);
+        codeWrap.appendChild(el('p', 'muted small', 'You can edit the script above before saving — your edits are what get saved.'));
+      } else {
+        const pre = el('pre', 'mp-code'); pre.appendChild(el('code', null, String(review.script || '')));
+        codeWrap.appendChild(pre);
+      }
       body.appendChild(codeWrap);
 
       body.appendChild(listBlock('What it does (step by step)', review.explanation));
@@ -241,13 +276,43 @@ layout_header('Automation Assistant', $user);
     });
   }
 
+  // ── Provider → Model → Effort picker (cascading; validated again server-side) ──
+  function fillSelect(sel, options, selected) {
+    sel.textContent = '';
+    for (const o of options) { const n = el('option'); n.value = o.value; n.textContent = o.label; sel.appendChild(n); }
+    if (selected !== undefined && selected !== null) sel.value = selected;
+  }
+  function refreshEfforts() {
+    const p = CATALOG[$('ai-provider').value]; if (!p) return;
+    const m = p.models.find((x) => x.id === $('ai-model').value) || p.models[0];
+    const efforts = (m && m.efforts) || [];
+    const es = $('ai-effort');
+    if (!efforts.length) { fillSelect(es, [{ value: '', label: '— (model default)' }], ''); es.disabled = true; return; }
+    es.disabled = false;
+    fillSelect(es, efforts.map((x) => ({ value: x, label: x })), efforts.indexOf('medium') >= 0 ? 'medium' : efforts[0]);
+  }
+  function refreshModels() {
+    const p = CATALOG[$('ai-provider').value]; if (!p) return;
+    fillSelect($('ai-model'), p.models.map((m) => ({ value: m.id, label: m.label })), p.default_model);
+    refreshEfforts();
+  }
+  function selection() {
+    return { provider: $('ai-provider').value, model: $('ai-model').value, effort: $('ai-effort').value };
+  }
+  (function initPicker() {
+    fillSelect($('ai-provider'), Object.keys(CATALOG).map((k) => ({ value: k, label: CATALOG[k].label })), DEF_PROVIDER);
+    $('ai-provider').addEventListener('change', refreshModels);
+    $('ai-model').addEventListener('change', refreshEfforts);
+    refreshModels();
+  })();
+
   $('gen-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const goal = $('gen-goal').value.trim();
     if (!goal) { $('gen-msg').textContent = 'Describe what the script should do.'; return; }
     const platform = $('gen-platform').value;
     $('gen-btn').disabled = true; $('gen-msg').textContent = 'Generating… this can take a moment.';
-    const res = await post({ action: 'generate', goal, platform, context: $('gen-context').value, constraints: $('gen-constraints').value });
+    const res = await post(Object.assign({ action: 'generate', goal, platform, context: $('gen-context').value, constraints: $('gen-constraints').value }, selection()));
     $('gen-btn').disabled = false;
     if (res && res.ok) { $('gen-msg').textContent = ''; renderGenerated(res.review, platform); }
     else { $('gen-msg').textContent = (res && res.error) ? res.error : 'Generation failed.'; }
@@ -259,7 +324,7 @@ layout_header('Automation Assistant', $user);
     if (!script.trim()) { $('an-msg').textContent = 'Paste a script to analyze.'; return; }
     const platform = $('an-platform').value;
     $('an-btn').disabled = true; $('an-msg').textContent = 'Analyzing…';
-    const res = await post({ action: 'analyze', script, platform });
+    const res = await post(Object.assign({ action: 'analyze', script, platform }, selection()));
     $('an-btn').disabled = false;
     if (res && res.ok) { $('an-msg').textContent = ''; renderAnalyzed(res.review, script, platform); }
     else { $('an-msg').textContent = (res && res.error) ? res.error : 'Analysis failed.'; }

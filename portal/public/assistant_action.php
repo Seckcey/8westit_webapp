@@ -41,8 +41,16 @@ if ($action === 'generate' || $action === 'analyze') {
     // Build the request, then VALIDATE first (400) — a malformed request must NOT consume the user's
     // rate-limit budget or write an audit row (that's the reserve-then-act ledger). Only after it validates
     // do we run the abuse gate and reserve.
+    // Provider/model/effort selection (Claude|ChatGPT|Grok → model → effort). Validated + defaulted
+    // server-side by ai_resolve_selection(); an unknown/absent value simply falls back. Keys never
+    // come from the browser — only the CHOICE of a configured provider does.
+    $selIn = [
+        'provider' => (string)($_POST['provider'] ?? ''),
+        'model'    => (string)($_POST['model'] ?? ''),
+        'effort'   => (string)($_POST['effort'] ?? ''),
+    ];
     if ($action === 'generate') {
-        $in = [
+        $in = $selIn + [
             'goal'        => (string)($_POST['goal'] ?? ''),
             'platform'    => (string)($_POST['platform'] ?? ''),
             'context'     => (string)($_POST['context'] ?? ''),
@@ -50,7 +58,7 @@ if ($action === 'generate' || $action === 'analyze') {
         ];
         $vErr = ai_generate_error($in);
     } else {
-        $in = [
+        $in = $selIn + [
             'script'   => (string)($_POST['script'] ?? ''),
             'platform' => (string)($_POST['platform'] ?? ''),
         ];
@@ -62,8 +70,12 @@ if ($action === 'generate' || $action === 'analyze') {
     if (!ai_rate_ok($uid)) json_err('AI request limit reached. Please try again in a little while.', 429);
 
     // Reserve-then-act: log the attempt BEFORE the provider call so even a slow/failed call still counts.
+    // Record the resolved provider/model (non-secret) so the audit trail shows which model was used.
+    $sel = ai_resolve_selection($in);
     $act = $action === 'generate' ? 'ai_generate' : 'ai_analyze';
-    audit($uid, null, $act, 'platform=' . (string)($_POST['platform'] ?? ''));
+    audit($uid, null, $act, 'platform=' . (string)($_POST['platform'] ?? '')
+        . ' provider=' . $sel['provider'] . ' model=' . $sel['model']
+        . ($sel['effort'] !== '' ? ' effort=' . $sel['effort'] : ''));
     $r = $action === 'generate' ? ai_generate($in) : ai_analyze($in);
 
     if (!empty($r['ok']))         json_out(['ok' => true, 'review' => $r['data']]);
