@@ -100,14 +100,20 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > with a timestamped backup + lint — operational/config changes recorded in the roadmap, not repo
 > deployments).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-15 release
-> (PR #126 — UX sweep: resizable sidebar, script-library List/Details/Grid views, AI-picker restyle, shared
-> `.mp-sticky-actions` bars; presentation-only, `MP_ASSET_VER` → `20260721a`) advanced production to accepted
-> SHA **`b6e665220c972ac047a3517fa3e6e188349a42b9`** — protected deployment run **`29874695917`**
-> (`DEPLOY OK`, 2026-07-21, dispatched with `expected_current_sha=817143f5…`); `config.php` was untouched by
-> the workflow, no workflow migration was selected, and no rollback occurred. **The next production
-> deployment must therefore use
-> `expected_current_sha=b6e665220c972ac047a3517fa3e6e188349a42b9`.**
+> The round-15 release `b6e665220c972ac047a3517fa3e6e188349a42b9` (PR #126 — UX sweep: resizable sidebar,
+> script-library List/Details/Grid views, AI-picker restyle, shared `.mp-sticky-actions` bars;
+> presentation-only, `MP_ASSET_VER` → `20260721a`; deploy `29874695917` `DEPLOY OK`, 2026-07-21) is now
+> **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-16 release
+> (PR #128 — outbound-email verify path: admin-only `email_test.php` delivery check + Microsoft 365 SMTP
+> recipe in `config.sample.php`; no CSS/JS, no schema, no new gate) advanced production to accepted
+> SHA **`bd8e78f9b61084292657e928744e100226f52b69`** — protected deployment run **`29877646122`**
+> (`DEPLOY OK`, 2026-07-21, founder-dispatched with `expected_current_sha=b6e66522…` after the fail-closed
+> gate correctly REFUSED a truncated-SHA dispatch, run `29877328570`); `config.php` was untouched by the
+> workflow, no workflow migration was selected, and no rollback occurred. **The next production deployment
+> must therefore use
+> `expected_current_sha=bd8e78f9b61084292657e928744e100226f52b69`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a

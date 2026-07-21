@@ -53,3 +53,4 @@ agent/signing/receipts/
 
 # Founder UAT working copy (filled in locally; the completed dated copy gets committed deliberately)
 FOUNDER_UAT_CHECKLIST.md
+ops-staging/
