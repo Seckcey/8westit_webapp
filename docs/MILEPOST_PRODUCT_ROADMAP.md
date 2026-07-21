@@ -7,9 +7,17 @@ here, with evidence. When a phase's status changes, update this document.
 Last revised: 2026-07-21 (late) — **round-12 deployed: the multi-provider AI Automation Assistant**
 (PR #107 — per-request Claude / ChatGPT / Grok → model → effort selection validated server-side, three
 providers behind one dispatch, editable generated scripts) advanced production to
-`574c331a923cd3651cbce56f032dda7d35811867` (see the Phase 1E row). It ships **dark behind the DEFAULT-OFF
-`ai.enabled` gate** — nothing is sent to any provider until a founder flips the switch and adds a key
-(`ai.enabled` remains a release; see the Phase 4 automation rules). Earlier the same day: **round-11 deployed
+`574c331a923cd3651cbce56f032dda7d35811867` (see the Phase 1E row). It shipped dark behind the DEFAULT-OFF
+`ai.enabled` gate and was then **ENABLED the same day (2026-07-21, Frankie-authorized)**: `ai.enabled` was
+flipped on in production `config.php` with Claude, ChatGPT (OpenAI), and Grok (xAI) keys — all three verified
+against each provider's live `/v1/models` **and** a successful generation on each. Per-account model IDs were
+corrected via the `providers.<p>.models` config override (no code change / no deploy): Anthropic =
+opus-4-8 / sonnet-5 / fable-5; OpenAI = gpt-5 / gpt-5-mini / o4-mini; xAI = grok-4.5 / grok-4.3 /
+grok-4.20-0309-reasoning. **Scope of this enablement: the generate/analyze scripting HELPER only** — it
+returns text/structured reviews and executes nothing; it flips no automation. Phase 4 automation
+(`automation.*`) and any autonomous execution remain OFF, and the Phase-4A rule stands: the AI assistant is
+not "production-ready" in the full Phase-4 sense until 4A audits it. (`config.php` is server-side and
+gitignored; this enablement is a production config change, not a repo change.) Earlier the same day: **round-11 deployed
 and the Script Library v1.1 catalog became operational in production**: PR #103 (typed, self-diagnosing
 import errors; sticky import action bar; UX-sweep backlog) advanced production to
 `632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`, and the **2026-07-04 script-metadata migration was applied to
