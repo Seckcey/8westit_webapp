@@ -81,6 +81,9 @@ const ACTIVE_DOC_ROOTS = [
   // Phase 1C signing pipeline guide. It lives under agent/ but is active documentation (it states
   // current signing policy and the CLOSED gate), so it is held to the same current-truth rules.
   'agent/signing/README.md',
+  // Phase 7 macOS agent module README — active documentation (states the live install procedure and
+  // the slice-7.1 scope), held to the same current-truth rules.
+  'agent-mac/README.md',
   // Operational artifacts installed OUTSIDE the portal (marketing-root compatibility files). Their
   // README states a live production installation procedure, so it is active documentation and is held
   // to the same current-truth rules — a stale path there would be copied onto a live server by hand.
