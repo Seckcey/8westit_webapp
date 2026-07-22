@@ -179,5 +179,13 @@ t('agent_update_pin rejects a malformed pin', agent_update_pin('full') === '');
 $setAu([]);
 t('agent_update_pin empty when config absent', agent_update_pin('lite') === '');
 
+/* ── 6. Canary opt-in consumption (sticky-flag incident fix) ─────────────────────────────── */
+t('reached flag => consumed', update_optin_consumed('1.7.0', '1.7.0') === true);
+t('surpassed flag => consumed', update_optin_consumed('1.8.0', '1.6.0') === true);
+t('below flag => still opted in', update_optin_consumed('1.6.1', '1.7.0') === false);
+t('empty flag => nothing to consume', update_optin_consumed('1.8.0', '') === false);
+t('null flag => nothing to consume', update_optin_consumed('1.8.0', null) === false);
+t('empty reported version => not consumed', update_optin_consumed('', '1.7.0') === false);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

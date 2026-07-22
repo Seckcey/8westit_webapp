@@ -17,6 +17,13 @@
  *     from config — never merely the hash of whatever file currently sits in installers/.
  *     No valid pin (or a mismatch) => advertise nothing (fail closed), so a tampered or
  *     accidentally-swapped template can never produce a matching advertised hash.
+ *
+ * CANARY SEMANTICS: with fleet_wide=false, only devices whose per-device target_version flag
+ * is SET receive the directive. The flag is an OPT-IN FOR ONE UPDATE, not a ring membership:
+ * heartbeat clears it the moment the device reports a version that reaches it
+ * (update_optin_consumed). Without that consumption, every device ever clicked "Update to
+ * latest" would silently auto-receive every future global target — exactly the 2026-07-22
+ * production incident this comment now records.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
@@ -32,6 +39,18 @@ function agent_update_pin(string $variant): string
     $au = cfg('agent_update', []);
     $pin = is_array($au) ? strtolower(trim((string)($au['expected_sha256'][$variant] ?? ''))) : '';
     return preg_match('/^[a-f0-9]{64}$/', $pin) ? $pin : '';
+}
+
+/**
+ * True when a per-device canary opt-in (agents.target_version flag) is spent: the device's
+ * freshly-reported version has reached the flag it was opted into. heartbeat.php clears the
+ * flag on true — an opt-in is ONE update, never a permanent ring membership (see the resolver
+ * docblock). PURE for testing.
+ */
+function update_optin_consumed(string $reportedVersion, ?string $flag): bool
+{
+    $flag = trim((string)$flag);
+    return $flag !== '' && $reportedVersion !== '' && version_compare($reportedVersion, $flag, '>=');
 }
 
 /**
