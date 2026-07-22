@@ -176,3 +176,50 @@ function lan_nodes_for_client(PDO $pdo, ?int $clientId): array
     $s->execute([$clientId]);
     return $s->fetchAll();
 }
+
+/**
+ * Find a live Wake/Scan sender for a /24: an ONLINE, non-archived agent of the same client
+ * whose local_ip sits in the target's /24. Returns the agent row or null. The packet has to be
+ * broadcast by someone awake on the segment — when this returns null there is legitimately no
+ * one to send it (the "more than one node" rule).
+ * NOTE: uses agent_is_online() from lib/render.php — every current caller is a render-loaded
+ * page (network.php, agent.php), which is also why this is not a web API helper.
+ */
+function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip): ?array
+{
+    $s24 = lan_subnet24($ip);
+    if ($s24 === '') return null;
+    $cand = $pdo->prepare(
+        'SELECT id, hostname, os_name, last_seen_at, heartbeat_secs FROM agents
+         WHERE client_id <=> ? AND is_archived = 0 AND local_ip LIKE ?'
+    );
+    $cand->execute([$clientId, $s24 . '.%']);
+    foreach ($cand->fetchAll() as $c) {
+        // Mac agents heartbeats but never run jobs (no execution surface) — a wake queued to
+        // one would sit unclaimed forever, so only Windows (job-capable) agents can send.
+        if (stripos((string)($c['os_name'] ?? ''), 'mac') !== false) continue;
+        if (agent_is_online($c)) return $c;
+    }
+    return null;
+}
+
+/**
+ * Best MAC address for a managed agent: the NIC whose IP is the agent's local_ip, else the
+ * first NIC with a MAC, from the agent's decoded inventory JSON ('network' entries carry
+ * {ipv4, mac}). '' when unknown — a WoL button must never be offered without one.
+ */
+function lan_agent_mac(array $agentRow, $inventory): string
+{
+    $nets = (is_array($inventory) && isset($inventory['network']) && is_array($inventory['network']))
+        ? $inventory['network'] : [];
+    $localIp = (string)($agentRow['local_ip'] ?? '');
+    $fallback = '';
+    foreach ($nets as $n) {
+        if (!is_array($n)) continue;
+        $mac = lan_normalize_mac((string)($n['mac'] ?? ''));
+        if ($mac === '') continue;
+        if ($localIp !== '' && (string)($n['ipv4'] ?? '') === $localIp) return $mac;
+        if ($fallback === '') $fallback = $mac;
+    }
+    return $fallback;
+}

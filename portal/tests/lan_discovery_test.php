@@ -130,5 +130,19 @@ t('512-node cap + truncated', is_array($cap) && count($cap['nodes']) === 512 && 
 $tr = lan_sanitize_report(['nodes' => [], 'truncated' => 1]);
 t('truncated flag passthrough', $tr['truncated'] === true);
 
+/* ── lan_agent_mac (managed-agent MAC from inventory) ──────────────────────── */
+$inv = ['network' => [
+    ['ipv4' => '10.0.0.50', 'mac' => 'aa-bb-cc-dd-ee-01'],
+    ['ipv4' => '192.168.1.5', 'mac' => 'AABBCCDDEE02'],
+]];
+t('mac matching local_ip wins', lan_agent_mac(['local_ip' => '192.168.1.5'], $inv) === 'AA:BB:CC:DD:EE:02');
+t('mac normalized from any form', lan_agent_mac(['local_ip' => '10.0.0.50'], $inv) === 'AA:BB:CC:DD:EE:01');
+t('no ip match => first MAC fallback', lan_agent_mac(['local_ip' => '172.16.0.9'], $inv) === 'AA:BB:CC:DD:EE:01');
+t('no inventory => empty', lan_agent_mac(['local_ip' => '10.0.0.50'], null) === '');
+t('empty inventory nets => empty', lan_agent_mac(['local_ip' => 'x'], ['network' => 'garbage']) === '');
+t('no usable MACs => empty', lan_agent_mac(['local_ip' => ''], ['network' => [['ipv4' => '1.2.3.4', 'mac' => '']]]) === '');
+t('skips empty MAC, uses next NIC', lan_agent_mac(['local_ip' => ''],
+    ['network' => [['ipv4' => '1.2.3.4', 'mac' => ''], ['ipv4' => '5.6.7.8', 'mac' => 'aabbccddee03']]]) === 'AA:BB:CC:DD:EE:03');
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

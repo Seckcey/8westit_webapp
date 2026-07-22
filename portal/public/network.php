@@ -57,16 +57,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } else {
             // Find a live sender on the node's own /24 (same client): the packet has to be
             // broadcast by someone awake on the segment.
-            $s24 = lan_subnet24((string)$node['ip']);
-            $cand = db()->prepare(
-                'SELECT id, hostname, last_seen_at, heartbeat_secs FROM agents
-                 WHERE client_id <=> ? AND is_archived = 0 AND local_ip LIKE ?'
-            );
-            $cand->execute([$node['client_id'], $s24 . '.%']);
-            $sender = null;
-            foreach ($cand->fetchAll() as $c) { if (agent_is_online($c)) { $sender = $c; break; } }
+            $sender = lan_wol_sender_for(db(), $node['client_id'] !== null ? (int)$node['client_id'] : null,
+                (string)$node['ip']);
             if ($sender === null) {
-                $_SESSION['mp_flash'] = ['err', 'No online Milepost agent on ' . $s24 . '.0/24 to send the wake packet.'];
+                $_SESSION['mp_flash'] = ['err', 'No online Milepost agent on ' . lan_subnet24((string)$node['ip']) . '.0/24 to send the wake packet.'];
             } else {
                 $jid = mp_job_insert(db(), (int)$sender['id'], (int)$user['id'], 'wol_send', $mac);
                 audit((int)$user['id'], (int)$sender['id'], 'wol_send', 'mac=' . $mac . ' node=' . $node['ip'] . ' job#' . $jid);
@@ -161,7 +155,7 @@ layout_header('Network', $user);
             <td class="small muted"><?= e($n['open_ports'] !== '' ? $n['open_ports'] : '—') ?></td>
             <td class="small muted"><?= e(time_ago($n['last_seen_at'])) ?></td>
             <td>
-              <?php if (!$n['is_online'] && !$n['matched_agent_id'] && $n['mac'] !== '' && $sender): ?>
+              <?php if (!$n['is_online'] && $n['mac'] !== '' && $sender): ?>
               <form method="post" class="inline-form">
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
                 <input type="hidden" name="action" value="wol_send">
