@@ -118,15 +118,22 @@ function render_agent_workspace(array $ctx): void
     $active    = (string)$ctx['activeTab'];
     $C         = $ctx;   // the render closures
 
+    // macOS device (Slice 7.1): presence + inventory only — Actions/Console/Software/Scripts are
+    // Windows-execution surfaces and are not rendered AT ALL (agent.php's POST allowlist is the
+    // real boundary; its $WS_TAB_ALLOW is narrowed to match, so ?tab= can't resurrect a panel).
+    $isMac = !empty($ctx['isMac']);
+
     // Tab definitions (order = display order). Keys MUST match the agent.php allowlist.
-    $tabs = [
-        'overview' => 'Overview',
-        'actions'  => 'Actions',
-        'console'  => 'Console',
-        'software' => 'Software',
-        'scripts'  => 'Scripts',
-        'timeline' => 'Timeline',
-    ];
+    $tabs = $isMac
+        ? ['overview' => 'Overview', 'timeline' => 'Timeline']
+        : [
+            'overview' => 'Overview',
+            'actions'  => 'Actions',
+            'console'  => 'Console',
+            'software' => 'Software',
+            'scripts'  => 'Scripts',
+            'timeline' => 'Timeline',
+        ];
     if (!isset($tabs[$active])) $active = 'overview';
 
     // ── Page header (outside tabs) — reuses the exact page-head closure (Remote In stays here). ──
@@ -153,6 +160,7 @@ function render_agent_workspace(array $ctx): void
     <?php $C['live'](); $C['perf'](); $C['system'](); $C['inventory'](); $C['archive'](); ?>
   </div>
 
+  <?php if (!$isMac): // Windows-only panels — not rendered for a Mac device ?>
   <?php // ── ACTIONS (Governed Quick Actions; same tools.enabled behavior) ── ?>
   <div class="ws-panel<?= $active === 'actions' ? ' active' : '' ?>" id="ws-panel-actions"
        role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="actions">
@@ -194,6 +202,7 @@ function render_agent_workspace(array $ctx): void
       </section>
     <?php endif; ?>
   </div>
+  <?php endif; /* !$isMac Windows-only panels */ ?>
 
   <?php // ── TIMELINE (read-only feed from agent_timeline.php; lazy-loads on first activation) ── ?>
   <div class="ws-panel<?= $active === 'timeline' ? ' active' : '' ?>" id="ws-panel-timeline"
