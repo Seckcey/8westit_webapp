@@ -111,16 +111,21 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `9ca9124270c74e56393f093c418acd2e46db6d25` (PR #130 — mailer errors carry the full SMTP response text;
 > deploy `29883791263` `DEPLOY OK`, 2026-07-22) are now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-18 release
-> (PR #131 — Microsoft Graph mail delivery: OAuth app-only `alerts.graph` transport preferred, SMTP kept as
-> fallback; no schema, endpoint, or gate change) advanced production to accepted SHA
-> **`b65eeb3c8d4108cec26de850b1e662757eaa61ee`** — founder-dispatched protected deployment run
-> **`29884567878`** (`DEPLOY OK`, 2026-07-22); `config.php` was untouched by the workflow, no workflow
-> migration was selected, and no rollback occurred. (Separately the same day, founder-executed via SSH with
-> a deploy-state backup: `alerts.graph` credentials were added to production `config.php` by the staged
-> fail-closed script, and outbound email was verified end-to-end from `/email_test.php`.) **The next
-> production deployment must therefore use
-> `expected_current_sha=b65eeb3c8d4108cec26de850b1e662757eaa61ee`.**
+> The round-18 release `b65eeb3c8d4108cec26de850b1e662757eaa61ee` (PR #131 — Microsoft Graph mail
+> delivery; deploy `29884567878` `DEPLOY OK`, 2026-07-22; `alerts.graph` credentials then added via the
+> staged fail-closed script and outbound email verified from `/email_test.php`) is now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-19 release
+> (PRs #133 + #134 + #135 — 72-hour offline-alert window; Mac-only device dashboard with the Windows
+> actions refused server-side; self-service forgot-password with stateless single-use tokens) advanced
+> production to accepted SHA **`fef19dbf99b32fa60215db64a972e2bdd4dfb853`** — founder-dispatched
+> protected deployment run **`29886689009`** (`DEPLOY OK`, 2026-07-22); a duplicate dispatch
+> (`29886813115`) was then correctly REFUSED by the state gate ("state != expected_current" — evidence the
+> gate prevents double-applies). `config.php` was untouched by the workflow, no workflow migration was
+> selected, and no rollback occurred. (Separately the same night, founder-executed with a users-table
+> backup: the `2026-07-22_user_email.sql` additive migration was applied and the forgot-password flow
+> verified end-to-end in production.) **The next production deployment must therefore use
+> `expected_current_sha=fef19dbf99b32fa60215db64a972e2bdd4dfb853`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a

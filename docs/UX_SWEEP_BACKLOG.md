@@ -104,7 +104,7 @@ keys/creds stay server-side in gitignored `config.php`.
   reminder), and the separate founder decision to turn on alert emails (`alerts.email_to` +
   the lifecycle deferred at v1.0). #6 (forgot password) is now unblocked.
 
-## 6. "Forgot password" on the sign-in page (functional — depends on #5) — CODE DONE 2026-07-22; needs the one-column migration + per-user emails
+## 6. "Forgot password" on the sign-in page (functional — depends on #5) — DONE 2026-07-22: VERIFIED WORKING in production (migration applied, end-to-end reset tested)
 
 (Added 2026-07-21.) The login page has no self-service password reset. Add a "Forgot password?" link →
 enter email → emailed a single-use, expiring reset token → set a new password. Requires working SMTP
@@ -126,6 +126,9 @@ rate-limited, no account-existence disclosure, CSRF-protected, and audited — s
   only; precedent: the founder-executed 2026-07-04 migration), then set each staff account's email
   on the Users page and test the flow. Until then the endpoint is inert (generic response, no email
   ever sent) and the Users page hides all email UI.
+- **VERIFIED WORKING 2026-07-22:** round-19 (`fef19db…`, deploy `29886689009`) live; the founder
+  applied the `users.email` migration via the staged script (users-table backup taken), set the
+  staff email on the Users page, and completed a full reset from the emailed link on the first try.
 
 ## 7. Sticky action buttons (portal-wide sweep)
 
