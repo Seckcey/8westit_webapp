@@ -104,13 +104,28 @@ keys/creds stay server-side in gitignored `config.php`.
   reminder), and the separate founder decision to turn on alert emails (`alerts.email_to` +
   the lifecycle deferred at v1.0). #6 (forgot password) is now unblocked.
 
-## 6. "Forgot password" on the sign-in page (functional — depends on #5)
+## 6. "Forgot password" on the sign-in page (functional — depends on #5) — CODE DONE 2026-07-22; needs the one-column migration + per-user emails
 
 (Added 2026-07-21.) The login page has no self-service password reset. Add a "Forgot password?" link →
 enter email → emailed a single-use, expiring reset token → set a new password. Requires working SMTP
 (#5). Security must match the existing auth model: tokens hashed at rest, short expiry, single-use,
 rate-limited, no account-existence disclosure, CSRF-protected, and audited — same rigor as the rest of
 `lib/auth.php`. Reset is for the single-tenant 8 West staff accounts only.
+
+- **Shipped (2026-07-22):** `portal/public/password_reset.php` (public-special, inventoried) with a
+  "Forgot password?" link on the sign-in page, plus per-user email management on the Users page.
+  Design: **stateless single-use tokens** — the emailed link carries `uid.expiry.HMAC(app_secret,
+  uid|expiry|current password_hash)`, so nothing is stored, tokens are "hashed at rest" by
+  construction, expiry is 30 min, and ANY password change instantly voids all outstanding links
+  (single-use without a token table). No account-existence disclosure (identical generic response
+  always), coarse global rate cap (5/15 min via the audit log), CSRF-protected, audited (outcomes
+  only). Delivery uses the #5 Graph mailer.
+- **Remaining (founder-executed):** apply the one-column migration
+  `portal/db/migrations/2026-07-22_user_email.sql` via the staged fail-closed script
+  (`ops-staging/apply-user-email-migration.sh` — users-table backup first, idempotent, additive
+  only; precedent: the founder-executed 2026-07-04 migration), then set each staff account's email
+  on the Users page and test the flow. Until then the endpoint is inert (generic response, no email
+  ever sent) and the Users page hides all email UI.
 
 ## 7. Sticky action buttons (portal-wide sweep)
 

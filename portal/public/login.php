@@ -44,6 +44,7 @@ $csrf = csrf_token();
     <label>Password<input name="password" type="password" required></label>
     <button class="btn-primary" type="submit">Sign in</button>
   </form>
+  <p class="small" style="text-align:center;margin:14px 0 0"><a href="password_reset.php">Forgot password?</a></p>
 </div>
 <script src="assets/js/analytics.js"></script>
 <script>
