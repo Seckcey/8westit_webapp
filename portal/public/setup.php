@@ -6,6 +6,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 enforce_https();
+security_headers();
 
 $userCount = (int)db()->query('SELECT COUNT(*) FROM users')->fetchColumn();
 if ($userCount > 0) {

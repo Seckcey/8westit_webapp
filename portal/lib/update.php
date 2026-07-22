@@ -13,11 +13,40 @@
  *     version (version_compare) — version-increase-only, never equal, never downgrade;
  *   - returns null if the variant's template MSI is missing on disk (never advertise an
  *     update we cannot serve);
- *   - sha256 is hash_file() over the EXACT bytes agent_update.php streams verbatim, so the
- *     agent's SHA-256 check is authoritative.
+ *   - TRUST ANCHOR: the advertised sha256 must equal the release-pinned 'expected_sha256'
+ *     from config — never merely the hash of whatever file currently sits in installers/.
+ *     No valid pin (or a mismatch) => advertise nothing (fail closed), so a tampered or
+ *     accidentally-swapped template can never produce a matching advertised hash.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+
+/**
+ * Return the release-pinned expected SHA-256 for a variant's template MSI, or '' when no
+ * usable pin is configured. The pin is the self-update trust anchor: config.php lives outside
+ * the docroot and is never written by the app, so bytes sitting in installers/ are trusted
+ * only while they match it.
+ */
+function agent_update_pin(string $variant): string
+{
+    $au = cfg('agent_update', []);
+    $pin = is_array($au) ? strtolower(trim((string)($au['expected_sha256'][$variant] ?? ''))) : '';
+    return preg_match('/^[a-f0-9]{64}$/', $pin) ? $pin : '';
+}
+
+/**
+ * Best-effort audit for pin failures (one row per variant per request). Wrapped so an audit
+ * hiccup can never break the enroll/heartbeat response path that calls the resolver.
+ */
+function agent_update_pin_audit(string $variant, string $result): void
+{
+    static $done = [];
+    if (isset($done[$variant])) return;
+    $done[$variant] = true;
+    try {
+        audit(null, null, 'agent_update_pin', 'variant=' . $variant . ' result=' . $result);
+    } catch (Throwable $e) { /* best-effort */ }
+}
 
 /**
  * Resolve the auto-update directive for one agent row.
@@ -66,10 +95,20 @@ function resolve_agent_update(array $agentRow): ?array
         $cache[$variant] = $h;
     }
 
+    // Trust anchor: the on-disk bytes must match the release-pinned hash from config before we
+    // advertise anything. The digest we send is the PIN, not the self-computed hash — so a
+    // swapped/tampered template (or an operator who enabled without pinning) fails closed.
+    $pin = agent_update_pin($variant);
+    if ($pin === '') { agent_update_pin_audit($variant, 'missing'); return null; }
+    if (!hash_equals($pin, strtolower($cache[$variant]))) {
+        agent_update_pin_audit($variant, 'mismatch');
+        return null;
+    }
+
     return [
         'target_version' => $target,
         'url'            => rtrim((string)cfg('base_url', ''), '/') . '/api/agent_update.php',
-        'sha256'         => $cache[$variant],
+        'sha256'         => $pin,
         'variant'        => $variant,
     ];
 }

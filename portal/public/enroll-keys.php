@@ -17,8 +17,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             ->execute([$cid, $label, $key]);
         $_SESSION['mp_flash'] = ['ok', 'Key created.'];
     } elseif ($action === 'toggle') {
-        db()->prepare('UPDATE enrollment_keys SET is_active = 1 - is_active WHERE id=?')
-            ->execute([(int)($_POST['id'] ?? 0)]);
+        // Absolute target value (idempotent), not a flip — a refresh/Back can't re-toggle
+        // (same fix deploy.php carries for its own toggles).
+        $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
+        db()->prepare('UPDATE enrollment_keys SET is_active=? WHERE id=?')
+            ->execute([$to, (int)($_POST['id'] ?? 0)]);
     }
     // Post/Redirect/Get — a refresh/Back can't re-run the action.
     header('Location: enroll-keys.php');
@@ -93,6 +96,7 @@ layout_header('Agents & Keys', $user);
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="toggle">
             <input type="hidden" name="id" value="<?= (int)$k['id'] ?>">
+            <input type="hidden" name="is_active" value="<?= $k['is_active'] ? 0 : 1 ?>">
             <button class="btn-sm btn-ghost"><?= $k['is_active'] ? 'Disable' : 'Enable' ?></button>
           </form>
         </td>

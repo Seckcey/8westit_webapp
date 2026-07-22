@@ -6,7 +6,15 @@
  *  - server.js verifies portal -> backend calls on /internal/* using verify().
  *
  * Signature base string:
- *   METHOD + "\n" + PATH + "\n" + TS + "\n" + NONCE + "\n" + sha256(body)
+ *   METHOD + "\n" + SIGNED_PATH + "\n" + TS + "\n" + NONCE + "\n" + sha256(body)
+ *
+ * SIGNED_PATH is the request path plus "?" + the raw query string when the
+ * query is non-empty (see signedPath()). An empty query contributes nothing —
+ * never a bare "?" — so query-less requests sign byte-identically under this
+ * rule and the legacy path-only rule. That overlap is what lets the portal and
+ * this backend deploy in either order: signers use the new rule immediately,
+ * verifiers (verify() below, and the portal equivalent) accept the legacy
+ * path-only base as a fallback until both sides are deployed.
  */
 
 const crypto = require('crypto');
@@ -16,16 +24,28 @@ function bodyHash(body) {
 }
 
 /**
+ * The path covered by the signature: `pathname` alone when the query string is
+ * empty, `pathname + "?" + rawQuery` when it is not. `rawQuery` must be the
+ * query exactly as it appears on the wire (everything after the first "?" of
+ * the request target — not decoded, not re-encoded) so both sides sign
+ * byte-identical strings.
+ */
+function signedPath(pathname, rawQuery) {
+  return rawQuery ? `${pathname}?${rawQuery}` : pathname;
+}
+
+/**
  * @param {string} secret
  * @param {string} method
- * @param {string} pathOnly  request path (no query)
+ * @param {string} path      signed path: pathname, plus "?" + raw query when
+ *                           the query is non-empty (see signedPath())
  * @param {string} ts        unix seconds (string)
  * @param {string} nonce
  * @param {string} body      raw body bytes
  * @returns {string} hex HMAC-SHA256
  */
-function computeSign(secret, method, pathOnly, ts, nonce, body) {
-  const base = `${method}\n${pathOnly}\n${ts}\n${nonce}\n${bodyHash(body)}`;
+function computeSign(secret, method, path, ts, nonce, body) {
+  const base = `${method}\n${path}\n${ts}\n${nonce}\n${bodyHash(body)}`;
   return crypto.createHmac('sha256', secret).update(base, 'utf8').digest('hex');
 }
 
@@ -48,7 +68,9 @@ function safeEqual(a, b) {
  * @param {object} args
  * @param {string} args.secret
  * @param {string} args.method
- * @param {string} args.path       request path (no query)
+ * @param {string} args.path       request pathname (no query)
+ * @param {string} [args.rawQuery] raw query string (after the first "?" of the
+ *                                 request target, undecoded; '' when absent)
  * @param {string} args.body       raw request body
  * @param {object} args.headers    lower-cased header map (Node http gives these)
  * @param {number} args.windowSecs replay window
@@ -56,7 +78,7 @@ function safeEqual(a, b) {
  * @returns {{ok:true}|{ok:false, code:string, msg:string}}
  */
 function verify(args) {
-  const { secret, method, path, body, headers, windowSecs, nonceStore } = args;
+  const { secret, method, path, rawQuery = '', body, headers, windowSecs, nonceStore } = args;
   if (!secret) return { ok: false, code: 'not_configured', msg: 'service secret not set' };
 
   const sent = headers['x-milepost-service'] || '';
@@ -75,8 +97,21 @@ function verify(args) {
     return { ok: false, code: 'bad_nonce', msg: 'bad nonce' };
   }
 
-  const want = computeSign(secret, method, path, String(ts), String(nonce), body);
-  if (!safeEqual(want, sign)) return { ok: false, code: 'bad_signature', msg: 'bad signature' };
+  // New query-aware base first: this is the only base current signers produce.
+  const signed = signedPath(path, rawQuery);
+  const want = computeSign(secret, method, signed, String(ts), String(nonce), body);
+  if (!safeEqual(want, sign)) {
+    // TRANSITIONAL FALLBACK — remove after the portal AND this backend are both
+    // deployed with the query-aware rule: the legacy base signed the path only
+    // (no query). Accepting it lets either side deploy first without breaking
+    // the channel. When the query is empty the two bases are identical, so the
+    // second compare only runs for query-carrying requests.
+    if (signed === path) return { ok: false, code: 'bad_signature', msg: 'bad signature' };
+    const wantLegacy = computeSign(secret, method, path, String(ts), String(nonce), body);
+    if (!safeEqual(wantLegacy, sign)) {
+      return { ok: false, code: 'bad_signature', msg: 'bad signature' };
+    }
+  }
 
   if (nonceStore.has(nonce)) return { ok: false, code: 'replay', msg: 'nonce reused' };
   nonceStore.add(nonce, now);
@@ -106,4 +141,4 @@ class NonceStore {
   }
 }
 
-module.exports = { computeSign, bodyHash, safeEqual, verify, NonceStore };
+module.exports = { computeSign, signedPath, bodyHash, safeEqual, verify, NonceStore };

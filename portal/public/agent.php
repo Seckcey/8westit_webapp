@@ -96,9 +96,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'update_agent') {
         $name = mb_substr(trim((string)($_POST['display_name'] ?? '')), 0, 128);
         $cid  = ($_POST['client_id'] ?? '') !== '' ? (int)$_POST['client_id'] : null;
+        // Techs may rename a device, but moving it to another client is admin-only: a posted
+        // client change from a non-admin is ignored (never silently applied).
+        $reassignBlocked = false;
+        if (!$isAdmin) {
+            $curCid = $agent['client_id'] !== null ? (int)$agent['client_id'] : null;
+            $reassignBlocked = ($cid !== $curCid);
+            $cid = $curCid;
+        }
         db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=?')
             ->execute([$name, $cid, $id]);
-        $_SESSION['mp_flash'] = ['ok', 'Saved.'];
+        $_SESSION['mp_flash'] = $reassignBlocked
+            ? ['ok', 'Saved. (Client reassignment is admin-only — left unchanged.)']
+            : ['ok', 'Saved.'];
     } elseif ($action === 'update_agent_version') {
         // Targeted/canary push: set THIS agent's target_version to the global config target.
         // High blast radius, so admin-only (other actions on this page are login-only). The
@@ -221,10 +231,29 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 }
             }
         }
+    } elseif ($action === 'reset_token') {
+        // Revoke this agent's bearer token (admin-only). The stored hash is overwritten with the
+        // hash of a random value nobody holds — cryptographically equivalent to revocation. The
+        // agent's next request then 401s; per its documented recovery it clears the dead token
+        // and re-enrolls with the EnrollKey in its registry (config.sample.php 'agent_update'),
+        // so a reset device returns on its own within a check-in or two.
+        if (($user['role'] ?? '') !== 'admin') {
+            $_SESSION['mp_flash'] = ['err', 'Only admins can reset agent tokens.'];
+        } else {
+            db()->prepare('UPDATE agents SET auth_token_hash=? WHERE id=?')
+                ->execute([hash('sha256', random_bytes(32)), $id]);
+            audit((int)$user['id'], $id, 'token_reset', '');
+            $_SESSION['mp_flash'] = ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];
+        }
     } elseif ($action === 'archive') {
-        db()->prepare('UPDATE agents SET is_archived=1 WHERE id=?')->execute([$id]);
-        audit((int)$user['id'], $id, 'archive', '');
-        header('Location: index.php'); exit;
+        // Archiving removes a device from the fleet view (history kept) — admin-only.
+        if (($user['role'] ?? '') !== 'admin') {
+            $_SESSION['mp_flash'] = ['err', 'Only admins can remove a computer from the dashboard.'];
+        } else {
+            db()->prepare('UPDATE agents SET is_archived=1 WHERE id=?')->execute([$id]);
+            audit((int)$user['id'], $id, 'archive', '');
+            header('Location: index.php'); exit;
+        }
     }
     // Post/Redirect/Get: the flash is already stashed in the session (typed ['ok'|'err', msg]); redirect
     // to a clean GET so a refresh / Back / double-click can't re-submit this action and mint a duplicate
@@ -867,8 +896,20 @@ $render_inventory = function () use ($invRow, $inventory): void {
 <?php
 };
 
-$render_archive = function () use ($csrf): void {
+$render_archive = function () use ($csrf, $isAdmin): void {
+  // Danger zone (archive + token reset) is admin-only — enforced server-side in the POST
+  // dispatch above; this just keeps the UI honest for techs.
+  if (!$isAdmin) return;
 ?>
+<details class="card danger mp-adv mp-adv-danger">
+  <summary>Reset agent token</summary>
+  <p class="muted small">Revokes this computer's bearer token — use after a suspected compromise. The agent re-enrolls itself on its next check-in using the enrollment key stored on the device; no reinstall needed.</p>
+  <form method="post" onsubmit="return confirm('Reset the token for this computer? It briefly drops off the dashboard and re-enrolls on its next check-in.');">
+    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="action" value="reset_token">
+    <button class="btn-sm btn-danger">Reset agent token</button>
+  </form>
+</details>
 <details class="card danger mp-adv mp-adv-danger">
   <summary>Remove this computer from the dashboard</summary>
   <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>

@@ -6,7 +6,13 @@
  *   X-Milepost-Service:   <service_secret>            static shared secret (constant-time compared)
  *   X-Milepost-Timestamp: <unix seconds>             replay window ±service_replay_window
  *   X-Milepost-Nonce:     <uuidv4>                    single-use within the window
- *   X-Milepost-Sign:      <hex HMAC-SHA256(secret, METHOD\nPATH\nTS\nNONCE\nsha256(body))>
+ *   X-Milepost-Sign:      <hex HMAC-SHA256(secret, METHOD\nSIGNED_PATH\nTS\nNONCE\nsha256(body))>
+ *
+ * SIGNED_PATH = the request path when the query string is empty, or path + '?' + raw query
+ * (exact bytes after the first '?', never decoded/re-encoded/rebuilt from $_GET). The query is
+ * signed so a MitM cannot substitute parameters (e.g. agent_policy.php?agent_id=N) inside the
+ * nonce window. During the transition, verifiers on BOTH sides also accept the legacy
+ * path-only base — rollout order between portal and backend does not matter.
  *
  * Both the static header AND the HMAC+timestamp+nonce must validate (defense in depth:
  * HostGator sometimes strips Authorization-style headers, and a stolen static header alone
@@ -38,15 +44,29 @@ function require_service(): void
     // 3) Nonce shape (uuidv4-ish: 36 chars hex + dashes).
     if (!preg_match('/^[0-9a-fA-F-]{36}$/', (string)$nonce)) json_err('Bad nonce', 401);
 
-    // 4) HMAC over METHOD\nPATH\nTS\nNONCE\nsha256(body).
+    // 4) HMAC over METHOD\nSIGNED_PATH\nTS\nNONCE\nsha256(body) (see header for SIGNED_PATH).
     //    `body` is the raw request bytes; file_get_contents('php://input') is replayable
     //    within the same request, so read_json_body() (which also reads it) still works.
     $body   = file_get_contents('php://input') ?: '';
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-    $path   = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
-    $base   = $method . "\n" . $path . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body);
-    $want   = hash_hmac('sha256', $base, $secret);
-    if (!hash_equals($want, (string)$sign)) json_err('Bad signature', 401);
+    $uri    = (string)($_SERVER['REQUEST_URI'] ?? '');
+    $qpos   = strpos($uri, '?');
+    $path   = $qpos === false ? $uri : substr($uri, 0, $qpos);
+    $query  = $qpos === false ? '' : (string)substr($uri, $qpos + 1);
+    $signed = $query === '' ? $path : $path . '?' . $query;
+    $ok = hash_equals(
+        hash_hmac('sha256', $method . "\n" . $signed . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body), $secret),
+        (string)$sign
+    );
+    if (!$ok && $query !== '') {
+        // TRANSITION: accept the legacy path-only base until the realtime backend runs
+        // query-signing code — then remove this fallback (mirrors the backend's verifier).
+        $ok = hash_equals(
+            hash_hmac('sha256', $method . "\n" . $path . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body), $secret),
+            (string)$sign
+        );
+    }
+    if (!$ok) json_err('Bad signature', 401);
 
     // 5) Replay protection: the nonce must be unused within the window.
     try {

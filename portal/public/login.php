@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 enforce_https();
+security_headers();
 
 $returnCandidate = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
     ? ($_POST['return'] ?? null)

@@ -32,6 +32,9 @@ if ($action === 'resolve') {
 }
 
 if ($action === 'rule_delete') {
+    // Alert rules drive fleet-wide alerting — admin-managed, like patch policies and
+    // maintenance windows (and the blanket admin gate in patches_action.php).
+    if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);
     $pid = (int)($_POST['policy_id'] ?? 0);
     if ($pid <= 0) json_err('policy_id required', 400);
     // The `policies` table is shared with agent-facing operational policies (allow_remote, deny,
@@ -56,6 +59,8 @@ if ($action === 'rule_delete') {
 }
 
 if ($action === 'rule_save') {
+    // See rule_delete above: rule writes (including global scope) are admin-only.
+    if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);
     // Scope.
     $scopeType = (string)($_POST['scope_type'] ?? 'global');
     if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);

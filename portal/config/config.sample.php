@@ -126,12 +126,24 @@ return [
     //   SAFE to reset/revoke an auto-updated agent's token — on the next HTTP 401 it clears the token and
     //   re-enrolls with its real registry EnrollKey, which passes enroll.php's /^[a-f0-9]{64}$/i check (no
     //   manual reinstall from download.php needed).
+    // TRUST ANCHOR (required to enable): 'expected_sha256' pins the RELEASE hash of each template
+    // MSI. The portal NEVER advertises or serves an update whose on-disk bytes do not match the pin
+    // here — it fails closed (no directive, 404 on the pull). This is what makes a tampered/swapped
+    // installers/agent-template-*.msi harmless: the advertised hash is no longer self-computed over
+    // whatever file happens to be there. Compute the pin ONCE at template upload time, on known-good
+    // bytes:  sha256sum portal/installers/agent-template-<variant>.msi   (or `certutil -hashfile
+    // <file> SHA256` on Windows). Leave a variant '' to keep that variant unservable. Enabling
+    // auto-update without a valid pin for the active variant simply never advertises anything.
     'agent_update' => [
         'enabled'        => false,  // master gate; false = nobody updates
         'target_version' => '',     // version of the uploaded template, e.g. '1.1.2'; empty = nobody updates
         'variant'        => 'lite', // 'lite' | 'full' — which template MSI agents pull
         'fleet_wide'     => false,  // false = CANARY (only endpoints opted in via the agent page);
                                     // true = roll out to EVERY endpoint below target_version
+        'expected_sha256' => [
+            'lite' => '',           // 64-hex sha256 of agent-template-lite.msi (release-pinned)
+            'full' => '',           // 64-hex sha256 of agent-template-full.msi (release-pinned)
+        ],
     ],
 
     // --- Telemetry / time-series store (Phase 2) ---
