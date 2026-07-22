@@ -10,6 +10,7 @@ require_once __DIR__ . '/../lib/winget.php';
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/tools.php';
 require_once __DIR__ . '/../lib/rustdesk.php';
+require_once __DIR__ . '/../lib/lan.php';
 enforce_https();
 $user    = require_login();
 $isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts are admin-only; quick actions are governed
@@ -231,6 +232,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 }
             }
         }
+    } elseif ($action === 'wol_send') {
+        // Wake this OFFLINE computer: a magic packet broadcast by an online job-capable agent on
+        // the same /24 (the >1-node rule). MAC (from the agent's reported NIC inventory) and the
+        // sender are resolved server-side — never from the request. Harmless by design: WoL is an
+        // unauthenticated L2 broadcast, and the worst case is a machine turns on.
+        if (!lan_enabled()) {
+            $_SESSION['mp_flash'] = ['err', 'LAN discovery is disabled (lan_discovery.enabled in config).'];
+        } else {
+            $invJ = db()->prepare('SELECT data_json FROM inventory WHERE agent_id = ?');
+            $invJ->execute([$id]);
+            $mac = lan_agent_mac($agent, json_decode((string)($invJ->fetchColumn() ?: ''), true));
+            if ($mac === '') {
+                $_SESSION['mp_flash'] = ['err', 'Cannot wake — no MAC address on record for this computer yet (needs one inventory report).'];
+            } else {
+                $sender = lan_wol_sender_for(db(),
+                    $agent['client_id'] !== null ? (int)$agent['client_id'] : null, (string)$agent['local_ip']);
+                if ($sender === null) {
+                    $_SESSION['mp_flash'] = ['err', 'No online Milepost agent on ' . lan_subnet24((string)$agent['local_ip']) . '.0/24 to broadcast the wake packet.'];
+                } else {
+                    $jid = mp_job_insert(db(), (int)$sender['id'], (int)$user['id'], 'wol_send', $mac);
+                    audit((int)$user['id'], (int)$sender['id'], 'wol_send', 'mac=' . $mac . ' for_agent#' . $id . ' job#' . $jid);
+                    $_SESSION['mp_flash'] = ['ok', 'Wake packet queued for this computer via ' . ($sender['hostname'] ?: ('agent #' . $sender['id'])) . '.'];
+                }
+            }
+        }
     } elseif ($action === 'reset_token') {
         // Revoke this agent's bearer token (admin-only). The stored hash is overwritten with the
         // hash of a random value nobody holds — cryptographically equivalent to revocation. The
@@ -361,6 +387,17 @@ $liveStale  = ($liveSrc === 'snapshot' && $liveAge !== null && $liveAge > $stale
 $online = agent_is_online($agent);
 $csrf = csrf_token();
 
+// Wake-on-LAN readiness for the page-head button (offline devices only): MAC from the agent's
+// reported NIC inventory; sender = an online job-capable agent on the same client + /24.
+$wolMac = ''; $wolSender = null;
+if (!$online && lan_enabled()) {
+    $wolMac = lan_agent_mac($agent, $inventory);
+    if ($wolMac !== '') {
+        $wolSender = lan_wol_sender_for(db(),
+            $agent['client_id'] !== null ? (int)$agent['client_id'] : null, (string)$agent['local_ip']);
+    }
+}
+
 // ── Auto-update / targeted-push state for the System card.
 $au           = cfg('agent_update', []);
 $auEnabled    = !empty($au['enabled']);
@@ -403,7 +440,7 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
    Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
 
-$render_pagehead = function () use ($online, $agent, $id): void {
+$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $csrf): void {
 ?>
 <div class="page-head">
   <h2>
@@ -413,6 +450,17 @@ $render_pagehead = function () use ($online, $agent, $id): void {
   <div>
     <?php if ($online && $agent['rustdesk_id']): ?>
       <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
+    <?php endif; ?>
+    <?php if (!$online && $wolMac !== '' && $wolSender): ?>
+      <form method="post" class="inline-form" style="display:inline">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="wol_send">
+        <button class="btn-primary" title="Broadcast a Wake-on-LAN packet to this computer's NIC via <?= e($wolSender['hostname'] ?: ('agent #' . $wolSender['id'])) ?> (online on the same /24). The machine must have WoL enabled in BIOS/NIC settings.">Wake</button>
+      </form>
+    <?php elseif (!$online && lan_enabled()): ?>
+      <span class="muted small"><?= $wolMac === ''
+          ? 'No wake: no MAC on record yet (needs one inventory report).'
+          : 'No wake: no online agent on this computer\'s /24 to send the packet.' ?></span>
     <?php endif; ?>
     <a class="back-link" href="index.php">&larr; Dashboard</a>
   </div>

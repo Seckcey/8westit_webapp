@@ -90,7 +90,8 @@ test('lib/jobs.php is the one pure, fail-closed mint helper', () => {
 // direct RT mint or demotion at all. The dispatcher is the only place (besides the frozen
 // terminal) where the pre-claimed mint and the guarded demotion live.
 const ROUTED = {
-  'portal/public/agent.php':            { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 7, dispatches: 1 },
+  // (7 prior + 1 for the wol_send Wake action, added with LAN discovery's device-page Wake button)
+  'portal/public/agent.php':            { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 8, dispatches: 1 },
   'portal/lib/tools.php':               { requires: "require_once __DIR__ . '/job_dispatch.php'",        mints: 0, dispatches: 1 },
   // terminal_panel.php is standalone-loadable BY DESIGN (its hermetic fixture requires it without
   // the portal tree), so helpers resolve at call time — its CALLERS load lib/job_dispatch.php.
