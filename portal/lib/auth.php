@@ -7,7 +7,32 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/client_dashboard.php';
-require_once __DIR__ . '/jwt.php';
+
+/* ── 8 West ID suite SSO: minimal HS256 JWT verify (inlined so the portal has
+   no new lib file; the Phase 5.1 hermetic fixture copies lib files by name). ── */
+function suite_jwt_b64url_decode(string $data): string
+{
+    return base64_decode(strtr($data, '-_', '+/') . str_repeat('=', (4 - strlen($data) % 4) % 4));
+}
+
+/** Returns the payload array, or null on any failure (bad sig, expired, wrong issuer). */
+function suite_jwt_verify(string $token, string $secret, string $issuer): ?array
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) return null;
+    [$header, $body, $sig] = $parts;
+
+    $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
+    if (!hash_equals($expected, $sig)) return null;
+
+    $payload = json_decode(suite_jwt_b64url_decode($body), true);
+    if (!is_array($payload)) return null;
+    if (($payload['iss'] ?? '') !== $issuer) return null;
+    if (($payload['exp'] ?? 0) < time()) return null;
+    if (empty($payload['sub']) || empty($payload['email'])) return null;
+
+    return $payload;
+}
 
 function session_start_secure(): void
 {
@@ -70,7 +95,7 @@ function suite_sso_attempt(): bool
     $token = (string)($_COOKIE[$cookieName] ?? '');
     if ($token === '') return false;
 
-    $claims = jwt_verify(
+    $claims = suite_jwt_verify(
         $token,
         (string)cfg('suite_sso.sso_secret', ''),
         (string)cfg('suite_sso.issuer', 'https://id.8westit.com')
