@@ -88,6 +88,7 @@ function time_ago(?string $utc): string
 
 function layout_header(string $title, ?array $user, bool $showGlobalAlertCount = true): void
 {
+    security_headers();   // bootstrap.php — CSP/XFO/nosniff/referrer (+HSTS when on HTTPS)
     $u = $user;
     ?><!doctype html>
 <html lang="en">

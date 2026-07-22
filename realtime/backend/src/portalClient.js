@@ -8,9 +8,13 @@
  *   X-Milepost-Timestamp: <unix seconds>
  *   X-Milepost-Nonce:     <uuidv4>
  *   X-Milepost-Sign:      hex HMAC-SHA256(secret,
- *                           METHOD + "\n" + PATH + "\n" + TS + "\n" + NONCE + "\n" + sha256(body))
+ *                           METHOD + "\n" + SIGNED_PATH + "\n" + TS + "\n" + NONCE + "\n" + sha256(body))
  *
- * PATH is the request path beginning with /api/svc/... (no query, no host).
+ * SIGNED_PATH is the request path beginning with /api/svc/... (no host), plus
+ * "?" + the raw query string when the query is non-empty — an empty query
+ * never contributes a bare "?". Query-less requests (all current POST calls)
+ * therefore sign byte-identically under this rule and the legacy path-only
+ * rule; the portal's verifier accepts both while the rollout is in flight.
  * body is the raw request bytes (empty string for GET/none).
  *
  * A token bucket caps total write rate (PORTAL_MAX_WRITE_RPS). Command results
@@ -72,15 +76,16 @@ class PortalClient {
   /**
    * Compute the request signature.
    * @param {string} method
-   * @param {string} pathOnly  begins with /api/svc/...
+   * @param {string} signedPath  /api/svc/... path, plus '?' + raw query when
+   *                             a query is present (never a bare '?')
    * @param {string} ts        unix seconds (string)
    * @param {string} nonce     uuidv4
    * @param {string} body      raw body bytes ('' for none)
    * @returns {string} hex HMAC
    */
-  sign(method, pathOnly, ts, nonce, body) {
+  sign(method, signedPath, ts, nonce, body) {
     const bodyHash = crypto.createHash('sha256').update(body, 'utf8').digest('hex');
-    const base = `${method}\n${pathOnly}\n${ts}\n${nonce}\n${bodyHash}`;
+    const base = `${method}\n${signedPath}\n${ts}\n${nonce}\n${bodyHash}`;
     return crypto.createHmac('sha256', this.secret).update(base, 'utf8').digest('hex');
   }
 
@@ -108,9 +113,13 @@ class PortalClient {
 
     const ts = String(Math.floor(Date.now() / 1000));
     const nonce = crypto.randomUUID();
-    const sign = this.sign(method, pathOnly, ts, nonce, body);
-
     const url = new URL(pathOnly, this.base);
+    // Sign the query-aware path (pathname + '?' + raw query). url.search is ''
+    // for an absent or empty query, so an empty query never adds a bare '?' —
+    // and the existing query-less POST calls sign byte-identically to before.
+    const signedPath = url.search ? url.pathname + url.search : url.pathname;
+    const sign = this.sign(method, signedPath, ts, nonce, body);
+
     const headers = {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(body),

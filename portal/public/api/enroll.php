@@ -7,12 +7,23 @@
  * Body: { "enrollment_key": "...", "agent_uid": "GUID", "hostname": "...",
  *         "os_name": "...", "os_version": "...", "agent_version": "..." }
  * Returns: { ok, token, heartbeat_secs, rustdesk: { relay_host, relay_key } }
+ *
+ * Keys are stored HASHED at rest (migration 2026-07-22_enrollment_key_hashing.sql):
+ * enrollment_keys.key_value holds LOWER(SHA2(raw_key, 256)) — the presented raw key is
+ * hashed before lookup, so raw keys never persist in the database.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/realtime.php';
 require_once __DIR__ . '/../../lib/update.php';
 enforce_https();
+
+// Brute-force backstop: enrollment keys are 256-bit (unguessable), but failure floods still
+// cost DB work and log noise — throttle repeated REJECTED attempts per source IP. Counted from
+// the audit log (no new table); fail-OPEN on a DB hiccup so a logging problem never blocks
+// fleet enrollment.
+const ENROLL_FAIL_WINDOW_SECS = 600;
+const ENROLL_FAIL_MAX = 10;
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 
@@ -27,9 +38,23 @@ $ver      = mb_substr(trim((string)($in['agent_version'] ?? '')), 0, 32);
 if ($key === '' || !preg_match('/^[a-f0-9]{64}$/i', $key)) json_err('Invalid enrollment key');
 if (!preg_match('/^[0-9a-fA-F-]{36}$/', $uid)) json_err('Invalid agent_uid');
 
-// Validate the enrollment key.
+// Throttle repeated failures from this source BEFORE doing the lookup (see constants above).
+try {
+    $f = db()->prepare(
+        "SELECT COUNT(*) FROM audit_log
+          WHERE action = 'enroll' AND detail LIKE 'rejected%' AND ip = ?
+            AND created_at > (NOW() - INTERVAL " . ENROLL_FAIL_WINDOW_SECS . " SECOND)"
+    );
+    $f->execute([client_ip()]);
+    if ((int)$f->fetchColumn() >= ENROLL_FAIL_MAX) {
+        audit(null, null, 'enroll', 'rejected throttled host=' . $hostname);
+        json_err('Too many attempts', 429);
+    }
+} catch (PDOException $e) { /* fail-open: an audit-read hiccup must never block enrollment */ }
+
+// Validate the enrollment key — by its hash (see header note); the raw key is never stored.
 $stmt = db()->prepare('SELECT * FROM enrollment_keys WHERE key_value = ? AND is_active = 1');
-$stmt->execute([strtolower($key)]);
+$stmt->execute([hash('sha256', strtolower($key))]);
 $ek = $stmt->fetch();
 if (!$ek) {
     audit(null, null, 'enroll', 'rejected bad key host=' . $hostname);
@@ -69,6 +94,12 @@ if ($existing) {
     $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $ek['client_id'],
                     $kSite, $kTags, $existing['id']]);
     $agentId = (int)$existing['id'];
+    // Re-attaches count against the key too — they were previously uncounted, which made a
+    // quiet token takeover invisible. (A re-enroll overwrites auth_token_hash for a known
+    // agent_uid without any proof of the old token; counting + a distinct audit action below
+    // is the detection surface for that.)
+    $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ?')
+        ->execute([$ek['id']]);
 } else {
     $stmt = $pdo->prepare(
         'INSERT INTO agents (client_id, site, tags, agent_uid, auth_token_hash, hostname, display_name,
@@ -83,7 +114,7 @@ if ($existing) {
         ->execute([$ek['id']]);
 }
 
-audit(null, $agentId, 'enroll', 'host=' . $hostname);
+audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
 
 $rd = cfg('rustdesk', []);
 $resp = [

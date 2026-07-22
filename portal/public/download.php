@@ -100,12 +100,15 @@ if (!preg_match('/^[a-f0-9]{64}$/', $key)) {
     exit('Invalid or missing download key.');
 }
 
+// Keys are stored HASHED at rest (migration 2026-07-22_enrollment_key_hashing.sql): look the
+// deployment up by the hash of the presented key. The RAW key still arrives in the URL — and
+// the raw URL key (not anything from the DB) is what gets byte-patched into the MSI below.
 $stmt = db()->prepare(
     'SELECT k.*, c.name AS client_name FROM enrollment_keys k
        LEFT JOIN clients c ON c.id = k.client_id
       WHERE k.key_value = ? AND k.is_active = 1'
 );
-$stmt->execute([$key]);
+$stmt->execute([hash('sha256', $key)]);
 $dep = $stmt->fetch();
 
 if (!$dep) { http_response_code(404); exit('This download link is not valid or has been disabled.'); }

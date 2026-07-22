@@ -46,6 +46,13 @@ return [
     //
     // Leave 'legacy' until the immutable path is validated in production. Prompt 2 flips this.
     // 'legacy' remains available as a rollback during migration.
+    //
+    // ⚠ INOPERATIVE SINCE 2026-07-22 (enrollment-key hashing): keys are stored HASHED at rest
+    // (migration 2026-07-22_enrollment_key_hashing.sql), so the manifest endpoint can no longer
+    // recover the raw key it exists to serve and fails closed by hard gate. Do NOT flip 'mode'
+    // to 'immutable' — the flow cannot enroll. A redesign of the enrollment handoff (per-install
+    // enrollment capability) re-enables this path. 'legacy' is unaffected by the hashing change:
+    // the raw key arrives in the ?k= link itself and is looked up by its hash.
     'installer_delivery' => [
         'mode'                       => 'legacy',        // 'legacy' | 'immutable'
         'install_ticket_ttl_seconds' => 1800,            // install-ticket lifetime; HARD max 3600 (60 min)
@@ -115,12 +122,24 @@ return [
     //   SAFE to reset/revoke an auto-updated agent's token — on the next HTTP 401 it clears the token and
     //   re-enrolls with its real registry EnrollKey, which passes enroll.php's /^[a-f0-9]{64}$/i check (no
     //   manual reinstall from download.php needed).
+    // TRUST ANCHOR (required to enable): 'expected_sha256' pins the RELEASE hash of each template
+    // MSI. The portal NEVER advertises or serves an update whose on-disk bytes do not match the pin
+    // here — it fails closed (no directive, 404 on the pull). This is what makes a tampered/swapped
+    // installers/agent-template-*.msi harmless: the advertised hash is no longer self-computed over
+    // whatever file happens to be there. Compute the pin ONCE at template upload time, on known-good
+    // bytes:  sha256sum portal/installers/agent-template-<variant>.msi   (or `certutil -hashfile
+    // <file> SHA256` on Windows). Leave a variant '' to keep that variant unservable. Enabling
+    // auto-update without a valid pin for the active variant simply never advertises anything.
     'agent_update' => [
         'enabled'        => false,  // master gate; false = nobody updates
         'target_version' => '',     // version of the uploaded template, e.g. '1.1.2'; empty = nobody updates
         'variant'        => 'lite', // 'lite' | 'full' — which template MSI agents pull
         'fleet_wide'     => false,  // false = CANARY (only endpoints opted in via the agent page);
                                     // true = roll out to EVERY endpoint below target_version
+        'expected_sha256' => [
+            'lite' => '',           // 64-hex sha256 of agent-template-lite.msi (release-pinned)
+            'full' => '',           // 64-hex sha256 of agent-template-full.msi (release-pinned)
+        ],
     ],
 
     // --- Telemetry / time-series store (Phase 2) ---

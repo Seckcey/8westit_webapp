@@ -62,6 +62,32 @@ function client_ip(): string
     return $_SERVER['REMOTE_ADDR'] ?? '';
 }
 
+/**
+ * Emit baseline security headers for browser-facing responses. Wired into layout_header(),
+ * login.php/setup.php (which render their own <head>), and json_out().
+ *
+ * The CSP is deliberately pragmatic, not strict: the pages still carry ~10 inline <script>
+ * blocks and ~29 inline event handlers, so script-src needs 'unsafe-inline' until those are
+ * extracted (a nonce-based CSP is a separate refactor). Even so, this gains clickjacking
+ * protection (frame-ancestors / X-Frame-Options), MIME-sniffing, referrer scoping, and
+ * base-uri / form-action pinning at zero functional cost. All assets are same-origin and no
+ * external resources are loaded, which is what makes default-src 'self' viable at all.
+ *
+ * HSTS is emitted only when THIS request already arrived over HTTPS (browsers ignore the
+ * header on plaintext responses anyway — RFC 6797).
+ */
+function security_headers(): void
+{
+    if (headers_sent()) return;
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: same-origin');
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    if ($https) header('Strict-Transport-Security: max-age=31536000');
+}
+
 function audit(?int $userId, ?int $agentId, string $action, string $detail = ''): void
 {
     $stmt = db()->prepare(
@@ -79,6 +105,7 @@ function e(string $s): string
 function json_out($data, int $code = 200): void
 {
     http_response_code($code);
+    security_headers();
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode($data, JSON_UNESCAPED_SLASHES);
     exit;

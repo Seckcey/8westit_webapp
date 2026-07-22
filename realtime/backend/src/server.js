@@ -102,10 +102,19 @@ function createServer(overrides = {}) {
 
     if (pathOnly.startsWith('/internal/')) {
       return readBody(req, (body) => {
+        // Raw query exactly as it arrived on the wire: everything after the
+        // first '?' of the request target. Deliberately taken from req.url
+        // rather than url.search so the verifier signs the same undecoded,
+        // unre-encoded bytes the portal signed (e.g. agent_ids=42%2C43 stays
+        // %2C). A request target never contains a fragment, so the first '?'
+        // is always the query delimiter.
+        const qIdx = req.url.indexOf('?');
+        const rawQuery = qIdx === -1 ? '' : req.url.slice(qIdx + 1);
         const check = serviceSign.verify({
           secret: cfg.MILEPOST_SERVICE_SECRET,
           method: req.method,
           path: pathOnly,
+          rawQuery,
           body,
           headers: req.headers,
           windowSecs: cfg.SERVICE_REPLAY_WINDOW_SECS,

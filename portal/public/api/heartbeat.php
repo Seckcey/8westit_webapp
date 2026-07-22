@@ -34,6 +34,17 @@ $rdPass   = mb_substr(trim((string)($in['rustdesk_pass'] ?? '')), 0, 128);
 $rdVer    = mb_substr(trim((string)($in['rustdesk_version'] ?? '')), 0, 32);
 $publicIp = client_ip(); // trust the connection's source IP, not the body
 
+// Tech-phishing tripwire: a change to an already-provisioned RustDesk ID is unusual (reinstall
+// aside) and is exactly what a stolen agent token would push to steer a technician's "Remote
+// In" toward an attacker-controlled ID. Detection only — never blocked (legit reinstalls and
+// RustDesk re-provisioning change it too); review rustdesk_id_change rows in the audit log.
+if ($rdId !== ''
+    && (string)($agent['rustdesk_id'] ?? '') !== ''
+    && $rdId !== (string)$agent['rustdesk_id']) {
+    audit(null, (int)$agent['id'], 'rustdesk_id_change',
+          'old=' . (string)$agent['rustdesk_id'] . ' new=' . $rdId);
+}
+
 // RustDesk diagnostics blob: whitelist-sanitize to known scalar keys (the agent payload
 // is untrusted — never store raw bytes or non-scalar leaves that would break rendering)
 // and re-encode canonically. '' = not reported (older agent) -> keep prior value.

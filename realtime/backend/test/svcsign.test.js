@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const crypto = require('crypto');
-const { computeSign, verify, NonceStore, safeEqual } = require('../src/serviceSign');
+const { computeSign, signedPath, verify, NonceStore, safeEqual } = require('../src/serviceSign');
 
 const SECRET = 'b'.repeat(64);
 
@@ -81,4 +81,69 @@ test('a replayed nonce is rejected the second time', () => {
 test('safeEqual handles unequal lengths without throwing', () => {
   assert.strictEqual(safeEqual('abc', 'abcd'), false);
   assert.strictEqual(safeEqual('abc', 'abc'), true);
+});
+
+// ── Query-aware signed path (portal↔backend transition) ─────────────────────
+// The signed path is `pathname` for an empty query and `pathname + '?' +
+// rawQuery` otherwise. Signers use the new rule immediately; verify() accepts
+// the legacy path-only base as a fallback so either side can deploy first.
+
+function verifyPresence({ rawQuery, sign, ts, nonce, store }) {
+  return verify({
+    secret: SECRET,
+    method: 'GET',
+    path: '/internal/presence',
+    rawQuery,
+    body: '',
+    headers: {
+      'x-milepost-service': SECRET,
+      'x-milepost-timestamp': ts,
+      'x-milepost-nonce': nonce,
+      'x-milepost-sign': sign,
+    },
+    windowSecs: 300,
+    nonceStore: store || new NonceStore(300),
+  });
+}
+
+test('an empty query signs identically to the legacy path-only base', () => {
+  // Byte-compatibility anchor: with no query there is no bare '?' in the base,
+  // so the four query-less backend->portal POST calls are unchanged.
+  assert.strictEqual(signedPath('/internal/presence', ''), '/internal/presence');
+  assert.strictEqual(signedPath('/internal/presence?agent_ids=42', ''), '/internal/presence?agent_ids=42');
+  const ts = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  const legacy = computeSign(SECRET, 'POST', '/api/svc/job_result.php', ts, nonce, '{}');
+  const viaRule = computeSign(SECRET, 'POST', signedPath('/api/svc/job_result.php', ''), ts, nonce, '{}');
+  assert.strictEqual(viaRule, legacy);
+});
+
+test('a query-carrying request verifies against the new query-aware base', () => {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  const sign = computeSign(SECRET, 'GET', '/internal/presence?agent_ids=42,43', ts, nonce, '');
+  const res = verifyPresence({ rawQuery: 'agent_ids=42,43', sign, ts, nonce });
+  assert.strictEqual(res.ok, true);
+});
+
+test('transition: a legacy path-only signature is still accepted', () => {
+  // Covers the either-order deploy window; remove together with the fallback
+  // in verify() once both sides run the query-aware rule.
+  const ts = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  const legacySign = computeSign(SECRET, 'GET', '/internal/presence', ts, nonce, '');
+  const res = verifyPresence({ rawQuery: 'agent_ids=42,43', sign: legacySign, ts, nonce });
+  assert.strictEqual(res.ok, true);
+});
+
+test('a signature over the WRONG query is rejected (agent_ids tampered)', () => {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  // Signed for agent_ids=42,43 but the request carries 42,44: the new base
+  // mismatches, and the legacy path-only fallback cannot match either because
+  // the signature was computed over a query-carrying base.
+  const sign = computeSign(SECRET, 'GET', '/internal/presence?agent_ids=42,43', ts, nonce, '');
+  const res = verifyPresence({ rawQuery: 'agent_ids=42,44', sign, ts, nonce });
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(res.code, 'bad_signature');
 });

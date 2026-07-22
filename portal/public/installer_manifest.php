@@ -25,6 +25,17 @@ $deliveryCfg = id_delivery_config(cfg('installer_delivery'));
 if ($deliveryCfg['mode'] !== 'immutable') { $fail(); }        // dormant unless immutable mode is enabled
 if (!id_app_secret_ok(cfg('app_secret', ''))) { $fail(); }    // fail closed on an empty/weak/sample secret
 
+// ── HARD GATE (2026-07-22): immutable enrollment delivery is deliberately INOPERATIVE ─────────
+// Enrollment keys are now stored HASHED at rest (migration 2026-07-22_enrollment_key_hashing.sql),
+// so the raw key this endpoint exists to return is no longer recoverable from the database.
+// Serving the stored hash as the enrollment key would produce installers that can never enroll —
+// a silent break. The flow therefore fails closed here, BEFORE any ticket is honored, regardless
+// of config mode. Re-enabling requires the follow-up redesign of the enrollment handoff (a
+// purpose-locked, per-install enrollment capability instead of the static row key). The
+// verification code below is retained intact: it remains the reference implementation the
+// redesign builds on, and the repo guards continue to pin it.
+$fail();
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     foreach (id_no_store_headers() as $h) { header($h); }
     json_out(['ok' => false, 'error' => 'method not allowed'], 405);

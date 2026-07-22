@@ -8,17 +8,22 @@
  *
  * CRITICAL: this streams the template VERBATIM (readfile). Unlike download.php it does NOT
  * byte-patch the enrollment key in — any mutation would change the bytes and break the agent's
- * SHA-256 check against the hash resolve_agent_update() computed over this exact file.
+ * SHA-256 check against the RELEASE-PINNED hash (config 'agent_update.expected_sha256').
  *
- * KNOWN CAVEAT (fix-forward — see config.sample.php 'agent_update' for the full note):
- * because the template is unpatched, the MajorUpgrade rewrites HKLM\...\Agent\EnrollKey to the
- * build PLACEHOLDER. The agent keeps working (identity+token live in state.json), but if the
- * token is ever revoked/reset the agent's Enroll() retry would POST the placeholder key, which
- * enroll.php rejects — so a token reset AFTER an auto-update requires a manual reinstall via
- * download.php (which re-patches the real key). Do not silently rely on 401-recovery post-update.
+ * TRUST ANCHOR: bytes are served ONLY while they match that config pin (config.php lives
+ * outside the docroot and is never app-writable). This endpoint never self-computes a digest
+ * and trusts it — missing/invalid pin or a byte mismatch is a generic 404, audited. So a
+ * tampered installers/ tree alone can no longer push code to the fleet.
+ *
+ * EnrollKey across auto-update: the unpatched template carries the build placeholder key, but
+ * the MSI (1.1.6+) preserves an existing real registry EnrollKey (RegistrySearch/SetProperty —
+ * full story in config.sample.php 'agent_update'). It is therefore SAFE to reset/revoke an
+ * auto-updated agent's token: on the next HTTP 401 the agent re-enrolls with its preserved
+ * registry EnrollKey — no manual reinstall via download.php needed.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
+require_once __DIR__ . '/../../lib/update.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') json_err('GET required', 405);
@@ -33,6 +38,16 @@ if (!in_array($variant, ['lite', 'full'], true)) json_err('Invalid variant');
 
 $tpl = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';
 if (!is_file($tpl)) {
+    http_response_code(404);
+    exit('Update template not available.');
+}
+
+// Trust anchor: stream ONLY bytes matching the release-pinned hash from config. Missing/invalid
+// pin or a byte mismatch = the SAME generic 404 as above (no oracle about which check failed).
+$pin    = agent_update_pin($variant);
+$actual = $pin !== '' ? hash_file('sha256', $tpl) : false;
+if ($pin === '' || $actual === false || !hash_equals($pin, strtolower((string)$actual))) {
+    agent_update_pin_audit($variant, $pin === '' ? 'missing' : 'mismatch');
     http_response_code(404);
     exit('Update template not available.');
 }

@@ -199,9 +199,10 @@ function signedRequest(httpBase, method, pathOnly, bodyObj, secret = TEST_SECRET
   const ts = String(Math.floor(Date.now() / 1000));
   const nonce = crypto.randomUUID();
   const url = new URL(pathOnly, httpBase);
-  // PATH in the signature base is the pathname only (no query string), matching
-  // serviceSign.verify() on the server, which uses url.pathname.
-  const sign = serviceSign.computeSign(secret, method, url.pathname, ts, nonce, body);
+  // Sign like the (updated) portal does: the query-aware base — pathname plus
+  // '?' + the raw query when present (url.search is '' for an absent query, so
+  // query-less requests are byte-identical to the legacy path-only base).
+  const sign = serviceSign.computeSign(secret, method, url.pathname + url.search, ts, nonce, body);
   const opts = {
     method,
     hostname: url.hostname,
