@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.6.1";
+            return "1.7.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -62,6 +62,17 @@ namespace EightWest.Agent
         private DateTime _lastWingetScan = DateTime.MinValue;
         private bool _wingetEnabled = false;
         private int _wingetIntervalHours = 12;
+
+        // --- LAN discovery (Phase 5) --- advertised by the heartbeat "lan_scan" directive.
+        // The last-run marker is persisted (AgentState.LanLastScanAtUtc), unlike the
+        // patch/winget in-memory ones: a multi-hour scan interval must survive a service
+        // restart or every boot would re-sweep the LAN.
+        private bool _lanEnabled = false;
+        private int _lanIntervalHours = 6;
+        // Guards the background periodic sweep (a scan can take minutes: never run two
+        // concurrently, never stall the heartbeat loop). On-demand lan_scan jobs run
+        // through JobRunner.ExecGate like the other long jobs.
+        private volatile bool _lanScanBusy = false;
         private bool _rustConfigured = false;
         private DateTime _lastRustAttempt = DateTime.MinValue;
         // Guards the background RustDesk setup thread (install + verified provisioning can
@@ -108,6 +119,7 @@ namespace EightWest.Agent
                 _state = AgentState.Load();
                 PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                 WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
+                LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
                 Log.Info($"Agent {Version} starting. Portal={_cfg.PortalUrl}");
 
                 // Startup self-heal: if a prior update swapped the on-disk binary but the
@@ -363,6 +375,11 @@ namespace EightWest.Agent
                     if (_wingetEnabled && (DateTime.UtcNow - _lastWingetScan).TotalHours >= _wingetIntervalHours)
                         SendWingetScan();
 
+                    // LAN discovery (Phase 5): same directive-gated cadence as the patch/winget
+                    // scans, but a subnet sweep can take minutes — it runs on a BACKGROUND
+                    // thread so a dead segment never holds the heartbeat loop hostage.
+                    if (_lanEnabled && LanScanDue()) StartLanScan();
+
                     // Install + configure RustDesk in the background, retrying every 10 min
                     // until it's ready (first run downloads + silently installs it).
                     if (!_rustConfigured && (DateTime.UtcNow - _lastRustAttempt).TotalMinutes >= 10)
@@ -411,6 +428,13 @@ namespace EightWest.Agent
             var winget = resp.ContainsKey("winget") ? resp["winget"] as Dictionary<string, object> : null;
             _wingetEnabled = winget != null && winget.ContainsKey("enabled") && Convert.ToBoolean(winget["enabled"]);
             if (winget != null) _wingetIntervalHours = Math.Max(1, (int)Num(winget, "interval_hours", 12));
+
+            // Phase 5: a "lan_scan" directive present => LAN discovery is enabled; the agent
+            // sweeps its local /24 subnet(s) on its own timer and POSTs /api/lan_report.php.
+            // Absent (feature off / old portal) => no scans.
+            var lan = resp.ContainsKey("lan_scan") ? resp["lan_scan"] as Dictionary<string, object> : null;
+            _lanEnabled = lan != null && lan.ContainsKey("enabled") && Convert.ToBoolean(lan["enabled"]);
+            if (lan != null) _lanIntervalHours = Math.Max(1, (int)Num(lan, "interval_hours", 6));
 
             // Phase 2.1: "monitor_services" directive — policy-driven Windows-service watch list.
             // Overwritten every cycle (absent => empty), so removing a policy stops the sampling
@@ -635,6 +659,37 @@ namespace EightWest.Agent
                     continue;
                 }
 
+                // LAN discovery scan job (Phase 5): handled here in the Worker (which owns
+                // the API + LanScanner reporting), not in JobRunner. Runs on a BACKGROUND
+                // thread (patch_install model) — a sweep can take minutes and must never
+                // stall the heartbeat loop. MarkJobSeen FIRST for idempotency.
+                if (type == "lan_scan")
+                {
+                    if (id != 0) _state.MarkJobSeen(id);
+                    // An on-demand scan produces fresh data, so it also resets the periodic
+                    // timer (otherwise the next heartbeat would immediately re-sweep).
+                    _state.LanLastScanAtUtc = DateTime.UtcNow.ToString("o");
+                    SaveStateQuiet();
+                    int jobId = id;
+                    new Thread(() =>
+                    {
+                        JobResult lr;
+                        JobRunner.ExecGate.Wait();
+                        try { lr = new JobResult { Success = true, ExitCode = 0, Output = LanScanner.ScanAndReport(true) }; }
+                        catch (Exception ex) { lr = new JobResult { Success = false, ExitCode = -1, Output = "lan_scan error: " + ex.Message }; }
+                        finally { JobRunner.ExecGate.Release(); }
+                        try
+                        {
+                            new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
+                            { ["job_id"] = jobId, ["status"] = lr.Success ? "done" : "error", ["exit_code"] = lr.ExitCode, ["output"] = lr.Output });
+                        }
+                        catch (Exception ex) { Log.Warn("lan_scan result report failed: " + ex.Message); }
+                    })
+                    { IsBackground = true, Name = "LanScanJob" }.Start();
+                    Log.Info($"lan_scan job {id} started (background thread).");
+                    continue;
+                }
+
                 // RustDesk credential repair / controlled update (reliability fix). Both run on
                 // a BACKGROUND thread (service waits + a 24 MB download must never stall the
                 // heartbeat loop) and report honest results; neither ever logs the password.
@@ -718,6 +773,36 @@ namespace EightWest.Agent
                 Log.Info("winget scan reported.");
             }
             catch (Exception ex) { Log.Warn("winget scan/report failed: " + ex.Message); }
+        }
+
+        /// <summary>True when the periodic LAN scan is due (absent/unparseable marker =&gt; due now).</summary>
+        private bool LanScanDue()
+        {
+            DateTime last;
+            if (!DateTime.TryParse(_state.LanLastScanAtUtc, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out last))
+                last = DateTime.MinValue;
+            return (DateTime.UtcNow - last).TotalHours >= _lanIntervalHours;
+        }
+
+        /// <summary>
+        /// Kick the periodic LAN sweep on a background thread (RustDesk-setup model): the
+        /// marker is stamped BEFORE the thread starts so a crash mid-scan can't retrigger
+        /// a sweep every heartbeat, and _lanScanBusy makes overlapping sweeps impossible.
+        /// </summary>
+        private void StartLanScan()
+        {
+            if (_lanScanBusy) return;
+            _lanScanBusy = true;
+            _state.LanLastScanAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();
+            new Thread(() =>
+            {
+                try { LanScanner.ScanAndReport(false); }
+                catch (Exception ex) { Log.Warn("LAN scan/report failed: " + ex.Message); }
+                finally { _lanScanBusy = false; }
+            })
+            { IsBackground = true, Name = "LanScan" }.Start();
         }
 
         /// <summary>
@@ -971,7 +1056,7 @@ namespace EightWest.Agent
             return "";
         }
 
-        private static string LocalIp()
+        internal static string LocalIp()   // internal: LanScanner prefers the subnet containing this IP
         {
             try
             {

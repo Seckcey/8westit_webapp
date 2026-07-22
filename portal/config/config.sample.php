@@ -278,6 +278,19 @@ return [
         'scan_interval_hours' => 12,     // how often a supporting agent runs `winget upgrade`
     ],
 
+    // --- LAN discovery (PR 1: subnet scan + Wake-on-LAN) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false: agents receive no lan_scan
+    // heartbeat directive (so 1.7.0+ agents never scan), /api/lan_report.php accepts-but-ignores
+    // reports, and the Network page hides its Scan/Wake actions. NOTE: enabling asks every
+    // supporting agent to actively ping-sweep and TCP-probe its own /24 subnet(s) — enable
+    // deliberately, per the networks you manage. Wake-on-LAN itself never requires credentials:
+    // the portal queues a wol_send job to an ONLINE agent on the same /24, which broadcasts the
+    // magic packet. Push-deploy ('lan_deploy') is NOT this block — it is PR 2, separately gated.
+    'lan_discovery' => [
+        'enabled'             => false,  // master gate
+        'scan_interval_hours' => 6,      // how often a supporting agent scans its subnet(s) (1..72)
+    ],
+
     // --- Automation & self-healing (Phase 4) ---
     // TWO INDEPENDENT HARD KILL-SWITCHES — BOTH DEFAULT OFF, BOTH FAIL CLOSED (missing or malformed = off).
     // They gate two different execution paths and neither implies the other:

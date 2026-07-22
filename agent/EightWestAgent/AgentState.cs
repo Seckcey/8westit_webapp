@@ -96,6 +96,15 @@ namespace EightWest.Agent
         public string SelfHealRestartVersion { get; set; } = "";
         public string SelfHealRestartAtUtc { get; set; } = "";
 
+        /// <summary>
+        /// LAN discovery (Phase 5): when the last scan ran (ISO-8601 "o" round-trip
+        /// string, NOT a DateTime, to avoid JavaScriptSerializer's /Date()/ format —
+        /// the same convention as the update-backoff timestamps above). Persisted —
+        /// unlike the patch/winget in-memory markers — because the scan interval can be
+        /// many hours: an in-memory marker would re-sweep the LAN on every service restart.
+        /// </summary>
+        public string LanLastScanAtUtc { get; set; } = "";
+
         /// <summary>job_ids already executed (idempotency LRU). Oldest first.</summary>
         public List<int> SeenJobIds { get; set; } = new List<int>();
 
@@ -150,6 +159,8 @@ namespace EightWest.Agent
             if (s.RustDeskUpdateAtUtc == null) s.RustDeskUpdateAtUtc = "";
             if (s.RustDeskUpdateAttemptVersion == null) s.RustDeskUpdateAttemptVersion = "";
             if (s.RustDeskUpdateAttemptAtUtc == null) s.RustDeskUpdateAttemptAtUtc = "";
+            // Null-guard the LAN-scan marker (absent in pre-1.7.0 state.json).
+            if (s.LanLastScanAtUtc == null) s.LanLastScanAtUtc = "";
             // GRANDFATHER (agent upgrade path): a pre-1.6.0 state.json has a password but
             // no Applied flag. Do NOT re-apply or rotate it — mark it "legacy" so routine
             // check-ins keep reporting the same value and nothing mutates the endpoint.

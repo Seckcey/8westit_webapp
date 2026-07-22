@@ -32,6 +32,9 @@ namespace EightWest.Agent
                 case "cmd":        return RunShell("cmd.exe", "/Q /C \"" + EscapeForCmd(payload) + "\"", null);
                 case "restart":    return Restart();
                 case "message":    return ShowMessage(payload);
+                // LAN discovery (Phase 5): payload = the target MAC (any common form).
+                // lan_scan is NOT here — it needs the API/state, so it lives in Worker.DrainJobs.
+                case "wol_send":   return Wol.Send(payload);
                 default:           return new JobResult { Success = false, ExitCode = -1, Output = "Unknown job type: " + type };
             }
         }

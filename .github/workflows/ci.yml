@@ -315,7 +315,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 135 must pass)
+      - name: Run the assertion harness (all 208 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -330,8 +330,8 @@ jobs:
 
           # The harness prints its own count. Pin it: if an assertion is silently dropped, the count moves
           # and this fails, forcing a deliberate update rather than a quiet loss of coverage.
-          if (-not ($output -match 'ALL 135 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 135 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 208 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 208 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

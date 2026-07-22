@@ -19,6 +19,7 @@ require_once __DIR__ . '/../../lib/realtime.php';
 require_once __DIR__ . '/../../lib/update.php';
 require_once __DIR__ . '/../../lib/patch.php';
 require_once __DIR__ . '/../../lib/winget.php';
+require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
 enforce_https();
 
@@ -135,6 +136,13 @@ if (patch_enabled()) {
 // `winget upgrade` scans on its own timer. Absent = don't scan. Old agents ignore the unknown key.
 if (winget_enabled()) {
     $resp['winget'] = ['enabled' => true, 'interval_hours' => winget_scan_interval_hours()];
+}
+
+// LAN discovery directive (PR 1; off by default). Present => 1.7.0+ agents scan their own /24
+// subnet(s) on this cadence and POST results to /api/lan_report.php. Absent = never scan.
+// Old agents ignore this unknown key.
+if (lan_enabled()) {
+    $resp['lan_scan'] = ['enabled' => true, 'interval_hours' => lan_scan_interval_hours()];
 }
 
 // Service-monitoring directive (Phase 2.1): the device's EFFECTIVE policy may list Windows
