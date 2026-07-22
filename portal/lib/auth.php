@@ -8,6 +8,32 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/client_dashboard.php';
 
+/* ── 8 West ID suite SSO: minimal HS256 JWT verify (inlined so the portal has
+   no new lib file; the Phase 5.1 hermetic fixture copies lib files by name). ── */
+function suite_jwt_b64url_decode(string $data): string
+{
+    return base64_decode(strtr($data, '-_', '+/') . str_repeat('=', (4 - strlen($data) % 4) % 4));
+}
+
+/** Returns the payload array, or null on any failure (bad sig, expired, wrong issuer). */
+function suite_jwt_verify(string $token, string $secret, string $issuer): ?array
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) return null;
+    [$header, $body, $sig] = $parts;
+
+    $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
+    if (!hash_equals($expected, $sig)) return null;
+
+    $payload = json_decode(suite_jwt_b64url_decode($body), true);
+    if (!is_array($payload)) return null;
+    if (($payload['iss'] ?? '') !== $issuer) return null;
+    if (($payload['exp'] ?? 0) < time()) return null;
+    if (empty($payload['sub']) || empty($payload['email'])) return null;
+
+    return $payload;
+}
+
 function session_start_secure(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) return;
@@ -40,11 +66,78 @@ function current_user(): ?array
 function require_login(?string $returnTo = null): array
 {
     $u = current_user();
+    if (!$u && suite_sso_attempt()) {
+        $u = current_user();
+    }
     if (!$u) {
         header('Location: ' . client_dashboard_login_location($returnTo));
         exit;
     }
     return $u;
+}
+
+/**
+ * 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com).
+ *
+ * HARD-GATED on the DEFAULT-OFF 'suite_sso.enabled' kill-switch. When off,
+ * the suite cookie is ignored entirely and nothing below runs.
+ *
+ * Users are matched by username == email local-part (the portal has no email
+ * column; that is the suite convention). Unknown users are auto-provisioned
+ * from the token's claims — 8 West ID is the master user list. Roles map:
+ * owner/admin → admin; tech/readonly → tech. Agent token auth is untouched.
+ */
+function suite_sso_attempt(): bool
+{
+    if (!cfg('suite_sso.enabled')) return false;
+
+    $cookieName = (string)cfg('suite_sso.cookie_name', 'ewid_token');
+    $token = (string)($_COOKIE[$cookieName] ?? '');
+    if ($token === '') return false;
+
+    $claims = suite_jwt_verify(
+        $token,
+        (string)cfg('suite_sso.sso_secret', ''),
+        (string)cfg('suite_sso.issuer', 'https://id.8westit.com')
+    );
+    if ($claims === null) return false;
+    if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) return false;
+
+    $email = mb_strtolower(trim((string)($claims['email'] ?? '')));
+    $local = strstr($email, '@', true);
+    if ($local === false || $local === '') return false;
+
+    $stmt = db()->prepare('SELECT * FROM users WHERE username = ?');
+    $stmt->execute([mb_substr($local, 0, 64)]);
+    $user = $stmt->fetch();
+
+    if (!$user) {
+        $role = in_array($claims['8west:role'] ?? '', ['owner', 'admin'], true) ? 'admin' : 'tech';
+        $name = trim((string)($claims['name'] ?? $local));
+        $username = mb_substr($local, 0, 64);
+        // Keep the derived username unique if it collides with an unrelated account.
+        $suffix = 2;
+        $candidate = $username;
+        while (true) {
+            $chk = db()->prepare('SELECT 1 FROM users WHERE username = ?');
+            $chk->execute([$candidate]);
+            if (!$chk->fetch()) break;
+            $candidate = mb_substr($username, 0, 60) . $suffix;
+            $suffix++;
+        }
+        $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role) VALUES (?, ?, ?, ?)');
+        $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role]);
+        $user = ['id' => (int)db()->lastInsertId(), 'is_active' => 1];
+    }
+
+    if (!(int)$user['is_active']) return false;
+
+    session_start_secure();
+    session_regenerate_id(true);
+    $_SESSION['uid'] = (int)$user['id'];
+    db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([(int)$user['id']]);
+    audit((int)$user['id'], null, 'login', 'sso');
+    return true;
 }
 
 /** Require an authenticated admin; 403 for techs. */

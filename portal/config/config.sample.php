@@ -94,6 +94,19 @@ return [
     'service_secret'        => 'CHANGE_ME_64_HEX',
     'service_replay_window' => 300,                    // seconds; ±skew allowed on service calls
 
+    // --- 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false the portal ignores the
+    // suite cookie entirely (lib/auth.php suite_sso_attempt() returns immediately).
+    // 'sso_secret' must be byte-identical to the 8 West ID issuer secret; it lives only
+    // in server config. User mapping: username == email local-part; unknown users are
+    // auto-provisioned (8 West ID is the master user list). Roles: owner/admin → admin.
+    'suite_sso' => [
+        'enabled'     => false,
+        'issuer'      => 'https://id.8westit.com',
+        'sso_secret'  => 'CHANGE_ME_96_HEX',
+        'cookie_name' => 'ewid_token',
+    ],
+
     'realtime' => [
         'enabled'      => true,
         'backend_url'  => 'https://rt.8westit.com',    // portal -> backend /internal/* base

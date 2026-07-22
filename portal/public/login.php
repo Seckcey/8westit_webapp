@@ -9,7 +9,7 @@ $returnCandidate = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
     : ($_GET['return'] ?? null);
 $returnTo = safe_login_return_path($returnCandidate);
 
-if (current_user()) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
+if (current_user() || suite_sso_attempt()) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
 
 $error = '';
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
@@ -46,6 +46,7 @@ $csrf = csrf_token();
     <button class="btn-primary" type="submit">Sign in</button>
   </form>
   <p class="small" style="text-align:center;margin:14px 0 0"><a href="password_reset.php">Forgot password?</a></p>
+  <p class="small" style="text-align:center;margin:10px 0 0"><a href="https://id.8westit.com" rel="noopener">Continue with 8 West ID</a></p>
 </div>
 <script src="assets/js/analytics.js"></script>
 <script>
