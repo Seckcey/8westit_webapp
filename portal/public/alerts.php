@@ -32,6 +32,18 @@ layout_header('Alerts', $user);
     <?= $rcfg['severity'] === 'any' ? 'any severity' : 'critical alerts only' ?><?= count($rcfg['tiers']) > 0 ? ', escalating to ' . count($rcfg['tiers']) . ' additional recipient tier(s) as an alert ages' : '' ?>.
     Acknowledging an alert stops its reminders.
   <?php endif; ?>
+  <?php
+    // Effective offline-alert window, and WHERE it comes from — stated so a config.php override can
+    // never silently fight the built-in default (72 h, founder decision 2026-07-22). Read-only; a
+    // policy 'offline' rule can still override per-scope.
+    $offDef = (int)(alert_default_thresholds()['offline']['for_min'] ?? 4320);
+    $offCfg = (int)($alertsCfg['offline_after_min'] ?? 0);
+    $offEff = $offCfg > 0 ? $offCfg : $offDef;
+    $offSrc = $offCfg > 0 ? 'config.php override' : 'built-in default';
+    $offHuman = $offEff % 1440 === 0 ? ((int)($offEff / 1440) . ' day' . ($offEff === 1440 ? '' : 's'))
+              : ($offEff % 60 === 0 ? ((int)($offEff / 60) . ' h') : ($offEff . ' min'));
+  ?>
+  <br>A device is alerted as offline after <b><?= e($offHuman) ?></b> unseen (<?= e($offSrc) ?>; a policy rule can override per scope).
 </p>
 
 <div class="seg-switched" data-section="alerts">
