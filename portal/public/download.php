@@ -21,7 +21,8 @@ require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
 enforce_https();
 
-/** 64-char placeholder — MUST match $placeholder in agent/build-templates.ps1. (Legacy only.) */
+/** 64-char placeholder — MUST match $placeholder in agent/build-templates.ps1 and
+ *  patched_placeholder() in installer_patched.php. (Legacy only.) */
 function enroll_placeholder(): string
 {
     $base = '8WESTIT-ENROLLKEY-PLACEHOLDER-';

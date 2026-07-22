@@ -1,0 +1,161 @@
+<?php
+/**
+ * Milepost — LAN push-deploy (PR 2): config gate, deploy-credential crypto, and payload build.
+ *
+ * Independent kill-switch from lan_discovery: config `lan_deploy.enabled` (DEFAULT OFF,
+ * malformed = off). While off, the Network page hides every Deploy control and
+ * installer_patched.php refuses all requests.
+ *
+ * CREDENTIAL MODEL (approved design): an optional per-client deploy account lets pushes run
+ * unattended. Raw passwords are NEVER stored: secret_enc is AES-256-GCM under a key derived
+ * solely from app_secret (same trust class as the Phase 1D install tickets). Decryption happens
+ * in exactly one place — ld_cred_decrypt_for() — called ONLY by the api/jobs.php claim path,
+ * which injects the plaintext into the lan_deploy payload at claim time (in-memory; the jobs
+ * row persists just the cred_ref id). ld_cred_decrypt_for() also requires the cred's client to
+ * match the CLAIMING agent's client, so a cred can never leak across client boundaries through
+ * a forged/mis-scoped job.
+ *
+ * The lib is PDO-injected plumbing (mp_job_insert philosophy) apart from the config-only gate.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/bootstrap.php';
+
+/** Master kill-switch (config lan_deploy.enabled), independent of lan_discovery. */
+function lan_deploy_enabled(): bool
+{
+    $l = cfg('lan_deploy', []);
+    return is_array($l) && !empty($l['enabled']);
+}
+
+/** 64-char enrollment-key placeholder — MUST stay identical to download.php's
+ *  enroll_placeholder() and $placeholder in agent/build-templates.ps1. */
+function ld_placeholder(): string
+{
+    $base = '8WESTIT-ENROLLKEY-PLACEHOLDER-';
+    return $base . str_repeat('0', 64 - strlen($base));
+}
+
+/** Domain-separated AES key from app_secret (binary). Never logged, never stored. */
+function ld_key(): string
+{
+    return hash_hkdf('sha256', (string)cfg('app_secret', ''), 32, 'milepost:lan-deploy-creds:v1');
+}
+
+/** AES-256-GCM seal: returns iv(12) || tag(16) || ciphertext (binary). */
+function ld_encrypt(string $plaintext): string
+{
+    $iv = random_bytes(12);
+    $tag = '';
+    $ct = openssl_encrypt($plaintext, 'aes-256-gcm', ld_key(), OPENSSL_RAW_DATA, $iv, $tag, '', 16);
+    if ($ct === false || strlen($tag) !== 16) {
+        throw new RuntimeException('ld_encrypt: AES-GCM failed');
+    }
+    return $iv . $tag . $ct;
+}
+
+/** Open a sealed blob; null on any tamper/malformation (fail closed — never a wrong password). */
+function ld_decrypt(string $blob): ?string
+{
+    if (strlen($blob) < 29) return null;               // iv(12) + tag(16) + at least 1 byte ct
+    $iv  = substr($blob, 0, 12);
+    $tag = substr($blob, 12, 16);
+    $ct  = substr($blob, 28);
+    $pt = openssl_decrypt($ct, 'aes-256-gcm', ld_key(), OPENSSL_RAW_DATA, $iv, $tag);
+    return is_string($pt) ? $pt : null;
+}
+
+/** List a client's deploy credentials WITHOUT secrets (network.php admin card). */
+function ld_creds_for_client(PDO $pdo, int $clientId): array
+{
+    $s = $pdo->prepare(
+        'SELECT id, client_id, label, username, created_at FROM lan_deploy_creds
+         WHERE client_id = ? ORDER BY label'
+    );
+    $s->execute([$clientId]);
+    return $s->fetchAll();
+}
+
+/** All credentials, secrets excluded, grouped by client (network.php). */
+function ld_creds_all(PDO $pdo): array
+{
+    $byClient = [];
+    foreach ($pdo->query(
+        'SELECT id, client_id, label, username, created_at FROM lan_deploy_creds ORDER BY label'
+    )->fetchAll() as $r) {
+        $byClient[(int)$r['client_id']][] = $r;
+    }
+    return $byClient;
+}
+
+/** Store a new deploy credential (admin action). Returns the new id; throws on duplicate label. */
+function ld_cred_add(PDO $pdo, int $clientId, string $label, string $username, string $password, int $userId): int
+{
+    $label = mb_substr(trim($label), 0, 64);
+    $username = mb_substr(trim($username), 0, 128);
+    if ($clientId <= 0 || $label === '' || $username === '' || $password === '') {
+        throw new InvalidArgumentException('client, label, username, and password are all required');
+    }
+    $pdo->prepare(
+        'INSERT INTO lan_deploy_creds (client_id, label, username, secret_enc, created_by)
+         VALUES (?,?,?,?,?)'
+    )->execute([$clientId, $label, $username, ld_encrypt($password), $userId]);
+    return (int)$pdo->lastInsertId();
+}
+
+function ld_cred_delete(PDO $pdo, int $credId): void
+{
+    $pdo->prepare('DELETE FROM lan_deploy_creds WHERE id = ?')->execute([$credId]);
+}
+
+/**
+ * THE ONLY decryption path (see header): returns ['username'=>…,'password'=>…] or null.
+ * $claimingClientId must be the CLAIMING agent's client — a cred never crosses clients.
+ */
+function ld_cred_decrypt_for(PDO $pdo, int $credId, ?int $claimingClientId): ?array
+{
+    $s = $pdo->prepare('SELECT client_id, username, secret_enc FROM lan_deploy_creds WHERE id = ?');
+    $s->execute([$credId]);
+    $row = $s->fetch();
+    if (!$row) return null;
+    // NULL-safe: a NULL-client agent may not use any credential.
+    if ($claimingClientId === null || (int)$row['client_id'] !== $claimingClientId) return null;
+    $pw = ld_decrypt((string)$row['secret_enc']);
+    if ($pw === null) return null;
+    return ['username' => (string)$row['username'], 'password' => $pw];
+}
+
+/**
+ * Build the lan_deploy job payload (JSON). Carries NO plaintext credentials and NO raw
+ * enrollment key: creds ride by cred_ref (decrypted at claim), the MSI comes by ticket.
+ */
+function ld_build_payload(array $targets, string $msiUrl, string $msiTicket, string $sha256,
+                          ?int $credRef, bool $allowInteractive): string
+{
+    $clean = [];
+    foreach ($targets as $t) {
+        $t = trim((string)$t);
+        if (filter_var($t, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && !in_array($t, $clean, true)) {
+            $clean[] = $t;
+        }
+    }
+    $p = [
+        'targets'          => array_slice($clean, 0, 32),
+        'msi_url'          => $msiUrl,
+        'msi_ticket'       => $msiTicket,
+        'sha256'           => strtolower($sha256),
+        'allow_interactive' => $allowInteractive,
+    ];
+    if ($credRef !== null && $credRef > 0) $p['cred_ref'] = $credRef;
+    return json_encode($p, JSON_UNESCAPED_SLASHES);
+}
+
+/** Display-safe view of a lan_deploy payload for job lists (drops ticket + cred_ref values). */
+function ld_redact_payload(string $payload): string
+{
+    $p = json_decode($payload, true);
+    if (!is_array($p)) return 'lan_deploy';
+    $n = isset($p['targets']) && is_array($p['targets']) ? count($p['targets']) : 0;
+    return 'lan_deploy: ' . $n . ' target(s)'
+        . (!empty($p['cred_ref']) ? ' +stored creds' : '')
+        . (!empty($p['allow_interactive']) ? ' +console-prompt' : '');
+}

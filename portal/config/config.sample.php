@@ -291,6 +291,20 @@ return [
         'scan_interval_hours' => 6,      // how often a supporting agent scans its subnet(s) (1..72)
     ],
 
+    // --- LAN push-deploy (PR 2: silent agent install on discovered Windows machines) ---
+    // HARD KILL-SWITCH — DEFAULT OFF, INDEPENDENT of lan_discovery. While 'enabled' is false:
+    // the Network page hides all Deploy controls and installer_patched.php refuses every request
+    // (404). Enabling lets admins push-install the agent from the Network page: the portal queues
+    // a lan_deploy job to an online agent on the target /24 with a short-lived MSI ticket (never
+    // the raw enrollment key) and an optional cred_ref pointing at a stored deploy credential
+    // (AES-256-GCM, decrypted ONLY into the claiming agent's job response). Auth chain per target:
+    // agent identity -> stored credential -> one-time console prompt at the source computer.
+    // NOTE: the agent_update.expected_sha256 pin for the deployment's variant is REQUIRED — the
+    // portal refuses to build/serve a patched MSI whose template does not match its release pin.
+    'lan_deploy' => [
+        'enabled' => false,  // master gate
+    ],
+
     // --- Automation & self-healing (Phase 4) ---
     // TWO INDEPENDENT HARD KILL-SWITCHES — BOTH DEFAULT OFF, BOTH FAIL CLOSED (missing or malformed = off).
     // They gate two different execution paths and neither implies the other:

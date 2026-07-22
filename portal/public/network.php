@@ -18,11 +18,93 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/lan.php';
+require_once __DIR__ . '/../lib/lan_deploy.php';
+require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/jobs.php';
 enforce_https();
 $user = require_login();
 
 $lanOn = lan_enabled();
+$deployOn = lan_deploy_enabled();
+$isAdmin = ($user['role'] ?? '') === 'admin';
+
+/**
+ * Queue a lan_deploy job for one node or all compatible nodes on a /24 (admin action).
+ * Returns the typed flash ['ok'|'err', msg]. Everything is resolved server-side — targets,
+ * deployment, MSI ticket, patched-bytes hash, optional credential reference, and the live
+ * sender; the browser supplies only choices (never a payload, key, credential, or sender).
+ */
+function lan_deploy_queue(array $post, array $user): array
+{
+    $clientId = (int)($post['client_id'] ?? 0);
+    $s24 = (string)($post['s24'] ?? '');
+    if (!preg_match('/^\d{1,3}\.\d{1,3}\.\d{1,3}$/', $s24)) return ['err', 'Bad network.'];
+    $depId  = (int)($post['deployment_id'] ?? 0);
+    $credId = (int)($post['cred_id'] ?? 0);
+    $allowInteractive = !empty($post['allow_interactive']);
+
+    // Targets: the single posted node, or every deployable node on the network.
+    $targets = [];
+    if (!empty($post['target_node'])) {
+        $s = db()->prepare('SELECT ip, os_guess, is_online, matched_agent_id FROM lan_nodes WHERE id = ?');
+        $s->execute([(int)$post['target_node']]);
+        $n = $s->fetch();
+        if ($n && lan_node_deployable($n)) $targets[] = (string)$n['ip'];
+    } else {
+        $s = db()->prepare(
+            'SELECT ip, os_guess, is_online, matched_agent_id FROM lan_nodes
+             WHERE client_id <=> ? AND ip LIKE ? AND is_online = 1'
+        );
+        $s->execute([$clientId ?: null, $s24 . '.%']);
+        foreach ($s->fetchAll() as $n) { if (lan_node_deployable($n)) $targets[] = (string)$n['ip']; }
+    }
+    if (!$targets) return ['err', 'No deployable targets (need online Windows nodes without an agent).'];
+
+    // Deployment (enrollment key): must belong to this client and be usable right now.
+    $d = db()->prepare('SELECT * FROM enrollment_keys WHERE id = ? AND client_id <=> ?');
+    $d->execute([$depId, $clientId ?: null]);
+    $dep = $d->fetch() ?: null;
+    if (!id_row_is_valid($dep, time())) return ['err', 'Pick a valid, active deployment for that client.'];
+
+    // Optional credential: must belong to this client (the claim path re-verifies against the
+    // SENDER agent's client before decrypting).
+    if ($credId > 0) {
+        $c = db()->prepare('SELECT client_id FROM lan_deploy_creds WHERE id = ?');
+        $c->execute([$credId]);
+        $crow = $c->fetch();
+        if (!$crow || (int)$crow['client_id'] !== $clientId) return ['err', 'That credential does not belong to this client.'];
+    }
+
+    // Template + trust anchor + patched-bytes hash — the exact bytes installer_patched.php
+    // will serve (deterministic re-patch), so the agent's hash check anchors to the same pin.
+    $variant = ((int)($dep['bundle_rustdesk'] ?? 1) === 1) ? 'full' : 'lite';
+    $tpl = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';
+    $pin = agent_update_pin($variant);
+    $actual = ($pin !== '' && is_file($tpl)) ? hash_file('sha256', $tpl) : false;
+    if ($pin === '' || $actual === false || !hash_equals($pin, strtolower((string)$actual))) {
+        return ['err', 'Cannot deploy: the ' . $variant . ' template is missing or does not match its release pin (agent_update.expected_sha256).'];
+    }
+    $bytes = file_get_contents($tpl);
+    $pos = strpos($bytes, ld_placeholder());
+    if ($bytes === false || $pos === false) return ['err', 'The template is missing its enrollment-key placeholder.'];
+    $sha = hash('sha256', substr_replace($bytes, strtolower((string)$dep['key_value']), $pos, 64));
+
+    // Sender: an online, job-capable agent on the targets' own /24.
+    $sender = lan_wol_sender_for(db(), $clientId ?: null, $targets[0]);
+    if ($sender === null) return ['err', 'No online agent on ' . $s24 . '.0/24 to run the deployment.'];
+
+    $ticket = id_make_install_ticket(id_derive_subkey((string)cfg('app_secret', '')), (int)$dep['id'],
+        id_delivery_config(cfg('installer_delivery'))['install_ticket_ttl_seconds'], time());
+    $payload = ld_build_payload($targets,
+        rtrim((string)cfg('base_url', ''), '/') . '/installer_patched.php',
+        $ticket, $sha, $credId > 0 ? $credId : null, $allowInteractive);
+    $jid = mp_job_insert(db(), (int)$sender['id'], (int)$user['id'], 'lan_deploy', $payload);
+    audit((int)$user['id'], (int)$sender['id'], 'lan_deploy',
+        'targets=' . count($targets) . ' dep=' . (int)$dep['id'] . ($credId > 0 ? ' cred=stored' : '') . ' job#' . $jid);
+    return ['ok', 'Deploy queued for ' . count($targets) . ' machine(s) via ' . ($sender['hostname'] ?: ('agent #' . $sender['id']))
+        . ' — new computers appear on the Dashboard as they enroll.'];
+}
 
 // PRG: read + clear the typed flash. ['ok'|'err', msg] or null.
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
@@ -31,9 +113,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = (string)($_POST['action'] ?? '');
 
-    if (!$lanOn) {
-        $_SESSION['mp_flash'] = ['err', 'LAN discovery is disabled (lan_discovery.enabled in config).'];
-    } elseif ($action === 'scan_now') {
+    if ($action === 'scan_now') {
+        if (!$lanOn) { $_SESSION['mp_flash'] = ['err', 'LAN discovery is disabled (lan_discovery.enabled in config).']; }
+        else {
         // Queue a scan to an online agent — re-verified live (never trust a posted "online" claim).
         $aid = (int)($_POST['agent_id'] ?? 0);
         $a = db()->prepare('SELECT id, hostname, last_seen_at, heartbeat_secs FROM agents WHERE id = ? AND is_archived = 0');
@@ -46,7 +128,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             audit((int)$user['id'], (int)$sender['id'], 'lan_scan', 'job#' . $jid);
             $_SESSION['mp_flash'] = ['ok', 'Scan queued — results appear here within a couple of minutes.'];
         }
+        }
     } elseif ($action === 'wol_send') {
+        if (!$lanOn) { $_SESSION['mp_flash'] = ['err', 'LAN discovery is disabled (lan_discovery.enabled in config).']; }
+        else {
         $nid = (int)($_POST['node_id'] ?? 0);
         $n = db()->prepare('SELECT * FROM lan_nodes WHERE id = ?');
         $n->execute([$nid]);
@@ -66,6 +151,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 audit((int)$user['id'], (int)$sender['id'], 'wol_send', 'mac=' . $mac . ' node=' . $node['ip'] . ' job#' . $jid);
                 $_SESSION['mp_flash'] = ['ok', 'Wake packet queued for ' . $node['ip'] . ' via ' . ($sender['hostname'] ?: ('agent #' . $sender['id'])) . '.'];
             }
+        }
+        }
+    // ── PR 2: deploy credentials + push-deploy (ADMIN-only, destructive tier) ──────────────────
+    } elseif (in_array($action, ['cred_add', 'cred_delete', 'deploy'], true) && !$isAdmin) {
+        $_SESSION['mp_flash'] = ['err', 'Only admins can manage deploy credentials and push installations.'];
+    } elseif ($action === 'cred_add') {
+        try {
+            ld_cred_add(db(), (int)($_POST['client_id'] ?? 0), (string)($_POST['label'] ?? ''),
+                (string)($_POST['username'] ?? ''), (string)($_POST['password'] ?? ''), (int)$user['id']);
+            audit((int)$user['id'], null, 'lan_cred_add', 'client=' . (int)$_POST['client_id'] . ' label=' . mb_substr(trim((string)$_POST['label']), 0, 64));
+            $_SESSION['mp_flash'] = ['ok', 'Credential stored (encrypted). It is never shown again.'];
+        } catch (InvalidArgumentException $e) {
+            $_SESSION['mp_flash'] = ['err', $e->getMessage()];
+        } catch (PDOException $e) {
+            $_SESSION['mp_flash'] = ['err', 'A credential with that label already exists for this client.'];
+        }
+    } elseif ($action === 'cred_delete') {
+        ld_cred_delete(db(), (int)($_POST['cred_id'] ?? 0));
+        audit((int)$user['id'], null, 'lan_cred_delete', 'cred#' . (int)$_POST['cred_id']);
+        $_SESSION['mp_flash'] = ['ok', 'Credential deleted.'];
+    } elseif ($action === 'deploy') {
+        if (!$deployOn) {
+            $_SESSION['mp_flash'] = ['err', 'Push-deploy is disabled (lan_deploy.enabled in config).'];
+        } else {
+            $_SESSION['mp_flash'] = lan_deploy_queue($_POST, $user);
         }
     }
     header('Location: network.php'); exit;
@@ -97,6 +207,22 @@ if ($lanOn) {
     }
 }
 
+// PR 2 render data (admin-only surfaces): deployments + stored credentials per client.
+$depsByClient = [];
+$credsByClient = [];
+$allClients = [];
+if ($isAdmin && $deployOn) {
+    $allClients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
+    foreach (db()->query(
+        'SELECT id, client_id, label, site, bundle_rustdesk, expires_at FROM enrollment_keys
+         WHERE is_active = 1 ORDER BY label'
+    )->fetchAll() as $d) {
+        if (!empty($d['expires_at']) && strtotime($d['expires_at'] . ' UTC') < time()) continue;
+        $depsByClient[(int)$d['client_id']][] = $d;
+    }
+    $credsByClient = ld_creds_all(db());
+}
+
 $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
@@ -116,6 +242,52 @@ layout_header('Network', $user);
   <p class="muted">Nodes appear after an agent on that network finishes a scan (every
     <?= lan_scan_interval_hours() ?>h once it runs 1.7.0+, or sooner via a scheduled scan). The
     first scan happens on the agent's next heartbeat after the gate is enabled.</p>
+</section>
+<?php endif; ?>
+
+<?php if ($isAdmin && $deployOn): ?>
+<!-- PR 2: deploy credential store (admin-only; secrets are never re-displayed) -->
+<section class="card">
+  <h3>Deploy credentials</h3>
+  <p class="muted small">Optional per-client admin accounts for unattended push installs. Stored
+    AES-256-GCM-encrypted, decrypted only into a claiming agent's job — never shown again. With no
+    credential, the push tries the agent's own identity, then can prompt at the source computer.</p>
+  <form method="post" class="inline-form">
+    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="action" value="cred_add">
+    <label>Client
+      <select name="client_id" required>
+        <option value="">— choose —</option>
+        <?php foreach ($allClients as $c): ?><option value="<?= (int)$c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?>
+      </select>
+    </label>
+    <label>Label <input name="label" placeholder="domain admin" required maxlength="64"></label>
+    <label>Username <input name="username" placeholder="ACME\administrator" required maxlength="128"></label>
+    <label>Password <input name="password" type="password" required autocomplete="new-password"></label>
+    <button class="btn-sm btn-primary">Store credential</button>
+  </form>
+  <?php if ($credsByClient): ?>
+  <table class="grid" style="margin-top:10px">
+    <thead><tr><th>Client</th><th>Label</th><th>Username</th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($allClients as $c): foreach (($credsByClient[(int)$c['id']] ?? []) as $cr): ?>
+      <tr>
+        <td><?= e($c['name']) ?></td>
+        <td><?= e($cr['label']) ?></td>
+        <td><code><?= e($cr['username']) ?></code></td>
+        <td>
+          <form method="post" class="inline-form" onsubmit="return confirm('Delete this credential? Pushes using it will fail until a new one is stored.');">
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="cred_delete">
+            <input type="hidden" name="cred_id" value="<?= (int)$cr['id'] ?>">
+            <button class="btn-sm btn-ghost">Delete</button>
+          </form>
+        </td>
+      </tr>
+    <?php endforeach; endforeach; ?>
+    </tbody>
+  </table>
+  <?php endif; ?>
 </section>
 <?php endif; ?>
 
@@ -140,6 +312,38 @@ layout_header('Network', $user);
         <span class="muted small">no online agent on this network</span>
         <?php endif; ?>
       </div>
+      <?php
+      // PR 2 deploy surface (admin + gate + sender + something deployable + a deployment to use).
+      $nodeClient = (int)($nodes[0]['client_id'] ?? 0);
+      $deployables = array_values(array_filter($nodes, 'lan_node_deployable'));
+      $formId = 'dep-' . $nodeClient . '-' . preg_replace('/\D/', '', $s24);
+      $canDeployForm = $isAdmin && $deployOn && $sender !== null && $deployables && !empty($depsByClient[$nodeClient]);
+      if ($canDeployForm): ?>
+      <form method="post" class="inline-form lan-deploy-form" id="<?= e($formId) ?>"
+            onsubmit="return confirm('Push-install the Milepost agent on the target machine(s)? They enroll under this client. Runs from <?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>.');">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="deploy">
+        <input type="hidden" name="client_id" value="<?= $nodeClient ?>">
+        <input type="hidden" name="s24" value="<?= e($s24) ?>">
+        <label class="small muted">enroll under
+          <select name="deployment_id">
+            <?php foreach ($depsByClient[$nodeClient] as $d): ?>
+              <option value="<?= (int)$d['id'] ?>"><?= e($d['label'] . ($d['site'] !== '' ? ' · ' . $d['site'] : '')) ?><?= ((int)($d['bundle_rustdesk'] ?? 1) === 1) ? ' (full)' : ' (lite)' ?></option>
+            <?php endforeach; ?>
+          </select>
+        </label>
+        <label class="small muted">auth
+          <select name="cred_id">
+            <option value="0">identity → console prompt</option>
+            <?php foreach (($credsByClient[$nodeClient] ?? []) as $cr): ?>
+              <option value="<?= (int)$cr['id'] ?>"><?= e($cr['label']) ?> (<?= e($cr['username']) ?>)</option>
+            <?php endforeach; ?>
+          </select>
+        </label>
+        <label class="check small muted"><input type="checkbox" name="allow_interactive" checked> prompt at <?= e($sender['hostname'] ?: 'source') ?> if needed</label>
+        <button class="btn-sm btn-primary" name="target_all" value="1">Deploy to all (<?= count($deployables) ?>)</button>
+      </form>
+      <?php endif; ?>
       <table class="grid">
         <thead><tr><th></th><th>IP</th><th>MAC</th><th>Hostname</th><th>Type</th><th>Open ports</th><th>Last seen</th><th></th></tr></thead>
         <tbody>
@@ -162,6 +366,10 @@ layout_header('Network', $user);
                 <input type="hidden" name="node_id" value="<?= (int)$n['id'] ?>">
                 <button class="btn-sm btn-ghost">Wake</button>
               </form>
+              <?php endif; ?>
+              <?php if ($canDeployForm && lan_node_deployable($n)): ?>
+              <button class="btn-sm btn-ghost" form="<?= e($formId) ?>" name="target_node" value="<?= (int)$n['id'] ?>"
+                      title="Push-install the agent on <?= e($n['ip']) ?> using the form above">Deploy</button>
               <?php endif; ?>
             </td>
           </tr>
