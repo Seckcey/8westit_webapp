@@ -7,10 +7,6 @@
  * Body: { "enrollment_key": "...", "agent_uid": "GUID", "hostname": "...",
  *         "os_name": "...", "os_version": "...", "agent_version": "..." }
  * Returns: { ok, token, heartbeat_secs, rustdesk: { relay_host, relay_key } }
- *
- * Keys are stored HASHED at rest (migration 2026-07-22_enrollment_key_hashing.sql):
- * enrollment_keys.key_value holds LOWER(SHA2(raw_key, 256)) — the presented raw key is
- * hashed before lookup, so raw keys never persist in the database.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
@@ -52,9 +48,9 @@ try {
     }
 } catch (PDOException $e) { /* fail-open: an audit-read hiccup must never block enrollment */ }
 
-// Validate the enrollment key — by its hash (see header note); the raw key is never stored.
+// Validate the enrollment key.
 $stmt = db()->prepare('SELECT * FROM enrollment_keys WHERE key_value = ? AND is_active = 1');
-$stmt->execute([hash('sha256', strtolower($key))]);
+$stmt->execute([strtolower($key)]);
 $ek = $stmt->fetch();
 if (!$ek) {
     audit(null, null, 'enroll', 'rejected bad key host=' . $hostname);

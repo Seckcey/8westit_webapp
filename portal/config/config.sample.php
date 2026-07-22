@@ -46,13 +46,6 @@ return [
     //
     // Leave 'legacy' until the immutable path is validated in production. Prompt 2 flips this.
     // 'legacy' remains available as a rollback during migration.
-    //
-    // ⚠ INOPERATIVE SINCE 2026-07-22 (enrollment-key hashing): keys are stored HASHED at rest
-    // (migration 2026-07-22_enrollment_key_hashing.sql), so the manifest endpoint can no longer
-    // recover the raw key it exists to serve and fails closed by hard gate. Do NOT flip 'mode'
-    // to 'immutable' — the flow cannot enroll. A redesign of the enrollment handoff (per-install
-    // enrollment capability) re-enables this path. 'legacy' is unaffected by the hashing change:
-    // the raw key arrives in the ?k= link itself and is looked up by its hash.
     'installer_delivery' => [
         'mode'                       => 'legacy',        // 'legacy' | 'immutable'
         'install_ticket_ttl_seconds' => 1800,            // install-ticket lifetime; HARD max 3600 (60 min)

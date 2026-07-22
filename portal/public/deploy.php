@@ -18,12 +18,9 @@ $deployLink = static function (int $rowId, string $keyValue) use ($baseUrl, $imm
     return $baseUrl . '/download.php?k=' . $keyValue;
 };
 
-// PRG: read + clear the typed flash and the freshly-created key id + raw key stashed by the
-// last POST. The raw key survives the redirect ONLY via this one-shot session stash — the DB
-// holds just its hash (migration 2026-07-22), so the link can never be rebuilt later.
+// PRG: read + clear the typed flash and any freshly-created key id stashed by the last POST.
 $flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);          // ['ok'|'err', msg] or null
 $newKeyId = (int)($_SESSION['mp_deploy_newkey'] ?? 0); unset($_SESSION['mp_deploy_newkey']);
-$newKeyRaw = (string)($_SESSION['mp_deploy_newkey_value'] ?? ''); unset($_SESSION['mp_deploy_newkey_value']);
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
@@ -60,15 +57,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 'INSERT INTO enrollment_keys
                    (client_id, label, site, name_prefix, tags, bundle_rustdesk, expires_at, key_value)
                  VALUES (?,?,?,?,?,?,?,?)'
-            )->execute([$clientId, $label, $site, $prefix, $tags, $bundle, $expires, hash('sha256', $key)]);
+            )->execute([$clientId, $label, $site, $prefix, $tags, $bundle, $expires, $key]);
             // Capture the enrollment_keys id BEFORE audit() — audit() INSERTs into audit_log on the same
             // PDO connection, which would otherwise move lastInsertId() to the audit row.
             $newId = (int)db()->lastInsertId();
             audit((int)$user['id'], null, 'deploy_create', "client=$clientId site=$site bundle=$bundle");
-            // Stash the new key id AND the raw key so the post-redirect GET can render the
-            // ready card. The raw key exists only here — the DB stores just its hash above.
+            // Stash the new key id (not the value) so the post-redirect GET can re-fetch it for the ready card.
             $_SESSION['mp_deploy_newkey'] = $newId;
-            $_SESSION['mp_deploy_newkey_value'] = $key;
             $_SESSION['mp_flash'] = ['ok', 'Deployment created. Share the link or QR below.'];
         }
     } elseif ($action === 'toggle') {
@@ -83,8 +78,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 // GET: prepare the "Deployment ready" card for a freshly-created deployment. In immutable mode the link
-// is built from the row id (a share token), so the raw key is not needed at all; in legacy mode the raw
-// key comes from the one-shot session stash (show-once) — never from the DB, which holds only its hash.
+// is built from the row id (a share token), so the raw key is NOT fetched here at all; in legacy mode the
+// raw key is needed for the ?k= link.
 $newKey = '';
 $newReady = false;
 if ($newKeyId > 0) {
@@ -93,8 +88,10 @@ if ($newKeyId > 0) {
         $s->execute([$newKeyId]);
         $newReady = (bool)$s->fetchColumn();
     } else {
-        $newKey = $newKeyRaw;
-        $newReady = preg_match('/^[a-f0-9]{64}$/', $newKey) === 1;
+        $s = db()->prepare('SELECT key_value FROM enrollment_keys WHERE id=?');
+        $s->execute([$newKeyId]);
+        $newKey = (string)($s->fetchColumn() ?: '');
+        $newReady = ($newKey !== '');
     }
 }
 $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
@@ -121,7 +118,6 @@ layout_header('Agent Deployment', $user);
   <?php else: ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
      Download &amp; run the single <code>.msi</code> — it installs and auto-enrolls under the client. No extra steps.</p>
-  <p class="muted small"><strong>Shown once:</strong> this link is not recoverable afterwards (only the key's hash is stored). Save it now, or create a new deployment later.</p>
   <?php endif; ?>
   <p class="muted small">After the install finishes, the computer appears on your Dashboard within a minute.</p>
   <div class="deploy-share">
@@ -185,9 +181,7 @@ layout_header('Agent Deployment', $user);
     <thead><tr><th>Client</th><th>Site</th><th>Options</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($keys as $k):
-        // Only immutable-mode rows can render their link here (share tokens derive from the row
-        // id). Legacy-mode links embed the raw key, which the DB no longer holds (hash only) —
-        // they were shown once at creation and cannot be rebuilt.
+        $url = $deployLink((int)$k['id'], (string)$k['key_value']);
         $expd = !empty($k['expires_at']);
         $expired = $expd && strtotime($k['expires_at'] . ' UTC') < time(); ?>
       <tr class="<?= $k['is_active'] ? '' : 'row-off' ?>">
@@ -200,13 +194,9 @@ layout_header('Agent Deployment', $user);
           <?php if (!$k['is_active']): ?> · <span class="tag">disabled</span><?php endif; ?>
         </td>
         <td><?= (int)($k['use_count'] ?? 0) ?></td>
-        <?php if ($immutableDelivery): $url = $deployLink((int)$k['id'], ''); ?>
         <td><code class="key" id="u<?= (int)$k['id'] ?>"><?= e($url) ?></code>
             <button class="btn-sm btn-ghost" data-copy="u<?= (int)$k['id'] ?>">Copy</button></td>
         <td><button class="btn-sm btn-ghost qr-btn" data-url="<?= e($url) ?>">QR</button></td>
-        <?php else: ?>
-        <td colspan="2" class="muted small">link shown once at creation — create a new deployment for a new link</td>
-        <?php endif; ?>
         <td>
           <form method="post">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
