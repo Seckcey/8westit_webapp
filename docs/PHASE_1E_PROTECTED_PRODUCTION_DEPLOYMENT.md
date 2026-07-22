@@ -105,15 +105,22 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > presentation-only, `MP_ASSET_VER` → `20260721a`; deploy `29874695917` `DEPLOY OK`, 2026-07-21) is now
 > **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-16 release
-> (PR #128 — outbound-email verify path: admin-only `email_test.php` delivery check + Microsoft 365 SMTP
-> recipe in `config.sample.php`; no CSS/JS, no schema, no new gate) advanced production to accepted
-> SHA **`bd8e78f9b61084292657e928744e100226f52b69`** — protected deployment run **`29877646122`**
-> (`DEPLOY OK`, 2026-07-21, founder-dispatched with `expected_current_sha=b6e66522…` after the fail-closed
-> gate correctly REFUSED a truncated-SHA dispatch, run `29877328570`); `config.php` was untouched by the
-> workflow, no workflow migration was selected, and no rollback occurred. **The next production deployment
-> must therefore use
-> `expected_current_sha=bd8e78f9b61084292657e928744e100226f52b69`.**
+> The round-16 release `bd8e78f9b61084292657e928744e100226f52b69` (PR #128 — outbound-email verify path,
+> `email_test.php`; deploy `29877646122` `DEPLOY OK`, 2026-07-21, after the fail-closed gate correctly
+> REFUSED a truncated-SHA dispatch, run `29877328570`) and the round-17 release
+> `9ca9124270c74e56393f093c418acd2e46db6d25` (PR #130 — mailer errors carry the full SMTP response text;
+> deploy `29883791263` `DEPLOY OK`, 2026-07-22) are now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-18 release
+> (PR #131 — Microsoft Graph mail delivery: OAuth app-only `alerts.graph` transport preferred, SMTP kept as
+> fallback; no schema, endpoint, or gate change) advanced production to accepted SHA
+> **`b65eeb3c8d4108cec26de850b1e662757eaa61ee`** — founder-dispatched protected deployment run
+> **`29884567878`** (`DEPLOY OK`, 2026-07-22); `config.php` was untouched by the workflow, no workflow
+> migration was selected, and no rollback occurred. (Separately the same day, founder-executed via SSH with
+> a deploy-state backup: `alerts.graph` credentials were added to production `config.php` by the staged
+> fail-closed script, and outbound email was verified end-to-end from `/email_test.php`.) **The next
+> production deployment must therefore use
+> `expected_current_sha=b65eeb3c8d4108cec26de850b1e662757eaa61ee`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a

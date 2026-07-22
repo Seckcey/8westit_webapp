@@ -58,7 +58,7 @@ mobile-UX guard green.
   chevron with light/dark variants, consistent height/weight/hover, sensible per-select widths,
   full-width stacking ≤780px). Markup, values, and the cascading JS are unchanged.
 
-## 5. Outbound email / SMTP setup (functional — prerequisite for #6 and alert emails) — CODE DONE (2026-07-21); production config is a founder step
+## 5. Outbound email / SMTP setup (functional — prerequisite for #6 and alert emails) — DONE 2026-07-22: VERIFIED WORKING in production via Microsoft Graph
 
 (Added 2026-07-21.) The portal has a hand-rolled mailer but production has no working outbound email
 configured, so it can't send anything. Stand up SMTP delivery (server-side `config.php` SMTP settings —
@@ -95,6 +95,14 @@ keys/creds stay server-side in gitignored `config.php`.
   was exposed base64-encoded in a debugging transcript on 2026-07-21; with Graph, no mailbox
   password is stored in config at all). Recommended hardening follow-up: an Exchange
   `ApplicationAccessPolicy` scoping the app to the one mailbox.
+- **VERIFIED WORKING 2026-07-22:** round-18 (`b65eeb3…`, deploy `29884567878`) live; founder ran the
+  staged `set-graph-config.sh` (an initial paste of the client-secret *ID* instead of its *value*
+  produced `AADSTS7000215` and was fixed with a fresh secret) and the `/email_test.php` send
+  succeeded via Graph. Outbound email is operational. Still open: mailbox password rotation (the
+  exposed credential is no longer used by Milepost but should still be changed), the optional
+  `ApplicationAccessPolicy` hardening, the client-secret expiry (~24 months — set a renewal
+  reminder), and the separate founder decision to turn on alert emails (`alerts.email_to` +
+  the lifecycle deferred at v1.0). #6 (forgot password) is now unblocked.
 
 ## 6. "Forgot password" on the sign-in page (functional — depends on #5)
 
