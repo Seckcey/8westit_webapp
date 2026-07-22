@@ -115,17 +115,29 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > delivery; deploy `29884567878` `DEPLOY OK`, 2026-07-22; `alerts.graph` credentials then added via the
 > staged fail-closed script and outbound email verified from `/email_test.php`) is now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-19 release
-> (PRs #133 + #134 + #135 — 72-hour offline-alert window; Mac-only device dashboard with the Windows
-> actions refused server-side; self-service forgot-password with stateless single-use tokens) advanced
-> production to accepted SHA **`fef19dbf99b32fa60215db64a972e2bdd4dfb853`** — founder-dispatched
-> protected deployment run **`29886689009`** (`DEPLOY OK`, 2026-07-22); a duplicate dispatch
-> (`29886813115`) was then correctly REFUSED by the state gate ("state != expected_current" — evidence the
-> gate prevents double-applies). `config.php` was untouched by the workflow, no workflow migration was
-> selected, and no rollback occurred. (Separately the same night, founder-executed with a users-table
-> backup: the `2026-07-22_user_email.sql` additive migration was applied and the forgot-password flow
-> verified end-to-end in production.) **The next production deployment must therefore use
-> `expected_current_sha=fef19dbf99b32fa60215db64a972e2bdd4dfb853`.**
+> The round-19 release `fef19dbf99b32fa60215db64a972e2bdd4dfb853` (PRs #133 + #134 + #135 — 72-hour
+> offline-alert window; Mac-only device dashboard with the Windows actions refused server-side;
+> self-service forgot-password with stateless single-use tokens; deploy `29886689009` `DEPLOY OK`,
+> 2026-07-22; a duplicate dispatch `29886813115` correctly REFUSED by the state gate; the
+> `2026-07-22_user_email.sql` migration applied founder-executed after a users-table backup and the
+> reset flow verified end-to-end) is now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-20 batch
+> (PRs #137–#141 — security-hardening batch (self-update trust anchor, RBAC, security headers, svc
+> query-signing); LAN discovery + Wake-on-LAN with agent 1.7.0; the WoL device-page follow-up; LAN
+> push-deploy with agent 1.8.0; and the sticky canary-opt-in incident fix) advanced production to
+> accepted SHA **`ec861b49e67b4f5515344a9c476dbc56156f882a`** — founder-dispatched protected deployment
+> runs **`29915320558`**, **`29925366553`**, **`29936650352`**, **`29942402897`**, and **`29944156779`**
+> (all `DEPLOY OK`, 2026-07-22), each preceded by a read-only `AUDIT OK` (`29915244801`, `29925078807`,
+> `29936519899`, `29942337462`, `29944105590`). `config.php` was untouched by the workflow, no workflow
+> migration was selected, and no rollback occurred. (Separately the same day, founder-executed via SSH
+> with mysqldump backups of the jobs table: the `2026-07-23_lan_discovery.sql` and
+> `2026-07-23_lan_deploy.sql` additive migrations were applied and verified; the 1.7.0 and 1.8.0
+> template MSIs were hand-placed and SHA-256-verified byte-identical; `config.php` was edited by staged
+> lint-checked scripts for the agent_update targets/pins and the LAN gates; and the four stale
+> canary-opt-in flags behind the incident were cleared — all satisfied.) **The next production
+> deployment must therefore use
+> `expected_current_sha=ec861b49e67b4f5515344a9c476dbc56156f882a`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
