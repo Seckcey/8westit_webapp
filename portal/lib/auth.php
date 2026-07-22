@@ -59,7 +59,45 @@ function current_user(): ?array
         $stmt->execute([$_SESSION['uid']]);
         $user = $stmt->fetch() ?: null;
     }
+    if ($user) suite_sso_refresh_claims();
     return $user;
+}
+
+/**
+ * Verify the 8 West ID suite cookie and return its claims (or null).
+ * Shared by suite_sso_attempt() and suite_sso_refresh_claims().
+ */
+function suite_sso_claims(): ?array
+{
+    $sso = cfg('suite_sso', []);
+    if (!is_array($sso) || empty($sso['enabled'])) return null;
+    $token = (string)($_COOKIE[(string)($sso['cookie_name'] ?? 'ewid_token')] ?? '');
+    if ($token === '') return null;
+    return suite_jwt_verify(
+        $token,
+        (string)($sso['sso_secret'] ?? ''),
+        (string)($sso['issuer'] ?? 'https://id.8westit.com')
+    );
+}
+
+/**
+ * Suite-wide settings sync: when the 8 West ID token changes (theme/avatar
+ * updated at id.8westit.com), refresh the session copies. Render uses them
+ * to apply the theme and show the central avatar. Cheap: one HMAC per request.
+ */
+function suite_sso_refresh_claims(): void
+{
+    $claims = suite_sso_claims();
+    if ($claims === null) return;
+    $etag = $claims['sub'] . '|' . ($claims['8west:theme'] ?? '') . '|' . ($claims['8west:avatar'] ?? '') . '|' . ($claims['exp'] ?? '');
+    if (($_SESSION['suite_claims_etag'] ?? '') === $etag) return;
+    $_SESSION['suite_claims_etag'] = $etag;
+    $_SESSION['suite_theme'] = in_array($claims['8west:theme'] ?? '', ['dark', 'light', 'system'], true)
+        ? $claims['8west:theme'] : 'system';
+    $_SESSION['suite_avatar'] = is_string($claims['8west:avatar'] ?? null) ? $claims['8west:avatar'] : null;
+    $email = (string)($claims['email'] ?? '');
+    $local = strstr($email, '@', true);
+    $_SESSION['suite_avatar_username'] = $local === false ? '' : mb_strtolower($local);
 }
 
 /** Redirect to login if not authenticated. Returns the user row otherwise. */
@@ -89,18 +127,7 @@ function require_login(?string $returnTo = null): array
  */
 function suite_sso_attempt(): bool
 {
-    $sso = cfg('suite_sso', []);
-    if (!is_array($sso) || empty($sso['enabled'])) return false;
-
-    $cookieName = (string)($sso['cookie_name'] ?? 'ewid_token');
-    $token = (string)($_COOKIE[$cookieName] ?? '');
-    if ($token === '') return false;
-
-    $claims = suite_jwt_verify(
-        $token,
-        (string)($sso['sso_secret'] ?? ''),
-        (string)($sso['issuer'] ?? 'https://id.8westit.com')
-    );
+    $claims = suite_sso_claims();
     if ($claims === null) return false;
     if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) return false;
 
