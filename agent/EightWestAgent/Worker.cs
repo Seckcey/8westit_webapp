@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.7.0";
+            return "1.8.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -120,6 +120,7 @@ namespace EightWest.Agent
                 PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                 WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
                 LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
+                LanDeployer.Init(_cfg.PortalUrl, () => _state.AuthToken);    // lan_deploy: msi_url host pin (token deliberately unused)
                 Log.Info($"Agent {Version} starting. Portal={_cfg.PortalUrl}");
 
                 // Startup self-heal: if a prior update swapped the on-disk binary but the
@@ -687,6 +688,35 @@ namespace EightWest.Agent
                     })
                     { IsBackground = true, Name = "LanScanJob" }.Start();
                     Log.Info($"lan_scan job {id} started (background thread).");
+                    continue;
+                }
+
+                // LAN push-deploy job (Phase 5 PR 2): same model as lan_scan — handled here in
+                // the Worker (owns the API), NOT in JobRunner; MarkJobSeen FIRST for
+                // idempotency; a multi-target deploy can run for tens of minutes, so it runs
+                // on a BACKGROUND thread under the shared ExecGate and the heartbeat loop
+                // keeps breathing; the honest per-target result is POSTed via /api/jobs.php.
+                // LanDeployer.Run never throws and never emits credentials in its output.
+                if (type == "lan_deploy")
+                {
+                    if (id != 0) _state.MarkJobSeen(id);
+                    int jobId = id; string dpayload = payload;
+                    new Thread(() =>
+                    {
+                        JobResult dr;
+                        JobRunner.ExecGate.Wait();
+                        try { dr = LanDeployer.Run(dpayload); }
+                        catch (Exception ex) { dr = new JobResult { Success = false, ExitCode = -1, Output = "lan_deploy error: " + ex.Message }; }
+                        finally { JobRunner.ExecGate.Release(); }
+                        try
+                        {
+                            new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
+                            { ["job_id"] = jobId, ["status"] = dr.Success ? "done" : "error", ["exit_code"] = dr.ExitCode, ["output"] = dr.Output });
+                        }
+                        catch (Exception ex) { Log.Warn("lan_deploy result report failed: " + ex.Message); }
+                    })
+                    { IsBackground = true, Name = "LanDeployJob" }.Start();
+                    Log.Info($"lan_deploy job {id} started (background thread).");
                     continue;
                 }
 

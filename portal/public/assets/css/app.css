@@ -615,3 +615,6 @@ div.mp-sticky-actions{padding:12px 0;border-top:1px solid var(--line)}
 .lan-net{margin-top:18px}
 .lan-net-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
 .lan-net-head h4{margin:0}
+.lan-net-head{flex-wrap:wrap}
+.lan-deploy-form{width:100%;margin:4px 0 6px;padding:10px 12px;background:var(--mist);border-radius:var(--r-md);gap:10px}
+.lan-deploy-form select{max-width:220px}

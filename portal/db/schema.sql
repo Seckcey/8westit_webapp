@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   job_type     ENUM('powershell','cmd','restart','message','rustdesk_refresh',
                     'patch_scan','patch_install','patch_rollback',
                     'winget_scan','winget_install','rustdesk_update',
-                    'lan_scan','wol_send') NOT NULL DEFAULT 'powershell',
+                    'lan_scan','wol_send','lan_deploy') NOT NULL DEFAULT 'powershell',
   payload      MEDIUMTEXT NOT NULL DEFAULT '',
   status       ENUM('queued','running','done','error','expired') NOT NULL DEFAULT 'queued',
   exit_code    INT NULL,
@@ -161,6 +161,28 @@ CREATE TABLE IF NOT EXISTS lan_nodes (
     REFERENCES agents(id) ON DELETE CASCADE,
   CONSTRAINT fk_lan_matched FOREIGN KEY (matched_agent_id)
     REFERENCES agents(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- --------------------------------------------------------
+-- LAN push-deploy (PR 2): optional per-client deploy credentials. secret_enc is
+-- AES-256-GCM (iv || tag || ciphertext) under an app_secret-derived key; raw
+-- passwords are never stored and decryption happens ONLY into the lan_deploy
+-- claim response (api/jobs.php). See migration 2026-07-23_lan_deploy.sql.
+-- --------------------------------------------------------
+CREATE TABLE IF NOT EXISTS lan_deploy_creds (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  client_id   INT UNSIGNED NOT NULL,
+  label       VARCHAR(64)  NOT NULL DEFAULT '',
+  username    VARCHAR(128) NOT NULL DEFAULT '',
+  secret_enc  VARBINARY(512) NOT NULL,
+  created_by  INT UNSIGNED NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_lan_cred_client_label (client_id, label),
+  CONSTRAINT fk_lan_cred_client FOREIGN KEY (client_id)
+    REFERENCES clients(id) ON DELETE CASCADE,
+  CONSTRAINT fk_lan_cred_user FOREIGN KEY (created_by)
+    REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- --------------------------------------------------------

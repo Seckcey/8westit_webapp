@@ -223,3 +223,14 @@ function lan_agent_mac(array $agentRow, $inventory): string
     }
     return $fallback;
 }
+
+/**
+ * Is a discovered node a push-deploy target? Online, looks like Windows (SMB/RDP), and NOT
+ * already Milepost-managed. PURE (used by network.php render + deploy queue).
+ */
+function lan_node_deployable(array $node): bool
+{
+    return !empty($node['is_online'])
+        && empty($node['matched_agent_id'])
+        && in_array((string)($node['os_guess'] ?? ''), ['windows', 'windows?'], true);
+}

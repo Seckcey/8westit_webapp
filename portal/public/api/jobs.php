@@ -10,6 +10,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/tools.php';
+require_once __DIR__ . '/../../lib/lan_deploy.php';   // lan_deploy claim-time cred injection (GET)
 enforce_https();
 
 $agent  = require_agent();
@@ -18,21 +19,22 @@ $pdo    = db();
 
 if ($method === 'GET') {
     // Expire jobs that have been running too long without a result. Long-running installs
-    // (patch_install / patch_rollback / winget_install / rustdesk_update) legitimately take much
-    // longer than a shell command — WUA download+install, a winget upgrade, or a hash-verified
-    // RustDesk reinstall can run tens of minutes — so they get a 90-minute grace; everything else
-    // keeps the 15-minute cutoff. A late but real result is still accepted by the POST branch
-    // below even after a job is marked "expired".
+    // (patch_install / patch_rollback / winget_install / rustdesk_update / lan_deploy)
+    // legitimately take much longer than a shell command — WUA download+install, a winget
+    // upgrade, a hash-verified RustDesk reinstall, or an SMB push + remote MSI install can run
+    // tens of minutes — so they get a 90-minute grace; everything else keeps the 15-minute
+    // cutoff. A late but real result is still accepted by the POST branch below even after a
+    // job is marked "expired".
     $pdo->prepare(
         'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type IN ("patch_install","patch_rollback","winget_install","rustdesk_update")
+           AND job_type IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy")
            AND picked_at < (NOW() - INTERVAL 90 MINUTE)'
     )->execute([$agent['id']]);
     $pdo->prepare(
         'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update")
+           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy")
            AND picked_at < (NOW() - INTERVAL 15 MINUTE)'
     )->execute([$agent['id']]);
 
@@ -51,6 +53,27 @@ if ($method === 'GET') {
     $upd = $pdo->prepare('UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"');
     $upd->execute([$job['id']]);
     if ($upd->rowCount() === 0) json_out(['ok' => true, 'job' => null]); // raced; try next poll
+
+    // lan_deploy (PR 2): decrypt the referenced deploy credential INTO the claim response —
+    // in-memory only; the jobs row persists just the cred_ref id, never a password. The cred's
+    // client must match the claiming agent's client or decryption refuses. If the job names a
+    // cred we cannot deliver, error it honestly (operator re-queues) rather than send the agent
+    // out with silently weaker auth than intended.
+    if ($job['job_type'] === 'lan_deploy') {
+        $p = json_decode((string)$job['payload'], true);
+        if (is_array($p) && !empty($p['cred_ref'])) {
+            $cred = ld_cred_decrypt_for($pdo, (int)$p['cred_ref'],
+                $agent['client_id'] !== null ? (int)$agent['client_id'] : null);
+            if ($cred === null) {
+                $pdo->prepare('UPDATE jobs SET status="error", finished_at=NOW(), output=? WHERE id=? AND status="running"')
+                    ->execute(['lan_deploy aborted: stored credential unavailable (deleted, rotated key, or client mismatch). Re-queue with valid credentials.', $job['id']]);
+                audit(null, (int)$agent['id'], 'lan_deploy_cred_fail', 'job#' . (int)$job['id']);
+                json_out(['ok' => true, 'job' => null]);
+            }
+            $p['creds'] = $cred;
+            $job['payload'] = json_encode($p, JSON_UNESCAPED_SLASHES);
+        }
+    }
 
     json_out(['ok' => true, 'job' => [
         'id'       => (int)$job['id'],

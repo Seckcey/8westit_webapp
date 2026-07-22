@@ -541,6 +541,182 @@ namespace EightWest.Agent.Tests
             var lanNormState = AgentState.NormalizeLoaded(new AgentState { LanLastScanAtUtc = null });
             Assert(lanNormState.LanLastScanAtUtc == "", "a null LAN-scan marker (pre-1.7.0 state.json) is repaired on load");
 
+            Console.WriteLine("== Phase 5 lan_deploy: payload validation (fail closed) ==");
+            var deployPortal = "https://support.8westit.com";
+            var deploySha = new string('a', 64);
+            var deployFields = "\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/installer_patched.php\"," +
+                               "\"msi_ticket\":\"tok\",\"sha256\":\"" + deploySha + "\"";
+            Func<string, string> dj = fields => "{" + fields + "}";
+            LanDeployer.DeployPayload pl; List<string> inv; string perr;
+            Assert(!LanDeployer.TryParsePayload("not json", deployPortal, out pl, out inv, out perr) && perr.Length > 0,
+                "bad JSON is rejected with a clear error");
+            Assert(!LanDeployer.TryParsePayload("[1,2]", deployPortal, out pl, out inv, out perr),
+                "a JSON array is not a payload object");
+            Assert(!LanDeployer.TryParsePayload(dj("\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr) && perr.Contains("targets"),
+                "missing targets rejected");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":\"192.168.0.51\",\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr),
+                "a bare-string targets is not an array (fail closed)");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr),
+                "an empty targets array rejected");
+            var t33 = string.Join(",", Enumerable.Range(1, 33).Select(i => "\"10.0.0." + i + "\""));
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[" + t33 + "],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr),
+                "33 targets rejected (cap is 32)");
+            var t32 = string.Join(",", Enumerable.Range(1, 32).Select(i => "\"10.0.0." + i + "\""));
+            Assert(LanDeployer.TryParsePayload(dj("\"targets\":[" + t32 + "],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr) && pl.Targets.Count == 32,
+                "32 targets accepted");
+            Assert(LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\",\"nope\",\"10.0.0.257\",\"::1\"],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr)
+                   && pl.Targets.Count == 1 && pl.Targets[0] == "192.168.0.51" && inv.Count == 3 && inv.Contains("nope"),
+                "non-IPv4 entries are skipped honestly, not fatal (IPv6 never deploys)");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"nope\",\"::1\"],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr) && perr.Contains("no valid IPv4"),
+                "all-invalid targets fail the job (nothing honest to do)");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\",42],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr),
+                "a non-string target entry is a structural failure");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "http://support.8westit.com/installer_patched.php")),
+                    deployPortal, out pl, out inv, out perr),
+                "http:// msi_url rejected (https only)");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "https://evil.example.com/installer_patched.php")),
+                    deployPortal, out pl, out inv, out perr),
+                "off-host https msi_url rejected (portal host pin)");
+            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "https://SUPPORT.8westit.com/installer_patched.php")),
+                    deployPortal, out pl, out inv, out perr),
+                "msi_url host comparison is case-insensitive");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr) && perr.Contains("msi_url"),
+                "missing msi_url rejected");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/x\",\"sha256\":\"" + deploySha + "\""),
+                    deployPortal, out pl, out inv, out perr) && perr.Contains("msi_ticket"),
+                "missing msi_ticket rejected");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('a', 63))), deployPortal, out pl, out inv, out perr),
+                "63-char sha256 rejected");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('g', 64))), deployPortal, out pl, out inv, out perr),
+                "non-hex sha256 rejected");
+            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('A', 64))), deployPortal, out pl, out inv, out perr)
+                   && pl.Sha256 == deploySha,
+                "uppercase sha256 accepted and normalized to lowercase");
+            Assert(LanDeployer.TryParsePayload(dj(deployFields), deployPortal, out pl, out inv, out perr)
+                   && pl.CredUser == null && pl.CredPass == null && !pl.AllowInteractive,
+                "absent creds/allow_interactive parse to null/false");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields + ",\"creds\":\"x\""), deployPortal, out pl, out inv, out perr),
+                "non-object creds rejected");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields + ",\"creds\":{\"username\":\"\",\"password\":\"x\"}"), deployPortal, out pl, out inv, out perr),
+                "empty creds.username rejected");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields + ",\"creds\":{\"username\":\"admin\"}"), deployPortal, out pl, out inv, out perr),
+                "missing creds.password rejected");
+            Assert(LanDeployer.TryParsePayload(dj(deployFields + ",\"creds\":{\"username\":\"DOMAIN\\\\admin\",\"password\":\"sekret\"}"),
+                    deployPortal, out pl, out inv, out perr) && new string(pl.CredUser) == "DOMAIN\\admin",
+                "valid creds parse (username intact)");
+            pl.ClearCreds();
+            Assert(pl.CredUser == null && pl.CredPass == null,
+                "ClearCreds zeroes and drops the credential working copies (hygiene)");
+            Assert(LanDeployer.TryParsePayload(dj(deployFields + ",\"allow_interactive\":true"), deployPortal, out pl, out inv, out perr)
+                   && pl.AllowInteractive,
+                "allow_interactive true honored");
+            Assert(LanDeployer.TryParsePayload(dj(deployFields + ",\"allow_interactive\":\"yes\""), deployPortal, out pl, out inv, out perr)
+                   && !pl.AllowInteractive,
+                "non-bool allow_interactive fails closed toward NEVER prompting");
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields), "garbage", out pl, out inv, out perr),
+                "an unparseable portal URL refuses every msi_url (fail closed)");
+
+            Console.WriteLine("== Phase 5 lan_deploy: AuthResolver decision table ==");
+            Assert(LanDeployer.ResolveNextAuth(false, false, false, false, false) == LanDeployer.AuthMode.Identity,
+                "identity is always tried first");
+            Assert(LanDeployer.ResolveNextAuth(false, true, false, true, true) == LanDeployer.AuthMode.Identity,
+                "identity first even when creds + prompt are available");
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, false, false) == LanDeployer.AuthMode.Creds,
+                "payload creds are rung two");
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true) == LanDeployer.AuthMode.Creds,
+                "creds come before the prompt");
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, true) == LanDeployer.AuthMode.Interactive,
+                "prompt when creds absent and interactive allowed with a console user");
+            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, true) == LanDeployer.AuthMode.Interactive,
+                "prompt when creds failed and interactive allowed with a console user");
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, false) == LanDeployer.AuthMode.GiveUp,
+                "no console user => no prompt (giveup)");
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, false, true) == LanDeployer.AuthMode.GiveUp,
+                "interactive not allowed => no prompt (giveup)");
+            Assert(LanDeployer.ResolveNextAuth(true, true, true, false, true) == LanDeployer.AuthMode.GiveUp,
+                "creds failed + interactive not allowed => giveup");
+            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, false) == LanDeployer.AuthMode.GiveUp,
+                "creds failed + no console user => giveup (prompt-once: a cancelled prompt flips allowInteractive off upstream)");
+
+            Console.WriteLine("== Phase 5 lan_deploy: job/target budget math ==");
+            var dt0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            Assert(!LanDeployer.JobBudgetExceeded(dt0, dt0.AddMinutes(79).AddSeconds(59)),
+                "79:59 elapsed => still within the job budget");
+            Assert(LanDeployer.JobBudgetExceeded(dt0, dt0.AddMinutes(80)),
+                "80:00 elapsed => job budget cutoff (remaining targets skipped)");
+            Assert(LanDeployer.JobBudgetExceeded(dt0, dt0.AddMinutes(640)),
+                "a 32x20min runaway is long past the cutoff");
+            Assert(LanDeployer.MaxTargets == 32 && LanDeployer.TargetBudget == TimeSpan.FromMinutes(20)
+                   && LanDeployer.JobBudget == TimeSpan.FromMinutes(80),
+                "budget constants pinned (32 targets, 20 min each, 80-min job cutoff)");
+            Assert(LanDeployer.JobBudget < TimeSpan.FromMinutes(90)
+                   && TimeSpan.FromMinutes(LanDeployer.MaxTargets * LanDeployer.TargetBudget.TotalMinutes) > LanDeployer.JobBudget,
+                "the 80-min cutoff — not the target cap — is what keeps the job inside the 90-min portal expiry");
+
+            Console.WriteLine("== Phase 5 lan_deploy: result-line builders (honest output, no secrets) ==");
+            var mixed = new List<LanDeployer.TargetOutcome>
+            {
+                new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Installed, "installed (exit 0)"),
+                new LanDeployer.TargetOutcome("192.168.0.52", LanDeployer.OutcomeKind.Installed, "installed (exit 0)"),
+                new LanDeployer.TargetOutcome("192.168.0.53", LanDeployer.OutcomeKind.AuthFailed, "auth failed (identity+creds)"),
+                new LanDeployer.TargetOutcome("192.168.0.54", LanDeployer.OutcomeKind.SmbUnreachable, "smb unreachable"),
+                new LanDeployer.TargetOutcome("192.168.0.55", LanDeployer.OutcomeKind.Failed, "msiexec exit 1603"),
+            };
+            var mixedOut = LanDeployer.BuildOutput(mixed);
+            Assert(mixedOut.Split('\n')[0] == "lan_deploy: 2 installed, 1 auth-failed, 1 smb-unreachable, 1 failed of 5 targets",
+                "summary line counts every category in a fixed order");
+            Assert(mixedOut.Contains("192.168.0.51: installed (exit 0)") && mixedOut.Contains("192.168.0.55: msiexec exit 1603"),
+                "per-target lines are 'ip: outcome'");
+            var sentinelSecret = "SUPER_SECRET_PASSWORD_EXAMPLE";
+            Assert(!mixedOut.Contains(sentinelSecret) && !mixedOut.Contains("sekret"),
+                "no credential material can appear in job output (IPs + outcomes only)");
+            var invOut = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
+                { new LanDeployer.TargetOutcome("10.9.9.9", LanDeployer.OutcomeKind.Invalid, "invalid target (not IPv4)") });
+            Assert(invOut.Split('\n')[0] == "lan_deploy: 1 invalid of 1 targets"
+                   && invOut.Contains("10.9.9.9: invalid target (not IPv4)"),
+                "invalid targets get their own honest line and count");
+            Assert(LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
+                    {
+                        new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Installed, "installed (exit 0)"),
+                        new LanDeployer.TargetOutcome("192.168.0.52", LanDeployer.OutcomeKind.Skipped, "skipped (budget)"),
+                        new LanDeployer.TargetOutcome("192.168.0.53", LanDeployer.OutcomeKind.Skipped, "skipped (budget)"),
+                    }).Split('\n')[0] == "lan_deploy: 1 installed, 2 skipped (budget) of 3 targets",
+                "budget-skipped targets are counted honestly");
+            Assert(LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
+                    {
+                        new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Installed, "installed (exit 0)"),
+                        new LanDeployer.TargetOutcome("192.168.0.52", LanDeployer.OutcomeKind.Installed, "installed (exit 0)"),
+                    }).Split('\n')[0] == "lan_deploy: 2 installed of 2 targets",
+                "all-success summary");
+            Assert(LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>()) == "lan_deploy: 0 installed of 0 targets",
+                "empty outcome list renders an honest zero summary (and never throws)");
+            Assert(LanDeployer.DetailForExitCode(0) == "installed (exit 0)", "exit 0 line pinned");
+            Assert(LanDeployer.DetailForExitCode(3010) == "installed (exit 3010, reboot required)",
+                "3010 counts as installed with the reboot note");
+            Assert(LanDeployer.DetailForExitCode(1603) == "msiexec exit 1603", "a failed install reports the raw exit code");
+            Assert(LanDeployer.KindForExitCode(0) == LanDeployer.OutcomeKind.Installed
+                   && LanDeployer.KindForExitCode(3010) == LanDeployer.OutcomeKind.Installed
+                   && LanDeployer.KindForExitCode(1603) == LanDeployer.OutcomeKind.Failed
+                   && LanDeployer.KindForExitCode(-1) == LanDeployer.OutcomeKind.Failed,
+                "exit-code -> outcome-kind mapping (0/3010 installed, everything else failed)");
+            Assert(LanDeployer.AuthFailedDetail(true, false, false, false) == "auth failed (identity)",
+                "auth line: identity only");
+            Assert(LanDeployer.AuthFailedDetail(true, true, false, false) == "auth failed (identity+creds)",
+                "auth line: identity + payload creds");
+            Assert(LanDeployer.AuthFailedDetail(true, false, false, true) == "auth failed (identity+prompt cancelled)",
+                "auth line: prompt cancelled");
+            Assert(LanDeployer.AuthFailedDetail(true, true, true, false) == "auth failed (identity+creds+prompt creds)",
+                "auth line: every rung exhausted");
+
             Console.WriteLine();
             Console.WriteLine(_failed == 0
                 ? "ALL " + _passed + " ASSERTIONS PASSED"
