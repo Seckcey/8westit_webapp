@@ -89,16 +89,17 @@ function require_login(?string $returnTo = null): array
  */
 function suite_sso_attempt(): bool
 {
-    if (!cfg('suite_sso.enabled')) return false;
+    $sso = cfg('suite_sso', []);
+    if (!is_array($sso) || empty($sso['enabled'])) return false;
 
-    $cookieName = (string)cfg('suite_sso.cookie_name', 'ewid_token');
+    $cookieName = (string)($sso['cookie_name'] ?? 'ewid_token');
     $token = (string)($_COOKIE[$cookieName] ?? '');
     if ($token === '') return false;
 
     $claims = suite_jwt_verify(
         $token,
-        (string)cfg('suite_sso.sso_secret', ''),
-        (string)cfg('suite_sso.issuer', 'https://id.8westit.com')
+        (string)($sso['sso_secret'] ?? ''),
+        (string)($sso['issuer'] ?? 'https://id.8westit.com')
     );
     if ($claims === null) return false;
     if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) return false;
