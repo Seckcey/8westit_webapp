@@ -187,6 +187,9 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
+<?php if (!empty($_SESSION['suite_theme'])): ?>
+<script>(function(){try{var t=<?= json_encode($_SESSION['suite_theme']) ?>;localStorage.setItem('mp-theme',t);document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<?php endif; ?>
 <link rel="stylesheet" href="assets/css/app.css?v=<?= MP_ASSET_VER ?>">
 </head>
 <body>
@@ -226,7 +229,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
       <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
     <?php endif; ?>
     <?php if ($u): ?>
-      <a class="who" href="account.php" title="My account"><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
+      <a class="who" href="account.php" title="My account"><?php if (!empty($_SESSION['suite_avatar']) && mb_strtolower((string)$u['username']) === ($_SESSION['suite_avatar_username'] ?? '')): ?><img class="who-avatar" style="object-fit:cover;" src="<?= e($_SESSION['suite_avatar']) ?>" alt=""><?php else: ?><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><?php endif; ?><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
       <a class="btn-ghost nav-signout" href="logout.php">Sign out</a>
     <?php endif; ?>
   </nav>
