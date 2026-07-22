@@ -81,6 +81,20 @@ keys/creds stay server-side in gitignored `config.php`.
 - **Remaining (founder-executed, production):** add the `alerts.smtp` block + password and the
   `from`/`email_to` values to production `config.php`, confirm "Authenticated SMTP" is enabled on
   the mailbox, then verify from `/email_test.php`.
+- **2026-07-22 course change — Graph API delivery (OAuth app-only) added and PREFERRED.** Basic-auth
+  SMTP was configured and tested against the live tenant and failed at the identity layer:
+  `535 5.7.139 … user is locked by your organization's security defaults policy` — Entra security
+  defaults block ALL password sign-ins (per-mailbox "Authenticated SMTP" and the tenant SMTP-AUTH
+  setting were both correctly enabled and are not sufficient; app passwords do not exist under
+  security defaults). Rather than weaken tenant security, `mailer_send()` gained a Microsoft Graph
+  `/sendMail` transport (client-credentials token; `alerts.graph{tenant_id,client_id,client_secret,
+  sender}`; wins over `smtp` when fully configured; SMTP kept as the provider-agnostic fallback).
+  This also retires the Dec-2026 basic-auth cliff for Milepost. Remaining founder steps: Entra app
+  registration (`Mail.Send` application permission + admin consent + client secret), run the staged
+  `set-graph-config.sh`, verify at `/email_test.php`, and rotate the mailbox password (its old value
+  was exposed base64-encoded in a debugging transcript on 2026-07-21; with Graph, no mailbox
+  password is stored in config at all). Recommended hardening follow-up: an Exchange
+  `ApplicationAccessPolicy` scoping the app to the one mailbox.
 
 ## 6. "Forgot password" on the sign-in page (functional — depends on #5)
 

@@ -164,7 +164,23 @@ return [
         'email_to'  => [],                          // recipients, e.g. ['ops@8westit.com']; [] = in-app only
         'from'      => 'milepost-alerts@8westit.com',
         'from_name' => 'Milepost Alerts',
-        // Microsoft 365 / Exchange Online recipe (verified 2026-07): host 'smtp.office365.com',
+        // PREFERRED for Microsoft 365: Graph API delivery (OAuth app-only). Wins over 'smtp' below
+        // when all four fields are set; works with Entra security defaults ON (which BLOCK basic-auth
+        // SMTP: "535 5.7.139 ... locked by your organization's security defaults policy") and is
+        // unaffected by Microsoft's basic-auth retirement (default-off end of Dec 2026). One-time
+        // setup: Entra app registration + Microsoft Graph 'Mail.Send' APPLICATION permission + admin
+        // consent + a client secret. tenant_id/client_id are non-secret ids from the app's Overview
+        // page; client_secret is a secret (real config.php only); sender = the mailbox to send as.
+        // Recommended hardening: an Exchange ApplicationAccessPolicy scoping the app to that mailbox.
+        // Verify any time from the admin-only portal page /email_test.php.
+        // 'graph' => [
+        //     'tenant_id'     => '',   // Directory (tenant) ID
+        //     'client_id'     => '',   // Application (client) ID
+        //     'client_secret' => '',   // client secret VALUE — real gitignored config.php only
+        //     'sender'        => 'missioncontrol@8westit.com',
+        // ],
+        //
+        // Microsoft 365 / Exchange Online SMTP recipe (verified 2026-07): host 'smtp.office365.com',
         // port 587, secure 'tls', user = the FULL mailbox address, pass = the mailbox password,
         // and 'from' above MUST be that same mailbox (or one of its aliases) or Exchange rejects
         // the send. Prerequisite: "Authenticated SMTP" enabled on the mailbox (M365 admin center →

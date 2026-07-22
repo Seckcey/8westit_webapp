@@ -9,14 +9,124 @@
  *
  * Body is sent as UTF-8 text/plain, base64-encoded, so unicode in alert messages (°C, ≥) survives.
  * Returns true on success; on failure returns false and sets $err.
+ *
+ * Delivery transports, first match wins:
+ *   1. Microsoft Graph sendMail (config `alerts.graph{tenant_id,client_id,client_secret,sender}`) —
+ *      OAuth client-credentials over HTTPS. Works with Entra security defaults ON (basic-auth SMTP
+ *      is blocked there: "535 5.7.139 ... locked by your organization's security defaults policy",
+ *      measured 2026-07-22) and is unaffected by Microsoft's basic-auth retirement (default-off end
+ *      of Dec 2026). Needs an Entra app registration with the Mail.Send APPLICATION permission +
+ *      admin consent; no mailbox password is stored anywhere.
+ *   2. SMTP (config `alerts.smtp`) — kept intact as the provider-agnostic fallback.
+ *   3. PHP mail() when neither is configured.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+
+/** The configured alerts.graph block, or null unless ALL four fields are non-empty (fail closed). */
+function mailer_graph_config(): ?array
+{
+    $a = cfg('alerts', []);
+    $g = (is_array($a) && isset($a['graph']) && is_array($a['graph'])) ? $a['graph'] : [];
+    $out = [];
+    foreach (['tenant_id', 'client_id', 'client_secret', 'sender'] as $k) {
+        $v = trim((string)($g[$k] ?? ''));
+        if ($v === '') return null;
+        $out[$k] = $v;
+    }
+    return $out;
+}
+
+/** One place that touches cURL (mirrors ai_http_post). ['http'=>int,'body'=>string] or ['error'=>string]. */
+function mailer_http_post(string $url, array $headers, string $payload, int $timeout = 20): array
+{
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => $timeout,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_POSTFIELDS     => $payload,
+    ]);
+    $resp  = curl_exec($ch);
+    $errno = curl_errno($ch);
+    $cerr  = curl_error($ch);
+    $http  = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($errno !== 0) return ['error' => "could not reach Microsoft ({$cerr})"];
+    return ['http' => $http, 'body' => (string)$resp];
+}
+
+/**
+ * Send via Microsoft Graph /sendMail with an app-only (client-credentials) token.
+ * The token is cached in-process per request only — the cron sends batches within one process, and
+ * persisting tokens to disk would be a new secret store for a value that is refetched in <1s.
+ * Errors carry the HTTP status + Microsoft's response body (capped) — never the secret or token.
+ */
+function mailer_send_graph(array $g, array $to, string $subject, string $body, ?string &$err = null): bool
+{
+    static $tokenCache = null;   // [client_id, expires_at, token]
+    $now = time();
+    $token = null;
+    if (is_array($tokenCache) && $tokenCache[0] === $g['client_id'] && $tokenCache[1] > $now + 60) {
+        $token = $tokenCache[2];
+    }
+    if ($token === null) {
+        $r = mailer_http_post(
+            'https://login.microsoftonline.com/' . rawurlencode($g['tenant_id']) . '/oauth2/v2.0/token',
+            ['Content-Type: application/x-www-form-urlencoded'],
+            http_build_query([
+                'grant_type'    => 'client_credentials',
+                'client_id'     => $g['client_id'],
+                'client_secret' => $g['client_secret'],
+                'scope'         => 'https://graph.microsoft.com/.default',
+            ])
+        );
+        if (isset($r['error'])) { $err = 'Graph token request failed: ' . $r['error']; return false; }
+        $j = json_decode($r['body'], true);
+        if ($r['http'] !== 200 || !is_array($j) || trim((string)($j['access_token'] ?? '')) === '') {
+            // Microsoft's error JSON names the actual cause (bad secret, consent missing, bad tenant).
+            $detail = is_array($j) ? (string)($j['error_description'] ?? ($j['error'] ?? '')) : (string)$r['body'];
+            $err = 'Graph token request rejected (HTTP ' . $r['http'] . '): '
+                 . substr(trim(preg_replace('/\s+/', ' ', $detail)), 0, 300);
+            return false;
+        }
+        $token = (string)$j['access_token'];
+        $tokenCache = [$g['client_id'], $now + max(60, (int)($j['expires_in'] ?? 3600)), $token];
+    }
+
+    $msg = [
+        'message' => [
+            'subject' => $subject,
+            'body'    => ['contentType' => 'Text', 'content' => $body],
+            'toRecipients' => array_map(
+                static fn(string $rcpt) => ['emailAddress' => ['address' => $rcpt]],
+                $to
+            ),
+        ],
+        'saveToSentItems' => false,
+    ];
+    $r = mailer_http_post(
+        'https://graph.microsoft.com/v1.0/users/' . rawurlencode($g['sender']) . '/sendMail',
+        ['Authorization: Bearer ' . $token, 'Content-Type: application/json'],
+        json_encode($msg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+    );
+    if (isset($r['error'])) { $err = 'Graph sendMail failed: ' . $r['error']; return false; }
+    if ($r['http'] !== 202) {
+        $err = 'Graph sendMail rejected (HTTP ' . $r['http'] . '): '
+             . substr(trim(preg_replace('/\s+/', ' ', (string)$r['body'])), 0, 300);
+        return false;
+    }
+    return true;
+}
 
 function mailer_send(array $to, string $subject, string $body, ?string &$err = null): bool
 {
     $to = array_values(array_filter(array_map('trim', $to), 'strlen'));
     if (!$to) { $err = 'no recipients'; return false; }
+
+    $g = mailer_graph_config();
+    if ($g !== null) return mailer_send_graph($g, $to, $subject, $body, $err);
 
     $a    = cfg('alerts', []);
     $from = (string)($a['from'] ?? 'milepost-alerts@localhost');
