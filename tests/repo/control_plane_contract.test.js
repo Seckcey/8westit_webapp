@@ -130,7 +130,10 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
         'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php',
         // Slice 7.1b (reviewed): macOS one-liner — share token + install ticket, behind the
         // DEFAULT-OFF mac_agent.enabled switch; pinned by tests/repo/mac_install.test.js.
-        'mac-install.php'];
+        'mac-install.php',
+        // Backlog #6 (reviewed 2026-07-22): self-service password reset — necessarily
+        // unauthenticated; stateless single-use HMAC tokens, no enumeration, rate-capped.
+        'password_reset.php'];
       if (!KNOWN.includes(endpoint)) {
         bad.push(`${endpoint}: new public-special endpoints need a reviewed mechanism + guard update`);
       }

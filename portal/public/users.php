@@ -4,6 +4,11 @@ require_once __DIR__ . '/../lib/render.php';
 enforce_https();
 $user = require_admin();
 
+// Email support exists only once the 2026-07-22_user_email migration has been applied; the page
+// tolerates a pre-migration DB by hiding the email UI entirely (self-service reset stays inert too).
+$hasEmail = true;
+try { db()->query('SELECT email FROM users LIMIT 1'); } catch (Throwable $e) { $hasEmail = false; }
+
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);   // ['ok'|'err', msg] or null
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
@@ -19,10 +24,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } elseif (strlen($pass) < 10) {
             $_SESSION['mp_flash'] = ['err', 'Password must be at least 10 characters.'];
         } else {
+            $email = mb_substr(trim((string)($_POST['email'] ?? '')), 0, 190);
+            if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $_SESSION['mp_flash'] = ['err', 'That email address does not look valid.'];
+                header('Location: users.php');
+                exit;
+            }
             try {
                 $hash = password_hash($pass, PASSWORD_DEFAULT);
-                db()->prepare('INSERT INTO users (username, password_hash, full_name, role) VALUES (?,?,?,?)')
-                    ->execute([$username, $hash, $fullname, $role]);
+                if ($hasEmail) {
+                    db()->prepare('INSERT INTO users (username, password_hash, full_name, email, role) VALUES (?,?,?,?,?)')
+                        ->execute([$username, $hash, $fullname, $email, $role]);
+                } else {
+                    db()->prepare('INSERT INTO users (username, password_hash, full_name, role) VALUES (?,?,?,?)')
+                        ->execute([$username, $hash, $fullname, $role]);
+                }
                 audit((int)$user['id'], null, 'user_add', "username=$username role=$role");
                 $_SESSION['mp_flash'] = ['ok', "User '$username' created."];
             } catch (PDOException $e) {
@@ -46,6 +62,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             set_password($id, $pass);
             audit((int)$user['id'], null, 'password_reset', "user_id=$id");
             $_SESSION['mp_flash'] = ['ok', 'Password reset.'];
+        }
+    } elseif ($action === 'set_email') {
+        // Per-user recovery email for self-service password reset (empty = disable self-service).
+        $id = (int)($_POST['id'] ?? 0);
+        $email = mb_substr(trim((string)($_POST['email'] ?? '')), 0, 190);
+        if (!$hasEmail) { $_SESSION['mp_flash'] = ['err', 'Email support needs the 2026-07-22 user-email migration first.']; }
+        elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) { $_SESSION['mp_flash'] = ['err', 'That email address does not look valid.']; }
+        else {
+            db()->prepare('UPDATE users SET email=? WHERE id=?')->execute([$email, $id]);
+            audit((int)$user['id'], null, 'user_set_email', "user_id=$id " . ($email === '' ? 'cleared' : 'set'));
+            $_SESSION['mp_flash'] = ['ok', $email === '' ? 'Email cleared — self-service reset disabled for that user.' : 'Email saved.'];
         }
     } elseif ($action === 'delete') {
         $id = (int)($_POST['id'] ?? 0);
@@ -76,6 +103,7 @@ layout_header('Users', $user);
     <input type="hidden" name="action" value="add">
     <label>Username<input name="username" required placeholder="jsmith"></label>
     <label>Full name<input name="full_name" placeholder="Jane Smith"></label>
+    <?php if ($hasEmail): ?><label>Email <small>(for password reset; optional)</small><input type="email" name="email" placeholder="jsmith@8westit.com"></label><?php endif; ?>
     <label>Role
       <select name="role">
         <option value="tech">Technician</option>
@@ -90,12 +118,23 @@ layout_header('Users', $user);
 
 <section class="card">
   <table class="grid">
-    <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Username</th><th>Name</th><?php if ($hasEmail): ?><th>Email</th><?php endif; ?><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>
       <tr>
         <td><?= e($u['username']) ?><?= $self ? ' <span class="tag">you</span>' : '' ?></td>
         <td><?= e($u['full_name'] ?: '—') ?></td>
+        <?php if ($hasEmail): ?>
+        <td>
+          <form method="post" class="inline-form" autocomplete="off">
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="set_email">
+            <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+            <label style="min-width:180px">Email<input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — reset disabled"></label>
+            <button class="btn-sm btn-ghost">Save</button>
+          </form>
+        </td>
+        <?php endif; ?>
         <td>
           <?= $isAdminRole ? 'Administrator' : 'Technician' ?>
           <div class="small muted"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view devices and run approved actions' ?></div>
@@ -126,7 +165,7 @@ layout_header('Users', $user);
         </td>
       </tr>
       <tr class="reset-row" id="reset-row-<?= (int)$u['id'] ?>" hidden>
-        <td colspan="6">
+        <td colspan="<?= $hasEmail ? 7 : 6 ?>">
           <form method="post" class="inline-form" autocomplete="off">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="reset">
