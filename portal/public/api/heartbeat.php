@@ -109,6 +109,18 @@ $stmt = db()->prepare('SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status =
 $stmt->execute([$agent['id']]);
 $pending = (int)$stmt->fetchColumn();
 
+// Consume a satisfied canary opt-in (see resolve_agent_update's docblock): a per-device
+// target_version flag left set after the device reaches it would opt the device into EVERY
+// future global target — the sticky-opt-in incident of 2026-07-22. Clear it once the
+// freshly-reported version reaches it. The flag-in-WHERE keeps a concurrent admin re-opt-in
+// (to a different value) from being clobbered. Best-effort: never fail a heartbeat over it.
+try {
+    if (update_optin_consumed($ver, $agent['target_version'] ?? null)) {
+        db()->prepare("UPDATE agents SET target_version='' WHERE id = ? AND target_version = ?")
+            ->execute([$agent['id'], (string)$agent['target_version']]);
+    }
+} catch (PDOException $e) { /* best-effort */ }
+
 $resp = ['ok' => true, 'pending_jobs' => $pending];
 // Advertise the real-time WS endpoint so already-fielded agents can upgrade without an MSI
 // change. Old agents ignore this unknown key (spec §7.1).
