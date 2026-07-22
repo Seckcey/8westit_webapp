@@ -51,8 +51,19 @@ return [
         'install_ticket_ttl_seconds' => 1800,            // install-ticket lifetime; HARD max 3600 (60 min)
         'require_authenticode'       => false,           // when true, the bootstrap fails closed unless the
                                                          //   MSI is Authenticode-valid with an allowed signer
-        'expected_publisher'         => '8 West IT, LLC', // required signer subject substring (when required)
+        'expected_publisher'         => '8 West Ventures, LLC', // required signer subject substring (when required; matches the issued Trusted Signing subject CN/O)
         'allowed_thumbprints'        => [],              // allowed 40-hex signer thumbprints (when required)
+    ],
+
+    // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false, the public macOS installer endpoint
+    // (public/mac-install.php) does not exist: every request fails closed with a generic 404, and the
+    // Add-Computers page shows no Mac one-liner. Flipping it ON is a release — it exposes a new public
+    // download surface (the presence/inventory Mac agent, Slice 7.1). The one-liner it serves carries only
+    // a signed share token; the enrollment key is delivered solely over a short-lived ticket, never in the
+    // URL. Requires the arch binaries to be present in APP_ROOT/installers/mac/ (placed out-of-band, like
+    // the Windows MSI templates).
+    'mac_agent' => [
+        'enabled' => false,  // master gate for the macOS installer endpoint + Add-Computers one-liner
     ],
 
     // --- RustDesk self-hosted relay (your $5 VPS) ---
@@ -165,21 +176,77 @@ return [
         'email_to'  => [],                          // recipients, e.g. ['ops@8westit.com']; [] = in-app only
         'from'      => 'milepost-alerts@8westit.com',
         'from_name' => 'Milepost Alerts',
+        // PREFERRED for Microsoft 365: Graph API delivery (OAuth app-only). Wins over 'smtp' below
+        // when all four fields are set; works with Entra security defaults ON (which BLOCK basic-auth
+        // SMTP: "535 5.7.139 ... locked by your organization's security defaults policy") and is
+        // unaffected by Microsoft's basic-auth retirement (default-off end of Dec 2026). One-time
+        // setup: Entra app registration + Microsoft Graph 'Mail.Send' APPLICATION permission + admin
+        // consent + a client secret. tenant_id/client_id are non-secret ids from the app's Overview
+        // page; client_secret is a secret (real config.php only); sender = the mailbox to send as.
+        // Recommended hardening: an Exchange ApplicationAccessPolicy scoping the app to that mailbox.
+        // Verify any time from the admin-only portal page /email_test.php.
+        // 'graph' => [
+        //     'tenant_id'     => '',   // Directory (tenant) ID
+        //     'client_id'     => '',   // Application (client) ID
+        //     'client_secret' => '',   // client secret VALUE — real gitignored config.php only
+        //     'sender'        => 'missioncontrol@8westit.com',
+        // ],
+        //
+        // Microsoft 365 / Exchange Online SMTP recipe (verified 2026-07): host 'smtp.office365.com',
+        // port 587, secure 'tls', user = the FULL mailbox address, pass = the mailbox password,
+        // and 'from' above MUST be that same mailbox (or one of its aliases) or Exchange rejects
+        // the send. Prerequisite: "Authenticated SMTP" enabled on the mailbox (M365 admin center →
+        // user → Mail → Manage email apps). NOTE: Microsoft disables basic-auth SMTP by default at
+        // the END OF DEC 2026 (re-enablable per tenant; final removal announced later) — an OAuth /
+        // Graph migration is a tracked follow-up in docs/UX_SWEEP_BACKLOG.md #5. Verify delivery
+        // any time from the admin-only portal page /email_test.php.
         'smtp' => [
-            'host'   => '',        // e.g. 'mail.8westit.com'; empty = use PHP mail()
+            'host'   => '',        // e.g. 'smtp.office365.com'; empty = use PHP mail()
             'port'   => 587,       // 587 for STARTTLS, 465 for implicit SSL, 25 for none
             'secure' => 'tls',     // 'tls' (STARTTLS) | 'ssl' (implicit) | '' (none)
-            'user'   => '',
-            'pass'   => '',
+            'user'   => '',        // e.g. 'missioncontrol@8westit.com' (a plain M365 mailbox login — no Mission Control system involvement)
+            'pass'   => '',        // set ONLY in the real gitignored config.php — never committed
         ],
         'max_attempts'      => 5,   // per-delivery send attempts before it is marked failed
-        'offline_after_min' => 10,  // default: alert when an agent has not been seen for this long
+        // Offline-alert window (minutes an agent must be unseen before an offline alert opens).
+        // OMIT this key to use the built-in default of 4320 (72 h / 3 days — endpoints are routinely
+        // off overnight/weekends; sub-day windows drown the feed). Setting it OVERRIDES the built-in
+        // default fleet-wide; a policy 'offline' rule overrides both per-scope. The Alerts page
+        // header states the effective window and where it comes from.
+        // 'offline_after_min' => 4320,
 
         // Optional outbound webhooks — the dispatch cron POSTs one notification per target for each
         // alert event, alongside email. Each entry: type 'slack'|'discord'|'generic' with an https
         // 'url', OR type 'telegram' with a bot 'token' + 'chat_id'. URLs MUST be https. [] disables.
+        // Optional unacked-alert reminder chain (escalation v1) — ABSENT = OFF (the default).
+        // When configured, an alert that stays OPEN and UNACKNOWLEDGED past 'after_min' minutes is
+        // re-notified through the same outbox (same recipients/channels/backoff); acknowledging it
+        // stops the reminders. 'repeat_min' 0 = one reminder only; 'severity' 'critical' (default)
+        // or 'any'. Uncomment to turn on:
+        // 'escalation' => ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical'],
+        //
+        // Escalation TIERS (v2, optional): as an unacked alert ages past each tier's 'after_min',
+        // that tier's addresses are ADDED to subsequent reminders — the audience only ever widens
+        // (base recipients always stay included). Invalid tiers are dropped, never guessed at.
+        // 'escalation' => ['after_min' => 30, 'repeat_min' => 60, 'severity' => 'critical', 'tiers' => [
+        //     ['after_min' => 120, 'email_to' => ['lead@8westit.com']],
+        //     ['after_min' => 480, 'email_to' => ['owner@8westit.com']],
+        // ]],
+        //
+        // Optional baseline-anomaly alerting (Phase 2.3 slice 2) — ABSENT = OFF (the default).
+        // Every 15 minutes the dispatch cron compares each device's recent behaviour (last 3 h)
+        // with that device's OWN learned baseline (14 days of hourly rollups, hour-of-day aware)
+        // and opens a standard alert (rule_key 'baseline:cpu' / 'baseline:mem') while a metric is
+        // ANOMALOUS (≥3σ AND ≥15 points off the learned band); it auto-resolves once behaviour is
+        // back to normal. Flows through the same alert engine, outbox, reminders, and maintenance
+        // windows as every other alert. 'severity' info|warning|critical (default warning);
+        // 'metrics' a subset of ['cpu','mem'] (default both). An invalid value turns the whole
+        // feature OFF — it never half-runs. Uncomment to turn on:
+        // 'baseline' => ['severity' => 'warning', 'metrics' => ['cpu', 'mem']],
+
         'webhooks' => [
             // ['type' => 'slack',    'url'   => 'https://hooks.slack.com/services/XXX/YYY/ZZZ'],
+            // ['type' => 'teams',    'url'   => 'https://prod-XX.westus.logic.azure.com/workflows/...'], // Teams Workflows incoming webhook (Adaptive Card)
             // ['type' => 'discord',  'url'   => 'https://discord.com/api/webhooks/XXX/YYY'],
             // ['type' => 'telegram', 'token' => '123456:ABC-DEF...', 'chat_id' => '-1001234567890'],
             // ['type' => 'generic',  'url'   => 'https://example.com/milepost-hook'],
@@ -193,6 +260,12 @@ return [
     'patch' => [
         'enabled'             => false,  // master gate
         'scan_interval_hours' => 8,      // how often a supporting agent runs a Windows Update scan
+
+        // Optional health-gated ring promotion — ABSENT = OFF (the default). When enabled, a
+        // rollout will not promote to the next ring while the current ring's devices carry active
+        // (open/acked) alerts: 'critical' holds on critical alerts only, 'any' on any severity.
+        // It only ever HOLDS (re-checked each minute) — the max_failure_pct auto-halt is unchanged.
+        // 'rollout_health_gate' => ['enabled' => true, 'block_on' => 'critical'],
     ],
 
     // --- Third-party app patching (Phase 3, winget) ---
@@ -233,12 +306,25 @@ return [
     // is NEVER sent to the browser; all AI calls are made server-side. Generated scripts never auto-run.
     'ai' => [
         'enabled'    => false,               // master gate
-        'provider'   => 'anthropic',         // provider seam (swappable); 'stub' is DEV/TEST only — see allow_stub
-        'api_key'    => '',                  // Anthropic API key (server-side only; never committed / never sent to the browser)
-        'model'      => 'claude-opus-4-8',   // model id
-        'effort'     => 'medium',            // low | medium | high  (thinking depth / token spend)
+        'provider'   => 'anthropic',         // DEFAULT provider when a request doesn't pick one; 'stub' is DEV/TEST only
+        'api_key'    => '',                  // Anthropic API key (also readable as providers.anthropic.api_key). Server-side only.
+        'model'      => 'claude-opus-4-8',   // default model id
+        'effort'     => 'medium',            // default reasoning effort (low | medium | high | xhigh | max, per model)
         'max_tokens' => 8000,                // response ceiling (script + structured review)
         'timeout'    => 180,                 // seconds; cURL/PHP budget for one synchronous generate
+
+        // --- Multi-provider selection (Claude / ChatGPT / Grok) ---
+        // Each provider is chosen per request in the Assistant UI (Provider → Model → Effort); the SELECTION
+        // is validated server-side against the catalog in lib/ai.php. Set one api_key per provider you use.
+        // The Assistant is available while 'enabled' is true AND any provider below has a key. Keys are
+        // server-side only and never sent to the browser. Optional: 'default_model' overrides the built-in
+        // default, and a 'models' list REPLACES the built-in model catalog for that provider (use it to
+        // correct model IDs without a code change — each row is ['id'=>, 'label'=>, 'efforts'=>[...]]).
+        'providers'  => [
+            'anthropic' => ['api_key' => ''],   // Claude — falls back to the top-level api_key above if empty
+            'openai'    => ['api_key' => ''],   // ChatGPT (api.openai.com) — reasoning_effort maps to OpenAI's
+            'xai'       => ['api_key' => ''],   // Grok (api.x.ai, OpenAI-compatible)
+        ],
 
         // Server-side abuse/cost protection: a per-user sliding window over the audit log, shared by
         // generate + analyze. Throttled requests get HTTP 429 BEFORE any provider call. rate_limit = 0
@@ -263,13 +349,24 @@ return [
         'enabled' => false,  // master gate for Governed Quick Actions
     ],
 
-    // --- Technician Workspace (Phase 5, Tier B) ---
-    // OPT-IN UI SWITCH — DEFAULT OFF. While false, the device page (agent.php) renders the classic
-    // stacked-card layout exactly as before. Flip true to render the tabbed Technician Workspace
-    // (Overview / Actions / Console / Software / Scripts / Timeline) over the SAME data and the SAME
-    // server-side permission gates — no behavior or permission changes, only the presentation. A
-    // missing block, a non-array value, or enabled=false all keep the classic layout.
+    // --- Technician Workspace (Phase 5.1) ---
+    // UI KILL-SWITCH — DEFAULT ON since the Phase 5.1 completion. The device page (agent.php) renders
+    // the tabbed Technician Workspace (Overview / Actions / Console / Software / Scripts / Timeline)
+    // over the SAME data and the SAME server-side permission gates — presentation only; it activates
+    // no automation, schedule, AI, or unattended execution. Set enabled => false to force the classic
+    // stacked-card layout (turning it OFF is always honored); a missing block or key means ON.
     'workspace' => [
+        'enabled' => true,
+    ],
+
+    // --- Live Terminal (Phase 5.2) ---
+    // RELEASE SWITCH — DEFAULT OFF. While false (or missing), the device Console tab shows no terminal
+    // and terminal_action.php refuses every request (503). Flip true only as an approved release: it
+    // exposes an admin-only sequential command console over the EXISTING job queue (real-time-first,
+    // poll fallback) — human-directed remote administration, not automation. Closing the terminal view
+    // never cancels a queued/running command (the transport has no remote cancel), and command text /
+    // output are never written to logs or audit detail.
+    'terminal' => [
         'enabled' => false,
     ],
 ];

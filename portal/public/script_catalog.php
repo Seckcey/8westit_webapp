@@ -1,0 +1,156 @@
+<?php
+/**
+ * Milepost — Script Library v1.1: Built-in Script Catalog (ADMIN-ONLY import surface).
+ *
+ * Shows the code-defined catalog of common operational scripts (portal/lib/script_catalog.php) grouped by
+ * category, with each entry's FULL body visible for review before import, and lets an administrator import
+ * selected entries into the database script library.
+ *
+ * Contract: existing HTTPS + session boundary, admin-only. GET renders the catalog + each entry's import
+ * status against the current library. POST supports ONLY the CSRF-protected 'import' action, which
+ * creates/updates rows in `scripts` and NOTHING else — it never touches script_schedules, automations,
+ * jobs, or any is_enabled column; never runs, schedules, enables, or dispatches anything; and never
+ * contacts an agent or an AI provider. An imported script is inert library content: running it stays the
+ * existing per-device manual action, and scheduling/automation stays behind the Phase 4A master gates and
+ * version-bound approval. Entries whose name collides with an AI-generated script are REFUSED (an AI
+ * script's provenance and review status must never be silently overwritten).
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/script_catalog.php';
+
+enforce_https();
+$user = require_admin();                 // admin-only management surface, same boundary as automation_approvals.php
+$csrf = csrf_token();
+$flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
+
+$catalog  = mp_builtin_script_catalog();
+$problems = mp_catalog_validate($catalog);
+
+/** name => existing library row (only the fields the status/plan logic needs). */
+$loadExistingByName = static function (): array {
+    $by = [];
+    try {
+        foreach (db()->query('SELECT id, name, language, body, generated_by_ai FROM scripts') as $r) {
+            $by[(string)$r['name']] = $r;
+        }
+    } catch (Throwable $e) { /* tolerate a pre-migration DB: everything shows as not imported */ }
+    return $by;
+};
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    csrf_check();
+    $action = (string)($_POST['action'] ?? '');
+    if ($action === 'import') {
+        $keys = array_values(array_filter((array)($_POST['keys'] ?? []), 'is_string'));
+        if ($problems) {
+            // Fail loudly rather than import from a malformed catalog definition.
+            $_SESSION['mp_flash'] = ['err', 'The built-in catalog failed validation; nothing was imported. See the validation notice on this page.'];
+        } elseif (!$keys) {
+            $_SESSION['mp_flash'] = ['err', 'Select at least one script to import.'];
+        } else {
+            $plan = mp_catalog_import_plan($catalog, $keys, $loadExistingByName());
+            $r = mp_catalog_import(db(), $plan, (int)$user['id']);
+            if ($r['ok']) {
+                $skippedAi = count(array_filter($r['skipped'], static fn($s) => $s[1] === 'conflict_ai'));
+                $skippedUp = count(array_filter($r['skipped'], static fn($s) => $s[1] === 'up_to_date'));
+                // Audit only counts — never a script body.
+                audit((int)$user['id'], null, 'catalog_import', 'created ' . (int)$r['created'] . ', updated ' . (int)$r['updated'] . ', skipped ' . count($r['skipped']));
+                $msg = 'Imported ' . (int)$r['created'] . ' new script(s), updated ' . (int)$r['updated'] . '.';
+                if ($skippedUp) $msg .= " $skippedUp already up to date.";
+                if ($skippedAi) $msg .= " $skippedAi refused (name collides with an AI-generated script).";
+                $msg .= ' Imported scripts are library content only — nothing was enabled, scheduled, or run.';
+                $_SESSION['mp_flash'] = ['ok', $msg];
+            } else {
+                $_SESSION['mp_flash'] = ['err', (string)($r['error'] ?? 'Import failed.')];
+            }
+        }
+    }
+    // Post/Redirect/Get — a refresh/Back can't re-run the import.
+    header('Location: script_catalog.php');
+    exit;
+}
+
+/* ── GET: render the catalog with per-entry status against the current library. ── */
+$existing = $loadExistingByName();
+$cats     = mp_catalog_categories();
+$byCat    = [];
+foreach ($catalog as $e) $byCat[(string)$e['category']][] = $e;
+
+$statusMeta = [
+    'not_imported' => ['Not imported', 'tag-st-acked'],
+    'up_to_date'   => ['Imported · up to date', 'tag-st-resolved'],
+    'differs'      => ['Imported · differs (import overwrites)', 'tag-st-acked'],
+    'conflict_ai'  => ['Name conflict with an AI script (refused)', 'tag-st-open'],
+];
+$riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => 'tag-st-open'];
+
+layout_header('Script Catalog', $user);
+?>
+<div class="page-head"><h2>Built-in Script Catalog</h2>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <!-- Explorer-style view menu (UX sweep #3). Display-only; persisted as localStorage 'mp-lib-view'. -->
+    <div class="seg" data-viewmenu role="group" aria-label="Catalog view">
+      <button type="button" class="seg-btn" data-view-set="list">List</button>
+      <button type="button" class="seg-btn" data-view-set="details">Details</button>
+      <button type="button" class="seg-btn" data-view-set="grid">Grid</button>
+    </div>
+    <a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a>
+  </div>
+</div>
+<p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing adds inert library content only</b> — nothing is enabled, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>
+<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<?php if ($problems): ?>
+<section class="card">
+  <div class="card-head"><h3>Catalog validation failed</h3></div>
+  <p class="muted small">The built-in catalog definition has problems; importing is disabled until they are fixed in code:</p>
+  <ul class="muted small"><?php foreach ($problems as $p): ?><li><?= e($p) ?></li><?php endforeach; ?></ul>
+</section>
+<?php else: ?>
+
+<form method="post">
+  <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+  <input type="hidden" name="action" value="import">
+
+  <?php foreach ($cats as $catKey => $catLabel): $entries = $byCat[$catKey] ?? []; if (!$entries) continue; ?>
+  <section class="card">
+    <div class="card-head"><h3><?= e($catLabel) ?> <span class="muted small">(<?= count($entries) ?>)</span></h3></div>
+    <div class="mp-cat" data-viewtarget>
+    <?php foreach ($entries as $e0):
+        $st = mp_catalog_entry_status($e0, $existing[(string)$e0['name']] ?? null);
+        [$stLbl, $stCls] = $statusMeta[$st];
+        $importable = $st === 'not_imported' || $st === 'differs';
+    ?>
+    <div class="mp-panel" style="margin-top:10px">
+      <div class="mp-panel-title">
+        <?php if ($importable): ?>
+          <label style="display:inline-flex;align-items:center;gap:6px">
+            <input type="checkbox" name="keys[]" value="<?= e((string)$e0['key']) ?>">
+            <?= e((string)$e0['name']) ?>
+          </label>
+        <?php else: ?>
+          <?= e((string)$e0['name']) ?>
+        <?php endif; ?>
+        <span class="tag <?= e($riskMeta[(string)$e0['risk_level']]) ?>">risk: <?= e((string)$e0['risk_level']) ?></span>
+        <span class="tag <?= e($stCls) ?>"><?= e($stLbl) ?></span>
+      </div>
+      <div class="mp-panel-sub muted small"><?= e((string)$e0['description']) ?></div>
+      <details class="mp-adv"><summary>Show script body (<?= e((string)$e0['language']) ?>)</summary>
+        <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:340px;border:1px solid var(--border,#ccc);padding:8px;border-radius:6px"><?= e((string)$e0['body']) ?></pre>
+      </details>
+    </div>
+    <?php endforeach; ?>
+    </div>
+  </section>
+  <?php endforeach; ?>
+
+  <!-- Sticky action bar: stays visible while ticking entries, so importing never requires scrolling
+       back down. Uses the shared .mp-sticky-actions class (UX sweep #7). -->
+  <section class="card mp-sticky-actions">
+    <p class="muted small">Importing creates or updates rows in the script library only. It cannot enable, schedule, or run anything.</p>
+    <button class="btn-sm btn-primary">Import selected scripts</button>
+  </section>
+</form>
+<?php endif; ?>
+<?php layout_footer();

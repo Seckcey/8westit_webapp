@@ -28,10 +28,33 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15';
+const CURRENT_PRODUCTION_SHA = 'fef19dbf99b32fa60215db64a972e2bdd4dfb853';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  'b65eeb3c8d4108cec26de850b1e662757eaa61ee',  // round-18 (PR #131 — Microsoft Graph mail delivery)
+  '9ca9124270c74e56393f093c418acd2e46db6d25',  // round-17 (PR #130 — mailer errors carry full SMTP response text)
+  'bd8e78f9b61084292657e928744e100226f52b69',  // round-16 (PR #128 — outbound-email verify path, email_test.php)
+  'b6e665220c972ac047a3517fa3e6e188349a42b9',  // round-15 (PR #126 — UX sweep: sidebar, library views, sticky actions)
+  '817143f559f22d627b7b7a17c6df7cdde46830b1',  // round-14 (PR #117 — macOS double-enroll fix)
+  'a8e41d86ca66bd4245e31a1c77a73ffaad005a97',  // round-13 (PR #116 — hosted macOS one-liner, DEFAULT-OFF mac_agent)
+  '574c331a923cd3651cbce56f032dda7d35811867',  // round-12 (PR #107 — multi-provider AI Automation Assistant)
+  '632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6',  // round-11 (PR #103 — typed catalog-import errors, sticky import bar)
+  'e6a08ee6f07cdb22dda5affb4a40a071443fe4c2',  // round-10 (PR #101 script catalog + PR #100 analytics)
+  '8405e8e04249387f2e9ef9d278724b49a4a071cf',  // round-9 (PR #83 — NOC acknowledge + v1.0-proposal refresh; v1.0 acceptance code)
+  '301ede2c3bff987d42e56bc52d73d4bda12be371',  // round-8 (PR #81 — Phase 2.3 slices 2–3, DEFAULT-OFF)
+  '6af5fa78c18413ecd6eab47bd41183c874d8cb58',  // round-7 batch (PR #77)
+  'f0fe9c72a2f92dec8fb66fdde6286e653eab1b54',  // round-6 batch (PRs #69/#71/#72)
+  'bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e',  // round-5 batch (PRs #61–#62)
+  '0754efea83cea2ef6379ebff66767f9818508cc8',  // round-4 batch (PRs #57–#59)
+  'caf7e2690b7997ab533115a14c459364d69301a0',  // round-3 batch (PRs #53–#55)
+  '80fd44a734af89aea342e0288ff4ce480dfb6243',  // round-2 batch (PRs #50–#51)
+  'bc6ea86676647a8b90ce5821869c77c9a028331d',  // velocity-sprint batch (PRs #43–#48)
+  'b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e',  // Phase 1.6.2 release (PR #41)
+  'd0055d78fa6ddc289d566c49fa1618efb2278c8f',  // pre-v1.0 polish increment 2 (PR #33)
+  '710f8e941fb7eaf6c17462473b5309857994b195',  // Phase 5.3 UI redesign (PR #32)
+  'e053b2ffad87b85533d0e98aebc948c2f91b92f6',  // pre-v1.0 feature milestone (PRs #26–#31)
+  '28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15',  // EC2 adoption baseline + runtime-consolidation release
   '8888f50278d4a34349461f98b6064630d430965f',  // Phase 4A.4 release
   '28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3',  // Phase 4A.3 release
   'f89a31e944fc1a3a58f3990fbef3f2d3da68875b',  // Sprint 2.2 + Phase 4A.2
@@ -65,6 +88,9 @@ const ACTIVE_DOC_ROOTS = [
   // Phase 1C signing pipeline guide. It lives under agent/ but is active documentation (it states
   // current signing policy and the CLOSED gate), so it is held to the same current-truth rules.
   'agent/signing/README.md',
+  // Phase 7 macOS agent module README — active documentation (states the live install procedure and
+  // the slice-7.1 scope), held to the same current-truth rules.
+  'agent-mac/README.md',
   // Operational artifacts installed OUTSIDE the portal (marketing-root compatibility files). Their
   // README states a live production installation procedure, so it is active documentation and is held
   // to the same current-truth rules — a stale path there would be copied onto a live server by hand.
@@ -118,6 +144,40 @@ function trackedMarkdown() {
     .map((s) => s.trim())
     .filter(Boolean)
     .filter((p) => !p.startsWith('docs/archive/'));
+}
+
+/**
+ * Serialize tests that share the checkout `portal/config/config.php` SENTINEL path.
+ *
+ * node:test runs each guard FILE in its own child process, and two guard files
+ * (phase4a2_containment, phase4_readiness_audit) both write/remove a sentinel config.php at the
+ * same path to prove their PHP suites never touch it. Unserialized, one file's cleanup can vanish
+ * the sentinel mid-assertion in the other — an intermittent, innocent-PR-reddening race (observed
+ * twice on 2026-07-19). The lock lives in the OS tmpdir (never inside the checkout), uses mkdir as
+ * the atomic primitive, and steals locks older than 3 minutes so a killed process cannot wedge the
+ * suite. Synchronous on purpose — the sentinel test bodies are synchronous.
+ */
+function withCheckoutConfigLock(fn) {
+  const os = require('node:os');
+  const crypto = require('node:crypto');
+  const key = crypto.createHash('sha256').update(REPO_ROOT).digest('hex').slice(0, 12);
+  const lockDir = path.join(os.tmpdir(), `mp-sentinel-lock-${key}`);
+  const STALE_MS = 180000;
+  const deadline = Date.now() + STALE_MS;
+  for (;;) {
+    try { fs.mkdirSync(lockDir); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - fs.statSync(lockDir).mtimeMs > STALE_MS) {
+          try { fs.rmdirSync(lockDir); } catch (_) { /* raced another stealer */ }
+          continue;
+        }
+      } catch (_) { continue; /* lock vanished between mkdir and stat — retry immediately */ }
+      if (Date.now() > deadline) throw new Error('checkout-config sentinel lock: timed out waiting for the other guard file');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 + (process.pid % 97));
+    }
+  }
+  try { return fn(); } finally { try { fs.rmdirSync(lockDir); } catch (_) { /* already stolen as stale */ } }
 }
 
 /** Iterate a document's lines as { n, line }, skipping any line carrying `marker`. */
@@ -290,4 +350,5 @@ module.exports = {
   REPO_ROOT, activeDocs, trackedMarkdown, lines,
   changedFiles, computeChangedFiles, ChangeSetError, defaultReadEvent,
   CURRENT_PRODUCTION_SHA, HISTORICAL_PRODUCTION_SHAS,
+  withCheckoutConfigLock,
 };

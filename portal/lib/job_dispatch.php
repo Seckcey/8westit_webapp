@@ -1,0 +1,88 @@
+<?php
+/**
+ * Milepost — Phase 1.6 slice 3: the shared RT-first job dispatch orchestration.
+ *
+ * The one authoritative "send a command to a device" sequence, previously hand-inlined in
+ * agent.php (queue_job) and lib/tools.php (tool_invoke):
+ *
+ *   online?  → mint the row PRE-CLAIMED (status='running', delivered_via='realtime') via
+ *              mp_job_insert() so the 60s poller can never double-grab it
+ *            → push over the RT channel
+ *            → delivered: done (path 'realtime')
+ *            → not delivered: demote through the guarded mp_job_demote_to_poll() (path
+ *              'rt_fallback' — the job survives on the polling floor)
+ *   offline? → mint straight onto the polling queue (path 'poll')
+ *
+ * This file is ORCHESTRATION, not policy: authorization, CSRF, kill-switches, payload validation,
+ * audit lines, and operator messaging all stay at the call sites, which branch on the returned
+ * `path`. It deliberately requires only lib/jobs.php — the RT probes default to the global
+ * rt_enabled()/rt_agent_online()/rt_dispatch_command() helpers (loaded by every real call site via
+ * lib/realtime.php) and are INJECTABLE, so the hermetic suite proves the whole decision tree with
+ * fakes and no bootstrap.
+ *
+ * NOT routed through here (unchanged, each with its own unconditional guard):
+ *   - lib/terminal_panel.php mp_terminal_enqueue() — live_terminal.test.js pins its inline copy;
+ *   - api/svc/job_create.php — the RT BACKEND is the dispatcher there; the endpoint only mints.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/jobs.php';
+
+/**
+ * Dispatch one command RT-first with a guaranteed polling floor.
+ *
+ * $opts:
+ *   tool_action_id        null | non-empty string — links a Governed Quick Action (mint + push)
+ *   timeout_secs          null | int — RT execution timeout forwarded to the backend
+ *   offline_explicit_poll bool (default false) — offline mint writes delivered_via='poll'
+ *                         (+ the tool link) explicitly, as tool_invoke always did; false keeps
+ *                         the classic bare four-column mint queue_job always used
+ *
+ * @param callable|null $rtOnline   fn(int $agentId): bool            (tests inject; defaults live)
+ * @param callable|null $rtDispatch fn(int, int, string, string, ?int, ?string): array{delivered?:bool}
+ * @return array{job_id:int, via:'realtime'|'poll', path:'realtime'|'rt_fallback'|'poll'}
+ */
+function mp_job_dispatch_rt(
+    PDO $pdo,
+    int $agentId,
+    ?int $createdBy,
+    string $type,
+    string $payload,
+    array $opts = [],
+    ?callable $rtOnline = null,
+    ?callable $rtDispatch = null
+): array {
+    $tool    = $opts['tool_action_id'] ?? null;
+    $timeout = $opts['timeout_secs'] ?? null;
+
+    $online = $rtOnline !== null
+        ? (bool)$rtOnline($agentId)
+        : (rt_enabled() && rt_agent_online($agentId));
+
+    if ($online) {
+        $mintOpts = ['status' => 'running', 'delivered_via' => 'realtime'];
+        if ($tool !== null) $mintOpts['tool_action_id'] = $tool;
+        $jobId = mp_job_insert($pdo, $agentId, $createdBy, $type, $payload, $mintOpts);
+
+        $res = $rtDispatch !== null
+            ? $rtDispatch($agentId, $jobId, $type, $payload, $timeout, $tool)
+            : ($timeout !== null || $tool !== null
+                ? rt_dispatch_command($agentId, $jobId, $type, $payload, $timeout ?? 300, $tool)
+                : rt_dispatch_command($agentId, $jobId, $type, $payload));
+
+        if (!empty($res['delivered'])) {
+            return ['job_id' => $jobId, 'via' => 'realtime', 'path' => 'realtime'];
+        }
+        // Backend up but the agent socket dropped: the guarded demotion returns the SAME row to
+        // the polling queue (AND status='running' — a completed job is never reverted).
+        mp_job_demote_to_poll($pdo, $jobId);
+        return ['job_id' => $jobId, 'via' => 'poll', 'path' => 'rt_fallback'];
+    }
+
+    $mintOpts = [];
+    if (!empty($opts['offline_explicit_poll'])) {
+        $mintOpts['delivered_via'] = 'poll';
+        if ($tool !== null) $mintOpts['tool_action_id'] = $tool;
+    }
+    $jobId = mp_job_insert($pdo, $agentId, $createdBy, $type, $payload, $mintOpts);
+    return ['job_id' => $jobId, 'via' => 'poll', 'path' => 'poll'];
+}

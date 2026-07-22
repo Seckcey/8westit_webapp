@@ -108,6 +108,7 @@ $eventGateOn = automation_enabled();
 $schedGateOn = scheduled_scripts_enabled();
 $readyMeta   = [
     'audit_pending'      => ['Audit pending', 'tag-st-acked'],
+    'review_available'   => ['Read-only review available', 'tag-st-acked'],
     'gate_off'           => ['Switch off', ''],
     'gate_on_unverified' => ['Switch on · unverified', 'tag-st-acked'],
 ];
@@ -152,8 +153,9 @@ $approvalBadge = static function (string $state): string {
 
 layout_header('Automatic Fixes', $user);
 ?>
-<div class="page-head"><h2>Automatic Fixes</h2><a class="btn-sm btn-ghost" href="automation_review.php">Review automation safety</a> <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="automation_approvals.php">Automation approvals</a><?php endif; ?></div>
-<p class="muted small">Let Milepost fix common problems on its own — save a repair script, then run it on a schedule or automatically when an alert happens.</p>
+<div class="page-head"><h2>Automatic Fixes</h2></div>
+<p class="page-sub">Saved scripts, scheduled tasks, and automatic fixes — nothing runs until an administrator turns it on.</p>
+<div class="seg" style="margin-bottom:12px"><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_catalog.php">Script catalog</a><?php endif; ?></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="mp-panel is-info" aria-label="Phase 4 production-readiness">
@@ -177,54 +179,53 @@ layout_header('Automatic Fixes', $user);
   </table>
 </section>
 
-<?php if ($eventGateOn): ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Event-driven automatic fixes: master switch is ON</div>
-    <div class="mp-panel-sub">When an alert matches a rule below, Milepost can run a saved fix on its own. This switch is an operational control only — it is not a Phase 4A production sign-off (see the readiness panel above).</div>
-  </div>
-<?php else: ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Event-driven automatic fixes: master switch is OFF</div>
-    <div class="mp-panel-sub">You can set up rules below and they'll be saved, but none run on their own — and while this switch is off, an automatic fix cannot even be turned on. Turning one off always works.
-      <span class="muted small">Administrator: the switch is <code>automation.enabled</code>; enabling it is a release, not a Phase 4A sign-off.</span></div>
-  </div>
-<?php endif; ?>
-
-<?php if ($schedGateOn): ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Scheduled tasks: master switch is ON</div>
-    <div class="mp-panel-sub">The scheduled-task dispatcher can run saved scripts on the schedules below. This switch is an operational control only — the dispatcher is still Phase 4A-unverified and is not production-approved (see the readiness panel above).</div>
-  </div>
-<?php else: ?>
-  <div class="mp-panel is-warn">
-    <div class="mp-panel-title">Scheduled tasks: master switch is OFF</div>
-    <div class="mp-panel-sub">No schedule can run — not even one whose status below shows On — and while this switch is off, a schedule cannot be turned on. Turning one off always works.
-      <span class="muted small">Administrator: the switch is <code>automation.scheduled_enabled</code>; enabling it is a release, not a Phase 4A sign-off.</span></div>
-  </div>
-<?php endif; ?>
-
-<div class="mp-panel is-info">
-  <div class="mp-panel-title">Saving never turns anything on</div>
-  <div class="mp-panel-sub">Creating or editing a scheduled task or an automatic fix always leaves it Off, and editing an existing one never changes whether it is on. Turning something on is a separate, deliberate action — and it is refused while the matching master switch above is off.</div>
+<div class="mp-panel is-warn" aria-label="Automation activation status">
+  <div class="mp-panel-title"><span class="tag <?= $eventGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Event-driven fixes: <?= $eventGateOn ? 'On' : 'Off' ?></span> <span class="tag <?= $schedGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Scheduled tasks: <?= $schedGateOn ? 'On' : 'Off' ?></span></div>
+  <div class="mp-panel-sub">Nothing runs on its own until an administrator turns these on.</div>
 </div>
 
+<details class="mp-adv">
+<summary>How activation and approval work</summary>
+<div class="muted small" style="margin-top:8px">
+<?php if ($eventGateOn): ?>
+  <p><b>Event-driven automatic fixes: master switch is ON.</b> When an alert matches a rule below, Milepost can run a saved fix on its own. This switch is an operational control only — it is not a Phase 4A production sign-off (see the readiness panel above).</p>
+<?php else: ?>
+  <p><b>Event-driven automatic fixes: master switch is OFF.</b> You can set up rules below and they'll be saved, but none run on their own — and while this switch is off, an automatic fix cannot even be turned on. Turning one off always works. Administrator: the switch is <code>automation.enabled</code>; enabling it is a release, not a Phase 4A sign-off.</p>
+<?php endif; ?>
+<?php if ($schedGateOn): ?>
+  <p><b>Scheduled tasks: master switch is ON.</b> The scheduled-task dispatcher can run saved scripts on the schedules below. This switch is an operational control only — the dispatcher is still Phase 4A-unverified and is not production-approved (see the readiness panel above).</p>
+<?php else: ?>
+  <p><b>Scheduled tasks: master switch is OFF.</b> No schedule can run — not even one whose status below shows On — and while this switch is off, a schedule cannot be turned on. Turning one off always works. Administrator: the switch is <code>automation.scheduled_enabled</code>; enabling it is a release, not a Phase 4A sign-off.</p>
+<?php endif; ?>
+  <p><b>Saving never turns anything on.</b> Creating or editing a scheduled task or an automatic fix always leaves it Off, and editing an existing one never changes whether it is on. Turning something on is a separate, deliberate action — and it is refused while the matching master switch above is off.</p>
+</div>
+</details>
+
 <section class="card">
-  <div class="card-head"><h3>Reusable repair scripts</h3></div>
+  <div class="card-head"><h3>Reusable repair scripts</h3>
+    <!-- Explorer-style view menu (UX sweep #3). Display-only: it toggles data-view / reorders
+         existing rows client-side; the persisted choice is localStorage 'mp-lib-view'. -->
+    <div class="seg mp-viewmenu" data-viewmenu role="group" aria-label="Library view">
+      <button type="button" class="seg-btn" data-view-set="list">List</button>
+      <button type="button" class="seg-btn" data-view-set="details">Details</button>
+      <button type="button" class="seg-btn" data-view-set="grid">Grid</button>
+    </div>
+  </div>
   <p class="muted small">Saved scripts you can reuse to fix or maintain a computer. Run one from a computer's own page ("Run saved script"). Only admins can add or change these.</p>
   <?php if (!$scripts): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📄</span>No repair scripts yet — add one below, or save a ready-made fix.</div>
   <?php else: ?>
-    <table class="grid mini">
-      <thead><tr><th>Name</th><th>Type</th><th>Description</th><th>Version</th><th>Times&nbsp;run</th><th>Updated</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+    <table class="grid mini" data-viewtarget data-sortable>
+      <thead><tr><th>Name</th><th>Type</th><th class="mp-vl">Description</th><th class="mp-vd">Version</th><th class="mp-vd">Times&nbsp;run</th><th class="mp-vd">Updated</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($scripts as $s): ?>
         <tr>
           <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id'])) ?></td>
           <td class="muted small"><?= e($s['language']) ?></td>
-          <td class="muted small"><?= e($s['description']) ?></td>
-          <td class="muted small">v<?= (int)$s['version'] ?></td>
-          <td class="muted small"><?= (int)$s['run_count'] ?></td>
-          <td class="muted small"><?= e(time_ago($s['updated_at'])) ?></td>
+          <td class="muted small mp-vl"><?= e($s['description']) ?></td>
+          <td class="muted small mp-vd">v<?= (int)$s['version'] ?></td>
+          <td class="muted small mp-vd"><?= (int)$s['run_count'] ?></td>
+          <td class="muted small mp-vd" data-sortval="<?= e((string)$s['updated_at']) ?>"><?= e(time_ago($s['updated_at'])) ?></td>
           <?php if ($isAdmin): ?>
           <td style="white-space:nowrap">
             <a class="btn-sm btn-ghost" href="automation.php?edit=<?= (int)$s['id'] ?>">Edit</a>
@@ -258,7 +259,7 @@ layout_header('Automatic Fixes', $user);
     <div class="rule-editor-row">
       <label style="flex:1;display:block">Script<textarea name="body" rows="10" style="width:100%;font-family:ui-monospace,Consolas,monospace" placeholder="Write-Output 'hello'"><?= $editing ? e($editing['body']) : '' ?></textarea></label>
     </div>
-    <div class="rule-editor-actions">
+    <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary"><?= $editing ? 'Save changes' : 'Add script' ?></button>
       <?php if ($editing): ?><a class="btn-sm btn-ghost" href="automation.php">Cancel</a><?php endif; ?>
       <span class="muted small">Runs with full administrator rights on the device. Test on one computer before using it on all of them.</span>
@@ -283,7 +284,7 @@ layout_header('Automatic Fixes', $user);
           <td class="muted small"><?= e($sc['script_name']) ?></td>
           <td class="muted small"><?= e($fmtScope($sc)) ?></td>
           <td class="muted small"><?= e($fmtCadence($sc)) ?></td>
-          <td class="muted small"><?= $sc['last_run_at'] ? e(time_ago($sc['last_run_at'])) : 'never' ?></td>
+          <td class="muted small"><?= $sc['last_run_at'] ? '<span data-utc="' . e(substr((string)$sc['last_run_at'], 0, 16)) . '">' . e(time_ago($sc['last_run_at'])) . '</span>' : 'Never' ?></td>
           <td>
             <?php
               // Truthful combined state: On / Off, plus the EFFECTIVE approval badge (this schedule AND its
@@ -343,13 +344,13 @@ layout_header('Automatic Fixes', $user);
       <label>How often<select name="recurrence" id="sc-rec" onchange="scToggle()">
         <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="interval">Interval</option>
       </select></label>
-      <label id="sc-time-wrap">At (UTC)<input type="time" name="at_time" id="sc-at" value="02:00"></label>
+      <label id="sc-time-wrap">At (UTC)<input type="time" name="at_time" id="sc-at" value="02:00"> <span class="small muted" id="sched-local-hint"></span></label>
       <label id="sc-dow-wrap" hidden>Day<select name="dow" id="sc-dow">
         <?php foreach ($DOW as $i => $d): ?><option value="<?= $i ?>"><?= $d ?></option><?php endforeach; ?>
       </select></label>
       <label id="sc-int-wrap" hidden>Every (min)<input type="number" name="interval_min" id="sc-int" value="60" min="1" style="width:90px"></label>
     </div>
-    <div class="rule-editor-actions">
+    <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary">Save schedule</button>
       <button type="button" class="btn-sm btn-ghost" onclick="scReset()">Clear</button>
       <span class="muted small">New and edited schedules stay Off. Review the saved schedule, then use the separate Turn on action.</span>
@@ -431,8 +432,8 @@ layout_header('Automatic Fixes', $user);
       <label>Wait between runs (min)<input type="number" name="cooldown_min" id="au-cool" value="60" min="0" style="width:90px"></label>
       <label>Max per day<input type="number" name="max_per_day" id="au-max" value="10" min="0" style="width:80px"></label>
     </div>
-    <div class="rule-editor-actions">
-      <button class="btn-sm btn-primary">Save automation</button>
+    <div class="rule-editor-actions mp-sticky-actions">
+      <button class="btn-sm btn-primary">Save automatic fix</button>
       <button type="button" class="btn-sm btn-ghost" onclick="auReset()">Clear</button>
       <span class="muted small">New and edited automatic fixes stay Off. Review the saved rule, then use the separate Turn on action. Runs at most once per alert; the wait time limits how often it can run again on the same computer.</span>
     </div>
@@ -452,7 +453,7 @@ layout_header('Automatic Fixes', $user);
       <tbody>
       <?php foreach ($runs as $r): ?>
         <tr>
-          <td class="muted small"><?= e(time_ago($r['created_at'])) ?></td>
+          <td class="muted small"><?= $r['created_at'] ? '<span data-utc="' . e(substr((string)$r['created_at'], 0, 16)) . '">' . e(time_ago($r['created_at'])) . '</span>' : e(time_ago($r['created_at'])) ?></td>
           <td><b><?= e(($r['automation_name'] ?? '') !== '' ? $r['automation_name'] : '—') ?></b></td>
           <td class="muted small"><?= e((string)($r['device'] ?? '—')) ?></td>
           <td class="muted small"><?= e((string)($r['rule_key'] ?? ('#' . (int)$r['alert_id']))) ?><?php if (!empty($r['severity'])): ?> · <?= e((string)$r['severity']) ?><?php endif; ?></td>
@@ -491,8 +492,8 @@ function scToggle(){var r=document.getElementById('sc-rec').value;document.getEl
 /* Phase 4A.2: enablement is NOT an editor field. The editors never read, set, or submit is_enabled — a
    save cannot turn anything on, and Clear cannot default a new row to enabled. On/off is only ever the
    separate, master-gated Turn on / Turn off action. */
-function editSched(s){var _a=document.getElementById('sched-adv');if(_a)_a.open=true;document.getElementById('sc-id').value=s.id;document.getElementById('sc-script').value=s.script_id;document.getElementById('sc-name').value=s.name||'';document.getElementById('sc-scope-type').value=s.scope_type;scFillTarget(s.scope_id||'');document.getElementById('sc-rec').value=s.recurrence;document.getElementById('sc-at').value=s.at_time||'02:00';document.getElementById('sc-dow').value=s.dow||0;document.getElementById('sc-int').value=s.interval_min||60;scToggle();document.getElementById('sched-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
-function scReset(){document.getElementById('sc-id').value='';document.getElementById('sc-name').value='';document.getElementById('sc-scope-type').value='global';scFillTarget();document.getElementById('sc-rec').value='daily';document.getElementById('sc-at').value='02:00';scToggle();}
+function editSched(s){var _a=document.getElementById('sched-adv');if(_a)_a.open=true;document.getElementById('sc-id').value=s.id;document.getElementById('sc-script').value=s.script_id;document.getElementById('sc-name').value=s.name||'';document.getElementById('sc-scope-type').value=s.scope_type;scFillTarget(s.scope_id||'');document.getElementById('sc-rec').value=s.recurrence;document.getElementById('sc-at').value=s.at_time||'02:00';document.getElementById('sc-dow').value=s.dow||0;document.getElementById('sc-int').value=s.interval_min||60;scToggle();if(window.scLocalHint)scLocalHint();document.getElementById('sched-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
+function scReset(){document.getElementById('sc-id').value='';document.getElementById('sc-name').value='';document.getElementById('sc-scope-type').value='global';scFillTarget();document.getElementById('sc-rec').value='daily';document.getElementById('sc-at').value='02:00';scToggle();if(window.scLocalHint)scLocalHint();}
 function auFillTarget(sel){var t=document.getElementById('au-scope-type').value,w=document.getElementById('au-target-wrap'),s=document.getElementById('au-scope-id');if(t==='global'){w.hidden=true;return;}w.hidden=false;s.innerHTML='';scOpts(t).forEach(function(o){var op=document.createElement('option');op.value=o.id;op.textContent=o.name;s.appendChild(op);});if(sel)s.value=sel;}
 function editAuto(a){var _a=document.getElementById('auto-adv');if(_a)_a.open=true;document.getElementById('au-id').value=a.id;document.getElementById('au-name').value=a.name||'';document.getElementById('au-rule').value=a.match_rule||'';document.getElementById('au-sev').value=a.match_severity||'any';document.getElementById('au-script').value=a.script_id;document.getElementById('au-scope-type').value=a.scope_type;auFillTarget(a.scope_id||'');document.getElementById('au-cool').value=a.cooldown_min;document.getElementById('au-max').value=a.max_per_day;document.getElementById('auto-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
 function auReset(){document.getElementById('au-id').value='';document.getElementById('au-name').value='';document.getElementById('au-rule').value='';document.getElementById('au-sev').value='any';document.getElementById('au-scope-type').value='global';auFillTarget();document.getElementById('au-cool').value=60;document.getElementById('au-max').value=10;}
@@ -500,5 +501,21 @@ function auReset(){document.getElementById('au-id').value='';document.getElement
    server refuses an activation whose master switch is off, whatever the browser does. */
 function confirmEnable(kind){return confirm('Turn this '+kind+' on?\n\nIt can run a saved script as SYSTEM (full administrator rights) on every device in its scope, without anyone approving each run.\n\nIt still cannot run unless its master switch is on.');}
 if(document.getElementById('sc-rec'))scToggle();
+/* Display-only helper: live local-time equivalent of the UTC schedule time. Never touches the submitted
+   at_time value (which stays UTC) — it only writes text into the #sched-local-hint span. */
+(function(){
+  var at=document.getElementById('sc-at'),hint=document.getElementById('sched-local-hint');
+  if(!at||!hint)return;
+  function updHint(){
+    var m=/^(\d{1,2}):(\d{2})/.exec(at.value||'');
+    if(!m){hint.textContent='';return;}
+    var d=new Date();d.setUTCHours(parseInt(m[1],10),parseInt(m[2],10),0,0);
+    hint.textContent='= '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})+' your local time';
+  }
+  at.addEventListener('input',updHint);
+  at.addEventListener('change',updHint);
+  window.scLocalHint=updHint;
+  updHint();
+})();
 </script>
 <?php layout_footer();

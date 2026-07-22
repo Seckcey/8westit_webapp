@@ -28,7 +28,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT, changedFiles } = require('./_helpers');
+const { REPO_ROOT, changedFiles, withCheckoutConfigLock } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
@@ -98,7 +98,10 @@ function outsideRepo(p) {
 
 /* ── 1. The behavioral proof, and its hermeticity ─────────────────────────────────────────────────── */
 
-test('the PHP containment test passes and is hermetic (temp fixture outside the checkout)', (t) => {
+// Both CHECKOUT_CFG-observing tests hold the cross-process sentinel lock: the readiness guard's
+// twin tests use the SAME path from a parallel node:test process, and an unserialized overlap
+// flakes innocent PRs (see withCheckoutConfigLock in _helpers.js).
+test('the PHP containment test passes and is hermetic (temp fixture outside the checkout)', (t) => withCheckoutConfigLock(() => {
   assert.ok(fs.existsSync(path.join(REPO_ROOT, PHP_TEST_REL)), `${PHP_TEST_REL} must exist`);
   const r = runPhpContainment(t);
   if (r.skipped) return;
@@ -109,9 +112,9 @@ test('the PHP containment test passes and is hermetic (temp fixture outside the 
   assert.match(r.tempRoot, /[\\/]mp-p4a2-[0-9a-f]+$/i, `the fixture must use the mp-p4a2- prefix: ${r.tempRoot}`);
   assert.ok(!fs.existsSync(r.tempRoot), 'the test must remove its temporary fixture on exit');
   assert.ok(!fs.existsSync(CHECKOUT_CFG), 'the PHP test must not create/leave a checkout config.php');
-});
+}));
 
-test('the PHP containment test never reads, modifies, or deletes a checkout config.php (sentinel)', (t) => {
+test('the PHP containment test never reads, modifies, or deletes a checkout config.php (sentinel)', (t) => withCheckoutConfigLock(() => {
   if (fs.existsSync(CHECKOUT_CFG)) {
     // A real local config exists — never touch it. Hash-guard it read-only instead.
     const before = sha256File(CHECKOUT_CFG);
@@ -135,7 +138,7 @@ test('the PHP containment test never reads, modifies, or deletes a checkout conf
   } finally {
     if (fs.existsSync(CHECKOUT_CFG) && sha256File(CHECKOUT_CFG) === sentinelHash) fs.unlinkSync(CHECKOUT_CFG);
   }
-});
+}));
 
 test('the PHP containment test source is hermetic and stubs no database', () => {
   const SRC = readN(PHP_TEST_REL);

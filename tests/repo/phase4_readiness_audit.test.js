@@ -25,7 +25,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT, changedFiles } = require('./_helpers');
+const { REPO_ROOT, changedFiles, withCheckoutConfigLock } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
@@ -73,7 +73,10 @@ function outsideRepo(p) {
 
 /* ── 1. The behavioral proof: run the DB-free PHP unit test, and prove it is HERMETIC ─────────────── */
 
-test('the PHP readiness unit test passes and is hermetic (temp fixture outside the checkout)', (t) => {
+// Both CHECKOUT_CFG-observing tests hold the cross-process sentinel lock: the containment guard's
+// twin tests use the SAME path from a parallel node:test process, and an unserialized overlap
+// flakes innocent PRs (see withCheckoutConfigLock in _helpers.js).
+test('the PHP readiness unit test passes and is hermetic (temp fixture outside the checkout)', (t) => withCheckoutConfigLock(() => {
   assert.ok(fs.existsSync(path.join(REPO_ROOT, PHP_TEST_REL)), `${PHP_TEST_REL} must exist`);
   const r = runPhpReadiness(t);
   if (r.skipped) return;
@@ -87,9 +90,9 @@ test('the PHP readiness unit test passes and is hermetic (temp fixture outside t
   assert.ok(!fs.existsSync(r.tempRoot), 'the test must remove its temporary fixture on exit');
   // It never created a config.php in the checkout.
   assert.ok(!fs.existsSync(CHECKOUT_CFG), 'the PHP test must not create/leave a checkout config.php');
-});
+}));
 
-test('the PHP test never reads, modifies, or deletes a pre-existing checkout config.php (sentinel)', (t) => {
+test('the PHP test never reads, modifies, or deletes a pre-existing checkout config.php (sentinel)', (t) => withCheckoutConfigLock(() => {
   if (fs.existsSync(CHECKOUT_CFG)) {
     // A real local config already exists — do NOT touch it. Prove hermeticity by hash-guarding it read-only.
     const before = sha256File(CHECKOUT_CFG);
@@ -115,7 +118,7 @@ test('the PHP test never reads, modifies, or deletes a pre-existing checkout con
     // Remove ONLY our sentinel, and only if it is still byte-identical (never delete a foreign file).
     if (fs.existsSync(CHECKOUT_CFG) && sha256File(CHECKOUT_CFG) === sentinelHash) fs.unlinkSync(CHECKOUT_CFG);
   }
-});
+}));
 
 test('the PHP test source is hermetic: OS temp fixture, copies real sources, never the checkout config', () => {
   assert.match(PHP_SRC, /sys_get_temp_dir\s*\(/, 'must build its fixture under the OS temp dir');

@@ -28,6 +28,9 @@ if (PHP_SAPI !== 'cli') {
 require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/mailer.php';
 require_once __DIR__ . '/../lib/webhook.php';
+require_once __DIR__ . '/../lib/alert_reminders.php';   // pure reminder decisions (DEFAULT OFF)
+require_once __DIR__ . '/../lib/baseline.php';          // pure baseline statistics (Phase 2.3)
+require_once __DIR__ . '/../lib/baseline_alerts.php';   // pure baseline-alert decisions (DEFAULT OFF)
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
@@ -44,11 +47,129 @@ try {
     $line('offline sweep FAILED: ' . $e->getMessage());
 }
 
+$a     = cfg('alerts', []);
+$nowTs = strtotime($now . ' UTC');
+
+/* ── 1b) Unacked-alert reminder chain (DEFAULT OFF — `alerts.escalation` absent = byte-identical
+          behaviour). Re-enqueues the standard 'open' notification through the SAME outbox
+          (recipients, channels, retry/backoff, maintenance hold all unchanged) for alerts that
+          stay OPEN and unacknowledged past the configured age. Acknowledging stops reminders.
+          The last reminder time is derived from the outbox itself: an event='open' delivery row
+          created >2 minutes after opened_at can only be a reminder (the original open enqueue
+          lands in the same detection second), so no schema change is needed. */
+try {
+    $rcfg = mp_reminder_config(is_array($a) ? $a : []);
+    if ($rcfg !== null) {
+        $cand = $pdo->prepare(
+            "SELECT a.id, a.agent_id, a.severity,
+                    UNIX_TIMESTAMP(a.opened_at) AS opened_ts,
+                    UNIX_TIMESTAMP(MAX(CASE WHEN d.event='open'
+                          AND d.created_at > DATE_ADD(a.opened_at, INTERVAL 2 MINUTE)
+                          THEN d.created_at END)) AS last_reminder_ts
+               FROM alerts a
+               LEFT JOIN alert_deliveries d ON d.alert_id = a.id
+              WHERE a.status='open' AND a.opened_at <= ?
+           GROUP BY a.id, a.agent_id, a.severity, a.opened_at
+           ORDER BY a.opened_at
+              LIMIT 200"
+        );
+        $cand->execute([gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)]);
+        $reminded = 0;
+        foreach ($cand->fetchAll() as $al) {
+            if (!mp_reminder_severity_match((string)$al['severity'], $rcfg)) continue;
+            // Symmetric with detection: no reminder while the device is inside a maintenance window.
+            if (maintenance_active_for_agent((int)$al['agent_id'], $nowTs)) continue;
+            // Symmetric with delivery: no reminder while notifications for this device are
+            // dependency-suppressed (its policy-declared gateway is offline — Phase 2.3 slice 3).
+            if (alert_dependency_reason($pdo, (int)$al['agent_id']) !== null) continue;
+            $lastTs = $al['last_reminder_ts'] !== null ? (int)$al['last_reminder_ts'] : null;
+            if (!mp_reminder_due((int)$al['opened_ts'], $lastTs, $rcfg, $nowTs)) continue;
+            // Escalation tiers (v2): an aged unacked alert ADDS the reached tiers' recipients to
+            // this reminder — the audience only ever widens, the base recipients stay included.
+            alert_enqueue($pdo, (int)$al['id'], 'open',
+                mp_reminder_tier_recipients((int)$al['opened_ts'], $nowTs, $rcfg));
+            $reminded++;
+        }
+        $line("reminders: enqueued={$reminded} (after={$rcfg['after_min']}m repeat={$rcfg['repeat_min']}m sev={$rcfg['severity']})");
+    }
+} catch (Throwable $e) {
+    $line('reminders FAILED: ' . $e->getMessage());
+}
+
+/* ── 1c) Baseline-anomaly sweep (DEFAULT OFF — `alerts.baseline` absent = byte-identical
+          behaviour; when off, no rollup row is ever read for it). Every 15 minutes it compares
+          each device's recent behaviour with its OWN learned baseline (the same pure
+          baseline_stats/baseline_assess the read-only Baselines page uses) and applies the pure
+          mp_baseline_alert_decisions() through the EXISTING engine primitives: alert_insert +
+          alert_enqueue on 'anomalous', alert_resolve on 'normal'. 'elevated' holds an open alert
+          open (hysteresis); 'insufficient'/'no_data' decide nothing — a missing signal is never
+          presented as recovery. Same outbox, same reminder chain, same maintenance and
+          dependency-suppression semantics as every other alert. No new schema, channel, or
+          sender. Approved activation slice of the Phase 2.3 baseline work; see
+          docs/PHASE_2_3_2_BASELINE_ALERTING.md. */
+try {
+    $bcfg = mp_baseline_alert_config(is_array($a) ? $a : []);
+    if ($bcfg !== null && ((int)gmdate('i', $nowTs) % 15) === 0) {
+        $mkPh = implode(',', array_fill(0, count($bcfg['metrics']), '?'));
+
+        $st = $pdo->prepare(
+            "SELECT r.agent_id, r.metric_key, HOUR(r.bucket_at) AS hod, r.avg_v AS v
+               FROM agent_metric_rollup r
+               JOIN agents ag ON ag.id = r.agent_id AND ag.is_archived = 0
+              WHERE r.bucket = 'hour' AND r.bucket_at >= ? AND r.avg_v IS NOT NULL
+                AND r.metric_key IN ($mkPh)"
+        );
+        $st->execute(array_merge([gmdate('Y-m-d H:i:s', $nowTs - 14 * 86400)], $bcfg['metrics']));
+        $profileRows = $st->fetchAll();
+
+        $recent = [];
+        $st = $pdo->prepare(
+            "SELECT s.agent_id, s.metric_key, AVG(s.value) AS av
+               FROM agent_metric_samples s
+               JOIN agents ag ON ag.id = s.agent_id AND ag.is_archived = 0
+              WHERE s.sampled_at >= ? AND s.value IS NOT NULL AND s.metric_key IN ($mkPh)
+           GROUP BY s.agent_id, s.metric_key"
+        );
+        $st->execute(array_merge([gmdate('Y-m-d H:i:s', $nowTs - 3 * 3600)], $bcfg['metrics']));
+        foreach ($st->fetchAll() as $r) {
+            $recent[(int)$r['agent_id']][(string)$r['metric_key']] = (float)$r['av'];
+        }
+
+        $active = [];
+        foreach ($pdo->query("SELECT id, agent_id, rule_key FROM alerts
+                               WHERE rule_key LIKE 'baseline:%' AND status IN('open','acked')") as $r) {
+            $active[(int)$r['agent_id']][(string)$r['rule_key']] = (int)$r['id'];
+        }
+
+        $assess = baseline_assess(baseline_stats($profileRows), $recent, (int)gmdate('G', $nowTs));
+        $dec    = mp_baseline_alert_decisions($assess, $active, $bcfg);
+
+        $bOpened = 0; $bResolved = 0; $bHeld = 0;
+        foreach ($dec['open'] as $o) {
+            // Maintenance = full suppression, symmetric with threshold evaluation: no open at all.
+            if (maintenance_active_for_agent($o['agent_id'], $nowTs)) { $bHeld++; continue; }
+            $msg = mp_baseline_alert_message($o['metric'], $o['current'], $o['expected'],
+                                             $o['band_lo'], $o['band_hi'], $o['sigma']);
+            $id  = alert_insert($pdo, $o['agent_id'], MP_BASELINE_ALERT_PREFIX . $o['metric'],
+                                $o['metric'], '', $bcfg['severity'], 'gt', null, $o['current'], $msg, $now);
+            alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $o['agent_id']));
+            $bOpened++;
+        }
+        foreach ($dec['resolve'] as $r) {
+            if (maintenance_active_for_agent($r['agent_id'], $nowTs)) { $bHeld++; continue; }
+            alert_resolve($pdo, $r['alert_id'], $r['current'], $now);
+            alert_enqueue($pdo, $r['alert_id'], 'resolve', [], alert_dependency_reason($pdo, $r['agent_id']));
+            $bResolved++;
+        }
+        $line("baseline sweep: opened={$bOpened} resolved={$bResolved} held={$bHeld} (sev={$bcfg['severity']} metrics=" . implode(',', $bcfg['metrics']) . ')');
+    }
+} catch (Throwable $e) {
+    $line('baseline sweep FAILED: ' . $e->getMessage());
+}
+
 /* ── 2) Drain the delivery outbox (email + webhook). ─────────────────────────────────────────── */
-$a       = cfg('alerts', []);
 $maxTry  = max(1, (int)($a['max_attempts'] ?? 5));
 $base    = rtrim((string)cfg('base_url', ''), '/');
-$nowTs   = strtotime($now . ' UTC');
 
 $sel = $pdo->prepare(
     "SELECT d.id, d.alert_id, d.event, d.channel, d.target, d.attempts,

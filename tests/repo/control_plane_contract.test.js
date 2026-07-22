@@ -1,0 +1,150 @@
+'use strict';
+/**
+ * Phase 1.5 slice — control-plane API contract guard.
+ *
+ * docs/contracts/CONTROL_PLANE_API_V1.md is the authoritative endpoint inventory. This guard makes
+ * it two-way honest:
+ *
+ *   1. COVERAGE: every tracked portal/public/**\/*.php endpoint appears in the doc exactly once,
+ *      and every doc row points at a file that exists. A new endpoint that isn't documented — or a
+ *      doc row for a deleted endpoint — fails CI.
+ *   2. CLASS TRUTH: each documented class implies auth markers the endpoint's code must actually
+ *      contain (session/json/csrf/admin/agent/service). A doc that flatters an endpoint fails.
+ *   3. CONTAINMENT: require_service() only under api/svc/, require_agent() only under api/ (non-svc),
+ *      enforce_https() everywhere (logout.php exempted), and any endpoint with NO recognized auth
+ *      marker must be on the closed public-special list.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { REPO_ROOT } = require('./_helpers');
+
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
+
+const CLASSES = new Set([
+  'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
+  'agent', 'service', 'public-special',
+]);
+
+/** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
+function docInventory() {
+  const map = new Map();
+  const dupes = [];
+  for (const m of DOC.matchAll(/^\| `([a-z0-9_\-./]+\.php)` \| ([a-z-]+) \|/gim)) {
+    const [, endpoint, cls] = m;
+    if (map.has(endpoint)) dupes.push(endpoint);
+    map.set(endpoint, cls);
+  }
+  return { map, dupes };
+}
+
+/** Every tracked endpoint file under portal/public. */
+function trackedEndpoints() {
+  const out = execFileSync('git', ['ls-files', 'portal/public/**/*.php', 'portal/public/*.php'],
+    { cwd: REPO_ROOT, encoding: 'utf8' });
+  return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+    .map((p) => p.replace(/^portal\/public\//, ''));
+}
+
+test('the inventory covers every endpoint exactly once, and every row exists on disk', () => {
+  const { map, dupes } = docInventory();
+  assert.deepEqual(dupes, [], 'inventory rows must be unique per endpoint');
+  assert.ok(map.size >= 50, `parsed only ${map.size} inventory rows — the table regex may have broken`);
+  for (const [endpoint, cls] of map) {
+    assert.ok(CLASSES.has(cls), `${endpoint}: unknown class '${cls}'`);
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'portal/public', endpoint)),
+      `${endpoint} is documented but does not exist — remove the stale row`);
+  }
+  const undocumented = trackedEndpoints().filter((e) => !map.has(e));
+  assert.deepEqual(undocumented, [],
+    'Every new endpoint must be added to docs/contracts/CONTROL_PLANE_API_V1.md with its auth class:\n  '
+    + undocumented.join('\n  '));
+});
+
+test('each documented class matches the auth markers actually present in the code', () => {
+  const { map } = docInventory();
+  const bad = [];
+  for (const [endpoint, cls] of map) {
+    const src = readN(`portal/public/${endpoint}`);
+    const has = (re) => re.test(src);
+    switch (cls) {
+      case 'session-page':
+        if (!has(/require_login\(/)) bad.push(`${endpoint}: session-page without require_login()`);
+        if (has(/REQUEST_METHOD[^\n]*POST/) && !has(/csrf_check\(/)) {
+          bad.push(`${endpoint}: handles POST without csrf_check()`);
+        }
+        break;
+      case 'session-page-admin':
+        if (!has(/require_admin\(/)) bad.push(`${endpoint}: session-page-admin without require_admin()`);
+        break;
+      case 'session-json-read':
+        if (!has(/current_user\(/) || !has(/json_err\('Unauthorized', 401\)/)) {
+          bad.push(`${endpoint}: session-json-read must use the current_user()/401 pattern`);
+        }
+        if (has(/csrf_check\(/)) bad.push(`${endpoint}: a read endpoint must not need CSRF — is it changing state?`);
+        break;
+      case 'session-json-action':
+        if (!has(/csrf_check\(/)) bad.push(`${endpoint}: session-json-action without csrf_check()`);
+        if (!has(/current_user\(|require_login\(/)) bad.push(`${endpoint}: session-json-action without session auth`);
+        break;
+      case 'agent':
+        if (!has(/require_agent\(/)) bad.push(`${endpoint}: agent class without require_agent()`);
+        if (!endpoint.startsWith('api/')) bad.push(`${endpoint}: agent endpoints live under api/`);
+        break;
+      case 'service':
+        if (!has(/require_service\(/)) bad.push(`${endpoint}: service class without require_service()`);
+        if (!endpoint.startsWith('api/svc/')) bad.push(`${endpoint}: service endpoints live under api/svc/`);
+        break;
+      case 'public-special':
+        break; // membership itself is the assertion; containment below limits the list
+    }
+  }
+  assert.deepEqual(bad, [], 'Documented auth class does not match the code:\n  ' + bad.join('\n  '));
+});
+
+test('auth mechanisms stay contained to their trees, and nothing new is silently public', () => {
+  const { map } = docInventory();
+  const bad = [];
+  for (const endpoint of trackedEndpoints()) {
+    const src = readN(`portal/public/${endpoint}`);
+    if (/require_service\(/.test(src) && !endpoint.startsWith('api/svc/')) {
+      bad.push(`${endpoint}: require_service() outside api/svc/`);
+    }
+    if (/require_agent\(/.test(src) && (!endpoint.startsWith('api/') || endpoint.startsWith('api/svc/'))) {
+      bad.push(`${endpoint}: require_agent() outside the agent api/ tree`);
+    }
+    if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php') {
+      bad.push(`${endpoint}: missing enforce_https()`);
+    }
+    // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
+    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(/.test(src);
+    if (!authed && map.get(endpoint) !== 'public-special') {
+      bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
+    }
+    // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.
+    if (map.get(endpoint) === 'public-special') {
+      const KNOWN = ['login.php', 'logout.php', 'setup.php', 'download.php',
+        'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php',
+        // Slice 7.1b (reviewed): macOS one-liner — share token + install ticket, behind the
+        // DEFAULT-OFF mac_agent.enabled switch; pinned by tests/repo/mac_install.test.js.
+        'mac-install.php',
+        // Backlog #6 (reviewed 2026-07-22): self-service password reset — necessarily
+        // unauthenticated; stateless single-use HMAC tokens, no enumeration, rate-capped.
+        'password_reset.php'];
+      if (!KNOWN.includes(endpoint)) {
+        bad.push(`${endpoint}: new public-special endpoints need a reviewed mechanism + guard update`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], 'Containment violations:\n  ' + bad.join('\n  '));
+});
+
+test('the contract states the load-bearing invariants and its own gaps (doc honesty)', () => {
+  assert.match(DOC, /remains?\s+PARTIAL/i, 'the doc must not claim capability 1.5 is complete');
+  assert.match(DOC, /No scoped API tokens/i, 'the scoped-token gap must stay recorded until built');
+  assert.match(DOC, /real-time backend has no database/i, 'the RT no-DB invariant must be stated');
+  assert.match(DOC, /self-disables/i, 'setup.php must be documented as self-disabling');
+});

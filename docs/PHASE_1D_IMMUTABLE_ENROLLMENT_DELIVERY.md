@@ -170,9 +170,20 @@ None of these (config flip, evidence file, signed installers, certificate) are p
 - **Production remains legacy**: the default is `legacy`, and flipping a kill-switch is a release that
   ships a previously-unreviewed surface — it requires Mary + Frankie approval (Prompt 2), not this
   implementation sprint.
-- **The wider-rollout gate remains CLOSED**: no production code-signing certificate exists, Microsoft
-  Artifact Signing is not configured, production installers are unsigned, and no customer/fleet
-  rollout is authorized. Immutable delivery is the *prerequisite* that makes signed installers
-  deliverable; it is not itself the act of signing or rolling out. See
+  > **ACTIVATION RECORD (2026-07-19): production flipped to `immutable` — Mary + Frankie approved.**
+  > All §7 prerequisites were satisfied first: signed templates (sign-release run `29684322892`),
+  > `immutable-artifact-evidence.json`, and `signing-manifest.json` hand-placed in the trusted
+  > installers directory (unsigned templates parked as `.bak-unsigned`); `require_authenticode=true`
+  > with publisher `8 West Ventures, LLC` and a pinned thumbprint. Verified end-to-end by a fresh
+  > dogfood enrollment (bootstrap `.cmd` → verbatim signed MSI → `Valid / CN=8 West Ventures, LLC`
+  > installed binary → real key → device online). `legacy` remains the rollback path per §6.
+  > Shakeout follow-ups: bootstrap should fail early with a clear message on non-elevated runs
+  > (observed as bare msiexec 1603), and the MSI package should be marked x64.
+- **The wider-rollout gate remains CLOSED** *[the rationale as written at implementation time — "no
+  production certificate exists, Artifact Signing is not configured, installers are unsigned" — was
+  superseded 2026-07-19: the certificate exists, Artifact Signing is live, and the served installers are
+  signed]*: what still holds is the conclusion — **no customer/fleet rollout is authorized.** Immutable
+  delivery is the *prerequisite* that makes signed installers deliverable; it is not itself a rollout
+  decision, which stays with the founders. See
   [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md)
   and [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](PHASE_1C_AUTHENTICODE_READINESS.md).

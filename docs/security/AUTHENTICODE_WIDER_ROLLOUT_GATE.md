@@ -1,11 +1,43 @@
 # Authenticode — Wider-Rollout Gate
 
-**Status:** **REQUIREMENT DOCUMENTED. NOT IMPLEMENTED. IMPLEMENTATION IS OUT OF SCOPE FOR PHASE 1A.**
+**Status:** requirement documented 2026-07-12 (Phase 1A); **signing CAPABILITY implemented 2026-07-19
+(approved sprint — see the addendum below). The GATE ITSELF REMAINS CLOSED** until the §4 founder
+decisions and the enrollment-delivery mode flip.
 **Produced:** 2026-07-12, Phase 1A. Baseline commit `5a468f5`.
 
-> **Nothing in this document was implemented.** No certificate was obtained, requested, or configured. No
-> build script was changed. No signing was performed. This document defines the gate and the open decisions;
-> it does not open the gate.
+> **Historical framing (2026-07-12):** nothing in this document was implemented at the time it was
+> produced. No certificate was obtained, requested, or configured. No build script was changed. No
+> signing was performed. This document defines the gate and the open decisions; it does not open the gate.
+
+> **Addendum 2026-07-19 — signing capability IMPLEMENTED; the gate itself REMAINS CLOSED.** The approved
+> signing sprint (Mary + Frankie, 2026-07-19) wired production signing end-to-end: **Azure Trusted
+> Signing (Artifact Signing)** under the legal entity **8 West Ventures, LLC** (identity validation
+> passed; the issued subject reads `CN=8 West Ventures, LLC, O=8 West Ventures, LLC, …`), executed only
+> by the manual, dispatch-only `.github/workflows/sign-release.yml` (the `milepost-signing` environment,
+> OIDC federation — no secret, no PFX, key HSM-held; workflow-artifact output only, no server access)
+> through the Phase 1C fail-closed pipeline (exe signed before packaging, MSIs after; mandatory RFC 3161
+> timestamps; signer-subject enforcement against the manifest publisher; receipts + Phase 1D
+> immutable-artifact evidence). **Signing is not rollout:** production installers remain on the legacy
+> delivery until the `installer_delivery.mode` flip (its own approval-gated release), signed templates
+> must never be served through the byte-patched path, and wider rollout still requires the §4 founder
+> decisions. Verify any signed release by its run log marker `SIGN RELEASE OK` plus receipts — never by
+> a green check alone. Guard: `tests/repo/sign_release_workflow.test.js`.
+>
+> **First signed release — PROVEN 2026-07-19:** run `29684322892` (commit `b68e338d…`) signed
+> `EightWestAgent.exe`, `agent-template-lite.msi`, and `agent-template-full.msi` under
+> `CN=8 West Ventures, LLC` (thumbprint `9E9889775CCA07335FD542B60FBBFA69EC329EC3`), RFC 3161
+> timestamped, independently verified; `SIGN RELEASE OK` with per-artifact SHA-256 digests in the run
+> log; receipts + immutable-artifact evidence in the workflow artifact
+> `milepost-signed-release-b68e338d…`.
+>
+> **Immutable delivery of that release went LIVE the same day (Mary + Frankie approved):** signed
+> templates + evidence placed in the trusted installers directory, `installer_delivery.mode='immutable'`
+> with `require_authenticode=true` + pinned publisher/thumbprint, and a fresh founder-laptop dogfood
+> enrollment verified the whole chain (installed binary `Valid / CN=8 West Ventures, LLC`, real
+> enrollment key, device online). This satisfies the R1/R2/R6 signing requirements *for the dogfood
+> path* and supersedes §1's "ships completely unsigned" as a description of the present. **The GATE
+> ITSELF REMAINS CLOSED:** wider rollout (§2 — any non-8-West endpoint, public distribution, fleet-wide
+> auto-update) still requires the §4 founder decisions. Signing is necessary, not sufficient.
 
 ---
 
@@ -30,7 +62,8 @@ and `AllowAutoRedirect = false`.
 
 **What that does NOT provide** — and this is the gap:
 
-- **No proof of origin.** Nothing binds an MSI to 8 West IT, LLC. A recipient cannot verify who built it.
+- **No proof of origin.** Nothing binds an MSI to 8 West IT *[correction 2026-07-19: the signing legal
+  entity is **8 West Ventures, LLC**; "8 West IT" is its DBA]*. A recipient cannot verify who built it.
 - **A SHA-256 pin only protects a transfer whose expected hash you already trust.** It cannot authenticate a
   file a technician or customer obtained any other way (email, a copied USB stick, a mirrored download page).
 - **Windows will warn.** SmartScreen / "Unknown Publisher" on install; Defender and third-party AV treat an
@@ -121,7 +154,10 @@ narrow, and it **ends at the first non-8-West endpoint.**
 
 ---
 
-## 4. Open questions — Mary and Frankie must decide before wider rollout
+## 4. Open questions — the founder (Frankie) must decide before wider rollout
+
+*(Post-v1.0 governance, 2026-07-21: these decisions are Frankie's alone; Mary is no longer a required
+approver. The section originally required both founders — preserved in the history above.)*
 
 **Status (Phase 1C, 2026-07-13):** the signing **readiness pipeline is implemented and CI-verified with a
 disposable self-signed certificate** — see [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../PHASE_1C_AUTHENTICODE_READINESS.md).
@@ -161,4 +197,4 @@ wider rollout.**
 - **Timestamping (R6–R8) and hardware key protection (R10) are the two requirements most likely to be
   skipped under time pressure, and are the two most expensive to get wrong** — an untimestamped signature
   breaks every deployed agent at certificate expiry, and a soft key undermines the entire exercise.
-- **Nothing here is implemented, and nothing may be implemented without Mary + Frankie approval on §4.**
+- **Nothing here is implemented, and nothing may be implemented without founder (Frankie) approval on §4.**

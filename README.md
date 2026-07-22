@@ -1,7 +1,7 @@
 # Milepost — RMM (Remote Monitoring & Management)
 
-**Milepost** is an open-source RMM by **8 West IT, LLC** — a self-hosted platform to track client
-computers and remote into them for support. *Every endpoint, every mile.*
+**Milepost** is a proprietary, commercial RMM by **8 West IT** (a DBA of 8 West Ventures, LLC) — a platform to track client
+computers and remote into them for support. *Every endpoint, every mile.* Closed source, all rights reserved.
 
 > **Deploying it? Follow [DEPLOYMENT.md](DEPLOYMENT.md)** — a detailed, step-by-step guide
 > (DNS → relay → portal → agent → remote-in). This README is the architecture overview.
@@ -112,11 +112,12 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 
 ### D. Build & deploy the agent (this Windows machine)
 
-> ⚠️ **STOP — the agent MSI and the `EightWestAgent.exe` service binary are currently UNSIGNED.**
->
-> **Authenticode signing is MANDATORY before any wider 8 West rollout or any additional client-endpoint
-> onboarding.** Existing, explicitly controlled internal **dogfood / canary** endpoints may keep running —
-> they are the only exception.
+> ⚠️ **The wider-rollout gate is CLOSED even though production signing is live.** Since 2026-07-19 the
+> served installer templates and the agent service binary are Authenticode-signed (`CN=8 West Ventures,
+> LLC`) and delivered via the immutable path — but **signing is necessary, not sufficient**: any wider
+> 8 West rollout or additional client-endpoint onboarding still requires the founders' separate
+> go-decision. Existing, explicitly controlled internal **dogfood / canary** endpoints remain the only
+> permitted install base.
 >
 > This gate applies **even though the agent SHA-256-verifies its downloads.** Hash pinning proves a file was
 > not altered in transit; **Authenticode proves who published it.** They are not substitutes, and passing one

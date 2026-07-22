@@ -1,6 +1,12 @@
-# Milepost Core — an 8 West IT, LLC product
+# Milepost Core — an 8 West IT product
 
-Open-source-first RMM (remote monitoring & management) SaaS for the MSP **8 West IT**.
+Proprietary, closed-source RMM (remote monitoring & management) SaaS for the MSP **8 West IT**
+(a DBA of **8 West Ventures, LLC**, the registered California legal entity — the name that appears
+on the Authenticode certificate subject and all agent/installer publisher metadata).
+**Milepost is a commercial, subscription/licensed product — NOT open source. The source is
+proprietary and all rights are reserved; no open-source license is applied and the repository stays
+private.** (Founder decision 2026-07-20, superseding the earlier "open-source-first" strategy — see
+[`docs/MONETIZATION_STRATEGY.md`](docs/MONETIZATION_STRATEGY.md).)
 Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo is currently PRIVATE.** The
 secret-handling rules below are absolute regardless of repository visibility — treat every commit as if the
 repository were public.
@@ -16,6 +22,12 @@ repository were public.
 > **Do not add "DONE / LIVE / DEPLOYED" status claims to this file.** Record current status in
 > [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), with evidence, using its labels.
 
+> **Product-version rule:** an infrastructure migration, production deployment, UI redesign, or bounded
+> phase slice must never be labeled product v1.0 by itself. Product v1.0 remains undeclared until the
+> founders approve a release boundary and acceptance criteria against the original June 29 strategic
+> roadmap. The current capability baseline is
+> [`docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md`](docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md).
+>
 ---
 
 ## Official Phase 1 status (authoritative wording — do not paraphrase)
@@ -258,16 +270,18 @@ and `agent-template-lite.msi`.
 
 ---
 
-## Active gate — EC2 re-baseline required before feature work and before any deploy (Phase 1E.2)
+## Deployment baseline — Phase 1E.2 SATISFIED (2026-07-18); the protected workflow is the only deploy path
 
-**The EC2 migration is complete and its feature freeze is LIFTED (2026-07-17).** Production runs on AWS EC2
-(Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46; no cPanel, no LiteSpeed). **Lifting the freeze is NOT
-authorization to deploy or activate anything.** The gate now is **Phase 1E.2**: the protected deployment
-workflow must be retargeted (done in the repository), then **installed and bootstrapped on EC2** via a
-read-only audit and a **controlled adoption** before any production deployment. **The migrated EC2 tree is
-NOT an accepted protected-deployment baseline** until that audit + adoption run. **Feature development (Phase
-4A and beyond) resumes only after Phase 1E.2 completes.** No schema, agent, or installer change and no
-automation activation are approved; a deploy still needs Mary + Frankie approval.
+**The Phase 1E.2 gate is satisfied.** The protected deployment workflow is retargeted, installed, and
+bootstrapped on EC2: the read-only audit ran green after an approved reconciliation, the **controlled
+adoption recorded the accepted baseline**, and protected deployments now run against
+`/srv/8west/apps/milepost/current` (status + current production SHA live in
+[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md); the evidence trail is
+[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md)). Feature development
+is unblocked. **Permanent rules unchanged:** the manual protected workflow (audit-gated, fail-closed,
+auto-rollback) is the ONLY production deploy path; no schema, agent, or installer change and no automation
+activation are approved by this gate; a deploy still needs founder approval (Frankie — post-v1.0
+governance; the two-prompt routine applies).
 
 Two compromised secrets remain **unresolved — do not mark either resolved without evidence:** `service_secret`
 (blocked on identifying/authorizing the realtime host) and the production database credential (deliberately
@@ -292,9 +306,13 @@ Scope, blockers and evidence:
   End commit messages with a `Co-Authored-By: Claude …` line.
 - **Kill-switches are the safety model.** Advanced subsystems ship behind DEFAULT-OFF `config.php` switches
   (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`,
-  `ai.enabled`, `tools.enabled`, `workspace.enabled`, `agent_update.enabled`, `realtime.enabled`).
+  `ai.enabled`, `tools.enabled`, `terminal.enabled`, `agent_update.enabled`, `realtime.enabled`).
   **Code presence ≠ running feature.** **Flipping a switch is a release** — it ships a previously-unreviewed
-  surface. Treat it as one, and get approval first.
+  surface. Treat it as one, and get approval first. Exception recorded: `workspace.enabled` (the Technician
+  Workspace **presentation shell** — same data, same server-side permission gates, no execution surface)
+  became **DEFAULT-ON** in the founder-directed Phase 5.1 completion sprint; it remains an operator
+  kill-switch (`'workspace' => ['enabled' => false]` forces the classic device layout, and turning it OFF is
+  always honored).
 - **Creating or editing a schedule or automation must NEVER activate it.** A new row always saves OFF
   (whatever the form or a crafted POST submits), and an edit must never write `is_enabled`. Activation is a
   **separate, explicit toggle**, and that toggle is refused server-side unless its master switch is on
@@ -303,18 +321,22 @@ Scope, blockers and evidence:
   blocked. A browser confirmation is an operator speed bump, never the boundary. This rule exists because a
   pre-checked "Enabled" box and an enabled-by-default save path put an unreviewed automation into production.
   Rationale: [`docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`](docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md).
-- **Mary + Frankie approve** feature work, switch flips, identity/tenancy decisions, and rollout.
+- **Frankie approves** feature work, switch flips, identity/tenancy decisions, and rollout.
+  **Post-v1.0 governance (founder decision, Frankie, 2026-07-21): approvals are Frankie-only — Mary is no
+  longer a required approver.** Pre-v1.0 records that say "Mary + Frankie approved" are historical fact and
+  stay as written; forward-looking gates in active docs now require Frankie's approval alone.
 - **A destructive or outward-facing action needs explicit approval**: production access, migrations,
   deploys, agent rollout, secret rotation, endpoint enrollment, remote commands.
-- **Roles.** Opus implements Milepost work. **Mary and Frankie** review it, request changes, approve merges,
-  and authorize deployments. **Fable is an optional milestone-audit tool** — used only when Mary and Frankie
-  explicitly ask for a milestone audit between major updates. Fable is **not** a per-PR or per-sprint merge
-  prerequisite; do not make Milepost CI or a merge conditional on a Fable review. (Fable audits already
+- **Roles.** Claude (the assistant) implements Milepost work. **Frankie** reviews it, requests changes,
+  approves merges, and authorizes deployments (post-v1.0 governance; previously Mary + Frankie — preserved
+  in the historical records). **A separate milestone-audit pass remains an optional tool** — used only when
+  Frankie explicitly asks for a milestone audit between major updates; it is **not** a per-PR or per-sprint
+  merge prerequisite, and Milepost CI or a merge must never be made conditional on one. (Audits already
   performed remain valid history.)
 - **Two-prompt deployment workflow.** Once an approved sprint is pushed to GitHub, routine completion should
   take at most two Opus prompts: **(1)** implement, push, and get green PR CI; **(2)** merge, deploy, and
-  complete acceptance. Mary may authorize the routine merge and deployment after reviewing the result —
-  without a repeated Frankie approval for the **same unchanged head and scope**. **Documentation-, test-, and
+  complete acceptance. Frankie's single approval covers the routine merge and deployment for the
+  **same unchanged head and scope** — no second sign-off exists post-v1.0. **Documentation-, test-, and
   CI-only work is deployed when it is merged to `main` and its push-to-`main` CI is green** (no application
   server step). **Do not build ceremonial approval loops.** Stop for another approval only on a **material
   blocker**: changed/unexpected scope, head movement after review, red CI without an isolated diagnosis,
@@ -324,11 +346,14 @@ Scope, blockers and evidence:
 
 ## The Authenticode wider-rollout gate (blocking)
 
-**The agent MSI and the `EightWestAgent.exe` service binary are currently UNSIGNED.**
-**Authenticode signing is MANDATORY before any wider agent rollout.** Existing dogfood/canary endpoints are
-the only exception. Requirements, definitions, and the open decisions are in
+**Production signing is LIVE (2026-07-19): the served installer templates and the agent service binary are
+Authenticode-signed** under `CN=8 West Ventures, LLC` (Azure Trusted Signing, HSM-held key), delivered via
+the Phase 1D immutable path — verified end-to-end by a founder dogfood enrollment. **The wider-rollout gate
+nevertheless REMAINS CLOSED: signing is necessary, not sufficient.** Authenticode signing is MANDATORY for
+any wider agent rollout, and the §4 founder decisions in the gate doc are still open. Existing dogfood/canary
+endpoints are the only permitted install base. Requirements, definitions, and the open decisions are in
 [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
-Do not implement production signing without Mary + Frankie approval; do not widen rollout without signing.
+Do not widen rollout without a separate, explicit founder (Frankie) decision.
 
 - **Phase 1C shipped signing READINESS, not production signing.** `agent/signing/` implements a fail-closed
   Authenticode pipeline that CI proves with a **disposable self-signed** certificate — no production
@@ -345,8 +370,9 @@ Do not implement production signing without Mary + Frankie approval; do not wide
   path (`installer_delivery.mode = 'immutable'`) delivers a **byte-for-byte unmodified** MSI via a signed
   deployment-share token → short-lived install ticket → verbatim artifact stream →
   `msiexec ENROLLKEY=<key> PORTAL=<url>`; the raw enrollment key never appears in a URL, the generated
-  `.cmd`, HTML/JS, logs, or audit details. **Production stays in `legacy` byte-patch mode by default**
-  (flipping to immutable is a release — Prompt-2, approval-gated). No production certificate exists;
-  production installers are unsigned; **the wider-rollout gate remains CLOSED.** Token logic lives only in
-  `portal/lib/installer_delivery.php`. See
+  `.cmd`, HTML/JS, logs, or audit details. `legacy` remains the CODE default and the documented rollback
+  path; **production was flipped to `immutable` on 2026-07-19 with Mary + Frankie approval** (signed
+  templates + evidence placed in the trusted installers directory; verified by a fresh dogfood enrollment —
+  status and evidence live in the roadmap). **The wider-rollout gate remains CLOSED.** Token logic lives only
+  in `portal/lib/installer_delivery.php`. See
   [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).

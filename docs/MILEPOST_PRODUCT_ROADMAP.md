@@ -4,35 +4,185 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: Sprint 1E.2 (EC2 production re-baseline + protected-deployment retargeting — repository +
-operator procedure only; no deploy, no adoption, no activation).
+Last revised: 2026-07-21 (later still) — **rounds 13–14 deployed: the hosted macOS one-liner installer
+(Phase 7 Slice 7.1b Stage 1) is LIVE and ENABLED.** Round-13 (PR #116) shipped
+`portal/public/mac-install.php` + the Add-Computers Mac one-liner **dark behind the DEFAULT-OFF
+`mac_agent.enabled` switch**, advancing production to `a8e41d86ca66bd4245e31a1c77a73ffaad005a97` (audit
+`29818000583` AUDIT OK; deploy `29818629122` DEPLOY OK). The same day, founder-executed (Frankie) via SSH:
+the cross-compiled arm64+amd64 agent binaries were staged in `…/current/installers/mac/` (outside the
+DocumentRoot, drift-excluded like the MSI templates) and **`mac_agent.enabled` was flipped ON in production
+`config.php`** (backup + lint; a production config change, not a repo change). First dogfood enrollment
+succeeded end-to-end via the one-liner — the Mac appeared on the Dashboard, exposing a double-enroll race
+(daemon + `-once` both minted identities → two rows). Round-14 (PR #117) fixed the ordering (enroll before
+daemon start; guard-pinned) and advanced production to
+`817143f559f22d627b7b7a17c6df7cdde46830b1` (deploy `29822213134` DEPLOY OK; now historical — round-15, the
+2026-07-21 UX sweep PR #126, `b6e665220c972ac047a3517fa3e6e188349a42b9`, deploy `29874695917` DEPLOY OK,
+then round-16, the outbound-email verify path PR #128, advanced production to the current
+`bd8e78f9b61084292657e928744e100226f52b69`, deploy `29877646122` DEPLOY OK — founder-dispatched after a
+truncated-SHA dispatch `29877328570` was correctly REFUSED by the fail-closed gate). Scope of the enablement:
+presence + inventory only — the Mac agent has **no execution surface** (no jobs, no remote-in; that is
+Slice 7.2). Previous entry (round-12, same day) follows:
+
+**Round-12 deployed: the multi-provider AI Automation Assistant**
+(PR #107 — per-request Claude / ChatGPT / Grok → model → effort selection validated server-side, three
+providers behind one dispatch, editable generated scripts) advanced production to
+`574c331a923cd3651cbce56f032dda7d35811867` (see the Phase 1E row). It shipped dark behind the DEFAULT-OFF
+`ai.enabled` gate and was then **ENABLED the same day (2026-07-21, Frankie-authorized)**: `ai.enabled` was
+flipped on in production `config.php` with Claude, ChatGPT (OpenAI), and Grok (xAI) keys — all three verified
+against each provider's live `/v1/models` **and** a successful generation on each. Per-account model IDs were
+corrected via the `providers.<p>.models` config override (no code change / no deploy): Anthropic =
+opus-4-8 / sonnet-5 / fable-5; OpenAI = gpt-5 / gpt-5-mini / o4-mini; xAI = grok-4.5 / grok-4.3 /
+grok-4.20-0309-reasoning. **Scope of this enablement: the generate/analyze scripting HELPER only** — it
+returns text/structured reviews and executes nothing; it flips no automation. Phase 4 automation
+(`automation.*`) and any autonomous execution remain OFF, and the Phase-4A rule stands: the AI assistant is
+not "production-ready" in the full Phase-4 sense until 4A audits it. (`config.php` is server-side and
+gitignored; this enablement is a production config change, not a repo change.)
+
+**Production switch changes (2026-07-21, Frankie-authorized) — recorded for the honest scoreboard.** Same
+day, three more DEFAULT-OFF surfaces were changed in production `config.php` (a server-side change, not a
+repo change): **baseline-anomaly alerting was ENABLED** (`alerts.baseline = {severity: warning, metrics:
+[cpu, mem]}`; the `alerts.enabled` master was already on) — it will open `baseline:cpu` / `baseline:mem`
+alerts once devices have ~14 days of learned baseline; and the two automation master gates were **ARMED** —
+`automation.enabled` (event-driven self-healing) and `automation.scheduled_enabled` (scheduled-script
+dispatch) flipped true. **Arming runs nothing by itself:** at the time production had **0 enabled schedules,
+0 enabled automations, and 0 `automation_approval_decisions` rows**, and both autonomous dispatchers still
+refuse without a version-bound approval — so no script self-heals or runs on a schedule until an operator
+individually enables a rule/schedule **and** approves its exact revision (Automation Approvals). `tools.enabled`
+(Governed Quick Actions) was already on. Dependency-aware alert suppression (2.3 slice 3) has **no config
+switch** — it activates when an admin authors an `alert_dependency` policy in the UI. **This does NOT complete
+Phase 4 / 4A:** the audit + controlled-activation work stands and no automation is production-ready; arming the
+masters changes the posture from *contained* to *armed*, nothing more. Earlier the same day: **round-11 deployed
+and the Script Library v1.1 catalog became operational in production**: PR #103 (typed, self-diagnosing
+import errors; sticky import action bar; UX-sweep backlog) advanced production to
+`632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`, and the **2026-07-04 script-metadata migration was applied to
+the production database**
+(founder-executed 2026-07-21 after a verified full backup — detail in the 1E row; the diagnosable
+import failure it fixed is why PR #103 exists). First real import completed: 18 catalog scripts in
+the production library with correct risk/review/provenance metadata. **Governance (founder decision,
+Frankie, 2026-07-21): after the v1.0 declaration, routine approvals are Frankie-only — Mary is no
+longer a required approver.** (CLAUDE.md and the active gate docs were aligned in the dedicated
+governance slice later the same day; the four guards referencing the pair needed no changes — their
+references are historical comments and one approval-wording regex that already accepts the new text.) Earlier the same day: round-10 deployed — the Script
+Library v1.1 built-in catalog (PR #101 — 40 curated scripts, code-defined, admin import-on-demand;
+imports are inert library rows, activates nothing) plus PR #100 (privacy-safe sanitized pageview
+analytics on the shared layout + login page) — advancing production to
+`e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`, since superseded by round-11. The day before (2026-07-20): **PRODUCT v1.0 DECLARED** (see the v1.0 section immediately
+below). Earlier that same day (2026-07-20): **the dogfood fleet self-updated to the SIGNED agent 1.6.1**
+via the built-in path (sign-release run `29715740616` at `4e0de2e0…`; 3 of 4 online devices updated
+autonomously, 1 by operator click — v1.0 prerequisite **P5 SATISFIED**, with the fleet-wide-not-canary
+deviation recorded in the proposal's P5 row). Earlier still (2026-07-20): the round-9 release deployed
+(PR #83: Phase 2.4 slice 3, acknowledge from the NOC board — the ack delegates to the existing reviewed
+`alerts_action.php`; plus the v1.0 proposal rows refreshed); production then advanced to
+`8405e8e04249387f2e9ef9d278724b49a4a071cf`, since superseded by round-10 (see the Phase 1E row). On 2026-07-19:
+round-8 (PR #81, Phase 2.3 slices 2–3 — baseline-anomaly alerting + dependency-aware notification
+suppression, both DEFAULT-OFF and still unconfigured in production), round-7 (PR #77), the
+**first production-signed release** (`sign-release.yml` run `29684322892` under
+`CN=8 West Ventures, LLC` — see the Phase 1C row and the Production Authenticode section), and
+**immutable installer delivery going LIVE** (Mary + Frankie approved; verified by a fresh dogfood
+enrollment — see the 1D row). The wider-rollout gate stays CLOSED — its prerequisites (signing,
+immutable delivery) are now met, but widening rollout remains its own founder decision.
 
 ---
 
-## ✅ EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline is the priority
+## PRODUCT v1.0 DECLARED — 2026-07-20 (founder-accepted)
+
+**Milepost v1.0 is declared, with both founders' acceptance.** This is the founder declaration the
+product-version rule requires — an infrastructure milestone never earned the label by itself, but the
+full boundary + acceptance process is now complete:
+
+- **Boundary approved** (Mary + Frankie): [`V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md)
+  flipped to APPROVED on merge of PR #93 (2026-07-20).
+- **Hard prerequisites P1–P6 all SATISFIED** — P1 production signing, P2 immutable delivery, P3
+  `service_secret` rotation (evidence-verified), P4 DB-credential replacement (verified), P5
+  fleet-proven signed self-update to agent 1.6.1, and P6 the founder acceptance pass.
+- **P6 acceptance pass:** executed against production and **accepted by both founders 2026-07-20**.
+  Full evidence: [`docs/releases/V1_0_ACCEPTANCE_2026-07-20.md`](releases/V1_0_ACCEPTANCE_2026-07-20.md)
+  (checklist issue #88). Every core row passed; #9 passed-with-note (in-app alert lifecycle verified,
+  email deferred post-1.0 as #96/#97); optional/config-gated rows accepted-dormant.
+- **Accepted production code:** `8405e8e04249387f2e9ef9d278724b49a4a071cf` (round-9) — the code running
+  in production at acceptance. The declaration is documentation-only and deploys nothing. Tagged
+  **`v1.0.0`**.
+- **Shipped v1.0 posture:** ON — alerts, patch, winget, tools, terminal, workspace, agent_update,
+  realtime; **OFF — automation (master + scheduled) and ai.** Milepost monitors and lets an operator
+  act, but takes **no autonomous action** on endpoints (Phase 4 automation and Phase 9 AI ship OFF, per
+  the boundary). The version-bound approval layer stays fail-closed (zero approval rows).
+
+**What v1.0 is (and is not):** v1.0 is the **single-operator MSP daily driver** — one 8 West technician
+runs the MSP day on Milepost with signed agents, hardened auth, and honest telemetry. It is deliberately
+**not** the full nine-phase vision: Phases 6–9 remain post-1.0, and several Phase 1–5 capabilities ship
+at a founder-accepted PARTIAL scope (recorded in the capability baseline). Declaring v1.0 flipped no
+kill-switch by itself and changed no boundary — it marks a founder-accepted line on the honest scoreboard,
+not the roadmap's completion.
+
+**Product-model note:** as of 2026-07-20 the founders chose the **proprietary / closed-source /
+commercial-subscription** model (superseding "open-source-first") — see
+[`docs/MONETIZATION_STRATEGY.md`](MONETIZATION_STRATEGY.md).
+
+---
+
+## PRE-v1.0 PRODUCTION MILESTONE (2026-07-18) — historical (v1.0 declared 2026-07-20)
+
+The July 18 work was a **pre-v1.0 production milestone**, not the product-v1.0 release (v1.0 was declared
+later, 2026-07-20, above). It completed the EC2 protected-deployment re-baseline, shipped three protected
+deployments, delivered the Phase 5.3 UI redesign, and recorded founder acceptance of the Phase 5.1
+Workspace and Phase 5.2 Live Terminal slices. Evidence:
+[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md).
+
+The June 29 strategic document is titled *Milepost — Product Strategy & Phased Roadmap*. Its cover's
+"Version 1.0" identifies the **document version**, not a shipped product version. It defines nine broad
+product phases and did not itself establish a product-v1.0 cutoff — that cutoff was set by the
+founder-approved release boundary and the acceptance process completed 2026-07-20. That gate — a
+founder-approved release boundary, explicit acceptance criteria, and evidence against the original
+capability baseline below — was **met** via
+[`docs/V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md) (APPROVED, PR #93) and
+[`docs/releases/V1_0_ACCEPTANCE_2026-07-20.md`](releases/V1_0_ACCEPTANCE_2026-07-20.md).
+
+## EC2 migration COMPLETE — feature freeze LIFTED (2026-07-17); Phase 1E.2 re-baseline COMPLETE (2026-07-18)
 
 **The HostGator → AWS EC2 production migration is complete (founder-confirmed 2026-07-17), and the EC2
 migration feature freeze is LIFTED.** Production now runs on **AWS EC2 — Ubuntu 24.04 LTS, Apache, PHP 8.3.x,
 MySQL 8.0.46 — at `https://support.8westit.com`**; there is no cPanel and no LiteSpeed. The EC2 data volume is
 mounted beneath `/srv/8west`; MySQL and operational logs use the data-volume design established during
 migration. Mission Control's read-only database connection to the EC2 MySQL service is operational.
+The current EC2 application root is `/srv/8west/apps/milepost/current`; Apache serves
+`/srv/8west/apps/milepost/current/public` as the DocumentRoot.
 
-**Lifting the freeze is NOT authorization to deploy or activate anything.** Runtime production deployments
-remain **blocked** until the protected deployment workflow is safely retargeted, installed, and bootstrapped
-on EC2 — that is **Phase 1E.2**, the immediate priority. **Feature development (returning to Phase 4A and
-beyond) may resume only after Phase 1E.2 production re-baselining completes.**
+**Phase 1E.2 is COMPLETE (2026-07-18).** The protected deployment workflow was retargeted, installed, and
+bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pinned host key), receiver +
+`receiver.conf` installed outside the app root, `milepost-production` environment repointed, first EC2 audit
+fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
+`AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
+baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
+are live (current production: `fef19dbf99b32fa60215db64a972e2bdd4dfb853`, deployed 2026-07-22; the prior
+deploys `b65eeb3c8d4108cec26de850b1e662757eaa61ee`,
+`9ca9124270c74e56393f093c418acd2e46db6d25`, `bd8e78f9b61084292657e928744e100226f52b69`,
+`b6e665220c972ac047a3517fa3e6e188349a42b9`, `817143f559f22d627b7b7a17c6df7cdde46830b1`,
+`a8e41d86ca66bd4245e31a1c77a73ffaad005a97`, `574c331a923cd3651cbce56f032dda7d35811867`,
+`632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`, `e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`,
+`8405e8e04249387f2e9ef9d278724b49a4a071cf` and the earlier
+deploys `301ede2c3bff987d42e56bc52d73d4bda12be371`, `6af5fa78c18413ecd6eab47bd41183c874d8cb58`,
+`f0fe9c72a2f92dec8fb66fdde6286e653eab1b54`, `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`,
+`0754efea83cea2ef6379ebff66767f9818508cc8`, `caf7e2690b7997ab533115a14c459364d69301a0`,
+`80fd44a734af89aea342e0288ff4ce480dfb6243`, `bc6ea86676647a8b90ce5821869c77c9a028331d`,
+`b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f`,
+`710f8e941fb7eaf6c17462473b5309857994b195`, and `e053b2ffad87b85533d0e98aebc948c2f91b92f6` are
+historical). Evidence:
+[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](releases/PRE_V1_0_MILESTONE_2026_07_18.md). The
+historical snapshot commit `5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must
+never be merged. Feature development is unblocked.
 
-**The migrated EC2 tree is NOT yet an accepted protected-deployment baseline.** It derives from accepted
-production `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`, but it has **not** passed the protected-deployment
-audit; it requires a **read-only post-cutover audit** and a **controlled adoption** before any deploy. Do not
-claim EC2 is an accepted baseline without that evidence.
-
-**Unresolved — do not mark either resolved without evidence:** `service_secret` rotation and realtime-host
-coordination (blocked on identifying/authorizing the RT host); and replacement/rotation of the production
-database credential (a **new** credential is created at EC2 cutover; the exposed HostGator credential is
-**never** copied, and any DB credential change must be coordinated with Mission Control). All automation gates
-remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the last verified stopping
-point — nothing is approved for activation.
+**Incident secrets — both RESOLVED 2026-07-20 (founder-authorized, Frankie), verified by evidence.**
+`service_secret` was **rotated for real**: the RT host was identified (Linode `173.255.206.232`, separate from
+Mission Control's `45.33.125.99`), then a portal-first hard cutover to a fresh secret was executed and
+verified — portal and RT container fingerprint identically to each other and differently from the retired
+exposed value, no `401`s after cutover, and live telemetry resumed (the HMAC-signed `/api/svc/*` path proves
+the new secret authenticates). The production **database credential** is confirmed resolved: EC2 `mysql.user`
+shows the portal account's password set fresh at cutover (`2026-07-17`, post-containment) and Mission Control's
+read-only account distinct and scoped to `mc.8westit.com` (nuance recorded: the DB username retains the
+historical `qygiabte_` prefix — password new, username reused). Evidence:
+[`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md)
+§6. All automation gates remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the
+last verified stopping point — nothing is approved for activation.
 
 > **🧊 Historical evidence — the EC2-migration feature freeze this supersedes (declared 2026-07-17, now
 > LIFTED).** Milepost was frozen at the EC2 migration stopping point: no Script Library v1 or new product
@@ -52,23 +202,41 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 |---|---|---|
 | Real-Time Foundation & Core Hardening | (see official status wording below) | in progress — verification/consolidation ongoing |
 | 1B | CI baseline | implemented (CI green on `main`) |
-| 1C | Authenticode readiness | implemented (readiness only; production signing NOT done; gate CLOSED) |
-| 1D | Immutable enrollment delivery | implemented, DEFAULT-OFF; production remains legacy |
-| **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). **Current accepted production SHA `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; next `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.** The deploy target is now EC2 — see 1E.2. |
-| **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **immediate priority — in progress; NOT complete.** Retargets the protected deployment tooling from the obsolete HostGator/cPanel layout to the founder-confirmed EC2 layout (application root `/srv/8west/apps/milepost/current`, Apache DocumentRoot `…/current/public`), adds a fail-closed first-EC2 **adopt** (state-only bootstrap), and closes out the migration inventory. **Prompt 1 prepares the repository + operator procedure only — no receiver install, no GitHub-config change, no audit, no adoption, no deploy.** The EC2 tree is **not** an accepted protected-deployment baseline until the read-only audit + controlled adoption run (Prompt 2). See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md). |
-| 2 | Telemetry / time-series | implemented |
-| **3** | **Patch & Software Management** | **implemented** (hardening backlog below) |
-| **4** | **Automation & Self-Healing** | **implemented in code; completeness, production deployment, kill-switch state, and controlled activation UNVERIFIED pending Phase 4A** |
+| 1C | Authenticode readiness | implemented; production signing **PROVEN 2026-07-19** — first signed release: `sign-release.yml` run `29684322892` (SHA `b68e338d…`) signed `EightWestAgent.exe` + both template MSIs under `CN=8 West Ventures, LLC` (thumbprint `9E9889775CCA07335FD542B60FBBFA69EC329EC3`), RFC 3161 timestamped, independently verified (`SIGN RELEASE OK`; receipts + immutable-artifact evidence in the run's workflow artifact, founder-downloaded). **Production now serves those SIGNED templates** — the `installer_delivery.mode` flip went LIVE later the same day (see the 1D row and the Production Authenticode section); the wider-rollout gate stays CLOSED pending the §4 founder decisions. |
+| 1D | Immutable enrollment delivery | **LIVE IN PRODUCTION (flipped 2026-07-19, Mary + Frankie approved).** Signed templates + `immutable-artifact-evidence.json` + `signing-manifest.json` hand-placed in the trusted installers directory (unsigned templates parked as `.bak-unsigned` rollback copies); `config.php` set to `mode='immutable'`, `require_authenticode=true`, publisher `8 West Ventures, LLC`, thumbprint-pinned. **Verified end-to-end the same day** by a fresh founder-laptop dogfood enrollment: bootstrap `.cmd` → ticket → verbatim signed MSI → Authenticode `Valid / CN=8 West Ventures, LLC` on the installed service binary → real (non-placeholder) enrollment key → device online in the portal. `legacy` remains the code default and rollback path. Shakeout findings for the backlog: the bootstrap needs an explicit non-admin early-fail (a non-elevated run dies as bare msiexec 1603), and the MSI package should be marked x64 (installs to `Program Files (x86)` — longstanding cosmetic quirk). |
+| **1E** | **Protected GitHub production deployment** | **implemented, configured, and previously in controlled production use on HostGator (historical).** First controlled bootstrap: run `29347326080`, SHA `596a2906447de0b465c7e665d7930adce124a591` (historical); prior accepted production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (historical). prior accepted production `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` and `8888f50278d4a34349461f98b6064630d430965f` (both **historical**). The EC2 adoption baseline `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15` and the July 18 EC2 deploys `e053b2ffad87b85533d0e98aebc948c2f91b92f6`, `710f8e941fb7eaf6c17462473b5309857994b195`, `d0055d78fa6ddc289d566c49fa1618efb2278c8f` (all **historical**). The Phase 1.6.2 release `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e` (PR #41; audit `29668745094`, deploy `29669043091`, 2026-07-19; shipped PRs #34–#41) is now **historical**. The velocity-sprint batch `bc6ea86676647a8b90ce5821869c77c9a028331d` (PRs #43–#48; audit `29670670450`, deploy `29670761906`, 2026-07-19) is now **historical**. The round-2 batch `80fd44a734af89aea342e0288ff4ce480dfb6243` (PRs #50–#51; audit `29671978944`, deploy `29672207085`), the round-3 batch `caf7e2690b7997ab533115a14c459364d69301a0` (PRs #53–#55; audit `29672962497`, deploy `29673257557`), and the round-4 batch `0754efea83cea2ef6379ebff66767f9818508cc8` (PRs #57–#59; audit `29674381322`, deploy `29674442850`) are now **historical**. The round-5 batch `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e` (PRs #61–#62; audit `29674923922`, deploy `29675015671`), the round-6 batch `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54` (PRs #69/#71/#72; audit `29682917232`, deploy `29682970968`), and the round-7 batch `6af5fa78c18413ecd6eab47bd41183c874d8cb58` (PR #77; audit `29684988732`, deploy `29685039640`) are now **historical**, as is the round-8 release `301ede2c3bff987d42e56bc52d73d4bda12be371` (PR #81 — Phase 2.3 slices 2–3, both DEFAULT-OFF; audit `29707954742`, deploy `29707979369`). The round-9 release `8405e8e04249387f2e9ef9d278724b49a4a071cf` (PR #83 — Phase 2.4 slice 3, acknowledge from the NOC board via the existing reviewed `alerts_action.php`, plus the v1.0-proposal row refresh; audit `29710507296`, deploy `29712705909`, 2026-07-20; also the v1.0-acceptance production code) is now **historical**. The round-10 release `e6a08ee6f07cdb22dda5affb4a40a071443fe4c2` (PR #101 + PR #100; 2026-07-21) and the round-11 release `632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6` (PR #103 — typed self-diagnosing catalog-import errors, sticky import bar, UX-sweep backlog; audit `29795855282`, deploy `29796076963`, 2026-07-21) are now **historical**. The round-12 release `574c331a923cd3651cbce56f032dda7d35811867` (round-12; audit run `29799770056` `AUDIT OK`, protected deployment run `29799804879` `DEPLOY OK`, 2026-07-21; ships PR #107 — multi-provider AI Automation Assistant: per-request Claude / ChatGPT / Grok → model → effort selection validated server-side, three providers behind one dispatch, editable generated scripts — shipped **dark behind the DEFAULT-OFF `ai.enabled` gate** (no provider is contacted until a founder enables it and adds a key); `config.php` untouched, no migration, no rollback). **Separately the same day, the 2026-07-04 script-metadata migration (`portal/db/migrations/2026-07-04_phase4_ai_scripting.sql`, additive columns + backfill) was applied to the production database — founder-authorized and founder-executed (Frankie) via SSH after a verified full backup (`deploy-state/backups/db-migration-2026-07-04-ai-scripting-20260721T022340Z`, full dump 31 tables + scripts-table dump + SHA256SUMS), then schema- and backfill-verified read-only.** This was an explicit founder decision under the post-v1.0 Frankie-only governance, outside the pinned protected-migration workflow (which still knows only `phase4a4_approval_table`); the root cause it fixed: production's `scripts` table predated the 2026-07-04 columns, so the catalog import's first INSERT failed. First real import then succeeded (18 scripts; risk/review/provenance verified in the DB). Round-12 is now **historical**, as is the round-13 release `a8e41d86ca66bd4245e31a1c77a73ffaad005a97` (PR #116 — hosted macOS one-liner installer, DEFAULT-OFF `mac_agent`; audit `29818000583` `AUDIT OK`, deploy `29818629122` `DEPLOY OK`, 2026-07-21). The round-14 release `817143f559f22d627b7b7a17c6df7cdde46830b1` (PR #117 — macOS double-enroll fix, `-once` before daemon start, guard-pinned; protected deployment run `29822213134` `DEPLOY OK`, 2026-07-21; same-day founder-executed operational changes recorded in the header note: Mac agent binaries staged in `installers/mac/`, `mac_agent.enabled` flipped ON) is now **historical**, as is the round-15 release `b6e665220c972ac047a3517fa3e6e188349a42b9` (PR #126 — UX sweep: resizable sidebar, script-library List/Details/Grid views, AI-picker restyle, shared sticky action bars; presentation-only, `MP_ASSET_VER` → `20260721a`; deploy `29874695917` `DEPLOY OK`, 2026-07-21). The round-16 release `bd8e78f9b61084292657e928744e100226f52b69` (PR #128 — outbound-email verify path: admin-only `email_test.php` + Microsoft 365 SMTP recipe; founder-dispatched deploy `29877646122` `DEPLOY OK`, 2026-07-21, after the fail-closed gate correctly REFUSED a truncated-SHA dispatch `29877328570`) and the round-17 release `9ca9124270c74e56393f093c418acd2e46db6d25` (PR #130 — mailer errors carry the SMTP server's full response text; founder-dispatched deploy `29883791263` `DEPLOY OK`, 2026-07-22 — the improvement that surfaced the Entra security-defaults block) are now **historical**. The round-18 release `b65eeb3c8d4108cec26de850b1e662757eaa61ee` (PR #131 — Microsoft Graph mail delivery, OAuth app-only, preferred transport with SMTP fallback; founder-dispatched deploy `29884567878` `DEPLOY OK`, 2026-07-22; outbound email then VERIFIED WORKING via founder-executed `alerts.graph` config + `/email_test.php`) is now **historical**. **Current accepted production SHA `fef19dbf99b32fa60215db64a972e2bdd4dfb853`** (round-19; PRs #133 + #134 + #135 — 72-hour offline-alert window, Mac-only device dashboard with server-side POST refusal, and the self-service forgot-password flow; founder-dispatched deploy `29886689009` `DEPLOY OK`, 2026-07-22 — a duplicate dispatch `29886813115` was then correctly REFUSED by the state gate; `config.php` untouched by the workflow, no workflow migration, no rollback). **Separately the same night, founder-executed via the staged fail-closed script after a users-table backup: the `2026-07-22_user_email.sql` migration (ONE additive column, `users.email`) was applied to the production database** (2026-07-04 precedent; recorded in `docs/UX_SWEEP_BACKLOG.md` #6), staff email set, and the **forgot-password flow was VERIFIED end-to-end in production** (reset email delivered via Graph, password set from the link). Alert-email delivery (`alerts.email_to`) remains a separate founder decision. **Next `expected_current_sha=fef19dbf99b32fa60215db64a972e2bdd4dfb853`.** The deploy target is now EC2 — see 1E.2. |
+| **1E.2** | **EC2 production re-baseline & protected-deployment retargeting** | **COMPLETE (2026-07-18).** Receiver retargeted to EC2; audit reconciled to `AUDIT OK`; controlled adoption recorded `28b8d537…`; protected deployments are operational. This is infrastructure/deployment completion, not product-v1.0 completion. |
+| 2 (delivered slices) | Proactive monitoring & smart alerting | **PARTIAL against the original Phase 2 scope.** Core telemetry, service monitoring (2.1), the escalation-chain reminder core + Teams channel (2.2), dynamic baselines + anomaly review (2.3 slice 1), and the NOC dashboard + per-site drill-down (2.4) are delivered as bounded slices. **2026-07-19: baseline-anomaly alerting (2.3 slice 2) and dependency-aware notification suppression (2.3 slice 3) are implemented in code, both DEFAULT-OFF** — `alerts.baseline` absent = byte-identical, and no `alert_dependency` policy key exists until an admin authors one; **turning either on in production is its own approval-gated release, not done** (see `docs/PHASE_2_3_2_BASELINE_ALERTING.md`, `docs/PHASE_2_3_3_DEPENDENCY_SUPPRESSION.md`). **NOC acknowledge-from-the-board (2.4 slice 3) shipped 2026-07-19** — the ack delegates to the existing reviewed `alerts_action.php`; no NOC file gained a write path. Still incomplete: broad sensors (process/event-log/custom metrics), SMS/push channels, richer dependency modelling, NOC assign/mute workflow, and founder-configured production use of the new gates. |
+| **3** | **Patch & Software Management** | **PARTIAL against the original roadmap.** Windows Update scan/report and winget actions exist; ring rollout, health-gated promotion, automatic rollback, full compliance, and license-management scope remain incomplete. |
+| **4** | **Automation & Self-Healing** | **PARTIAL.** Substantial code and read-only review surfaces exist, but controlled activation, complete capability coverage, and production evidence remain unfinished. |
 | **4A** | **Automation production audit & controlled activation** | **next priority after Phase 1E.2 — in progress; NOT complete** (Phase 1E.2 is the single immediate priority; see the priority order below) |
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
 | **4A.4** | **Version-bound automation approval gate** | **RELEASED and browser-accepted; activates nothing; `production_ready`=false.** Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions. **The migration WAS applied** (adopted via the incident-bound recovery after deploy `29515119556` failed its verifier; an incident-bound recovery receipt exists under the deploy-state backups). `automation_approval_decisions` exists with **zero rows** — no approval and no activation has ever occurred. Deployed to production at `8888f50278d4a34349461f98b6064630d430965f`; accepted production has since advanced to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. |
+| **4A.5** | **Script Library Safety Audit** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Classifies every saved script by content-risk signals (destructive / elevation / remote-exec, etc.), AI-review status, declared risk, and reachability by an enabled schedule/automation — the script body is read only to derive signals and is never shown. No engine/migration/config change; Phase 4A remains NOT complete. See [`docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`](PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md). |
+| **4A.6** | **Automation Review Closeout** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Closes the last two `audit_pending` surfaces: a self-healing-playbook review (actions classified via the 4A.5 catalogue, operational impact, library presence, enabled references) and an activity-history verification that classifies each run strictly from real job evidence (`done`=success only; a missing/absent job is never success; counts are the recent window not all-time; an empty result is ambiguous — no activity OR unavailable — never "nothing dispatched"). Readiness reports all three non-gated audit surfaces (`script_library`, `self_healing_playbooks`, `activity_history`) as `review_available`; no engine/migration/schema change; Phase 4A remains NOT complete. See [`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`](PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md). |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
-| 5.1 | Technician Workspace | code present; review + activation pending |
-| 5.2 | Live background terminal | not started |
-| 5 (remaining) | — | not started |
-| 6, 7, 8, 9 | — | not started |
+| 5.1 | Technician Workspace slice | **COMPLETE as a bounded slice; founder-accepted 2026-07-18.** This does not complete original Phase 5. |
+| 5.2 | Live background terminal slice | **COMPLETE as a bounded slice; founder-accepted and activated 2026-07-18.** This does not complete original Phase 5. |
+| 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
+| 6, 7, 8, 9 | Security; broader coverage; service operations; AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork for Phase 9, but it is not the Phase 9 product capability. A first-slice **plan** for Phase 7 macOS coverage (presence → remote-in → fleet-ready) is captured in [`docs/PHASE_7_MAC_COVERAGE_PLAN.md`](PHASE_7_MAC_COVERAGE_PLAN.md) — planning only, nothing built. |
+
+### Original strategic-roadmap capability re-baseline (2026-07-18)
+
+The original June 29 roadmap contains **36 distinct product-foundation and headline capabilities** across
+Phases 1–9. Using a strict definition — COMPLETE only when the original scope is delivered and accepted,
+PARTIAL when useful code/slices exist but scope or acceptance is missing, and UNBUILT when no implementation
+evidence exists — the current baseline is:
+
+| COMPLETE | PARTIAL | UNBUILT |
+|---:|---:|---:|
+| 1 | 21 | 14 |
+
+The complete capability-by-capability matrix, evidence limits, and unverified original KPIs are in
+[`docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md`](ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md). Bounded
+repository sprints such as 5.1, 5.2, and 5.3 are real delivered increments; they must not be mistaken for
+completion of the much broader original Phase 5.
 
 ### Runtime consolidation (2026-07-16 → 2026-07-17)
 
@@ -110,11 +278,11 @@ behaviour**; every gate stayed Off and `production_ready` remains **false**.
 
 ---
 
-## Phase 3 — Patch & Software Management: IMPLEMENTED
+## Phase 3 — Patch & Software Management: PARTIAL
 
-Phase 3 (Windows Update patch scan/report and winget third-party app patching) is **implemented**. **Do
-not schedule another full Phase 3 build.** Instead, keep a **Phase 3 hardening backlog** (incremental,
-not a rebuild):
+The Windows Update scan/report and winget action core is implemented, but the original Phase 3 scope is
+**PARTIAL**. Preserve the working core and deliver the remaining roadmap capabilities as bounded increments.
+The known backlog includes:
 
 - **Driver / no-KB targeting** — updates without a KB id (drivers, some cumulative packages) are not
   precisely targetable yet.
@@ -128,12 +296,12 @@ These are tracked as hardening items, addressed opportunistically; none blocks o
 
 ---
 
-## Phase 4 — Automation & Self-Healing: IMPLEMENTED IN CODE; ACTIVATION UNVERIFIED
+## Phase 4 — Automation & Self-Healing: PARTIAL
 
-**Phase 4 is implemented in code, but completeness, production deployment, production kill-switch state,
-and controlled activation remain unverified pending Phase 4A.** A later **Phase 4A** sprint must **audit
-and safely activate** each of the following, one controlled step at a time, behind its existing
-DEFAULT-OFF `config.php` kill-switch:
+Substantial Phase 4 code exists, but the original capability remains **PARTIAL**: some surfaces are
+read-only, controlled activation is unfinished, and the complete production behavior has not been accepted.
+Phase 4A must continue to audit and safely activate each of the following, one controlled step at a time,
+behind its existing DEFAULT-OFF `config.php` kill-switch:
 
 - the **script library**;
 - **scheduled scripts**;
@@ -146,7 +314,8 @@ DEFAULT-OFF `config.php` kill-switch:
 **Do not claim the script library, scheduled scripts, event-driven automation, self-healing playbooks, the
 AI Automation Assistant, or activity history are production-ready until Phase 4A audits them.** Until Phase
 4A completes its audit + controlled activation, these features remain code-present but not
-production-activated. Flipping any of these switches is a release and requires Mary + Frankie approval.
+production-activated. Flipping any of these switches is a release and requires founder (Frankie) approval
+(post-v1.0 governance, 2026-07-21).
 
 **Phase 4A is in progress and is NOT complete.**
 
@@ -204,63 +373,84 @@ runs nothing, keeps `production_ready` false, and does not apply the migration (
 database change). Manual technician/admin script execution is unchanged. Accepted production has since advanced to
 `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` is historical. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`.
 
+**Phase 4A.5 — implemented in code; read-only; activates nothing (Script Library Safety Audit).** A read-only
+GET-only surface (`portal/public/script_audit.php`, driven by the pure `script_safety_snapshot()` in
+`portal/lib/script_audit.php`) that classifies every saved library script by content-risk signals (destructive
+file operations, service disruption, shutdown/reboot, registry writes, security-tooling changes, remote
+download / dynamic execution, elevation, account management, encoded commands), AI-generated-and-not-approved
+status, declared risk level, and reachability by an ENABLED schedule or automatic fix. It fills the
+`script_library` `audit_pending` gap the readiness snapshot flags, which Phase 4A.3 did not cover. **The
+script body is read only to derive fixed risk signals and is never shown, logged, or emitted** (proven by the
+hermetic PHP test's no-leak assertion). It changes no execution engine, applies no migration, flips no switch,
+approves nothing, and keeps `production_ready` false. See `docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`.
+
+**Phase 4A.6 — implemented in code; read-only; activates nothing (Automation Review Closeout).** One bounded
+GET-only surface (`portal/public/automation_closeout.php`, driven by the pure `playbook_review_snapshot()` and
+`activity_history_snapshot()` in `portal/lib/automation_closeout.php`) that closes the last two `audit_pending`
+surfaces. It reviews every built-in self-healing playbook (actions classified via the reused 4A.5 catalogue,
+operational impact, library presence, and enabled references) and verifies automation activity strictly from
+real job evidence (`jobs.status` = queued/running/done/error/expired plus the two NULL cases): **success is
+reported only for status `done`, and a missing or absent job is never counted as a success**. Counts are the
+returned recent-history window only, not all-time totals; and because the engine reader returns `[]` for both
+"no rows" and a failed query, an **empty result is ambiguous** (no recorded activity OR unavailable history —
+indistinguishable) and is never reported as "nothing dispatched." The readiness snapshot now reports **all
+three** non-gated audit surfaces — `script_library`, `self_healing_playbooks`, and `activity_history` — as
+`review_available` (a read-only review surface exists — not reviewed, approved, safe, or production-ready;
+explicit review + controlled activation still required). The SHA-frozen engine functions stay byte-identical;
+no migration, schema, cron, or config changed; `production_ready` stays false. See
+`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`.
+
 **No automation is approved for unrestricted production use, and Phase 4A remains NOT complete.** Until Phase
 4A completes, no event rule or scheduled task should be re-enabled, and flipping either master gate remains a
-release requiring Mary + Frankie approval.
+release requiring founder (Frankie) approval.
 
 ---
 
 ## Current priority order (authoritative)
 
-**Phase 1E is implemented and was in controlled production use on HostGator (historical).** After the EC2
-migration, the protected deployment path must be **retargeted, installed, and bootstrapped on EC2 (Phase
-1E.2)** before any further production deployment; the migrated EC2 tree is not an accepted protected-deployment
-baseline until its read-only audit + controlled adoption complete. The first controlled
-production bootstrap was GitHub Actions run `29347326080` at SHA
-`596a2906447de0b465c7e665d7930adce124a591`, with bootstrap baseline snapshot commit
-`5432d572232aef300be20e2a9beeb84886e4b08e` — these remain **historical evidence only**. The prior accepted
-production `f89a31e944fc1a3a58f3990fbef3f2d3da68875b` (the combined Sprint 2.2 + Phase 4A.2 release) is now
-also **historical release evidence only**. `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3` (the Phase 4A.3 release
-— merge push CI `29446616605`, audit `29447507663`, deployment `29447870277`) and
-`8888f50278d4a34349461f98b6064630d430965f` (the Phase 4A.4 release) are **also historical now**. The
-**current accepted production SHA is `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** (the runtime-consolidation
-release — protected deployment `29564956411`, post-deploy audit `29565382559` AUDIT OK), so the **next
-production deployment must use `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`**. The snapshot commit
-`5432d572232aef300be20e2a9beeb84886e4b08e` remains evidence-only and must never be merged. Merging a
-documentation-only closeout PR does **not** deploy production or change `expected_current_sha`. See
-`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`.
+Work resumes from the original dependency-first roadmap, not from the premature release label:
 
-1. **Phase 1E.2** — EC2 production re-baseline & protected-deployment retargeting (**immediate priority; NOT
-   complete**). Feature work does not resume until this completes. Prompt 1 (repository + procedure) precedes
-   the Prompt-2 read-only EC2 audit, receiver install, and controlled adoption.
-2. **Phase 4A** — Phase 4 production audit and controlled activation (**resumes only after 1E.2; NOT complete**).
-   **Phase 4A.1** added the read-only automation readiness surface (released; visually accepted).
-   **Phase 4A.2** contains execution: a DEFAULT-OFF scheduled-script master gate, safe-by-default saves, and
-   server-side gated toggles (released and visually accepted at `f89a31e…`).
-   **Phase 4A.3** adds a read-only Automation Safety Inventory / review packet; it activates nothing. It is
-   **released and visually accepted** — merged (PR #15, merge commit
-   `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`) and deployed to production via the protected Phase 1E workflow,
-   with Frankie's founder-supplied "all green" authenticated visual acceptance; `production_ready` stays
-   false and it activated nothing.
-   **Phase 4A.4** installed the version-bound automation approval gate (approval bound to the exact current
-   revision; the ON toggle and both autonomous dispatchers require approval of the exact subject + referenced
-   script; append-only decisions). It activates nothing and keeps `production_ready` false. **The migration
-   has since been applied** (adopted via the incident-bound recovery); `automation_approval_decisions` exists
-   with **zero rows**, so nothing has ever been approved or activated. Each remaining slice — and any controlled activation, which is a switch flip and therefore a
-   release — needs separate Mary + Frankie approval. See `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`,
-   `docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md`, `docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`, and
-   `docs/PHASE_4A1_AUTOMATION_READINESS_AUDIT.md`.
-3. **Phase 5.1** — Technician Workspace review and activation;
-4. **Phase 5.2** — live background terminal;
-5. **remaining Phase 5**;
-6. **Phases 6, 7, 8, and 9.**
+1. **Finish the outstanding Phase 1 foundation gaps** identified in the capability baseline, while preserving
+   the working real-time and protected-deployment paths.
+   - **Phase 1F.1 (capability 1.2, policy-inheritance core): implemented 2026-07-18** — one pure reusable
+     resolver with documented deterministic semantics, provenance, hermetic tests + a repository guard, and
+     an admin-only read-only effective-policy preview; no migration needed (the hierarchy schema already
+     existed) and no behavior change for existing consumers.
+   - **Phase 1F.2 (capability 1.2, authoring surface): implemented 2026-07-18** — admin-only Policies page
+     (device-group CRUD + client-matched membership, allowlist-validated policy documents, scoped
+     assignments with etag refresh on every mutation); `thresholds`/`patch_settings` keep their dedicated
+     writers and are unauthorable there. Capability 1.2 remains **PARTIAL pending founder acceptance** —
+     plus the `parent_id` nesting decision and later-phase reuse. See
+     [`docs/PHASE_1F1_POLICY_INHERITANCE_CORE.md`](PHASE_1F1_POLICY_INHERITANCE_CORE.md) and
+     [`docs/PHASE_1F2_POLICY_AUTHORING.md`](PHASE_1F2_POLICY_AUTHORING.md).
+2. **Complete original Phase 2** monitoring and smart-alerting scope.
+3. **Complete original Phase 3** patch/software-management scope without rebuilding its working core.
+4. **Finish Phase 4 / 4A** capability coverage, review, and separately approved controlled activation.
+5. **Complete original Phase 5** beyond the accepted Workspace, Terminal, and UI slices.
+6. Continue through **Phases 6–9** in the original order unless the founders approve a documented
+   dependency-safe reordering.
+
+Phase 1E.2 and the July 18 production deployments remain completed operational milestones. They unblock
+development; they do not collapse or supersede the original nine-phase product roadmap.
 
 ---
 
 ## Production Authenticode — separate track
 
 Production code-signing (Authenticode) work continues on its own track. It **does not block feature
-development**, but it **still blocks wider agent rollout**: the agent MSI and service binary remain
-UNSIGNED, and the wider-rollout gate stays **CLOSED** until a real certificate is procured and production
-signing is performed. See `docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`,
+development**, but it **still blocks wider agent rollout**. Status 2026-07-19 (approved signing sprint,
+Mary + Frankie): the certificate exists — **Azure Trusted Signing under 8 West Ventures, LLC**, identity
+validation passed, issued subject `CN=8 West Ventures, LLC` — and the production signing pipeline is
+**implemented**: the manual, dispatch-only `.github/workflows/sign-release.yml` (milepost-signing
+environment, OIDC, confirmation phrase `SIGN MILEPOST RELEASE`) signs exe-then-MSIs through the Phase 1C
+fail-closed pipeline and emits receipts + Phase 1D immutable-artifact evidence as workflow artifacts only.
+**The first signed release EXISTS (2026-07-19):** run `29684322892` produced the signed exe + both
+template MSIs (signer `CN=8 West Ventures, LLC`, thumbprint `9E9889775CCA07335FD542B60FBBFA69EC329EC3`,
+timestamped, `SIGN RELEASE OK`, receipts + evidence in the workflow artifact). **Later the same day the
+`installer_delivery.mode` flip went LIVE (Mary + Frankie approved): production now serves those SIGNED
+templates via the Phase 1D immutable path with `require_authenticode=true`,** verified by a fresh
+dogfood enrollment (installed service binary `Valid / CN=8 West Ventures, LLC`, real key, device
+online — see the 1D row). Signing and immutable delivery are necessary, not sufficient: the
+wider-rollout gate stays **CLOSED** pending the §4 founder decisions. See
+`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`, `docs/PHASE_SIGNING_SPRINT_PLAN.md`,
 `docs/PHASE_1C_AUTHENTICODE_READINESS.md`, and `docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`.

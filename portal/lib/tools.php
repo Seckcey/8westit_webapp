@@ -18,6 +18,8 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/realtime.php';
+require_once __DIR__ . '/jobs.php';
+require_once __DIR__ . '/job_dispatch.php';
 
 /** Master kill-switch (config tools.enabled). While false the whole Quick Actions surface is off. */
 function tools_enabled(): bool
@@ -272,26 +274,14 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     $invId = (int)db()->lastInsertId();
 
     // 2) Mint + dispatch the job (RT-first, poll fallback) — mirrors agent.php queue_job, with tool link.
-    $via = 'poll';
-    if ($online) {
-        db()->prepare(
-            'INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, picked_at, delivered_via, tool_action_id)
-             VALUES (?,?,?,?,\'running\',NOW(),NOW(),\'realtime\',?)'
-        )->execute([$agentId, $uid, $jobType, $payload, $actionId]);
-        $jobId = (int)db()->lastInsertId();
-        $res = rt_dispatch_command($agentId, $jobId, $jobType, $payload, 300, $actionId);
-        if (!empty($res['delivered'])) {
-            $via = 'realtime';
-        } else {
-            db()->prepare('UPDATE jobs SET status=\'queued\', picked_at=NULL, delivered_via=\'poll\' WHERE id=? AND status=\'running\'')->execute([$jobId]);
-            $via = 'poll';
-        }
-    } else {
-        db()->prepare(
-            'INSERT INTO jobs (agent_id, created_by, job_type, payload, delivered_via, tool_action_id) VALUES (?,?,?,?,\'poll\',?)'
-        )->execute([$agentId, $uid, $jobType, $payload, $actionId]);
-        $jobId = (int)db()->lastInsertId();
-    }
+    // 2b) RT-first with a guaranteed polling floor — the shared orchestration. The online check
+    // above already probed presence for the offline-destructive guard, so inject it (one probe,
+    // one answer — the dispatch decision can never disagree with the guard's).
+    $d = mp_job_dispatch_rt(db(), $agentId, $uid, $jobType, $payload,
+        ['tool_action_id' => $actionId, 'timeout_secs' => 300, 'offline_explicit_poll' => true],
+        static fn (int $aid): bool => $online);
+    $jobId = $d['job_id'];
+    $via   = $d['via'];
 
     // 3) Link the invocation to the job and mark it dispatched.
     db()->prepare('UPDATE tool_invocations SET job_id=?, status=\'dispatched\' WHERE id=?')->execute([$jobId, $invId]);

@@ -62,9 +62,6 @@ function agent_row(array $r): void {
         }
       ?></td>
       <td><?= e($r['last_user'] ?: '—') ?></td>
-      <td><?= e($r['os_name']) ?></td>
-      <td><?php foreach (array_filter(array_map('trim', explode(',', (string)($r['tags'] ?? '')))) as $t): ?><span class="tag"><?= e($t) ?></span> <?php endforeach; ?></td>
-      <td><?= e($r['public_ip'] ?: '—') ?></td>
       <td class="muted cell-lastseen"><?= e(time_ago($r['last_seen_at'])) ?></td>
       <td><?php render_agent_operator_action($r, $on); ?></td>
     </tr>
@@ -74,13 +71,26 @@ layout_header('Dashboard', $user);
 ?>
 <div class="page-head">
   <h2>Dashboard</h2>
-  <div class="stat-pills">
-    <span class="pill pill-on" title="Online — checked in within the last few minutes"><b><?= $online ?></b> online</span>
-    <span class="pill pill-off" title="Offline — hasn't checked in recently (may be powered off)"><b><?= $offline ?></b> offline</span>
-    <span class="pill" title="Total computers you manage"><b><?= $total ?></b> total</span>
+</div>
+<p class="page-sub">Every computer you manage, and whether it needs attention.</p>
+<div class="mp-cards">
+  <div class="mp-stat" title="Online — checked in within the last few minutes">
+    <span class="mp-stat-label">Online</span>
+    <span class="mp-stat-val"><?= (int)$online ?></span>
+  </div>
+  <div class="mp-stat" title="Offline — hasn't checked in recently (may be powered off)">
+    <span class="mp-stat-label">Offline</span>
+    <span class="mp-stat-val"><?= (int)$offline ?></span>
+  </div>
+  <div class="mp-stat" title="Total computers you manage">
+    <span class="mp-stat-label">Total computers</span>
+    <span class="mp-stat-val"><?= (int)$total ?></span>
+  </div>
+  <div class="mp-stat" title="Open alerts — issues that haven't been acknowledged or resolved yet">
+    <span class="mp-stat-label">Open alerts</span>
+    <span class="mp-stat-val"><a href="alerts.php"><?= alerts_open_count() ?></a></span>
   </div>
 </div>
-<p class="muted small">Live health of every computer you manage.</p>
 
 <?php if ($total === 0): ?>
   <div class="empty">
@@ -115,22 +125,24 @@ layout_header('Dashboard', $user);
     <?php endif; ?>
   <?php endif; ?>
 <?php
-  $colspan = 8;
-  foreach ($groups as $clientName => $g): ?>
+  $colspan = 5;
+  foreach ($groups as $clientName => $g):
+    $pct = $g['total'] > 0 ? (int)round($g['online'] * 100 / $g['total']) : 0; ?>
   <section class="card folder" data-poll="1">
     <details open>
       <summary>
-        <span class="folder-ico">📁</span>
+        <span class="folder-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg></span>
         <span class="folder-name"><?= e($clientName) ?></span>
         <span class="folder-stats">
           <span class="pill pill-on"><b><?= $g['online'] ?></b> online</span>
           <span class="pill"><b><?= $g['total'] ?></b> total</span>
         </span>
+        <div class="folder-bar" aria-hidden="true"><div class="folder-bar-fill" style="width:<?= $pct ?>%"></div></div>
       </summary>
       <?php foreach ($g['sites'] as $site => $agents): ?>
-        <?php if ($site !== ''): ?><h4 class="site-head">📍 <?= e($site) ?></h4><?php endif; ?>
+        <?php if ($site !== ''): ?><h4 class="site-head"><?= e($site) ?></h4><?php endif; ?>
         <table class="grid agents-grid">
-          <thead><tr><th></th><th>Computer</th><th>User</th><th>OS</th><th>Tags</th><th>Public IP</th><th>Last seen</th><th></th></tr></thead>
+          <thead><tr><th></th><th>Computer</th><th>User</th><th>Last seen</th><th></th></tr></thead>
           <tbody>
             <?php foreach ($agents as $r) agent_row($r); ?>
           </tbody>

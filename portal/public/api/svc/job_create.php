@@ -15,6 +15,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/svc_auth.php';
+require_once __DIR__ . '/../../../lib/jobs.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -28,6 +29,7 @@ $createdBy = isset($in['created_by_user']) && $in['created_by_user'] !== null
     ? (int)$in['created_by_user'] : null;
 $toolAction = isset($in['tool_action_id']) && $in['tool_action_id'] !== null
     ? (string)$in['tool_action_id'] : null;
+if ($toolAction === '') $toolAction = null;   // an empty link is no link (the mint helper fails closed on '')
 $dispatch = ($in['dispatch'] ?? 'poll') === 'realtime' ? 'realtime' : 'poll';
 
 if ($agentId <= 0) json_err('agent_id required', 400);
@@ -43,23 +45,13 @@ if (!$chk->fetch()) json_err('Unknown agent', 404);
 
 if ($dispatch === 'realtime') {
     $status = 'running';
-    $stmt = db()->prepare(
-        'INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at,
-            picked_at, delivered_via, tool_action_id)
-         VALUES (?,?,?,?,\'running\',NOW(),NOW(),\'realtime\',?)'
-    );
-    $stmt->execute([$agentId, $createdBy, $jobType, $payload, $toolAction]);
+    $jobId  = mp_job_insert(db(), $agentId, $createdBy, $jobType, $payload,
+        ['status' => 'running', 'delivered_via' => 'realtime', 'tool_action_id' => $toolAction]);
 } else {
     $status = 'queued';
-    $stmt = db()->prepare(
-        'INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at,
-            delivered_via, tool_action_id)
-         VALUES (?,?,?,?,\'queued\',NOW(),\'poll\',?)'
-    );
-    $stmt->execute([$agentId, $createdBy, $jobType, $payload, $toolAction]);
+    $jobId  = mp_job_insert(db(), $agentId, $createdBy, $jobType, $payload,
+        ['status' => 'queued', 'delivered_via' => 'poll', 'tool_action_id' => $toolAction]);
 }
-
-$jobId = (int) db()->lastInsertId();
 audit($createdBy, $agentId, 'job_create', "job=$jobId type=$jobType dispatch=$dispatch"
     . ($toolAction !== null ? " tool=$toolAction" : ''));
 

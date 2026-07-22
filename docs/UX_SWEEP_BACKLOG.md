@@ -1,0 +1,145 @@
+# UI / UX Sweep Backlog
+
+Founder-requested items (Frankie, 2026-07-21) for the next UI & User Experience sweep. Recorded here
+so they survive between sprints; each becomes its own bounded slice with normal review. **Recording an
+item here activates nothing and approves nothing.**
+
+## 1. Trusted device / browser — persistent login
+
+Users on a trusted computer should not have to log in every time they open the dashboard.
+
+- This is an **authentication-surface change**, so it gets a real design, not a quick cookie:
+  long-lived rotating remember-me tokens (`selector:validator`, hashed validator server-side,
+  per-device rows, revocation UI, absolute lifetime cap, re-auth for sensitive actions), never
+  "session that lasts forever."
+- Needs a small schema addition (device-token table) → protected-migration path.
+- Security review + Mary/Frankie sign-off required before it ships.
+
+## 2. Resizable sidebar — DONE (UX sweep 2026-07-21)
+
+Drag-to-resize the main navigation sidebar, with the chosen width persisted (localStorage) and a
+double-click-to-reset affordance. Touches `app.css`/`app.js` (vanilla JS, no build step) → bump
+`MP_ASSET_VER`. Keep the existing mobile behavior intact (the mobile-UX guard pins it).
+
+- **Shipped:** `.mp-side-resize` drag handle (app.js creates it only when a topbar exists; desktop
+  ≥781px only), width persisted as `mp-sidebar-w` (clamped 180–420px) via the `--mp-sidebar-w` CSS
+  variable, double-click/Home resets, ArrowLeft/ArrowRight keyboard resize. Mobile layout untouched
+  (handle is `display:none` ≤780px); mobile-UX guard green.
+
+## 3. Script library view menu (explorer-style views) — DONE (UX sweep 2026-07-21; sortable columns limited to existing data)
+
+(Added 2026-07-21, after the first real catalog import.) The script library's single list view is
+limiting. Add a Windows-Explorer-style view menu: at minimum **list / details (sortable columns:
+name, category prefix, language, risk, review-required, version, last run) / compact grid**, with
+the chosen view persisted (localStorage). Applies to the library list on the Automatic Fixes hub
+and the Script Catalog page. Vanilla JS + `app.css` → bump `MP_ASSET_VER`; keep the mobile-UX
+guard's responsive requirements intact.
+
+- **Shipped:** List / Details / Grid view menu on both pages (persisted as `mp-lib-view`,
+  shared), with click/keyboard-sortable columns on the Automatic Fixes library table
+  (`data-sortable` in app.js; datetime columns sort by a `data-sortval` UTC key).
+- **Deliberately not done:** the wished-for details columns *category prefix, risk,
+  review-required, last run* don't exist on the `scripts` table today — adding them is a data
+  change (schema/derivation), not a view change, so the details view sorts the columns the page
+  already has (name, type, description, version, times run, updated). Revisit if those fields land.
+
+## 4. Modernize the AI model dropdowns — DONE (UX sweep 2026-07-21)
+
+(Added 2026-07-21, after the multi-provider AI assistant went live.) The Provider → Model → Effort
+selects on the Automation Assistant page (`portal/public/automation_assistant.php`, the `#ai-picker`
+row) are bare native `<select>` elements — functional but visually dated. Restyle them to match the
+Milepost design language: clean, modern controls (consistent height/padding/focus states, a proper
+custom-styled select or a lightweight accessible dropdown), sensible widths, and a tidy inline layout
+that also reads well on mobile. Keep the cascading behavior and the values unchanged — this is styling
+only. Touches `app.css` (and possibly a small `app.js` enhancement) → bump `MP_ASSET_VER`; keep the
+mobile-UX guard green.
+
+- **Shipped:** custom-styled `#ai-picker` selects in `app.css` only (appearance:none + inline-SVG
+  chevron with light/dark variants, consistent height/weight/hover, sensible per-select widths,
+  full-width stacking ≤780px). Markup, values, and the cascading JS are unchanged.
+
+## 5. Outbound email / SMTP setup (functional — prerequisite for #6 and alert emails) — DONE 2026-07-22: VERIFIED WORKING in production via Microsoft Graph
+
+(Added 2026-07-21.) The portal has a hand-rolled mailer but production has no working outbound email
+configured, so it can't send anything. Stand up SMTP delivery (server-side `config.php` SMTP settings —
+host/port/TLS/auth/from — plus a small send/verify path) so the portal can send mail. This unblocks the
+password-reset flow (#6) **and** the alert-email lifecycle that was deferred at v1.0 (issues #96/#97,
+in-app alerts shipped, email deferred). Not UI styling — it's mail infrastructure + a bit of config;
+keys/creds stay server-side in gitignored `config.php`.
+
+- **Shipped (2026-07-21):** the hand-rolled SMTP mailer (`portal/lib/mailer.php`: STARTTLS/SSL +
+  AUTH LOGIN) already covered the transport; this slice added the missing **verify path** — the
+  admin-only `portal/public/email_test.php` page (non-secret config summary + send one test email
+  through the same `mailer_send()` path the alert dispatcher uses; CSRF, PRG, audited; inventoried
+  in `CONTROL_PLANE_API_V1.md`) — plus the Microsoft 365 recipe in `config.sample.php`.
+- **Founder decision (Frankie, 2026-07-21):** deliver via the Microsoft 365 mailbox
+  `missioncontrol@8westit.com` (Exchange Online Plan 1) using basic-auth SMTP client submission
+  (`smtp.office365.com:587`, STARTTLS). Verified against Microsoft's 2026-01-27 timeline update:
+  basic-auth SMTP works unchanged through Dec 2026, then default-off (tenant re-enablable);
+  **follow-up:** migrate to OAuth (XOAUTH2 or Graph sendMail) before Microsoft's final removal.
+  (The mailbox name is coincidental — plain M365 mailbox; no Mission Control system involvement.)
+- **Remaining (founder-executed, production):** add the `alerts.smtp` block + password and the
+  `from`/`email_to` values to production `config.php`, confirm "Authenticated SMTP" is enabled on
+  the mailbox, then verify from `/email_test.php`.
+- **2026-07-22 course change — Graph API delivery (OAuth app-only) added and PREFERRED.** Basic-auth
+  SMTP was configured and tested against the live tenant and failed at the identity layer:
+  `535 5.7.139 … user is locked by your organization's security defaults policy` — Entra security
+  defaults block ALL password sign-ins (per-mailbox "Authenticated SMTP" and the tenant SMTP-AUTH
+  setting were both correctly enabled and are not sufficient; app passwords do not exist under
+  security defaults). Rather than weaken tenant security, `mailer_send()` gained a Microsoft Graph
+  `/sendMail` transport (client-credentials token; `alerts.graph{tenant_id,client_id,client_secret,
+  sender}`; wins over `smtp` when fully configured; SMTP kept as the provider-agnostic fallback).
+  This also retires the Dec-2026 basic-auth cliff for Milepost. Remaining founder steps: Entra app
+  registration (`Mail.Send` application permission + admin consent + client secret), run the staged
+  `set-graph-config.sh`, verify at `/email_test.php`, and rotate the mailbox password (its old value
+  was exposed base64-encoded in a debugging transcript on 2026-07-21; with Graph, no mailbox
+  password is stored in config at all). Recommended hardening follow-up: an Exchange
+  `ApplicationAccessPolicy` scoping the app to the one mailbox.
+- **VERIFIED WORKING 2026-07-22:** round-18 (`b65eeb3…`, deploy `29884567878`) live; founder ran the
+  staged `set-graph-config.sh` (an initial paste of the client-secret *ID* instead of its *value*
+  produced `AADSTS7000215` and was fixed with a fresh secret) and the `/email_test.php` send
+  succeeded via Graph. Outbound email is operational. Still open: mailbox password rotation (the
+  exposed credential is no longer used by Milepost but should still be changed), the optional
+  `ApplicationAccessPolicy` hardening, the client-secret expiry (~24 months — set a renewal
+  reminder), and the separate founder decision to turn on alert emails (`alerts.email_to` +
+  the lifecycle deferred at v1.0). #6 (forgot password) is now unblocked.
+
+## 6. "Forgot password" on the sign-in page (functional — depends on #5) — DONE 2026-07-22: VERIFIED WORKING in production (migration applied, end-to-end reset tested)
+
+(Added 2026-07-21.) The login page has no self-service password reset. Add a "Forgot password?" link →
+enter email → emailed a single-use, expiring reset token → set a new password. Requires working SMTP
+(#5). Security must match the existing auth model: tokens hashed at rest, short expiry, single-use,
+rate-limited, no account-existence disclosure, CSRF-protected, and audited — same rigor as the rest of
+`lib/auth.php`. Reset is for the single-tenant 8 West staff accounts only.
+
+- **Shipped (2026-07-22):** `portal/public/password_reset.php` (public-special, inventoried) with a
+  "Forgot password?" link on the sign-in page, plus per-user email management on the Users page.
+  Design: **stateless single-use tokens** — the emailed link carries `uid.expiry.HMAC(app_secret,
+  uid|expiry|current password_hash)`, so nothing is stored, tokens are "hashed at rest" by
+  construction, expiry is 30 min, and ANY password change instantly voids all outstanding links
+  (single-use without a token table). No account-existence disclosure (identical generic response
+  always), coarse global rate cap (5/15 min via the audit log), CSRF-protected, audited (outcomes
+  only). Delivery uses the #5 Graph mailer.
+- **Remaining (founder-executed):** apply the one-column migration
+  `portal/db/migrations/2026-07-22_user_email.sql` via the staged fail-closed script
+  (`ops-staging/apply-user-email-migration.sh` — users-table backup first, idempotent, additive
+  only; precedent: the founder-executed 2026-07-04 migration), then set each staff account's email
+  on the Users page and test the flow. Until then the endpoint is inert (generic response, no email
+  ever sent) and the Users page hides all email UI.
+- **VERIFIED WORKING 2026-07-22:** round-19 (`fef19db…`, deploy `29886689009`) live; the founder
+  applied the `users.email` migration via the staged script (users-table backup taken), set the
+  staff email on the Users page, and completed a full reset from the emailed link on the first try.
+
+## 7. Sticky action buttons (portal-wide sweep)
+
+Primary action buttons (Import / Save / Update) should stay visible — sticky at the bottom of the
+viewport — on any page where the user ticks/edits things in a long list and would otherwise scroll
+back down to submit.
+
+- **Done 2026-07-21:** the Script Catalog import bar (`portal/public/script_catalog.php`) is sticky.
+- **Done (UX sweep 2026-07-21):** shared `.mp-sticky-actions` class added to `app.css`; the Script
+  Catalog import bar converted from inline styles to it; applied to the three Automatic Fixes hub
+  editors' action rows (`automation.php` script / schedule / automatic-fix forms) and the Policies
+  "Save policy" submit (`policies.php`).
+- **Reviewed, no change needed:** device-group membership and user management submit per-row
+  (each row's Save sits beside its own inputs), so a page-bottom sticky bar doesn't apply there.

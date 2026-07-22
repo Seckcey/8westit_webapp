@@ -121,6 +121,37 @@
   if (jobsTable) {
     var jobsAgentId = jobsTable.getAttribute('data-agent');
     var jobsBody = jobsTable.querySelector('tbody');
+    // Plain-language labels (display only — data attributes, classes, and payloads keep raw values).
+    // Mirrors mp_job_type_label()/mp_job_status_label() in portal/lib/render.php: change both together.
+    var JOB_LABELS = { patch_scan: 'Windows Update scan', patch_install: 'Install updates',
+      winget_upgrade: 'App upgrades', winget_install: 'Install app', winget_scan: 'App inventory scan',
+      rustdesk_refresh: 'Remote-access repair', agent_update: 'Milepost agent update',
+      powershell: 'PowerShell command', cmd: 'Command Prompt command', restart: 'Restart computer',
+      message: 'Message to user', script: 'Saved script' };
+    var STATUS_LABELS = { queued: 'Queued', running: 'Running', done: 'Done', error: 'Failed', expired: 'Expired' };
+    var jobLabel = function (t) {
+      if (JOB_LABELS[t]) return JOB_LABELS[t];
+      return String(t || '').replace(/_/g, ' ');
+    };
+    var statusLabel = function (s) { return STATUS_LABELS[s] || String(s || ''); };
+    // Exit-code cell mirrors agent.php's server render: — / green ✓ tag / ✗ N. Idempotent so the
+    // 6s reconcile never churns an already-correct cell.
+    var buildExitCell = function (td, code) {
+      if (code === null || code === undefined) {
+        if (td.firstElementChild || td.textContent !== '—') td.textContent = '—';
+        return;
+      }
+      if (Number(code) === 0) {
+        var have = td.firstElementChild;
+        if (have && have.className === 'tag tag-done') return;
+        td.textContent = '';
+        var s = document.createElement('span'); s.className = 'tag tag-done'; s.textContent = '✓';
+        td.appendChild(s);
+      } else {
+        var want = '✗ ' + String(Number(code));
+        if (td.firstElementChild || td.textContent !== want) td.textContent = want;
+      }
+    };
     // Reconcile an output cell WITHOUT churning it: never touch it while its <details> is open
     // (a rebuild would collapse it and destroy any selection), leave it alone when the text is
     // unchanged, and never downgrade already-rendered full output to the poll's shorter/truncated
@@ -154,11 +185,11 @@
     };
     var makeJobRow = function (j) {
       var tr = document.createElement('tr'); tr.setAttribute('data-job', j.id);
-      var cells = [String(j.id), String(j.job_type), null,
-        (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code), null, null];
+      var cells = [String(j.id), jobLabel(j.job_type), null, null, null, null];
       for (var c = 0; c < 6; c++) { var td = document.createElement('td');
         if (c === 2) { var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status;
-          tag.textContent = j.status; td.appendChild(tag); }
+          tag.textContent = statusLabel(j.status); td.appendChild(tag); }
+        else if (c === 3) { buildExitCell(td, j.exit_code); }
         else if (c === 4) { td.className = 'muted';
           td.textContent = j.created_at ? humanAge(Math.floor(Date.now() / 1000) -
             Math.floor(Date.parse(j.created_at.replace(' ', 'T') + 'Z') / 1000)) : ''; }
@@ -178,9 +209,8 @@
             var tr = jobsTable.querySelector('tr[data-job="' + j.id + '"]');
             if (!tr) { if (jobsBody) jobsBody.insertBefore(makeJobRow(j), jobsBody.firstChild); continue; }
             var tag = tr.querySelector('.tag');
-            if (tag) { tag.className = 'tag tag-' + j.status; tag.textContent = j.status; }
-            if (tr.children[3]) tr.children[3].textContent =
-              (j.exit_code === null || j.exit_code === undefined) ? '—' : String(j.exit_code);
+            if (tag) { tag.className = 'tag tag-' + j.status; tag.textContent = statusLabel(j.status); }
+            if (tr.children[3]) buildExitCell(tr.children[3], j.exit_code);
             if (tr.children[5]) buildOutputCell(tr.children[5], j.output);
           }
         }).catch(function () {});
@@ -260,6 +290,9 @@
   var chartCard = document.querySelector('[data-metric-history]');
   if (chartCard) {
     var histId    = chartCard.getAttribute('data-metric-history');
+    // Optional source override (same response shape): the NOC page points this at its
+    // fleet-average endpoint so the identical chart/legend/empty handling is reused.
+    var histSrc   = chartCard.getAttribute('data-metric-history-src') || '';
     var canvas    = chartCard.querySelector('[data-chart-canvas]');
     var legendEl  = chartCard.querySelector('[data-chart-legend]');
     var extrasEl  = chartCard.querySelector('[data-chart-extras]');
@@ -379,7 +412,9 @@
 
     function loadChart() {
       var myReq = ++reqSeq;
-      fetch('metrics_history.php?id=' + histId + '&range=' + curRange, { credentials: 'same-origin' })
+      fetch((histSrc !== '' ? histSrc + '?range=' + curRange
+                            : 'metrics_history.php?id=' + histId + '&range=' + curRange),
+            { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (myReq !== reqSeq || !d || !d.ok) return; // ignore stale/out-of-order responses
@@ -412,5 +447,292 @@
     }
     loadChart();
     setInterval(loadChart, 60000);
+  }
+
+  // ── Phase 5.3 UI redesign — shared clarity helpers ──────────────────────────────────────────
+  // Toast confirmation: one reusable element, text set via textContent only. Pages call
+  // window.mpToast('Saved') after a successful action instead of relying on silent re-renders.
+  var toastEl = null, toastTimer = null;
+  window.mpToast = function (msg) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'mp-toast';
+      toastEl.setAttribute('role', 'status');
+      document.body.appendChild(toastEl);
+    }
+    toastEl.textContent = String(msg || '');
+    toastEl.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2600);
+  };
+
+  // Masked secrets: <span class="mp-secret" data-hidden="1"><code id="x" data-secret="...">••••</code>
+  // <button data-reveal="x">Reveal</button></span>. The real value lives in data-secret and is only
+  // put on screen after an explicit click; clicking again re-masks. textContent only — never HTML.
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-reveal]') : null;
+    if (!btn) return;
+    var code = document.getElementById(btn.getAttribute('data-reveal'));
+    if (!code) return;
+    var wrap = code.closest('.mp-secret');
+    var hidden = wrap && wrap.getAttribute('data-hidden') === '1';
+    if (hidden) {
+      code.textContent = code.getAttribute('data-secret') || '';
+      if (wrap) wrap.setAttribute('data-hidden', '0');
+      btn.textContent = 'Hide';
+    } else {
+      code.textContent = '••••••••';
+      if (wrap) wrap.setAttribute('data-hidden', '1');
+      btn.textContent = 'Reveal';
+    }
+  });
+
+  // ── Phase 5.4: global command palette (Ctrl/Cmd-K) ─────────────────────────────────────────
+  // Keyboard-first jump to any page or device. Data comes from palette_data.php (session-authed,
+  // labels only) fetched lazily on first open and cached for the page's lifetime. All rows are
+  // built with createElement/textContent — server strings never reach innerHTML.
+  var palEl = null, palInput = null, palList = null, palData = null, palSel = 0, palItems = [];
+
+  function palBuild() {
+    palEl = document.createElement('div');
+    palEl.className = 'mp-palette';
+    palEl.setAttribute('role', 'dialog');
+    palEl.setAttribute('aria-label', 'Command palette');
+    var box = document.createElement('div');
+    box.className = 'mp-palette-box';
+    palInput = document.createElement('input');
+    palInput.type = 'search';
+    palInput.placeholder = 'Jump to a page or computer…';
+    palInput.setAttribute('aria-label', 'Search pages and computers');
+    palList = document.createElement('ul');
+    palList.className = 'mp-palette-list';
+    box.appendChild(palInput);
+    box.appendChild(palList);
+    palEl.appendChild(box);
+    document.body.appendChild(palEl);
+    palEl.addEventListener('mousedown', function (ev) { if (ev.target === palEl) palClose(); });
+    palInput.addEventListener('input', palRender);
+    palInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); palMove(1); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); palMove(-1); }
+      else if (ev.key === 'Enter') { ev.preventDefault(); palGo(); }
+      else if (ev.key === 'Escape') { palClose(); }
+    });
+  }
+
+  function palOpen() {
+    if (!palEl) palBuild();
+    palEl.classList.add('open');
+    palInput.value = '';
+    palSel = 0;
+    if (palData) { palRender(); }
+    else {
+      fetch('palette_data.php', { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d && d.ok) { palData = d; palRender(); } })
+        .catch(function () {});
+    }
+    palInput.focus();
+  }
+  function palClose() { if (palEl) palEl.classList.remove('open'); }
+
+  function palRender() {
+    if (!palData) return;
+    var q = (palInput.value || '').toLowerCase().trim();
+    palItems = [];
+    var i;
+    for (i = 0; i < palData.pages.length; i++) {
+      var p = palData.pages[i];
+      if (q === '' || p.label.toLowerCase().indexOf(q) !== -1) {
+        palItems.push({ kind: 'Page', label: p.label, sub: '', href: p.href });
+      }
+    }
+    for (i = 0; i < palData.devices.length && palItems.length < 12; i++) {
+      var dv = palData.devices[i];
+      var hay = (dv.label + ' ' + (dv.client || '')).toLowerCase();
+      if (q !== '' && hay.indexOf(q) !== -1) {
+        palItems.push({ kind: 'Device', label: dv.label, sub: dv.client || '', href: 'agent.php?id=' + dv.id });
+      }
+    }
+    palItems = palItems.slice(0, 12);
+    if (palSel >= palItems.length) palSel = Math.max(0, palItems.length - 1);
+    palList.textContent = '';
+    for (i = 0; i < palItems.length; i++) {
+      (function (it, idx) {
+        var li = document.createElement('li');
+        li.className = idx === palSel ? 'active' : '';
+        var kind = document.createElement('span'); kind.className = 'mp-pal-kind'; kind.textContent = it.kind;
+        var lbl = document.createElement('span'); lbl.textContent = it.label;
+        li.appendChild(kind); li.appendChild(lbl);
+        if (it.sub) { var sub = document.createElement('span'); sub.className = 'mp-pal-sub'; sub.textContent = it.sub; li.appendChild(sub); }
+        li.addEventListener('mousedown', function (ev) { ev.preventDefault(); palSel = idx; palGo(); });
+        palList.appendChild(li);
+      })(palItems[i], i);
+    }
+  }
+  function palMove(delta) {
+    if (!palItems.length) return;
+    palSel = (palSel + delta + palItems.length) % palItems.length;
+    palRender();
+  }
+  function palGo() {
+    var it = palItems[palSel];
+    if (it) window.location.href = it.href;
+  }
+
+  document.addEventListener('keydown', function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'k' || ev.key === 'K')) {
+      ev.preventDefault();
+      if (palEl && palEl.classList.contains('open')) palClose(); else palOpen();
+    }
+  });
+
+  // Local-time display: any <span data-utc="YYYY-MM-DD HH:MM[:SS]"> gets its text replaced with the
+  // viewer's local date/time (title keeps the original UTC for reference). Display only — every
+  // stored/submitted value stays UTC per the DB convention.
+  var utcEls = document.querySelectorAll('[data-utc]');
+  for (var ui = 0; ui < utcEls.length; ui++) {
+    (function (el) {
+      var raw = el.getAttribute('data-utc');
+      if (!raw) return;
+      var ms = Date.parse(raw.replace(' ', 'T') + (raw.length <= 16 ? ':00' : '') + 'Z');
+      if (isNaN(ms)) return;
+      var d = new Date(ms);
+      el.title = raw + ' UTC';
+      el.textContent = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    })(utcEls[ui]);
+  }
+
+  // ── UX sweep #2: resizable desktop sidebar ─────────────────────────────────────────────────
+  // Drag the sidebar's right edge to resize (persisted as mp-sidebar-w); double-click resets.
+  // The handle is display:none at <=780px, so the mobile hamburger layout is untouched. Null-safe:
+  // pages without a topbar (login.php, setup.php) never create the handle. No innerHTML anywhere.
+  var mpSidebar = document.querySelector('header.topbar');
+  if (mpSidebar) {
+    var SIDE_KEY = 'mp-sidebar-w', SIDE_MIN = 180, SIDE_MAX = 420, SIDE_DEF = 246;
+    var sideRoot = document.documentElement;
+    var sideCur = SIDE_DEF;
+    function sideApply(w) {
+      if (w === null) sideRoot.style.removeProperty('--mp-sidebar-w');
+      else sideRoot.style.setProperty('--mp-sidebar-w', w + 'px');
+    }
+    function sideSet(w, persist) {
+      sideCur = Math.max(SIDE_MIN, Math.min(SIDE_MAX, Math.round(w)));
+      sideApply(sideCur);
+      if (persist) { try { localStorage.setItem(SIDE_KEY, String(sideCur)); } catch (e) {} }
+    }
+    try {
+      var sideStored = parseInt(localStorage.getItem(SIDE_KEY), 10);
+      if (!isNaN(sideStored)) sideSet(sideStored, false);
+    } catch (e) {}
+    var sideHandle = document.createElement('div');
+    sideHandle.className = 'mp-side-resize';
+    sideHandle.setAttribute('role', 'separator');
+    sideHandle.setAttribute('aria-orientation', 'vertical');
+    sideHandle.setAttribute('aria-label', 'Resize sidebar');
+    sideHandle.setAttribute('tabindex', '0');
+    sideHandle.title = 'Drag to resize the sidebar · double-click to reset';
+    document.body.appendChild(sideHandle);
+    var sideDragging = false;
+    sideHandle.addEventListener('pointerdown', function (ev) {
+      sideDragging = true;
+      if (sideHandle.setPointerCapture) sideHandle.setPointerCapture(ev.pointerId);
+      document.body.classList.add('mp-side-dragging');
+      ev.preventDefault();
+    });
+    sideHandle.addEventListener('pointermove', function (ev) {
+      if (sideDragging) sideSet(ev.clientX, false);
+    });
+    function sideDragEnd() {
+      if (!sideDragging) return;
+      sideDragging = false;
+      document.body.classList.remove('mp-side-dragging');
+      try { localStorage.setItem(SIDE_KEY, String(sideCur)); } catch (e) {}
+    }
+    sideHandle.addEventListener('pointerup', sideDragEnd);
+    sideHandle.addEventListener('pointercancel', sideDragEnd);
+    sideHandle.addEventListener('dblclick', function () {
+      sideCur = SIDE_DEF;
+      try { localStorage.removeItem(SIDE_KEY); } catch (e) {}
+      sideApply(null);
+    });
+    sideHandle.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); sideSet(sideCur - 16, true); }
+      else if (ev.key === 'ArrowRight') { ev.preventDefault(); sideSet(sideCur + 16, true); }
+      else if (ev.key === 'Home') { ev.preventDefault(); sideCur = SIDE_DEF; try { localStorage.removeItem(SIDE_KEY); } catch (e) {} sideApply(null); }
+    });
+  }
+
+  // ── UX sweep #3: script-library view menu (list / details / grid) ──────────────────────────
+  // A [data-viewmenu] button strip drives the data-view attribute on every [data-viewtarget]
+  // container on the page; the chosen view persists as mp-lib-view (shared across library pages).
+  var viewMenu = document.querySelector('[data-viewmenu]');
+  if (viewMenu) {
+    var VIEW_KEY = 'mp-lib-view', VIEWS = ['list', 'details', 'grid'];
+    function applyView(v) {
+      var targets = document.querySelectorAll('[data-viewtarget]');
+      for (var i = 0; i < targets.length; i++) targets[i].setAttribute('data-view', v);
+      var btns = viewMenu.querySelectorAll('[data-view-set]');
+      for (var j = 0; j < btns.length; j++) {
+        var on = btns[j].getAttribute('data-view-set') === v;
+        btns[j].classList.toggle('is-on', on);
+        btns[j].setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    }
+    viewMenu.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-view-set]') : null;
+      if (!b) return;
+      var v = b.getAttribute('data-view-set');
+      try { localStorage.setItem(VIEW_KEY, v); } catch (e) {}
+      applyView(v);
+    });
+    var savedView = 'details';
+    try { var vv = localStorage.getItem(VIEW_KEY); if (VIEWS.indexOf(vv) >= 0) savedView = vv; } catch (e) {}
+    applyView(savedView);
+  }
+
+  // Sortable table headers (details view): click/Enter on a th sorts tbody rows by that column.
+  // Numeric-aware; a cell can carry data-sortval (e.g. a UTC datetime) to sort by instead of its
+  // display text. Pure DOM reordering of existing rows — nothing is rebuilt, no innerHTML.
+  var sortTables = document.querySelectorAll('table[data-sortable]');
+  for (var sti = 0; sti < sortTables.length; sti++) {
+    (function (tbl) {
+      var ths = tbl.querySelectorAll('thead th');
+      var cellKey = function (tr, idx) {
+        var td = tr.children[idx];
+        if (!td) return '';
+        return (td.getAttribute('data-sortval') || td.textContent).trim();
+      };
+      for (var i = 0; i < ths.length; i++) {
+        (function (th, idx) {
+          if (!th.textContent.trim()) return;   // empty header (actions column) stays unsortable
+          th.classList.add('mp-sortable');
+          th.setAttribute('tabindex', '0');
+          th.setAttribute('role', 'button');
+          th.title = 'Sort by ' + th.textContent.trim();
+          var doSort = function () {
+            var body = tbl.querySelector('tbody');
+            if (!body) return;
+            var dir = th.getAttribute('data-sort') === 'asc' ? 'desc' : 'asc';
+            for (var k = 0; k < ths.length; k++) ths[k].removeAttribute('data-sort');
+            th.setAttribute('data-sort', dir);
+            var rows = [].slice.call(body.children);
+            rows.sort(function (a, b) {
+              var ta = cellKey(a, idx), tb = cellKey(b, idx);
+              var na = parseFloat(ta.replace(/[^0-9.\-]/g, '')), nb = parseFloat(tb.replace(/[^0-9.\-]/g, ''));
+              var c;
+              if (!isNaN(na) && !isNaN(nb) && /^[^A-Za-z]*$/.test(ta) && /^[^A-Za-z]*$/.test(tb)) c = na - nb;
+              else c = ta.localeCompare(tb, undefined, { sensitivity: 'base', numeric: true });
+              return dir === 'asc' ? c : -c;
+            });
+            for (var m = 0; m < rows.length; m++) body.appendChild(rows[m]);
+          };
+          th.addEventListener('click', doSort);
+          th.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); doSort(); }
+          });
+        })(ths[i], i);
+      }
+    })(sortTables[sti]);
   }
 })();

@@ -11,8 +11,8 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>EightWestAgent</AssemblyName>
     <RootNamespace>EightWest.Agent</RootNamespace>
-    <Version>1.6.0</Version>
-    <Company>8 West IT, LLC</Company>
+    <Version>1.6.1</Version>
+    <Company>8 West Ventures, LLC</Company>
     <Product>Milepost Agent</Product>
     <UseWindowsForms>false</UseWindowsForms>
   </PropertyGroup>

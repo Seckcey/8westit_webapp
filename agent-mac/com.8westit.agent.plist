@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Milepost macOS agent LaunchDaemon (runs as root at boot, restarts on exit).
+  Installed to /Library/LaunchDaemons/com.8westit.agent.plist by install.sh.
+  The binary reads config/state from /Library/Application Support/8WestIT/Agent.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.8westit.agent</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/milepost-agent</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- Don't hammer enroll/heartbeat if the process exits immediately (e.g. transient config error). -->
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Library/Logs/8WestIT/agent.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Library/Logs/8WestIT/agent.log</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

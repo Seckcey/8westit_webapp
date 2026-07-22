@@ -31,11 +31,101 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > **`8888f50278d4a34349461f98b6064630d430965f`**. **Both are historical**; neither is the current expected
 > production state.
 >
-> **Current accepted production (verified on the live host).** The runtime-consolidation release advanced
-> production to accepted SHA **`28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`** — protected deployment run
-> **`29564956411`**, post-deployment read-only audit run **`29565382559`** (`AUDIT OK`); `config.php` was
-> untouched by the deploy and no rollback occurred. **The next production deployment must therefore use
-> `expected_current_sha=28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`.**
+> The runtime-consolidation release then advanced production to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`
+> (deploy run `29564956411`, post-deploy audit `29565382559` `AUDIT OK`), which also became the recorded EC2
+> adoption baseline; the July 18 EC2 deploys advanced it through `e053b2ffad87b85533d0e98aebc948c2f91b92f6`
+> and `710f8e941fb7eaf6c17462473b5309857994b195` to `d0055d78fa6ddc289d566c49fa1618efb2278c8f`. **All of
+> those are historical.**
+>
+> The Phase 1.6.2 release then advanced production to `b0a92ef3ed6aee32b7d364f2a9d07f63b420e62e`
+> (audit `29668745094`, deploy `29669043091`, 2026-07-19) — now **historical**.
+>
+> The velocity-sprint batch then advanced production to `bc6ea86676647a8b90ce5821869c77c9a028331d`
+> (audit `29670670450`, deploy `29670761906`, 2026-07-19) — now **historical**.
+>
+> The round-2 batch then advanced production to `80fd44a734af89aea342e0288ff4ce480dfb6243`
+> (audit `29671978944`, deploy `29672207085`, 2026-07-19) — now **historical**.
+>
+> The round-3 batch then advanced production to `caf7e2690b7997ab533115a14c459364d69301a0`
+> (audit `29672962497`, deploy `29673257557`, 2026-07-19) — now **historical**.
+>
+> The round-4 batch then advanced production to `0754efea83cea2ef6379ebff66767f9818508cc8`
+> (audit `29674381322`, deploy `29674442850`, 2026-07-19) — now **historical**.
+>
+> The round-5 batch (PRs #61–#62) advanced production to `bbe11e94e0f9eebb1ae8d3124bad2814a1f8474e`
+> (audit `29674923922`, deploy `29675015671`, 2026-07-19) — now **historical**.
+>
+> The round-6 batch (PRs #69, #71, #72) advanced production to `f0fe9c72a2f92dec8fb66fdde6286e653eab1b54`
+> (audit `29682917232`, deploy `29682970968`, 2026-07-19) — now **historical**.
+>
+> The round-7 batch (PR #77) advanced production to `6af5fa78c18413ecd6eab47bd41183c874d8cb58`
+> (audit `29684988732`, deploy `29685039640`, 2026-07-19) — now **historical**.
+>
+> The round-8 release (PR #81 — Phase 2.3 slices 2–3, both DEFAULT-OFF) advanced production to
+> `301ede2c3bff987d42e56bc52d73d4bda12be371` (audit `29707954742`, deploy `29707979369`,
+> 2026-07-19) — now **historical**.
+>
+> The round-9 release (PR #83 — Phase 2.4 slice 3: acknowledge from the NOC board, delegating to the
+> existing reviewed `alerts_action.php`; plus the v1.0-proposal row refresh) advanced production to
+> `8405e8e04249387f2e9ef9d278724b49a4a071cf` (audit `29710507296`, deploy `29712705909`, 2026-07-20;
+> two earlier dispatches for the same SHA, `29709029723` and `29709098613`, failed **CLOSED** at the
+> validate gate during a GitHub API partial outage — live evidence the gate refuses when it cannot
+> verify the main tip + green-CI preconditions; this SHA is also the v1.0-acceptance production
+> code) — now **historical**.
+>
+> The round-10 release (PR #101 — Script Library v1.1 built-in catalog; and PR #100 — privacy-safe
+> sanitized pageview analytics) advanced production to `e6a08ee6f07cdb22dda5affb4a40a071443fe4c2`
+> (audit `29794041958`, deploy `29794071798`, 2026-07-21) — now **historical**.
+>
+> The round-11 release (PR #103 — typed, self-diagnosing catalog-import errors; the sticky import action
+> bar; and `docs/UX_SWEEP_BACKLOG.md`) advanced production to `632aaa7c03fe1b1d2d6cfd83bd776294e2cf53f6`
+> (audit `29795855282`, deploy `29796076963`, 2026-07-21). **Separately the same day** (not via this
+> workflow, whose pinned migration list still knows only `phase4a4_approval_table`): the additive
+> `2026-07-04_phase4_ai_scripting.sql` migration was applied to the production database, founder-authorized
+> and founder-executed after a verified full backup (`db-migration-2026-07-04-ai-scripting-20260721T022340Z`
+> under the deploy-state backups) and verified read-only afterwards — recorded in the roadmap's Phase 1E
+> row. Round-11 is now **historical**.
+>
+> The round-12 release (PR #107 — multi-provider AI Automation Assistant, dark behind DEFAULT-OFF
+> `ai.enabled`) advanced production to `574c331a923cd3651cbce56f032dda7d35811867` (audit `29799770056`
+> `AUDIT OK` against `632aaa7c…`, deploy `29799804879` `DEPLOY OK`) and is now **historical**, as is the
+> round-13 release `a8e41d86ca66bd4245e31a1c77a73ffaad005a97` (PR #116 — hosted macOS one-liner installer,
+> dark behind DEFAULT-OFF `mac_agent.enabled`; audit `29818000583` `AUDIT OK` against `574c331a…`, deploy
+> `29818629122` `DEPLOY OK`, 2026-07-21), and the round-14 release
+> `817143f559f22d627b7b7a17c6df7cdde46830b1` (PR #117 — macOS double-enroll fix: the installers run `-once`
+> (persisting the agent identity) BEFORE `launchctl bootstrap`, guard-pinned in
+> `tests/repo/mac_install.test.js`; deploy `29822213134` `DEPLOY OK`, 2026-07-21; separately the same day,
+> founder-executed via SSH: the Mac agent binaries were staged in `…/current/installers/mac/` — outside the
+> deployable tree and the DocumentRoot — and `mac_agent.enabled` was flipped ON in production `config.php`
+> with a timestamped backup + lint — operational/config changes recorded in the roadmap, not repo
+> deployments).
+>
+> The round-15 release `b6e665220c972ac047a3517fa3e6e188349a42b9` (PR #126 — UX sweep: resizable sidebar,
+> script-library List/Details/Grid views, AI-picker restyle, shared `.mp-sticky-actions` bars;
+> presentation-only, `MP_ASSET_VER` → `20260721a`; deploy `29874695917` `DEPLOY OK`, 2026-07-21) is now
+> **historical**.
+>
+> The round-16 release `bd8e78f9b61084292657e928744e100226f52b69` (PR #128 — outbound-email verify path,
+> `email_test.php`; deploy `29877646122` `DEPLOY OK`, 2026-07-21, after the fail-closed gate correctly
+> REFUSED a truncated-SHA dispatch, run `29877328570`) and the round-17 release
+> `9ca9124270c74e56393f093c418acd2e46db6d25` (PR #130 — mailer errors carry the full SMTP response text;
+> deploy `29883791263` `DEPLOY OK`, 2026-07-22) are now **historical**.
+>
+> The round-18 release `b65eeb3c8d4108cec26de850b1e662757eaa61ee` (PR #131 — Microsoft Graph mail
+> delivery; deploy `29884567878` `DEPLOY OK`, 2026-07-22; `alerts.graph` credentials then added via the
+> staged fail-closed script and outbound email verified from `/email_test.php`) is now **historical**.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The round-19 release
+> (PRs #133 + #134 + #135 — 72-hour offline-alert window; Mac-only device dashboard with the Windows
+> actions refused server-side; self-service forgot-password with stateless single-use tokens) advanced
+> production to accepted SHA **`fef19dbf99b32fa60215db64a972e2bdd4dfb853`** — founder-dispatched
+> protected deployment run **`29886689009`** (`DEPLOY OK`, 2026-07-22); a duplicate dispatch
+> (`29886813115`) was then correctly REFUSED by the state gate ("state != expected_current" — evidence the
+> gate prevents double-applies). `config.php` was untouched by the workflow, no workflow migration was
+> selected, and no rollback occurred. (Separately the same night, founder-executed with a users-table
+> backup: the `2026-07-22_user_email.sql` additive migration was applied and the forgot-password flow
+> verified end-to-end in production.) **The next production deployment must therefore use
+> `expected_current_sha=fef19dbf99b32fa60215db64a972e2bdd4dfb853`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a

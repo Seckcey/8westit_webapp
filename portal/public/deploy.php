@@ -18,6 +18,16 @@ $deployLink = static function (int $rowId, string $keyValue) use ($baseUrl, $imm
     return $baseUrl . '/download.php?k=' . $keyValue;
 };
 
+// macOS one-liner (Slice 7.1b). Behind the mac_agent kill-switch. Always carries a signed SHARE token
+// (never the raw key) regardless of the Windows installer_delivery.mode; the Mac endpoint delivers the
+// key over a short-lived ticket. Uses its own subkey derivation so it works even in Windows-legacy mode.
+$macRaw     = cfg('mac_agent');
+$macEnabled = is_array($macRaw) && !empty($macRaw['enabled']) && id_app_secret_ok(cfg('app_secret', ''));
+$macSubkey  = $macEnabled ? id_derive_subkey((string)cfg('app_secret', '')) : '';
+$macOneLiner = static function (int $rowId) use ($baseUrl, $macSubkey): string {
+    return 'curl -fsSL "' . $baseUrl . '/mac-install.php?t=' . id_make_share_token($macSubkey, $rowId) . '" | sudo bash';
+};
+
 // PRG: read + clear the typed flash and any freshly-created key id stashed by the last POST.
 $flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);          // ['ok'|'err', msg] or null
 $newKeyId = (int)($_SESSION['mp_deploy_newkey'] ?? 0); unset($_SESSION['mp_deploy_newkey']);
@@ -103,9 +113,10 @@ $keys = db()->query(
       ORDER BY k.is_active DESC, k.created_at DESC'
 )->fetchAll();
 $csrf = csrf_token();
-layout_header('Agent Deployment', $user);
+layout_header('Add Computers', $user);
 ?>
-<div class="page-head"><h2>Agent Deployment</h2></div>
+<div class="page-head"><h2>Add Computers</h2></div>
+<p class="page-sub">Create a download link and run it on the computer you want to manage.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if ($newReady): $url = $newUrl; ?>
@@ -123,17 +134,24 @@ layout_header('Agent Deployment', $user);
   <div class="deploy-share">
     <div class="qr" id="qr-new"></div>
     <div class="deploy-link">
-      <label>Download link</label>
+      <label>Windows — download link</label>
       <div class="copy-row"><code id="dl-url"><?= e($url) ?></code>
         <button class="btn-sm btn-ghost" data-copy="dl-url">Copy</button></div>
       <p><a class="btn-primary" href="<?= e($url) ?>">Download the installer</a></p>
+      <?php if ($macEnabled): ?>
+      <label style="margin-top:.75rem;">macOS — paste in Terminal (no key needed)</label>
+      <div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code>
+        <button class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div>
+      <p class="muted small">On the Mac: open Terminal, paste, press Return, enter the Mac password when
+        asked. Presence &amp; inventory only — no remote control.</p>
+      <?php endif; ?>
     </div>
   </div>
 </section>
 <?php endif; ?>
 
 <section class="card">
-  <h3>New deployment</h3>
+  <h3>Create a download link</h3>
   <form method="post" class="deploy-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="create">
@@ -176,26 +194,33 @@ layout_header('Agent Deployment', $user);
 </section>
 
 <section class="card">
-  <h3>Deployments</h3>
+  <h3>Your download links</h3>
   <table class="grid">
-    <thead><tr><th>Client</th><th>Site</th><th>Options</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
+    <thead><tr><th>Client · Site</th><th>Installer</th><th>Status</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($keys as $k):
         $url = $deployLink((int)$k['id'], (string)$k['key_value']);
         $expd = !empty($k['expires_at']);
         $expired = $expd && strtotime($k['expires_at'] . ' UTC') < time(); ?>
       <tr class="<?= $k['is_active'] ? '' : 'row-off' ?>">
-        <td><?= e($k['client_name'] ?? '—') ?></td>
-        <td><?= e($k['site'] ?: '—') ?></td>
+        <td><strong><?= e($k['client_name'] ?? '—') ?></strong><?php if ($k['site'] !== '' && $k['site'] !== null): ?> · <?= e($k['site']) ?><?php endif; ?></td>
         <td class="small muted">
-          <?= ((int)($k['bundle_rustdesk'] ?? 1) === 1) ? 'Full (RustDesk)' : 'Lite' ?>
+          <?= ((int)($k['bundle_rustdesk'] ?? 1) === 1) ? 'Includes remote support' : 'Small installer (no remote support)' ?>
           <?php if (!empty($k['name_prefix'])): ?> · prefix <code><?= e($k['name_prefix']) ?></code><?php endif; ?>
-          <?php if ($expd): ?> · <?= $expired ? '<span class="tag tag-error">expired</span>' : 'expires ' . e(date('M j', strtotime($k['expires_at'].' UTC'))) ?><?php endif; ?>
-          <?php if (!$k['is_active']): ?> · <span class="tag">disabled</span><?php endif; ?>
+          <?php if ($expd && !$expired): ?> · expires <?= e(date('M j', strtotime($k['expires_at'].' UTC'))) ?><?php endif; ?>
+        </td>
+        <td>
+          <?php if ($expired): ?><span class="tag tag-expired">Expired</span>
+          <?php elseif (!$k['is_active']): ?><span class="tag">Disabled</span>
+          <?php else: ?><span class="tag tag-done">Active</span><?php endif; ?>
         </td>
         <td><?= (int)($k['use_count'] ?? 0) ?></td>
-        <td><code class="key" id="u<?= (int)$k['id'] ?>"><?= e($url) ?></code>
-            <button class="btn-sm btn-ghost" data-copy="u<?= (int)$k['id'] ?>">Copy</button></td>
+        <td><span id="u<?= (int)$k['id'] ?>" hidden><?= e($url) ?></span>
+            <button class="btn-sm btn-ghost" data-copy="u<?= (int)$k['id'] ?>" title="Windows installer link">Copy</button>
+            <?php if ($macEnabled): ?>
+            <span id="m<?= (int)$k['id'] ?>" hidden><?= e($macOneLiner((int)$k['id'])) ?></span>
+            <button class="btn-sm btn-ghost" data-copy="m<?= (int)$k['id'] ?>" title="macOS Terminal one-liner">Mac</button>
+            <?php endif; ?></td>
         <td><button class="btn-sm btn-ghost qr-btn" data-url="<?= e($url) ?>">QR</button></td>
         <td>
           <form method="post">
@@ -208,7 +233,7 @@ layout_header('Agent Deployment', $user);
         </td>
       </tr>
     <?php endforeach; ?>
-    <?php if (!$keys): ?><tr><td colspan="7" class="muted">No deployments yet.</td></tr><?php endif; ?>
+    <?php if (!$keys): ?><tr><td colspan="7"><div class="mp-empty">No download links yet — create the first one above.</div></td></tr><?php endif; ?>
     </tbody>
   </table>
 </section>

@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/jobs.php';
+require_once __DIR__ . '/../lib/job_dispatch.php';
 require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/winget.php';
@@ -22,7 +24,19 @@ $stmt->execute([$id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
+// macOS device (Phase 7 Slice 7.1): presence + inventory ONLY. The Mac agent has no execution
+// surface — it never polls jobs, and PowerShell/CMD, Windows Update, winget, RustDesk repair/update,
+// and the MSI auto-update are Windows-agent features (remote-in is Slice 7.2, paused). The page shows
+// only Mac-relevant cards, and the POST allowlist below refuses execution actions SERVER-SIDE —
+// hiding a button is never the boundary. Detection: the Mac agent reports os_name from
+// `sw_vers -productName` ("macOS"); Windows agents report "Microsoft Windows …".
+$isMac = stripos((string)$agent['os_name'], 'mac') !== false
+      || stripos((string)$agent['os_name'], 'darwin') !== false;
+
 $WS_TAB_ALLOW = ['overview','actions','console','software','scripts','timeline']; // Phase 5 Tier B tab allowlist
+// macOS: narrow to the SUBSET whose content exists for a Mac. Never a new tab — the Phase 5.2
+// guard pins the full list above, and this only ever removes entries.
+if ($isMac) $WS_TAB_ALLOW = ['overview', 'timeline'];
 
 // Typed flash survives the Post/Redirect/Get below via the session: ['ok'|'err', msg]. On the GET
 // render, $flash holds that array (or null); every POST branch stashes it directly and redirects.
@@ -31,6 +45,15 @@ unset($_SESSION['mp_flash']);
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
+
+    // macOS: allow only metadata edits + archive. Every other action on this page queues Windows
+    // work (jobs the Mac agent never polls, or MSI/RustDesk mechanics that don't exist on a Mac) —
+    // refuse them here regardless of what the browser submitted.
+    if ($isMac && !in_array($action, ['update_agent', 'archive'], true)) {
+        $_SESSION['mp_flash'] = ['err', 'Not available for macOS devices — the Mac agent reports presence and inventory only.'];
+        header('Location: agent.php?id=' . $id);
+        exit;
+    }
 
     if ($action === 'queue_job') {
       // Raw ad-hoc command execution is ADMIN-ONLY (Phase 5): techs use Governed Quick Actions instead.
@@ -44,43 +67,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if ($type !== 'restart' && trim($payload) === '') {
             $_SESSION['mp_flash'] = ['err', 'Nothing to run — command was empty.'];
         } else {
-            // Try real-time first: if the agent is connected to the RT backend, mint the job
-            // already-claimed (status=running) and push it over WS so it runs in seconds.
-            // On any failure (RT disabled, backend down, agent not connected) fall back to the
-            // existing polling queue exactly as before — the safety floor never goes away.
-            $delivered = false;
-            if (rt_enabled() && rt_agent_online($id)) {
-                // Mint the row already claimed for RT so the 60s poller (status=queued) can't grab it.
-                $ins = db()->prepare(
-                    'INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at,
-                        picked_at, delivered_via)
-                     VALUES (?,?,?,?,\'running\',NOW(),NOW(),\'realtime\')'
-                );
-                $ins->execute([$id, $user['id'], $type, $payload]);
-                $jobId = (int) db()->lastInsertId();
-
-                $res = rt_dispatch_command($id, $jobId, $type, $payload);
-                if (!empty($res['delivered'])) {
-                    $delivered = true;
-                    audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job=$jobId");
-                    $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
-                } else {
-                    // Backend accepted us but couldn't deliver (agent dropped): drop back to polling.
-                    db()->prepare(
-                        'UPDATE jobs SET status=\'queued\', picked_at=NULL, delivered_via=\'poll\'
-                          WHERE id=? AND status=\'running\''
-                    )->execute([$jobId]);
-                    audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job=$jobId");
-                    $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
-                    $delivered = true; // job already created; skip the plain insert below
-                }
-            }
-
-            if (!$delivered) {
-                $ins = db()->prepare(
-                    'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)'
-                );
-                $ins->execute([$id, $user['id'], $type, $payload]);
+            // RT-first with a guaranteed polling floor — the shared orchestration
+            // (lib/job_dispatch.php): pre-claimed RT mint + push when the agent is connected,
+            // guarded demotion on non-delivery, plain polling mint when offline.
+            $d = mp_job_dispatch_rt(db(), $id, (int)$user['id'], $type, $payload);
+            if ($d['path'] === 'realtime') {
+                audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job={$d['job_id']}");
+                $_SESSION['mp_flash'] = ['ok', 'Command sent in real time — running now on the agent.'];
+            } elseif ($d['path'] === 'rt_fallback') {
+                audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll(rt_fallback) job={$d['job_id']}");
+                $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
+            } else {
                 audit((int)$user['id'], $id, 'queue_job', "type=$type via=poll");
                 $_SESSION['mp_flash'] = ['ok', 'Command queued. It will run on the next agent check-in.'];
             }
@@ -131,8 +128,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     } elseif ($action === 'patch_scan') {
         // On-demand Windows Update scan (read-only; login-only). Queued job the agent runs at check-in.
-        db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_scan\',\'\')')
-            ->execute([$id, $user['id']]);
+        mp_job_insert(db(), $id, (int)$user['id'], 'patch_scan', '');
         audit((int)$user['id'], $id, 'patch_scan', '');
         $_SESSION['mp_flash'] = ['ok', 'Windows Update scan queued — results appear within a minute.'];
     } elseif ($action === 'patch_install') {
@@ -144,8 +140,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$kbs) {
                 $_SESSION['mp_flash'] = ['err', 'No updates selected.'];
             } else {
-                db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_install\',?)')
-                    ->execute([$id, $user['id'], implode(',', $kbs)]);
+                mp_job_insert(db(), $id, (int)$user['id'], 'patch_install', implode(',', $kbs));
                 audit((int)$user['id'], $id, 'patch_install', count($kbs) . ' KBs: ' . implode(',', $kbs));
                 $_SESSION['mp_flash'] = ['ok', count($kbs) . ' update(s) queued to install — this can take several minutes. Use "Scan now" afterward to refresh.'];
             }
@@ -160,18 +155,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$kbs) {
                 $_SESSION['mp_flash'] = ['err', 'No updates selected.'];
             } else {
-                db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'patch_rollback\',?)')
-                    ->execute([$id, $user['id'], implode(',', $kbs)]);
+                mp_job_insert(db(), $id, (int)$user['id'], 'patch_rollback', implode(',', $kbs));
                 audit((int)$user['id'], $id, 'patch_rollback', count($kbs) . ' KBs: ' . implode(',', $kbs));
                 $_SESSION['mp_flash'] = ['ok', count($kbs) . ' update(s) queued to roll back — best-effort (some may not be reversible). Use "Scan now" afterward to refresh.'];
             }
         }
     } elseif ($action === 'winget_scan') {
         // On-demand winget upgrade scan (read-only; login-only). Queued job the agent runs at check-in.
-        db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'winget_scan\',\'\')')
-            ->execute([$id, $user['id']]);
+        mp_job_insert(db(), $id, (int)$user['id'], 'winget_scan', '');
         audit((int)$user['id'], $id, 'winget_scan', '');
-        $_SESSION['mp_flash'] = ['ok', 'winget scan queued — results appear within a minute.'];
+        $_SESSION['mp_flash'] = ['ok', 'App update scan queued — results appear within a minute.'];
     } elseif ($action === 'winget_install') {
         // Upgrade selected third-party apps (DESTRUCTIVE → admin-only; the human click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
@@ -181,8 +174,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$ids) {
                 $_SESSION['mp_flash'] = ['err', 'No apps selected.'];
             } else {
-                db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'winget_install\',?)')
-                    ->execute([$id, $user['id'], implode(',', $ids)]);
+                mp_job_insert(db(), $id, (int)$user['id'], 'winget_install', implode(',', $ids));
                 audit((int)$user['id'], $id, 'winget_install', count($ids) . ' apps: ' . implode(',', $ids));
                 $_SESSION['mp_flash'] = ['ok', count($ids) . ' app upgrade(s) queued — this runs in the background. Use "Scan now" afterward to refresh.'];
             }
@@ -201,8 +193,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 . ' — credential repair needs agent ' . rustdesk_agent_min_version()
                 . ' or newer. Update the Milepost agent on this computer first, then repair.'];
         } else {
-            db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'rustdesk_refresh\',\'\')')
-                ->execute([$id, $user['id']]);
+            mp_job_insert(db(), $id, (int)$user['id'], 'rustdesk_refresh', '');
             audit((int)$user['id'], $id, 'rustdesk_repair', '');
             $_SESSION['mp_flash'] = ['ok', 'Credential repair queued — the endpoint sets and verifies a new password on its next check-in.'];
         }
@@ -231,8 +222,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             } else {
                 $payload = json_encode(['version' => $tv, 'url' => $url, 'sha256' => $sha], JSON_UNESCAPED_SLASHES);
                 try {
-                    db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,\'rustdesk_update\',?)')
-                        ->execute([$id, $user['id'], $payload]);
+                    mp_job_insert(db(), $id, (int)$user['id'], 'rustdesk_update', $payload);
                     audit((int)$user['id'], $id, 'rustdesk_update', 'target=' . $tv);
                     $_SESSION['mp_flash'] = ['ok', 'RustDesk update to ' . $tv . ' queued — hash-verified, credentials preserved (requires agent 1.6.0+).'];
                 } catch (PDOException $e) {
@@ -285,6 +275,21 @@ $patch = patch_status($id);   // Phase 3: latest Windows Update scan (null if no
 $jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? ORDER BY id DESC LIMIT 20');
 $jobs->execute([$id]);
 $jobRows = $jobs->fetchAll();
+
+// Phase 5.1: open/acked alerts for THIS device (bounded; severity+status only — drives the Workspace
+// work-summary strip). Fail-closed: a read error yields [], which the strip reports as "found none",
+// never as a health verdict. Uses the existing idx_alerts_agent index.
+$alertsOpen = [];
+try {
+    $as = db()->prepare(
+        "SELECT severity, status FROM alerts
+          WHERE agent_id = ? AND status IN ('open','acked')
+          ORDER BY FIELD(severity,'critical','warning','info'), opened_at DESC
+          LIMIT 50"
+    );
+    $as->execute([$id]);
+    $alertsOpen = $as->fetchAll();
+} catch (Throwable $e) { $alertsOpen = []; }
 
 // ── Live metrics card (server-rendered initial values so it works with JS off and
 //    never flashes empty). Same three-way source resolution as agent_live.php.
@@ -367,8 +372,8 @@ $isAdmin      = (($user['role'] ?? '') === 'admin');
 $updatePending = ($devTarget !== '' && version_compare($devTarget, $curVer === '' ? '0' : $curVer, '>'));
 // The button is shown only when an admin can actually act: feature on, a global target set,
 // and that global target is strictly newer than what this agent is currently running.
-$canPushUpdate = $isAdmin && $auEnabled && $globalTarget !== ''
-    && version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>');
+$canPushUpdate = !$isMac && $isAdmin && $auEnabled && $globalTarget !== ''
+    && version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>');   // MSI push — Windows agents only
 
 // ── RustDesk (remote access) reliability state for the System card.
 $rdVer      = (string)($agent['rustdesk_version'] ?? '');
@@ -387,7 +392,7 @@ $rdTarget   = trim((string)($ru['target_version'] ?? ''));
 // Server-enforced 1.6.0+ gate (lib/rustdesk.php); also drives the button UI below.
 $rdAgentOk  = rustdesk_agent_supported((string)($agent['agent_version'] ?? ''));
 // Update button: agent new enough AND feature configured AND version differs from the pin.
-$canRdUpdate = $isAdmin && $rdAgentOk && !empty($ru['enabled']) && $rdTarget !== ''
+$canRdUpdate = !$isMac && $isAdmin && $rdAgentOk && !empty($ru['enabled']) && $rdTarget !== ''
     && trim((string)($ru['installer_url'] ?? '')) !== ''
     && preg_match('/^[0-9a-f]{64}$/i', trim((string)($ru['sha256'] ?? '')))
     && $rdVer !== '' && $rdVer !== $rdTarget;
@@ -409,10 +414,10 @@ $render_pagehead = function () use ($online, $agent, $id): void {
     <?php if ($online && $agent['rustdesk_id']): ?>
       <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
     <?php endif; ?>
-    <a class="btn-ghost" href="index.php">&larr; Back</a>
+    <a class="back-link" href="index.php">&larr; Dashboard</a>
   </div>
 </div>
-<p class="muted small">Current status, remote access, updates, and recent activity for this computer.</p>
+<p class="page-sub">Everything about this computer — live health, updates, apps, and actions.</p>
 <?php
 };
 
@@ -470,6 +475,8 @@ $render_perf = function () use ($id): void {
       <button type="button" data-range="6h" aria-pressed="false">6h</button>
       <button type="button" data-range="24h" class="active" aria-pressed="true">24h</button>
       <button type="button" data-range="7d" aria-pressed="false">7d</button>
+      <button type="button" data-range="30d" aria-pressed="false">30d</button>
+      <button type="button" data-range="90d" aria-pressed="false">90d</button>
     </span>
   </h3>
   <div class="mp-legend" data-chart-legend></div>
@@ -504,7 +511,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
     <div class="alert alert-info">Patch management is turned off for this Milepost installation.
       <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to collect Windows Update status.</span></div>
   <?php elseif (!$patch): ?>
-    <p class="muted">No scan reported yet — a patch-capable agent (v1.2.0+) reports within a minute of check-in.</p>
+    <p class="muted">No scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <span class="pill"><b><?= $pPending === 0 ? 'Up to date' : $pPending . ' pending' ?></b></span>
@@ -597,7 +604,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <div class="alert alert-info">Third-party app updates are turned off for this Milepost installation.
       <span class="muted small">Administrator: enable <code>winget.enabled</code> in <code>config.php</code> to collect app-upgrade status.</span></div>
   <?php elseif (!$wg): ?>
-    <p class="muted">No winget scan reported yet — a winget-capable agent (v1.5.0+) reports within a minute of check-in.</p>
+    <p class="muted">No app-update scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <span class="pill"><b><?= count($wgList) === 0 ? 'All apps up to date' : count($wgList) . ' upgrade' . (count($wgList) === 1 ? '' : 's') . ' available' ?></b></span>
@@ -623,8 +630,8 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
         </table>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-primary" onclick="return confirm('Upgrade the selected apps on this device now? Runs in the background via winget.');">Upgrade selected</button>
-            <span class="muted small">winget runs in machine context (LocalSystem); user-scoped installs may not appear.</span>
+            <button class="btn-sm btn-primary" onclick="return confirm('Upgrade the selected apps on this device now? Updates run in the background.');">Upgrade selected</button>
+            <span class="muted small">App updates run as the system account; apps installed for a single user only may not appear.</span>
           </div>
         <?php else: ?>
           <p class="muted small" style="margin-top:10px">Only admins can upgrade apps.</p>
@@ -651,7 +658,7 @@ $render_rd_repair = function () use ($csrf): void {
 <?php
 };
 
-$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdFailed, $rdWarnings, $rdTarget, $canRdUpdate, $rdAgentOk, $rdUpdStatus, $rdUpdDetail, $render_rd_repair): void {
+$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdFailed, $rdWarnings, $rdTarget, $canRdUpdate, $rdAgentOk, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isMac): void {
 ?>
   <section class="card" style="align-self:start">
     <h3>Device details</h3>
@@ -690,7 +697,7 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
         <dt>Local IP</dt><dd><?= e($agent['local_ip'] ?: '—') ?></dd>
         <dt>Monitoring software version</dt><dd>
           <?= e($curVer ?: '—') ?>
-          <?php if ($auEnabled && $globalTarget !== ''): ?>
+          <?php if (!$isMac && $auEnabled && $globalTarget !== ''): // MSI auto-update annotations are Windows-only ?>
             <?php if ($updatePending): ?>
               <span class="tag tag-queued">update pending → <?= e($devTarget) ?></span>
             <?php elseif (version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>')): ?>
@@ -700,6 +707,7 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
             <?php endif; ?>
           <?php endif; ?>
         </dd>
+        <?php if (!$isMac): // RustDesk rows are Windows-agent surfaces (Mac remote-in is Slice 7.2, paused) ?>
         <dt>Remote-access ID</dt><dd><?= e($agent['rustdesk_id'] ?: 'not reported') ?></dd>
         <dt>Remote client (RustDesk)</dt><dd>
           <?= e($rdVer !== '' ? $rdVer : 'version not reported') ?>
@@ -727,6 +735,7 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
               <?= e((string)($rdStatus['update_detail'] ?? '')) ?> <?= e((string)($rdStatus['update_at'] ?? '')) ?></span>
           <?php endif; ?>
         </dd>
+        <?php endif; /* !$isMac RustDesk rows */ ?>
       </dl>
       <?php if ($isAdmin && $agent['rustdesk_id'] && $rdAgentOk && !$rdFailed): ?>
         <?php $render_rd_repair(); /* on failure the same form renders inside the warning banner above */ ?>
@@ -778,7 +787,11 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
     <h3>Quick actions</h3>
     <p class="muted small">Curated, governed actions — each runs as <b>SYSTEM</b> on this device.
       <?php if (!$isAdmin): ?>You see read/standard actions; elevated actions are admin-only.<?php endif; ?></p>
-    <div id="qa-actions" class="qa-actions"><p class="muted small">Loading…</p></div>
+    <div id="qa-actions" class="qa-actions">
+      <div class="mp-skel"></div>
+      <div class="mp-skel"></div>
+      <div class="mp-skel"></div>
+    </div>
   </section>
   <?php endif; ?>
 <?php
@@ -796,8 +809,8 @@ $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
       <label>Type
         <select name="job_type" id="job_type">
           <option value="powershell">PowerShell</option>
-          <option value="cmd">CMD</option>
-          <option value="restart">Restart computer</option>
+          <option value="cmd">Command Prompt</option>
+          <option value="restart">Restart this computer</option>
         </select>
       </label>
       <label id="payload_wrap">Command
@@ -855,9 +868,9 @@ $render_recent = function () use ($id, $jobRows): void {
     <?php foreach ($jobRows as $j): ?>
       <tr data-job="<?= (int)$j['id'] ?>">
         <td><?= (int)$j['id'] ?></td>
-        <td><?= e($j['job_type']) ?></td>
-        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e($j['status']) ?></span></td>
-        <td><?= $j['exit_code'] === null ? '—' : (int)$j['exit_code'] ?></td>
+        <td><?= e(mp_job_type_label((string)$j['job_type'])) ?></td>
+        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e(mp_job_status_label((string)$j['status'])) ?></span></td>
+        <td><?php if ($j['exit_code'] === null): ?>—<?php elseif ((int)$j['exit_code'] === 0): ?><span class="tag tag-done">✓</span><?php else: ?>✗ <?= (int)$j['exit_code'] ?><?php endif; ?></td>
         <td class="muted"><?= e(time_ago($j['created_at'])) ?></td>
         <td><?php if ($j['output'] !== null && $j['output'] !== ''): ?>
           <details><summary>view</summary><pre class="out"><?= e($j['output']) ?></pre></details>
@@ -1025,6 +1038,24 @@ $render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
 // ── Active workspace tab: strict literal allowlist; raw $_GET['tab'] is NEVER echoed. ──
 $activeTab = in_array($_GET['tab'] ?? '', $WS_TAB_ALLOW, true) ? (string)$_GET['tab'] : 'overview';
 
+// ── Phase 5.2: Live Terminal (Console tab card). DEFAULT-OFF release switch (terminal.enabled) and
+//    admin-only, mirroring the raw-command boundary. When the switch is off or the viewer is not an
+//    admin, no terminal surface is rendered at all (the closure stays null). Loaded here — never as a
+//    top-level lib require — so the hermetic lib fixtures stay self-contained.
+$render_terminal = null;
+if ($isAdmin) {
+    require_once __DIR__ . '/../lib/terminal_panel.php';
+    if (terminal_enabled()) {
+        $render_terminal = function () use ($id, $agent, $online, $csrf): void {
+            render_terminal_panel([
+                'id' => $id, 'csrf' => $csrf, 'online' => $online,
+                'heartbeat' => (int)$agent['heartbeat_secs'],
+                'device' => (string)($agent['display_name'] ?: $agent['hostname']),
+            ]);
+        };
+    }
+}
+
 if (workspace_enabled()) {
     // Technician Workspace (Phase 5 Tier B): the SAME closures, arranged into tabs. All panels are
     // server-rendered and CSS-hidden (never injected/removed) so app.js's load-time pollers bind.
@@ -1032,12 +1063,37 @@ if (workspace_enabled()) {
     render_agent_workspace([
         'id' => $id, 'isAdmin' => $isAdmin, 'toolsOn' => $toolsOn, 'csrf' => $csrf,
         'activeTab' => $activeTab, 'heartbeat' => (int)$agent['heartbeat_secs'],
+        // Phase 5.1: pure work-summary chips from data this page already loads (plus the bounded
+        // per-device alerts read above). Presentation only — no permission or behavior change.
+        // Mac: patchOn=false so the summary never shows a misleading "No update scan yet" chip for a
+        // platform that has no Windows Update surface.
+        'summary' => mp_workspace_summary($online, $alertsOpen, $patch, patch_enabled() && !$isMac, $jobRows),
+        'isMac' => $isMac,
         'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
         'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,
         'system' => $render_system, 'quickactions' => $render_quickactions, 'runcmd' => $render_runcmd,
         'runscript' => $render_runscript, 'recent' => $render_recent, 'inventory' => $render_inventory,
         'archive' => $render_archive,
+        // Phase 5.2: Live Terminal card (Console tab) — null unless terminal.enabled AND admin.
+        'terminal' => $render_terminal,
     ]);
+} elseif ($isMac) {
+    // Classic layout, macOS device: presence + inventory cards only (no patch/winget/actions/
+    // console/scripts — see the $isMac note at the top; the POST allowlist is the boundary).
+    $render_pagehead();
+    $render_flash();
+    echo "\r\n";
+    $render_live();
+    echo "\r\n";
+    $render_perf();
+    echo "\r\n";
+    echo "<div class=\"cols\">\r\n";
+    $render_system();
+    echo "</div>\r\n";
+    echo "\r\n";
+    $render_inventory();
+    echo "\r\n";
+    $render_archive();
 } else {
     // Classic layout — byte-identical to the pre-refactor agent.php.
     $render_pagehead();
