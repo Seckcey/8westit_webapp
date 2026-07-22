@@ -69,54 +69,61 @@ function mailer_send(array $to, string $subject, string $body, ?string &$err = n
         @fclose($fp);
         return false;
     };
+    // The server's response VERBATIM (flattened, capped) for error messages. A bare status code
+    // ("535") hides the actionable reason ("535 5.7.139 ... disabled for the Tenant") — Exchange
+    // debugging is blind without the extended text. Responses are server-generated, non-secret,
+    // and shown only to the admin/log surfaces that already receive $err.
+    $resp_text = static function (string $resp): string {
+        return substr(trim(preg_replace('/\s+/', ' ', $resp)), 0, 300);
+    };
 
     $host_ehlo = (string)($_SERVER['SERVER_NAME'] ?? 'milepost.local');
 
-    [$code] = $read();
-    if ($code !== 220) return $fail("bad greeting: {$code}");
+    [$code, $resp] = $read();
+    if ($code !== 220) return $fail('bad greeting: ' . $resp_text($resp));
 
     $write("EHLO {$host_ehlo}");
-    [$code] = $read();
-    if ($code !== 250) return $fail("EHLO rejected: {$code}");
+    [$code, $resp] = $read();
+    if ($code !== 250) return $fail('EHLO rejected: ' . $resp_text($resp));
 
     if ($secure === 'tls') {
         $write('STARTTLS');
-        [$code] = $read();
-        if ($code !== 220) return $fail("STARTTLS rejected: {$code}");
+        [$code, $resp] = $read();
+        if ($code !== 220) return $fail('STARTTLS rejected: ' . $resp_text($resp));
         if (!@stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT
                 | STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT)) {
             return $fail('TLS negotiation failed');
         }
         $write("EHLO {$host_ehlo}");
-        [$code] = $read();
-        if ($code !== 250) return $fail("EHLO after STARTTLS rejected: {$code}");
+        [$code, $resp] = $read();
+        if ($code !== 250) return $fail('EHLO after STARTTLS rejected: ' . $resp_text($resp));
     }
 
     if ($user !== '') {
         $write('AUTH LOGIN');
-        [$code] = $read();
-        if ($code !== 334) return $fail("AUTH LOGIN rejected: {$code}");
+        [$code, $resp] = $read();
+        if ($code !== 334) return $fail('AUTH LOGIN rejected: ' . $resp_text($resp));
         $write(base64_encode($user));
-        [$code] = $read();
-        if ($code !== 334) return $fail("AUTH user rejected: {$code}");
+        [$code, $resp] = $read();
+        if ($code !== 334) return $fail('AUTH user rejected: ' . $resp_text($resp));
         $write(base64_encode($pass));
-        [$code] = $read();
-        if ($code !== 235) return $fail("AUTH failed: {$code}");
+        [$code, $resp] = $read();
+        if ($code !== 235) return $fail('AUTH failed: ' . $resp_text($resp));
     }
 
     $write('MAIL FROM:<' . $from . '>');
-    [$code] = $read();
-    if ($code !== 250) return $fail("MAIL FROM rejected: {$code}");
+    [$code, $resp] = $read();
+    if ($code !== 250) return $fail('MAIL FROM rejected: ' . $resp_text($resp));
 
     foreach ($to as $rcpt) {
         $write('RCPT TO:<' . $rcpt . '>');
-        [$code] = $read();
-        if ($code !== 250 && $code !== 251) return $fail("RCPT TO <{$rcpt}> rejected: {$code}");
+        [$code, $resp] = $read();
+        if ($code !== 250 && $code !== 251) return $fail("RCPT TO <{$rcpt}> rejected: " . $resp_text($resp));
     }
 
     $write('DATA');
-    [$code] = $read();
-    if ($code !== 354) return $fail("DATA rejected: {$code}");
+    [$code, $resp] = $read();
+    if ($code !== 354) return $fail('DATA rejected: ' . $resp_text($resp));
 
     $headers = 'Date: ' . gmdate('r') . "\r\n"
              . 'From: ' . $fromHdr . "\r\n"
@@ -129,8 +136,8 @@ function mailer_send(array $to, string $subject, string $body, ?string &$err = n
     $payload = $headers . "\r\n" . chunk_split(base64_encode($body));
     $payload = preg_replace('/^\./m', '..', $payload);
     fwrite($fp, $payload . "\r\n.\r\n");
-    [$code] = $read();
-    if ($code !== 250) return $fail("message rejected: {$code}");
+    [$code, $resp] = $read();
+    if ($code !== 250) return $fail('message rejected: ' . $resp_text($resp));
 
     $write('QUIT');
     @fclose($fp);
