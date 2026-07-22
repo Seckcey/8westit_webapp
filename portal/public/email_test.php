@@ -50,7 +50,9 @@ $a    = cfg('alerts', []);
 $a    = is_array($a) ? $a : [];
 $smtp = (isset($a['smtp']) && is_array($a['smtp'])) ? $a['smtp'] : [];
 $host = trim((string)($smtp['host'] ?? ''));
-$mode = $host === '' ? 'PHP mail() fallback (no SMTP host configured)' : 'SMTP';
+$graph = mailer_graph_config();
+$mode = $graph !== null ? 'Microsoft Graph API (OAuth app-only; no mailbox password stored)'
+      : ($host === '' ? 'PHP mail() fallback (no SMTP host configured)' : 'SMTP');
 $emailTo = array_values(array_filter((array)($a['email_to'] ?? []), 'is_string'));
 
 layout_header('Email delivery', $user);
@@ -63,7 +65,9 @@ layout_header('Email delivery', $user);
   <div class="card-head"><h3>Current delivery configuration</h3></div>
   <dl class="kv">
     <dt>Delivery mode</dt><dd><?= e($mode) ?></dd>
-    <?php if ($host !== ''): ?>
+    <?php if ($graph !== null): ?>
+    <dt>Graph sender</dt><dd><?= e($graph['sender']) ?> (app <?= e(substr($graph['client_id'], 0, 8)) ?>…)</dd>
+    <?php elseif ($host !== ''): ?>
     <dt>SMTP host</dt><dd><?= e($host) ?>:<?= (int)($smtp['port'] ?? 587) ?> (<?= e((string)($smtp['secure'] ?? 'tls') !== '' ? (string)($smtp['secure'] ?? 'tls') : 'no encryption') ?>)</dd>
     <dt>Authentication</dt><dd><?= trim((string)($smtp['user'] ?? '')) !== '' ? 'username + password configured' : 'none configured' ?></dd>
     <?php endif; ?>
