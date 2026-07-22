@@ -196,7 +196,12 @@ return [
             'pass'   => '',        // set ONLY in the real gitignored config.php — never committed
         ],
         'max_attempts'      => 5,   // per-delivery send attempts before it is marked failed
-        'offline_after_min' => 10,  // default: alert when an agent has not been seen for this long
+        // Offline-alert window (minutes an agent must be unseen before an offline alert opens).
+        // OMIT this key to use the built-in default of 4320 (72 h / 3 days — endpoints are routinely
+        // off overnight/weekends; sub-day windows drown the feed). Setting it OVERRIDES the built-in
+        // default fleet-wide; a policy 'offline' rule overrides both per-scope. The Alerts page
+        // header states the effective window and where it comes from.
+        // 'offline_after_min' => 4320,
 
         // Optional outbound webhooks — the dispatch cron POSTs one notification per target for each
         // alert event, alongside email. Each entry: type 'slack'|'discord'|'generic' with an https

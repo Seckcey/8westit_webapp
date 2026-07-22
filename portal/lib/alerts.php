@@ -47,7 +47,13 @@ function alert_default_thresholds(): array
         // ships: critical when not running for 3 consecutive minutes (a policy can override).
         'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
-        'offline'      => ['for_min' => 10, 'severity' => 'critical'],
+        // 4320 min = 72 hours (founder decision, Frankie 2026-07-22): endpoints are routinely off for
+        // evenings/weekends/travel, and sub-day windows buried the alert feed in noise. A device is
+        // only alert-worthy after 3 full days dark. Override per-scope via a policy 'offline' rule or
+        // globally via config 'alerts.offline_after_min' (config BEATS this default — see
+        // alert_offline_rule()). Raising this is self-healing: the sweep auto-resolves open offline
+        // alerts for agents now inside the window on its next pass.
+        'offline'      => ['for_min' => 4320, 'severity' => 'critical'],
     ];
 }
 
