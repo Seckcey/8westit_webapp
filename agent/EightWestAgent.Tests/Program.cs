@@ -400,6 +400,147 @@ namespace EightWest.Agent.Tests
             Assert(ServiceWatch.SanitizeName("SQL Server (MSSQLSERVER)") == "SQL Server MSSQLSERVER",
                 "parenthesised display-style names lose only the disallowed chars");
 
+            Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
+            // A plain /24 sweeps .1-.254 of that subnet.
+            var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");
+            Assert(h24.Count == 254, "/24 yields 254 hosts");
+            Assert(h24[0] == "192.168.1.1" && h24[253] == "192.168.1.254", "/24 range is .1 through .254");
+            Assert(h24.Contains("192.168.1.10"), "the interface IP itself is in range (flagged is_self later)");
+            // A LARGER subnet than /24 still sweeps ONLY the /24 containing the interface IP.
+            var h16 = LanScanner.HostsForScan("10.20.30.40", "255.255.0.0");
+            Assert(h16.Count == 254 && h16[0] == "10.20.30.1" && h16[253] == "10.20.30.254",
+                "/16 scans only the interface's /24 (never the whole /16)");
+            var h23 = LanScanner.HostsForScan("10.0.1.5", "255.255.254.0");
+            Assert(h23.Count == 254 && h23[0] == "10.0.1.1" && h23[253] == "10.0.1.254",
+                "/23 scans only the interface's /24 (not both halves of the /23)");
+            // Bad input fails closed to an empty range (never a scan of "something").
+            Assert(LanScanner.HostsForScan("not-an-ip", "255.255.255.0").Count == 0, "garbage IP => no hosts");
+            Assert(LanScanner.HostsForScan("192.168.1.10", "255.255.0.255").Count == 0, "non-contiguous mask => no hosts");
+            Assert(LanScanner.HostsForScan("", "").Count == 0, "empty inputs => no hosts");
+            Assert(LanScanner.HostsForScan("2001:db8::1", "255.255.255.0").Count == 0, "IPv6 is never scanned (IPv4 only)");
+
+            Console.WriteLine("== Phase 5 LAN scan: netmask prefix math ==");
+            Assert(LanScanner.PrefixLength("255.255.255.0") == 24, "prefix of a /24 mask");
+            Assert(LanScanner.PrefixLength("255.255.0.0") == 16, "prefix of a /16 mask");
+            Assert(LanScanner.PrefixLength("255.0.0.0") == 8, "prefix of a /8 mask");
+            Assert(LanScanner.PrefixLength("255.255.255.128") == 25, "prefix of a /25 mask");
+            Assert(LanScanner.PrefixLength("255.255.0.255") == -1, "non-contiguous mask rejected");
+            Assert(LanScanner.PrefixLength("garbage") == -1, "garbage mask rejected");
+            Assert(LanScanner.IpToUInt("192.168.1.10") == 0xC0A8010A, "IPv4 dotted-quad to uint");
+            Assert(LanScanner.UIntToIp(0xC0A8010A) == "192.168.1.10", "uint back to dotted-quad");
+
+            Console.WriteLine("== Phase 5 LAN scan: subnet selection (skip / cap / order) ==");
+            Func<string, string, string, LanScanner.NicInfo> nic = (ip, mask, gw) =>
+                new LanScanner.NicInfo { Ip = ip, Mask = mask, Gateway = gw };
+            var nics = new List<LanScanner.NicInfo>
+            {
+                nic("169.254.9.9", "255.255.0.0", ""),        // APIPA — skipped (never got DHCP)
+                nic("127.0.0.1", "255.0.0.0", ""),            // loopback — skipped
+                nic("10.1.1.20", "255.255.255.0", "10.1.1.1"),
+                nic("192.168.1.10", "255.255.255.0", "192.168.1.1"),
+                nic("192.168.1.11", "255.255.255.0", ""),     // same /24 as above — collapses
+            };
+            var sel = LanScanner.SelectSubnets(nics, "192.168.1.10");
+            Assert(sel.Count == 2, "APIPA + loopback dropped, duplicate /24 collapsed");
+            Assert(sel[0].Ip == "192.168.1.10", "the subnet containing the primary (heartbeat) IP scans first");
+            var selNoPref = LanScanner.SelectSubnets(nics, "");
+            Assert(selNoPref.Count == 2 && selNoPref[0].Ip == "10.1.1.20",
+                "without a primary match, enumeration order is preserved");
+            var many = new List<LanScanner.NicInfo>();
+            for (int i = 0; i < 6; i++) many.Add(nic("10." + i + ".0.5", "255.255.255.0", ""));
+            Assert(LanScanner.SelectSubnets(many, "").Count == 4, "at most 4 subnets are scanned (cap)");
+            Assert(LanScanner.SelectSubnets(null, "").Count == 0, "null NIC list => nothing to scan");
+            Assert(LanScanner.SelectSubnets(new List<LanScanner.NicInfo> { nic("10.0.0.5", "", "") }, "").Count == 0,
+                "a NIC without a parseable mask is dropped");
+
+            Console.WriteLine("== Phase 5 LAN scan: directed-broadcast math (WoL targets) ==");
+            Assert(LanScanner.DirectedBroadcast("192.168.1.10", "255.255.255.0") == "192.168.1.255",
+                "directed broadcast of a /24");
+            Assert(LanScanner.DirectedBroadcast("10.1.2.3", "255.255.0.0") == "10.1.255.255",
+                "directed broadcast of a /16");
+            Assert(LanScanner.DirectedBroadcast("bad", "255.255.255.0") == "", "directed broadcast fails closed on bad IP");
+
+            Console.WriteLine("== Phase 5 LAN scan: OS classification from probe results (pure) ==");
+            Assert(LanScanner.ClassifyOs(new List<int> { 445 }) == "windows", "445 open => windows");
+            Assert(LanScanner.ClassifyOs(new List<int> { 445, 22, 5900 }) == "windows", "445 wins over any other port");
+            Assert(LanScanner.ClassifyOs(new List<int> { 3389 }) == "windows?", "only 3389 => windows?");
+            Assert(LanScanner.ClassifyOs(new List<int> { 3389, 22 }) == "windows?", "3389 outranks 22 (RDP without SMB)");
+            Assert(LanScanner.ClassifyOs(new List<int> { 22 }) == "linux/ssh", "only 22 => linux/ssh");
+            Assert(LanScanner.ClassifyOs(new List<int> { 5900 }) == "other", "only VNC => other");
+            Assert(LanScanner.ClassifyOs(new List<int>()) == "other", "no probe ports => other");
+            Assert(LanScanner.ClassifyOs(null) == "other", "null ports => other (never throws)");
+
+            Console.WriteLine("== Phase 5 WoL: MAC normalization (accept common forms, fail closed) ==");
+            string norm;
+            Assert(Wol.TryNormalizeMac("aa:bb:cc:dd:ee:ff", out norm) && norm == "AA:BB:CC:DD:EE:FF",
+                "colon form normalizes to uppercase");
+            Assert(Wol.TryNormalizeMac("AA-BB-CC-DD-EE-FF", out norm) && norm == "AA:BB:CC:DD:EE:FF",
+                "dash form accepted");
+            Assert(Wol.TryNormalizeMac("aabbccddeeff", out norm) && norm == "AA:BB:CC:DD:EE:FF",
+                "bare hex accepted");
+            Assert(Wol.TryNormalizeMac("  AA:BB:CC:DD:EE:FF  ", out norm) && norm == "AA:BB:CC:DD:EE:FF",
+                "surrounding whitespace tolerated");
+            Assert(!Wol.TryNormalizeMac("AA:BB:CC:DD:EE", out norm), "5 groups rejected");
+            Assert(!Wol.TryNormalizeMac("AA:BB:CC:DD:EE:FF:00", out norm), "7 groups rejected");
+            Assert(!Wol.TryNormalizeMac("GG:BB:CC:DD:EE:FF", out norm), "non-hex rejected");
+            Assert(!Wol.TryNormalizeMac("AABBCCDDEEFF00", out norm), "bare hex of wrong length rejected");
+            Assert(!Wol.TryNormalizeMac("AA BB CC DD EE FF", out norm), "space-separated form rejected");
+            Assert(!Wol.TryNormalizeMac("", out norm) && !Wol.TryNormalizeMac(null, out norm), "empty/null rejected");
+
+            Console.WriteLine("== Phase 5 WoL: magic packet shape ==");
+            var pkt = Wol.BuildMagicPacket("AA:BB:CC:DD:EE:FF");
+            Assert(pkt.Length == 102, "magic packet is exactly 102 bytes");
+            Assert(Enumerable.Range(0, 6).All(i => pkt[i] == 0xFF), "6-byte 0xFF sync prefix");
+            var macb = new byte[] { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF };
+            Assert(Enumerable.Range(0, 16).All(r => pkt.Skip(6 + r * 6).Take(6).SequenceEqual(macb)),
+                "target MAC repeated exactly 16x after the prefix");
+            Assert(Wol.BuildMagicPacket("aa-bb-cc-dd-ee-ff").SequenceEqual(pkt),
+                "packet build is form-insensitive (dash == colon)");
+            try
+            {
+                Wol.BuildMagicPacket("nope");
+                Assert(false, "invalid MAC must throw ArgumentException");
+            }
+            catch (ArgumentException) { Assert(true, "invalid MAC throws ArgumentException"); }
+
+            Console.WriteLine("== Phase 5 LAN scan: report assembly (pure, lan_report.php contract) ==");
+            var rnodes = new List<LanScanner.LanNode>
+            {
+                new LanScanner.LanNode { Ip = "192.168.1.10", Mac = "aa-bb-cc-dd-ee-ff", Hostname = "WS1",
+                    OsGuess = "windows", OpenPorts = new List<int> { 445, 3389 }, IsSelf = true },
+                new LanScanner.LanNode { Ip = "192.168.1.1", Mac = "", OsGuess = "other", IsGateway = true },
+                new LanScanner.LanNode { Ip = "", Mac = "aa:bb:cc:dd:ee:ff" },   // must be dropped
+            };
+            var rep = LanScanner.BuildReport("192.168.1.10", new List<string> { "192.168.1.0/24" }, rnodes, false);
+            foreach (var k in new[] { "generated_at", "scanner_ip", "subnets", "nodes", "truncated" })
+                Assert(rep.ContainsKey(k), "report contains required key '" + k + "'");
+            Assert((string)rep["scanner_ip"] == "192.168.1.10", "scanner_ip carried");
+            DateTime g;
+            Assert(DateTime.TryParse((string)rep["generated_at"], null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out g) && g.Kind == DateTimeKind.Utc,
+                "generated_at is ISO-8601 UTC");
+            var rlist = (List<object>)rep["nodes"];
+            Assert(rlist.Count == 2, "nodes with an empty IP are dropped");
+            var n0 = (Dictionary<string, object>)rlist[0];
+            Assert((string)n0["mac"] == "AA:BB:CC:DD:EE:FF", "node MAC normalized to uppercase colon form");
+            Assert((bool)n0["is_online"] && (bool)n0["is_self"] && !(bool)n0["is_gateway"], "is_online/is_self flags carried");
+            Assert(((List<int>)n0["open_ports"]).SequenceEqual(new[] { 445, 3389 }), "open_ports carried");
+            var n1 = (Dictionary<string, object>)rlist[1];
+            Assert((string)n1["mac"] == "" && (bool)n1["is_gateway"] && !(bool)n1["is_self"],
+                "unknown MAC => '' and is_gateway carried");
+            Assert((bool)rep["truncated"] == false, "truncated=false carried");
+            Assert((bool)LanScanner.BuildReport("", new List<string>(), new List<LanScanner.LanNode>(), true)["truncated"],
+                "truncated=true carried (partial report honesty)");
+            foreach (var k in new[] { "ip", "mac", "hostname", "os_guess", "open_ports", "is_online", "is_self", "is_gateway" })
+                Assert(n0.ContainsKey(k) && n1.ContainsKey(k), "every node carries the contract key '" + k + "'");
+            Assert(LanScanner.NormalizeMac("aa-bb-cc-dd-ee-ff") == "AA:BB:CC:DD:EE:FF"
+                   && LanScanner.NormalizeMac("garbage") == "",
+                "NormalizeMac wrapper: normalizes valid, empties invalid");
+
+            Console.WriteLine("== Phase 5 LAN scan: persisted last-scan marker ==");
+            var lanNormState = AgentState.NormalizeLoaded(new AgentState { LanLastScanAtUtc = null });
+            Assert(lanNormState.LanLastScanAtUtc == "", "a null LAN-scan marker (pre-1.7.0 state.json) is repaired on load");
+
             Console.WriteLine();
             Console.WriteLine(_failed == 0
                 ? "ALL " + _passed + " ASSERTIONS PASSED"

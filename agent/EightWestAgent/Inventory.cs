@@ -101,10 +101,19 @@ namespace EightWest.Agent
                     if (ips != null) ipv4 = ips.FirstOrDefault(x => !x.Contains(":")) ?? "";
                 }
                 catch { }
+                // First IPv4 subnet mask (paired with ipv4 above; IPSubnet aligns with IPAddress).
+                string subnet = "";
+                try
+                {
+                    var masks = n["IPSubnet"] as string[];
+                    if (masks != null) subnet = masks.FirstOrDefault(x => !x.Contains(":")) ?? "";
+                }
+                catch { }
                 list.Add(new Dictionary<string, object>
                 {
                     ["name"] = S(n, "Description"),
                     ["ipv4"] = ipv4,
+                    ["subnet"] = subnet,
                     ["mac"] = S(n, "MACAddress"),
                 });
             }

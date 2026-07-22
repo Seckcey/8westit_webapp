@@ -610,3 +610,8 @@ div.mp-sticky-actions{padding:12px 0;border-top:1px solid var(--line)}
 .mp-pal-kind{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;
   color:var(--slate);min-width:52px}
 .mp-pal-sub{margin-left:auto;color:var(--slate);font-size:.82rem}
+
+/* ── Network discovery (LAN) ─────────────────────────────────────────────── */
+.lan-net{margin-top:18px}
+.lan-net-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.lan-net-head h4{margin:0}

@@ -43,6 +43,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `enroll-keys.php` | session-page | Enrollment-key management (staff; key values are the sensitive output). |
 | `index.php` | session-page | Fleet dashboard. |
 | `noc.php` | session-page | NOC dashboard: fleet KPIs, per-client health, fleet performance graph (read-only). |
+| `network.php` | session-page | LAN discovery fleet page: discovered nodes by client/network, on-demand scan + Wake-on-LAN queueing (gated by `lan_discovery.enabled`). |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
@@ -98,6 +99,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/heartbeat.php` | agent | Heartbeat + directives. |
 | `api/inventory.php` | agent | Inventory report. |
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
+| `api/lan_report.php` | agent | LAN discovery scan reports (gated by `lan_discovery.enabled`; sanitized in lib/lan.php). |
 | `api/patch_report.php` | agent | Windows Update scan results. |
 | `api/winget_report.php` | agent | winget scan results. |
 

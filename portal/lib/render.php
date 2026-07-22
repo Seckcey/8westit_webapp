@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260721a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260722a');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -129,6 +129,7 @@ function mp_nav_icon(string $name): string
         'queue'     => '<path d="M4 6h12M4 12h16M4 18h9"/><path d="M19.5 16.5l1.5 1.5 3-3" transform="translate(-4 0)"/>',
         'alerts'    => '<path d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 4.2-1.6 5.6-2.3 6.5h15.6c-.7-.9-2.3-2.3-2.3-6.5A5.5 5.5 0 0 0 12 4z"/><path d="M10 19a2 2 0 0 0 4 0"/>',
         'updates'   => '<path d="M12 3v10"/><path d="M8 9.5 12 13.5 16 9.5"/><path d="M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/>',
+        'network'   => '<circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="19" r="2.4"/><circle cx="19" cy="19" r="2.4"/><path d="M10.9 7.1 6.2 16.8M13.1 7.1l4.7 9.7M7.4 19h9.2"/>',
         'software'  => '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M3.5 9h17M9 20.5V9"/>',
         'clients'   => '<path d="M4 20.5V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14.5"/><path d="M14 10h4a2 2 0 0 1 2 2v8.5"/><path d="M2.5 20.5h19"/><path d="M7.5 8h2M7.5 12h2M7.5 16h2"/>',
         'deploy'    => '<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M12 8v4M10 10h4"/><path d="M8.5 20h7M12 16v4"/>',
@@ -212,6 +213,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <?php mp_nav_link('alerts.php', 'alerts', 'Alerts', $mpActive, 'nav-alerts', $openAlerts); ?>
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
+    <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
     <span class="nav-sec">Manage</span>
     <?php mp_nav_link('clients.php', 'clients', 'Clients', $mpActive); ?>
     <?php mp_nav_link('deploy.php', 'deploy', 'Add&nbsp;Computers', $mpActive); ?>

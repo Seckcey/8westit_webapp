@@ -112,7 +112,10 @@ CREATE TABLE IF NOT EXISTS jobs (
   id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
   agent_id     INT UNSIGNED NOT NULL,
   created_by   INT UNSIGNED NULL,
-  job_type     ENUM('powershell','cmd','restart','message','rustdesk_refresh') NOT NULL DEFAULT 'powershell',
+  job_type     ENUM('powershell','cmd','restart','message','rustdesk_refresh',
+                    'patch_scan','patch_install','patch_rollback',
+                    'winget_scan','winget_install','rustdesk_update',
+                    'lan_scan','wol_send') NOT NULL DEFAULT 'powershell',
   payload      MEDIUMTEXT NOT NULL DEFAULT '',
   status       ENUM('queued','running','done','error','expired') NOT NULL DEFAULT 'queued',
   exit_code    INT NULL,
@@ -126,6 +129,38 @@ CREATE TABLE IF NOT EXISTS jobs (
     REFERENCES agents(id) ON DELETE CASCADE,
   CONSTRAINT fk_jobs_user FOREIGN KEY (created_by)
     REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- --------------------------------------------------------
+-- LAN discovery: hosts found by agent subnet scans (2026-07-23 migration
+-- 2026-07-23_lan_discovery.sql). Upsert identity is application-side in
+-- lib/lan.php: (client_id, mac) when known, else (client_id, ip).
+-- --------------------------------------------------------
+CREATE TABLE IF NOT EXISTS lan_nodes (
+  id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  client_id        INT UNSIGNED NULL,
+  agent_id         INT UNSIGNED NOT NULL,
+  ip               VARCHAR(45)  NOT NULL DEFAULT '',
+  mac              VARCHAR(17)  NOT NULL DEFAULT '',
+  hostname         VARCHAR(128) NOT NULL DEFAULT '',
+  os_guess         VARCHAR(16)  NOT NULL DEFAULT '',
+  open_ports       VARCHAR(64)  NOT NULL DEFAULT '',
+  is_online        TINYINT(1)   NOT NULL DEFAULT 1,
+  is_gateway       TINYINT(1)   NOT NULL DEFAULT 0,
+  matched_agent_id INT UNSIGNED NULL,
+  first_seen_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_lan_client_mac (client_id, mac),
+  KEY idx_lan_client_ip  (client_id, ip),
+  KEY idx_lan_agent (agent_id),
+  KEY idx_lan_seen  (last_seen_at),
+  CONSTRAINT fk_lan_client FOREIGN KEY (client_id)
+    REFERENCES clients(id) ON DELETE SET NULL,
+  CONSTRAINT fk_lan_agent FOREIGN KEY (agent_id)
+    REFERENCES agents(id) ON DELETE CASCADE,
+  CONSTRAINT fk_lan_matched FOREIGN KEY (matched_agent_id)
+    REFERENCES agents(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- --------------------------------------------------------
