@@ -85,6 +85,16 @@ Mission Control), and any cross-product API is its own approval-gated sprint —
 permission into another product's database. `client_report.php` already produces the 8.2 report data
 operator-side; scheduled QBR delivery is a later bounded slice.
 
+**Founder decisions (2026-07-28) — the 8.2 customer-facing half is DECIDED: Mission Control.** The branded
+customer portal and QBR delivery live in Mission Control per the already-approved Option C identity
+architecture (2026-07-07): Mission Control is the customer/business-owner product, its own approved roadmap
+carries the exact features (Sprint 2.8 Client Portal v1; Sprint 2.9 Executive Trends and QBR-Lite), and the
+suite's neutral identity layer (8 West ID) now exists for SSO. The Mission Control do-not-access ban was
+lifted the same day (PR #150) and the read contract's field map is completed (PR #151). Billing scope is
+split: Mission Control 3.2 = 8 West IT's own SaaS subscription billing; the MSP's books = Coastmark. The
+Safe Harbor 8.1 Path B integration is unchanged by all of this; "Milepost never gains customer logins"
+remains a hard rule.
+
 ## 4. The Phase-6-readiness critical path (dependency order)
 
 1. ~~4A approval machinery~~ — **DONE 2026-07-27** (4A.7/4A.8/4A.9; migration applied; 0 approvals).
