@@ -101,13 +101,13 @@ t('script-type ORDER change changes the fingerprint (catalog order is material)'
     ai_assistant_fingerprint($mut($mat, ['script_types' => array_reverse($mat['script_types'])])) !== $fp0);
 
 /* ── 3. Secrets NEVER affect the fingerprint (whitelist canon ignores non-material keys). ───────────── */
-$withSecrets = $mut($mat, ['api_key' => 'sk-secret-ABCDEF123456', 'endpoint' => 'https://user:pass@evil.example',
-                           'providers' => ['anthropic' => ['api_key' => 'sk-other']]]);
+$withSecrets = $mut($mat, ['api_key' => 'CHANGE_ME_FAKE_API_KEY', 'endpoint' => 'https://example.invalid/',
+                           'providers' => ['anthropic' => ['api_key' => 'CHANGE_ME_TOO']]]);
 t('an injected api_key/endpoint/providers in the input does NOT change the fingerprint',
     ai_assistant_fingerprint($withSecrets) === $fp0);
 t('the fingerprint never contains a secret substring',
-    strpos(ai_assistant_fingerprint($withSecrets), 'sk-secret') === false
-    && strpos(ai_assistant_fingerprint($withSecrets), 'evil.example') === false);
+    strpos(ai_assistant_fingerprint($withSecrets), 'CHANGE_ME_FAKE_API_KEY') === false
+    && strpos(ai_assistant_fingerprint($withSecrets), 'example.invalid') === false);
 
 /* ── 4. State resolution over injected decisions (the exact layer the state helper uses). ───────────── */
 $dec = static fn (int $id, string $fp, string $d): array => ['id' => $id, 'fingerprint' => $fp, 'decision' => $d];

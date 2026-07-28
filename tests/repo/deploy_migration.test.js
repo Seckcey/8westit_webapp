@@ -9,8 +9,9 @@
  *      validation, backup-defaults, apply+verify, receipt, idempotent retry, failed-backup abort,
  *      checksum-mismatch refusal, unexpected-existing-table refusal, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED single-selection with a DISTINCT confirmation phrase and no arbitrary
- *      SQL / path / command / database input, and never prints credentials.
+ *   3. the mechanism is a FIXED two-id selection (phase4a4_approval_table + phase4a8_assistant_enum) with
+ *      a DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
+ *      never prints credentials.
  */
 
 const test = require('node:test');
@@ -30,9 +31,13 @@ function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('he
 const MIG_REL = 'portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql';
 const PIN_FULL = '9508a1c2c2b818dca02e46443fbebdf5f407de25aa4dd6eb6c3adcecb4413f3c';
 const PIN_EXEC = 'e59d32363046493874454adeedf2042a862a101d04ce5c72407e3bb4b119db1b';
+const MIG8_REL = 'portal/db/migrations/2026-07-27_phase4a8_assistant_approval.sql';
+const PIN8_FULL = '5116c5add39fe5c5e97ca855351ba0636f4c9339b40dddf36bb48fb6fdf4a0e5';
+const PIN8_EXEC = 'fa771691e56782a312253644a43df6c385d4cb39067902559fddb0365ae3a119';
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
+const PHPA8 = readN('tools/deploy/apply_phase4a8_migration.php');
 const REMOTE = readN('tools/deploy/remote_migrate.sh');
 const RECEIVER = readN('tools/deploy/receiver.sh');
 const CONFIRM = readN('tools/deploy/confirm_migration.sh');
@@ -50,6 +55,10 @@ const SCENARIOS = [
   'already_applied_retry',
   'apply_verify_fail',
   'no_credential_leak',
+  'p4a8_audit',
+  'p4a8_apply_success',
+  'p4a8_requires_4a4_table',
+  'p4a8_already_applied_retry',
 ];
 
 for (const scen of SCENARIOS) {
@@ -97,6 +106,41 @@ test('the shell catalog and PHP applier pin the SAME migration values (no drift)
   assert.ok(PHPA.includes("MP_MIG_ID               = 'phase4a4_approval_table'"), 'php id pin drift');
 });
 
+test('the 4A.8 migration file matches its pinned full + executable-section SHA-256', () => {
+  const buf = fs.readFileSync(path.join(REPO_ROOT, MIG8_REL));
+  const lf = Buffer.from(buf.toString('binary').replace(/\r\n/g, '\n'), 'binary');
+  assert.equal(sha256(lf), PIN8_FULL, '4A.8 full-file SHA-256 drift');
+  const marker = 'SET NAMES utf8mb4;';
+  const idx = lf.indexOf(marker);
+  assert.ok(idx >= 0, 'the 4A.8 migration must retain its executable section');
+  assert.equal(sha256(lf.subarray(idx)), PIN8_EXEC, '4A.8 executable-section SHA-256 drift');
+});
+
+test('the shell catalog and PHP applier pin the SAME 4A.8 migration values (no drift)', () => {
+  // migration_lib.sh
+  assert.ok(LIBM.includes(`MPM_FULL_SHA256_PHASE4A8="${PIN8_FULL}"`), 'migration_lib 4A.8 full SHA pin drift');
+  assert.ok(LIBM.includes(`MPM_EXEC_SHA256_PHASE4A8="${PIN8_EXEC}"`), 'migration_lib 4A.8 exec SHA pin drift');
+  assert.ok(LIBM.includes('MPM_REPO_PATH_PHASE4A8="' + MIG8_REL + '"'), 'migration_lib 4A.8 path pin drift');
+  assert.ok(LIBM.includes('MPM_MODE_PHASE4A8="100644"'), 'migration_lib 4A.8 mode pin drift');
+  assert.ok(LIBM.includes('MPM_TABLE_PHASE4A8="automation_approval_decisions"'), 'migration_lib 4A.8 table pin drift');
+  // apply_phase4a8_migration.php
+  assert.ok(PHPA8.includes(`MP_MIG_FULL_SHA256      = '${PIN8_FULL}'`), 'php 4A.8 full SHA pin drift');
+  assert.ok(PHPA8.includes(`MP_MIG_EXEC_SHA256      = '${PIN8_EXEC}'`), 'php 4A.8 exec SHA pin drift');
+  assert.ok(PHPA8.includes("MP_MIG_MODE             = '100644'"), 'php 4A.8 mode pin drift');
+  assert.ok(PHPA8.includes("MP_MIG_TABLE            = 'automation_approval_decisions'"), 'php 4A.8 table pin drift');
+  assert.ok(PHPA8.includes("MP_MIG_ID               = 'phase4a8_assistant_enum'"), 'php 4A.8 id pin drift');
+});
+
+test('php -l passes on the 4A.8 applier', (t) => {
+  let ok = false;
+  try { execFileSync('php', ['-l', 'tools/deploy/apply_phase4a8_migration.php'], { cwd: REPO_ROOT }); ok = true; }
+  catch (e) {
+    if (e && e.code === 'ENOENT') { if (IN_CI) assert.fail('php unavailable in CI'); t.skip('php not available'); return; }
+    assert.fail(`php -l failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+  assert.ok(ok);
+});
+
 test('php -l passes on the applier', (t) => {
   let ok = false;
   try { execFileSync('php', ['-l', 'tools/deploy/apply_phase4a4_migration.php'], { cwd: REPO_ROOT }); ok = true; }
@@ -109,20 +153,33 @@ test('php -l passes on the applier', (t) => {
 
 /* ── 3. Fixed selection, distinct phrase, no arbitrary SQL, no credential output. ─────────────────────── */
 
-test('the catalog is a fixed single selection with no arbitrary path/SQL/command input', () => {
-  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \]\]/.test(LIBM),
-    'mpm_is_known_id must accept only the single pinned identifier');
-  // The only allow-listed id string appears; no free-form SQL/path input surface.
-  assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the single migration id must be pinned');
+test('the catalog is a fixed two-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY two migrations (4A.4 table + 4A.8 ENUM widen). The guard pins
+  // that exact pair: still fixed-selection-only, still no arbitrary path/SQL/command input.
+  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \]\]/.test(LIBM),
+    'mpm_is_known_id must accept exactly the two pinned identifiers (and nothing else)');
+  assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
+  assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
+  // Exactly two catalog ids exist — a third id constant means the allow-list grew without a guard review.
+  const idDefs = LIBM.match(/MPM_ID_[A-Z0-9]+="/g) || [];
+  assert.deepEqual([...new Set(idDefs)].sort(),
+    ['MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="'],
+    'the catalog must contain EXACTLY the two pinned migration ids');
   // build + remote refuse an unknown id up front.
   assert.match(BUILDM, /mpm_is_known_id "\$MIG_ID" \|\| mp_die/, 'build_migration must refuse an unknown id');
 });
 
-test('the migration confirmation phrase is distinct from the deploy phrase', () => {
-  assert.match(CONFIRM, /APPLY MILEPOST PHASE4A4 MIGRATION/, 'migration must require its distinct phrase');
+test('each migration confirmation phrase is distinct from the deploy phrase and per-id', () => {
+  assert.match(CONFIRM, /APPLY MILEPOST PHASE4A4 MIGRATION/, '4A.4 must require its distinct phrase');
+  assert.match(CONFIRM, /APPLY MILEPOST PHASE4A8 MIGRATION/, '4A.8 must require its distinct phrase');
+  // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
+  assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
+  assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');
+  assert.match(CONFIRM, /REFUSED: unknown migration selection/, 'an unknown selection must fail closed');
   assert.ok(!CONFIRM.includes('DEPLOY MILEPOST PRODUCTION'), 'the migration gate must not reuse the deploy phrase');
   const deployConfirm = readN('tools/deploy/confirm_deploy.sh');
-  assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE4A4 MIGRATION'), 'the deploy gate must not accept the migration phrase');
+  assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE4A4 MIGRATION'), 'the deploy gate must not accept the 4A.4 migration phrase');
+  assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE4A8 MIGRATION'), 'the deploy gate must not accept the 4A.8 migration phrase');
 });
 
 test('the receiver allow-lists the deploy + migration commands and dispatches migration to remote_migrate.sh', () => {

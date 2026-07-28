@@ -139,12 +139,47 @@ test('the PHP test source is hermetic: OS temp fixture, copies real sources, nev
 
 /* ── 2. Snapshot helper is present, pure, and never reports ready ─────────────────────────────────── */
 
-test('phase4_readiness_snapshot() is defined and never reports production-ready', () => {
+test('phase4_readiness_snapshot() reports production-ready ONLY via computed complete approval evidence', () => {
   assert.match(LIB, /function\s+phase4_readiness_snapshot\s*\(/, 'the helper must exist');
   assert.match(LIB, /function\s+phase4_gate_is_on\s*\(/, 'the gate helper must exist');
-  // The overall result is hard-coded false this sprint.
-  assert.match(LIB, /'production_ready'\s*=>\s*false/, 'production_ready must be literal false');
-  assert.doesNotMatch(LIB, /'production_ready'\s*=>\s*true/, 'production_ready must never be true');
+  // Phase 4A.9: readiness is COMPUTED, but the legacy contract is pinned:
+  //  - the DEFAULT (null-evidence) value is literal false, backward-compatible via an optional parameter;
+  assert.match(LIB, /\?array \$evidence = null/, 'the evidence parameter must be optional (null = legacy behavior)');
+  assert.match(LIB, /'production_ready'\s*=>\s*false,\s*\/\/ default \(no evidence\)/,
+    'the default production_ready must be literal false');
+  //  - a literal unconditional true must NEVER appear in the SNAPSHOT; the only true literal in
+  //    the file is the PURE computed helper's all-approved return;
+  const trueLits = LIB.match(/'production_ready'\s*=>\s*true/g) || [];
+  assert.equal(trueLits.length, 1, 'exactly one production_ready=true literal may exist (the computed all-approved return)');
+  assert.ok(LIB.indexOf("'production_ready' => true") > LIB.indexOf('function phase4_computed_readiness'),
+    'a production_ready=true literal may appear ONLY inside phase4_computed_readiness (never in the snapshot)');
+  const snapshotBody = LIB.slice(LIB.indexOf('function phase4_readiness_snapshot'), LIB.indexOf('function phase4_computed_readiness'));
+  assert.doesNotMatch(snapshotBody, /'production_ready'\s*=>\s*true/, 'the snapshot itself must never contain a true literal');
+  //  - a true value may ONLY flow from the PURE phase4_computed_readiness() with injected evidence;
+  assert.match(LIB, /function\s+phase4_computed_readiness\s*\(\s*array \$evidence\s*\)/, 'the computed-readiness helper must exist');
+  assert.match(LIB, /\$computed = phase4_computed_readiness\(\$evidence\)/,
+    'the snapshot must delegate the verdict to phase4_computed_readiness()');
+  assert.match(LIB, /\$snapshot\['production_ready'\]\s*= \$computed\['production_ready'\]/,
+    'production_ready may only be assigned from the computed verdict');
+  assert.match(LIB, /if \(\$evidence !== null\)/, 'the computed path must be gated on injected evidence');
+  //  - the computed rule requires the roll-up to be available AND every surface 'approved' AND the
+  //    assistant 'approved' — anything else fails closed with safe reasons.
+  assert.match(LIB, /\(\$rollup\['data_available'\] \?\? false\) !== true/,
+    'the rule must fail closed when approval coverage is unavailable');
+  assert.match(LIB, /\$assistantState !== 'approved'/, 'the rule must require an approved assistant');
+  assert.match(LIB, /\$approved !== \$total/, 'the rule must require every item approved at its current revision');
+  assert.match(LIB, /'readiness_reasons'/, 'the verdict must carry safe readiness_reasons');
+});
+
+test('phase4_computed_readiness() performs no database, network, or external call', () => {
+  const start = LIB.indexOf('function phase4_computed_readiness');
+  assert.ok(start >= 0);
+  const rest = LIB.slice(start + 1);
+  const nextFn = rest.indexOf('\nfunction ');
+  const body = nextFn >= 0 ? rest.slice(0, nextFn) : rest;
+  for (const forbidden of [/\bdb\s*\(/, /\bcurl_/, /file_get_contents/, /fopen/, /fsockopen/, /stream_socket/, /->query\(/, /->prepare\(/, /->exec\(/, /\bcfg\s*\(/]) {
+    assert.doesNotMatch(body, forbidden, `the computed rule must not use ${forbidden} — it is PURE over injected evidence`);
+  }
 });
 
 test('the snapshot helper performs no database, network, or external call', () => {
