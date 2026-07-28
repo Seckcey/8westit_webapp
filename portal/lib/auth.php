@@ -120,11 +120,20 @@ function require_login(?string $returnTo = null): array
  * HARD-GATED on the DEFAULT-OFF 'suite_sso.enabled' kill-switch. When off,
  * the suite cookie is ignored entirely and nothing below runs.
  *
- * Users are matched by username == email local-part (the portal has no email
- * column; that is the suite convention). Unknown users are auto-provisioned
- * from the token's claims — 8 West ID is the master user list. Roles map:
+ * Users are matched by users.email first (the canonical, operator-set
+ * mapping — lets an account keep a non-email username like 'seckcey' while
+ * still resolving from the token), falling back to the suite convention of
+ * username == email local-part. Unknown users are auto-provisioned from the
+ * token's claims — 8 West ID is the master user list. Roles map:
  * owner/admin → admin; tech/readonly → tech. Agent token auth is untouched.
  */
+
+/** SSO user mapping (pure): an explicit users.email match beats the local-part username row. */
+function suite_sso_pick_user(?array $byEmail, ?array $byLocalPart): ?array
+{
+    return $byEmail ?? $byLocalPart;
+}
+
 function suite_sso_attempt(): bool
 {
     $claims = suite_sso_claims();
@@ -135,9 +144,19 @@ function suite_sso_attempt(): bool
     $local = strstr($email, '@', true);
     if ($local === false || $local === '') return false;
 
+    // Canonical first: users.email (never match the '' default of unmigrated rows).
+    $byEmail = null;
+    if ($email !== '') {
+        $stmt = db()->prepare("SELECT * FROM users WHERE email <> '' AND email = ?");
+        $stmt->execute([$email]);
+        $byEmail = $stmt->fetch() ?: null;
+    }
+    // Fallback: username == email local-part (suite convention).
     $stmt = db()->prepare('SELECT * FROM users WHERE username = ?');
     $stmt->execute([mb_substr($local, 0, 64)]);
-    $user = $stmt->fetch();
+    $byLocal = $stmt->fetch() ?: null;
+
+    $user = suite_sso_pick_user($byEmail, $byLocal);
 
     if (!$user) {
         $role = in_array($claims['8west:role'] ?? '', ['owner', 'admin'], true) ? 'admin' : 'tech';
@@ -153,8 +172,8 @@ function suite_sso_attempt(): bool
             $candidate = mb_substr($username, 0, 60) . $suffix;
             $suffix++;
         }
-        $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role) VALUES (?, ?, ?, ?)');
-        $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role]);
+        $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email) VALUES (?, ?, ?, ?, ?)');
+        $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email]);
         $user = ['id' => (int)db()->lastInsertId(), 'is_active' => 1];
     }
 

@@ -282,6 +282,14 @@ jobs:
           set -euo pipefail
           php portal/tests/client_dashboard_test.php
 
+      # Suite SSO: canonical users.email mapping beats the local-part username row, plus HS256 JWT
+      # verify round-trip and every rejection path. DB-free (throwaway config; pure functions only).
+      - name: Run suite SSO email-mapping tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/suite_sso_email_test.php
+
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
     name: Windows agent build + assertion harness
