@@ -21,6 +21,19 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/policy.php';
+/* Sprint 8.1.2: svc emission hooks (no-ops while svc.enabled is false). The require is tolerant so
+   hermetic test fixtures that copy a SUBSET of lib/ (e.g. the Phase 5.1 completion fixture) keep
+   working; without the module the hook degrades to a no-op. Production always ships svc_notify.php,
+   so the real enqueue path is live there. */
+if (is_file(__DIR__ . '/svc_notify.php')) {
+    require_once __DIR__ . '/svc_notify.php';
+}
+if (!function_exists('svc_notify_alert_event')) {
+    function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
+    {
+        /* svc_notify.php absent (hermetic fixture subset): emission is a no-op. */
+    }
+}
 
 /** Master gate — mirrors realtime.enabled / agent_update.enabled. */
 function alerts_enabled(): bool
@@ -185,6 +198,7 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
             $msg = alert_message($mk, $inst, $val, $thr, $rule['op']);
             $id  = alert_insert($pdo, $agentId, $ruleKey, $mk, $inst, $level, $rule['op'], $thr, $val, $msg, $now);
             alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $agentId));
+            svc_notify_alert_event($pdo, $id, 'opened');
         } elseif ($level === 'critical' && $active['severity'] !== 'critical') {
             $msg = alert_message($mk, $inst, $val, $thr, $rule['op']);
             $pdo->prepare('UPDATE alerts SET severity=?, threshold=?, last_val=?, message=? WHERE id=?')
@@ -202,6 +216,7 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
             if ($clearedFor) {
                 alert_resolve($pdo, (int)$active['id'], $val, $now);
                 alert_enqueue($pdo, (int)$active['id'], 'resolve', [], alert_dependency_reason($pdo, $agentId));
+                svc_notify_alert_event($pdo, (int)$active['id'], 'resolved');
             } else {
                 $pdo->prepare('UPDATE alerts SET last_val=? WHERE id=?')->execute([$val, (int)$active['id']]);
             }
@@ -437,10 +452,12 @@ function alerts_sweep_offline(PDO $pdo, string $now): array
             // (the alert still opens). The gateway's own alert is never suppressed (self-check
             // inside the decision), so the one page that explains the outage always goes out.
             alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $aid));
+            svc_notify_alert_event($pdo, $id, 'opened');
             $opened++;
         } elseif (!$isOffline && $active) {
             alert_resolve($pdo, $active, null, $now);
             alert_enqueue($pdo, $active, 'resolve', [], alert_dependency_reason($pdo, $aid));
+            svc_notify_alert_event($pdo, $active, 'resolved');
             $resolved++;
         }
     }
