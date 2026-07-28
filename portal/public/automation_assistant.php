@@ -39,6 +39,22 @@ layout_header('Automation Assistant', $user);
   <?php layout_footer(); return; ?>
 <?php endif; ?>
 
+<?php
+// Phase 4A.8: ai.enabled alone no longer activates the Assistant — its exact current configuration must
+// also be approved (version-bound) on the Automation Approvals page. Fail closed: unavailable/unreviewed/
+// rejected/stale are all "not approved". The endpoint enforces the same gate server-side; this is the
+// honest display of it.
+$assistantApproval = ai_assistant_approval_state();
+$assistantGate     = ai_assistant_gate((string)$assistantApproval['state']);
+if (empty($assistantGate['ok'])):
+?>
+  <div class="alert">
+    <b>Activation pending approval.</b> <?= e((string)$assistantGate['error']) ?>
+    <?php if ($isAdmin): ?><span class="muted small">Review and approve it on the <a href="automation_approvals.php">Automation Approvals</a> page. Approving turns nothing else on, and is not a production sign-off.</span><?php endif; ?>
+  </div>
+  <?php layout_footer(); return; ?>
+<?php endif; ?>
+
 <div class="alert alert-info">
   AI requests are sent to your configured provider for processing. Do not paste client secrets, passwords,
   private keys, tokens, or confidential customer data into the Assistant.

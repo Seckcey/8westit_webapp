@@ -33,6 +33,12 @@ bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase4a4
   || { echo "  [FAIL] could not build the migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
 ARCHIVE="$PKG/milepost-migration.tar.gz"
 
+# Phase 4A.8 package (the ENUM widen) — used by the p4a8_* scenarios.
+PKG8="$WORK/pkg8"; mkdir -p "$PKG8"
+bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase4a8_assistant_enum "$PKG8" >/dev/null 2>&1 \
+  || { echo "  [FAIL] could not build the 4A.8 migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+ARCHIVE8="$PKG8/milepost-migration.tar.gz"
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -74,11 +80,17 @@ run_migrate() { # <mode>  -> captures combined output in $OUT, status in $RC
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVE" 2>&1)"; RC=$?
 }
+run_migrate8() { # <mode> — same, for the 4A.8 package
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVE8" 2>&1)"; RC=$?
+}
 
-seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one
-  local sha; sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase4a4_approval_table exec_sha256')"
+seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
+  local id="${1:-phase4a4_approval_table}" sha="${2:-}"
+  [[ -n "$sha" ]] || sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase4a4_approval_table exec_sha256')"
   cat > "$BK/milepost-migration-receipt-20260716T000000Z-$(cd "$ROOT" && git rev-parse HEAD).json" <<JSON
-{ "kind":"milepost-migration-receipt","migrationId":"phase4a4_approval_table","table":"automation_approval_decisions",
+{ "kind":"milepost-migration-receipt","migrationId":"$id","table":"automation_approval_decisions",
   "checksum":"$sha","targetSha":"$(cd "$ROOT" && git rev-parse HEAD)","appliedAtUtc":"20260716T000000Z",
   "backupFile":"milepost-dbbackup-prev.sql","backupSha256":"deadbeef","verification":"ok" }
 JSON
@@ -176,6 +188,51 @@ case "$SCEN" in
     (( RC == 0 )) || fail "apply exited $RC: $OUT"
     grep -qF "$SENTINEL_PW" <<<"$OUT" && fail "the DB password leaked to stdout/stderr"
     if grep -rqF "$SENTINEL_PW" "$BK" 2>/dev/null; then fail "the DB password leaked into a backup-root artifact"; fi
+    finish ;;
+
+  p4a8_apply_success)
+    # 4A.8: the 4A.4 table EXISTS in its pre-4A.8 shape (schema_ok=false vs the post-4A.8 signature) and
+    # legitimately holds rows — the widen applies, preserves them, and succeeds with backup + receipt.
+    printf '%s' '{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":3,"mismatches":["column subject_type type mismatch"]}' > "$STUB_INTROSPECT"
+    printf '%s' '{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":3,"mismatches":[]}' > "$STUB_APPLY"
+    run_migrate8 apply
+    (( RC == 0 )) || fail "4A.8 apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "4A.8 apply did not report success: $OUT"
+    grep -q "rows preserved" <<<"$OUT" || fail "4A.8 apply did not report preserved rows: $OUT"
+    [[ -n "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "4A.8: no backup file written"
+    [[ -n "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "4A.8: no receipt written"
+    grep -q '"migrationId": "phase4a8_assistant_enum"' "$BK"/milepost-migration-receipt-*.json || fail "4A.8: receipt names the wrong migration id"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] || fail "4A.8: the backup credentials file was left behind"
+    finish ;;
+
+  p4a8_requires_4a4_table)
+    # 4A.8 with NO 4A.4 table -> refuse before any backup/apply.
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
+    run_migrate8 apply
+    (( RC != 0 )) || fail "4A.8 should refuse when the 4A.4 table is absent"
+    grep -qi "absent" <<<"$OUT" || fail "4A.8 did not report the missing 4A.4 table: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "4A.8 wrote a file under the backup root despite refusing"
+    finish ;;
+
+  p4a8_already_applied_retry)
+    # 4A.8 post-state schema + a matching receipt -> report already applied, no new backup. Rows are fine.
+    printf '%s' '{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":5,"mismatches":[]}' > "$STUB_INTROSPECT"
+    seed_receipt phase4a8_assistant_enum "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase4a8_assistant_enum exec_sha256')"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null | wc -l | tr -d ' ')"
+    run_migrate8 apply
+    (( RC == 0 )) || fail "4A.8 already-applied retry should succeed: $OUT"
+    grep -qi "ALREADY APPLIED" <<<"$OUT" || fail "4A.8 did not report already-applied: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "4A.8 already-applied retry created a new backup"
+    finish ;;
+
+  p4a8_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVE8" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "4A.8 audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "4A.8 audit did not print the plan"
+    grep -q "assistant" <<<"$OUT" || fail "4A.8 audit did not describe the ENUM widen"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "4A.8 audit wrote a file under the backup root"
     finish ;;
 
   *)

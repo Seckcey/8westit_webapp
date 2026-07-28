@@ -421,7 +421,16 @@ test('the readiness panel reports the scheduled gate, and both operational banne
   assert.match(LIB, /'automation\.scheduled_enabled'\s*=>\s*\$scheduledOn/, 'gates must carry the scheduled gate');
   assert.match(LIB, /scheduled_scripts_enabled\s*\(\s*\$config\['automation'\]\s*\?\?\s*null\s*\)/,
     'the snapshot must derive the scheduled gate from the INJECTED config (so it stays DB-free/testable)');
-  assert.doesNotMatch(LIB, /'production_ready'\s*=>\s*true/, 'production_ready must never be true');
+  // Phase 4A.9: readiness is computed, but the snapshot never carries a literal true — the ONLY true
+  // literal in the file is the PURE computed helper's all-approved return; a true value may only flow
+  // from phase4_computed_readiness() with complete injected approval evidence, and the default
+  // (null evidence) stays literal false.
+  const trueLits = LIB.match(/'production_ready'\s*=>\s*true/g) || [];
+  assert.equal(trueLits.length, 1, 'exactly one production_ready=true literal may exist (the computed all-approved return)');
+  assert.ok(LIB.indexOf("'production_ready' => true") > LIB.indexOf('function phase4_computed_readiness'),
+    'a production_ready=true literal may appear ONLY inside phase4_computed_readiness (never in the snapshot)');
+  assert.match(LIB, /\?array \$evidence = null/, 'computed readiness is opt-in via injected evidence (null = legacy false)');
+  assert.match(LIB, /phase4_computed_readiness\(\$evidence\)/, 'a true value may only flow from phase4_computed_readiness()');
 
   // Both banners: scheduled + event, each stating what OFF means.
   assert.match(PAGE, /Scheduled tasks: master switch is (ON|OFF)/, 'a scheduled-task banner must exist');

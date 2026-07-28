@@ -461,9 +461,17 @@ test('the approval page is admin-only, CSRF+PRG, typed-phrase, server-side-finge
   // Only approve/reject; NO master/enable/toggle/execution/history-mutation/AI/job control.
   assert.match(code, /automation_approval_record\(/, 'the only mutation is recording an approve/reject decision');
   for (const forbidden of [/schedule_set_enabled\s*\(/, /automation_set_enabled\s*\(/, /mp_set_row_enabled\s*\(/,
-    /script_run_on_agent\s*\(/, /->\s*query\(\s*['"]\s*UPDATE/i, /DELETE\s+FROM/i, /ai_[a-z_]*\s*\(/, /scheduled_enabled/, /automation\.enabled/]) {
+    /script_run_on_agent\s*\(/, /->\s*query\(\s*['"]\s*UPDATE/i, /DELETE\s+FROM/i, /scheduled_enabled/, /automation\.enabled/]) {
     assert.doesNotMatch(code, forbidden, `the approval page must not carry a mutation/activation/AI/history-delete path (${forbidden})`);
   }
+  // Phase 4A.8: the page also reviews/decides the assistant approval SUBJECT, so the read-only approval
+  // helpers ai_assistant_review_context() / ai_assistant_record_decision() / ai_provider_catalog() /
+  // ai_enabled() are legitimate. But it must never INVOKE AI: any ai_* call outside that exact
+  // allow-list (generation, analysis, provider dispatch, HTTP) fails closed.
+  const aiAllowed = new Set(['ai_assistant_review_context', 'ai_assistant_record_decision', 'ai_provider_catalog', 'ai_enabled']);
+  const aiCalls = [...new Set([...code.matchAll(/(ai_[a-z_]*)\s*\(/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(aiCalls.filter((f) => !aiAllowed.has(f)), [],
+    'the approval page must never invoke an AI path (only the 4A.8 approval helpers are allowed)');
   // Never trust a browser-submitted fingerprint; the server recomputes it.
   assert.ok(!/\$_POST\[['"]fingerprint/.test(PAGE), 'the page must never read a fingerprint from the browser');
   // No client-side network call.

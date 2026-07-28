@@ -16,6 +16,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/automation_approval.php';   // Phase 4A.8 — the assistant's activation is approval-bound
 
 /** Effective `ai` config merged over safe defaults. User-set keys win. */
 function ai_config(): array
@@ -588,4 +589,181 @@ function ai_stub_complete(array $schema): array
         'suggested_improvements' => ['This is stub output.'],
         'risk_level'             => 'low',
     ]];
+}
+
+/* ── Phase 4A.8 — the assistant FEATURE is bound to the version-bound approval gate. ──────────────────
+   The assistant is a singleton feature (no DB row), so its approval subject is ('assistant', fixed
+   sentinel id 1). Its fingerprint binds ONLY the non-secret material revision — the resolved provider and
+   model, the system prompt (as a hash), and the script-type catalog keys — so a material configuration
+   change (a different provider/model, an edited prompt, a changed type catalog) automatically makes a
+   prior approval stale. An API key, endpoint, or any other secret NEVER enters the fingerprint, the
+   decision record, the review summary, or any output: rotating a key must not invalidate an approval, and
+   an approval must never leak one. The gate (ai_assistant_gate) is usable iff ai_enabled() AND the current
+   fingerprint is approved; approval is one prerequisite — it never means production-ready. */
+
+/** The fixed sentinel subject id for the singleton assistant approval subject. */
+const MP_ASSISTANT_SUBJECT_ID = 1;
+
+/**
+ * The assistant's non-secret material revision (config read only — no DB, no network). Contains ONLY
+ * provider key, resolved model id, the system prompt text, and the script-type catalog keys. Never an API
+ * key, endpoint, or any other secret.
+ */
+function ai_assistant_material(): array
+{
+    $sel = ai_resolve_selection([]);
+    return [
+        'provider'      => (string)$sel['provider'],
+        'model'         => (string)$sel['model'],
+        'system_prompt' => ai_system_prompt(),
+        'script_types'  => array_map(static fn ($t) => (string)$t['key'], ai_script_types()),
+    ];
+}
+
+/**
+ * PURE: the assistant's canonical fingerprint — SHA-256 (via the Phase 4A.4 canon) over an explicitly
+ * ordered whitelist of the material fields: provider, resolved model, a HASH of the system prompt, and the
+ * ordered script-type catalog keys. Any key outside this whitelist in $m (e.g. an injected api_key or
+ * endpoint) is IGNORED — secrets can never perturb the fingerprint, and rotating a key never invalidates an
+ * approval. Deterministic across PHP processes.
+ */
+function ai_assistant_fingerprint(array $m): string
+{
+    $types = $m['script_types'] ?? [];
+    if (!is_array($types)) $types = [];
+    return mp_approval_canon([
+        ['t', 'assistant'],
+        ['provider', (string)($m['provider'] ?? '')],
+        ['model', (string)($m['model'] ?? '')],
+        ['system_prompt_sha256', hash('sha256', (string)($m['system_prompt'] ?? ''))],
+        ['script_types', implode(',', array_map('strval', $types))],
+    ]);
+}
+
+/**
+ * PURE assistant activation GATE: the assistant may be used ONLY when the approval state of its exact
+ * current fingerprint is 'approved'; everything else (unreviewed, rejected, stale, storage-unavailable,
+ * malformed) fails closed. ai_enabled() is enforced SEPARATELY by the caller (the endpoint keeps its
+ * existing not-set-up refusal), so this governs the version-bound approval prerequisite only. Returns
+ * ['ok'=>bool,'reason'=>bucket,'error'=>?string] with a safe message — never a fingerprint, key, config
+ * value, or DB detail.
+ */
+function ai_assistant_gate(string $approvalState): array
+{
+    if ($approvalState === MP_APPROVAL_APPROVED) {
+        return ['ok' => true, 'reason' => 'approved', 'error' => null];
+    }
+    $bucket = automation_approval_reason_bucket($approvalState);
+    switch ($bucket) {
+        case 'stale':
+            $msg = 'The Automation Assistant configuration changed since it was last approved. An administrator must approve the exact current revision on the Automation Approvals page before the Assistant can be used.';
+            break;
+        case 'storage_unavailable':
+            $msg = 'Assistant approval status is currently unavailable, so the Assistant cannot be used. Try again once approval storage is reachable.';
+            break;
+        case 'malformed':
+            $msg = 'The Automation Assistant could not be validated for approval, so it cannot be used.';
+            break;
+        default: // approval_blocked — rejected | unreviewed | unknown
+            $msg = 'The Automation Assistant is not approved for its exact current configuration. An administrator must approve the current revision on the Automation Approvals page before the Assistant can be used.';
+    }
+    return ['ok' => false, 'reason' => $bucket, 'error' => $msg];
+}
+
+/**
+ * Current approval STATE + canonical fingerprint of the assistant subject ('assistant', sentinel id 1),
+ * resolved through the Phase 4A.4 decision layer. Fail closed: unreachable/absent approval storage →
+ * storage_unavailable; no decisions → unreviewed; neither is ever 'approved'. Read-only.
+ */
+function ai_assistant_approval_state(): array
+{
+    $fp = ai_assistant_fingerprint(ai_assistant_material());
+    return ['state' => automation_approval_resolve(automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID), $fp),
+            'fingerprint' => $fp];
+}
+
+/**
+ * ONE review context for the assistant on the Automation Approvals page — same shape as
+ * automation_approval_review_context() so the page's token/badge/history/decision UI works unchanged.
+ * 'subject' is the non-secret material revision (provider/model/system_prompt/script_types — never a key
+ * or endpoint); 'history' is the append-only assistant decision list, or null when storage is unavailable.
+ */
+function ai_assistant_review_context(): array
+{
+    $material = ai_assistant_material();
+    $fp       = ai_assistant_fingerprint($material);
+    $dec      = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
+    $state    = automation_approval_resolve($dec, $fp);
+    return ['ok' => ($fp !== ''), 'kind' => 'assistant', 'id' => MP_ASSISTANT_SUBJECT_ID,
+            'subject' => $material, 'script' => null, 'fingerprint' => $fp,
+            'subject_state' => $state, 'script_state' => '', 'effective_state' => $state, 'history' => $dec];
+}
+
+/**
+ * APPEND an assistant decision (approve/reject) TRANSACTIONALLY, mirroring automation_approval_record():
+ * one transaction range-locks the assistant decision rows, computes the fingerprint from the CURRENT
+ * material (config/code — there is no subject row to lock), refuses unless it equals the reviewed-revision
+ * $expectedFp, inserts the append-only decision, reads it back and confirms every field, recomputes the
+ * fingerprint and confirms it is unchanged, confirms the insert is the newest decision for that
+ * fingerprint, and commits only after all confirmation succeeds. Any failure rolls back with a generic safe
+ * error. Approving never turns anything on — `ai.enabled` stays a separate operational switch, and the
+ * endpoint re-checks approval on every request. On a pre-4A.8 ENUM the INSERT fails and this fails closed.
+ */
+function ai_assistant_record_decision(string $decision, string $note, ?int $uid, string $expectedFp = ''): array
+{
+    if (!in_array($decision, ['approved', 'rejected'], true))               return ['ok' => false, 'error' => 'Unknown decision.'];
+    if ($decision === 'rejected' && trim($note) === '')                     return ['ok' => false, 'error' => 'A reason is required to reject.'];
+    if (preg_match('/^[0-9a-f]{64}$/', $expectedFp) !== 1) {
+        return ['ok' => false, 'error' => 'No reviewed revision was supplied, so no decision was recorded. Reload the Automation Approvals page and review the current revision before deciding.'];
+    }
+
+    $fail = ['ok' => false, 'error' => 'The decision could not be recorded (approval storage unavailable or the configuration changed).'];
+    try { $pdo = db(); } catch (Throwable $e) { return $fail; }
+    if ($pdo->inTransaction()) return $fail;
+    try { $pdo->beginTransaction(); } catch (Throwable $e) { return $fail; }
+    try {
+        mp_lock_decisions($pdo, 'assistant', MP_ASSISTANT_SUBJECT_ID);   // gap-lock the range we insert into
+
+        $fp = ai_assistant_fingerprint(ai_assistant_material());
+        if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The Assistant could not be validated, so no decision was recorded.']; }
+        if (!hash_equals($fp, $expectedFp)) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'The Assistant configuration changed since you opened it for review. Reload the Automation Approvals page and review the current revision before deciding.'];
+        }
+        $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a secret)
+
+        $pdo->prepare('INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
+            ->execute(['assistant', MP_ASSISTANT_SUBJECT_ID, $fp, $decision, $noteVal, $uid]);
+        $newId = (int)$pdo->lastInsertId();
+
+        // Read the inserted row back and confirm every field.
+        $rb = $pdo->prepare('SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
+        $rb->execute([$newId]);
+        $row = $rb->fetch();
+        if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== 'assistant'
+            || (int)$row['subject_id'] !== MP_ASSISTANT_SUBJECT_ID
+            || !hash_equals($fp, (string)$row['fingerprint']) || (string)$row['decision'] !== $decision
+            || (int)($row['decided_by'] ?? 0) !== (int)($uid ?? 0)) {
+            $pdo->rollBack(); return ['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.'];
+        }
+        // Recompute the fingerprint and confirm it is unchanged.
+        if (!hash_equals($fp, ai_assistant_fingerprint(ai_assistant_material()))) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The configuration changed while recording; no decision was applied.']; }
+
+        // Confirm the inserted row is the NEWEST decision for this fingerprint.
+        $bestId = -1;
+        foreach (mp_lock_decisions($pdo, 'assistant', MP_ASSISTANT_SUBJECT_ID) as $d) {
+            if (hash_equals($fp, (string)($d['fingerprint'] ?? '')) && (int)$d['id'] > $bestId) $bestId = (int)$d['id'];
+        }
+        if ($bestId !== $newId) { $pdo->rollBack(); return ['ok' => false, 'error' => 'A newer decision was recorded concurrently; please retry.']; }
+
+        $decNow = mp_lock_decisions($pdo, 'assistant', MP_ASSISTANT_SUBJECT_ID);
+        $state  = automation_approval_resolve($decNow, $fp);
+        $pdo->commit();
+        return ['ok' => true, 'error' => null, 'decision_id' => $newId, 'fingerprint' => $fp,
+                'decision' => $decision, 'state' => $state, 'effective_state' => $state,
+                'subject_state' => $state, 'script_state' => ''];
+    } catch (Throwable $e) {
+        try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
+        return $fail;
+    }
 }

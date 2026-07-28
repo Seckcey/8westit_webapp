@@ -358,11 +358,14 @@ function mp_approval_success_flash(string $decision, string $effectiveLabel): st
 /**
  * The subject's full append-only decision history, newest first, or null when approval storage is
  * unavailable (the table is absent — migration not applied — or the query fails). Exposes only
- * id/fingerprint/decision/note/decided_by/decided_at; never a script body.
+ * id/fingerprint/decision/note/decided_by/decided_at; never a script body. Phase 4A.8 adds the 'assistant'
+ * subject kind (the singleton AI Automation Assistant, fixed sentinel id 1): on a pre-4A.8 ENUM a
+ * WHERE subject_type='assistant' query simply matches nothing (unreviewed → fail closed), and recording
+ * fails closed on the INSERT.
  */
 function automation_approval_decisions_for(string $subjectType, int $subjectId): ?array
 {
-    if (!in_array($subjectType, ['script', 'schedule', 'automation'], true) || $subjectId <= 0) return null;
+    if (!in_array($subjectType, ['script', 'schedule', 'automation', 'assistant'], true) || $subjectId <= 0) return null;
     try {
         $st = db()->prepare(
             'SELECT id, fingerprint, decision, note, decided_by, decided_at
@@ -587,7 +590,7 @@ function mp_lock_row(PDO $pdo, string $table, int $id): ?array
  */
 function mp_lock_decisions(PDO $pdo, string $type, int $id): array
 {
-    if (!in_array($type, ['script', 'schedule', 'automation'], true) || $id <= 0) return [];
+    if (!in_array($type, ['script', 'schedule', 'automation', 'assistant'], true) || $id <= 0) return [];
     $st = $pdo->prepare('SELECT id, fingerprint, decision FROM automation_approval_decisions WHERE subject_type=? AND subject_id=? ORDER BY id FOR UPDATE');
     $st->execute([$type, $id]);
     return $st->fetchAll();

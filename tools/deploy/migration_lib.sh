@@ -2,10 +2,11 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list of exactly one entry. There is NO arbitrary-path, arbitrary-SQL, arbitrary-
-# command, database-name, or URL input anywhere: a caller may only name a pinned identifier, and every
-# pinned value (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap,
-# target table) is baked in here. Any file that does not match the pinned SHA-256/size/mode is refused.
+# FIXED, hardcoded allow-list (currently two entries: the 4A.4 approval table, and the 4A.8 ENUM widen that
+# adds the 'assistant' subject kind to it). There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
+# database-name, or URL input anywhere: a caller may only name a pinned identifier, and every pinned value
+# (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap, target table)
+# is baked in here. Any file that does not match the pinned SHA-256/size/mode is refused.
 #
 # Sourced by build_migration.sh (CI/client packaging), remote_migrate.sh (server apply), and the hermetic
 # migration tests. It depends on lib.sh being sourced first (mp_die/mp_err/mp_sha256). No side effects at
@@ -26,9 +27,19 @@ MPM_MODE_PHASE4A4="100644"
 MPM_MAX_BYTES_PHASE4A4="65536"
 MPM_TABLE_PHASE4A4="automation_approval_decisions"
 
-# mpm_is_known_id <id> — succeed ONLY for the single allow-listed identifier. Never expands or evals input.
+# Phase 4A.8: widen the SAME table's subject_type ENUM to admit the 'assistant' subject kind (the AI
+# Automation Assistant's approval subject). Requires the 4A.4 table to already exist; inserts no rows.
+MPM_ID_PHASE4A8="phase4a8_assistant_enum"
+MPM_REPO_PATH_PHASE4A8="portal/db/migrations/2026-07-27_phase4a8_assistant_approval.sql"
+MPM_FULL_SHA256_PHASE4A8="5116c5add39fe5c5e97ca855351ba0636f4c9339b40dddf36bb48fb6fdf4a0e5"
+MPM_EXEC_SHA256_PHASE4A8="fa771691e56782a312253644a43df6c385d4cb39067902559fddb0365ae3a119"
+MPM_MODE_PHASE4A8="100644"
+MPM_MAX_BYTES_PHASE4A8="65536"
+MPM_TABLE_PHASE4A8="automation_approval_decisions"
+
+# mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -36,24 +47,36 @@ mpm_is_known_id() {
 mpm_field() {
   local id="${1:?migration id required}" field="${2:?field required}"
   mpm_is_known_id "$id" || mp_die "unknown migration id: refused"
+  local path full esha mode cap table
+  if [[ "$id" == "$MPM_ID_PHASE4A4" ]]; then
+    path="$MPM_REPO_PATH_PHASE4A4"; full="$MPM_FULL_SHA256_PHASE4A4"; esha="$MPM_EXEC_SHA256_PHASE4A4"
+    mode="$MPM_MODE_PHASE4A4"; cap="$MPM_MAX_BYTES_PHASE4A4"; table="$MPM_TABLE_PHASE4A4"
+  else
+    path="$MPM_REPO_PATH_PHASE4A8"; full="$MPM_FULL_SHA256_PHASE4A8"; esha="$MPM_EXEC_SHA256_PHASE4A8"
+    mode="$MPM_MODE_PHASE4A8"; cap="$MPM_MAX_BYTES_PHASE4A8"; table="$MPM_TABLE_PHASE4A8"
+  fi
   case "$field" in
-    path)         printf '%s\n' "$MPM_REPO_PATH_PHASE4A4" ;;
-    full_sha256)  printf '%s\n' "$MPM_FULL_SHA256_PHASE4A4" ;;
-    exec_sha256)  printf '%s\n' "$MPM_EXEC_SHA256_PHASE4A4" ;;
-    mode)         printf '%s\n' "$MPM_MODE_PHASE4A4" ;;
-    max_bytes)    printf '%s\n' "$MPM_MAX_BYTES_PHASE4A4" ;;
-    table)        printf '%s\n' "$MPM_TABLE_PHASE4A4" ;;
+    path)         printf '%s\n' "$path" ;;
+    full_sha256)  printf '%s\n' "$full" ;;
+    exec_sha256)  printf '%s\n' "$esha" ;;
+    mode)         printf '%s\n' "$mode" ;;
+    max_bytes)    printf '%s\n' "$cap" ;;
+    table)        printf '%s\n' "$table" ;;
     *)            mp_die "unknown migration field: refused" ;;
   esac
 }
 
 # mpm_migration_entry_ok <member-name> — archive-entry allow-list for the migration PACKAGE. Only the two
-# scaffold directories (migration/, manifests/) and the two expected files (the pinned migration basename
-# under migration/, and manifests/migration-metadata.json). Rejects absolute/traversal/backslash/unexpected
-# names — a fail-closed drop-in for mp_inspect_and_extract_archive's entry validator.
+# scaffold directories (migration/, manifests/) and the expected files (ONE pinned migration basename under
+# migration/, and manifests/migration-metadata.json). The allow-list contains exactly the pinned basenames
+# of the catalog entries; which one a package actually carries is pinned down per-id afterwards (the runner
+# maps the extracted basename back to its catalog id and verifies that id's pins). Rejects
+# absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
+# entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base
-  base="$(basename "$MPM_REPO_PATH_PHASE4A4")"
+  local n="$1" isdir=0 base4 base8
+  base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
+  base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -65,9 +88,18 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
+}
+
+# mpm_id_for_basename <basename> — resolve a pinned migration basename back to its catalog id (the fixed
+# reverse mapping; prints nothing and fails for anything else).
+mpm_id_for_basename() {
+  local b="${1:?basename required}"
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE4A4")" ]]; then printf '%s\n' "$MPM_ID_PHASE4A4"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE4A8")" ]]; then printf '%s\n' "$MPM_ID_PHASE4A8"; return 0; fi
+  return 1
 }
 
 # mpm_exec_section <file> — print the file's executable section (from the first `SET NAMES utf8mb4;` to EOF).

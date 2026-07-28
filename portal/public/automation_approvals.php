@@ -21,6 +21,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/automation.php';
 require_once __DIR__ . '/../lib/automation_approval.php';
+require_once __DIR__ . '/../lib/ai.php';   // Phase 4A.8 — the Automation Assistant subject ('assistant', id 1)
 
 enforce_https();
 $user = require_admin();                 // admin-only; techs get 403, same boundary as the rest of the portal
@@ -57,7 +58,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $tmeta = is_array($_SESSION['mp_review_tokens'] ?? null) ? ($_SESSION['mp_review_tokens'][$token] ?? null) : null;
     if ($token !== '') unset($_SESSION['mp_review_tokens'][$token]);
 
-    if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) {
+    if (!in_array($kind, ['script', 'schedule', 'automation', 'assistant'], true) || $id <= 0
+        || ($kind === 'assistant' && $id !== MP_ASSISTANT_SUBJECT_ID)) {
         $_SESSION['mp_flash'] = ['err', 'Unknown item.'];
     } elseif ($action === 'approve' || $action === 'reject') {
         $want   = $action === 'approve' ? 'approved' : 'rejected';
@@ -76,20 +78,23 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // must reload and consciously review the current revision before a decision is bound to it.
             $_SESSION['mp_flash'] = ['err', 'Please reload this page and review the current revision before deciding — your review session expired, did not match this item, or was already used.'];
         } else {
-            // The inserted fingerprint is recomputed server-side inside automation_approval_record(); the token's
-            // server-stored expected fingerprint is passed in so a revision changed since review is refused under
-            // lock. The insert is read back and confirmed before we report success or audit.
-            $r = automation_approval_record($kind, $id, $want, $note, (int)$user['id'], (string)($tmeta['fp'] ?? ''));
+            // The inserted fingerprint is recomputed server-side inside the recorder (the assistant's from
+            // its current non-secret material — it has no DB row to lock); the token's server-stored expected
+            // fingerprint is passed in so a revision changed since review is refused. The insert is read back
+            // and confirmed before we report success or audit.
+            $r = $kind === 'assistant'
+                ? ai_assistant_record_decision($want, $note, (int)$user['id'], (string)($tmeta['fp'] ?? ''))
+                : automation_approval_record($kind, $id, $want, $note, (int)$user['id'], (string)($tmeta['fp'] ?? ''));
             if (!empty($r['ok'])) {
                 // Audit ONLY a confirmed inserted decision, and only subject type + id + decision — never the
                 // script body, fingerprint, note contents, effective state, token, or any other material.
                 audit((int)$user['id'], null, 'automation_approval', $kind . '#' . $id . ' ' . $want);
                 // Truthful success copy: the recorded decision + the ACTUAL effective state + that nothing was
                 // turned on. A schedule/automation whose OWN decision is approved but whose referenced script is
-                // not is reported as blocked by that script.
+                // not is reported as blocked by that script. The assistant has no referenced script.
                 $eff    = (string)($r['effective_state'] ?? $r['state'] ?? '');
                 $subjSt = (string)($r['subject_state'] ?? '');
-                $blockedByScript = $kind !== 'script' && $eff !== MP_APPROVAL_APPROVED && $subjSt === MP_APPROVAL_APPROVED;
+                $blockedByScript = !in_array($kind, ['script', 'assistant'], true) && $eff !== MP_APPROVAL_APPROVED && $subjSt === MP_APPROVAL_APPROVED;
                 $_SESSION['mp_flash'] = ['ok', mp_approval_success_flash($want, mp_approval_effective_label($eff, $blockedByScript))];
             } else {
                 $_SESSION['mp_flash'] = ['err', (string)($r['error'] ?? 'The decision was not recorded.')];
@@ -217,6 +222,30 @@ layout_header('Automation Approvals', $user);
 <div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
 <p class="muted small">Version-bound production approval. Approval binds the <b>exact current revision</b>: a later edit changes its fingerprint and the approval goes stale, so it must be approved again. <b>Approving turns nothing on</b> — enabling a schedule or automation is a separate action that also requires its master switch, and the background dispatchers re-check approval before every run. <b>No automation is production-ready.</b></p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<section class="card">
+  <div class="card-head"><h3>Automation Assistant (AI)</h3></div>
+  <p class="muted small">The Assistant is a singleton feature — its approval binds the <b>exact current non-secret configuration</b>: the resolved provider and model, the system prompt, and the script-type catalog. Changing any of them makes the approval stale. API keys and endpoints are never part of the fingerprint and are never shown here. Approving does not turn the Assistant on — <code>ai.enabled</code> stays a separate switch, and the Assistant re-checks approval on every request.</p>
+  <?php
+    $aCtx   = ai_assistant_review_context();
+    $aMat   = is_array($aCtx['subject'] ?? null) ? $aCtx['subject'] : [];
+    [$albl, $acls] = $badge((string)$aCtx['effective_state']);
+    $aToken = $issueReviewToken($aCtx);
+    $aCat   = ai_provider_catalog();
+    $aProv  = (string)($aMat['provider'] ?? '');
+    $aProvLabel = (string)($aCat[$aProv]['label'] ?? $aProv);
+  ?>
+  <div class="mp-panel" style="margin-top:10px">
+    <div class="mp-panel-title"><?= e('Automation Assistant') ?> <span class="tag <?= e($acls) ?>"><?= e($albl) ?></span></div>
+    <div class="mp-panel-sub muted small">
+      provider: <?= e($aProvLabel) ?> · model: <?= e((string)($aMat['model'] ?? '')) ?>
+      · system prompt: sha-256 <?= e(substr(hash('sha256', (string)($aMat['system_prompt'] ?? '')), 0, 12)) ?>…
+      · script types: <?= e(implode(', ', array_map('strval', (array)($aMat['script_types'] ?? [])))) ?>
+      · currently <?= ai_enabled() ? 'configured (ai.enabled on)' : 'not configured (ai.enabled off)' ?>
+    </div>
+    <?= $decisionUi($aCtx, $aToken) ?>
+  </div>
+</section>
 
 <section class="card">
   <div class="card-head"><h3>Scripts</h3></div>

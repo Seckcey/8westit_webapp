@@ -43,9 +43,10 @@ on:
         options:
           - none
           - phase4a4_approval_table
+          - phase4a8_assistant_enum
         default: none
       migration_confirmation:
-        description: "To apply a migration in deploy mode, type exactly: APPLY MILEPOST PHASE4A4 MIGRATION"
+        description: "deploy + phase4a4 → APPLY MILEPOST PHASE4A4 MIGRATION; deploy + phase4a8 → APPLY MILEPOST PHASE4A8 MIGRATION"
         required: false
         type: string
       # ONE-SHOT, INCIDENT-BOUND recovery. Not a generic adoption path: the only non-'none' option resolves
@@ -230,6 +231,7 @@ jobs:
         shell: bash
         env:
           MP_MIGRATION_MODE: ${{ inputs.mode == 'deploy' && 'apply' || 'audit' }}
+          MP_MIGRATION_SELECTION: ${{ inputs.migration }}
           MP_MIGRATION_CONFIRMATION: ${{ inputs.migration_confirmation }}
         run: |
           set -euo pipefail

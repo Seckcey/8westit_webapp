@@ -36,15 +36,24 @@ function phase4_gate_is_on($section): bool
  *   - It inspects only three NON-SECRET boolean gates (automation.enabled, automation.scheduled_enabled,
  *     ai.enabled). A master switch that is ON is reported as `gate_on_unverified` — enabled but NOT
  *     production-approved — never as ready.
- *   - `production_ready` is hard-coded false for this sprint: a switch state is informational only and can
- *     never, on its own, mean a surface passed the Phase 4A audit + controlled activation.
+ *   - Without injected evidence, `production_ready` is false: a switch state is informational only and can
+ *     never, on its own, mean a surface passed the Phase 4A audit + controlled activation. With injected
+ *     Phase 4A.9 evidence it is the COMPUTED phase4_computed_readiness() verdict — still never implied by
+ *     a switch, and still only a snapshot of approval coverage, not a production sign-off.
  *   - The returned structure contains only booleans, known keys, and safe English — never a secret, key,
  *     script body, command payload, or raw config array.
  *
  * $config is injectable for tests; when null the live config is read via cfg(). Only the two gate sections
  * (automation, ai) are ever read. Item statuses are one of: audit_pending | gate_off | gate_on_unverified.
+ *
+ * Phase 4A.9 — COMPUTED readiness (backward-compatible): an optional second argument $evidence carries
+ * INJECTED approval evidence (['rollup' => automation_rollup() array, 'assistant_state' => string]) so the
+ * snapshot can replace the hard-coded `production_ready => false` with a truthful computed value via the
+ * PURE phase4_computed_readiness() below. When $evidence is null the function behaves EXACTLY as it always
+ * has (same keys, same text, production_ready false) — the snapshot itself still performs no DB query; the
+ * caller gathers the evidence.
  */
-function phase4_readiness_snapshot(?array $config = null): array
+function phase4_readiness_snapshot(?array $config = null, ?array $evidence = null): array
 {
     if ($config === null) {
         $config = ['automation' => cfg('automation'), 'ai' => cfg('ai')];
@@ -102,8 +111,8 @@ function phase4_readiness_snapshot(?array $config = null): array
             'gate'      => 'ai.enabled',
             'switch_on' => $aiOn,
             'detail'    => $aiOn
-                ? 'The separate AI switch is on, but the assistant is activation-pending and unverified for production.'
-                : 'The separate AI switch is off; the assistant is activation-pending.',
+                ? 'The separate AI switch is on, and the assistant also requires version-bound approval of its exact current configuration on the Automation Approvals page (Phase 4A.8); it is unverified for production.'
+                : 'The separate AI switch is off; the assistant is activation-pending and also requires version-bound approval of its configuration (Phase 4A.8).',
         ],
         [
             'key'       => 'activity_history',
@@ -115,9 +124,9 @@ function phase4_readiness_snapshot(?array $config = null): array
         ],
     ];
 
-    return [
+    $snapshot = [
         'phase'            => '4A',
-        'production_ready' => false,   // ALWAYS false this sprint — a switch state never means Phase 4A-approved.
+        'production_ready' => false,   // default (no evidence): a switch state never means Phase 4A-approved.
         'summary'          => 'Phase 4 is installed in code but is not yet approved for production automation. The items below are reviewed and activated one controlled step at a time.',
         'gates'            => [
             'automation.enabled'           => $automationOn,
@@ -126,6 +135,83 @@ function phase4_readiness_snapshot(?array $config = null): array
         ],
         'items'            => $items,
     ];
+
+    // Phase 4A.9: with injected approval evidence, compute readiness truthfully (fail closed). The not-ready
+    // summary is unchanged on purpose — "not yet approved for production" remains the honest headline.
+    if ($evidence !== null) {
+        $computed = phase4_computed_readiness($evidence);
+        $snapshot['production_ready']  = $computed['production_ready'];
+        $snapshot['readiness_reasons'] = $computed['readiness_reasons'];
+        if ($computed['production_ready']) {
+            $snapshot['summary'] = 'All automation surfaces are approved at their exact current revisions — approval coverage is complete. This is a snapshot of approval coverage, not an ongoing guarantee; production use remains a separate release decision.';
+        }
+    }
+    return $snapshot;
+}
+
+/**
+ * Phase 4A.9 — PURE computed production readiness over INJECTED approval evidence (no DB, no config, no I/O;
+ * exhaustively testable). $evidence = ['rollup' => ?array (the automation_rollup() aggregate),
+ * 'assistant_state' => ?string (the assistant approval state)].
+ *
+ * RULE — production_ready is true ONLY when ALL hold, and false otherwise (anything missing, unavailable,
+ * or ambiguous fails closed):
+ *   - the roll-up's data_available is true, and
+ *   - across the script/schedule/automation kinds, EVERY item's effective state is the approved-current
+ *     state (zero unreviewed/stale/rejected/storage_unavailable/etc.), and
+ *   - the assistant state is approved-current.
+ *
+ * 'readiness_reasons' explains the verdict in safe English (state LABELS only — never a fingerprint, body,
+ * secret, or SQL detail). The approved-current state is compared as the literal 'approved', which mirrors
+ * MP_APPROVAL_APPROVED from lib/automation_approval.php — this file deliberately does not require that
+ * module (the hermetic 4A.1 test copies only bootstrap/scripts/automation), and every state seen here was
+ * produced through the 4A.4 constant set by the roll-up/assistant layers. Even when ready, the reasons say
+ * plainly that this is a snapshot of approval coverage, not an ongoing guarantee, and that production use
+ * remains a separate release decision.
+ */
+function phase4_computed_readiness(array $evidence): array
+{
+    $reasons = [];
+    $rollup  = $evidence['rollup'] ?? null;
+    $assistantState = (string)($evidence['assistant_state'] ?? '');
+    $kindNames = ['script' => 'scripts', 'schedule' => 'scheduled scripts', 'automation' => 'event automations'];
+
+    if (!is_array($rollup) || ($rollup['data_available'] ?? false) !== true) {
+        $reasons[] = 'Approval coverage is unavailable (approval storage unreachable) — everything is treated as unverified.';
+    } else {
+        foreach ($kindNames as $kind => $name) {
+            $k = ($rollup['kinds'][$kind] ?? null);
+            if (!is_array($k)) { $reasons[] = "Approval coverage for $name is missing — treated as unverified."; continue; }
+            $total   = (int)($k['total'] ?? 0);
+            $states  = is_array($k['states'] ?? null) ? $k['states'] : [];
+            $approved = (int)($states['approved'] ?? 0);
+            if ($approved !== $total) {
+                $labels = is_array($k['labels'] ?? null) ? $k['labels'] : [];
+                $parts  = [];
+                foreach ($labels as $lbl => $n) {
+                    if ($lbl === 'Approved') continue;
+                    $parts[] = strtolower((string)$lbl) . ': ' . (int)$n;
+                }
+                $reasons[] = ($total - $approved) . " of $total $name not approved at the current revision"
+                           . ($parts ? ' (' . implode(', ', $parts) . ')' : '') . '.';
+            }
+        }
+    }
+
+    if ($assistantState !== 'approved') {
+        switch ($assistantState) {
+            case 'stale':               $reasons[] = 'Automation Assistant approval is stale after a configuration change.'; break;
+            case 'rejected':            $reasons[] = "The Automation Assistant's current configuration was rejected."; break;
+            case 'storage_unavailable': $reasons[] = 'Automation Assistant approval status is unavailable — treated as unverified.'; break;
+            case 'unreviewed':          $reasons[] = 'The Automation Assistant is not reviewed for its current configuration.'; break;
+            default:                    $reasons[] = 'The Automation Assistant is not approved for its current configuration.';
+        }
+    }
+
+    if ($reasons !== []) return ['production_ready' => false, 'readiness_reasons' => $reasons];
+    return ['production_ready' => true, 'readiness_reasons' => [
+        'All automation surfaces are approved at their exact current revisions. This is a snapshot of approval coverage at render time — not an ongoing guarantee: any later edit or configuration change invalidates the affected approval, and production use remains a separate release decision.',
+    ]];
 }
 
 function automations_list(): array
