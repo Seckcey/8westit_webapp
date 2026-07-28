@@ -55,10 +55,11 @@ and identity systems.** The identity/tenancy model is settled (Option C) and rec
 
 ### Mission Control protection rules (hard)
 
-- **Do not access, inspect, modify, enter, query, restart, or deploy any Mission Control resource** — its
-  repo, checkouts, containers, databases, users, grants, backups, credentials, reverse-proxy config,
-  env files, logs, queues, caches, crons, deploy scripts, auth, sessions, roles, or agent-bus artifacts.
-- **Do not infer Milepost infrastructure from Mission Control**, or vice versa.
+- **Mission Control may be viewed and developed** — the former do-not-access ban was lifted by founder
+  directive on 2026-07-28. Its repo, host, and deploys get the same discipline as any production system:
+  changes ship through its own repository and review path, never ad hoc, and its production state is
+  verified, never assumed. What Mission Control reads from Milepost is recordable fact, not forbidden
+  knowledge.
 - **No customer logins in Milepost.** Customer/business-owner identity never lands in Milepost's `users`
   table or any Milepost auth store.
 - **Mission Control's database access to Milepost — read-only, preserved, and frozen.**
@@ -70,9 +71,8 @@ and identity systems.** The identity/tenancy model is settled (Option C) and rec
     the fields it consumes.
   - **Future API migration is a separate Mission Control project and is not authorized here.**
 
-  This is a *preservation* rule, not an access grant — it constrains what Milepost may change underneath an
-  existing consumer, and does not permit touching Mission Control itself (the do-not-access rule above still
-  governs). Field contract:
+  This is a *preservation* rule — it constrains what Milepost may change underneath an existing consumer,
+  and it survives the 2026-07-28 ban lift unchanged. Field contract:
   [`docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md`](docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md).
   Superseded wording and the contradiction history:
   [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md) §1.
