@@ -243,5 +243,7 @@ Phase 1 status is a founder statement, not something Phase 1A re-verified.
   agent, and **never** writes to Milepost's database.
 - Its only sanctioned relationship is as a **read-only consumer of summaries**, governed by
   [`../contracts/MISSION_CONTROL_READ_CONTRACT_V1.md`](../contracts/MISSION_CONTROL_READ_CONTRACT_V1.md).
-- Nothing in this document may be used to infer Mission Control's infrastructure, and nothing about Mission
-  Control may be used to infer Milepost's.
+- **Update 2026-07-28:** the former do-not-access ban is lifted (founder directive; see `CLAUDE.md`) —
+  Mission Control may now be inspected and developed. This section's *architectural* exclusion is
+  unchanged: Mission Control stays out of the command path, the result path, agent authentication, and
+  Milepost's database writes.

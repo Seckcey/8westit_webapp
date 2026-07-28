@@ -12,6 +12,10 @@
 > Milepost's own schema and code. What Mission Control actually *reads* has not been supplied.
 >
 > **See §7 for exactly what Frankie must provide to complete this.**
+>
+> **Update 2026-07-28:** the do-not-access ban is lifted (founder directive; see `CLAUDE.md`). The field
+> map may now be completed from Mission Control's actual adapter reads as its own bounded task. The
+> 2026-07-12 production of this document remains accurately described above — nothing here was invented.
 
 **This is the Milepost side of the boundary only.** Nothing here describes, inspects, or depends on Mission
 Control's internals. Mission Control was **not** accessed to produce this document.
