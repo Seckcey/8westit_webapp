@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Milepost deploy — SERVER-SIDE protected migration runner (Phase 4A.4).
+# Milepost deploy — SERVER-SIDE protected migration runner (Phase 4A.4 / 4A.8).
 #
 #   remote_migrate.sh <audit|apply> <migration-archive.tar.gz>
 #
 # Invoked ONLY by the restricted receiver (receiver.sh) for the `milepost-migrate-audit` / `milepost-migrate`
-# commands. It applies EXACTLY ONE pinned, checksum-verified migration (the additive
-# `automation_approval_decisions` table). There is no arbitrary path/SQL/command/database input: the payload
-# is verified against compiled-in pins (migration_lib.sh) and the DDL is executed by the PHP applier, which
-# re-verifies the pin and connects using the portal's own config.php (credentials never reach a command
-# line, log, or receipt).
+# commands. It applies EXACTLY ONE pinned, checksum-verified migration per package — the additive 4A.4
+# `automation_approval_decisions` table, or the 4A.8 ENUM widen adding the 'assistant' subject kind to it
+# (the package's payload basename selects the pinned id via the fixed reverse mapping in migration_lib.sh).
+# There is no arbitrary path/SQL/command/database input: the payload is verified against compiled-in pins
+# (migration_lib.sh) and the DDL is executed by the per-id PHP applier, which re-verifies the pin and
+# connects using the portal's own config.php (credentials never reach a command line, log, or receipt).
 #
 # audit : verify the package + print the plan. Does NOT connect to or touch the database.
 # apply : lock; refuse if the table already exists in an unexpected shape; take a verified logical backup
@@ -47,8 +48,10 @@ mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" "" "" "$MP_BACKUP_ROOT" "$
 CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$CONFIG_PORTAL/config/config.php" ]] || mp_die "portal config.php not found under MP_PORTAL_ROOT"
 
-APPLIER="$HERE/apply_phase4a4_migration.php"
-[[ -f "$APPLIER" ]] || mp_die "migration applier is missing"
+# The applier is selected per pinned migration id AFTER the package's payload basename identifies it
+# (apply_phase4a4_migration.php / apply_phase4a8_migration.php); both live beside this script.
+[[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" ]] \
+  || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
 umask 077
@@ -70,19 +73,28 @@ trap cleanup EXIT INT TERM
 #    validated manifest. Any surprise (extra file, symlink, traversal, checksum mismatch) fails closed. ───
 mp_inspect_and_extract_archive "$ARCHIVE" "$STAGING" mpm_migration_entry_ok
 
-MIG_ID="$MPM_ID_PHASE4A4"
-REPO_PATH="$(mpm_field "$MIG_ID" path)"
-BASENAME="$(basename "$REPO_PATH")"
-PAYLOAD="$STAGING/migration/$BASENAME"
-MANIFEST="$STAGING/manifests/migration-metadata.json"
-
-# The package must contain EXACTLY these two regular files and nothing else.
+# The package must contain EXACTLY these two regular files and nothing else: the manifest, and ONE payload
+# under migration/. The payload's basename identifies the pinned migration id via the fixed reverse mapping
+# in migration_lib.sh — anything unpinned was already rejected by the entry validator above.
 mapfile -t MEMBERS < <(cd "$STAGING" && find . -type f | LC_ALL=C sort)
 [[ "${#MEMBERS[@]}" -eq 2 ]] || mp_die "migration package must contain exactly two files: refused"
 [[ "${MEMBERS[0]}" == "./manifests/migration-metadata.json" ]] || mp_die "unexpected package member: refused"
-[[ "${MEMBERS[1]}" == "./migration/$BASENAME" ]] || mp_die "unexpected package member: refused"
+[[ "${MEMBERS[1]}" == ./migration/* ]] || mp_die "unexpected package member: refused"
+BASENAME="$(basename "${MEMBERS[1]}")"
+MIG_ID="$(mpm_id_for_basename "$BASENAME")" || mp_die "migration payload is not a pinned migration: refused"
+REPO_PATH="$(mpm_field "$MIG_ID" path)"
+[[ "$BASENAME" == "$(basename "$REPO_PATH")" ]] || mp_die "migration payload/id mismatch: refused"
+PAYLOAD="$STAGING/migration/$BASENAME"
+MANIFEST="$STAGING/manifests/migration-metadata.json"
 [[ -f "$PAYLOAD" && ! -L "$PAYLOAD" ]] || mp_die "migration payload missing or not a regular file: refused"
 [[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] || mp_die "migration manifest missing: refused"
+
+# The per-id applier (its compiled-in pins re-verify the manifest + payload's executable section).
+case "$MIG_ID" in
+  "$MPM_ID_PHASE4A4") APPLIER="$HERE/apply_phase4a4_migration.php" ;;
+  "$MPM_ID_PHASE4A8") APPLIER="$HERE/apply_phase4a8_migration.php" ;;
+  *) mp_die "no applier for the pinned migration id: refused" ;;
+esac
 
 # Independent payload pin verification (full + executable-section SHA-256, size cap, regular file).
 mpm_verify_file "$MIG_ID" "$PAYLOAD"
@@ -101,7 +113,11 @@ if [[ "$MODE" == "audit" ]]; then
   mp_log "  target commit: $TARGET_SHA"
   mp_log "  table        : $TABLE"
   mp_log "  payload      : $BASENAME (verified against pinned full + executable checksums)"
-  mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
+  if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
+    mp_log "  action       : would ALTER $TABLE to widen subject_type with 'assistant' (requires the 4A.4 table; inserts no rows) after a verified backup"
+  else
+    mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
+  fi
   exit 0
 fi
 
@@ -135,8 +151,19 @@ find_matching_receipt() {
   return 1
 }
 
-if [[ "$PRE_EXISTS" == "true" ]]; then
-  # Idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.
+if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
+  # 4A.8 widens the EXISTING 4A.4 table's ENUM. The table must exist; rows are legitimate and preserved.
+  if [[ "$PRE_EXISTS" != "true" ]]; then
+    mp_die "REFUSED: table $TABLE is absent — apply $MPM_ID_PHASE4A4 first"
+  fi
+  # Idempotent retry ONLY when the post-4A.8 schema is exact AND a matching receipt exists. Rows are fine.
+  if [[ "$PRE_SCHEMA_OK" == "true" ]] && RECEIPT="$(find_matching_receipt)"; then
+    mp_log "MIGRATION ALREADY APPLIED: $TABLE already has the exact post-4A.8 schema and a matching receipt."
+    mp_log "  receipt: $(basename "$RECEIPT")"
+    exit 0
+  fi
+elif [[ "$PRE_EXISTS" == "true" ]]; then
+  # 4A.4: idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact schema, is empty, and has a matching receipt."
     mp_log "  receipt: $(basename "$RECEIPT")"
@@ -178,7 +205,11 @@ APPLY_JSON="$("$MP_PHP" "$APPLIER" apply --portal-root "$CONFIG_PORTAL" --migrat
 apply_ok="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo ($j["ok"]??false)?"true":"false";')"
 # shellcheck disable=SC2016  # single-quoted PHP code (PHP variables, not shell) passed to php -r
 apply_rows="$(printf '%s' "$APPLY_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo (string)($j["row_count"]??"");')"
-if [[ "$apply_ok" != "true" || "$apply_rows" != "0" ]]; then
+if [[ "$apply_ok" != "true" ]]; then
+  mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
+fi
+# 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
+if [[ "$MIG_ID" == "$MPM_ID_PHASE4A4" && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 
@@ -200,6 +231,10 @@ cat > "$RECEIPT_FILE" <<JSON
 JSON
 chmod 0600 "$RECEIPT_FILE" 2>/dev/null || true
 
-mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
+if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE subject_type widened with 'assistant' (schema verified exact; ${apply_rows:-0} existing rows preserved)."
+else
+  mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
+fi
 mp_log "  receipt: $(basename "$RECEIPT_FILE")"
 exit 0

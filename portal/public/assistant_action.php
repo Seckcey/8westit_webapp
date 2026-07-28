@@ -35,9 +35,20 @@ if (!in_array($role, $internalRoles, true)) json_err('Your account cannot use th
 
 if (!ai_enabled()) json_err('The Automation Assistant is not set up on this Milepost installation.', 503);
 
+// Phase 4A.8: the assistant's activation is bound to the version-bound approval gate. Generate/analyze —
+// the actions that actually invoke the AI provider — are refused unless the assistant's EXACT current
+// configuration (provider/model/system-prompt/script-types) is approved for its current fingerprint on the
+// Automation Approvals page. Unreachable/absent approval storage, unreviewed, rejected, and stale all fail
+// closed. The admin 'save' action below stores already-produced text and never invokes AI, so it is not an
+// assistant activation (saved AI scripts stay separately approval-bound downstream).
+$assistantGate = ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''));
+
 $action = (string)($_POST['action'] ?? '');
 
 if ($action === 'generate' || $action === 'analyze') {
+    // The approval gate runs BEFORE validation/rate-limit/audit: an unapproved assistant must never invoke
+    // the provider, consume budget, or write an ai_generate/ai_analyze audit row.
+    if (empty($assistantGate['ok'])) json_err((string)$assistantGate['error'], 403);
     // Build the request, then VALIDATE first (400) — a malformed request must NOT consume the user's
     // rate-limit budget or write an audit row (that's the reserve-then-act ledger). Only after it validates
     // do we run the abuse gate and reserve.

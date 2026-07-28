@@ -5,6 +5,8 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/automation.php';
 require_once __DIR__ . '/../lib/automation_approval.php';   // Phase 4A.4 — version-bound approval states (display only here)
+require_once __DIR__ . '/../lib/automation_rollup.php';     // Phase 4A.7 — read-only approval coverage roll-up
+require_once __DIR__ . '/../lib/ai.php';                    // Phase 4A.8/4A.9 — assistant approval state (evidence)
 enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
@@ -103,7 +105,16 @@ $templates   = automation_playbook_templates();
 // provider (see lib/automation.php). The two master gates also drive the banners below — the display is
 // informational, and the SERVER-SIDE gate in schedule_set_enabled()/automation_set_enabled() is what
 // actually refuses an activation.
-$readiness   = phase4_readiness_snapshot();
+// Phase 4A.7 — read-only approval coverage roll-up for the readiness panel. Reports how much of the library/
+// schedules/automations is approved under the version-bound 4A.4 system; data_available=false means approval
+// storage is unreachable and everything is treated as unverified. It never implies production readiness.
+$coverage    = automation_rollup();
+// Phase 4A.9 — computed readiness: the same roll-up + the assistant approval state (both fail-closed) are
+// injected as evidence, so the snapshot's production_ready is a truthful computed value, not a constant.
+$readiness   = phase4_readiness_snapshot(null, [
+    'rollup'          => $coverage,
+    'assistant_state' => (string)(ai_assistant_approval_state()['state'] ?? ''),
+]);
 $eventGateOn = automation_enabled();
 $schedGateOn = scheduled_scripts_enabled();
 $readyMeta   = [
@@ -159,8 +170,13 @@ layout_header('Automatic Fixes', $user);
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="mp-panel is-info" aria-label="Phase 4 production-readiness">
-  <div class="mp-panel-title"><?= e('Phase 4A readiness — automation is not yet approved for production') ?></div>
+  <div class="mp-panel-title"><?= e(!empty($readiness['production_ready']) ? 'Phase 4A readiness — approval coverage complete; production use remains a separate release decision' : 'Phase 4A readiness — automation is not yet approved for production') ?></div>
   <div class="mp-panel-sub"><?= e($readiness['summary']) ?></div>
+  <?php if (!empty($readiness['readiness_reasons'])): ?>
+  <ul class="mp-panel-sub muted small" style="margin:4px 0 0 18px">
+    <?php foreach ($readiness['readiness_reasons'] as $rr): ?><li><?= e($rr) ?></li><?php endforeach; ?>
+  </ul>
+  <?php endif; ?>
   <div class="mp-panel-sub"><?= e('This panel is informational only. It reports the current state and changes nothing: it enables no feature, queues no work, and contacts no AI provider. A switch being on is an operational state — it is not the same as reviewed and approved for production.') ?></div>
   <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code (Phase 4A.4): before a schedule or automatic fix can be turned on or run on its own, its exact current revision must be production-approved on the Automation Approvals page, and the background dispatchers re-check that approval before every run. Approval is one prerequisite — not authorization to activate. The master switches remain separate release controls. No automation has been approved or activated by this change, and nothing here is production-ready.') ?></div>
   <table class="grid mini" style="margin-top:10px">
@@ -177,6 +193,28 @@ layout_header('Automatic Fixes', $user);
     <?php endforeach; ?>
     </tbody>
   </table>
+  <div class="mp-panel-sub" style="margin-top:10px"><b><?= e('Approval coverage (version-bound, Phase 4A.4)') ?></b></div>
+  <?php if (!$coverage['data_available']): ?>
+    <div class="mp-panel-sub"><?= e('Approval status unavailable — treated as unverified. Coverage cannot be reported while approval storage is unreachable.') ?></div>
+  <?php else: ?>
+    <table class="grid mini">
+      <thead><tr><th>Automation surface</th><th>Items</th><th>Approval coverage</th></tr></thead>
+      <tbody>
+      <?php foreach (['script' => 'Script library', 'schedule' => 'Scheduled scripts', 'automation' => 'Event automations'] as $ck => $cLabel):
+        $ckData = $coverage['kinds'][$ck];
+        $parts  = [];
+        foreach ($ckData['labels'] as $lbl => $n) { $parts[] = $lbl . ': ' . (int)$n; }
+      ?>
+        <tr>
+          <td><b><?= e($cLabel) ?></b></td>
+          <td class="muted small"><?= (int)$ckData['total'] ?></td>
+          <td class="muted small"><?= $parts ? e(implode(' · ', $parts)) : '—' ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+    <div class="mp-panel-sub"><?= e('Coverage reporting only: "Approved" is one prerequisite among several. It does not mean anything is turned on, runnable, or production-ready.') ?></div>
+  <?php endif; ?>
 </section>
 
 <div class="mp-panel is-warn" aria-label="Automation activation status">
