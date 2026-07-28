@@ -28,10 +28,13 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = 'ec861b49e67b4f5515344a9c476dbc56156f882a';
+const CURRENT_PRODUCTION_SHA = '8a5a4fab73d7404dd9feb50167b376aaf38877e6';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '973bc1d799ea365b6b378101d446503bfb40e866',  // PR #145 (suite settings sync — theme + avatar follow the 8 West ID token claims; deployed 2026-07-22, recorded 2026-07-27)
+  '2b9a5531c8fcd0fa655ae7abc4f271409ac52ddd',  // PRs #142 + #144 (8 West ID SSO + config fix; deployed 2026-07-22, recorded 2026-07-27)
+  'ec861b49e67b4f5515344a9c476dbc56156f882a',  // round-20 (PRs #137–#141 — security batch, LAN discovery + WoL, push-deploy, sticky canary fix)
   'fef19dbf99b32fa60215db64a972e2bdd4dfb853',  // round-19 (PRs #133-#135 — offline-alert window, Mac dashboard, forgot-password)
   'b65eeb3c8d4108cec26de850b1e662757eaa61ee',  // round-18 (PR #131 — Microsoft Graph mail delivery)
   '9ca9124270c74e56393f093c418acd2e46db6d25',  // round-17 (PR #130 — mailer errors carry full SMTP response text)
