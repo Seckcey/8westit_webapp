@@ -1,24 +1,22 @@
 # Mission Control → Milepost — Read Contract v1 (Milepost side)
 
-**Status:** **STRUCTURE COMPLETE — FIELD MAP BLOCKED.**
+**Status:** **COMPLETE — field map populated 2026-07-28 (§7.3), adapter-evidenced and verified against the live production schema.**
 **Produced:** 2026-07-12, Phase 1A. Baseline commit `5a468f5`.
 
-> ## ⚠️ CONTROLLED DEPENDENCY — this contract is intentionally incomplete
+> ## ✅ CONTROLLED DEPENDENCY — RESOLVED (2026-07-28)
 >
-> The **field map is empty on purpose.** It was **not** populated, because populating it would have required
-> either (a) inspecting Mission Control — **forbidden**, or (b) inventing fields — **forbidden**.
->
-> **No field in this document is invented.** Everything recorded here is what *Milepost* offers, proven from
-> Milepost's own schema and code. What Mission Control actually *reads* has not been supplied.
->
-> **See §7 for exactly what Frankie must provide to complete this.**
+> The **field map was empty on purpose** at production: populating it would have required either (a)
+> inspecting Mission Control — then **forbidden**, or (b) inventing fields — **forbidden**. Nothing here was
+> invented, and the 2026-07-12 production of this document remains accurately described by that history.
 >
 > **Update 2026-07-28:** the do-not-access ban is lifted (founder directive; see `CLAUDE.md`). The field
-> map may now be completed from Mission Control's actual adapter reads as its own bounded task. The
-> 2026-07-12 production of this document remains accurately described above — nothing here was invented.
+> map (§7.3) is now populated from Mission Control's own repository evidence — its adapter source, its
+> deployed mapping configuration, and its own mapping document — with every consumed column cross-verified
+> against the live production `information_schema`. The §7.2 artifacts are supplied, superseded, or shown
+> unnecessary as recorded there.
 
-**This is the Milepost side of the boundary only.** Nothing here describes, inspects, or depends on Mission
-Control's internals. Mission Control was **not** accessed to produce this document.
+**This is the Milepost side of the boundary.** It records what Milepost offers (proven from Milepost's own
+schema and code) and what Mission Control reads (proven from Mission Control's own repository, 2026-07-28).
 
 ---
 
@@ -93,6 +91,12 @@ Derived from the identity record §7 and the stopping-point record §4.3. This l
 | Internal staff accounts and password hashes | `users` |
 | Policy internals, thresholds, patch rollout state | `policies.doc_json`, `patch_rollouts`, … |
 
+> **Enforcement note (2026-07-28):** the Mission Control read user's grant is database-wide `SELECT`
+> (§7.1), so this list is currently enforced by Mission Control's *code*, not by the grant. Table-scoped
+> grants are a future hardening option and remain frozen per `CLAUDE.md` until founder-approved.
+
+---
+
 ## 4. Fields Mission Control must NEVER write
 
 **All of them. Mission Control's access is read-only, full stop.** Specifically, writing any of the following
@@ -127,9 +131,12 @@ Exact columns a read-only consumer needs. Types from `portal/db/schema.sql` and
 `agents → sites → clients` will **silently drop** unassigned devices. Use `LEFT JOIN`, and decide explicitly
 how to present a device with no client.
 
-> **The client (customer business) linkage for an unassigned device is therefore not derivable from
-> `agents` alone.** How Mission Control is expected to attribute such a device to a Business is **UNKNOWN**
-> and is part of the missing contract (§7).
+> **Resolved 2026-07-28 (adapter evidence — was the §5 open question):** Mission Control attributes devices
+> to clients by filtering **`agents.client_id` directly** — no site/group traversal. `agents.client_id` is
+> **nullable**; a device with `client_id IS NULL` is therefore **invisible to Mission Control's
+> client-scoped reads** — it surfaces nowhere. Site assignment is optional display partitioning only.
+> Operational consequence: assigning every device to a client in Milepost is what makes it visible to
+> Mission Control at all.
 
 ---
 
@@ -137,13 +144,14 @@ how to present a device with no client.
 
 | Concept | The honest semantics |
 |---|---|
-| **Archived** | `is_archived = 1`. **Every** Milepost read path filters `is_archived = 0` (verified in 16+ files, e.g. `lib/auth.php:133`, `api/svc/verify_agent.php:29`). A consumer **must** apply the same predicate or it will report devices that 8 West considers gone. |
+| **Archived** | `is_archived = 1`. **Every** Milepost read path filters `is_archived = 0` (verified in 16+ files, e.g. `lib/auth.php:133`, `api/svc/verify_agent.php:29`). A consumer **must** apply the same predicate or it will report devices that 8 West considers gone. **(2026-07-28: verified — Mission Control applies exactly this predicate.)** |
 | **Presence** | Eventually consistent; written only by `metrics_snapshot.php`, throttled to ≤ 1/agent/60 s. **Never treat `presence` as real-time truth.** |
-| **Liveness** | Prefer `last_seen_at`. It survives a real-time backend outage; `presence` may not. |
+| **Liveness** | Prefer `last_seen_at`. It survives a real-time backend outage; `presence` may not. **(2026-07-28: Mission Control consumes both, and its own mapping doc treats `last_seen_at` as the driver — consistent.)** |
 | **Timestamps** | UTC, always. |
 | **Inventory snapshot** | The `inventory` table holds a per-agent JSON snapshot (`data_json`), refreshed on a cadence — it is a **snapshot, not a live query**, and may be stale or absent for a new agent. |
-| **Job status** | `ENUM('queued','running','done','error','expired')`. `expired` means the job was swept, **not** that it failed on the endpoint. |
-| **Completeness / pagination** | **UNKNOWN — no read API exists yet.** For direct DB reads, the consumer sets its own paging. When the signed summary API is built, pagination and completeness semantics must be defined **in that API**, not improvised by the consumer. |
+| **Job status** | `ENUM('queued','running','done','error','expired')`. `expired` means the job was swept, **not** that it failed on the endpoint. **(2026-07-28: Mission Control filters `= 'error'` only — `expired` is not consumed. Correct.)** |
+| **Alert status** | `ENUM('open','acked','resolved')`. Mission Control reads **`open` only** — an operator **ack** hides the alert from Mission Control entirely. Recorded semantic: acknowledgement is currently a Milepost-only signal. |
+| **Completeness / pagination** | Direct DB reads: the consumer sets its own paging (Mission Control caps each read at 500 rows and flags incompleteness). When the signed summary API is built, pagination and completeness semantics must be defined **in that API**, not improvised by the consumer. |
 
 ### 6.1 Authenticated operator source-navigation contract
 
@@ -169,43 +177,119 @@ no Milepost API token, SSO identity, write permission, command path, or autonomo
 
 ---
 
-## 7. THE CONTROLLED DEPENDENCY — what is missing and who must supply it
+## 7. THE FIELD MAP — completed 2026-07-28
 
-**The field map below is empty. It will stay empty until the artifacts are supplied.** Phase 1A will not fill
-it by inspecting Mission Control (forbidden) or by guessing (forbidden).
+**Completed from Mission Control's own repository evidence**, made readable by the 2026-07-28 ban lift:
+`app/Adapters/DatabaseReadMilepostCoreAdapter.php` (the actual reads), `config/services.php` (the deployed,
+env-overridable table/column mapping — defaults shown below), and `docs/milepost-real-schema-mapping.md`
+(Mission Control's own record, Sprints 1.0.1 + 1.7.1). Every mapped column was cross-verified present in the
+live production schema (`information_schema`, 2026-07-28). Nothing below is inferred.
 
-### 7.1 Not supplied / not found
+### 7.1 Artifact status (was: not supplied)
 
 | Required artifact | Status |
 |---|---|
-| **`milepost_schema_only_20260707.sql.sql`** | **NOT FOUND.** Searched the entire `Businesses` directory tree on this workstation. It does not exist here. |
-| **A sanitized, field-only Mission Control read contract** — the exact tables/columns Mission Control's read-only connection actually selects | **NOT SUPPLIED.** |
-| **Sanitized adapter test mappings / summaries** (Mary, Frankie, or Billy) | **NOT SUPPLIED.** |
-| **The DB grant actually held by the Mission Control read user** (privilege list + table scope, no credentials) | **NOT SUPPLIED.** Without it, Milepost cannot know which schema changes are safe. |
+| **`milepost_schema_only_20260707.sql.sql`** | **SUPERSEDED.** Never found, and no longer needed: consumed columns were verified directly against the live production `information_schema` — stronger evidence than a stale dump. |
+| **A sanitized, field-only Mission Control read contract** | **SUPPLIED — from source.** The adapter and deployed mapping config ARE the field list (§7.3). |
+| **Sanitized adapter test mappings / summaries** (Mary, Frankie, or Billy) | **NOT NEEDED.** The adapter source was read directly. |
+| **The DB grant actually held by the Mission Control read user** | **SUPPLIED (2026-07-28, `SHOW GRANTS`).** User host-pinned to the Mission Control server IP; `USAGE` on `*.*` plus **`SELECT` only** on the Milepost database — **database-wide table scope**. The grant proves read-only at the privilege level (no `INSERT`/`UPDATE`/`DELETE` anywhere). It does not narrow table scope; see the §3 enforcement note. |
 
-### 7.2 Exactly what Frankie must provide
+### 7.2 The §5 attribution question — resolved
 
-1. **`milepost_schema_only_20260707.sql.sql`** — placed somewhere readable (schema only; it must contain **no
-   data rows** and no credentials).
-2. **A field-only list** of what Mission Control reads, in this shape — no values, no connection strings:
-   ```
-   table            column              used_for
-   ---------------  ------------------  ------------------------------------
-   agents           id                  device identity / join key
-   agents           …                   …
-   ```
-3. **The read user's grants**, e.g. the sanitized output of `SHOW GRANTS FOR '<mc_read_user>'@'<host>';` with
-   the username/host redacted — I need the **privilege list and table scope**, nothing else.
-4. **A decision** on the §5 open question: how a device with `site_id IS NULL` / `group_id IS NULL` is
-   attributed to a Mission Control Business.
+Recorded at §5: client attribution is `agents.client_id` direct; `NULL`-client devices are invisible to
+Mission Control; site is display partitioning only.
 
-### 7.3 Field map — TO BE COMPLETED (deliberately empty)
+### 7.3 Field map — POPULATED
 
-| Table | Column | Type | Nullable | Read by MC? | Used for | Notes |
-|---|---|---|---|---|---|---|
-| *(blocked — awaiting §7.2 artifacts)* | | | | | | |
+Actual adapter reads per the deployed mapping (env-overridable; defaults shown). Columns that exist in
+production but are **not** consumed are noted per table.
 
-**No rows will be added to this table from inference.**
+**`clients`** — full client list.
+
+| Column | Type | Nullable | Used for |
+|---|---|---|---|
+| `id` | int unsigned | NO | client identity → MC `external_client_key` |
+| `name` | varchar(128) | NO | client display name |
+
+*Not consumed:* `notes`, `created_at`. MC's optional `slug` / `support_tier` mappings have no such columns and read as `NULL` by design.
+
+**`sites`** — per-client site list.
+
+| Column | Type | Nullable | Used for |
+|---|---|---|---|
+| `id` | int unsigned | NO | site identity → MC `external_site_key` |
+| `client_id` | int unsigned | NO | client scoping filter |
+| `name` | varchar(128) | NO | site display name (endpoint metadata) |
+
+*Not consumed:* `created_at`.
+
+**`agents`** — endpoint inventory; also the enrollments signal source (same table, `enrolled_at` window).
+
+| Column | Type | Nullable | Used for |
+|---|---|---|---|
+| `id` | int unsigned | NO | join key for `jobs` / `alerts` reads |
+| `client_id` | int unsigned | **YES** | client attribution filter (§5) |
+| `site_id` | int unsigned | **YES** | site partition filter |
+| `agent_uid` | char(36) | NO | endpoint identity → MC `external_endpoint_key` |
+| `display_name` | varchar(128) | NO | display name (primary) |
+| `hostname` | varchar(128) | NO | display name (fallback) |
+| `os_name` | varchar(128) | NO | OS metadata. MC's `endpoint_kind` maps here but is treated as **not reliable role provenance** (`endpoint_kind_reliable` default false — Milepost has no device-role column) |
+| `os_version` | varchar(64) | NO | OS metadata |
+| `agent_version` | varchar(32) | NO | agent version metadata |
+| `enrolled_at` | datetime | NO | new-endpoint signals (≤ `MILEPOST_SYNC_MAX_EVENT_AGE_HOURS`, default 72 h) |
+| `last_seen_at` | datetime | YES | liveness/stale interpretation — the authoritative liveness signal (G7) |
+| `presence` | enum('online','stale','offline') | NO | status interpretation (G6 eventual-consistency caveat applies; the three-value shape is within MC's assumption) |
+| `is_archived` | tinyint(1) | NO | exclusion predicate — MC filters out `is_archived = 1`, matching every Milepost read path |
+
+*Not consumed:* `group_id`, `site` (legacy string), `tags`, `policy_etag`, `auth_token_hash`, `last_user`, `public_ip`, `local_ip`, `target_version`, `rt_*`, `rustdesk_*`, `heartbeat_secs`.
+
+**`jobs`** — failed command/script signals only.
+
+| Column | Type | Nullable | Used for |
+|---|---|---|---|
+| `id` | int unsigned | NO | signal identity → MC `source_event_key` |
+| `agent_id` | int unsigned | NO | join to `agents.id` |
+| `status` | enum('queued','running','done','error','expired') | NO | filter: **`= 'error'` only** |
+| `job_type` | enum (14 values) | NO | signal title ("‹type› failed on ‹endpoint›") |
+| `exit_code` | int | YES | signal detail |
+| `output` | mediumtext | YES | sanitized + truncated 240-char summary only; full output is never stored (§3 honored) |
+| `created_at` | datetime | NO | mapped, not selected by current adapter queries |
+| `picked_at` | datetime | YES | mapped, not selected |
+| `finished_at` | datetime | YES | signal timestamp (`occurred_at`) + 72 h window filter |
+
+*Not consumed:* `created_by`, `payload`, `queued_at`, `delivered_via`, `tool_action_id`.
+
+**`alerts`** — open-alert signals only.
+
+| Column | Type | Nullable | Used for |
+|---|---|---|---|
+| `id` | bigint unsigned | NO | signal identity → MC `source_event_key` |
+| `agent_id` | int unsigned | NO | join to `agents.id` |
+| `rule_key` | varchar(80) | NO | preserved as `alert_rule` |
+| `metric_key` | varchar(40) | NO | preserved as `alert_metric`; canonicalized to `alert_subtype` (offline detection uses the metric only, never titles/messages) |
+| `instance` | varchar(64) | NO | preserved as `alert_instance` |
+| `severity` | enum('info','warning','critical') | NO | bucketing: `critical` → Critical, `warning` → Needs Attention Today, other → Watch |
+| `status` | enum('open','acked','resolved') | NO | filter: **`= 'open'` only** (see §6 alert-status semantic) |
+| `message` | varchar(255) | NO | tag-stripped, whitespace-normalized, escaped on render |
+| `opened_at` | datetime | NO | signal timing |
+| `updated_at` | datetime | NO | ordering (`latest`) |
+| `resolved_at` | datetime | YES | signal lifecycle |
+
+*Not consumed:* `compare_op`, `threshold`, `trigger_value`, `last_val`, `acked_at`, `acked_by`.
+
+**`inventory`** — **NOT consumed.** `agent_id`, `data_json`, `updated_at` exist; documented as future read-only enrichment, field selection TBD.
+
+### 7.4 Value semantics Mission Control depends on (meanings Milepost must not change)
+
+| Semantic | Dependency |
+|---|---|
+| `jobs.status = 'error'` | the only failed-command state Mission Control reads |
+| `alerts.status = 'open'` | the only alert state Mission Control reads |
+| `alerts.severity` ∈ `critical` / `warning` | drives Mission Control's Critical / Needs Attention buckets |
+| `agents.presence` ∈ `online` / `stale` / `offline` | assumed value shape for status interpretation |
+| `agents.is_archived = 1` | sole exclusion predicate |
+| All timestamps UTC | parsed directly (G4) |
+| 72 h default event window | `MILEPOST_SYNC_MAX_EVENT_AGE_HOURS` bounds enrollment + failed-command signals |
 
 ---
 
@@ -214,11 +298,14 @@ it by inspecting Mission Control (forbidden) or by guessing (forbidden).
 Because a **live read-only Mission Control connection already exists**, Milepost must treat the following as a
 **breaking change to an external consumer**, requiring Mary + Frankie sign-off:
 
-- Renaming or dropping any column in `agents`, `clients`, `sites`, `device_groups`, or `inventory`.
-- Changing the meaning of `is_archived`, `presence`, `last_seen_at`, or any `jobs.status` enum value.
+- Renaming, dropping, or retyping any **consumed** column per §7.3: `clients.id`/`name`; `sites.id`/`client_id`/`name`;
+  the thirteen consumed `agents` columns; the consumed `jobs` columns; the consumed `alerts` columns.
+- Changing the meaning of `is_archived`, `presence`, `last_seen_at`, `jobs.status = 'error'`,
+  `alerts.status = 'open'`, or the `alerts.severity` value set (§7.4).
 - Changing timestamp semantics (e.g. away from UTC).
 - Tightening or loosening the Mission Control read user's grants.
+- Granting Mission Control visibility into any §3 never-expose field.
 
-**Until the field map in §7.3 is supplied, Milepost cannot know which columns are safe to change.** That is
-itself a live risk, and it is the single strongest reason to complete this contract before any further schema
-work.
+Columns **not** consumed (e.g. `agents.group_id`, `device_groups.*`, `jobs.payload`, `clients.notes`,
+`inventory.*`) are safe to change under the ordinary Milepost process — but re-check §7.3 on every schema PR:
+this map is only as fresh as its last verification date (2026-07-28).
