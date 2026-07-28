@@ -122,7 +122,7 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `2026-07-22_user_email.sql` migration applied founder-executed after a users-table backup and the
 > reset flow verified end-to-end) is now **historical**.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The round-20 batch
+> The round-20 batch
 > (PRs #137–#141 — security-hardening batch (self-update trust anchor, RBAC, security headers, svc
 > query-signing); LAN discovery + Wake-on-LAN with agent 1.7.0; the WoL device-page follow-up; LAN
 > push-deploy with agent 1.8.0; and the sticky canary-opt-in incident fix) advanced production to
@@ -135,9 +135,24 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `2026-07-23_lan_deploy.sql` additive migrations were applied and verified; the 1.7.0 and 1.8.0
 > template MSIs were hand-placed and SHA-256-verified byte-identical; `config.php` was edited by staged
 > lint-checked scripts for the agent_update targets/pins and the LAN gates; and the four stale
-> canary-opt-in flags behind the incident were cleared — all satisfied.) **The next production
-> deployment must therefore use
-> `expected_current_sha=ec861b49e67b4f5515344a9c476dbc56156f882a`.**
+> canary-opt-in flags behind the incident were cleared — all satisfied.) The round-20 batch is now
+> **historical**, as are the two 2026-07-22 evening releases that followed it —
+> `2b9a5531c8fcd0fa655ae7abc4f271409ac52ddd` (PRs #142 + #144 — 8 West ID SSO + config fix; deploy backup
+> `20260722T192833Z`) and `973bc1d799ea365b6b378101d446503bfb40e866` (PR #145 — suite settings sync: theme +
+> avatar follow the 8 West ID token claims; deploy backup `20260722T201811Z`), recorded 2026-07-27 from the
+> receiver's deploy-state evidence.
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The Phase 4A.7–4A.9
+> release `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (PR #146 — approval coverage roll-up, assistant
+> activation bound to the version-bound approval gate, computed production readiness) advanced production on
+> 2026-07-27 (deploy backup `20260728T015051Z`; the remote production state file was read directly and
+> reports this SHA). The same protected run applied the Phase 4A.8 migration `phase4a8_assistant_enum`
+> (receipt `20260728T015047Z`, verification `ok`; full database backup
+> `milepost-dbbackup-20260728T015047Z-….sql` with its SHA-256 recorded on the receipt; the applied
+> artifact's executable-section SHA-256 is byte-identical to the repository-pinned value in
+> `tests/repo/deploy_migration.test.js`). `config.php` was untouched by the workflow and no rollback
+> occurred. **The next production deployment must therefore use
+> `expected_current_sha=8a5a4fab73d7404dd9feb50167b376aaf38877e6`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
