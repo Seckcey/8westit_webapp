@@ -19,6 +19,7 @@ changes nothing. Classifications follow `docs/ORIGINAL_ROADMAP_CAPABILITY_BASELI
 | LAN discovery (agent subnet scans, Network page, WoL) | round-20 (agent 1.7.0) | 7.3 |
 | macOS presence channel (one-liner enrollment) | Phase 7 slice 7.1b stage 1 | 7.1 |
 | Per-client executive report (read-only, operator-side) | `client_report.php` (Phase 8.2 slice 1) | 8.2 |
+| **Safe Harbor help desk** (tickets, SLAs, time, email intake) | `safeharbor.8westit.com` — live, same host + conventions (§3) | 8.1 |
 | Authenticode-signed agent + immutable delivery | Phase 1C/1D | 6, 7 |
 
 ## 2. Phase-by-phase fit
@@ -35,8 +36,9 @@ autonomous at first).
 monitoring).** macOS presence is live; LAN discovery is the direct 7.3 foundation (discovered nodes already
 land on the Network page). Linux agents and MDM are greenfield and stay out of the Phase-6 critical path.
 
-**Phase 8 — Service Operations (8.1 ticketing/time/SLA, 8.2 client portal + QBRs).** See §3 — the one
-deliberate design decision.
+**Phase 8 — Service Operations (8.1 ticketing/time/SLA, 8.2 client portal + QBRs).** See §3 — **the 8.1
+help desk already exists as Safe Harbor** (`https://safeharbor.8westit.com`, same host, same conventions);
+the open question is the Milepost↔Safe Harbor integration contract, not a greenfield build.
 
 **Phase 9 — AI Copilot (9.1 NL fleet queries, 9.2 agentic chaining, 9.3 predictive, 9.4 auto-docs).** The
 safety rails are deliberately built first: the assistant is approval-bound (4A.8), the tool registry is
@@ -45,28 +47,43 @@ the safe surfaces a copilot may reason over. 9.2's "chain governed tools with ap
 approval gate + job model; 9.1 needs a safe query planner over those read models — never raw SQL from a
 model.
 
-## 3. The Phase 8 ticketing decision (founder decision required)
+## 3. Phase 8 ticketing: it already exists — Safe Harbor (verified 2026-07-27)
 
-8.1 (help desk/ticketing, alert-created tickets, time tracking, SLAs) is the one **UNBUILT** capability
-with no existing slice. Everything it needs already has a home:
+**The 8.1 help desk is NOT unbuilt — it is Safe Harbor** (`https://safeharbor.8westit.com`, "Part of the
+8 West IT Total Business Suite"), a separate plain-PHP + MySQL app on the same EC2 host
+(`/srv/8west/apps/safeharbor/current`) built **with the exact conventions of Milepost** (same layout, vhost
+shape, bootstrap style, "Milepost parity" mailer). Verified live surface: ticket queue (⌘K palette, same
+keyboard model), ticket detail/threads, **SLA auto-set from client tier** (`sla_info`), **time tracking**
+(timer + suggested entries), clients + contacts, team management, **email-to-ticket intake** (1-min
+Microsoft Graph poll + IMAP fallback, with threading + confirmations), outbound mail queue, 8 West ID SSO
+seam, and tenant-scoped schema. The capability baseline's "8.1 UNBUILT" was scoped to Milepost ("no
+Milepost service-operations implementation") and predates this inventory; reclassifying 8.1 with
+Safe Harbor as its evidence is a founder docs decision.
 
-- **Ticket↔alert linkage**: alerts already carry the lifecycle (open/acked/resolved); an alert-created
-  ticket references the alert id and inherits its device/client attribution. Ticket status changes never
-  mutate the alert — the alert engine stays the single source of truth for alert state.
-- **Ticket timeline**: the Phase 1.6 unified event shape (`lib/activity_events.php`) is the display model;
-  ticket events become another ranked source in the same merge, not a parallel shape.
-- **Notifications**: ticket assignment/SLA warnings reuse the existing outbox (email/Slack/Teams/webhook) —
-  no new delivery machinery.
-- **Time tracking & SLA fields**: new tables own them (`tickets`, `ticket_notes`/`ticket_time`, SLA policy
-  keys resolved through the 1F policy engine so SLAs can differ per client/site/group/device).
-- **Boundary (hard rule preserved)**: tickets are **operator-facing** and live in Milepost. The branded
-  **customer** portal (8.2's second half) is Mission Control territory — customers never see Milepost
-  pages, and Mission Control's access stays read-only. The future integration path is the Phase 1.5
-  scoped-token `/api/v1` surface (its own approval-gated sprint), never a Milepost write permission.
-  `client_report.php` already produces the 8.2 report data operator-side; scheduled QBR delivery is a
-  later bounded slice.
+**The real 8.1 gap is one integration: alert-created tickets** (the Phase 8 KPI — "percentage of tickets
+auto-created from telemetry"). Two bounded paths:
 
-Nothing in 8.1 requires new agent code, new real-time infrastructure, or any Mission Control change.
+- **Path A — mailbox intake (zero new code, provable now).** Safe Harbor already turns inbound mail into
+  threaded tickets; Milepost's alert outbox already sends email/webhooks. Pointing a Milepost alert
+  channel at the Safe Harbor intake mailbox makes alerts become tickets with **no code change on either
+  side**. Trade-offs: attribution is whatever the email carries; no structured device/deep-link fields; no
+  idempotency key (a retried alert could open a duplicate).
+- **Path B — signed structured intake (a bounded sprint, approval-gated).** A Safe Harbor `api/svc/*`
+  endpoint (HMAC service-signed, Milepost parity) that Milepost's alert engine calls on alert open/resolve
+  with structured fields (client/device attribution, rule key, severity, deep links, portal-minted
+  idempotency key). Proper attribution, dedupe, and auto-close on resolve; requires new code + security
+  review on both sides and its own release.
+
+Path A can validate the workflow and the KPI today; Path B is the durable contract. They do not conflict —
+A is a config posture, B replaces it when shipped.
+
+**Boundary (hard rules preserved).** Tickets stay operator-facing: Milepost never gains customer logins,
+Safe Harbor remains a separate product (not Mission Control — the do-not-access rules for Mission Control
+are untouched and unreferenced here), and Mission Control's read-only Milepost contract is unchanged. The
+branded **customer** portal half of 8.2 remains a suite-level founder decision (Safe Harbor tenancy vs
+Mission Control), and any cross-product API is its own approval-gated sprint — never a Milepost write
+permission into another product's database. `client_report.php` already produces the 8.2 report data
+operator-side; scheduled QBR delivery is a later bounded slice.
 
 ## 4. The Phase-6-readiness critical path (dependency order)
 
@@ -81,4 +98,6 @@ Nothing in 8.1 requires new agent code, new real-time infrastructure, or any Mis
    Mission Control integration will use.
 
 Items 2–5 complete the honest "ready to begin Phase 6" state. Phases 1–5 remaining PARTIAL scope continues
-in the roadmap's priority order in parallel.
+in the roadmap's priority order in parallel. **In parallel, Phase 8.1 begins as the Safe Harbor
+integration (§3), not a build**: Path A needs only an outbox-channel decision (zero code); Path B (signed
+structured intake) is its own approval-gated sprint.
