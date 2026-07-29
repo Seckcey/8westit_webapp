@@ -1,0 +1,73 @@
+# Phase 6 Build 6.0a — Script-Signal Alerts
+
+**Status: implemented; production proof pending (2026-07-29).** Founder-requested, specced in
+`docs/PHASE_6_KICKOFF.md` §3 (build 6.0a). The loop: **a scheduled script finds a problem → an alert
+opens → the Phase 8.1 pipeline turns it into a Safeharbor ticket → a later clean run resolves the
+alert and the ticket closes.** 8.1 already carries open/resolve to Safeharbor; the 4A approval gate
+was exercised in R1 the same night. This build adds only the Milepost-side span: turning a script's
+finding into an alert.
+
+## 1. The marker convention
+
+A script signals a finding by printing a line beginning `MP-ALERT:` — the rest of the line is the
+alert message (trimmed, bounded at 500 chars; an empty message falls back to a fixed literal). A
+completed run with **no marker line means healthy**. Leading whitespace is tolerated; every other
+line is ignored, so human-readable output is unchanged. One marker, no severity grammar in v1 —
+findings open as `warning`. The first signal source is the ready-made **Diagnostics — Pending reboot
+check** (`diag_pending_reboot` in `portal/lib/script_catalog.php`), which prints the marker next to
+its existing human line when a reboot is pending.
+
+## 2. Attribution
+
+`cron/script_dispatch.php` writes one row into **`script_dispatch_links`** (job_id → schedule_id,
+script_id, agent_id) per dispatched job, inside the same guarded transaction as the job insert
+(Phase 4A.4 approval context). The link is advisory: a missing pre-migration table is caught and
+never breaks dispatch. `tool_action_id` is NOT used — it stays the governed quick-action link.
+Migration: `portal/db/migrations/2026-07-29_phase6a_script_signal.sql` (additive, `IF NOT EXISTS`,
+no foreign keys — the svc_outbox precedent; applied manually per its header, not via the protected
+migration harness, which stays reserved for non-additive changes).
+
+## 3. The completion hook
+
+Both job-result endpoints — `portal/public/api/jobs.php` (poll) and
+`portal/public/api/svc/job_result.php` (realtime) — call
+`script_signal_handle_completion($pdo, $jobId, $agentId, $status, $output)` **after** the result
+write, inside a defensive `is_file` + try/catch wrapper (the tool_invocations precedent): signal
+evaluation can never break the result write, in either path.
+
+The handler (`portal/lib/script_signal.php`):
+
+- **No attribution row → no-op** (manual "Run saved script" jobs and quick actions are unaffected).
+- **Errored run → inert.** An error is neither a finding nor an all-clear; alert state is untouched.
+- **Finding, nothing open → open**, mirroring the threshold engine exactly:
+  `alert_insert` (rule_key `script_signal`, metric_key `script#<id>`, instance `schedule#<id>`,
+  severity `warning`) → `alert_enqueue('open')` → `svc_notify_alert_event('opened')`.
+- **Finding, already open (or acked) → refresh only**: message + last_val update. A refresh is NOT a
+  genuine lifecycle transition — no re-page, no svc event (the threshold engine's steady-state
+  branch). No duplicate alerts, no duplicate Safeharbor tickets.
+- **Clean run, alert open → resolve**: `alert_resolve` → `alert_enqueue('resolve')` →
+  `svc_notify_alert_event('resolved')` — which 8.1 carries to Safeharbor as the ticket's
+  provenance/close line.
+- Only `alert_insert`/`alert_resolve` write alerts (Phase 2.3.2 guard); the library contains no
+  direct `INSERT INTO alerts`. svc emission stays DEFAULT OFF (`svc.enabled`) everywhere else.
+
+## 4. Version-bound approval interaction (unchanged)
+
+Scripts remain version-bound: adding the marker line to a saved script bumps its version and makes
+its approval stale — the schedule it feeds cannot run until the new revision is approved (one click
+under the post-R1 popup flow). Schedules still require the master gate + their own approval. This
+build adds no page, form, POST action, or enablement path.
+
+## 5. Tests and guards
+
+- Hermetic PHP suite `portal/tests/script_signal_test.php` (CI-wired): marker contract, attribution
+  gating, error-run inertness, open-once/refresh/resolve choreography, and a throwing-PDO case
+  proving the hook can never break the result write. DB-free: stubs + capture double.
+- Repo guard `tests/repo/phase6a_script_signal.test.js` pins every contract above.
+
+## 6. Production application record
+
+- Migration applied: **pending** (manual, per the file header).
+- Live proof: **pending** — reboot diagnostic scheduled on the dogfood workstation (8WV-FRANKIE,
+  agent 4): finding → alert → Safeharbor ticket; post-reboot clean run → resolve → ticket close.
+  Evidence lands here when captured.

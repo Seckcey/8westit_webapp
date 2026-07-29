@@ -204,3 +204,29 @@ remains a master-gated, approval-gated release; no CLAUDE.md kill-switch is flip
 
 **Merge, migration application, deployment, approval, and activation remain five separate decisions.** None of
 them is taken by this sprint, and completing any one of them never implies the next.
+
+## 6. Production evidence — first supervised approval (Phase 6 gate R1, 2026-07-29 UTC)
+
+The machinery was exercised end-to-end in production by the founder (user id 1), closing the Phase 6
+readiness-gate item R1 (`docs/PHASE_6_KICKOFF.md` §2). Append-only `automation_approval_decisions`:
+
+| id | subject | decision | decided_at (UTC) |
+|----|---------|----------|------------------|
+| 1 | assistant/1 | approved | 2026-07-29 05:51:44 |
+| 2 | script/13 ("Diagnostics — Pending reboot check") | approved | 2026-07-29 05:52:26 |
+| 3 | schedule/1 ("Test", device agent 4, 15-min interval) | approved | 2026-07-29 07:35:41 |
+| 4 | script/13 | rejected | 2026-07-29 09:20:08 |
+
+- **Enable + run:** schedule 1 enabled ~07:38; the dispatcher fired it **08:00:01**; the agent
+  (8WV-FRANKIE) picked it up **08:00:18** (job #66, delivered via poll), exit code 0, output
+  `REBOOT PENDING. Reasons: Component Based Servicing; Pending file renames` — a true finding on the
+  founder workstation, visible in the device Console and in `script_schedules.last_run_at`.
+- **Revoke + refuse:** decision 4 (reject) flipped the enabled schedule to On-but-blocked — the
+  fail-closed effective state — and the founder deleted the schedule. Separately, two pre-approval
+  enable attempts that night were refused by the server-side gate with the production-approval
+  banner: the gate refused activation before approval **and** refused dispatch after revocation.
+- **UX fallout (founder directives, shipped the same night, separate commits):** type-to-confirm was
+  removed from every approve/reject at every risk level in favor of plain "Are you sure?" popups
+  (main `9d88b82`; the reject still requires a free-text reason for the audit trail), and the
+  Automatic Fixes hub became collapse-by-default with a section-nav row (main `075492b`, tile
+  summaries `5c63d47`). The version-bound machinery above is unchanged by both.

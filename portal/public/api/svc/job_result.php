@@ -45,6 +45,13 @@ if (!$already) {
         );
         $inv->execute([$status === 'error' ? 'error' : 'done', $jobId]);
     } catch (Throwable $e) { /* tool tables optional / not migrated */ }
+
+    // Phase 6.0a — script-signal alerts (the poll result path does the same in api/jobs.php).
+    // Defensive + idempotent — must never break the result write.
+    try {
+        $sigLib = __DIR__ . '/../../../lib/script_signal.php';
+        if (is_file($sigLib)) { require_once $sigLib; script_signal_handle_completion(db(), $jobId, $agentId, $status, $output); }
+    } catch (Throwable $e) { /* signal evaluation must never break the result write */ }
 }
 
 json_out(['ok' => true, 'already' => $already]);

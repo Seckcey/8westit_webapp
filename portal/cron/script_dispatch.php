@@ -86,6 +86,14 @@ try {
             foreach ($agents as $aid) {
                 $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
+                // Phase 6.0a — attribution for script-signal alerts: record which schedule + script this
+                // dispatched job serves, in the SAME transaction, so the completion hook can turn the run's
+                // output into an alert (and via Phase 8.1 a Safeharbor ticket). A missing pre-migration
+                // table must never break dispatch — the link is advisory, the job is the work.
+                try {
+                    $ctx['pdo']->prepare('INSERT INTO script_dispatch_links (job_id, schedule_id, script_id, agent_id) VALUES (?,?,?,?)')
+                             ->execute([(int)($enq['job_id'] ?? 0), (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
+                } catch (Throwable $e) { /* attribution unavailable (pre-migration): dispatch is unaffected */ }
                 $made++;
             }
             if ($made < 1) return ['ok' => false, 'reason' => 'skipped'];                                  // no job created → never fired

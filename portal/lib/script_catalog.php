@@ -316,7 +316,7 @@ PS,
             'key' => 'diag_pending_reboot', 'category' => 'diagnostics',
             'name' => 'Diagnostics — Pending reboot check',
             'language' => 'powershell', 'risk_level' => 'low',
-            'description' => 'Read-only: checks the standard registry indicators (CBS RebootPending, Windows Update RebootRequired, pending file renames, pending computer rename) and reports whether a reboot is pending. Reads only; never reboots.',
+            'description' => 'Read-only: checks the standard registry indicators (CBS RebootPending, Windows Update RebootRequired, pending file renames, pending computer rename) and reports whether a reboot is pending. Reads only; never reboots. When run on a schedule, a pending reboot prints the MP-ALERT: marker, which opens an alert (and via Phase 8.1 a Safeharbor ticket) until a clean run resolves it.',
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 $reasons = @()
@@ -326,7 +326,7 @@ if (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -N
 $an = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName').ComputerName
 $cn = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName
 if ($an -and $cn -and $an -ne $cn) { $reasons += "Computer rename ($an -> $cn)" }
-if ($reasons) { "REBOOT PENDING. Reasons: $($reasons -join '; ')"; exit 0 }
+if ($reasons) { "REBOOT PENDING. Reasons: $($reasons -join '; ')"; "MP-ALERT: Reboot pending — $($reasons -join '; ')"; exit 0 }
 "No reboot pending."
 exit 0
 PS,

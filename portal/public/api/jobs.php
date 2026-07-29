@@ -110,6 +110,13 @@ if ($method === 'POST') {
         )->execute([$status === 'error' ? 'error' : 'done', $jobId]);
     } catch (Throwable $e) { /* tool tables optional / not migrated */ }
 
+    // Phase 6.0a — script-signal alerts: a scheduled-script run's output may open/resolve an alert
+    // (and via Phase 8.1, a Safeharbor ticket). Defensive + idempotent — must never break the write.
+    try {
+        $sigLib = __DIR__ . '/../../lib/script_signal.php';
+        if (is_file($sigLib)) { require_once $sigLib; script_signal_handle_completion($pdo, $jobId, (int)$agent['id'], $status, $output); }
+    } catch (Throwable $e) { /* signal evaluation must never break the job result write */ }
+
     json_out(['ok' => true]);
 }
 
