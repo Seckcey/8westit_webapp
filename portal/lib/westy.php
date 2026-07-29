@@ -86,9 +86,11 @@ function westy_bubble_render(): void
     ?>
 <div id="westy-root" data-csrf="<?= e(csrf_token()) ?>">
   <button type="button" id="westy-bubble" aria-expanded="false" aria-controls="westy-panel"
-          title="Ask Westy — Milepost helper">W</button>
+          aria-label="Ask Westy — Milepost helper"
+          title="Ask Westy — Milepost helper"><img src="assets/img/westy-avatar.png?v=<?= e($ver) ?>" alt="Westy" width="56" height="56"></button>
   <section id="westy-panel" hidden aria-label="Chat with Westy">
     <header class="westy-head">
+      <img class="westy-head-avatar" src="assets/img/westy-avatar.png?v=<?= e($ver) ?>" alt="" width="28" height="28">
       <b>Westy</b><span class="westy-sub">Milepost helper · advises, never acts</span>
       <button type="button" id="westy-close" aria-label="Close chat">&times;</button>
     </header>
