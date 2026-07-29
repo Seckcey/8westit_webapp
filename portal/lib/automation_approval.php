@@ -239,7 +239,7 @@ function automation_approval_refusal(string $bucket): string
 {
     switch ($bucket) {
         case 'stale':
-            return 'This item changed since it was last approved. An administrator must approve the exact current revision on the Automation Approvals page before it can be turned on.';
+            return 'This was changed after it was approved, so its approval expired for safety. Open the Approvals page (top menu), approve the current version, then turn it on.';
         case 'missing_reference':
             return 'This item or its referenced script is missing, so it cannot be turned on.';
         case 'storage_unavailable':
@@ -247,7 +247,7 @@ function automation_approval_refusal(string $bucket): string
         case 'malformed':
             return 'This item could not be validated for approval, so turning it on is refused.';
         default: // approval_blocked
-            return "This item's current revision is not production-approved. An administrator must approve the exact current revision on the Automation Approvals page before it can be turned on.";
+            return 'This needs approval before it can run. Open the Approvals page (top menu) and click Approve, then turn it on.';
     }
 }
 

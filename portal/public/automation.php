@@ -86,7 +86,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$tpl) { $_SESSION['mp_flash'] = ['err', 'Unknown playbook.']; }
             else {
                 $r = script_save(0, $tpl['name'], $tpl['desc'], $tpl['language'], $tpl['body'], (int)$user['id']);
-                if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library.']; }
+                if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library. Next: approve it on the Approvals page (top menu), then set its schedule in the Scheduled tasks tile.']; }
                 else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
             }
         }
@@ -157,9 +157,15 @@ $approvalStateOf = static function (string $kind, int $id): string {
         ? (string)$info['state']
         : automation_approval_effective_state((string)$info['state'], (string)$info['script_state']);
 };
-$approvalBadge = static function (string $state): string {
+$approvalBadge = static function (string $state) use ($isAdmin): string {
     $cls = $state === MP_APPROVAL_APPROVED ? 'tag-st-resolved' : ($state === MP_APPROVAL_REJECTED ? 'tag-st-open' : 'tag-st-acked');
-    return '<span class="tag ' . e($cls) . '" title="Version-bound production approval (effective: this item + its referenced script)">' . e('approval: ' . automation_approval_label($state)) . '</span>';
+    $badge = '<span class="tag ' . e($cls) . '" title="Version-bound production approval (effective: this item + its referenced script)">' . e('approval: ' . automation_approval_label($state)) . '</span>';
+    // UX sweep (founder directive 2026-07-29): a state message is a dead end unless it tells you the next
+    // click — anything not Approved links straight to the page where an admin fixes it (one click there).
+    if ($state !== MP_APPROVAL_APPROVED && $isAdmin) {
+        return '<a href="automation_approvals.php" title="Needs approval before it can run — click to open the Approvals page" style="text-decoration:none">' . $badge . '</a>';
+    }
+    return $badge;
 };
 
 layout_header('Automatic Fixes', $user);
