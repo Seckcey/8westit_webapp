@@ -243,6 +243,13 @@ function layout_footer(): void
     ?>
 </main>
 <footer class="foot">Milepost · an 8 West IT product · <?= date('Y') ?></footer>
+<?php
+    // Phase 6 build 6.0c — Westy chat bubble on every authed page. The renderer fails closed (emits
+    // nothing) when signed out, for a non-internal role, or when the assistant is not configured.
+    $__mpWesty = __DIR__ . '/westy.php';
+    if (is_file($__mpWesty)) { require_once $__mpWesty; westy_bubble_render(); }
+    unset($__mpWesty);
+?>
 <script src="assets/js/analytics.js?v=<?= MP_ASSET_VER ?>"></script>
 <script src="assets/js/app.js?v=<?= MP_ASSET_VER ?>"></script>
 </body>
