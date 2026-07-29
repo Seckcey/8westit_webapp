@@ -33,6 +33,11 @@ html[data-theme="dark"]{
   }
 }
 *{box-sizing:border-box}
+/* Global reset: the HTML `hidden` attribute must always win. Author rules like
+   `.rule-editor-row label{display:flex}` outrank the UA `[hidden]{display:none}` rule, which left
+   conditional form fields (e.g. schedule recurrence options) visible when they should hide.
+   Founder directive 2026-07-29: fields that do not apply to the current selection must disappear. */
+[hidden]{display:none !important}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   color:var(--ink);background:var(--bg-light);font-size:15px;line-height:1.5;
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
