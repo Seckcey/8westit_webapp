@@ -262,13 +262,18 @@ PS,
             'key' => 'diag_disk_space', 'category' => 'diagnostics',
             'name' => 'Diagnostics — Disk space usage report',
             'language' => 'powershell', 'risk_level' => 'low',
-            'description' => 'Read-only: per-volume usage plus the 15 largest first-level folders under C:\ (and their sizes), and common space hogs (temp, update cache, recycle bin, shadow storage). Bounded scan; changes nothing.',
+            'description' => 'Read-only: per-volume usage plus the 15 largest first-level folders under C:\ (and their sizes), and common space hogs (temp, update cache, recycle bin, shadow storage). Bounded scan; changes nothing. When run on a schedule, any fixed volume over 10 GB with under 10% free prints the MP-ALERT: marker, which opens an alert (and via Phase 8.1 a Safeharbor ticket) until a clean run resolves it.',
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 "=== Volumes ==="
 Get-Volume | Where-Object DriveLetter | ForEach-Object {
   "{0}: {1,8:N1} GB free / {2,8:N1} GB ({3:N0}% free)" -f $_.DriveLetter, ($_.SizeRemaining/1GB), ($_.Size/1GB), (100*$_.SizeRemaining/[math]::Max(1,$_.Size))
 }
+$low = @(Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' -and $_.Size -gt 10GB } | ForEach-Object {
+  $pct = 100*$_.SizeRemaining/[math]::Max(1,$_.Size)
+  if ($pct -lt 10) { "{0}: {1:N1}% free ({2:N1} GB of {3:N0} GB)" -f $_.DriveLetter, $pct, ($_.SizeRemaining/1GB), ($_.Size/1GB) }
+})
+if ($low.Count -gt 0) { "LOW DISK SPACE: $($low -join '; ')"; "MP-ALERT: Low disk space — $($low -join '; ')" }
 "=== Largest top-level folders on C:\ ==="
 Get-ChildItem 'C:\' -Directory -Force | ForEach-Object {
   $sz = (Get-ChildItem $_.FullName -Recurse -Force -File | Measure-Object -Sum Length).Sum
@@ -335,13 +340,19 @@ PS,
             'key' => 'diag_eventlog_errors', 'category' => 'diagnostics',
             'name' => 'Diagnostics — Event log error summary (24h)',
             'language' => 'powershell', 'risk_level' => 'low',
-            'description' => 'Read-only: summarizes Error and Critical events from the System and Application logs over the last 24 hours, grouped by source, with the 10 most recent messages.',
+            'description' => 'Read-only: summarizes Error and Critical events from the System and Application logs over the last 24 hours, grouped by source, with the 10 most recent messages. When run on a schedule, any Critical event, or 25+ Error/Critical events in 24h, prints the MP-ALERT: marker, which opens an alert (and via Phase 8.1 a Safeharbor ticket) until a clean run resolves it.',
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 $since = (Get-Date).AddHours(-24)
 $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System','Application'; Level = 1,2; StartTime = $since }
 if (-not $ev) { "No Error/Critical events in System/Application in the last 24 hours."; exit 0 }
 "Total Error/Critical events (24h): $($ev.Count)"
+$crit = @($ev | Where-Object { $_.Level -eq 1 }).Count
+if ($crit -ge 1 -or $ev.Count -ge 25) {
+  $top = ($ev | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 1).Name
+  "SIGNAL THRESHOLD REACHED: $crit Critical / $($ev.Count) Error+Critical in 24h (top source: $top)"
+  "MP-ALERT: Event log errors — $crit Critical, $($ev.Count) total in 24h (top source: $top)"
+}
 "=== By source ==="
 $ev | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 10 | ForEach-Object { "{0,5}  {1}" -f $_.Count, $_.Name }
 "=== 10 most recent ==="
