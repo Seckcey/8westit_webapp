@@ -15,9 +15,9 @@
  * body (usage is visible without storing content).
  */
 declare(strict_types=1);
-require_once __DIR__ . '/../lib/auth.php';    // current_user()/csrf_check() live here
-require_once __DIR__ . '/../lib/ai.php';
-require_once __DIR__ . '/../lib/westy.php';
+require_once __DIR__ . '/../../lib/auth.php';    // current_user()/csrf_check() live here (api/ is TWO levels below portal/)
+require_once __DIR__ . '/../../lib/ai.php';
+require_once __DIR__ . '/../../lib/westy.php';
 enforce_https();
 
 $user = current_user();

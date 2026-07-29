@@ -66,7 +66,9 @@ function westy_chat_schema(): array
 function westy_bubble_render(): void
 {
     if (!function_exists('current_user') || !function_exists('csrf_token') || !function_exists('e')) return;
-    if (!function_exists('ai_enabled')) return;
+    // NOTE: there must be NO early return on function_exists('ai_enabled') here — ai.php is NOT loaded on
+    // most pages, so that check is false everywhere but the Assistant page and the bubble would silently
+    // never render (the 2026-07-29 ghost). The defensive load below must run BEFORE the AI gate.
     $u = current_user();
     if (!is_array($u)) return;
     $role = (string)($u['role'] ?? '');

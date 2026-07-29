@@ -69,6 +69,27 @@ test('the bubble hangs off the shared layout footer and fails closed', () => {
   assert.match(LIB, /require_once \$__mpAi/, 'ai.php is loaded defensively — most pages never pull it in');
 });
 
+test('regression 2026-07-29: no early return before the defensive ai.php load (the invisible-bubble ghost)', () => {
+  // Field-found: a stray `if (!function_exists('ai_enabled')) return;` sat BEFORE the defensive load, so
+  // on every page that had not already pulled in ai.php (i.e. every page but the Assistant page) the
+  // bubble silently never rendered — while automation.php rendered it fine. Pin the exact ghost out.
+  assert.ok(
+    !LIB.includes("if (!function_exists('ai_enabled')) return;"),
+    'the ghost line must never come back: ai_enabled is undefined on most pages until the defensive load');
+  assert.ok(
+    LIB.indexOf('require_once $__mpAi') < LIB.indexOf("|| !ai_enabled()) return;"),
+    'the defensive ai.php load must run BEFORE the AI-configured gate');
+});
+
+test('regression 2026-07-29: endpoint requires reach lib/ from TWO levels down (api/)', () => {
+  // assistant_chat.php lives at portal/public/api/ — '../lib/' resolves to portal/public/lib (missing),
+  // which 500'd the endpoint on first contact. The correct relative root is '../../lib/'.
+  for (const lib of ['auth.php', 'ai.php', 'westy.php']) {
+    assert.ok(EP.includes(`require_once __DIR__ . '/../../lib/${lib}';`), `endpoint must require ../../lib/${lib}`);
+  }
+  assert.ok(!EP.includes("require_once __DIR__ . '/../lib/"), 'the one-level-up lib path must never come back');
+});
+
 test('the hermetic suite exists, is CI-wired, and pins the grounding', () => {
   const suite = read('portal/tests/westy_chat_test.php');
   assert.match(suite, /HERMETIC and DB-FREE/, 'suite is hermetic');
