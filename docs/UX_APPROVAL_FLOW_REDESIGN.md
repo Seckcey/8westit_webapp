@@ -63,22 +63,21 @@ Banned from operator copy: "unreviewed", "stale", "production-approved at the cu
 
 ### 3.3 Confirmation proportional to consequence
 
-**Founder decision, 2026-07-29: remove type-to-confirm from every Approve, at every risk level.**
-Frankie's words: "we have to remove the 'Type exact phrase' guard. Its too much." Approving your
-own platform's work should never be a typing test.
+**Founder decision, 2026-07-29 (final): remove type-to-confirm everywhere — Approve AND Reject, every
+risk level.** Frankie's directive after the phrase check rejected correct entries twice in one night:
+"Get rid of that gate. Its too much and not needed. A simple pop up asking 'Are you sure' is plenty."
 
-- **Approve** (any risk): one click. CSRF + fresh review token per render; a failed attempt
-  re-renders with a fresh token instead of a dead end. **No typed phrase, no exceptions.**
-  For high-risk scripts the proportionality moves to *what you see before the click*: the script
-  body, target scope, and risk badge render directly above the button (they already do — the
-  redesign makes the checklist force a scroll past them), plus a plain-language consequence line
-  on the button itself ("Approving lets this run on 1 device").
-- **Reject**: type-to-confirm stays — this is the one remaining speed bump. Reject is the
-  destructive direction (it blocks running schedules mid-cycle), so it keeps the typed phrase
-  `REJECT CURRENT REVISION`. Flagged revertible: if the founder objects in review, this falls
-  back to one click too.
-- Review tokens stop expiring into silent failure: while the page is open, the token refreshes via
-  the normal page lifecycle; an expired token produces an inline retry, never a lost click.
+**SHIPPED ahead of this spec** (main @ `9d88b82`, deployed to production 2026-07-29 ~08:55 UTC):
+- Both decision forms on `automation_approvals.php` now confirm with a plain browser
+  `Are you sure?` popup; the `confirm_phrase` input and its server-side check are gone.
+- Reject keeps a **required free-text reason** (audit trail — a sentence, not a typing test).
+- The real boundary is unchanged and stays server-side: admin-only, CSRF, single-use review tokens,
+  server-recomputed fingerprints, append-only decisions, no activation path on the page.
+- Guards + docs updated in the same commit per house precedent (4A.4 guard pins the popups and the
+  absence of `confirm_phrase`; mobile-UX guard green).
+
+What remains for the UX-1 slice on top of that: the checklist layout (§3.1), the plain-language label
+map (§3.2), and the refusal deep-links (§3.4) — the typing gates are already dead.
 
 ### 3.4 Every refusal points at its fix (backlog #8, folded in)
 
