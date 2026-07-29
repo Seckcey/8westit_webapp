@@ -15,9 +15,10 @@ slice done; CIS baselines, report packs, framework mappings unbuilt).
   Verified end-to-end in production: open → ticket created; resolve → provenance line; re-fire → new
   ticket; replayed delivery → dedupe, no duplicate. The platform-fit doc's "in parallel, Phase 8.1
   begins" note is superseded — the critical path below is now the only thing between us and Phase 6.
-- **The 4A approval machinery is DONE** (2026-07-27: 4A.7/4A.8/4A.9, migration applied) with **zero
-  approvals granted** — the posture is armed, not active. No security automation may run until the gate
-  is exercised for real (R1).
+- **The 4A approval machinery is DONE** (2026-07-27: 4A.7/4A.8/4A.9, migration applied) and **now
+  exercised** — R1 closed 2026-07-29 with the full approve → run → revoke → refuse cycle in production
+  (see §2). The posture is armed and proven, and two founder UX directives shipped the same night
+  (popup confirmations; collapsible hub).
 - Every load-bearing foundation Phase 6 consumes already exists: governed job model + RT-first dispatch,
   version-bound approval gate, policy engine, unified activity-event shape, alert lifecycle that now
   reaches Safe Harbor, governed quick-action registry with kill switches, signed agent delivery.
@@ -29,16 +30,29 @@ state. Each is bounded; none may expand.
 
 ### R1 — First supervised approval (OPERATIONAL, founder; no code)
 
-The gate machinery has never been exercised end-to-end. Before any Phase 6 code exists, prove the human
-half works:
+**CLOSED 2026-07-29 (UTC, production, founder account).** The human half works; the full cycle was
+exercised live:
 
-1. In the admin UI, approve **one script revision** and **the assistant revision** (version-bound).
-2. Enable **one approved schedule** on a dogfood device; watch it run under the approval.
-3. Revoke one approval; watch the schedule refuse (fail-closed).
-4. Capture evidence (approval rows, run rows, refusal line) into the Phase 4A doc's evidence section.
+- **Approvals recorded** (append-only `automation_approval_decisions`): assistant/1 approved 05:51:44;
+  script/13 ("Diagnostics — Pending reboot check") approved 05:52:26; schedule/1 approved 07:35:41.
+- **Enable + run**: schedule "Test" (script 13, device agent 4 "8WV-FRANKIE", 15-min interval) enabled
+  ~07:38; the dispatcher ran it **08:00:01** → job #66 picked up **08:00:18**, exit 0, output
+  `REBOOT PENDING. Reasons: Component Based Servicing; Pending file renames` — a true finding on the
+  founder workstation, visible in the device Console.
+- **Revoke + refuse**: script/13 **rejected 09:20:08** → the schedule became On-but-blocked
+  (fail-closed); the founder deleted it. Separately, two pre-approval enable attempts earlier that
+  night were refused by the server-side gate with the production-approval banner — fail-closed in
+  both directions.
+- **UX fallout (founder directives, shipped same night):** type-to-confirm removed everywhere → plain
+  "Are you sure?" popups (main `9d88b82`); Automatic Fixes hub sections collapse-by-default with a
+  section-nav row (main `075492b`). Full evidence: `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`
+  evidence section.
 
-**Accepts when:** approve → run → revoke → refuse is demonstrated in production and recorded. No code
-change is permitted in this item; if the machinery misbehaves, that is a 4A bug sprint, not Phase 6 scope.
+**Accepts when:** approve → run → revoke → refuse is demonstrated in production and recorded. **Met.**
+
+### R1b — Script-signal alerts (CODE; founder-requested first build; not a gate item)
+
+*The detailed row lives in §3 as build 6.0a; it depends on nothing below and starts immediately.*
 
 ### R2 — Activity-event convergence (CODE; completes 1.6)
 
@@ -89,6 +103,38 @@ second founder pass before any implementation sprint is scheduled.
 
 Ordered. Every slice ships OFF; every action path is approval-bound; sensing before control, always.
 
+### 6.0a — Script-signal alerts: scheduled findings become Safe Harbor tickets (FIRST BUILD; founder-requested 2026-07-29)
+
+The loop the founder reached for tonight and could not find — because it did not exist: **a scheduled
+script finds a problem → an alert opens → the 8.1 pipeline turns it into a Safe Harbor ticket → a
+later clean run resolves the alert and the ticket closes.** 8.1 already carries open/resolve events to
+Safe Harbor (verified: open → ticket; resolve → provenance line), and the 4A gate is now exercised
+(R1). The only missing span is Milepost-side: turning a script's finding into an alert. This slice is
+the reference loop every 6.1/6.2 sensor later rides ("agent samples → signals → alerts → tickets").
+
+**Scope (bounded):**
+
+- **Marker convention:** a script signals a finding by printing a line beginning `MP-ALERT:` (the rest
+  of the line is the alert message). A completed run with no marker line means healthy. One marker,
+  no severity grammar in v1 (findings open as `warning`; mapping to script risk metadata is a later
+  slice).
+- **Attribution:** the scheduled-script dispatcher records which (schedule, script, agent) each
+  dispatched job serves, so a completed job's output is attributed without parsing or guessing.
+- **Pure evaluator** `script_signal_eval(output) → finding|null` with a hermetic suite; the completion
+  hook opens via `alert_insert` / resolves via `alert_resolve` (rule_key `script_signal`, instance
+  bound to the schedule id) — the only alert writers, per the 2.3.2 guard.
+- **Dedupe + auto-close:** while the alert is open, repeat findings refresh it rather than duplicating
+  (existing `alert_insert` semantics; the 8.1 intake keys idempotency on it). A clean completion
+  resolves, which 8.1 carries to Safe Harbor as the ticket's provenance/close line.
+- **First signal source:** the ready-made "Diagnostics — Pending reboot check" script gains the marker
+  line (its edit bumps the version; one-click re-approval under the post-R1 popup flow).
+- **Out of scope:** event-driven fixes as signal sources, severity grammar, per-script thresholds,
+  customer-facing wording in Safe Harbor (8.2 scope).
+
+**Accepts when:** in production, the reboot diagnostic on a dogfood device (8WV-FRANKIE) opens an
+alert that becomes a Safe Harbor ticket, and a clean run after reboot resolves it with the ticket's
+provenance line — hermetic suite + repo guards green throughout.
+
 ### 6.1a — AV/EDR posture telemetry (sensing only)
 
 Defender/third-party AV posture as ordinary metric samples via the proven ServiceWatch template
@@ -138,7 +184,9 @@ sensors (6.1a template) feeding the same reports.
 
 ## 5. Definition of "Phase 6 has begun"
 
-R1 evidence recorded + R2/R3 merged and deployed + R4 design approved. At that point 6.1a schedules
-itself as the first Phase 6 code sprint, and this document's §3 rows convert into per-slice specs in
-the usual way (one bounded PR each: doc + code + hermetic suite + repo guard, ships OFF, founder
-acceptance to enable).
+~~R1 evidence recorded~~ **(done 2026-07-29)** + R2/R3 merged and deployed + R4 design approved. At
+that point 6.1a schedules itself as the first security-sensor sprint, and this document's §3 rows
+convert into per-slice specs in the usual way (one bounded PR each: doc + code + hermetic suite +
+repo guard, ships OFF, founder acceptance to enable). **Build 6.0a (script-signal alerts) runs ahead
+of R2–R4 by founder directive** — it rides already-proven foundations (exercised 4A gate, 8.1
+pipeline, alert lifecycle) and is the reference loop the later sensors copy.
