@@ -42,8 +42,9 @@ generated scripts stay separately approval-bound downstream.
   `ai_generate`/`ai_analyze` audit row (refused with 403). The `save` action stores already-produced text and
   never invokes AI, so it is not an assistant activation.
 - **Approvals page** (`portal/public/automation_approvals.php`): the assistant appears as a fourth approval
-  subject with the SAME token/badge/history/decision UI — typed `APPROVE CURRENT REVISION` /
-  `REJECT CURRENT REVISION` phrases, server-recomputed fingerprint, append-only recording through the
+  subject with the SAME token/badge/history/decision UI — plain "Are you sure?" popup confirmation (founder
+  decision 2026-07-29 — typed phrases removed everywhere), server-recomputed fingerprint, append-only
+  recording through the
   Phase 4A.4 layer. While approval storage is absent or pre-4A.8, assistant decisions cannot be recorded and
   the gate refuses use (unreviewed / storage-unavailable is never `approved`).
 

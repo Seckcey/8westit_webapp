@@ -122,8 +122,9 @@ This sprint adds those mechanics and **turns nothing on**.
   HTTPS + session boundary. GET renders the current approval posture and the append-only decision history;
   POST supports only **approve** or **reject** of the exact current revision. It is CSRF-protected, uses
   Post/Redirect/Get, issues no JavaScript network request, and has no master-switch, enable/disable,
-  execution, history-delete/edit, AI, or job-creation control. Approval requires the typed phrase
-  `APPROVE CURRENT REVISION`; rejection requires `REJECT CURRENT REVISION` and a non-empty reason.
+  execution, history-delete/edit, AI, or job-creation control. Confirmation is a plain browser
+  "Are you sure?" popup on each decision form (founder decision 2026-07-29 — typed phrases removed
+  everywhere); rejection additionally requires a non-empty reason.
   **The decision is bound to the exact revision the administrator was shown, not to whatever is current at
   POST.** When a subject is rendered for review, GET builds **one internally-consistent review context** — the
   current subject row, the current referenced-script row, the canonical fingerprint, the subject/script states,
