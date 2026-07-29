@@ -116,7 +116,7 @@ $pdo->columnQueue = [false];   // no open alert
 script_signal_handle_completion($pdo, 10, 5, 'done', "REBOOT PENDING. Reasons: CBS\nMP-ALERT: Reboot pending — CBS");
 $c = $GLOBALS['calls'];
 t('L: a new finding inserts the alert with the signal identity',
-    ($c[0] ?? null) === ['insert', 5, 'script_signal', 'script#13', 'schedule#7', 'warning', 'ge', 1.0, 1.0, 'Reboot pending — CBS']);
+    ($c[0] ?? null) === ['insert', 5, 'script_signal', 'script#13', 'schedule#7', 'warning', 'gte', 1.0, 1.0, 'Reboot pending — CBS']);
 t('M: open choreography = insert → enqueue(open) → svc(opened)',
     ($c[1] ?? null) === ['enqueue', 555, 'open'] && ($c[2] ?? null) === ['svc', 555, 'opened'] && count($c) === 3);
 

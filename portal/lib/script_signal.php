@@ -86,7 +86,7 @@ function script_signal_handle_completion(PDO $pdo, int $jobId, int $agentId, str
                 return;
             }
             $id = alert_insert($pdo, $agentId, 'script_signal', 'script#' . (int)$link['script_id'], $inst,
-                               'warning', 'ge', 1.0, 1.0, mb_substr($finding, 0, 255), $now);
+                               'warning', 'gte', 1.0, 1.0, mb_substr($finding, 0, 255), $now);
             if ($id > 0) {
                 alert_enqueue($pdo, $id, 'open', [], $dep);
                 if (function_exists('svc_notify_alert_event')) svc_notify_alert_event($pdo, $id, 'opened');

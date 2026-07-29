@@ -91,6 +91,10 @@ test('alert-lifecycle discipline: only-writers, genuine transitions only, errore
   assert.match(LIB, /status IN \('open','acked'\)/, 'an open OR acked alert dedupes (refresh, never a duplicate)');
   assert.match(LIB, /Refresh only — mirrors the threshold engine's steady-state branch/,
     'the refresh path must be documented as a non-transition');
+  // Regression — prod job 71 (2026-07-29) proved 'ge' is NOT a valid alerts.compare_op enum value
+  // (valid: gt/lt/gte/lte/eq); the strict-mode INSERT failed and the defensive catch swallowed the open.
+  assert.match(LIB, /'warning', 'gte', 1\.0, 1\.0/, 'compare_op must be the valid enum value gte');
+  assert.doesNotMatch(LIB, /'ge', 1\.0/, "'ge' is not in the compare_op enum and must never return");
 });
 
 test('the migration is additive-only and self-documenting', () => {
