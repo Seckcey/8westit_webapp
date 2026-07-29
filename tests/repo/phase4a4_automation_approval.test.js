@@ -448,16 +448,21 @@ test('the pure activation guard blocks a live-item approval, and the success cop
 
 /* ── 7. The admin approval page contract. ─────────────────────────────────────────────────────────── */
 
-test('the approval page is admin-only, CSRF+PRG, typed-phrase, server-side-fingerprint, append-only, no activation', () => {
+test('the approval page is admin-only, CSRF+PRG, confirm-popup, server-side-fingerprint, append-only, no activation', () => {
   const code = stripPhpComments(PAGE);
   assert.match(code, /require_admin\s*\(/, 'the page must be admin-only');
   assert.match(code, /enforce_https\s*\(/, 'the page must enforce HTTPS');
   assert.match(code, /csrf_check\s*\(/, 'POST must be CSRF-checked');
   // Post/Redirect/Get.
   assert.match(code, /header\('Location: automation_approvals\.php'\)/, 'must Post/Redirect/Get');
-  // Typed confirmation phrases enforced server-side.
-  assert.match(PAGE, /APPROVE CURRENT REVISION/, 'approval must require the exact typed phrase');
-  assert.match(PAGE, /REJECT CURRENT REVISION/, 'rejection must require the exact typed phrase');
+  // Confirmation is a plain browser "Are you sure?" popup on each decision form (founder decision
+  // 2026-07-29 — typed phrases removed everywhere). The typed-phrase input and its server-side check
+  // must be gone; the real boundary stays server-side (CSRF + single-use review token + recomputed
+  // fingerprint), never the popup.
+  assert.match(PAGE, /onsubmit="return confirm\('Approve this exact revision\?/, 'approve must use a plain Are-you-sure popup');
+  assert.match(PAGE, /onsubmit="return confirm\('Reject this exact revision\?/, 'reject must use a plain Are-you-sure popup');
+  assert.doesNotMatch(PAGE, /confirm_phrase/, 'the typed-phrase input must be gone from the markup');
+  assert.doesNotMatch(code, /\$phrase/, 'the server must no longer check a typed phrase');
   // Only approve/reject; NO master/enable/toggle/execution/history-mutation/AI/job control.
   assert.match(code, /automation_approval_record\(/, 'the only mutation is recording an approve/reject decision');
   for (const forbidden of [/schedule_set_enabled\s*\(/, /automation_set_enabled\s*\(/, /mp_set_row_enabled\s*\(/,
