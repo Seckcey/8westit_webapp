@@ -632,3 +632,6 @@ details.mp-collapse > summary.mp-collapse-sum::before {
 }
 details.mp-collapse[open] > summary.mp-collapse-sum::before { transform: rotate(90deg); }
 details.mp-collapse > summary.mp-collapse-sum h3 { display: inline; }
+
+/* One-line tile summaries on collapsed hub sections (founder directive 2026-07-29). */
+details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }

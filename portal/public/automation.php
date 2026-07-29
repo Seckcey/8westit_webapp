@@ -173,7 +173,7 @@ layout_header('Automatic Fixes', $user);
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <details class="mp-panel is-info mp-collapse" id="sec-readiness" aria-label="Phase 4 production-readiness">
-  <summary class="mp-collapse-sum"><span class="mp-panel-title"><?= e(!empty($readiness['production_ready']) ? 'Phase 4A readiness — approval coverage complete; production use remains a separate release decision' : 'Phase 4A readiness — automation is not yet approved for production') ?></span></summary>
+  <summary class="mp-collapse-sum"><span class="mp-panel-title"><?= e(!empty($readiness['production_ready']) ? 'Phase 4A readiness — approval coverage complete; production use remains a separate release decision' : 'Phase 4A readiness — automation is not yet approved for production') ?></span> <span class="muted small mp-tile-sum">— the full safety report. Open it if something looks wrong.</span></summary>
   <div class="mp-panel-sub"><?= e($readiness['summary']) ?></div>
   <?php if (!empty($readiness['readiness_reasons'])): ?>
   <ul class="mp-panel-sub muted small" style="margin:4px 0 0 18px">
@@ -243,7 +243,7 @@ layout_header('Automatic Fixes', $user);
 </details>
 
 <details class="card mp-collapse" id="sec-scripts">
-  <summary class="card-head mp-collapse-sum"><h3>Reusable repair scripts</h3></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Reusable repair scripts</h3> <span class="muted small mp-tile-sum">— your saved fixes. Add, edit, or delete them here.</span></summary>
   <div style="display:flex;justify-content:flex-end">
     <!-- Explorer-style view menu (UX sweep #3). Display-only: it toggles data-view / reorders
          existing rows client-side; the persisted choice is localStorage 'mp-lib-view'. -->
@@ -312,7 +312,7 @@ layout_header('Automatic Fixes', $user);
 </details>
 
 <details class="card mp-collapse" id="sec-sched">
-  <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3> <span class="muted small mp-tile-sum">— alarm clocks. Run a saved fix on a timer.</span></summary>
   <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are shown in UTC. Runs automatically in the background.</p>
   <?php if (!$schedules): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks yet.</div>
@@ -405,7 +405,7 @@ layout_header('Automatic Fixes', $user);
 </details>
 
 <details class="card mp-collapse" id="sec-auto">
-  <summary class="card-head mp-collapse-sum"><h3>Automatic fixes triggered by alerts</h3></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Automatic fixes triggered by alerts</h3> <span class="muted small mp-tile-sum">— smoke-alarm reactions. Run a fix when an alert fires.</span></summary>
   <p class="muted small">When an alert matches your conditions, Milepost runs a repair script on the affected computer automatically. Safety limits keep it from running too often. Runs automatically in the background.</p>
   <?php if (!$automations): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes yet.</div>
@@ -485,7 +485,7 @@ layout_header('Automatic Fixes', $user);
 </details>
 
 <details class="card mp-collapse" id="sec-activity">
-  <summary class="card-head mp-collapse-sum"><h3>Recent activity</h3></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Recent activity</h3> <span class="muted small mp-tile-sum">— what ran, and what happened.</span></summary>
   <p class="muted small">A history of automatic fixes that have run, most recent first.</p>
   <?php $runs = automation_recent_runs(30); if (!$runs): ?>
     <p class="muted small">No automatic fixes have run yet.</p>
@@ -508,7 +508,7 @@ layout_header('Automatic Fixes', $user);
 </details>
 
 <details class="card mp-collapse" id="sec-playbooks">
-  <summary class="card-head mp-collapse-sum"><h3>Ready-made fixes</h3></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Ready-made fixes</h3> <span class="muted small mp-tile-sum">— fixes we built for you. Save one to use it.</span></summary>
   <p class="muted small">Ready-to-use fixes for common problems. Save one to reuse it — then run it on demand, on a schedule, or automatically when an alert happens.</p>
   <table class="grid mini">
     <thead><tr><th>Fix</th><th>What it does</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
