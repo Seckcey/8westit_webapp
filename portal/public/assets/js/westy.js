@@ -61,7 +61,10 @@
       body: body.toString(),
       credentials: 'same-origin'
     }).then(function (r) {
-      return r.json().then(function (j) { return { http: r.status, j: j }; });
+      // A deliberate error answer (e.g. a 502 when the provider hiccups) is JSON, but an edge/proxy
+      // error page is not — a non-JSON reply means "answered but unavailable", NEVER "you are offline".
+      return r.json().then(function (j) { return { http: r.status, j: j }; },
+        function () { return { http: r.status, j: null }; });
     }).then(function (res) {
       thinking.remove();
       if (res.http === 200 && res.j && res.j.ok && res.j.reply) {

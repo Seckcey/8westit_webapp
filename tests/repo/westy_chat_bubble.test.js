@@ -102,6 +102,18 @@ test('Westy has his own face: bubble + panel show the mascot avatar, never a bar
   assert.match(read('portal/public/assets/css/app.css'), /#westy-bubble img/, 'the avatar gets sticker styling, not a text glyph');
 });
 
+test('honest errors: a non-JSON error reply reads as "unavailable", never as "offline"', () => {
+  // Field-found 2026-07-29: a deliberate 502 (provider hiccup) reached the browser wrapped in a
+  // non-JSON error page, r.json() threw, and Westy blamed the user's connection — wrong and scary.
+  // The JS must parse-fallback to a null payload so the honest 'unavailable, try again' line shows;
+  // 'could not reach Milepost' is reserved for true fetch-level failures (the .catch branch).
+  assert.match(JS, /function \(\) \{ return \{ http: r\.status, j: null \}; \}/,
+    'a non-JSON reply must degrade to j:null (server answered but unavailable)');
+  assert.match(JS, /try again in a minute/, 'the unavailable message survives for error answers');
+  assert.match(JS, /\.catch\(function \(\) \{[\s\S]{0,200}could not reach Milepost/,
+    'the offline message must live ONLY in the fetch-failure catch');
+});
+
 test('the hermetic suite exists, is CI-wired, and pins the grounding', () => {
   const suite = read('portal/tests/westy_chat_test.php');
   assert.match(suite, /HERMETIC and DB-FREE/, 'suite is hermetic');
