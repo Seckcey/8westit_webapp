@@ -618,3 +618,17 @@ div.mp-sticky-actions{padding:12px 0;border-top:1px solid var(--line)}
 .lan-net-head{flex-wrap:wrap}
 .lan-deploy-form{width:100%;margin:4px 0 6px;padding:10px 12px;background:var(--mist);border-radius:var(--r-md);gap:10px}
 .lan-deploy-form select{max-width:220px}
+
+/* UX sweep — collapsible hub sections (founder directive 2026-07-29): the Automatic Fixes hub's
+   sections stay collapsed until clicked; the section-nav row opens + jumps to them (data-open). */
+details.mp-collapse > summary.mp-collapse-sum { cursor: pointer; list-style: none; }
+details.mp-collapse > summary.mp-collapse-sum::-webkit-details-marker { display: none; }
+details.mp-collapse > summary.mp-collapse-sum::before {
+  content: '\25B8'; /* ▸ */
+  display: inline-block;
+  margin-right: 8px;
+  color: var(--muted, #8a8f98);
+  transition: transform .15s ease;
+}
+details.mp-collapse[open] > summary.mp-collapse-sum::before { transform: rotate(90deg); }
+details.mp-collapse > summary.mp-collapse-sum h3 { display: inline; }

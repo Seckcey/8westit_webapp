@@ -199,9 +199,12 @@ test('the snapshot helper performs no database, network, or external call', () =
 
 /* ── 3. The page renders a read-only readiness panel and changes nothing ──────────────────────────── */
 
-/** Isolate the readiness panel block: <section class="mp-panel is-info" ...> ... </section>. */
+/** Isolate the readiness panel block. The panel wrapper became a collapsed-by-default <details> in the
+    2026-07-29 UX sweep (founder directive: hub sections stay collapsed until clicked) — the panel's
+    read-only content and inertness contract are unchanged, so match either wrapper. */
 function readinessBlock() {
-  const m = PAGE.match(/<section class="mp-panel is-info"[\s\S]*?<\/section>/);
+  const m = PAGE.match(/<details class="mp-panel is-info mp-collapse"[\s\S]*?<\/details>/)
+    || PAGE.match(/<section class="mp-panel is-info"[\s\S]*?<\/section>/);
   assert.ok(m, 'the read-only readiness panel (mp-panel is-info) must be present');
   return m[0];
 }

@@ -167,10 +167,13 @@ layout_header('Automatic Fixes', $user);
 <div class="page-head"><h2>Automatic Fixes</h2></div>
 <p class="page-sub">Saved scripts, scheduled tasks, and automatic fixes — nothing runs until an administrator turns it on.</p>
 <div class="seg" style="margin-bottom:12px"><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_catalog.php">Script catalog</a><?php endif; ?></div>
+<!-- UX sweep (founder directive 2026-07-29): the hub's sections stay collapsed until clicked; this row
+     jumps to a section and opens it (see the data-open handler in this page's script block). -->
+<div class="seg mp-sectionnav" style="margin-bottom:12px" role="group" aria-label="Jump to a section on this page"><a class="seg-btn" href="#sec-readiness" data-open="sec-readiness">Readiness</a><a class="seg-btn" href="#sec-scripts" data-open="sec-scripts">Repair scripts</a><a class="seg-btn" href="#sec-sched" data-open="sec-sched">Scheduled tasks</a><a class="seg-btn" href="#sec-auto" data-open="sec-auto">Alert-triggered fixes</a><a class="seg-btn" href="#sec-activity" data-open="sec-activity">Recent activity</a><a class="seg-btn" href="#sec-playbooks" data-open="sec-playbooks">Ready-made fixes</a></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
-<section class="mp-panel is-info" aria-label="Phase 4 production-readiness">
-  <div class="mp-panel-title"><?= e(!empty($readiness['production_ready']) ? 'Phase 4A readiness — approval coverage complete; production use remains a separate release decision' : 'Phase 4A readiness — automation is not yet approved for production') ?></div>
+<details class="mp-panel is-info mp-collapse" id="sec-readiness" aria-label="Phase 4 production-readiness">
+  <summary class="mp-collapse-sum"><span class="mp-panel-title"><?= e(!empty($readiness['production_ready']) ? 'Phase 4A readiness — approval coverage complete; production use remains a separate release decision' : 'Phase 4A readiness — automation is not yet approved for production') ?></span></summary>
   <div class="mp-panel-sub"><?= e($readiness['summary']) ?></div>
   <?php if (!empty($readiness['readiness_reasons'])): ?>
   <ul class="mp-panel-sub muted small" style="margin:4px 0 0 18px">
@@ -215,7 +218,7 @@ layout_header('Automatic Fixes', $user);
     </table>
     <div class="mp-panel-sub"><?= e('Coverage reporting only: "Approved" is one prerequisite among several. It does not mean anything is turned on, runnable, or production-ready.') ?></div>
   <?php endif; ?>
-</section>
+</details>
 
 <div class="mp-panel is-warn" aria-label="Automation activation status">
   <div class="mp-panel-title"><span class="tag <?= $eventGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Event-driven fixes: <?= $eventGateOn ? 'On' : 'Off' ?></span> <span class="tag <?= $schedGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Scheduled tasks: <?= $schedGateOn ? 'On' : 'Off' ?></span></div>
@@ -239,8 +242,9 @@ layout_header('Automatic Fixes', $user);
 </div>
 </details>
 
-<section class="card">
-  <div class="card-head"><h3>Reusable repair scripts</h3>
+<details class="card mp-collapse" id="sec-scripts">
+  <summary class="card-head mp-collapse-sum"><h3>Reusable repair scripts</h3></summary>
+  <div style="display:flex;justify-content:flex-end">
     <!-- Explorer-style view menu (UX sweep #3). Display-only: it toggles data-view / reorders
          existing rows client-side; the persisted choice is localStorage 'mp-lib-view'. -->
     <div class="seg mp-viewmenu" data-viewmenu role="group" aria-label="Library view">
@@ -305,10 +309,10 @@ layout_header('Automatic Fixes', $user);
   </form>
   </details>
   <?php endif; ?>
-</section>
+</details>
 
-<section class="card">
-  <div class="card-head"><h3>Scheduled tasks</h3></div>
+<details class="card mp-collapse" id="sec-sched">
+  <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3></summary>
   <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are shown in UTC. Runs automatically in the background.</p>
   <?php if (!$schedules): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks yet.</div>
@@ -398,10 +402,10 @@ layout_header('Automatic Fixes', $user);
   <?php elseif ($isAdmin): ?>
     <p class="muted small">Add a repair script above first, then you can schedule it.</p>
   <?php endif; ?>
-</section>
+</details>
 
-<section class="card">
-  <div class="card-head"><h3>Automatic fixes triggered by alerts</h3></div>
+<details class="card mp-collapse" id="sec-auto">
+  <summary class="card-head mp-collapse-sum"><h3>Automatic fixes triggered by alerts</h3></summary>
   <p class="muted small">When an alert matches your conditions, Milepost runs a repair script on the affected computer automatically. Safety limits keep it from running too often. Runs automatically in the background.</p>
   <?php if (!$automations): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes yet.</div>
@@ -478,10 +482,10 @@ layout_header('Automatic Fixes', $user);
   </form>
   </details>
   <?php elseif ($isAdmin): ?><p class="muted small">Add a repair script (or a ready-made fix below) first, then create an automatic fix.</p><?php endif; ?>
-</section>
+</details>
 
-<section class="card">
-  <div class="card-head"><h3>Recent activity</h3></div>
+<details class="card mp-collapse" id="sec-activity">
+  <summary class="card-head mp-collapse-sum"><h3>Recent activity</h3></summary>
   <p class="muted small">A history of automatic fixes that have run, most recent first.</p>
   <?php $runs = automation_recent_runs(30); if (!$runs): ?>
     <p class="muted small">No automatic fixes have run yet.</p>
@@ -501,10 +505,10 @@ layout_header('Automatic Fixes', $user);
       </tbody>
     </table>
   <?php endif; ?>
-</section>
+</details>
 
-<section class="card">
-  <div class="card-head"><h3>Ready-made fixes</h3></div>
+<details class="card mp-collapse" id="sec-playbooks">
+  <summary class="card-head mp-collapse-sum"><h3>Ready-made fixes</h3></summary>
   <p class="muted small">Ready-to-use fixes for common problems. Save one to reuse it — then run it on demand, on a schedule, or automatically when an alert happens.</p>
   <table class="grid mini">
     <thead><tr><th>Fix</th><th>What it does</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -520,10 +524,13 @@ layout_header('Automatic Fixes', $user);
     <?php endforeach; ?>
     </tbody>
   </table>
-</section>
+</details>
 
 <script>
 var SCOPES = <?= json_encode($scopes, JSON_UNESCAPED_SLASHES) ?>;
+/* UX sweep (founder directive 2026-07-29): section-nav links open their collapsed section before the
+   browser jumps to it. Display-only — no state, no network. */
+document.addEventListener('click',function(ev){var t=ev.target;var a=t&&t.closest?t.closest('[data-open]'):null;if(!a)return;var d=document.getElementById(a.getAttribute('data-open'));if(d&&d.tagName==='DETAILS')d.open=true;});
 function scOpts(t){return {client:SCOPES.clients,site:SCOPES.sites,group:SCOPES.groups,device:SCOPES.agents}[t]||[];}
 function scFillTarget(sel){var t=document.getElementById('sc-scope-type').value,w=document.getElementById('sc-target-wrap'),s=document.getElementById('sc-scope-id');if(t==='global'){w.hidden=true;return;}w.hidden=false;s.innerHTML='';scOpts(t).forEach(function(o){var op=document.createElement('option');op.value=o.id;op.textContent=o.name;s.appendChild(op);});if(sel)s.value=sel;}
 function scToggle(){var r=document.getElementById('sc-rec').value;document.getElementById('sc-time-wrap').hidden=(r==='interval');document.getElementById('sc-dow-wrap').hidden=(r!=='weekly');document.getElementById('sc-int-wrap').hidden=(r!=='interval');}
