@@ -90,6 +90,18 @@ test('regression 2026-07-29: endpoint requires reach lib/ from TWO levels down (
   assert.ok(!EP.includes("require_once __DIR__ . '/../lib/"), 'the one-level-up lib path must never come back');
 });
 
+test('Westy has his own face: bubble + panel show the mascot avatar, never a bare letter', () => {
+  // Founder directive 2026-07-29: Westy gets his own image instead of the placeholder "W". The avatar
+  // is the West-8 highway-shield mascot, generated on-brand (navy/azure/red) and shipped as a site asset.
+  assert.match(LIB, /assets\/img\/westy-avatar\.png\?v=<\?= e\(\$ver\) \?>/, 'the bubble markup shows the Westy mascot (cache-busted)');
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'portal/public/assets/img/westy-avatar.png')),
+    'the avatar asset must ship in portal/public/assets/img/');
+  assert.ok(!/>W<\/button>/.test(LIB), 'the bare W placeholder must never come back');
+  assert.match(LIB, /aria-label="Ask Westy/, 'the image button keeps an accessible name');
+  assert.match(read('portal/public/assets/css/app.css'), /#westy-bubble img/, 'the avatar gets sticker styling, not a text glyph');
+});
+
 test('the hermetic suite exists, is CI-wired, and pins the grounding', () => {
   const suite = read('portal/tests/westy_chat_test.php');
   assert.match(suite, /HERMETIC and DB-FREE/, 'suite is hermetic');
