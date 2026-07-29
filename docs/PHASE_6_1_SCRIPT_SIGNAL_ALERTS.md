@@ -1,9 +1,10 @@
 # Phase 6 Build 6.0a — Script-Signal Alerts
 
-**Status: implemented; production proof pending (2026-07-29).** Founder-requested, specced in
+**Status: implemented; production loop FULLY PROVEN (2026-07-29, both halves).** Founder-requested, specced in
 `docs/PHASE_6_KICKOFF.md` §3 (build 6.0a). The loop: **a scheduled script finds a problem → an alert
 opens → the Phase 8.1 pipeline turns it into a Safeharbor ticket → a later clean run resolves the
-alert and the ticket closes.** 8.1 already carries open/resolve to Safeharbor; the 4A approval gate
+alert and the ticket gets its resolved-at-source provenance line** (8.1's contract appends the line;
+closing the ticket itself stays a human triage decision — see §6). 8.1 already carries open/resolve to Safeharbor; the 4A approval gate
 was exercised in R1 the same night. This build adds only the Milepost-side span: turning a script's
 finding into an alert.
 
@@ -83,6 +84,11 @@ build adds no page, form, POST action, or enablement path.
   open exactly as designed (job-result write never at risk; logged). Hotfix `ceb437a` (`'gte'` in the
   library + hermetic expectation + repo-guard regression assertion). This is the value of proving on
   production data instead of declaring victory from hermetic tests.
-- Auto-close half: **pending the workstation reboot** — the next clean run prints no marker, so the
-  hook resolves alert #181 and emits `resolved`; Safeharbor closes ticket #144. Evidence lands here
-  when captured.
+- Auto-close half: **COMPLETE 2026-07-29 17:51–17:52Z.** After the workstation reboot, the next clean
+  run printed no marker, so the hook resolved alert **#181** (`resolved_at` 17:51:04, 43 min after
+  open) and emitted `resolved`; `svc_outbox` id **8** delivered at 17:52:01; Safeharbor ticket **#144**
+  gained system line **#216096** ("Resolved at source at 2026-07-29 17:51:04 UTC."). Note: the ticket
+  itself stays `open` **by design** — 8.1's resolve contract is the provenance system line
+  (`svc_intake.php`, pinned by `resolve_appends_system_line`); closing the ticket is a human triage
+  decision, not an automation. The doc's earlier "the ticket closes" phrasing predicted more than the
+  implemented contract and is corrected here.
