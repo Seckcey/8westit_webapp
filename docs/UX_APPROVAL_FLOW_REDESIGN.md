@@ -63,10 +63,20 @@ Banned from operator copy: "unreviewed", "stale", "production-approved at the cu
 
 ### 3.3 Confirmation proportional to consequence
 
-- **Approve** (low/medium risk): one click. CSRF + fresh review token per render; a failed attempt
-  re-renders with a fresh token instead of a dead end. **No typed phrase.**
-- **Approve** (high risk) and **any REJECT**: keep type-to-confirm, but the input tells you *why*
-  ("type APPROVE to confirm you read the script body above").
+**Founder decision, 2026-07-29: remove type-to-confirm from every Approve, at every risk level.**
+Frankie's words: "we have to remove the 'Type exact phrase' guard. Its too much." Approving your
+own platform's work should never be a typing test.
+
+- **Approve** (any risk): one click. CSRF + fresh review token per render; a failed attempt
+  re-renders with a fresh token instead of a dead end. **No typed phrase, no exceptions.**
+  For high-risk scripts the proportionality moves to *what you see before the click*: the script
+  body, target scope, and risk badge render directly above the button (they already do — the
+  redesign makes the checklist force a scroll past them), plus a plain-language consequence line
+  on the button itself ("Approving lets this run on 1 device").
+- **Reject**: type-to-confirm stays — this is the one remaining speed bump. Reject is the
+  destructive direction (it blocks running schedules mid-cycle), so it keeps the typed phrase
+  `REJECT CURRENT REVISION`. Flagged revertible: if the founder objects in review, this falls
+  back to one click too.
 - Review tokens stop expiring into silent failure: while the page is open, the token refreshes via
   the normal page lifecycle; an expired token produces an inline retry, never a lost click.
 
