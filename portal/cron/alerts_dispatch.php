@@ -153,12 +153,14 @@ try {
             $id  = alert_insert($pdo, $o['agent_id'], MP_BASELINE_ALERT_PREFIX . $o['metric'],
                                 $o['metric'], '', $bcfg['severity'], 'gt', null, $o['current'], $msg, $now);
             alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $o['agent_id']));
+            svc_notify_alert_event($pdo, $id, 'opened');
             $bOpened++;
         }
         foreach ($dec['resolve'] as $r) {
             if (maintenance_active_for_agent($r['agent_id'], $nowTs)) { $bHeld++; continue; }
             alert_resolve($pdo, $r['alert_id'], $r['current'], $now);
             alert_enqueue($pdo, $r['alert_id'], 'resolve', [], alert_dependency_reason($pdo, $r['agent_id']));
+            svc_notify_alert_event($pdo, (int)$r['alert_id'], 'resolved');
             $bResolved++;
         }
         $line("baseline sweep: opened={$bOpened} resolved={$bResolved} held={$bHeld} (sev={$bcfg['severity']} metrics=" . implode(',', $bcfg['metrics']) . ')');

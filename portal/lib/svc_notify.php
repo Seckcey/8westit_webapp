@@ -1,0 +1,194 @@
+<?php
+/**
+ * Milepost — Phase 8.1 (Path B): signed alert lifecycle emission to Safeharbor.
+ *
+ * Detection paths (threshold engine in alerts_apply, the offline sweep, the
+ * baseline sweep) call svc_notify_alert_event() at GENUINE open/resolve
+ * transitions only — never for reminders or escalations. Enqueue is all that
+ * happens in the hot path: one frozen payload row into svc_outbox. The signed
+ * POST happens only in cron/svc_dispatch.php via svc_dispatch_due().
+ *
+ * One direction: Milepost sends, Safeharbor receives. No write-back, no
+ * remote commands, no remediation. DEFAULT OFF (`svc.enabled` absent/false):
+ * the hooks enqueue nothing and production behaviour is byte-identical.
+ *
+ * The signature MUST match Safeharbor's verifier (lib/svc_auth.php there)
+ * byte-for-byte: hex HMAC-SHA256 over "{timestamp}\n{raw_body}", sent as
+ * X-8W-Service / X-8W-Timestamp / X-8W-Signature.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/bootstrap.php';
+
+const SVC_BACKOFF_MINUTES     = [1, 5, 15];   /* then 15 until max_attempts (dead-letter) */
+const SVC_MAX_ATTEMPTS_DEFAULT = 10;
+
+function svc_enabled(): bool
+{
+    $s = cfg('svc', []);   /* Milepost cfg() is a flat top-level lookup — no dot paths */
+    return is_array($s) && !empty($s['enabled']);
+}
+
+/**
+ * Enqueue one frozen payload for an alert lifecycle transition. NEVER throws:
+ * a broken emission path must never take the alert engine down with it.
+ */
+function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
+{
+    if (!svc_enabled()) return;
+    if (!in_array($event, ['opened', 'resolved'], true)) return;
+    try {
+        $row = svc_alert_join_row($pdo, $alertId);
+        if (!$row) return;
+        $payload = svc_build_payload($row, $event);
+        if ($payload === null) return;
+        $pdo->prepare(
+            'INSERT INTO svc_outbox (alert_id, event, payload_json, max_attempts, next_attempt_at)
+             VALUES (?,?,?,?,?)'
+        )->execute([
+            $alertId,
+            $event,
+            json_encode($payload, JSON_UNESCAPED_SLASHES),
+            SVC_MAX_ATTEMPTS_DEFAULT,
+            gmdate('Y-m-d H:i:s'),
+        ]);
+    } catch (Throwable $e) {
+        error_log('svc_notify enqueue failed (alert ' . $alertId . ' ' . $event . '): ' . $e->getMessage());
+    }
+}
+
+/** Alert + endpoint + client, exactly as stored — no re-derivation. */
+function svc_alert_join_row(PDO $pdo, int $alertId): ?array
+{
+    $q = $pdo->prepare(
+        'SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.message,
+                a.opened_at, a.resolved_at,
+                ag.hostname, ag.display_name, c.name AS client_name
+           FROM alerts a
+           JOIN agents  ag ON ag.id = a.agent_id
+           JOIN clients c  ON c.id  = ag.client_id
+          WHERE a.id = ?'
+    );
+    $q->execute([$alertId]);
+    return $q->fetch() ?: null;
+}
+
+/** Pure payload builder (hermetically tested). Null when the event is out of contract. */
+function svc_build_payload(array $row, string $event): ?array
+{
+    if (!in_array($event, ['opened', 'resolved'], true)) return null;
+    $when = ($event === 'resolved') ? ($row['resolved_at'] ?? null) : ($row['opened_at'] ?? null);
+    $ts   = $when ? strtotime($when . ' UTC') : time();
+    return [
+        'event'        => $event,
+        'external_key' => 'alert:' . (int)$row['id'],
+        'occurred_at'  => gmdate('c', $ts),
+        'client'       => ['name' => (string)($row['client_name'] ?? '')],
+        'endpoint'     => [
+            'hostname'     => (string)($row['hostname'] ?? ''),
+            'display_name' => (string)($row['display_name'] ?? ''),
+        ],
+        'alert' => [
+            'rule_key'   => (string)($row['rule_key'] ?? ''),
+            'metric_key' => (string)($row['metric_key'] ?? ''),
+            'instance'   => (string)($row['instance'] ?? ''),
+            'severity'   => (string)($row['severity'] ?? ''),
+            'message'    => (string)($row['message'] ?? ''),
+        ],
+    ];
+}
+
+/** Pure signing (hermetically tested against the Safeharbor verifier's algorithm). */
+function svc_sign_request(string $rawBody, string $secret, ?int $ts = null): array
+{
+    $ts = $ts ?? time();
+    return [
+        'timestamp' => (string)$ts,
+        'signature' => hash_hmac('sha256', $ts . "\n" . $rawBody, $secret),
+    ];
+}
+
+/** Pure retry schedule: 1, 5, then 15 minutes between attempts. */
+function svc_backoff_minutes(int $attemptsAfterFailure): int
+{
+    if ($attemptsAfterFailure < 1) return SVC_BACKOFF_MINUTES[0];
+    return SVC_BACKOFF_MINUTES[min($attemptsAfterFailure, 3) - 1];
+}
+
+/** POST one signed payload to Safeharbor. 2xx = delivered. Mirrors webhook_curl conventions. */
+function svc_post(string $rawBody, ?string &$err = null): bool
+{
+    $sc       = cfg('svc', []);   /* flat lookup: cfg() returns the whole block */
+    $s        = is_array($sc) ? $sc : [];
+    $endpoint = (string)($s['endpoint'] ?? '');
+    $service  = (string)($s['service'] ?? 'milepost');
+    $secret   = (string)($s['hmac_secret'] ?? '');
+    if ($endpoint === '' || !preg_match('#^https://#i', $endpoint)) { $err = 'invalid svc endpoint'; return false; }
+    if ($secret === '')   { $err = 'svc secret not configured'; return false; }
+    if (!function_exists('curl_init')) { $err = 'cURL not available'; return false; }
+    $sig = svc_sign_request($rawBody, $secret);
+    $ch = curl_init($endpoint);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => $rawBody,
+        CURLOPT_HTTPHEADER     => [
+            'Content-Type: application/json',
+            'X-8W-Service: ' . $service,
+            'X-8W-Timestamp: ' . $sig['timestamp'],
+            'X-8W-Signature: ' . $sig['signature'],
+        ],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 12,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_FOLLOWLOCATION => false,
+    ]);
+    $resp = curl_exec($ch);
+    if ($resp === false) { $err = 'curl: ' . curl_error($ch); curl_close($ch); return false; }
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($code >= 200 && $code < 300) return true;
+    $err = 'http ' . $code . ': ' . mb_substr((string)$resp, 0, 180);
+    return false;
+}
+
+/**
+ * Drain due outbox rows. Returns ['due','sent','failed','dead']; rows that
+ * exhaust max_attempts stay undelivered (dead-letter) and are counted in
+ * 'dead' so the cron can surface them to operators.
+ * $sender is injectable for hermetic tests: fn(string $rawBody, ?string &$err): bool
+ */
+function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): array
+{
+    $sender = $sender ?? static function (string $rawBody, ?string &$err): bool {
+        return svc_post($rawBody, $err);
+    };
+    $now = gmdate('Y-m-d H:i:s');
+    $st = $pdo->prepare(
+        'SELECT * FROM svc_outbox
+          WHERE delivered_at IS NULL AND next_attempt_at <= ? AND attempts < max_attempts
+          ORDER BY id ASC LIMIT ' . max(1, $limit)
+    );
+    $st->execute([$now]);
+    $due = $st->fetchAll();
+
+    $sent = 0; $failed = 0; $dead = 0;
+    foreach ($due as $row) {
+        $err = null;
+        if ($sender((string)$row['payload_json'], $err)) {
+            $pdo->prepare('UPDATE svc_outbox SET delivered_at = ?, last_error = "" WHERE id = ?')
+                ->execute([gmdate('Y-m-d H:i:s'), (int)$row['id']]);
+            $sent++;
+        } else {
+            $attempts = (int)$row['attempts'] + 1;
+            $next     = gmdate('Y-m-d H:i:s', time() + svc_backoff_minutes($attempts) * 60);
+            $pdo->prepare('UPDATE svc_outbox SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE id = ?')
+                ->execute([$attempts, mb_substr((string)$err, 0, 255), $next, (int)$row['id']]);
+            $failed++;
+            if ($attempts >= (int)$row['max_attempts']) {
+                $dead++;
+            }
+        }
+    }
+    return ['due' => count($due), 'sent' => $sent, 'failed' => $failed, 'dead' => $dead];
+}

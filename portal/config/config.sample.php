@@ -266,6 +266,22 @@ return [
         ],
     ],
 
+    // --- Service-to-service alert emission (Phase 8.1, Path B) ---
+    // HARD KILL-SWITCH — DEFAULT OFF. While false, alert open/resolve paths enqueue
+    // nothing and production behaviour is byte-identical. When on, genuine alert
+    // lifecycle transitions (threshold, offline sweep, baseline sweep — never
+    // reminders or escalations) are frozen into svc_outbox and POSTed, signed with
+    // HMAC-SHA256, to Safeharbor's intake by cron/svc_dispatch.php (1-min cron).
+    // One direction only: no write-back, no remote commands, no remediation.
+    // hmac_secret must match the 'svc.secrets.milepost' value in Safeharbor's
+    // server config; both live ONLY in gitignored server config.php files.
+    'svc' => [
+        'enabled'     => false,                                            // master gate
+        'endpoint'    => 'https://safeharbor.8westit.com/api/svc/alerts.php',
+        'service'     => 'milepost',                                       // X-8W-Service identity
+        'hmac_secret' => 'EXAMPLE_SVC_HMAC_SECRET',                        // server-only real value
+    ],
+
     // --- Patch management (Phase 3) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While false, supporting agents do NOT scan/report and the
     // portal shows no patch data. The MVP is scan-and-report only (Windows Update, no installs yet).
