@@ -67,7 +67,22 @@ build adds no page, form, POST action, or enablement path.
 
 ## 6. Production application record
 
-- Migration applied: **pending** (manual, per the file header).
-- Live proof: **pending** — reboot diagnostic scheduled on the dogfood workstation (8WV-FRANKIE,
-  agent 4): finding → alert → Safeharbor ticket; post-reboot clean run → resolve → ticket close.
-  Evidence lands here when captured.
+- Migration applied: **2026-07-29** (manual, per the file header; the release archive excludes
+  `db/migrations/` by construction, so the SQL was copied to the host and applied with `mysql`).
+  Verified: `script_dispatch_links` present with the pinned shape.
+- Live proof: **COMPLETE (open half), 2026-07-29 17:07–17:08Z**, schedule 2 "Reboot check — Frankie"
+  (script 13 v2, interval 15 min, device agent 4 = 8WV-FRANKIE):
+  1. dispatcher wrote attribution `script_dispatch_links` (job 72 → schedule 2 / script 13 / agent 4);
+  2. job 72 finished `done` exit 0 with the `MP-ALERT:` marker in output;
+  3. alert **#181** opened (`rule_key=script_signal`, `instance=schedule#2`, warning,
+     "Reboot pending — Component Based Servicing; Pending file renames");
+  4. `svc_outbox` id 7 (`opened`) delivered 3 s later;
+  5. Safeharbor ticket **#144** open (`[warning] script_signal on 8WV-FRANKIE`, `external_key=alert:181`).
+- Field-found defect, fixed same night: the first live run (job 71) exposed that `'ge'` is not a valid
+  `alerts.compare_op` enum value; the strict-mode INSERT failed and the defensive catch swallowed the
+  open exactly as designed (job-result write never at risk; logged). Hotfix `ceb437a` (`'gte'` in the
+  library + hermetic expectation + repo-guard regression assertion). This is the value of proving on
+  production data instead of declaring victory from hermetic tests.
+- Auto-close half: **pending the workstation reboot** — the next clean run prints no marker, so the
+  hook resolves alert #181 and emits `resolved`; Safeharbor closes ticket #144. Evidence lands here
+  when captured.
