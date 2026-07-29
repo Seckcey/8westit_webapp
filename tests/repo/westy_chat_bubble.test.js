@@ -65,7 +65,8 @@ test('the bubble hangs off the shared layout footer and fails closed', () => {
   assert.match(RENDER, /westy_bubble_render\(\)/, 'layout_footer renders the bubble on every page');
   assert.match(LIB, /if \(!is_array\(\$u\)\) return;/, 'signed-out: no bubble');
   assert.match(LIB, /in_array\(\$role, \['admin', 'tech'\], true\)/, 'internal roles only');
-  assert.match(LIB, /if \(!ai_enabled\(\)\) return;/, 'AI not configured: no bubble');
+  assert.match(LIB, /function_exists\('ai_enabled'\) \|\| !ai_enabled\(\)\) return;/, 'AI not configured: no bubble');
+  assert.match(LIB, /require_once \$__mpAi/, 'ai.php is loaded defensively — most pages never pull it in');
 });
 
 test('the hermetic suite exists, is CI-wired, and pins the grounding', () => {

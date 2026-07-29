@@ -71,7 +71,15 @@ function westy_bubble_render(): void
     if (!is_array($u)) return;
     $role = (string)($u['role'] ?? '');
     if (!in_array($role, ['admin', 'tech'], true)) return;   // internal roles only (future client roles excluded)
-    if (!ai_enabled()) return;
+    // ai.php is NOT loaded on most pages (only the Assistant page pulls it in), so load it defensively
+    // here — field-found 2026-07-29: without this, function_exists('ai_enabled') was false everywhere
+    // but the Assistant page and the bubble silently never rendered. Load-only is side-effect free.
+    if (!function_exists('ai_enabled')) {
+        $__mpAi = __DIR__ . '/ai.php';
+        if (is_file($__mpAi)) require_once $__mpAi;
+        unset($__mpAi);
+    }
+    if (!function_exists('ai_enabled') || !ai_enabled()) return;
     $ver = defined('MP_ASSET_VER') ? MP_ASSET_VER : '1';
     ?>
 <div id="westy-root" data-csrf="<?= e(csrf_token()) ?>">
