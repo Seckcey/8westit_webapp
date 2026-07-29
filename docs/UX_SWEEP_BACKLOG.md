@@ -143,3 +143,35 @@ back down to submit.
   "Save policy" submit (`policies.php`).
 - **Reviewed, no change needed:** device-group membership and user management submit per-row
   (each row's Save sits beside its own inputs), so a page-bottom sticky bar doesn't apply there.
+
+## 8. Approval flow: say the ORDER, link the subject
+
+(Added 2026-07-28, from the founder's first real approval-gate exercise.) The version-bound approval
+gate works exactly as designed, but the UI never tells the operator the required order: **approve the
+exact revision on the Approvals page FIRST, then the On toggle will accept.** Instead the operator
+discovers it by tripping the refusal banner ("This item's current revision is not production-approved…"),
+which names no subject and links nowhere. Also easy to miss: a schedule needs BOTH its own approval AND
+its referenced script's approval — two separate rows on the Approvals page.
+
+- The refusal flash should deep-link to the exact subject row on `automation_approvals.php`
+  (schedule #N / script #M), not just name the page.
+- Each unapproved row in the Automatic Fixes lists (scripts / scheduled tasks / event fixes) should
+  carry an inline "Approve" shortcut to its Approvals row.
+- Consider one combined "Approve & enable" affordance for schedules (still two recorded decisions,
+  still version-bound — the gate's semantics don't move an inch; only the clicks do).
+- The readiness panel should name the specific unapproved items, not only the counts.
+
+## 9. Plain-language pass on the heavy-governance pages
+
+(Added 2026-07-28, verbatim founder friction: "We need a MASSIVE UX and UI sweep soon — using this is
+gonna be impossible to anyone reading it.") The Phase 4A panels on Automatic Fixes (readiness panel,
+master-switch explainers, approval explainer) are legally precise but read like a contract. During
+controlled rollout that precision mattered; for daily operation it's a wall.
+
+- Rewrite operator-facing copy in plain language: short sentences, one idea per line, the actual
+  consequence first ("nothing runs until you approve it — here's where") and the governance rationale
+  collapsed behind a "why?" disclosure.
+- Apply to: Automatic Fixes hub panels first, then the same pass on Approvals, Safety review, and
+  Policies. Copy only — no behavior, no guard-visible strings that tests pin (check the repo guards
+  before touching exact phrases).
+
