@@ -160,6 +160,11 @@ quiet signals + product identity; everything else rides existing channels with n
 Canary file layout, entropy/velocity signals, and what the agent may sample without false-positive
 storms. Design + threat model; implementation follows as its own slice.
 
+**Design doc:** `docs/PHASE_6_1B_RANSOMWARE_CANARY_DESIGN.md` (2026-07-30) — awaiting founder review.
+The design picks canary-trip (near-zero false positives, critical at once) + write-velocity
+(corroboration gauge, high floor, critical-only) and defers entropy sampling to a later slice;
+the canary map never leaves the endpoint, so a portal breach can never hand out the skip-list.
+
 ### 6.1c — Governed host isolation (action design, never autonomous at first)
 
 A governed quick action (`tools.enabled` + version-bound approval + audit) that tells the agent to
