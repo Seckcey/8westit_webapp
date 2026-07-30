@@ -151,6 +151,10 @@ protection on/off, signature age, tamper state, AV product identity, recent dete
 no remediation, no isolation. Delivers the 6.1 visibility floor and exercises R3's capability
 advertising with a real sensor.
 
+**Slice spec:** `docs/PHASE_6_1A_AV_POSTURE_SENSOR.md` (2026-07-30) — awaiting founder review.
+The spec defers the recent-detections count (noisy source) to a follow-up and keeps v1 to the three
+quiet signals + product identity; everything else rides existing channels with no schema change.
+
 ### 6.1b — Ransomware canary design (design slice)
 
 Canary file layout, entropy/velocity signals, and what the agent may sample without false-positive
