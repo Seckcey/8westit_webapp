@@ -101,6 +101,9 @@ threat model (token theft, scope creep, replay), and the explicit list of `/api/
 token class may call (read models only: NOC snapshot, readiness, client report). Security review by a
 second founder pass before any implementation sprint is scheduled.
 
+**Design draft:** `docs/PHASE_6_R4_SCOPED_TOKEN_DESIGN.md` (2026-07-30) — awaiting the founder
+security pass; approval flips this row and completes the §5 gate.
+
 **Accepts when:** the design doc is founder-approved. Implementation is its own later sprint.
 
 ## 3. Phase 6 proper — first slices, only after the gate
