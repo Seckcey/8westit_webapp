@@ -12,6 +12,8 @@
 #   MP_STATE_FILE         current-commit state file OUTSIDE the application root  [required]
 #   MP_BASE_URL           Milepost HTTPS base URL for acceptance                 [deploy]
 #   MP_ACCEPT_PATH        defined portal route to probe (default /login.php)     [optional]
+#   MP_RELOAD_CMD         PHP-runtime bounce, run after the tree switches live and BEFORE acceptance
+#                         (default: sudo -n /usr/bin/systemctl reload apache2)   [optional; receiver.conf only]
 #   MP_LOCK_FILE          deployment lock path      [default: $MP_BACKUP_ROOT/.mp-deploy.lock]
 #   MP_PHP                php binary                 [default: php]
 #   Resource caps (server-configurable, hard-ceilinged): MP_MAX_ARCHIVE_BYTES, MP_MAX_UNCOMPRESSED_BYTES,
@@ -228,6 +230,14 @@ ACCEPT_PATH="${MP_ACCEPT_PATH:-/login.php}"
 [[ "$ACCEPT_PATH" != *[$' \t\n\r']* ]] || mp_die "MP_ACCEPT_PATH must not contain whitespace"
 ACCEPT_URL="${MP_BASE_URL%/}$ACCEPT_PATH"
 
+# The PHP-runtime bounce runs BEFORE the acceptance probe so the probe tests the code Apache actually
+# serves. Production runs mod_php, whose per-process realpath/bytecode caches can keep serving the
+# pre-deploy release after in-place replacement until Apache reloads — proven twice on 2026-07-30. The
+# command string comes from receiver.conf ONLY (the receiver clears any inherited value, C21); the
+# default is the pinned, sudoers-gated Apache reload (see receiver.conf.example). It is word-split at
+# use like MP_TEST_HTTP_CHECK — an approved-config command string, never client input.
+RELOAD_CMD="${MP_RELOAD_CMD:-sudo -n /usr/bin/systemctl reload apache2}"
+
 mp_log "DEPLOY target=$TGT_SHA expected_current=$CUR_SHA portal=$MP_PORTAL_ROOT"
 for t in tar "$MP_PHP"; do command -v "$t" >/dev/null 2>&1 || mp_die "required tool missing: $t"; done
 
@@ -415,6 +425,15 @@ done < "$DELETIONS"
 
 # 4. config.php must be byte-identical to before.
 [[ "$(mp_sha256 "$CONFIG_PHP")" == "$CONFIG_SHA_BEFORE" ]] || fail_deploy "config.php changed during deploy (must be byte-identical)"
+
+# 4b. Bounce the PHP runtime so the acceptance probe (step 5) tests freshly-loaded code, not a stale
+#     pre-deploy image. Failure rolls the tree back (traps still active): a loud refusal always beats
+#     silently serving the old release. On production this is `sudo -n /usr/bin/systemctl reload
+#     apache2`, which requires the operator-installed, exactly-pinned sudoers rule documented in
+#     receiver.conf.example; sudo -n never prompts, so a missing rule fails here instead of hanging.
+# shellcheck disable=SC2086
+$RELOAD_CMD || fail_deploy "PHP-runtime bounce failed ($RELOAD_CMD) — on production, is the pinned sudoers rule for 'systemctl reload apache2' installed?"
+mp_log "PHP-runtime bounce OK ($RELOAD_CMD)"
 
 # 5. HTTP acceptance against a DEFINED portal route (C8): HTTPS only, no redirects, no body/secrets logged.
 #    MP_TEST_HTTP_CHECK is a TEST-ONLY hook; the production receiver never sets it.

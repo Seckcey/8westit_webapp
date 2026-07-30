@@ -26,7 +26,8 @@ const SCENARIOS = [
   'cleanup_guard_success', 'cleanup_guard_adversarial', 'cleanup_exit_status_success',
   // core behaviors
   'audit_success', 'audit_drift', 'noop_deploy', 'changed_deploy', 'new_file_deploy', 'deletion_deploy',
-  'config_preserved', 'rollback_on_failure', 'acceptance_failure_rollback', 'state_mismatch',
+  'config_preserved', 'rollback_on_failure', 'acceptance_failure_rollback',
+  'reload_runs_before_acceptance', 'reload_failure_rolls_back', 'receiver_reload_conf_wins', 'state_mismatch',
   'missing_baseline', 'malformed_sha', 'archive_hash_mismatch',
   // C11 — bounded archive resource use (bomb/members/file/total/sparse/truncated/corrupt)
   'archive_decompression_bomb', 'archive_too_many_members', 'archive_member_too_large',

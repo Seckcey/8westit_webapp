@@ -50,6 +50,17 @@ MP_BASE_URL="https://support.8westit.com"
 # Optional: deployment lock path (default: <MP_BACKUP_ROOT>/.mp-deploy.lock, outside the application root).
 # MP_LOCK_FILE="/srv/8west/apps/milepost/deploy-state/.mp-deploy.lock"
 
+# Optional: PHP-runtime bounce command, run after the tree switches live and BEFORE the acceptance
+# probe (default shown below). Production runs mod_php, whose per-process caches can serve the
+# pre-deploy release until Apache reloads — without this bounce, the probe (and users) can see stale
+# code even though the deploy succeeded. The default REQUIRES this exact, operator-installed sudoers
+# rule (visudo, or /etc/sudoers.d/milepost-deploy, mode 0440):
+#   mpdeploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload apache2
+# sudo -n never prompts: if the rule is missing, the deploy fails loudly and rolls the tree back rather
+# than silently serving stale code. Override only for a different SAPI (e.g. php-fpm: "sudo -n
+# /usr/bin/systemctl reload php8.3-fpm") with an equivalently pinned sudoers rule.
+# MP_RELOAD_CMD="sudo -n /usr/bin/systemctl reload apache2"
+
 # --------------------------------------------------------------------------------------------------
 # Optional archive resource caps. receiver.conf is the SOLE source for these; any value inherited from
 # the SSH environment or account profile is cleared at receiver startup. Each value is clamped to a HARD
