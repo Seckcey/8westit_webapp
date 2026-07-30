@@ -91,11 +91,36 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             foreach (automation_playbook_templates() as $t) { if ($t['key'] === $key) { $tpl = $t; break; } }
             if (!$tpl) { $_SESSION['mp_flash'] = ['err', 'Unknown playbook.']; }
             else {
-                $r = script_save(0, $tpl['name'], $tpl['desc'], $tpl['language'], $tpl['body'], (int)$user['id']);
-                if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library. Next: approve it on the Approvals page (top menu), then set its schedule in the Scheduled tasks tile.'];
-                    mp_guide_set('script', (int)$r['id']);   // UX sweep: the bar walks approve → schedule → approve → turn on
+                // UX sweep 2026-07-29 (field-found: the duplicate-name save error was a dead end):
+                // saving a fix you ALREADY saved is not an error — answer with the state it's actually in
+                // and the next click; the Setting-up bar picks up whatever is left.
+                $existing = null;
+                foreach (scripts_list() as $s0) { if (strcasecmp((string)($s0['name'] ?? ''), (string)$tpl['name']) === 0) { $existing = $s0; break; } }
+                if ($existing !== null) {
+                    $xid = (int)$existing['id'];
+                    $xOk = (string)(automation_approval_state('script', $xid)['state'] ?? '') === MP_APPROVAL_APPROVED;
+                    $use = null;   // first schedule/automatic fix that uses this script [kindLabel, name, enabled, id]
+                    foreach (schedules_list() as $sc0) { if ((int)($sc0['script_id'] ?? 0) === $xid) { $use = ['schedule', (string)($sc0['name'] ?? ''), !empty($sc0['is_enabled']), (int)$sc0['id']]; break; } }
+                    if ($use === null) { foreach (automations_list() as $au0) { if ((int)($au0['script_id'] ?? 0) === $xid) { $use = ['automatic fix', (string)($au0['name'] ?? ''), !empty($au0['is_enabled']), (int)$au0['id']]; break; } } }
+                    if ($use !== null && $use[2]) {
+                        $_SESSION['mp_flash'] = ['ok', '"' . $tpl['name'] . '" is already saved and already working — the ' . $use[0] . ' "' . ($use[1] !== '' ? $use[1] : ('#' . $use[3])) . '" that uses it is on. Nothing to do.'];
+                    } elseif ($use !== null) {
+                        $_SESSION['mp_flash'] = ['ok', '"' . $tpl['name'] . '" is already saved. The ' . $use[0] . ' "' . ($use[1] !== '' ? $use[1] : ('#' . $use[3])) . '" that uses it is turned off — the Setting-up bar will walk you to the switch.'];
+                        mp_guide_set($use[0] === 'schedule' ? 'schedule' : 'automation', $use[3]);
+                    } elseif ($xOk) {
+                        $_SESSION['mp_flash'] = ['ok', '"' . $tpl['name'] . '" is already saved and approved. Next: put it on a timer in the Scheduled tasks tile — the Setting-up bar will walk you.'];
+                        mp_guide_set('script', $xid);
+                    } else {
+                        $_SESSION['mp_flash'] = ['ok', '"' . $tpl['name'] . '" is already in your script library. Next: approve it on the Approvals page — the Setting-up bar will walk you.'];
+                        mp_guide_set('script', $xid);
+                    }
+                } else {
+                    $r = script_save(0, $tpl['name'], $tpl['desc'], $tpl['language'], $tpl['body'], (int)$user['id']);
+                    if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library. Next: approve it on the Approvals page (top menu), then set its schedule in the Scheduled tasks tile.'];
+                        mp_guide_set('script', (int)$r['id']);   // UX sweep: the bar walks approve → schedule → approve → turn on
+                    }
+                    else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
                 }
-                else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
             }
         }
     }
@@ -539,6 +564,9 @@ if ($mpGuide): ?>
 <details class="card mp-collapse" id="sec-playbooks">
   <summary class="card-head mp-collapse-sum"><h3>Ready-made fixes</h3> <span class="muted small mp-tile-sum">— fixes we built for you. Save one to use it.</span></summary>
   <p class="muted small">Ready-to-use fixes for common problems. Save one to reuse it — then run it on demand, on a schedule, or automatically when an alert happens.</p>
+  <?php /* UX sweep 2026-07-29: a fix already in the library shows "In your library" instead of a Save
+       button that would just bounce off the duplicate-name check (founder hit this same evening). */ ?>
+  <?php $scriptNames = array_map(static fn($s) => strtolower((string)($s['name'] ?? '')), $scripts); ?>
   <table class="grid mini">
     <thead><tr><th>Fix</th><th>What it does</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
     <tbody>
@@ -547,7 +575,11 @@ if ($mpGuide): ?>
         <td><b><?= e($t['name']) ?></b></td>
         <td class="muted small"><?= e($t['desc']) ?></td>
         <?php if ($isAdmin): ?><td style="white-space:nowrap">
+          <?php if (in_array(strtolower((string)$t['name']), $scriptNames, true)): ?>
+            <span class="tag tag-st-resolved" title="Already in your script library — find it in the Repair scripts tile">In your library ✓</span>
+          <?php else: ?>
           <form method="post" style="display:inline"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="playbook_add"><input type="hidden" name="key" value="<?= e($t['key']) ?>"><button class="btn-sm btn-ghost">Save this fix</button></form>
+          <?php endif; ?>
         </td><?php endif; ?>
       </tr>
     <?php endforeach; ?>

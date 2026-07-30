@@ -105,3 +105,27 @@ test('the bar only ever POINTS — it never approves, enables, or mutates', () =
   assert.match(PROMPT, /disappears by itself once the item is on/,
     'Westy must know it goes away when done');
 });
+
+test('re-saving a fix you already have is a signpost, never a dead end', () => {
+  const i = HUB.indexOf("$action === 'playbook_add'");
+  assert.ok(i >= 0, 'the playbook_add handler must exist');
+  const block = HUB.slice(i, i + 4000);   // the handler is the last action; 4000 chars covers all branches
+  // It must find the existing script by name BEFORE attempting a save:
+  assert.match(block, /strcasecmp\(\(string\)\(\$s0\['name'\] \?\? ''\), \(string\)\$tpl\['name'\]\) === 0/,
+    'the handler must find the existing script by name first');
+  // The four truthful branches, each naming the next click:
+  assert.match(block, /is already saved and already working/, 'a fully-working duplicate must say nothing-to-do');
+  assert.match(block, /is turned off — the Setting-up bar will walk you to the switch/,
+    'a disabled user item must route the walk to ITS switch');
+  assert.match(block, /is already saved and approved\. Next: put it on a timer/,
+    'an approved-but-unused duplicate must point at scheduling');
+  assert.match(block, /is already in your script library\. Next: approve it/,
+    'an unapproved duplicate must point at approving');
+  // The robot dead-end is gone from this path:
+  assert.doesNotMatch(block, /A script with that name already exists/,
+    'the playbook path must never surface the duplicate-name error');
+  // And the tile prevents the confusing click in the first place:
+  assert.match(HUB, /In your library ✓/, 'already-saved rows must be marked in the tile');
+  assert.match(HUB, /\$scriptNames = array_map\(static fn\(\$s\) => strtolower/,
+    'the tile must know which fixes are already saved');
+});
