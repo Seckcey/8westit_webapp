@@ -19,6 +19,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/noc.php';
+require_once __DIR__ . '/../lib/capabilities.php';   // R3: capability coverage fold
 
 enforce_https();
 $user = require_login();
@@ -54,6 +55,17 @@ $topAlerts = noc_top_alerts($alerts, time(), 10);
 // Fleet agent-version picture (Phase 1.3 visibility; read-only — supports the future gated rollout).
 $au   = cfg('agent_update', []);
 $vers = noc_version_snapshot($agents, (string)($au['target_version'] ?? ''));
+
+// Agent capability coverage (Phase 6 readiness R3; read-only). Tolerant gather: pre-migration the
+// capabilities_json column is absent — the card then says "not ready" instead of guessing, and the
+// page never 500s over a deploy-order slip.
+$caps = null;
+try {
+    $capRows = db()->query(
+        'SELECT id, os_name, agent_version, capabilities_json FROM agents WHERE is_archived = 0'
+    )->fetchAll();
+    $caps = noc_capability_snapshot($capRows);
+} catch (Throwable $e) { $caps = null; }
 
 // Busiest devices right now: newest CPU/Memory sample per device in the last 15 minutes.
 $busiest = [];
@@ -241,6 +253,36 @@ layout_header('NOC', $user);
   <?php else: ?>
     <p class="muted small">No auto-update target configured (<code>agent_update.target_version</code>) — this card only reports; rollout stays gated.</p>
   <?php endif; ?>
+  <?php endif; ?>
+</section>
+
+<section class="card">
+  <h3>Agent capabilities</h3>
+  <p class="muted small">What each device reports it can do, carried on its own heartbeat. Read-only — visibility is not authorization.</p>
+  <?php if ($caps === null): ?>
+    <p class="muted small">Capability storage is not ready yet (the R3 migration has not been applied) — this card cannot tell "not ready" from "nothing reported", so it says so instead of guessing.</p>
+  <?php elseif ($caps['agents_total'] === 0): ?>
+    <p class="muted small">No agents to report — none enrolled, or the fleet reader was unavailable (an empty list cannot tell those apart).</p>
+  <?php else: ?>
+  <table class="grid mini">
+    <thead><tr><th>Capability</th><th>Platforms</th><th>Advertised</th><th>Not reported</th><th>Below min version</th></tr></thead>
+    <tbody>
+    <?php foreach ($caps['rows'] as $row): ?>
+      <tr>
+        <td><?= e($row['label']) ?></td>
+        <td class="muted small"><?= e(implode('/', $row['platforms'])) ?></td>
+        <td class="muted small"><?= (int)$row['advertised'] ?></td>
+        <td class="muted small"><?= (int)$row['not_reported'] ?></td>
+        <td class="muted small"><?= $row['min_version'] === null ? '—' : (int)$row['below_min'] . ' below ' . e($row['min_version']) ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <p class="muted small">
+    <?= (int)$caps['agents_reporting'] ?> of <?= (int)$caps['agents_total'] ?> devices report a capability set — the rest run an agent that predates reporting (an empty set cannot tell "too old" from "not yet upgraded").
+    "Below min version" counts only capabilities with a recorded minimum (a — means none is recorded); devices with no reported version are never counted as below.
+    A capability with 0 advertised is shown, not hidden — the planned Phase 6.1 sensor row is the example.
+  </p>
   <?php endif; ?>
 </section>
 

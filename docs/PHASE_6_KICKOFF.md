@@ -72,7 +72,7 @@ template: one shared helper, call sites delegate, guards follow).
 **Accepts when:** hermetic suites pass byte-identical, the repo guard proves no new hand-merge of the
 four sources exists, and the 1.6 baseline row can honestly read COMPLETE.
 
-### R3 — Agent capability fleet-visibility (CODE; completes the 1.3 remainder)
+### R3 — Agent capability fleet-visibility ~~(CODE)~~ **SHIPPED 2026-07-30 (portal + agent code)**; completes the 1.3 remainder
 
 Phase 6 sensors (6.1/6.2) ship as agent capabilities. Before any sensor exists, the fleet must be able
 to *prove coverage*: which agents report which capabilities, at which agent version.
@@ -84,7 +84,10 @@ target count under `version_compare` semantics — the `noc_version_snapshot()` 
 No rollout, no enablement, no enforcement — visibility only.
 
 **Accepts when:** every online dogfood agent reports its capability set, the NOC card renders it, and a
-capability that zero agents support displays honestly rather than being hidden.
+capability that zero agents support displays honestly rather than being hidden. **Status 2026-07-30:**
+code shipped (advertise → sanitize → store → render, hermetic suite + repo guard;
+`docs/PHASE_6_R3_CAPABILITY_VISIBILITY.md`). Fleet acceptance awaits the founder-gated Windows 1.9.0 /
+Mac 0.2.6 agent rollout — until then the card honestly shows "not reported".
 
 ### R4 — Scoped-token design for `/api/v1` (DESIGN + security review; approval-gated; no implementation)
 
@@ -185,7 +188,9 @@ sensors (6.1a template) feeding the same reports.
 
 ## 5. Definition of "Phase 6 has begun"
 
-~~R1 evidence recorded~~ **(done 2026-07-29)** + R2/R3 merged and deployed + R4 design approved. At
+~~R1 evidence recorded~~ **(done 2026-07-29)** + ~~R2 merged and deployed~~ **(done 2026-07-30)** +
+~~R3 code merged and deployed~~ **(done 2026-07-30; fleet acceptance awaits the 1.9.0/0.2.6 agent
+rollout)** + R4 design approved. At
 that point 6.1a schedules itself as the first security-sensor sprint, and this document's §3 rows
 convert into per-slice specs in the usual way (one bounded PR each: doc + code + hermetic suite +
 repo guard, ships OFF, founder acceptance to enable). **Build 6.0a (script-signal alerts) runs ahead

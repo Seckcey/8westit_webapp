@@ -1,0 +1,156 @@
+'use strict';
+/**
+ * Phase 6 readiness R3 — agent capability fleet-visibility guard.
+ *
+ * Runs the hermetic registry/sanitize/fold suite (portal/tests/capabilities_test.php — pure,
+ * DB-free) in CI, and statically pins the slice's safety posture:
+ *  - the advertised set is a compile-time constant on BOTH agents (version-pinned by construction)
+ *    and rides the EXISTING heartbeat (no new endpoint, no new POST surface);
+ *  - receipt is whitelist-sanitized against the registry (never just character classes), stored
+ *    behind the same CASE-guard/42S22 pre-migration tolerance as rustdesk_status_json;
+ *  - the NOC card is read-only visibility (no write path of its own) and keeps the honesty
+ *    language (not-ready stated, zero-support shown not hidden, unknown never counted below);
+ *  - the registry carries the planned 6.1 sensor row and exactly the two code-documented
+ *    min_versions — nothing invented.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { REPO_ROOT } = require('./_helpers');
+
+const IN_CI = process.env.GITHUB_ACTIONS === 'true';
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+
+const LIB = readN('portal/lib/capabilities.php');
+const HB = readN('portal/public/api/heartbeat.php');
+const NOC = readN('portal/public/noc.php');
+const MIG = readN('portal/db/migrations/2026-07-30_agent_capabilities.sql');
+const WORKER = readN('agent/EightWestAgent/Worker.cs');
+const CSPROJ = readN('agent/EightWestAgent/EightWestAgent.csproj');
+const HARNESS = readN('agent/EightWestAgent.Tests/Program.cs');
+const MACPORTAL = readN('agent-mac/portal.go');
+const MACMAIN = readN('agent-mac/main.go');
+const MACTEST = readN('agent-mac/agent_test.go');
+const SPEC = readN('docs/PHASE_6_R3_CAPABILITY_VISIBILITY.md');
+
+test('the hermetic capability suite passes', (t) => {
+  let stdout;
+  try {
+    stdout = execFileSync('php', ['portal/tests/capabilities_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (e) {
+    if (e && e.code === 'ENOENT') {
+      if (IN_CI) assert.fail('php is unavailable in CI — the capability test must not skip');
+      t.skip('php CLI not available locally');
+      return;
+    }
+    assert.fail(`PHP capability test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+  assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
+});
+
+test('the registry is the closed universe: 12 rows, the planned 6.1 sensor, exactly 2 recorded minimums', () => {
+  const rows = LIB.match(/=> \['label' =>/g) || [];
+  assert.equal(rows.length, 12, `registry must hold exactly 12 capability rows (found ${rows.length})`);
+  assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
+    'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
+  const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
+  assert.equal(mins.length, 2, `exactly the two code-documented minimums may be recorded (found ${mins.length})`);
+  assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
+    'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
+  assert.match(LIB, /'lan_scan'\s+=> \[[^\n]*'min_version' => '1\.7\.0'/,
+    'lan_scan records 1.7.0 (= heartbeat.php\'s documented 1.7.0+ directive)');
+});
+
+test('lib/capabilities.php is pure and carries the tested signatures', () => {
+  for (const sig of [
+    'function mp_capabilities_registry(): array',
+    'function mp_capabilities_sanitize($value): array',
+    'function mp_capabilities_from_stored($json): array',
+    'function mp_agent_platform(array $agentRow): string',
+    'function noc_capability_snapshot(array $agents): array',
+  ]) {
+    assert.ok(LIB.includes(sig), `missing signature: ${sig}`);
+  }
+  assert.match(LIB, /count\(\$out\) >= 32/, 'the sanitizer must cap at 32 entries (the 2.1 discipline)');
+  assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(LIB.replace(/\/\*[\s\S]*?\*\//g, '')),
+    'lib/capabilities.php must stay pure (no db()/cfg()/requires) so the hermetic suite proves it');
+});
+
+test('heartbeat receipt: registry-whitelist sanitize, CASE-guard store, 42S22 tolerance retained', () => {
+  assert.match(HB, /require_once __DIR__ \. '\/\.\.\/\.\.\/lib\/capabilities\.php';/,
+    'heartbeat must load the capability lib');
+  assert.match(HB, /mp_capabilities_sanitize\(\$in\['capabilities'\]\)/,
+    'receipt must whitelist-sanitize the agent-supplied set against the registry');
+  assert.match(HB, /strlen\(\$enc\) <= 4000/, 'the stored blob must be size-capped');
+  assert.match(HB, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,
+    'storage must keep the prior set on an absent report (the rustdesk_status_json pattern)');
+  assert.match(HB, /Pre-migration tolerance[\s\S]*?42S22/, 'the 42S22 fallback comment must survive');
+  const fallback = HB.slice(HB.indexOf('42S22'));
+  assert.match(fallback, /UPDATE agents SET last_seen_at = NOW\(\)/, 'the legacy fallback UPDATE must survive');
+  assert.ok(!fallback.slice(0, fallback.indexOf('$stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId'))
+    .includes('capabilities_json'),
+    'the fallback statement must stay on the legacy column set (no capabilities_json in it)');
+});
+
+test('the migration is the one additive nullable column', () => {
+  assert.match(MIG, /ALTER TABLE agents\s+ADD COLUMN capabilities_json TEXT NULL AFTER rustdesk_status_json;/,
+    'the migration must add exactly agents.capabilities_json TEXT NULL');
+  assert.match(MIG, /ADDITIVE and backward-compatible/i, 'the additive doctrine must stay documented');
+});
+
+test('the NOC card folds through the pure snapshot and stays read-only + honest', () => {
+  assert.match(NOC, /noc_capability_snapshot\(\$capRows\)/, 'the page must fold through the pure snapshot');
+  assert.match(NOC, /catch \(Throwable \$e\) \{ \$caps = null; \}/,
+    'the gather must be deploy-order tolerant (pre-migration column absence never 500s the page)');
+  for (const honesty of [
+    /visibility is not authorization/i,
+    /Capability storage is not ready yet/i,
+    /shown, not hidden/i,
+    /never counted as below/i,
+  ]) {
+    assert.match(NOC, honesty, `card honesty language missing: ${honesty}`);
+  }
+  for (const forbidden of [
+    /REQUEST_METHOD[^\n]*POST/, /csrf_check\(/, /<form/i,
+    /INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i, /DELETE\s+FROM/i,
+    /update_agent_version/i, /target_version=/,
+  ]) {
+    assert.doesNotMatch(NOC, forbidden, `noc.php must not match ${forbidden} — visibility is not authorization`);
+  }
+});
+
+test('the Windows agent advertises a compile-time constant set and the harness pins it', () => {
+  assert.match(WORKER, /public static readonly string\[\] AdvertisedCapabilities =/,
+    'the advertised set must be a compile-time constant (version-pinned by construction)');
+  assert.match(WORKER, /\["capabilities"\] = AdvertisedCapabilities,/,
+    'the heartbeat body must carry the advertised set');
+  for (const key of ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream',
+    'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'winget_scan', 'lan_scan',
+    'self_update_signed', 'realtime_ws']) {
+    assert.match(WORKER, new RegExp(`"${key}"`), `Windows advertised set missing "${key}"`);
+  }
+  assert.ok(!WORKER.includes('"sensor_script_signals"'),
+    'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
+  assert.match(CSPROJ, /<Version>1\.9\.0<\/Version>/, 'the capability-advertising build is 1.9.0');
+  assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
+  assert.match(HARNESS, /caps\.Length == 11/, 'the harness must pin the 11-key set');
+  assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');
+});
+
+test('the Mac agent advertises its honest surface (presence + inventory) and tests it', () => {
+  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory"\}/,
+    'the Mac advertised set must be exactly presence + inventory (its real execution surface)');
+  assert.match(MACPORTAL, /"capabilities":\s+advertisedCapabilities,/,
+    'the Mac heartbeat body must carry the advertised set');
+  assert.match(MACMAIN, /const agentVersion = "0\.2\.6"/, 'the capability-advertising Mac build is 0.2.6');
+  assert.match(MACTEST, /b\["capabilities"\]\.\(\[\]string\)/, 'the Mac test must assert the heartbeat key');
+});
+
+test('the spec records the doctrine (constant set, receipt sanitize, zero-support honesty)', () => {
+  for (const phrase of [/compile-time constant/i, /whitelist/i, /never hidden/i,
+    /visibility is not authorization/i, /founder-gated/i]) {
+    assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);
+  }
+});

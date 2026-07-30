@@ -57,6 +57,17 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 	if _, ok := b["public_ip"]; ok {
 		t.Fatalf("public_ip must never be sent (%+v)", b)
 	}
+	// Phase 6 R3: the heartbeat advertises exactly what this build can do — presence + inventory.
+	// Jobs/metrics/self-update stay absent until they ship; the planned 6.1 sensor must never appear.
+	caps, ok := b["capabilities"].([]string)
+	if !ok || len(caps) != 2 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" {
+		t.Fatalf("capabilities wrong: %+v", b["capabilities"])
+	}
+	for _, c := range caps {
+		if c == "sensor_script_signals" {
+			t.Fatal("planned capability must never be advertised before it ships")
+		}
+	}
 	// No status blob -> key omitted entirely (older-portal friendliness).
 	b2 := heartbeatBody("alice", "10.0.0.2", "0.2.0", rdReport{})
 	if _, ok := b2["rustdesk_status"]; ok {
