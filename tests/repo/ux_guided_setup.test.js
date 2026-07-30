@@ -85,8 +85,8 @@ test('the switch step deep-links to the exact row, which opens and highlights', 
     'the last step must land on the item row, not a bare page');
   assert.match(HUB, /<tr id="schedule-<\?= \(int\)\$sc\['id'\] \?>">/, 'schedule rows must be anchored');
   assert.match(HUB, /<tr id="automation-<\?= \(int\)\$au\['id'\] \?>">/, 'automatic-fix rows must be anchored');
-  assert.match(HUB, /while\(p\)\{if\(p\.tagName==='DETAILS'\)p\.open=true;p=p\.parentNode;\}/,
-    'the landing row must open every collapsed tile above it');
+  assert.match(HUB, /if\(el\.tagName==='DETAILS'\)el\.open=true;var p=el\.parentNode;while\(p\)\{if\(p\.tagName==='DETAILS'\)p\.open=true;p=p\.parentNode;\}/,
+    'a deep link must open the target tile itself AND every collapsed tile above it');
   assert.match(HUB, /el\.classList\.add\('mp-focus'\)/, 'the landing row must highlight itself');
   assert.match(CSS, /tr\.mp-focus td\{background:rgba\(31,143,214,\.14\)\}/, 'the row highlight must exist');
 });
