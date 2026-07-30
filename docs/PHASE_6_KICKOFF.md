@@ -13,7 +13,8 @@ slice done; CIS baselines, report packs, framework mappings unbuilt).
   Harbor's signed service intake (HMAC-SHA256, per-service identity, replay window, rate limit,
   idempotent on `external_key`) receives Milepost alert open/resolve events and turns them into tickets.
   Verified end-to-end in production: open → ticket created; resolve → provenance line; re-fire → new
-  ticket; replayed delivery → dedupe, no duplicate. The platform-fit doc's "in parallel, Phase 8.1
+  ticket; replayed delivery → dedupe, no duplicate. **Amended 2026-07-30 (Safeharbor PR #3):** a resolve now
+  also auto-closes the ticket when no human has touched it — the loop's "ticket closes" span is live. The platform-fit doc's "in parallel, Phase 8.1
   begins" note is superseded — the critical path below is now the only thing between us and Phase 6.
 - **The 4A approval machinery is DONE** (2026-07-27: 4A.7/4A.8/4A.9, migration applied) and **now
   exercised** — R1 closed 2026-07-29 with the full approve → run → revoke → refuse cycle in production
