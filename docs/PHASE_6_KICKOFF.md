@@ -89,7 +89,7 @@ code shipped (advertise → sanitize → store → render, hermetic suite + repo
 `docs/PHASE_6_R3_CAPABILITY_VISIBILITY.md`). Fleet acceptance awaits the founder-gated Windows 1.9.0 /
 Mac 0.2.6 agent rollout — until then the card honestly shows "not reported".
 
-### R4 — Scoped-token design for `/api/v1` (DESIGN + security review; approval-gated; no implementation)
+### R4 — Scoped-token design for `/api/v1` ~~(DESIGN + security review; approval-gated; no implementation)~~ **DESIGN APPROVED + MERGED 2026-07-30 (#183)**
 
 Phase 8's Mission Control integration (and any future external consumer) needs a scoped-token surface.
 The control-plane contract (`docs/contracts/CONTROL_PLANE_API_V1.md`, 54 endpoints, seven auth classes,
@@ -101,8 +101,9 @@ threat model (token theft, scope creep, replay), and the explicit list of `/api/
 token class may call (read models only: NOC snapshot, readiness, client report). Security review by a
 second founder pass before any implementation sprint is scheduled.
 
-**Design draft:** `docs/PHASE_6_R4_SCOPED_TOKEN_DESIGN.md` (2026-07-30) — awaiting the founder
-security pass; approval flips this row and completes the §5 gate.
+**Design draft:** `docs/PHASE_6_R4_SCOPED_TOKEN_DESIGN.md` — **approved and merged 2026-07-30
+(#183)**. Per the scope above, the *implementation* sprint still requires the second founder security
+pass before it is scheduled; the design row itself is done.
 
 **Accepts when:** the design doc is founder-approved. Implementation is its own later sprint.
 
@@ -193,7 +194,9 @@ sensors (6.1a template) feeding the same reports.
 
 ~~R1 evidence recorded~~ **(done 2026-07-29)** + ~~R2 merged and deployed~~ **(done 2026-07-30)** +
 ~~R3 code merged and deployed~~ **(done 2026-07-30; fleet acceptance awaits the 1.9.0/0.2.6 agent
-rollout)** + R4 design approved. At
+rollout)** + ~~R4 design approved~~ **(done 2026-07-30 — #183 merged)**.
+
+**✅ THE READINESS GATE IS COMPLETE (2026-07-30) — Phase 6 has begun.** At
 that point 6.1a schedules itself as the first security-sensor sprint, and this document's §3 rows
 convert into per-slice specs in the usual way (one bounded PR each: doc + code + hermetic suite +
 repo guard, ships OFF, founder acceptance to enable). **Build 6.0a (script-signal alerts) runs ahead
