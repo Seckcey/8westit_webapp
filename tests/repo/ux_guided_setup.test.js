@@ -179,3 +179,20 @@ test('the script catalog speaks plain words — no "library content" robot jargo
   assert.match(CATALOG, /Importing only saves them into your Scripts list/,
     'the intro says the plain-words version');
 });
+
+test('the schedule step lands on an OPEN, pre-filled form — not a collapsed tile mid-page', () => {
+  // Field-found, verbatim: "it just jumped to the middle of the page. It didnt open the next step…
+  // It needs to open the next step with the task already filled out so all the user has to do is
+  // click buttons to enable the self healing."
+  assert.match(GUIDE, /'href' => 'automation\.php\?guide_schedule=' \. \$id \. '#sec-sched'/,
+    'the schedule step must carry the script id to the hub, not a bare hash');
+  assert.match(HUB, /\$_GET\['guide_schedule'\]/, 'the hub must read the prefill request');
+  assert.match(HUB, /id="sec-sched"<\?= \$prefillScript > 0 \? ' open' : '' \?>>/,
+    'the Scheduled tasks tile must render OPEN when the bar sends you there');
+  assert.match(HUB, /id="sched-adv" class="mp-adv"<\?= \$prefillScript > 0 \? ' open' : '' \?>>/,
+    'the settings fold inside it must render OPEN too');
+  assert.match(HUB, /\$s\['id'\] === \$prefillScript \? ' selected' : ''/,
+    'the script must be pre-picked in the schedule form');
+  assert.match(HUB, /id="sc-name" value="<\?= e\(\$prefillName\) \?>"/,
+    'the schedule name must be pre-filled from the script name');
+});

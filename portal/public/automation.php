@@ -159,6 +159,18 @@ $readyMeta   = [
     'gate_on_unverified' => ['Switch on · unverified', 'tag-st-acked'],
 ];
 $editing   = (($eid = (int)($_GET['edit'] ?? 0)) > 0 && $isAdmin) ? script_get($eid) : null;
+/* UX sweep 2026-07-29 (founder: "it just jumped to the middle of the page — it needs to open the next
+   step with the task already filled out"): the Setting-up bar's "Open Scheduled tasks" step lands here
+   as ?guide_schedule=<script id> — the Scheduled tasks tile AND its settings fold render OPEN with that
+   script already picked and the name pre-filled, so all that is left is "how often" + Save. Display-only
+   prefill: saving still goes through the normal CSRF-protected schedule_save and still saves turned Off. */
+$prefillScript = 0;
+$prefillName   = '';
+if ($isAdmin && ($gs = (int)($_GET['guide_schedule'] ?? 0)) > 0) {
+    foreach ($scripts as $gsRow) {
+        if ((int)$gsRow['id'] === $gs) { $prefillScript = $gs; $prefillName = (string)$gsRow['name']; break; }
+    }
+}
 $scopes    = [
     'clients' => db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll(),
     'sites'   => db()->query('SELECT id, name FROM sites ORDER BY name')->fetchAll(),
@@ -367,9 +379,10 @@ if ($mpGuide): ?>
   <?php endif; ?>
 </details>
 
-<details class="card mp-collapse" id="sec-sched">
+<details class="card mp-collapse" id="sec-sched"<?= $prefillScript > 0 ? ' open' : '' ?>>
   <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3> <span class="muted small mp-tile-sum">— alarm clocks. Run a saved fix on a timer.</span></summary>
   <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are shown in UTC. Runs automatically in the background.</p>
+  <?php if ($prefillScript > 0): ?><p class="alert alert-ok">🧭 The script is already picked in the form below — choose how often, then <b>Save schedule</b>. It saves turned Off; the Setting-up bar at the top keeps walking you.</p><?php endif; ?>
   <?php if (!$schedules): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks yet.</div>
   <?php else: ?>
@@ -422,7 +435,7 @@ if ($mpGuide): ?>
   <?php endif; ?>
 
   <?php if ($isAdmin && $scripts): ?>
-  <details id="sched-adv" class="mp-adv">
+  <details id="sched-adv" class="mp-adv"<?= $prefillScript > 0 ? ' open' : '' ?>>
   <summary>Advanced: schedule settings</summary>
   <form method="post" class="rule-editor" style="margin-top:10px" id="sched-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -430,9 +443,9 @@ if ($mpGuide): ?>
     <input type="hidden" name="id" id="sc-id" value="">
     <div class="rule-editor-row">
       <label>Script<select name="script_id" id="sc-script">
-        <?php foreach ($scripts as $s): ?><option value="<?= (int)$s['id'] ?>"><?= e($s['name']) ?></option><?php endforeach; ?>
+        <?php foreach ($scripts as $s): ?><option value="<?= (int)$s['id'] ?>"<?= (int)$s['id'] === $prefillScript ? ' selected' : '' ?>><?= e($s['name']) ?></option><?php endforeach; ?>
       </select></label>
-      <label>Name<input name="name" id="sc-name" placeholder="Nightly cleanup"></label>
+      <label>Name<input name="name" id="sc-name" value="<?= e($prefillName) ?>" placeholder="Nightly cleanup"></label>
       <label>Applies to<select name="scope_type" id="sc-scope-type" onchange="scFillTarget()">
         <option value="global">All devices</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option>
       </select></label>

@@ -137,10 +137,10 @@ function mp_guide_bar_for(string $kind, int $id): ?array
                     'detail' => 'After the OK, come back here — this bar moves to step 2 by itself.'];
         }
         return ['name' => $name, 'done' => false, 'step' => 2, 'total' => 2,
-                'text' => 'Now put "' . $name . '" on a timer: open the Scheduled tasks tile and add a schedule for it.',
-                'href' => 'automation.php#sec-sched',
+                'text' => 'Now put "' . $name . '" on a timer.',
+                'href' => 'automation.php?guide_schedule=' . $id . '#sec-sched',
                 'cta'  => 'Open Scheduled tasks',
-                'detail' => 'Pick the script, how often, and which computers. It saves turned Off — the bar keeps walking you.'];
+                'detail' => 'The form opens with the script already picked — choose how often, then Save schedule. It saves turned Off; the bar keeps walking you.'];
     }
 
     // schedule | automation — 3 steps: approve the script, approve the thing itself, turn it on.
