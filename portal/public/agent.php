@@ -1108,6 +1108,7 @@ if (workspace_enabled()) {
     // Technician Workspace (Phase 5 Tier B): the SAME closures, arranged into tabs. All panels are
     // server-rendered and CSS-hidden (never injected/removed) so app.js's load-time pollers bind.
     require_once __DIR__ . '/../lib/agent_workspace.php';
+    require_once __DIR__ . '/../lib/activity_events.php';   // Phase 1.6 R2: the summary consumes the shared events
     render_agent_workspace([
         'id' => $id, 'isAdmin' => $isAdmin, 'toolsOn' => $toolsOn, 'csrf' => $csrf,
         'activeTab' => $activeTab, 'heartbeat' => (int)$agent['heartbeat_secs'],
@@ -1115,7 +1116,9 @@ if (workspace_enabled()) {
         // per-device alerts read above). Presentation only — no permission or behavior change.
         // Mac: patchOn=false so the summary never shows a misleading "No update scan yet" chip for a
         // platform that has no Windows Update surface.
-        'summary' => mp_workspace_summary($online, $alertsOpen, $patch, patch_enabled() && !$isMac, $jobRows),
+        // Phase 1.6 R2: rows flow through the SHARED event mappers first — the summary renders the
+        // same event the Timeline renders from the same row (no third dialect).
+        'summary' => mp_workspace_summary($online, array_map('mp_event_from_alert', $alertsOpen), $patch, patch_enabled() && !$isMac, array_map('mp_event_from_job', $jobRows)),
         'isMac' => $isMac,
         'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
         'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,

@@ -38,6 +38,10 @@ const RENDER = readN('portal/lib/render.php');
 
 const PHP_TEST_REL = 'portal/tests/work_queue_test.php';
 const SPRINT_MARKER = PHP_TEST_REL;
+const R2_MARKER = 'docs/PHASE_1_6_R2_EVENT_CONVERGENCE.md';
+// The Phase 1.6 R2 convergence change set touches this slice's files under its OWN guard
+// (tests/repo/phase1_6_r2_convergence.test.js) — the scoped 5.1 assertions stand down for it.
+function isOwnSlice(changed) { return changed.includes(SPRINT_MARKER) && !changed.includes(R2_MARKER); }
 
 function stripPhpComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
@@ -217,7 +221,7 @@ const FROZEN = [
 test('no schema/migration/cron/engine/config change in this slice', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.1 change set'); return; }
+  if (!isOwnSlice(changed)) { t.skip('not the Phase 5.1 change set'); return; }
   const FORBIDDEN = [
     [/^portal\/db\//, 'migration / schema'],
     [/^portal\/cron\//, 'cron'],
@@ -235,7 +239,7 @@ test('no schema/migration/cron/engine/config change in this slice', (t) => {
 test('Phase 5.1 touches exactly its seven declared paths', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.1 change set'); return; }
+  if (!isOwnSlice(changed)) { t.skip('not the Phase 5.1 change set'); return; }
   const outside = changed.filter((f) => !EXPECTED.includes(f));
   assert.deepEqual(outside, [], 'Phase 5.1 must touch only its seven declared files:\n  ' + outside.join('\n  '));
 });
@@ -243,7 +247,7 @@ test('Phase 5.1 touches exactly its seven declared paths', (t) => {
 test('frozen Mission Control / client-route / engine / asset paths stay byte-identical to main', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.1 change set'); return; }
+  if (!isOwnSlice(changed)) { t.skip('not the Phase 5.1 change set'); return; }
   const violated = FROZEN.filter((f) => changed.includes(f));
   assert.deepEqual(violated, [], 'these frozen paths must not change:\n  ' + violated.join('\n  '));
 

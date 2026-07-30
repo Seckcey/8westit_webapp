@@ -57,7 +57,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exists after the process exits.
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'auth.php', 'client_dashboard.php', 'policy.php', 'alerts.php', 'render.php', 'agent_workspace.php', 'work_queue.php'] as $f) {
+foreach (['bootstrap.php', 'auth.php', 'client_dashboard.php', 'policy.php', 'alerts.php', 'render.php', 'activity_events.php', 'agent_workspace.php', 'work_queue.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 
@@ -73,6 +73,7 @@ if (!function_exists('mb_internal_encoding')) { function mb_internal_encoding($e
 
 require_once $root . '/portal/lib/bootstrap.php';        // the COPY (cfg/db helpers; DB is never reached)
 require_once $root . '/portal/lib/render.php';           // the COPY (pulls copied auth/alerts)
+require_once $root . '/portal/lib/activity_events.php';  // the COPY (R2: the shared event model)
 require_once $root . '/portal/lib/agent_workspace.php';  // the COPY (mp_workspace_summary)
 require_once $root . '/portal/lib/work_queue.php';       // the COPY (deep-link shapes)
 
@@ -130,6 +131,20 @@ foreach ($quiet as $c) { $qk[$c['key']] = $c; }
 t('B: offline status chip is warning', $qk['status']['label'] === 'Offline' && $qk['status']['severity'] === 'warning');
 t('B: quiet chip present and honest ("found")', isset($qk['quiet']) && strpos($qk['quiet']['label'], 'found') !== false);
 t('B: no updates chip when patch off + no data', !isset($qk['updates']));
+
+/* ── B2. R2: the summary renders the SHARED EVENTS — identical chips from mapped events. ──────────── */
+$alertEvents = array_map('mp_event_from_alert', $openAlerts);
+$jobEvents = array_map('mp_event_from_job', $jobsMixed);
+$evChips = mp_workspace_summary(true, $alertEvents, $patchCrit, true, $jobEvents);
+t('B2: chips from shared events are byte-identical to chips from rows', json_encode($evChips) === json_encode($chips));
+t('B2: alert events carry mapper-normalized severity + status', $alertEvents[0]['severity'] === 'critical' && $alertEvents[2]['status'] === 'resolved');
+t('B2: job events pass the failed-status vocabulary through', $jobEvents[1]['status'] === 'error' && $jobEvents[2]['status'] === 'expired');
+$evBlob = json_encode($evChips);
+t('B2: SAFETY — shared-event chips are sentinel-free too', strpos($evBlob, $SENTINEL) === false);
+$sparseEv = mp_workspace_summary(true, array_map('mp_event_from_alert', [['status' => 'open']]), null, false, []);
+$sk = [];
+foreach ($sparseEv as $c) { $sk[$c['key']] = $c; }
+t('B2: a sparse alert row (no severity) still clamps to a warning chip via the shared mapper', isset($sk['alerts']) && $sk['alerts']['severity'] === 'warning');
 
 // Update-state ladder.
 $p = static fn (array $row) => mp_workspace_summary(true, [], $row, true, []);

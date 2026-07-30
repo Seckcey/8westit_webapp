@@ -46,6 +46,10 @@ const CLAUDE = readN('CLAUDE.md');
 
 const PHP_TEST_REL = 'portal/tests/workspace_completion_test.php';
 const SPRINT_MARKER = PHP_TEST_REL;
+const R2_MARKER = 'docs/PHASE_1_6_R2_EVENT_CONVERGENCE.md';
+// The Phase 1.6 R2 convergence change set touches this slice's files under its OWN guard
+// (tests/repo/phase1_6_r2_convergence.test.js) — the scoped 5.1 assertions stand down for it.
+function isOwnSlice(changed) { return changed.includes(SPRINT_MARKER) && !changed.includes(R2_MARKER); }
 
 function phpFunction(src, name) {
   const i = src.indexOf(`function ${name}(`);
@@ -247,7 +251,7 @@ const FROZEN = [
 test('no schema/migration/cron/agent/realtime/deploy/workflow change in this slice', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.1 completion change set'); return; }
+  if (!isOwnSlice(changed)) { t.skip('not the Phase 5.1 completion change set'); return; }
   const FORBIDDEN = [
     [/^portal\/db\//, 'migration / schema'],
     [/^portal\/cron\//, 'cron'],
@@ -264,7 +268,7 @@ test('no schema/migration/cron/agent/realtime/deploy/workflow change in this sli
 test('the completion slice touches exactly its eleven declared paths', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.1 completion change set'); return; }
+  if (!isOwnSlice(changed)) { t.skip('not the Phase 5.1 completion change set'); return; }
   const outside = changed.filter((f) => !EXPECTED.includes(f));
   assert.deepEqual(outside, [], 'the slice must touch only its eleven declared files:\n  ' + outside.join('\n  '));
 });
@@ -272,7 +276,7 @@ test('the completion slice touches exactly its eleven declared paths', (t) => {
 test('frozen engine / client-route / asset / workflow paths stay byte-identical to main', (t) => {
   const changed = changedFiles();
   if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.1 completion change set'); return; }
+  if (!isOwnSlice(changed)) { t.skip('not the Phase 5.1 completion change set'); return; }
   const violated = FROZEN.filter((f) => changed.includes(f));
   assert.deepEqual(violated, [], 'these frozen paths must not change:\n  ' + violated.join('\n  '));
 
