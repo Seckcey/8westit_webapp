@@ -186,6 +186,23 @@ if ($prefillScript > 0) {
         if (isset($hint['interval_min'])) $prefillInt = (int)$hint['interval_min'];
     }
 }
+/* The SAME pre-fill for an alert-triggered fix (founder: "all automatic fixes, while in the tutorial,
+   should populate the recommended settings"): ?guide_automation=<script id> opens the tile + fold with
+   the script picked, the name filled, and the recommended safety limits in place. Pre-fill only —
+   saving is still the normal CSRF-protected automation_save and still saves turned Off. */
+$prefillAuto = 0;
+$prefillAutoName = '';
+if ($isAdmin && ($ga = (int)($_GET['guide_automation'] ?? 0)) > 0) {
+    foreach ($scripts as $gaRow) {
+        if ((int)$gaRow['id'] === $ga) { $prefillAuto = $ga; $prefillAutoName = (string)$gaRow['name']; break; }
+    }
+}
+$prefillAutoCool = 60;   // recommended safety limits (pre-fill only)
+$prefillAutoMax  = 6;
+/* The step's button GLOWS (founder: "highlighting the button the step is on"): the guide's turn-on
+   link carries ?focus=<kind>-<id> — the hub rings that row's Turn on button SERVER-SIDE, no JS. */
+$focusRow = (string)($_GET['focus'] ?? '');
+if (preg_match('/^(schedule|automation)-[1-9]\d*$/', $focusRow) !== 1) $focusRow = '';
 $scopes    = [
     'clients' => db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll(),
     'sites'   => db()->query('SELECT id, name FROM sites ORDER BY name')->fetchAll(),
@@ -248,6 +265,7 @@ layout_header('Automatic Fixes', $user);
 $mpGuide = $isAdmin ? mp_guide_current() : null;
 if ($mpGuide): ?>
 <section class="card mp-guide" id="mp-guide" data-target="<?= e((string)($mpGuide['target'] ?? '')) ?>" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
+  <a class="mp-guide-x" href="?guide_dismiss=1" title="Stop the tutorial" aria-label="Stop the tutorial">✕</a>
   <div class="card-head"><h3><?= $mpGuide['done'] ? '🎉 All set!' : ('🧭 Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
   <p class="muted small" style="margin:6px 0"><?= e($mpGuide['text']) ?> <span class="muted"><?= e($mpGuide['detail']) ?></span></p>
   <p style="margin:6px 0"><a class="btn-sm btn-primary" href="<?= e($mpGuide['href']) ?>"><?= e($mpGuide['cta']) ?></a>
@@ -430,7 +448,7 @@ if ($mpGuide): ?>
                  check in schedule_set_enabled() is what actually refuses an activation. -->
             <form method="post" style="display:inline"<?= $sc['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'scheduled task\')"' ?>>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="schedule_toggle"><input type="hidden" name="id" value="<?= (int)$sc['id'] ?>"><input type="hidden" name="on" value="<?= $sc['is_enabled'] ? '0' : '1' ?>">
-              <button class="btn-sm btn-ghost"><?= $sc['is_enabled'] ? 'Turn off' : 'Turn on' ?></button>
+              <button class="btn-sm btn-ghost<?= !$sc['is_enabled'] && $focusRow === ('schedule-' . (int)$sc['id']) ? ' mp-btn-highlight' : '' ?>"><?= $sc['is_enabled'] ? 'Turn off' : 'Turn on' ?></button>
             </form>
             <?php endif; ?>
           </td>
@@ -469,7 +487,7 @@ if ($mpGuide): ?>
     <div class="rule-editor-row">
       <label>How often<select name="recurrence" id="sc-rec" onchange="scToggle()">
         <option value="daily"<?= $prefillRec === 'daily' ? ' selected' : '' ?>>Daily</option><option value="weekly"<?= $prefillRec === 'weekly' ? ' selected' : '' ?>>Weekly</option><option value="interval"<?= $prefillRec === 'interval' ? ' selected' : '' ?>>Interval</option>
-      </select></label>
+      </select><?php if ($prefillRecommended): ?> <span class="tag tag-st-resolved" title="Filled in from the recommended settings">recommended</span><?php endif; ?></label>
       <label id="sc-time-wrap">At (UTC)<input type="time" name="at_time" id="sc-at" value="<?= e($prefillAt) ?>"> <span class="small muted" id="sched-local-hint"></span></label>
       <label id="sc-dow-wrap" hidden>Day<select name="dow" id="sc-dow">
         <?php foreach ($DOW as $i => $d): ?><option value="<?= $i ?>"<?= $i === $prefillDow ? ' selected' : '' ?>><?= $d ?></option><?php endforeach; ?>
@@ -477,7 +495,7 @@ if ($mpGuide): ?>
       <label id="sc-int-wrap" hidden>Every (min)<input type="number" name="interval_min" id="sc-int" value="<?= (int)$prefillInt ?>" min="1" style="width:90px"></label>
     </div>
     <div class="rule-editor-actions mp-sticky-actions">
-      <button class="btn-sm btn-primary">Save schedule</button>
+      <button class="btn-sm btn-primary<?= $prefillScript > 0 ? ' mp-btn-highlight' : '' ?>">Save schedule</button>
       <button type="button" class="btn-sm btn-ghost" onclick="scReset()">Clear</button>
       <span class="muted small">New and edited schedules stay Off. Review the saved schedule, then use the separate Turn on action.</span>
     </div>
@@ -488,9 +506,10 @@ if ($mpGuide): ?>
   <?php endif; ?>
 </details>
 
-<details class="card mp-collapse" id="sec-auto">
+<details class="card mp-collapse" id="sec-auto"<?= $prefillAuto > 0 ? ' open' : '' ?>>
   <summary class="card-head mp-collapse-sum"><h3>Automatic fixes triggered by alerts</h3> <span class="muted small mp-tile-sum">— smoke-alarm reactions. Run a fix when an alert fires.</span></summary>
   <p class="muted small">When an alert matches your conditions, Milepost runs a repair script on the affected computer automatically. Safety limits keep it from running too often. Runs automatically in the background.</p>
+  <?php if ($prefillAuto > 0): ?><p class="alert alert-ok">🧭 The script and the <b>recommended safety limits</b> are already filled in below — check them, then <b>Save automatic fix</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
   <?php if (!$automations): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes yet.</div>
   <?php else: ?>
@@ -522,7 +541,7 @@ if ($mpGuide): ?>
             <?php if ($isAdmin): ?>
             <!-- Turning ON confirms; turning OFF is immediate. The server-side master gate in
                  automation_set_enabled() is the real boundary — never this confirm. -->
-            <form method="post" style="display:inline"<?= $au['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'automatic fix\')"' ?>><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
+            <form method="post" style="display:inline"<?= $au['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'automatic fix\')"' ?>><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost<?= !$au['is_enabled'] && $focusRow === ('automation-' . (int)$au['id']) ? ' mp-btn-highlight' : '' ?>"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
             <?php endif; ?>
           </td>
           <?php if ($isAdmin): ?>
@@ -538,28 +557,28 @@ if ($mpGuide): ?>
   <?php endif; ?>
 
   <?php if ($isAdmin && $scripts): ?>
-  <details id="auto-adv" class="mp-adv">
+  <details id="auto-adv" class="mp-adv"<?= $prefillAuto > 0 ? ' open' : '' ?>>
   <summary>Advanced: automatic-fix settings</summary>
   <form method="post" class="rule-editor" style="margin-top:10px" id="auto-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="automation_save">
     <input type="hidden" name="id" id="au-id" value="">
     <div class="rule-editor-row">
-      <label>Name<input name="name" id="au-name" placeholder="Low disk → clear temp"></label>
+      <label>Name<input name="name" id="au-name" value="<?= e($prefillAutoName) ?>" placeholder="Low disk → clear temp"></label>
       <label>Alert name contains<input name="match_rule" id="au-rule" placeholder="e.g. disk_free_gb (blank = any alert)"></label>
       <label>Severity<select name="match_severity" id="au-sev"><option value="any">Any severity</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label>
     </div>
     <div class="rule-editor-row">
-      <label>Run script<select name="script_id" id="au-script"><?php foreach ($scripts as $s): ?><option value="<?= (int)$s['id'] ?>"><?= e($s['name']) ?></option><?php endforeach; ?></select></label>
+      <label>Run script<select name="script_id" id="au-script"><?php foreach ($scripts as $s): ?><option value="<?= (int)$s['id'] ?>"<?= (int)$s['id'] === $prefillAuto ? ' selected' : '' ?>><?= e($s['name']) ?></option><?php endforeach; ?></select></label>
       <label>Applies to<select name="scope_type" id="au-scope-type" onchange="auFillTarget()"><option value="global">All devices</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option></select></label>
       <label id="au-target-wrap" hidden>Target<select name="scope_id" id="au-scope-id"></select></label>
     </div>
     <div class="rule-editor-row">
-      <label>Wait between runs (min)<input type="number" name="cooldown_min" id="au-cool" value="60" min="0" style="width:90px"></label>
-      <label>Max per day<input type="number" name="max_per_day" id="au-max" value="10" min="0" style="width:80px"></label>
+      <label>Wait between runs (min)<input type="number" name="cooldown_min" id="au-cool" value="<?= (int)$prefillAutoCool ?>" min="0" style="width:90px"><?php if ($prefillAuto > 0): ?> <span class="tag tag-st-resolved" title="Filled in from the recommended settings">recommended</span><?php endif; ?></label>
+      <label>Max per day<input type="number" name="max_per_day" id="au-max" value="<?= (int)$prefillAutoMax ?>" min="0" style="width:80px"></label>
     </div>
     <div class="rule-editor-actions mp-sticky-actions">
-      <button class="btn-sm btn-primary">Save automatic fix</button>
+      <button class="btn-sm btn-primary<?= $prefillAuto > 0 ? ' mp-btn-highlight' : '' ?>">Save automatic fix</button>
       <button type="button" class="btn-sm btn-ghost" onclick="auReset()">Clear</button>
       <span class="muted small">New and edited automatic fixes stay Off. Review the saved rule, then use the separate Turn on action. Runs at most once per alert; the wait time limits how often it can run again on the same computer.</span>
     </div>

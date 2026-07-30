@@ -1015,3 +1015,14 @@ function mp_catalog_schedule_hint_for(string $scriptName): ?array
     }
     return null;
 }
+
+
+/** PURE: true when a library script name matches a REMEDIATION catalog entry — repairs get the
+    alert-hook recommendation (a repair runs when something breaks); everything else gets the timer. */
+function mp_catalog_automation_recommended_for(string $scriptName): bool
+{
+    foreach (mp_builtin_script_catalog() as $e) {
+        if ((string)$e['name'] === $scriptName) return (string)$e['category'] === 'remediation';
+    }
+    return false;
+}

@@ -187,7 +187,7 @@ $decisionUi = static function (array $ctx, string $token, bool $open = false) us
           <input type="hidden" name="subject_type" value="<?= e($kind) ?>">
           <input type="hidden" name="subject_id" value="<?= (int)$id ?>">
           <label>Note (optional)<input name="note" maxlength="500" placeholder="optional context"></label>
-          <button class="btn-sm btn-primary">Approve current revision</button>
+          <button class="btn-sm btn-primary<?= $open ? ' mp-btn-highlight' : '' ?>">Approve current revision</button>
         </form>
         <form method="post" style="margin:6px 0" onsubmit="return confirm('Reject this exact revision?\n\nAnything currently ON that depends on it will be blocked from running.');">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -270,6 +270,7 @@ layout_header('Automation Approvals', $user);
 $mpGuide = mp_guide_current();
 if ($mpGuide): ?>
 <section class="card mp-guide" id="mp-guide" data-target="<?= e((string)($mpGuide['target'] ?? '')) ?>" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
+  <a class="mp-guide-x" href="?guide_dismiss=1" title="Stop the tutorial" aria-label="Stop the tutorial">✕</a>
   <div class="card-head"><h3><?= $mpGuide['done'] ? '🎉 All set!' : ('🧭 Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
   <p class="muted small" style="margin:6px 0"><?= e($mpGuide['text']) ?> <span class="muted"><?= e($mpGuide['detail']) ?></span></p>
   <p style="margin:6px 0"><a class="btn-sm btn-primary" href="<?= e($mpGuide['href']) ?>"><?= e($mpGuide['cta']) ?></a>
