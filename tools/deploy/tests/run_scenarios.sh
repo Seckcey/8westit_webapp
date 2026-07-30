@@ -239,15 +239,20 @@ setup_common() {
   HTTP_OK="$WORK/http_ok.sh";    printf '#!/usr/bin/env bash\nexit 0\n' > "$HTTP_OK"; chmod +x "$HTTP_OK"
   HTTP_FAIL="$WORK/http_fail.sh"; printf '#!/usr/bin/env bash\nexit 7\n' > "$HTTP_FAIL"; chmod +x "$HTTP_FAIL"
   HTTP_TAMPER="$WORK/http_tamper.sh"; printf '#!/usr/bin/env bash\nprintf "tampered" >> "%s/config/config.php"\nexit 0\n' "$LIVE" > "$HTTP_TAMPER"; chmod +x "$HTTP_TAMPER"
+  # PHP-runtime bounce stubs: the OK stub logs so scenarios can assert it ran (and WHERE in the order);
+  # the FAIL stub proves a failed bounce rolls the deploy back.
+  RELOAD_LOG="$WORK/reload.log"; : > "$RELOAD_LOG"
+  RELOAD_OK="$WORK/reload_ok.sh"; printf '#!/usr/bin/env bash\nprintf "RELOAD\\n" >> "%s"\nexit 0\n' "$RELOAD_LOG" > "$RELOAD_OK"; chmod +x "$RELOAD_OK"
+  RELOAD_FAIL="$WORK/reload_fail.sh"; printf '#!/usr/bin/env bash\nexit 9\n' > "$RELOAD_FAIL"; chmod +x "$RELOAD_FAIL"
 }
 
 build() { ( cd "$REPO" && bash "$DEPLOY/build_release.sh" "$1" "$2" "$3" ) ; }
 
 # Run remote_apply against the throwaway roots. TMPDIR is pinned so staging cleanup is observable.
-apply() { # <mode> <archive> [test-http-stub]
-  local http="${3:-$HTTP_OK}"
+apply() { # <mode> <archive> [test-http-stub] [test-reload-stub]
+  local http="${3:-$HTTP_OK}" reload="${4:-$RELOAD_OK}"
   TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
-  MP_BASE_URL="https://milepost.invalid" MP_TEST_HTTP_CHECK="bash $http" MP_PHP="php" \
+  MP_BASE_URL="https://milepost.invalid" MP_TEST_HTTP_CHECK="bash $http" MP_RELOAD_CMD="bash $reload" MP_PHP="php" \
     bash "$DEPLOY/remote_apply.sh" "$1" "$2"
 }
 
@@ -523,6 +528,31 @@ case "$SCEN" in
     echo "$out" | grep -qi "ROLLBACK" || fail "no rollback: $out"
     [ ! -f "$LIVE/public/e.php" ] || fail "e.php not rolled back"
     [ -f "$LIVE/cron/d.php" ] || fail "d.php not restored"
+    pass ;;
+
+  reload_runs_before_acceptance)
+    # The PHP-runtime bounce must run AFTER the tree is live but BEFORE the acceptance probe, so the
+    # probe tests the code Apache actually serves (not a stale pre-deploy image).
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    ORDER_HTTP="$WORK/order_http.sh"; printf '#!/usr/bin/env bash\nprintf "HTTP\\n" >> "%s"\nexit 0\n' "$RELOAD_LOG" > "$ORDER_HTTP"; chmod +x "$ORDER_HTTP"
+    out="$(apply deploy "$O/milepost-release.tar.gz" "$ORDER_HTTP" 2>&1)" || fail "deploy should pass: $out"
+    echo "$out" | grep -q "PHP-runtime bounce OK" || fail "bounce not reported: $out"
+    [ "$(cat "$RELOAD_LOG")" = "$(printf 'RELOAD\nHTTP')" ] || fail "bounce did not run BEFORE acceptance: $(cat "$RELOAD_LOG")"
+    pass ;;
+
+  reload_failure_rolls_back)
+    # A failed bounce must fail the deploy loudly and roll the tree back — never silently serve stale code.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    out="$(apply deploy "$O/milepost-release.tar.gz" "$HTTP_OK" "$RELOAD_FAIL" 2>&1)" && fail "deploy should fail when the runtime bounce fails"
+    echo "$out" | grep -qi "bounce" || fail "bounce failure not reported: $out"
+    echo "$out" | grep -qi "ROLLBACK" || fail "no rollback on bounce failure: $out"
+    grep -q "MODIFIED" "$LIVE/public/b.php" && fail "b.php not restored (still MODIFIED)"
+    [ ! -f "$LIVE/public/e.php" ] || fail "newly-created e.php not removed on rollback"
+    [ -f "$LIVE/cron/d.php" ] || fail "deleted d.php not restored on rollback"
+    [ "$(cat "$STATE")" = "$C0" ] || fail "state advanced despite bounce failure"
+    find "$LIVE" -name '*.mp-tmp.*' | grep -q . && fail "temp sibling left behind on rollback"
     pass ;;
 
   state_mismatch)
@@ -1318,6 +1348,9 @@ exit 0
 STUB
         chmod +x "$CURL_BIN/curl"
         receiver_path="$CURL_BIN:$PATH"
+        # The default bounce (sudo systemctl reload apache2) does not exist on a CI runner; the conf
+        # override is exactly how an operator would pin a different SAPI, and exercises the export path.
+        install_receiver 'MP_RELOAD_CMD="bash '"$RELOAD_OK"'"'
         ;;
       receiver_cleanup_validation_fail) cmd=milepost-audit; : > "$WORK/emptyarch"; input="$WORK/emptyarch"; expected_status=4 ;;
       receiver_cleanup_apply_fail) cmd=milepost-audit; printf 'DRIFT\n' >> "$LIVE/lib/a.php"; input="$O/milepost-release.tar.gz"; expected_status=1 ;;
@@ -1335,11 +1368,24 @@ STUB
   receiver_no_http_override)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     install_receiver 'export MP_TEST_HTTP_CHECK="bash '"$HTTP_OK"'"'
+MP_RELOAD_CMD="bash '"$RELOAD_OK"'"''
     # If the receiver forwarded the override, deploy would pass acceptance. It must NOT: the built-in HTTPS
     # probe runs against an unreachable host and the deploy fails at acceptance (then rolls back).
     out="$(SSH_ORIGINAL_COMMAND="milepost-deploy" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" && fail "deploy succeeded — receiver honored a test acceptance override"
     echo "$out" | grep -qi "acceptance" || fail "built-in acceptance did not run (override honored?): $out"
     [ "$(cat "$STATE")" = "$C0" ] || fail "state advanced despite failed acceptance"
+    pass ;;
+
+  receiver_reload_conf_wins)
+    # An MP_RELOAD_CMD inherited from the SSH environment must be cleared (C21); the receiver.conf value —
+    # and only that value — reaches remote_apply. Inherited "false" would fail the deploy if it leaked.
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
+    install_receiver 'MP_RELOAD_CMD="bash '"$RELOAD_OK"'"'
+    CURL_BIN="$WORK/curl-bin2"; mkdir -p "$CURL_BIN"
+    printf '#!/usr/bin/env bash\nprintf "200"\nexit 0\n' > "$CURL_BIN/curl"; chmod +x "$CURL_BIN/curl"
+    out="$(MP_RELOAD_CMD="false" PATH="$CURL_BIN:$PATH" SSH_ORIGINAL_COMMAND="milepost-deploy" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" || fail "deploy failed though the conf bounce should win over inherited env: $out"
+    grep -q "RELOAD" "$RELOAD_LOG" || fail "the conf-provided bounce command did not run"
+    [ "$(cat "$STATE")" = "$C1" ] || fail "state not advanced on a good deploy"
     pass ;;
 
   receiver_env_cleared)

@@ -494,6 +494,28 @@ test('the receiver clears inherited config and re-exports every cap from receive
     'the operator doc must document each cap default + hard ceiling');
 });
 
+/* ── PHP-runtime bounce: deploy reloads mod_php BEFORE the acceptance probe ─────────────────────── */
+
+test('the deploy bounces the PHP runtime after the tree goes live and before acceptance', () => {
+  const apply = read(APPLY), recv = read(RECV), example = read('tools/deploy/receiver.conf.example');
+  // The default is the pinned, sudoers-gated Apache reload; the conf knob + sudoers rule are documented.
+  assert.ok(/RELOAD_CMD="\$\{MP_RELOAD_CMD:-sudo -n \/usr\/bin\/systemctl reload apache2\}"/.test(apply),
+    'remote_apply must default MP_RELOAD_CMD to the pinned sudo systemctl reload');
+  assert.ok(example.includes('MP_RELOAD_CMD') && /sudoers/i.test(example),
+    'receiver.conf.example must document MP_RELOAD_CMD and the required sudoers rule');
+  // Order: the bounce runs before the HTTP acceptance probe (raw file order).
+  const bounceAt = apply.indexOf('$RELOAD_CMD || fail_deploy');
+  const acceptAt = apply.indexOf('MP_TEST_HTTP_CHECK:-');
+  assert.ok(bounceAt > -1 && acceptAt > -1 && bounceAt < acceptAt,
+    'the runtime bounce must execute BEFORE the acceptance probe');
+  // A failed bounce fails the deploy (rolling the tree back); it is never swallowed.
+  assert.ok(/\$RELOAD_CMD \|\| fail_deploy/.test(apply), 'a failed bounce must fail the deploy');
+  // C21: the receiver clears any inherited value and exports only the conf-provided one.
+  const code = recv.replace(/^\s*#.*$/gm, '');
+  assert.ok(/MP_CONFIG_VARS=\([\s\S]*?MP_RELOAD_CMD[\s\S]*?\)/.test(code), 'MP_RELOAD_CMD must be in the cleared set');
+  assert.ok(/for _v in[\s\S]*?MP_RELOAD_CMD/.test(code), 'MP_RELOAD_CMD must be exported to remote_apply');
+});
+
 /* ── private-repo main-tip hotfix: REST lookup, no git fetch, persist-credentials false ────────── */
 
 test('the main tip is resolved via the read-only REST API, never git fetch or persisted credentials', () => {
