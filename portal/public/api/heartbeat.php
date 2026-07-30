@@ -21,6 +21,7 @@ require_once __DIR__ . '/../../lib/patch.php';
 require_once __DIR__ . '/../../lib/winget.php';
 require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
+require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -35,6 +36,20 @@ $rdId     = mb_substr(trim((string)($in['rustdesk_id'] ?? '')), 0, 32);
 $rdPass   = mb_substr(trim((string)($in['rustdesk_pass'] ?? '')), 0, 128);
 $rdVer    = mb_substr(trim((string)($in['rustdesk_version'] ?? '')), 0, 32);
 $publicIp = client_ip(); // trust the connection's source IP, not the body
+
+// Agent capability advertisement (Phase 6 readiness R3): whitelist-sanitize against the known
+// registry and re-encode canonically (unknown/invented keys never reach storage). '' = not
+// reported (older agent, or an agent that predates the key) -> keep the prior stored set via the
+// CASE guard below, exactly like rustdesk_status_json. The advertised set is a compile-time
+// constant of the agent build — version-pinned by construction.
+$capJson = '';
+if (isset($in['capabilities']) && is_array($in['capabilities'])) {
+    $capSet = mp_capabilities_sanitize($in['capabilities']);
+    if ($capSet !== []) {
+        $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);
+        if ($enc !== false && strlen($enc) <= 4000) $capJson = $enc;
+    }
+}
 
 // Tech-phishing tripwire: a change to an already-provisioned RustDesk ID is unusual (reinstall
 // aside) and is exactly what a stolen agent token would push to steer a technician's "Remote
@@ -85,11 +100,12 @@ try {
             rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
             rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END,
             rustdesk_version     = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_version END,
-            rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END
+            rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END,
+            capabilities_json    = CASE WHEN ? <> \'\' THEN ? ELSE capabilities_json    END
          WHERE id = ?'
     );
     $stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
-                    $rdVer, $rdVer, $rdStatus, $rdStatus, $agent['id']]);
+                    $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $agent['id']]);
 } catch (PDOException $e) {
     // Pre-migration tolerance: if 2026-07-09_rustdesk_reliability.sql hasn't been imported
     // yet (SQLSTATE 42S22, unknown column), fall back to the legacy column set so a

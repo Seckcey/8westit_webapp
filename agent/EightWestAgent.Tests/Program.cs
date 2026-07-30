@@ -717,6 +717,20 @@ namespace EightWest.Agent.Tests
             Assert(LanDeployer.AuthFailedDetail(true, true, true, false) == "auth failed (identity+creds+prompt creds)",
                 "auth line: every rung exhausted");
 
+            Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
+            var caps = Worker.AdvertisedCapabilities;
+            Assert(caps.Length == 11, "exactly 11 capabilities advertised (the registry's shipped Windows set)");
+            Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
+            Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
+                    && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
+                "every key is lowercase snake_case (portal-registry shape)");
+            Assert(caps.Contains("heartbeat_presence") && caps.Contains("inventory"),
+                "universal keys present (presence + inventory)");
+            Assert(caps.Contains("lan_scan") && caps.Contains("rustdesk_remote_in"),
+                "version-gated keys present (lan_scan 1.7.0+, rustdesk_remote_in 1.6.0+)");
+            Assert(!caps.Contains("sensor_script_signals"),
+                "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
+
             Console.WriteLine();
             Console.WriteLine(_failed == 0
                 ? "ALL " + _passed + " ASSERTIONS PASSED"

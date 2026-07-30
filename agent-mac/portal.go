@@ -33,6 +33,13 @@ func enrollBody(enrollKey, agentUID, hostname, osName, osVersion, agentVersion s
 	}
 }
 
+// advertisedCapabilities is the capability set this build reports on every heartbeat (Phase 6 R3).
+// A compile-time constant on purpose — the set is version-pinned by construction, the portal
+// whitelists it against its own registry (mp_capabilities_registry()), and old portals ignore the
+// unknown key. The Mac agent heartbeats, uploads inventory, and provisions RustDesk remote-in; it
+// still does NOT run jobs, metrics, or self-update, so those keys stay absent.
+var advertisedCapabilities = []string{"heartbeat_presence", "inventory"}
+
 // heartbeatBody builds the heartbeat payload. Pure. Slice 7.2 adds the RustDesk fields with the
 // Windows reliability semantics: rustdesk_pass is "" unless the password verifiably applied, and the
 // server's CASE guard keeps the prior stored value on "". public_ip is derived server-side from the
@@ -45,6 +52,7 @@ func heartbeatBody(lastUser, localIP, agentVersion string, rd rdReport) map[stri
 		"rustdesk_id":      rd.ID,
 		"rustdesk_pass":    rd.Pass,
 		"rustdesk_version": rd.Version,
+		"capabilities":     advertisedCapabilities,
 	}
 	if rd.Status != nil {
 		body["rustdesk_status"] = rd.Status

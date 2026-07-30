@@ -448,6 +448,29 @@ namespace EightWest.Agent
         }
 
         /// <summary>
+        /// Phase 6 R3: the capability set this build advertises on every heartbeat. A compile-time
+        /// constant ON PURPOSE — the set is version-pinned by construction (a build can never claim a
+        /// capability its code does not ship), the portal whitelists it against its own registry
+        /// (mp_capabilities_registry()), and old portals simply ignore the unknown heartbeat key.
+        /// Keys must match the portal registry exactly (lowercase, underscores); the planned 6.1
+        /// sensor is deliberately ABSENT until it ships (advertise only what exists).
+        /// </summary>
+        public static readonly string[] AdvertisedCapabilities =
+        {
+            "heartbeat_presence",
+            "inventory",
+            "powershell_jobs",
+            "metrics_stream",
+            "rustdesk_remote_in",
+            "service_monitoring",
+            "patch_scan",
+            "winget_scan",
+            "lan_scan",
+            "self_update_signed",
+            "realtime_ws",
+        };
+
+        /// <summary>
         /// Heartbeat body. rustdesk_pass is reported ONLY once the password verifiably
         /// applied on this endpoint (RustDeskPasswordApplied) — an empty value tells the
         /// portal to KEEP its stored credential (heartbeat.php's CASE WHEN guard), so a
@@ -466,6 +489,8 @@ namespace EightWest.Agent
                 ["rustdesk_pass"] = _state.ReportablePassword(),
                 ["rustdesk_version"] = SafeRustDeskVersion(),
                 ["rustdesk_status"] = BuildRustDeskStatus(),
+                // Phase 6 R3: capability advertisement (compile-time set above; old portals ignore it).
+                ["capabilities"] = AdvertisedCapabilities,
             };
         }
 
