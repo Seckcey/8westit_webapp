@@ -28,7 +28,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($eid > 0) $redirect = 'automation.php?edit=' . $eid;   // keep the editor open (preserve ?edit= flow)
             $r = script_save($eid, (string)($_POST['name'] ?? ''), (string)($_POST['description'] ?? ''),
                              (string)($_POST['language'] ?? 'powershell'), (string)($_POST['body'] ?? ''), (int)$user['id']);
-            if ($r['ok']) { audit((int)$user['id'], null, 'script_save', 'script#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Script saved.']; }
+            if ($r['ok']) { audit((int)$user['id'], null, 'script_save', 'script#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Script saved.'];
+                if ($eid === 0) mp_guide_set('script', (int)$r['id']);   // brand-new script — the bar walks approve → schedule
+            }
             else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
         } elseif ($action === 'script_delete') {
             $sid = (int)($_POST['id'] ?? 0);
