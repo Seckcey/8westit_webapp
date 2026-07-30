@@ -95,7 +95,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $eff    = (string)($r['effective_state'] ?? $r['state'] ?? '');
                 $subjSt = (string)($r['subject_state'] ?? '');
                 $blockedByScript = !in_array($kind, ['script', 'assistant'], true) && $eff !== MP_APPROVAL_APPROVED && $subjSt === MP_APPROVAL_APPROVED;
-                $_SESSION['mp_flash'] = ['ok', mp_approval_success_flash($want, mp_approval_effective_label($eff, $blockedByScript))];
+                $msg = mp_approval_success_flash($want, mp_approval_effective_label($eff, $blockedByScript));
+                if ($action === 'approve' && $kind !== 'assistant') {
+                    // Approving is a door too (founder 2026-07-29: "I approved the script and then
+                    // nothing happened. It should take me to whatever page is next"): the Setting-up
+                    // bar picks up right here and points at the exact next click on the next page load.
+                    mp_guide_set($kind, $id);
+                    $msg .= ' The Setting-up bar below shows your next step.';
+                }
+                $_SESSION['mp_flash'] = ['ok', $msg];
             } else {
                 $_SESSION['mp_flash'] = ['err', (string)($r['error'] ?? 'The decision was not recorded.')];
             }

@@ -140,3 +140,42 @@ test('re-saving a fix you already have is a signpost, never a dead end', () => {
   assert.match(HUB, /\$scriptNames = array_map\(static fn\(\$s\) => strtolower/,
     'the tile must know which fixes are already saved');
 });
+
+test('approving is a door too — it starts the walk at the next step', () => {
+  // Field-found, verbatim: "I approved the script and then nothing happened. It should take me to
+  // whatever page is next to implement the automatic repair."
+  const i = APPROVALS.indexOf("automation_approval_record($kind, $id");
+  assert.ok(i >= 0, 'the decision recorder call must exist');
+  const block = APPROVALS.slice(i, i + 3000);   // the success branch of the POST handler
+  assert.match(block, /mp_guide_set\(\$kind, \$id\)/,
+    'a successful approve must start (or advance) the walk for that very item');
+  assert.match(block, /The Setting-up bar below shows your next step\./,
+    'the approve flash must say where the next step is shown');
+  assert.match(block, /\$action === 'approve' && \$kind !== 'assistant'/,
+    'only approves of script/schedule/automation start the walk — rejects and the Assistant do not');
+});
+
+test('with no pointer, an almost-finished item still gets pointed at (common-sense fallback)', () => {
+  assert.match(GUIDE, /function mp_guide_unfinished\(\): \?array/,
+    'there must be a no-pointer fallback finder');
+  assert.match(GUIDE, /\$cand = mp_guide_unfinished\(\);/,
+    'the bar must consult the fallback when no session pointer exists');
+  assert.match(GUIDE, /scripts_list\(\)/, 'the fallback reuses the same list fetchers as the Approvals page');
+  assert.match(GUIDE, /schedules_list\(\)/, 'the fallback can see which scripts already have a schedule');
+  assert.match(GUIDE, /automations_list\(\)/, 'the fallback can see turned-off automatic fixes');
+  assert.match(GUIDE, /\$_SESSION\['mp_guide_mute'\] = \['kind' => \$cand\[0\], 'id' => \$cand\[1\]\]/,
+    'the escape hatch must hush the fallback too');
+  assert.match(GUIDE, /unset\(\$_SESSION\['mp_guide_mute'\]\)/,
+    'starting a new setup always unmutes the bar');
+});
+
+test('the script catalog speaks plain words — no "library content" robot jargon', () => {
+  assert.match(CATALOG, /They are saved in your Scripts list only — nothing was turned on, scheduled, or run\./,
+    'the import flash must say what actually happened in plain words');
+  assert.doesNotMatch(CATALOG, /Imported scripts are library content only/,
+    'the robot flash phrase is gone');
+  assert.doesNotMatch(CATALOG, /Importing adds inert library content only/,
+    'the intro must not call imports "inert library content" either');
+  assert.match(CATALOG, /Importing only saves them into your Scripts list/,
+    'the intro says the plain-words version');
+});
