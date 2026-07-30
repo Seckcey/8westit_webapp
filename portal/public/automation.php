@@ -8,6 +8,7 @@ require_once __DIR__ . '/../lib/automation_approval.php';   // Phase 4A.4 — ve
 require_once __DIR__ . '/../lib/automation_rollup.php';     // Phase 4A.7 — read-only approval coverage roll-up
 require_once __DIR__ . '/../lib/ai.php';                    // Phase 4A.8/4A.9 — assistant approval state (evidence)
 require_once __DIR__ . '/../lib/guide.php';                 // UX sweep 2026-07-29 — the step-by-step setup bar
+require_once __DIR__ . '/../lib/script_catalog.php';        // UX sweep — recommended-schedule pre-fill (pure helpers only)
 enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
@@ -171,6 +172,20 @@ if ($isAdmin && ($gs = (int)($_GET['guide_schedule'] ?? 0)) > 0) {
         if ((int)$gsRow['id'] === $gs) { $prefillScript = $gs; $prefillName = (string)$gsRow['name']; break; }
     }
 }
+/* Recommended cadence (founder: "how often needs to be preloaded with the recommended settings"):
+   catalog scripts carry a sensible recommended schedule; anything else keeps the plain defaults.
+   Pre-fill only — the operator can change every field, and the schedule still saves turned Off. */
+$prefillRec = 'daily'; $prefillAt = '02:00'; $prefillDow = 0; $prefillInt = 60; $prefillRecommended = false;
+if ($prefillScript > 0) {
+    $hint = mp_catalog_schedule_hint_for($prefillName);
+    if (is_array($hint)) {
+        $prefillRecommended = true;
+        $prefillRec = (string)($hint['recurrence'] ?? 'daily');
+        if (isset($hint['at']))           $prefillAt  = (string)$hint['at'];
+        if (isset($hint['dow']))          $prefillDow = (int)$hint['dow'];
+        if (isset($hint['interval_min'])) $prefillInt = (int)$hint['interval_min'];
+    }
+}
 $scopes    = [
     'clients' => db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll(),
     'sites'   => db()->query('SELECT id, name FROM sites ORDER BY name')->fetchAll(),
@@ -232,7 +247,7 @@ layout_header('Automatic Fixes', $user);
    The current step is recomputed from live state on every load, so it always tells the truth. */
 $mpGuide = $isAdmin ? mp_guide_current() : null;
 if ($mpGuide): ?>
-<section class="card mp-guide" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
+<section class="card mp-guide" id="mp-guide" data-target="<?= e((string)($mpGuide['target'] ?? '')) ?>" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
   <div class="card-head"><h3><?= $mpGuide['done'] ? '🎉 All set!' : ('🧭 Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
   <p class="muted small" style="margin:6px 0"><?= e($mpGuide['text']) ?> <span class="muted"><?= e($mpGuide['detail']) ?></span></p>
   <p style="margin:6px 0"><a class="btn-sm btn-primary" href="<?= e($mpGuide['href']) ?>"><?= e($mpGuide['cta']) ?></a>
@@ -382,7 +397,7 @@ if ($mpGuide): ?>
 <details class="card mp-collapse" id="sec-sched"<?= $prefillScript > 0 ? ' open' : '' ?>>
   <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3> <span class="muted small mp-tile-sum">— alarm clocks. Run a saved fix on a timer.</span></summary>
   <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are shown in UTC. Runs automatically in the background.</p>
-  <?php if ($prefillScript > 0): ?><p class="alert alert-ok">🧭 The script is already picked in the form below — choose how often, then <b>Save schedule</b>. It saves turned Off; the Setting-up bar at the top keeps walking you.</p><?php endif; ?>
+  <?php if ($prefillScript > 0): ?><p class="alert alert-ok">🧭 The script is already picked below<?= $prefillRecommended ? ' and the <b>recommended settings</b> are pre-filled' : '' ?> — check "How often", then <b>Save schedule</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
   <?php if (!$schedules): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks yet.</div>
   <?php else: ?>
@@ -453,13 +468,13 @@ if ($mpGuide): ?>
     </div>
     <div class="rule-editor-row">
       <label>How often<select name="recurrence" id="sc-rec" onchange="scToggle()">
-        <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="interval">Interval</option>
+        <option value="daily"<?= $prefillRec === 'daily' ? ' selected' : '' ?>>Daily</option><option value="weekly"<?= $prefillRec === 'weekly' ? ' selected' : '' ?>>Weekly</option><option value="interval"<?= $prefillRec === 'interval' ? ' selected' : '' ?>>Interval</option>
       </select></label>
-      <label id="sc-time-wrap">At (UTC)<input type="time" name="at_time" id="sc-at" value="02:00"> <span class="small muted" id="sched-local-hint"></span></label>
+      <label id="sc-time-wrap">At (UTC)<input type="time" name="at_time" id="sc-at" value="<?= e($prefillAt) ?>"> <span class="small muted" id="sched-local-hint"></span></label>
       <label id="sc-dow-wrap" hidden>Day<select name="dow" id="sc-dow">
-        <?php foreach ($DOW as $i => $d): ?><option value="<?= $i ?>"><?= $d ?></option><?php endforeach; ?>
+        <?php foreach ($DOW as $i => $d): ?><option value="<?= $i ?>"<?= $i === $prefillDow ? ' selected' : '' ?>><?= $d ?></option><?php endforeach; ?>
       </select></label>
-      <label id="sc-int-wrap" hidden>Every (min)<input type="number" name="interval_min" id="sc-int" value="60" min="1" style="width:90px"></label>
+      <label id="sc-int-wrap" hidden>Every (min)<input type="number" name="interval_min" id="sc-int" value="<?= (int)$prefillInt ?>" min="1" style="width:90px"></label>
     </div>
     <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary">Save schedule</button>
@@ -610,6 +625,11 @@ document.addEventListener('click',function(ev){var t=ev.target;var a=t&&t.closes
 /* Guided setup (UX sweep 2026-07-29): a #kind-id (or #tile-id) link opens every collapsed tile on the
    path, rings the target, and scrolls it into view. Display-only — no state, no network. */
 (function(){if(!location.hash)return;var el=document.getElementById(location.hash.slice(1));if(!el)return;if(el.tagName==='DETAILS')el.open=true;var p=el.parentNode;while(p){if(p.tagName==='DETAILS')p.open=true;p=p.parentNode;}el.classList.add('mp-focus');setTimeout(function(){el.scrollIntoView({block:'center'});},60);})();
+/* Guided setup bubble docking (UX sweep 2026-07-29 — "a bubble that pops up next to the next step after
+   the camera moves"): when the step's landing spot is on THIS page, park the bubble right beside it
+   (document-anchored, so it scrolls WITH its step). Display-only; with no on-page target the bubble
+   stays in the corner — the CSS-only fallback that the JS-free Approvals page also uses. */
+(function(){var g=document.getElementById('mp-guide');if(!g)return;var sel=g.getAttribute('data-target');if(!sel)return;var el=document.querySelector(sel);if(!el)return;setTimeout(function(){var r=el.getBoundingClientRect(),w=g.offsetWidth,h=g.offsetHeight,sx=window.scrollX,sy=window.scrollY,dw=document.documentElement.scrollWidth,dh=document.documentElement.scrollHeight;var left=Math.max(8,Math.min(r.left+sx,dw-w-8));var top=r.bottom+sy+10;if(top+h>dh-8)top=Math.max(8,r.top+sy-h-10);g.style.position='absolute';g.style.left=left+'px';g.style.top=top+'px';g.style.right='auto';g.style.bottom='auto';},140);})();
 function scOpts(t){return {client:SCOPES.clients,site:SCOPES.sites,group:SCOPES.groups,device:SCOPES.agents}[t]||[];}
 function scFillTarget(sel){var t=document.getElementById('sc-scope-type').value,w=document.getElementById('sc-target-wrap'),s=document.getElementById('sc-scope-id');if(t==='global'){w.hidden=true;return;}w.hidden=false;s.innerHTML='';scOpts(t).forEach(function(o){var op=document.createElement('option');op.value=o.id;op.textContent=o.name;s.appendChild(op);});if(sel)s.value=sel;}
 function scToggle(){var r=document.getElementById('sc-rec').value;document.getElementById('sc-time-wrap').hidden=(r==='interval');document.getElementById('sc-dow-wrap').hidden=(r!=='weekly');document.getElementById('sc-int-wrap').hidden=(r!=='interval');}

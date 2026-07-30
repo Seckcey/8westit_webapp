@@ -673,3 +673,14 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 #westy-input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface); color: var(--ink); font-size: .86rem; }
 #westy-input:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
+
+
+/* Guided setup bubble (UX sweep 2026-07-29 — "it needs to be a bubble that pops up next to the next
+   step… nobody will know it's there unless it's clearly on the screen"): the step card floats
+   ON-SCREEN instead of sitting at the top of the page. On the hub a small script docks it beside the
+   step's target; everywhere else it stays parked in the corner — still unmissable. Display-only. */
+.mp-guide{position:fixed;right:18px;bottom:18px;z-index:1200;margin:0;max-width:380px;width:min(380px,92vw);box-shadow:0 12px 36px rgba(0,0,0,.30);animation:mpGuideIn .35s ease-out}
+@keyframes mpGuideIn{from{transform:translateY(14px);opacity:0}to{transform:translateY(0);opacity:1}}
+.mp-guide .btn-primary{animation:mpGuidePulse 1.6s ease-in-out 3}
+@keyframes mpGuidePulse{0%,100%{box-shadow:0 0 0 0 rgba(31,143,214,.55)}50%{box-shadow:0 0 0 8px rgba(31,143,214,0)}}
+@media (max-width:640px){.mp-guide{right:8px;left:8px;bottom:8px;width:auto;max-width:none}}

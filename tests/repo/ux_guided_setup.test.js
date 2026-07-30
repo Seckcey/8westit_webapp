@@ -196,3 +196,37 @@ test('the schedule step lands on an OPEN, pre-filled form — not a collapsed ti
   assert.match(HUB, /id="sc-name" value="<\?= e\(\$prefillName\) \?>"/,
     'the schedule name must be pre-filled from the script name');
 });
+
+test('the guide is an on-screen bubble next to the step, not a tile at the top of the page', () => {
+  // Field-found, verbatim: "It needs to be a bubble that pops up next to the next step after the
+  // camera moves to the next step. Right now the next step is a tile at the top… Nobody will know
+  // its there unless its clearly on the screen. Humans are lazy."
+  assert.match(CSS, /\.mp-guide\{position:fixed/, 'the bubble must float on-screen, not sit at the top');
+  assert.match(CSS, /@keyframes mpGuideIn/, 'it must pop in so it gets noticed');
+  for (const [name, page] of [['hub', HUB], ['approvals', APPROVALS], ['catalog', CATALOG]]) {
+    assert.match(page, /id="mp-guide" data-target="<\?= e\(\(string\)\(\$mpGuide\['target'\] \?\? ''\)\) \?>"/,
+      `${name} must carry the step's landing spot for docking`);
+  }
+  assert.match(GUIDE, /\$bar\['target'\] = \$frag;/,
+    'the bar must derive the landing spot from its own link');
+  assert.match(HUB, /getElementById\('mp-guide'\)/, 'the hub docks the bubble beside the step target');
+  assert.doesNotMatch(APPROVALS, /getElementById\('mp-guide'\)/,
+    'the Approvals page stays 100% JS-free (4A.4) — its bubble parks in the corner');
+});
+
+test('how often is pre-filled with the recommended settings', () => {
+  // Field-found, verbatim: "how often needs to be preloaded with the recommended settings."
+  const CATLIB = readN('portal/lib/script_catalog.php');
+  assert.match(CATLIB, /function mp_catalog_schedule_hint_for\(string \$scriptName\): \?array/,
+    'the catalog must know a recommended schedule per script');
+  assert.match(CATLIB, /default:\s*return null;\s*\/\/ remediation: when needed/,
+    'repairs get NO schedule hint — a repair runs when needed, not on a timer');
+  assert.match(CATLIB, /case 'diagnostics': return \['recurrence' => 'daily'/,
+    'diagnostics recommend a daily digest');
+  assert.match(HUB, /mp_catalog_schedule_hint_for\(\$prefillName\)/, 'the hub uses the recommendation');
+  assert.match(HUB, /\$prefillRec === 'daily' \? ' selected' : ''/, 'the recurrence is pre-picked');
+  assert.match(HUB, /id="sc-at" value="<\?= e\(\$prefillAt\) \?>"/, 'the time is pre-filled');
+  assert.match(HUB, /\$i === \$prefillDow \? ' selected' : ''/, 'the weekday is pre-picked');
+  assert.match(HUB, /id="sc-int" value="<\?= \(int\)\$prefillInt \?>"/, 'the interval is pre-filled');
+  assert.match(HUB, /recommended settings<\/b> are pre-filled/, 'the form must SAY the settings are recommended');
+});

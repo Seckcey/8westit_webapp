@@ -984,3 +984,34 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid): array
         return ['ok' => false, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => $error];
     }
 }
+
+
+/**
+ * PURE: the RECOMMENDED schedule for a catalog entry — the pre-fill for the guided schedule form
+ * (UX sweep 2026-07-29: "how often needs to be preloaded with the recommended settings"). Only ever a
+ * recommendation: it never saves, schedules, or enables anything by itself. Remediation entries get NO
+ * hint on purpose — a repair runs when it is needed (event-driven), not on a timer.
+ */
+function mp_catalog_schedule_hint(string $category, string $key): ?array
+{
+    $specific = [
+        'diag_pending_reboot'     => ['recurrence' => 'interval', 'interval_min' => 60],
+        'sec_defender_quick_scan' => ['recurrence' => 'daily', 'at' => '03:30'],
+    ];
+    if (isset($specific[$key])) return $specific[$key];
+    switch ($category) {
+        case 'maintenance': return ['recurrence' => 'weekly', 'dow' => 0, 'at' => '03:00'];   // Sunday 03:00 UTC
+        case 'diagnostics': return ['recurrence' => 'daily', 'at' => '12:00'];                // morning digest
+        case 'security':    return ['recurrence' => 'weekly', 'dow' => 1, 'at' => '12:00'];   // Monday midday UTC
+        default:            return null;                                                       // remediation: when needed
+    }
+}
+
+/** PURE: the hint for a LIBRARY script, matched by its exact name against the catalog, or null. */
+function mp_catalog_schedule_hint_for(string $scriptName): ?array
+{
+    foreach (mp_builtin_script_catalog() as $e) {
+        if ((string)$e['name'] === $scriptName) return mp_catalog_schedule_hint((string)$e['category'], (string)$e['key']);
+    }
+    return null;
+}
