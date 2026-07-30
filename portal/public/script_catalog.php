@@ -61,7 +61,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $msg = 'Imported ' . (int)$r['created'] . ' new script(s), updated ' . (int)$r['updated'] . '.';
                 if ($skippedUp) $msg .= " $skippedUp already up to date.";
                 if ($skippedAi) $msg .= " $skippedAi refused (name collides with an AI-generated script).";
-                $msg .= ' Imported scripts are library content only — nothing was enabled, scheduled, or run.';
+                $msg .= ' They are saved in your Scripts list only — nothing was turned on, scheduled, or run.';
                 // UX sweep 2026-07-29 (field-found: "I didn't see any wizard at all" after a catalog
                 // import): start the Setting-up walk on the first selected entry now present in the
                 // library — the bar computes the honest next step (approve, then schedule) from live state.
@@ -113,7 +113,7 @@ layout_header('Script Catalog', $user);
     <a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a>
   </div>
 </div>
-<p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing adds inert library content only</b> — nothing is enabled, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>
+<p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing only saves them into your Scripts list</b> — nothing is turned on, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php
@@ -176,7 +176,7 @@ if ($mpGuide): ?>
   <!-- Sticky action bar: stays visible while ticking entries, so importing never requires scrolling
        back down. Uses the shared .mp-sticky-actions class (UX sweep #7). -->
   <section class="card mp-sticky-actions">
-    <p class="muted small">Importing creates or updates rows in the script library only. It cannot enable, schedule, or run anything.</p>
+    <p class="muted small">Importing only saves scripts into your list — it cannot turn anything on, schedule, or run anything.</p>
     <button class="btn-sm btn-primary">Import selected scripts</button>
   </section>
 </form>
