@@ -18,6 +18,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/automation_approval.php';
 require_once __DIR__ . '/automation.php';   // scripts_list + schedules_list + automations_list for the no-pointer fallback
+require_once __DIR__ . '/script_catalog.php';   // pure helpers: timer vs alert-hook recommendation per script
 
 /** Remember the item being set up (called right after it is created — or approved). */
 function mp_guide_set(string $kind, int $id): void
@@ -141,11 +142,20 @@ function mp_guide_bar_for(string $kind, int $id): ?array
                     'cta'  => 'Take me to it',
                     'detail' => 'After the OK, come back here — this bar moves to step 2 by itself.'];
         }
+        // The recommended path for THIS script: a REPAIR hooks to an alert (it runs when something
+        // breaks); everything else goes on a timer. Both forms open pre-filled with recommended settings.
+        if (mp_catalog_automation_recommended_for($name)) {
+            return ['name' => $name, 'done' => false, 'step' => 2, 'total' => 2,
+                    'text' => 'Now hook "' . $name . '" to an alert, so it runs when something breaks.',
+                    'href' => 'automation.php?guide_automation=' . $id . '#sec-auto',
+                    'cta'  => 'Open Alert-triggered fixes',
+                    'detail' => 'The form opens with the recommended settings already filled in — check them, then Save automatic fix. It saves turned Off; the bubble keeps walking you.'];
+        }
         return ['name' => $name, 'done' => false, 'step' => 2, 'total' => 2,
                 'text' => 'Now put "' . $name . '" on a timer.',
                 'href' => 'automation.php?guide_schedule=' . $id . '#sec-sched',
                 'cta'  => 'Open Scheduled tasks',
-                'detail' => 'The form opens with the script already picked — choose how often, then Save schedule. It saves turned Off; the bar keeps walking you.'];
+                'detail' => 'The form opens with the recommended settings already filled in — check them, then Save schedule. It saves turned Off; the bubble keeps walking you.'];
     }
 
     // schedule | automation — 3 steps: approve the script, approve the thing itself, turn it on.

@@ -684,3 +684,15 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .mp-guide .btn-primary{animation:mpGuidePulse 1.6s ease-in-out 3}
 @keyframes mpGuidePulse{0%,100%{box-shadow:0 0 0 0 rgba(31,143,214,.55)}50%{box-shadow:0 0 0 8px rgba(31,143,214,0)}}
 @media (max-width:640px){.mp-guide{right:8px;left:8px;bottom:8px;width:auto;max-width:none}}
+
+
+/* Guided setup — the step's button GLOWS (founder: "it needs to tell you what to do by highlighting
+   the button the step is on"). Applied server-side from the step's own link params — no JS needed,
+   so it works on the JS-free Approvals page too. Display-only. */
+.mp-btn-highlight{animation:mpBtnGlow 1.5s ease-in-out infinite;outline:2px solid var(--blue,#1f8fd6);outline-offset:2px;border-radius:6px}
+@keyframes mpBtnGlow{0%,100%{box-shadow:0 0 0 0 rgba(31,143,214,.55)}50%{box-shadow:0 0 0 10px rgba(31,143,214,0)}}
+/* Guided setup — the prominent opt-out (founder: "an option to dismiss the tutorial… prominent so
+   the user knows it can opt out"). Always visible in the bubble's corner. */
+.mp-guide-x{position:absolute;top:10px;right:10px;font-size:14px;font-weight:700;line-height:1;padding:6px 9px;border-radius:8px;background:var(--surface-2);color:var(--ink);text-decoration:none;border:1px solid var(--line)}
+.mp-guide-x:hover{background:var(--surface-hover)}
+.mp-guide .card-head h3{padding-right:34px}

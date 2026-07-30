@@ -230,3 +230,44 @@ test('how often is pre-filled with the recommended settings', () => {
   assert.match(HUB, /id="sc-int" value="<\?= \(int\)\$prefillInt \?>"/, 'the interval is pre-filled');
   assert.match(HUB, /recommended settings<\/b> are pre-filled/, 'the form must SAY the settings are recommended');
 });
+
+test('the step highlights its own button and the opt-out is prominent', () => {
+  // Field-found, verbatim: "it needs to tell you what to do by highlighting the button the step is
+  // on… There also needs to be an option to dismiss the tutorial and it needs to be prominent."
+  assert.match(CSS, /\.mp-btn-highlight\{animation:mpBtnGlow/, 'the step button must glow');
+  assert.match(CSS, /\.mp-guide-x\{position:absolute/, 'the dismiss control must be a prominent corner button');
+  for (const [name, page] of [['hub', HUB], ['approvals', APPROVALS], ['catalog', CATALOG]]) {
+    assert.match(page, /<a class="mp-guide-x" href="\?guide_dismiss=1" title="Stop the tutorial"/,
+      `${name} must show the prominent dismiss`);
+  }
+  assert.match(APPROVALS, /btn-sm btn-primary<\?= \$open \? ' mp-btn-highlight' : '' \?>/,
+    'the Approve button glows on the focused review panel — server-side, JS-free');
+  assert.match(HUB, /\$focusRow === \('schedule-' \. \(int\)\$sc\['id'\]\) \? ' mp-btn-highlight'/,
+    'the schedule Turn on glows on the turn-on step');
+  assert.match(HUB, /\$focusRow === \('automation-' \. \(int\)\$au\['id'\]\) \? ' mp-btn-highlight'/,
+    'the fix Turn on glows on the turn-on step');
+  assert.match(HUB, /btn-sm btn-primary<\?= \$prefillScript > 0 \? ' mp-btn-highlight' : '' \?>">Save schedule/,
+    'Save schedule glows when the tutorial sent you there');
+  assert.match(HUB, /tag tag-st-resolved" title="Filled in from the recommended settings">recommended/,
+    'the recommended option is visibly tagged');
+});
+
+test('the tutorial pre-fills the alert-triggered fix form with recommended settings too', () => {
+  // Field-found, verbatim: "All automatic fixes, while in the tutorial, should populate the
+  // recommended settings so the user just has to click through all the approvals and pop up warnings."
+  const CATLIB = readN('portal/lib/script_catalog.php');
+  assert.match(CATLIB, /function mp_catalog_automation_recommended_for\(string \$scriptName\): bool/,
+    'the catalog must know which scripts are repairs (alert hook) vs routines (timer)');
+  assert.match(GUIDE, /mp_catalog_automation_recommended_for\(\$name\)/,
+    'the guide routes repairs to the alert-hook form, everything else to the timer');
+  assert.match(GUIDE, /'href' => 'automation\.php\?guide_automation=' \. \$id \. '#sec-auto'/,
+    'the alert-hook step carries the script id');
+  assert.match(HUB, /\$_GET\['guide_automation'\]/, 'the hub reads the automation pre-fill request');
+  assert.match(HUB, /id="sec-auto"<\?= \$prefillAuto > 0 \? ' open' : '' \?>>/, 'the fixes tile opens');
+  assert.match(HUB, /id="auto-adv" class="mp-adv"<\?= \$prefillAuto > 0 \? ' open' : '' \?>>/, 'its fold opens');
+  assert.match(HUB, /\$s\['id'\] === \$prefillAuto \? ' selected' : ''/, 'the script is pre-picked');
+  assert.match(HUB, /id="au-cool" value="<\?= \(int\)\$prefillAutoCool \?>"/, 'recommended cooldown is pre-filled');
+  assert.match(HUB, /id="au-max" value="<\?= \(int\)\$prefillAutoMax \?>"/, 'recommended daily cap is pre-filled');
+  assert.match(HUB, /btn-sm btn-primary<\?= \$prefillAuto > 0 \? ' mp-btn-highlight' : '' \?>">Save automatic fix/,
+    'Save automatic fix glows when the tutorial sent you there');
+});
