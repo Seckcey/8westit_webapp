@@ -528,6 +528,30 @@ function automation_approval_review_context(string $kind, int $id): array
  * (refusal, missing/malformed row, missing table, query/lock failure, write failure, or any exception) the
  * transaction ROLLS BACK. Fail-closed; never leaks a driver/lock error to the caller.
  */
+/**
+ * PURE enable-refusal that NAMES what blocks, in plain words (UX sweep 2026-07-29 — field-found: "Open
+ * the Approvals page and click Approve" was useless when you could not tell WHICH item to approve:
+ * "Approval on what? Click Approve on what? Then turn what on?"). Names come from the LOCKED subject /
+ * script rows and are escaped at render; no fingerprints, bodies, paths, or secrets.
+ */
+function mp_named_enable_refusal(string $kind, array $subject, array $script, string $subjectState, string $scriptState, string $fallback): string
+{
+    $kindLabel = $kind === 'schedule' ? 'schedule' : 'automatic fix';
+    $sName = trim((string)($subject['name'] ?? '')) !== '' ? (string)$subject['name'] : ('#' . (int)($subject['id'] ?? 0));
+    $xName = trim((string)($script['name'] ?? '')) !== '' ? (string)$script['name'] : ('#' . (int)($script['id'] ?? 0));
+    $need = [];
+    if ($subjectState !== MP_APPROVAL_APPROVED) {
+        $need[] = 'the ' . $kindLabel . ' "' . $sName . '"' . ($subjectState === MP_APPROVAL_STALE ? ' (its approval expired because it changed)' : '');
+    }
+    if ($scriptState !== MP_APPROVAL_APPROVED) {
+        $need[] = 'the script "' . $xName . '"' . ($scriptState === MP_APPROVAL_STALE ? ' (its approval expired because it changed)' : '');
+    }
+    if (!$need) return $fallback;
+    return 'Approve ' . implode(' and ', $need)
+        . ' on the Approvals page (top menu) — open the matching name, click Approve — then come back and turn on the '
+        . $kindLabel . ' "' . $sName . '".';
+}
+
 function automation_approval_guarded(string $kind, int $id, callable $protected): array
 {
     if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) {
@@ -561,7 +585,11 @@ function automation_approval_guarded(string $kind, int $id, callable $protected)
         $scriptState  = automation_approval_script_state($script, $scrDec);
         if ($subjectState !== MP_APPROVAL_APPROVED || $scriptState !== MP_APPROVAL_APPROVED) {
             $pdo->rollBack();
-            return automation_approval_gate($subjectState, $scriptState) + ['subject_state' => $subjectState, 'script_state' => $scriptState];
+            $gate = automation_approval_gate($subjectState, $scriptState) + ['subject_state' => $subjectState, 'script_state' => $scriptState];
+            // UX sweep 2026-07-29: replace the generic refusal with one that NAMES the blocking item(s)
+            // (built from the locked rows above) so the operator knows exactly what to approve.
+            $gate['error'] = mp_named_enable_refusal($kind, $subject, $script, $subjectState, $scriptState, (string)($gate['error'] ?? ''));
+            return $gate;
         }
         // Both approved under lock — run the protected mutation INSIDE the transaction.
         $res = $protected(['pdo' => $pdo, 'subject' => $subject, 'script' => $script]);

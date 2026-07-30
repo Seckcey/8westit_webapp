@@ -107,6 +107,41 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 $scripts     = scripts_list();
 $schedules   = schedules_list();
 $automations = automations_list();
+$aCtx        = ai_assistant_review_context();   // hoisted: the "needs OK" list and the Assistant card share it
+
+/* UX sweep 2026-07-29 (founder: "Approval on WHAT?"): ONE plain list of everything still waiting for a
+   human OK. Names come from each item's ONE review context (never the collection list row — the same
+   discipline as the panels below); each entry links to its panel's anchor with a server-side focus. */
+$needsOk = [];
+if ((string)($aCtx['effective_state'] ?? '') !== MP_APPROVAL_APPROVED) $needsOk[] = ['assistant', 'Automation Assistant (AI)'];
+foreach ($scripts as $s) {
+    $sid = (int)$s['id'];   // list row: iteration order + subject id ONLY
+    $nk  = automation_approval_review_context('script', $sid);
+    $ns  = is_array($nk['script'] ?? null) ? $nk['script'] : null;
+    if ((string)$nk['script_state'] !== MP_APPROVAL_APPROVED)
+        $needsOk[] = ['script-' . $sid, 'Script — ' . ($ns !== null && trim((string)($ns['name'] ?? '')) !== '' ? (string)$ns['name'] : ('#' . $sid))];
+}
+foreach ($schedules as $sc) {
+    $scid = (int)$sc['id'];
+    $nk   = automation_approval_review_context('schedule', $scid);
+    $ns   = is_array($nk['subject'] ?? null) ? $nk['subject'] : null;
+    if (automation_approval_effective_state((string)$nk['subject_state'], (string)$nk['script_state']) !== MP_APPROVAL_APPROVED)
+        $needsOk[] = ['schedule-' . $scid, 'Schedule — ' . ($ns !== null && trim((string)($ns['name'] ?? '')) !== '' ? (string)$ns['name'] : ('#' . $scid))];
+}
+foreach ($automations as $au) {
+    $auid = (int)$au['id'];
+    $nk   = automation_approval_review_context('automation', $auid);
+    $ns   = is_array($nk['subject'] ?? null) ? $nk['subject'] : null;
+    if (automation_approval_effective_state((string)$nk['subject_state'], (string)$nk['script_state']) !== MP_APPROVAL_APPROVED)
+        $needsOk[] = ['automation-' . $auid, 'Automatic fix — ' . ($ns !== null && trim((string)($ns['name'] ?? '')) !== '' ? (string)$ns['name'] : ('#' . $auid))];
+}
+
+/* Server-side focus (this page runs NO JavaScript — the 4A.4 contract forbids any script tag here): a
+   "Needs your OK" link or a deep-linked badge carries ?focus=kind-id; the matching panel is ringed
+   server-side and its review fold is rendered OPEN, while the #kind-id fragment scrolls it into view
+   natively. Strict whitelist. */
+$focus = (string)($_GET['focus'] ?? '');
+if ($focus !== 'assistant' && preg_match('/^(script|schedule|automation)-[1-9]\d*$/', $focus) !== 1) $focus = '';
 
 /** Badge [label, css-class] for a state — only existing tag classes; approved is the ONLY positive one. */
 $badge = static function (string $state): array {
@@ -122,16 +157,16 @@ $badge = static function (string $state): array {
     server-side to the exact revision shown here; it is submitted with each decision so the POST can prove the
     administrator reviewed this revision. When '' the item cannot be reviewed right now (its current revision did
     not validate), so no decision form is offered. */
-$decisionUi = static function (array $ctx, string $token) use ($csrf, $badge): string {
+$decisionUi = static function (array $ctx, string $token, bool $open = false) use ($csrf, $badge): string {
     $kind  = (string)$ctx['kind'];
     $id    = (int)$ctx['id'];
     $rows  = $ctx['history'] ?? null;                 // subject decision history from the SAME context
     $curFp = (string)($ctx['fingerprint'] ?? '');     // the reviewed-revision fingerprint (no separate fetch)
     ob_start(); ?>
-    <details class="mp-adv">
-      <summary>Review &amp; decide</summary>
+    <details class="mp-adv mp-decide"<?= $open ? ' open' : '' ?>>
+      <summary>👀 Review &amp; approve / reject</summary>
       <div class="rule-editor" style="margin-top:8px">
-        <p class="muted small">Approving records the <b>exact current revision</b> you are reviewing here. Any later edit changes its fingerprint and makes this approval stale, so it must be approved again. Approving never turns anything on.</p>
+        <p class="muted small">Look over the exact current version shown above, then click <b>Approve</b>. Approving only records your OK — it <b>never turns anything on</b>. If it changes later, your OK expires by itself and it will need a new one.</p>
         <?php if ($token === ''): ?>
         <p class="muted small">This item can't be reviewed for approval right now — its current revision couldn't be validated. Correct it, then reload this page.</p>
         <?php else: ?>
@@ -216,14 +251,26 @@ $fmtCadence = static function (array $row) use ($DOW): string {
 layout_header('Automation Approvals', $user);
 ?>
 <div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
-<p class="muted small">Version-bound production approval. Approval binds the <b>exact current revision</b>: a later edit changes its fingerprint and the approval goes stale, so it must be approved again. <b>Approving turns nothing on</b> — enabling a schedule or automation is a separate action that also requires its master switch, and the background dispatchers re-check approval before every run. <b>No automation is production-ready.</b></p>
+<p class="muted small">This page is the safety OK list: <b>nothing automatic can run until a person clicks Approve here</b>. Approving only says “I looked at this exact version” — it <b>never turns anything on</b> (turning on is the separate switch back on the Automatic Fixes page, and the background dispatcher re-checks approval before every run). If something changes after you approve it, your OK expires by itself and it needs a new one — that is the seatbelt working, not a bug.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<?php if ($needsOk): ?>
+<section class="card" style="border:1px solid var(--blue)">
+  <div class="card-head"><h3>👉 Needs your OK (<?= count($needsOk) ?>)</h3></div>
+  <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. After the OK, go back to Automatic Fixes to turn it on.</p>
+  <ul class="muted small" style="margin:4px 0 0 18px">
+    <?php foreach ($needsOk as [$anchor, $label]): ?>
+    <li style="margin:2px 0"><a href="?focus=<?= e($anchor) ?>#<?= e($anchor) ?>"><?= e($label) ?></a></li>
+    <?php endforeach; ?>
+  </ul>
+</section>
+<?php endif; ?>
 
 <section class="card">
   <div class="card-head"><h3>Automation Assistant (AI)</h3></div>
   <p class="muted small">The Assistant is a singleton feature — its approval binds the <b>exact current non-secret configuration</b>: the resolved provider and model, the system prompt, and the script-type catalog. Changing any of them makes the approval stale. API keys and endpoints are never part of the fingerprint and are never shown here. Approving does not turn the Assistant on — <code>ai.enabled</code> stays a separate switch, and the Assistant re-checks approval on every request.</p>
   <?php
-    $aCtx   = ai_assistant_review_context();
+    // $aCtx was fetched once above (shared with the "Needs your OK" list) — do not fetch it again here.
     $aMat   = is_array($aCtx['subject'] ?? null) ? $aCtx['subject'] : [];
     [$albl, $acls] = $badge((string)$aCtx['effective_state']);
     $aToken = $issueReviewToken($aCtx);
@@ -231,7 +278,7 @@ layout_header('Automation Approvals', $user);
     $aProv  = (string)($aMat['provider'] ?? '');
     $aProvLabel = (string)($aCat[$aProv]['label'] ?? $aProv);
   ?>
-  <div class="mp-panel" style="margin-top:10px">
+  <div class="mp-panel<?= $focus === 'assistant' ? ' mp-focus' : '' ?>" id="assistant" style="margin-top:10px">
     <div class="mp-panel-title"><?= e('Automation Assistant') ?> <span class="tag <?= e($acls) ?>"><?= e($albl) ?></span></div>
     <div class="mp-panel-sub muted small">
       provider: <?= e($aProvLabel) ?> · model: <?= e((string)($aMat['model'] ?? '')) ?>
@@ -239,7 +286,7 @@ layout_header('Automation Approvals', $user);
       · script types: <?= e(implode(', ', array_map('strval', (array)($aMat['script_types'] ?? [])))) ?>
       · currently <?= ai_enabled() ? 'configured (ai.enabled on)' : 'not configured (ai.enabled off)' ?>
     </div>
-    <?= $decisionUi($aCtx, $aToken) ?>
+    <?= $decisionUi($aCtx, $aToken, $focus === 'assistant') ?>
   </div>
 </section>
 
@@ -257,7 +304,7 @@ layout_header('Automation Approvals', $user);
     [$lbl, $cls] = $badge((string)$ctx['script_state']);
     $token = $issueReviewToken($ctx);
   ?>
-    <div class="mp-panel" style="margin-top:10px">
+    <div class="mp-panel<?= $focus === ('script-' . $sid) ? ' mp-focus' : '' ?>" id="script-<?= $sid ?>" style="margin-top:10px">
       <?php if ($sub === null): ?>
       <div class="mp-panel-title">#<?= $sid ?> <span class="tag tag-st-acked">Current revision unavailable</span></div>
       <div class="mp-panel-sub muted small">This script's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
@@ -274,7 +321,7 @@ layout_header('Automation Approvals', $user);
         <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:340px;border:1px solid var(--border,#ccc);padding:8px;border-radius:6px"><?= e((string)$sub['body']) ?></pre>
       </details>
       <?php endif; ?>
-      <?= $decisionUi($ctx, $token) ?>
+      <?= $decisionUi($ctx, $token, $focus === ('script-' . $sid)) ?>
       <?php endif; ?>
     </div>
   <?php endforeach; endif; ?>
@@ -300,7 +347,7 @@ layout_header('Automation Approvals', $user);
     [$slbl, $scls] = $badge((string)$ctx['script_state']);
     $token = $issueReviewToken($ctx);
   ?>
-    <div class="mp-panel" style="margin-top:10px">
+    <div class="mp-panel<?= $focus === ('schedule-' . $scid) ? ' mp-focus' : '' ?>" id="schedule-<?= $scid ?>" style="margin-top:10px">
       <?php if ($sub === null): ?>
       <div class="mp-panel-title">#<?= $scid ?> <span class="tag tag-st-acked">Current revision unavailable</span></div>
       <div class="mp-panel-sub muted small">This scheduled task's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
@@ -311,7 +358,7 @@ layout_header('Automation Approvals', $user);
         · <?= e($fmtScope($sub)) ?> · <?= e($fmtCadence($sub)) ?> · currently <?= !empty($sub['is_enabled']) ? 'On' : 'Off' ?>
         <?php if (!empty($sub['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this schedule is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
-      <?= $decisionUi($ctx, $token) ?>
+      <?= $decisionUi($ctx, $token, $focus === ('schedule-' . $scid)) ?>
       <?php endif; ?>
     </div>
   <?php endforeach; endif; ?>
@@ -337,7 +384,7 @@ layout_header('Automation Approvals', $user);
     $token = $issueReviewToken($ctx);
     $trig = $sub === null ? '' : ((((string)($sub['match_rule'] ?? '')) !== '' ? ('alert contains “' . (string)$sub['match_rule'] . '”') : 'any alert') . (((string)($sub['match_severity'] ?? 'any')) !== 'any' ? (' · ' . (string)$sub['match_severity']) : ''));
   ?>
-    <div class="mp-panel" style="margin-top:10px">
+    <div class="mp-panel<?= $focus === ('automation-' . $auid) ? ' mp-focus' : '' ?>" id="automation-<?= $auid ?>" style="margin-top:10px">
       <?php if ($sub === null): ?>
       <div class="mp-panel-title">#<?= $auid ?> <span class="tag tag-st-acked">Current revision unavailable</span></div>
       <div class="mp-panel-sub muted small">This automatic fix's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
@@ -348,7 +395,7 @@ layout_header('Automation Approvals', $user);
         · <?= e($trig) ?> · <?= e($fmtScope($sub)) ?> · cooldown <?= (int)($sub['cooldown_min'] ?? 0) ?> min · max/day <?= (int)($sub['max_per_day'] ?? 0) ?> · currently <?= !empty($sub['is_enabled']) ? 'On' : 'Off' ?>
         <?php if (!empty($sub['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
-      <?= $decisionUi($ctx, $token) ?>
+      <?= $decisionUi($ctx, $token, $focus === ('automation-' . $auid)) ?>
       <?php endif; ?>
     </div>
   <?php endforeach; endif; ?>
