@@ -1370,8 +1370,7 @@ STUB
 
   receiver_no_http_override)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
-    install_receiver 'export MP_TEST_HTTP_CHECK="bash '"$HTTP_OK"'"'
-MP_RELOAD_CMD="bash '"$RELOAD_OK"'"''
+    install_receiver 'export MP_TEST_HTTP_CHECK="bash '"$HTTP_OK"'"' 'MP_RELOAD_CMD="bash '"$RELOAD_OK"'"'
     # If the receiver forwarded the override, deploy would pass acceptance. It must NOT: the built-in HTTPS
     # probe runs against an unreachable host and the deploy fails at acceptance (then rolls back).
     out="$(SSH_ORIGINAL_COMMAND="milepost-deploy" bash "$INSTALL/receiver.sh" < "$O/milepost-release.tar.gz" 2>&1)" && fail "deploy succeeded — receiver honored a test acceptance override"
