@@ -7,6 +7,7 @@ require_once __DIR__ . '/../lib/automation.php';
 require_once __DIR__ . '/../lib/automation_approval.php';   // Phase 4A.4 — version-bound approval states (display only here)
 require_once __DIR__ . '/../lib/automation_rollup.php';     // Phase 4A.7 — read-only approval coverage roll-up
 require_once __DIR__ . '/../lib/ai.php';                    // Phase 4A.8/4A.9 — assistant approval state (evidence)
+require_once __DIR__ . '/../lib/guide.php';                 // UX sweep 2026-07-29 — the step-by-step setup bar
 enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
@@ -14,6 +15,7 @@ $isAdmin = ($user['role'] ?? '') === 'admin';
 // PRG: read + clear the typed flash from the last POST. ['ok'|'err', msg] or null.
 $flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 $redirect = 'automation.php';   // default post-redirect target (preserves ?edit= for the script editor)
+mp_guide_handle_dismiss('automation.php');
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
@@ -33,7 +35,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($sid > 0) { script_delete($sid); audit((int)$user['id'], null, 'script_delete', "script#$sid"); $_SESSION['mp_flash'] = ['ok', 'Script deleted.']; }
         } elseif ($action === 'schedule_save') {
             $r = schedule_save($_POST, (int)$user['id']);
-            if ($r['ok']) { audit((int)$user['id'], null, 'schedule_save', 'schedule#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Schedule saved.']; }
+            if ($r['ok']) { audit((int)$user['id'], null, 'schedule_save', 'schedule#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Schedule saved.'];
+                if ((int)($_POST['id'] ?? 0) === 0) mp_guide_set('schedule', (int)$r['id']);   // new — walk the operator the rest of the way
+            }
             else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
         } elseif ($action === 'schedule_delete') {
             $sid = (int)($_POST['id'] ?? 0);
@@ -57,7 +61,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
         } elseif ($action === 'automation_save') {
             $r = automation_save($_POST, (int)$user['id']);
-            if ($r['ok']) { audit((int)$user['id'], null, 'automation_save', 'automation#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Automation saved.']; }
+            if ($r['ok']) { audit((int)$user['id'], null, 'automation_save', 'automation#' . $r['id']); $_SESSION['mp_flash'] = ['ok', 'Automation saved.'];
+                if ((int)($_POST['id'] ?? 0) === 0) mp_guide_set('automation', (int)$r['id']);   // new — walk the operator the rest of the way
+            }
             else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
         } elseif ($action === 'automation_delete') {
             $aid = (int)($_POST['id'] ?? 0);
@@ -86,7 +92,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$tpl) { $_SESSION['mp_flash'] = ['err', 'Unknown playbook.']; }
             else {
                 $r = script_save(0, $tpl['name'], $tpl['desc'], $tpl['language'], $tpl['body'], (int)$user['id']);
-                if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library. Next: approve it on the Approvals page (top menu), then set its schedule in the Scheduled tasks tile.']; }
+                if ($r['ok']) { audit((int)$user['id'], null, 'playbook_add', $tpl['name']); $_SESSION['mp_flash'] = ['ok', 'Added "' . $tpl['name'] . '" to the script library. Next: approve it on the Approvals page (top menu), then set its schedule in the Scheduled tasks tile.'];
+                    mp_guide_set('script', (int)$r['id']);   // UX sweep: the bar walks approve → schedule → approve → turn on
+                }
                 else { $_SESSION['mp_flash'] = ['err', $r['error']]; }
             }
         }
@@ -179,6 +187,19 @@ layout_header('Automatic Fixes', $user);
      jumps to a section and opens it (see the data-open handler in this page's script block). -->
 <div class="seg mp-sectionnav" style="margin-bottom:12px" role="group" aria-label="Jump to a section on this page"><a class="seg-btn" href="#sec-readiness" data-open="sec-readiness">Readiness</a><a class="seg-btn" href="#sec-scripts" data-open="sec-scripts">Repair scripts</a><a class="seg-btn" href="#sec-sched" data-open="sec-sched">Scheduled tasks</a><a class="seg-btn" href="#sec-auto" data-open="sec-auto">Alert-triggered fixes</a><a class="seg-btn" href="#sec-activity" data-open="sec-activity">Recent activity</a><a class="seg-btn" href="#sec-playbooks" data-open="sec-playbooks">Ready-made fixes</a></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<?php
+/* Guided setup bar (UX sweep 2026-07-29 — founder: "it should automatically navigate from step to step").
+   The current step is recomputed from live state on every load, so it always tells the truth. */
+$mpGuide = $isAdmin ? mp_guide_current() : null;
+if ($mpGuide): ?>
+<section class="card mp-guide" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
+  <div class="card-head"><h3><?= $mpGuide['done'] ? '🎉 All set!' : ('🧭 Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
+  <p class="muted small" style="margin:6px 0"><?= e($mpGuide['text']) ?> <span class="muted"><?= e($mpGuide['detail']) ?></span></p>
+  <p style="margin:6px 0"><a class="btn-sm btn-primary" href="<?= e($mpGuide['href']) ?>"><?= e($mpGuide['cta']) ?></a>
+  <?php if (!$mpGuide['done']): ?><a class="btn-sm btn-ghost" href="?guide_dismiss=1">Stop guiding me</a><?php endif; ?></p>
+</section>
+<?php endif; ?>
 
 <details class="mp-panel is-info mp-collapse" id="sec-readiness" aria-label="Phase 4 production-readiness">
   <summary class="mp-collapse-sum"><span class="mp-panel-title"><?= e(!empty($readiness['production_ready']) ? 'Phase 4A readiness — approval coverage complete; production use remains a separate release decision' : 'Phase 4A readiness — automation is not yet approved for production') ?></span> <span class="muted small mp-tile-sum">— the full safety report. Open it if something looks wrong.</span></summary>
@@ -329,7 +350,7 @@ layout_header('Automatic Fixes', $user);
       <thead><tr><th>Name</th><th>Script</th><th>Applies&nbsp;to</th><th>How&nbsp;often</th><th>Last run</th><th>Status</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($schedules as $sc): ?>
-        <tr>
+        <tr id="schedule-<?= (int)$sc['id'] ?>">
           <td><b><?= e($sc['name'] !== '' ? $sc['name'] : ('#' . (int)$sc['id'])) ?></b></td>
           <td class="muted small"><?= e($sc['script_name']) ?></td>
           <td class="muted small"><?= e($fmtScope($sc)) ?></td>
@@ -424,7 +445,7 @@ layout_header('Automatic Fixes', $user);
       <?php foreach ($automations as $au):
         $trig = ($au['match_rule'] !== '' ? ('Alert contains “' . $au['match_rule'] . '”') : 'Any alert') . ($au['match_severity'] !== 'any' ? (' · ' . $au['match_severity']) : '');
       ?>
-        <tr>
+        <tr id="automation-<?= (int)$au['id'] ?>">
           <td><b><?= e($au['name'] !== '' ? $au['name'] : ('#' . (int)$au['id'])) ?></b></td>
           <td class="muted small"><?= e($trig) ?></td>
           <td class="muted small"><?= e($au['script_name']) ?></td>
@@ -539,6 +560,9 @@ var SCOPES = <?= json_encode($scopes, JSON_UNESCAPED_SLASHES) ?>;
 /* UX sweep (founder directive 2026-07-29): section-nav links open their collapsed section before the
    browser jumps to it. Display-only — no state, no network. */
 document.addEventListener('click',function(ev){var t=ev.target;var a=t&&t.closest?t.closest('[data-open]'):null;if(!a)return;var d=document.getElementById(a.getAttribute('data-open'));if(d&&d.tagName==='DETAILS')d.open=true;});
+/* Guided setup (UX sweep 2026-07-29): a #kind-id (or #tile-id) link opens every collapsed tile on the
+   path, rings the target, and scrolls it into view. Display-only — no state, no network. */
+(function(){if(!location.hash)return;var el=document.getElementById(location.hash.slice(1));if(!el)return;var p=el.parentNode;while(p){if(p.tagName==='DETAILS')p.open=true;p=p.parentNode;}el.classList.add('mp-focus');setTimeout(function(){el.scrollIntoView({block:'center'});},60);})();
 function scOpts(t){return {client:SCOPES.clients,site:SCOPES.sites,group:SCOPES.groups,device:SCOPES.agents}[t]||[];}
 function scFillTarget(sel){var t=document.getElementById('sc-scope-type').value,w=document.getElementById('sc-target-wrap'),s=document.getElementById('sc-scope-id');if(t==='global'){w.hidden=true;return;}w.hidden=false;s.innerHTML='';scOpts(t).forEach(function(o){var op=document.createElement('option');op.value=o.id;op.textContent=o.name;s.appendChild(op);});if(sel)s.value=sel;}
 function scToggle(){var r=document.getElementById('sc-rec').value;document.getElementById('sc-time-wrap').hidden=(r==='interval');document.getElementById('sc-dow-wrap').hidden=(r!=='weekly');document.getElementById('sc-int-wrap').hidden=(r!=='interval');}

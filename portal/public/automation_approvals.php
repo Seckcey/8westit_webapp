@@ -23,9 +23,11 @@ require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/automation.php';
 require_once __DIR__ . '/../lib/automation_approval.php';
 require_once __DIR__ . '/../lib/ai.php';   // Phase 4A.8 — the Automation Assistant subject ('assistant', id 1)
+require_once __DIR__ . '/../lib/guide.php';   // UX sweep 2026-07-29 — the step-by-step setup bar
 
 enforce_https();
 $user = require_admin();                 // admin-only; techs get 403, same boundary as the rest of the portal
+mp_guide_handle_dismiss('automation_approvals.php');
 $csrf = csrf_token();
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 
@@ -253,6 +255,19 @@ layout_header('Automation Approvals', $user);
 <div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
 <p class="muted small">This page is the safety OK list: <b>nothing automatic can run until a person clicks Approve here</b>. Approving only says “I looked at this exact version” — it <b>never turns anything on</b> (turning on is the separate switch back on the Automatic Fixes page, and the background dispatcher re-checks approval before every run). If something changes after you approve it, your OK expires by itself and it needs a new one — that is the seatbelt working, not a bug.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<?php
+/* Guided setup bar — it follows the operator here from the Automatic Fixes hub and keeps pointing at the
+   next click. Recomputed from live state every load; it never approves or changes anything itself. */
+$mpGuide = mp_guide_current();
+if ($mpGuide): ?>
+<section class="card mp-guide" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
+  <div class="card-head"><h3><?= $mpGuide['done'] ? '🎉 All set!' : ('🧭 Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
+  <p class="muted small" style="margin:6px 0"><?= e($mpGuide['text']) ?> <span class="muted"><?= e($mpGuide['detail']) ?></span></p>
+  <p style="margin:6px 0"><a class="btn-sm btn-primary" href="<?= e($mpGuide['href']) ?>"><?= e($mpGuide['cta']) ?></a>
+  <?php if (!$mpGuide['done']): ?><a class="btn-sm btn-ghost" href="?guide_dismiss=1">Stop guiding me</a><?php endif; ?></p>
+</section>
+<?php endif; ?>
 
 <?php if ($needsOk): ?>
 <section class="card" style="border:1px solid var(--blue)">

@@ -339,6 +339,8 @@ html[data-theme="dark"]{--warn-bg:rgba(216,162,0,.16);--warn-border:rgba(216,162
 .mp-panel.is-info{border-left-color:var(--blue)}
 /* UX sweep 2026-07-29: blue ring on the panel a "Needs your OK" link jumped to */
 .mp-panel.mp-focus{outline:2px solid var(--blue);outline-offset:2px}
+/* guided setup: the row the wizard's "Take me to the switch" link lands on */
+tr.mp-focus td{background:rgba(31,143,214,.14)}
 
 /* recommended next-step card */
 .mp-next{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;

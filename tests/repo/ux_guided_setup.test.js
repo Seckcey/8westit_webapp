@@ -1,0 +1,107 @@
+'use strict';
+
+/**
+ * UX SWEEP — GUIDED SETUP ("WIZARD") GUARD (test-only; founder directive 2026-07-29).
+ *
+ * Field-found, verbatim: "I think it's turned on. Hard to tell because I don't know where to look,
+ * how to look, what to look at, or what I'm looking at… When beginning an automatic fix, it should
+ * automatically navigate from step to step to get the automatic fix working."
+ *
+ * This guard pins the guided setup bar:
+ *
+ *   1. a session pointer remembers the ONE thing being set up (script / schedule / automation);
+ *   2. the current step is RECOMPUTED from live approval + enabled state on every load — never a
+ *      stored step number — so the bar can never lie about where you are;
+ *   3. creating a script from a ready-made fix, a schedule, or an automatic fix starts the walk;
+ *   4. the bar renders on BOTH pages the walk crosses (hub + Approvals), with one button and a
+ *      "Stop guiding me" escape;
+ *   5. the "Take me to the switch" step deep-links to the exact row on the hub, which opens its
+ *      collapsed tile and highlights itself;
+ *   6. the bar NEVER approves, enables, or changes anything — it only points (no mutation calls).
+ */
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { REPO_ROOT } = require('./_helpers');
+
+function readN(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n'); }
+
+const GUIDE = readN('portal/lib/guide.php');
+const HUB = readN('portal/public/automation.php');
+const APPROVALS = readN('portal/public/automation_approvals.php');
+const CSS = readN('portal/public/assets/css/app.css');
+const WESTY = readN('portal/lib/westy.php');
+
+test('a session pointer remembers the one item being set up', () => {
+  assert.match(GUIDE, /\$_SESSION\['mp_guide'\] = \['kind' => \$kind, 'id' => \$id\]/,
+    'the pointer stores only kind + id (the step itself is never stored)');
+  assert.match(GUIDE, /function mp_guide_clear\(\): void \{ unset\(\$_SESSION\['mp_guide'\]\); \}/,
+    'there must be a way to clear it');
+  assert.match(GUIDE, /if \(!isset\(\$_GET\['guide_dismiss'\]\)\) return;/,
+    'the escape hatch must exist');
+});
+
+test('the current step is recomputed from live state, never stored', () => {
+  assert.match(GUIDE, /\$ctx\s+= automation_approval_review_context\(\$kind, \$id\)/,
+    'the bar reads the item ONE review context (4A.4 one-fetch discipline)');
+  assert.match(GUIDE, /\$ctx\['script_state'\]/, 'step 1 derives from the referenced-script state');
+  assert.match(GUIDE, /\$ctx\['subject_state'\]/, 'step 2 derives from the subject state');
+  assert.match(GUIDE, /empty\(\$sub\['is_enabled'\]\)/, 'step 3 derives from the real enabled flag');
+  assert.match(GUIDE, /mp_guide_clear\(\);\s*\n\s*return \['name' => \$name, 'done' => true/,
+    'a fully-on item celebrates once and stops guiding');
+  assert.match(GUIDE, /deleted\/unreadable — stop guiding/,
+    'a deleted item stops the walk instead of pointing at a ghost');
+});
+
+test('every setup path starts the walk', () => {
+  assert.match(HUB, /mp_guide_set\('script', \(int\)\$r\['id'\]\)/,
+    'saving a ready-made fix starts at approve-the-script');
+  assert.match(HUB, /mp_guide_set\('schedule', \(int\)\$r\['id'\]\)/,
+    'a new schedule starts its 3-step walk');
+  assert.match(HUB, /mp_guide_set\('automation', \(int\)\$r\['id'\]\)/,
+    'a new automatic fix starts its 3-step walk');
+  assert.match(HUB, /require_once __DIR__ \. '\/\.\.\/lib\/guide\.php';/,
+    'the hub must load the guide');
+});
+
+test('the bar renders on both pages the walk crosses, with one button and an escape', () => {
+  for (const [name, page] of [['hub', HUB], ['approvals', APPROVALS]]) {
+    assert.match(page, /mp_guide_current\(\)/, `${name} must compute the bar`);
+    assert.match(page, /🧭 Setting up "/, `${name} must name what is being set up`);
+    assert.match(page, /— step ' \. \(int\)\$mpGuide\['step'\] \. ' of ' \. \(int\)\$mpGuide\['total'\]/,
+      `${name} must say which step of how many`);
+    assert.match(page, /\?guide_dismiss=1/, `${name} must offer the escape hatch`);
+    assert.match(page, /🎉 All set!/, `${name} must celebrate the finish`);
+  }
+  assert.match(HUB, /mp_guide_handle_dismiss\('automation\.php'\)/, 'the hub handles the escape');
+  assert.match(APPROVALS, /mp_guide_handle_dismiss\('automation_approvals\.php'\)/, 'approvals handles the escape');
+});
+
+test('the switch step deep-links to the exact row, which opens and highlights', () => {
+  assert.match(GUIDE, /'href' => 'automation\.php\?focus=' \. \$kind \. '-' \. \$id \. '#' \. \$kind \. '-' \. \$id/,
+    'the last step must land on the item row, not a bare page');
+  assert.match(HUB, /<tr id="schedule-<\?= \(int\)\$sc\['id'\] \?>">/, 'schedule rows must be anchored');
+  assert.match(HUB, /<tr id="automation-<\?= \(int\)\$au\['id'\] \?>">/, 'automatic-fix rows must be anchored');
+  assert.match(HUB, /while\(p\)\{if\(p\.tagName==='DETAILS'\)p\.open=true;p=p\.parentNode;\}/,
+    'the landing row must open every collapsed tile above it');
+  assert.match(HUB, /el\.classList\.add\('mp-focus'\)/, 'the landing row must highlight itself');
+  assert.match(CSS, /tr\.mp-focus td\{background:rgba\(31,143,214,\.14\)\}/, 'the row highlight must exist');
+});
+
+test('the bar only ever POINTS — it never approves, enables, or mutates', () => {
+  for (const forbidden of [/automation_approval_record\s*\(/, /schedule_set_enabled\s*\(/,
+    /automation_set_enabled\s*\(/, /mp_set_row_enabled\s*\(/, /script_save\s*\(/, /schedule_save\s*\(/,
+    /automation_save\s*\(/, /->prepare\s*\(/, /\bdb\(\)\s*\(/]) {
+    assert.doesNotMatch(GUIDE, forbidden, `guide.php must not mutate or touch the DB directly (${forbidden})`);
+  }
+  assert.doesNotMatch(GUIDE, /fingerprint/, 'the bar never mentions fingerprints');
+  // Westy must be able to explain the bar exists and what it does:
+  const PROMPT = WESTY.replace(/'\s*\n\s*\.\s*'/g, '');
+  assert.match(PROMPT, /"Setting up" bar appears at the top of the page and walks through each remaining step with one button/,
+    'Westy must know the bar walks the operator step by step');
+  assert.match(PROMPT, /disappears by itself once the item is on/,
+    'Westy must know it goes away when done');
+});
