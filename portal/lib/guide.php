@@ -50,15 +50,20 @@ function mp_guide_handle_dismiss(string $selfUrl): void
  */
 function mp_guide_current(): ?array
 {
+    $bar = null;
     $g = $_SESSION['mp_guide'] ?? null;
     if (is_array($g) && in_array($g['kind'] ?? '', ['script', 'schedule', 'automation'], true) && (int)($g['id'] ?? 0) > 0) {
-        return mp_guide_bar_for((string)$g['kind'], (int)$g['id']);
+        $bar = mp_guide_bar_for((string)$g['kind'], (int)$g['id']);
+    } else {
+        $cand = mp_guide_unfinished();
+        if ($cand === null) return null;
+        $mute = $_SESSION['mp_guide_mute'] ?? null;
+        if (is_array($mute) && (string)($mute['kind'] ?? '') === $cand[0] && (int)($mute['id'] ?? -1) === $cand[1]) return null;
+        $bar = mp_guide_bar_for($cand[0], $cand[1]);
     }
-    $cand = mp_guide_unfinished();
-    if ($cand === null) return null;
-    $mute = $_SESSION['mp_guide_mute'] ?? null;
-    if (is_array($mute) && (string)($mute['kind'] ?? '') === $cand[0] && (int)($mute['id'] ?? -1) === $cand[1]) return null;
-    return mp_guide_bar_for($cand[0], $cand[1]);
+    // The step's on-page landing spot (from its own link) — the bubble docks NEXT TO it on JS pages.
+    if (is_array($bar) && ($frag = strrchr((string)$bar['href'], '#')) !== false) $bar['target'] = $frag;
+    return $bar;
 }
 
 /**
