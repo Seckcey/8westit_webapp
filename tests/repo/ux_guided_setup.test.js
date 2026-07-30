@@ -34,6 +34,7 @@ const HUB = readN('portal/public/automation.php');
 const APPROVALS = readN('portal/public/automation_approvals.php');
 const CSS = readN('portal/public/assets/css/app.css');
 const WESTY = readN('portal/lib/westy.php');
+const CATALOG = readN('portal/public/script_catalog.php');
 
 test('a session pointer remembers the one item being set up', () => {
   assert.match(GUIDE, /\$_SESSION\['mp_guide'\] = \['kind' => \$kind, 'id' => \$id\]/,
@@ -59,16 +60,25 @@ test('the current step is recomputed from live state, never stored', () => {
 test('every setup path starts the walk', () => {
   assert.match(HUB, /mp_guide_set\('script', \(int\)\$r\['id'\]\)/,
     'saving a ready-made fix starts at approve-the-script');
+  assert.match(HUB, /if \(\$eid === 0\) mp_guide_set\('script', \(int\)\$r\['id'\]\)/,
+    'a brand-new manual script starts the walk too');
   assert.match(HUB, /mp_guide_set\('schedule', \(int\)\$r\['id'\]\)/,
     'a new schedule starts its 3-step walk');
   assert.match(HUB, /mp_guide_set\('automation', \(int\)\$r\['id'\]\)/,
     'a new automatic fix starts its 3-step walk');
   assert.match(HUB, /require_once __DIR__ \. '\/\.\.\/lib\/guide\.php';/,
     'the hub must load the guide');
+  // The Script catalog import path (field-found gap: "I didn't see any wizard at all"):
+  assert.match(CATALOG, /require_once __DIR__ \. '\/\.\.\/lib\/guide\.php';/,
+    'the catalog must load the guide');
+  assert.match(CATALOG, /mp_guide_set\('script', \(int\)\$after\[\(string\)\$ce0\['name'\]\]\['id'\]\)/,
+    'a catalog import starts the walk on the imported script');
+  assert.match(CATALOG, /Next: approve it on the Approvals page — the Setting-up bar will walk you from there\./,
+    'the import flash must say what happens next');
 });
 
-test('the bar renders on both pages the walk crosses, with one button and an escape', () => {
-  for (const [name, page] of [['hub', HUB], ['approvals', APPROVALS]]) {
+test('the bar renders on every page the walk crosses, with one button and an escape', () => {
+  for (const [name, page] of [['hub', HUB], ['approvals', APPROVALS], ['catalog', CATALOG]]) {
     assert.match(page, /mp_guide_current\(\)/, `${name} must compute the bar`);
     assert.match(page, /🧭 Setting up "/, `${name} must name what is being set up`);
     assert.match(page, /— step ' \. \(int\)\$mpGuide\['step'\] \. ' of ' \. \(int\)\$mpGuide\['total'\]/,
@@ -78,6 +88,7 @@ test('the bar renders on both pages the walk crosses, with one button and an esc
   }
   assert.match(HUB, /mp_guide_handle_dismiss\('automation\.php'\)/, 'the hub handles the escape');
   assert.match(APPROVALS, /mp_guide_handle_dismiss\('automation_approvals\.php'\)/, 'approvals handles the escape');
+  assert.match(CATALOG, /mp_guide_handle_dismiss\('script_catalog\.php'\)/, 'the catalog handles the escape');
 });
 
 test('the switch step deep-links to the exact row, which opens and highlights', () => {

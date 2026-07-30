@@ -18,11 +18,13 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/script_catalog.php';
+require_once __DIR__ . '/../lib/guide.php';   // UX sweep 2026-07-29 — the Setting-up bar starts here too
 
 enforce_https();
 $user = require_admin();                 // admin-only management surface, same boundary as automation_approvals.php
 $csrf = csrf_token();
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
+mp_guide_handle_dismiss('script_catalog.php');
 
 $catalog  = mp_builtin_script_catalog();
 $problems = mp_catalog_validate($catalog);
@@ -60,6 +62,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 if ($skippedUp) $msg .= " $skippedUp already up to date.";
                 if ($skippedAi) $msg .= " $skippedAi refused (name collides with an AI-generated script).";
                 $msg .= ' Imported scripts are library content only — nothing was enabled, scheduled, or run.';
+                // UX sweep 2026-07-29 (field-found: "I didn't see any wizard at all" after a catalog
+                // import): start the Setting-up walk on the first selected entry now present in the
+                // library — the bar computes the honest next step (approve, then schedule) from live state.
+                $after = $loadExistingByName();
+                foreach ($keys as $k0) {
+                    foreach ($catalog as $ce0) {
+                        if ((string)$ce0['key'] === $k0 && isset($after[(string)$ce0['name']])) {
+                            mp_guide_set('script', (int)$after[(string)$ce0['name']]['id']);
+                            $msg .= ' Next: approve it on the Approvals page — the Setting-up bar will walk you from there.';
+                            break 2;
+                        }
+                    }
+                }
                 $_SESSION['mp_flash'] = ['ok', $msg];
             } else {
                 $_SESSION['mp_flash'] = ['err', (string)($r['error'] ?? 'Import failed.')];
@@ -100,6 +115,19 @@ layout_header('Script Catalog', $user);
 </div>
 <p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing adds inert library content only</b> — nothing is enabled, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<?php
+/* Guided setup bar — the import above starts it; it follows the operator to the Approvals and Automatic
+   Fixes pages. Recomputed from live state; it never approves or changes anything itself. */
+$mpGuide = mp_guide_current();
+if ($mpGuide): ?>
+<section class="card mp-guide" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
+  <div class="card-head"><h3><?= $mpGuide['done'] ? '🎉 All set!' : ('🧭 Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
+  <p class="muted small" style="margin:6px 0"><?= e($mpGuide['text']) ?> <span class="muted"><?= e($mpGuide['detail']) ?></span></p>
+  <p style="margin:6px 0"><a class="btn-sm btn-primary" href="<?= e($mpGuide['href']) ?>"><?= e($mpGuide['cta']) ?></a>
+  <?php if (!$mpGuide['done']): ?><a class="btn-sm btn-ghost" href="?guide_dismiss=1">Stop guiding me</a><?php endif; ?></p>
+</section>
+<?php endif; ?>
 
 <?php if ($problems): ?>
 <section class="card">
