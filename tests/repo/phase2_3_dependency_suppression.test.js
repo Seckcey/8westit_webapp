@@ -94,7 +94,8 @@ test('the suppression seam exists ONLY at notification time (alerts stay truthfu
 });
 
 test('alert_dependency is authorable-but-server-only, with strict validation', () => {
-  assert.match(ADMIN, /'monitor_services', 'alert_dependency'\]/, 'the authorable-key list must include alert_dependency');
+  assert.match(ADMIN, /'monitor_services', 'alert_dependency', 'sensor_av_posture'\]/,
+    'the authorable-key list must include alert_dependency (and the 6.1a sensor key appended after it)');
   assert.match(ADMIN, /case 'alert_dependency':/, 'policy_validate_doc must own an alert_dependency case');
   assert.match(ADMIN, /only gateway_device/, 'unknown subkeys must be refused');
   // The server-only strips are pinned in phase1f1_policy_core.test.js (payload + etag lockstep);
