@@ -157,13 +157,15 @@ $approvalStateOf = static function (string $kind, int $id): string {
         ? (string)$info['state']
         : automation_approval_effective_state((string)$info['state'], (string)$info['script_state']);
 };
-$approvalBadge = static function (string $state) use ($isAdmin): string {
+$approvalBadge = static function (string $state, string $kind = '', int $id = 0) use ($isAdmin): string {
     $cls = $state === MP_APPROVAL_APPROVED ? 'tag-st-resolved' : ($state === MP_APPROVAL_REJECTED ? 'tag-st-open' : 'tag-st-acked');
     $badge = '<span class="tag ' . e($cls) . '" title="Version-bound production approval (effective: this item + its referenced script)">' . e('approval: ' . automation_approval_label($state)) . '</span>';
     // UX sweep (founder directive 2026-07-29): a state message is a dead end unless it tells you the next
-    // click — anything not Approved links straight to the page where an admin fixes it (one click there).
+    // click — anything not Approved links straight to its OWN review panel on the Approvals page (the
+    // anchor opens that panel's review fold and rings it), so the next click is visible, not implied.
     if ($state !== MP_APPROVAL_APPROVED && $isAdmin) {
-        return '<a href="automation_approvals.php" title="Needs approval before it can run — click to open the Approvals page" style="text-decoration:none">' . $badge . '</a>';
+        $href = 'automation_approvals.php' . ($kind !== '' && $id > 0 ? ('?focus=' . $kind . '-' . $id . '#' . $kind . '-' . $id) : '');
+        return '<a href="' . e($href) . '" title="Needs approval before it can run — click to open its review on the Approvals page" style="text-decoration:none">' . $badge . '</a>';
     }
     return $badge;
 };
@@ -268,7 +270,7 @@ layout_header('Automatic Fixes', $user);
       <tbody>
       <?php foreach ($scripts as $s): ?>
         <tr>
-          <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id'])) ?></td>
+          <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id']), 'script', (int)$s['id']) ?></td>
           <td class="muted small"><?= e($s['language']) ?></td>
           <td class="muted small mp-vl"><?= e($s['description']) ?></td>
           <td class="muted small mp-vd">v<?= (int)$s['version'] ?></td>
@@ -342,7 +344,7 @@ layout_header('Automatic Fixes', $user);
               $scEff  = automation_approval_effective_state((string)$scInfo['state'], (string)$scInfo['script_state']);
             ?>
             <span class="tag <?= $sc['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $sc['is_enabled'] ? 'On' : 'Off' ?></span>
-            <?= $approvalBadge($scEff) ?>
+            <?= $approvalBadge($scEff, 'schedule', (int)$sc['id']) ?>
             <?php if ($sc['is_enabled'] && $scEff !== MP_APPROVAL_APPROVED): ?>
               <span class="muted small">· On but blocked by approval (<?= e((string)$scInfo['state'] !== MP_APPROVAL_APPROVED ? 'this schedule' : 'the referenced script') ?>)</span>
             <?php endif; ?>
@@ -437,7 +439,7 @@ layout_header('Automatic Fixes', $user);
               $auEff  = automation_approval_effective_state((string)$auInfo['state'], (string)$auInfo['script_state']);
             ?>
             <span class="tag <?= $au['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $au['is_enabled'] ? 'On' : 'Off' ?></span>
-            <?= $approvalBadge($auEff) ?>
+            <?= $approvalBadge($auEff, 'automation', (int)$au['id']) ?>
             <?php if ($au['is_enabled'] && $auEff !== MP_APPROVAL_APPROVED): ?>
               <span class="muted small">· On but blocked by approval (<?= e((string)$auInfo['state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix' : 'the referenced script') ?>)</span>
             <?php endif; ?>

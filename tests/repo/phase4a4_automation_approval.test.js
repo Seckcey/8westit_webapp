@@ -369,7 +369,7 @@ test('every operator-visible material field is rendered from the review context,
   assert.match(PAGE, /\$scr\s*=\s*\$ctx\['script'\]/, 'the referenced-script name comes from $ctx[script]');
   // History + the "matches current revision" comparison use the SAME context — no separate current-fingerprint fetch.
   assert.ok(!/automation_approval_current_fingerprint\s*\(/.test(PAGE), 'the page must not perform a separate current-fingerprint fetch');
-  assert.match(PAGE, /\$decisionUi\(\$ctx, \$token\)/, 'the decision UI + history are built from the review context');
+  assert.match(PAGE, /\$decisionUi\(\$ctx, \$token, \$focus === /, 'the decision UI + history are built from the review context (with a server-side focus flag)');
   const dui = PAGE.slice(PAGE.indexOf('$decisionUi = static'), PAGE.indexOf('$issueReviewToken'));
   assert.match(dui, /\$ctx\['history'\]/, 'the history table must use $ctx[history]');
   assert.match(dui, /\$ctx\['fingerprint'\]/, 'the "matches current" label must use $ctx[fingerprint]');
