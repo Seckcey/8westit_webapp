@@ -28,7 +28,7 @@ function policy_admin_scope_types(): array
  */
 function policy_admin_authorable_keys(): array
 {
-    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency'];
+    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture'];
 }
 
 /** Max entries in a tool list — a defensive cap (admin-only, but bounds doc size / etag work). */
@@ -125,6 +125,29 @@ function policy_validate_doc(array $doc): array
                     return ['ok' => false, 'error' => 'alert_dependency.gateway_device must be a positive device id (the number in the device page URL).'];
                 }
                 $out[$key] = ['gateway_device' => $gw];
+                break;
+            case 'sensor_av_posture':
+                // Phase 6.1a: AV/EDR posture sensor (SENSING ONLY) — enable + sample cadence.
+                // STRICT here (authoring): unknown sub-keys are refused so the admin sees the
+                // mistake; the serve side (mp_sensor_av_posture_sanitize) is tolerant instead and
+                // omits the directive entirely unless enabled.
+                if (!is_array($value) || !policy_is_assoc($value)) {
+                    return ['ok' => false, 'error' => 'sensor_av_posture must be an object like {"enabled": true, "interval_minutes": 15}.'];
+                }
+                foreach ($value as $sub => $sv) {
+                    if (!in_array($sub, ['enabled', 'interval_minutes'], true)) {
+                        return ['ok' => false, 'error' => "sensor_av_posture does not accept '" . (string)$sub . "' — only enabled and interval_minutes."];
+                    }
+                }
+                $avEn = $value['enabled'] ?? null;
+                if (!is_bool($avEn)) {
+                    return ['ok' => false, 'error' => 'sensor_av_posture.enabled must be true or false.'];
+                }
+                $avIv = $value['interval_minutes'] ?? 15;
+                if (!is_int($avIv) || $avIv < 5 || $avIv > 1440) {
+                    return ['ok' => false, 'error' => 'sensor_av_posture.interval_minutes must be a whole number between 5 and 1440.'];
+                }
+                $out[$key] = ['enabled' => $avEn, 'interval_minutes' => $avIv];
                 break;
             case 'max_blast_radius':
                 if (!is_int($value) || $value < 1 || $value > 100) {

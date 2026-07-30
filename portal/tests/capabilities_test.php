@@ -22,7 +22,10 @@ check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exist
 check($reg['rustdesk_remote_in']['min_version'] === '1.6.0', 'A3 rustdesk min matches rustdesk_agent_min_version()');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 2, 'A5 min_version is recorded ONLY where code documents it (exactly two)');
+check(count($mins) === 3, 'A5 min_version is recorded ONLY where code documents it (exactly three)');
+check(isset($reg['sensor_av_posture']) && $reg['sensor_av_posture']['min_version'] === '1.10.0'
+      && $reg['sensor_av_posture']['platforms'] === ['windows'],
+      'A8 the shipped 6.1a sensor row records its 1.10.0 minimum, Windows-only');
 foreach ($reg as $k => $m) {
     $okp = $m['platforms'] !== [] && count(array_diff($m['platforms'], ['windows', 'mac'])) === 0;
     if (!$okp) { check(false, "A6 platforms valid for $k"); break; }
@@ -89,6 +92,9 @@ $snap2 = noc_capability_snapshot($fleet2);
 check($snap2['rows']['lan_scan']['below_min'] === 1, 'E9 unknown version is never counted below a minimum');
 check($snap2['rows']['lan_scan']['not_reported'] === 0, 'E10 the now-reporting device leaves not_reported');
 check(noc_capability_snapshot([])['agents_total'] === 0, 'E11 empty fleet folds cleanly (cannot tell "healthy" from "none")');
+check($r['sensor_av_posture']['advertised'] === 0 && $r['sensor_av_posture']['below_min'] === 2
+      && $r['sensor_av_posture']['not_reported'] === 1,
+      'E12 the 6.1a sensor row folds honestly (0 advertised; both reporting Windows devices sit below its 1.10.0 minimum; the NULL-set device counts not-reported)');
 
 /* ── result ────────────────────────────────────────────────────────────────────────── */
 echo "\n" . ($fail === 0 ? 'PHASE 6 R3 CAPABILITY TESTS PASSED' : 'PHASE 6 R3 CAPABILITY TESTS FAILED') . " ($pass pass, $fail fail)\n";

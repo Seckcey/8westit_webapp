@@ -400,6 +400,40 @@ namespace EightWest.Agent.Tests
             Assert(ServiceWatch.SanitizeName("SQL Server (MSSQLSERVER)") == "SQL Server MSSQLSERVER",
                 "parenthesised display-style names lose only the disallowed chars");
 
+            Console.WriteLine("== Phase 6.1a AvPosture: directive parse + honesty rule (fail-closed, sensing only) ==");
+            Assert(!AvPosture.ParseDirective(null).Enabled, "absent directive disables the sensor (DEFAULT-OFF by omission)");
+            Assert(!AvPosture.ParseDirective("enabled").Enabled, "a non-object directive fails closed to disabled");
+            Assert(!AvPosture.ParseDirective(new Dictionary<string, object> { ["enabled"] = false }).Enabled,
+                "enabled:false disables the sensor");
+            var avOn = AvPosture.ParseDirective(new Dictionary<string, object> { ["enabled"] = true });
+            Assert(avOn.Enabled && avOn.IntervalMinutes == AvPosture.DefaultIntervalMinutes,
+                "enabled with no interval defaults to 15 minutes");
+            Assert(AvPosture.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 3 }).IntervalMinutes == 5,
+                "an interval below 5 clamps to the 5-minute floor");
+            Assert(AvPosture.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 5000 }).IntervalMinutes == 1440,
+                "an interval above 1440 clamps to the 24h ceiling");
+            Assert(AvPosture.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 30 }).IntervalMinutes == 30,
+                "a valid interval passes through");
+
+            Assert(AvPosture.DecideSamples(false, null, false, true, true, 0).Count == 0,
+                "unreadable Defender status yields NO samples (never fabricated)");
+            var avNormal = AvPosture.DecideSamples(true, "Normal", false, true, true, 3);
+            Assert(avNormal.Count == 3 && avNormal.Any(kv => kv.Key == "av_rtp_enabled" && kv.Value == 1.0),
+                "Defender in Normal mode emits the three posture samples");
+            Assert(AvPosture.DecideSamples(true, "Passive mode", true, false, false, 3).Count == 0,
+                "third-party AV active + Defender passive => honest blank (no false 'unprotected' page)");
+            Assert(AvPosture.DecideSamples(true, "Normal", false, null, true, 3).Count == 2,
+                "an unreadable value omits ONLY its own sample (per-value fail-closed)");
+            Assert(AvPosture.DecideSamples(true, null, false, true, true, 3).Count == 3,
+                "unreadable mode with no third-party evidence still reports Defender's posture");
+            Assert(AvPosture.DecideSamples(true, null, true, true, true, 3).Count == 0,
+                "unreadable mode WITH a third-party product registered => honest blank");
+            Assert(AvPosture.IsThirdPartyProduct("Contoso AV") && !AvPosture.IsThirdPartyProduct("Windows Defender"),
+                "SecurityCenter2 names classify Defender vs third-party");
+            var avOff = AvPosture.DecideSamples(true, "Normal", false, false, true, 0);
+            Assert(avOff.Any(kv => kv.Key == "av_rtp_enabled" && kv.Value == 0.0),
+                "a REAL off reading reports 0 (the alert path) — off is data, never silence");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");
@@ -719,7 +753,7 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 11, "exactly 11 capabilities advertised (the registry's shipped Windows set)");
+            Assert(caps.Length == 12, "exactly 12 capabilities advertised (the registry's shipped Windows set)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -728,6 +762,8 @@ namespace EightWest.Agent.Tests
                 "universal keys present (presence + inventory)");
             Assert(caps.Contains("lan_scan") && caps.Contains("rustdesk_remote_in"),
                 "version-gated keys present (lan_scan 1.7.0+, rustdesk_remote_in 1.6.0+)");
+            Assert(caps.Contains("sensor_av_posture"),
+                "the shipped 6.1a sensor is advertised (1.10.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 

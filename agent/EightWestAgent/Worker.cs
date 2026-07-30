@@ -58,6 +58,11 @@ namespace EightWest.Agent
         private MetricsCollector _metrics;
         private List<string> _watchedServices = new List<string>();
 
+        // --- AV/EDR posture sensor (Phase 6.1a) --- advertised by the "sensor_av_posture"
+        // heartbeat directive (SENSING ONLY). Overwritten every cycle; absent/disabled = sample
+        // nothing. Kept as a field so a collector created after the directive still gets it.
+        private AvPosture.Directive _avDirective = new AvPosture.Directive();
+
         // --- Third-party app patching (Phase 3, winget) --- advertised by the "winget" directive.
         private DateTime _lastWingetScan = DateTime.MinValue;
         private bool _wingetEnabled = false;
@@ -184,6 +189,7 @@ namespace EightWest.Agent
             {
                 _metrics = new MetricsCollector();
                 _metrics.SetWatchedServices(_watchedServices);   // apply any directive that arrived first
+                _metrics.SetAvPosture(_avDirective.Enabled, _avDirective.IntervalMinutes); // 6.1a: same
                 _rt = new RealtimeClient(
                     url,
                     () => _state.AuthToken,
@@ -444,6 +450,13 @@ namespace EightWest.Agent
                 resp.ContainsKey("monitor_services") ? resp["monitor_services"] : null);
             _metrics?.SetWatchedServices(_watchedServices);
 
+            // Phase 6.1a: "sensor_av_posture" directive — the AV/EDR posture sensor (SENSING ONLY).
+            // Overwritten every cycle (absent => disabled), so removing the policy stops the
+            // sampling within one heartbeat. ParseDirective fails closed to disabled.
+            _avDirective = AvPosture.ParseDirective(
+                resp.ContainsKey("sensor_av_posture") ? resp["sensor_av_posture"] : null);
+            _metrics?.SetAvPosture(_avDirective.Enabled, _avDirective.IntervalMinutes);
+
             return (int)Num(resp, "pending_jobs", 0);
         }
 
@@ -452,8 +465,9 @@ namespace EightWest.Agent
         /// constant ON PURPOSE — the set is version-pinned by construction (a build can never claim a
         /// capability its code does not ship), the portal whitelists it against its own registry
         /// (mp_capabilities_registry()), and old portals simply ignore the unknown heartbeat key.
-        /// Keys must match the portal registry exactly (lowercase, underscores); the planned 6.1
-        /// sensor is deliberately ABSENT until it ships (advertise only what exists).
+        /// Keys must match the portal registry exactly (lowercase, underscores). The 6.1a AV/EDR
+        /// posture sensor SHIPS in this build (1.10.0) and is advertised; the planned 6.1
+        /// script-signal sensor stays deliberately ABSENT until it ships (advertise only what exists).
         /// </summary>
         public static readonly string[] AdvertisedCapabilities =
         {
@@ -468,6 +482,7 @@ namespace EightWest.Agent
             "lan_scan",
             "self_update_signed",
             "realtime_ws",
+            "sensor_av_posture",
         };
 
         /// <summary>

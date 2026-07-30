@@ -307,6 +307,15 @@ jobs:
           set -euo pipefail
           php portal/tests/westy_chat_test.php
 
+      # Phase 6.1a: AV/EDR posture sensor — tolerant serve/strict authoring lockstep, DEFAULT-OFF
+      # by omission, the two default alert rules, the capability registry row, and the agent-facing
+      # etag behavior. DB-free (private fixture tree; unreachable config).
+      - name: Run AV posture sensor tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/av_posture_test.php
+
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
     name: Windows agent build + assertion harness
@@ -340,7 +349,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 271 must pass)
+      - name: Run the assertion harness (all 287 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -355,8 +364,8 @@ jobs:
 
           # The harness prints its own count. Pin it: if an assertion is silently dropped, the count moves
           # and this fails, forcing a deliberate update rather than a quiet loss of coverage.
-          if (-not ($output -match 'ALL 271 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 271 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 287 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 287 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

@@ -59,6 +59,13 @@ function alert_default_thresholds(): array
         // watching one is the operator's statement that it must be up, so a sensible default rule
         // ships: critical when not running for 3 consecutive minutes (a policy can override).
         'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
+        // Phase 6.1a AV/EDR posture (samples exist ONLY while a sensor_av_posture policy enables
+        // the sensor): a sample REPORTING real-time protection off for 5+ minutes is critical —
+        // missing data never alerts (the platform's missing-data doctrine).
+        'av_rtp_enabled'       => ['op' => 'lt', 'critical' => 1, 'for_min' => 5],
+        // Signature age: warn past a week, critical past two, sustained 6 hours so a
+        // stuck-updates Tuesday doesn't page at midnight.
+        'av_signature_age_days' => ['op' => 'gt', 'warning' => 7, 'critical' => 14, 'for_min' => 360],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
         // 4320 min = 72 hours (founder decision, Frankie 2026-07-22): endpoints are routinely off for
         // evenings/weekends/travel, and sub-day windows buried the alert feed in noise. A device is
@@ -378,6 +385,8 @@ function alert_metric_label(string $mk, string $inst): string
         'cpu' => 'CPU', 'mem' => 'Memory', 'disk_pct' => 'Disk', 'disk_free_gb' => 'Disk free',
         'disk_health' => 'Disk health', 'net_up_kbps' => 'Upload', 'net_down_kbps' => 'Download',
         'temp_c' => 'Temperature', 'offline' => 'Offline', 'svc_running' => 'Service',
+        'av_rtp_enabled' => 'AV real-time protection', 'av_tamper_protected' => 'AV tamper protection',
+        'av_signature_age_days' => 'AV signature age',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
 }
@@ -387,6 +396,7 @@ function alert_metric_unit(string $mk): string
     return [
         'cpu' => '%', 'mem' => '%', 'disk_pct' => '%', 'disk_free_gb' => ' GB',
         'net_up_kbps' => ' kbps', 'net_down_kbps' => ' kbps', 'temp_c' => '°C',
+        'av_signature_age_days' => ' days',
     ][$mk] ?? '';
 }
 

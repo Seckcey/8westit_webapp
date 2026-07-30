@@ -182,6 +182,11 @@ try {
     $eff = effective_policy_for_agent((int)$agent['id'])['effective'] ?? [];
     $svcs = mp_monitor_services_sanitize($eff['monitor_services'] ?? null);
     if ($svcs !== []) $resp['monitor_services'] = $svcs;
+    // Phase 6.1a: AV/EDR posture sensor directive (SENSING ONLY). Present only when the device's
+    // effective policy enables it; absent/disabled policy => no key and the agent samples nothing
+    // (DEFAULT-OFF by omission). Old agents ignore the unknown key.
+    $avp = mp_sensor_av_posture_sanitize($eff['sensor_av_posture'] ?? null);
+    if ($avp !== []) $resp['sensor_av_posture'] = $avp;
 } catch (Throwable $e) { /* best-effort: heartbeat must always succeed */ }
 
 json_out($resp);
