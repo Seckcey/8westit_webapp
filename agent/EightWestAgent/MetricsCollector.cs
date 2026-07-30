@@ -56,6 +56,27 @@ namespace EightWest.Agent
         public void SetWatchedServices(List<string> names)
             => _watchedServices = names ?? new List<string>();
 
+        // Phase 6.1a: AV/EDR posture sensor (SENSING ONLY). The heartbeat "sensor_av_posture"
+        // directive toggles it; WMI is queried at most once per directive interval and the result
+        // replays into every frame (the _healthCache pattern). Disabled => cache cleared and zero
+        // av_* samples (DEFAULT-OFF by omission). Volatile reference swaps, same as the watch list.
+        private volatile bool _avPostureEnabled;
+        private volatile int _avPostureIntervalMin = AvPosture.DefaultIntervalMinutes;
+        private volatile List<KeyValuePair<string, double>> _avPostureCache = new List<KeyValuePair<string, double>>();
+        private DateTime _avPostureNextAt = DateTime.MinValue;
+
+        /// <summary>Apply the heartbeat AV-posture directive (absent/disabled = sample nothing).</summary>
+        public void SetAvPosture(bool enabled, int intervalMinutes)
+        {
+            _avPostureEnabled = enabled;
+            _avPostureIntervalMin = intervalMinutes > 0 ? intervalMinutes : AvPosture.DefaultIntervalMinutes;
+            if (!enabled)
+            {
+                _avPostureCache = new List<KeyValuePair<string, double>>();
+                _avPostureNextAt = DateTime.MinValue;
+            }
+        }
+
         public MetricsCollector()
         {
             try
@@ -80,6 +101,7 @@ namespace EightWest.Agent
             AddDiskSeries(series);
             AddHealthSeries(series);
             AddServiceSeries(series);
+            AddAvPostureSeries(series);
 
             return new Dictionary<string, object>
             {
@@ -316,6 +338,24 @@ namespace EightWest.Agent
                 catch { /* missing/inaccessible service => 0 (not running) */ }
                 Add(series, "svc_running", name, running);
             }
+        }
+
+        // Phase 6.1a: AV/EDR posture (SENSING ONLY). Replays the cached AvPosture samples into
+        // every frame; refreshes via one read-only WMI round trip at the directive's cadence.
+        // AvPosture.Sample() never throws and may legitimately return an empty list (third-party
+        // AV active, or Defender's WMI surface unreadable — the honest blank, spec §4). The
+        // product identity rides the metric INSTANCE label (the ServiceWatch trick).
+        private void AddAvPostureSeries(List<Dictionary<string, object>> series)
+        {
+            if (!_avPostureEnabled) return;
+            var now = DateTime.UtcNow;
+            if (now >= _avPostureNextAt)
+            {
+                _avPostureCache = AvPosture.Sample();
+                _avPostureNextAt = now.AddMinutes(_avPostureIntervalMin);
+            }
+            foreach (var kv in _avPostureCache)
+                Add(series, kv.Key, AvPosture.DefenderInstance, kv.Value);
         }
 
         private static long SampleUptimeSecs()

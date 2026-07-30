@@ -42,6 +42,9 @@ function mp_capabilities_registry(): array
         'lan_scan'           => ['label' => 'LAN discovery (5.x)',           'platforms' => ['windows'],        'min_version' => '1.7.0'],
         'self_update_signed' => ['label' => 'Signed self-update (1.3)',      'platforms' => ['windows'],        'min_version' => null],
         'realtime_ws'        => ['label' => 'Real-time channel',             'platforms' => ['windows'],        'min_version' => null],
+        // 1.10.0 = the first agent build shipping the 6.1a sampler (Worker.AdvertisedCapabilities
+        // + AvPosture.cs) — the minimum is recorded where the codebase documents it, per doctrine.
+        'sensor_av_posture' => ['label' => 'AV/EDR posture sensor (6.1a)', 'platforms' => ['windows'], 'min_version' => '1.10.0'],
         // The planned Phase 6.1 sensor. Nothing advertises it yet: the zero-support honesty path is
         // exercised from day one (the kickoff acceptance: a capability zero agents support displays
         // honestly rather than being hidden).

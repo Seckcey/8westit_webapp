@@ -10,7 +10,7 @@
  *    behind the same CASE-guard/42S22 pre-migration tolerance as rustdesk_status_json;
  *  - the NOC card is read-only visibility (no write path of its own) and keeps the honesty
  *    language (not-ready stated, zero-support shown not hidden, unknown never counted below);
- *  - the registry carries the planned 6.1 sensor row and exactly the two code-documented
+ *  - the registry carries the planned 6.1 sensor row and exactly the three code-documented
  *    min_versions — nothing invented.
  */
 const test = require('node:test');
@@ -50,17 +50,19 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 12 rows, the planned 6.1 sensor, exactly 2 recorded minimums', () => {
+test('the registry is the closed universe: 13 rows, the planned 6.1 sensor, exactly 3 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
-  assert.equal(rows.length, 12, `registry must hold exactly 12 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 13, `registry must hold exactly 13 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 2, `exactly the two code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 3, `exactly the three code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
     'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
   assert.match(LIB, /'lan_scan'\s+=> \[[^\n]*'min_version' => '1\.7\.0'/,
     'lan_scan records 1.7.0 (= heartbeat.php\'s documented 1.7.0+ directive)');
+  assert.match(LIB, /'sensor_av_posture' => \[[^\n]*'min_version' => '1\.10\.0'/,
+    'sensor_av_posture records 1.10.0 (= the first build shipping the 6.1a sampler)');
 });
 
 test('lib/capabilities.php is pure and carries the tested signatures', () => {
@@ -128,14 +130,15 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'the heartbeat body must carry the advertised set');
   for (const key of ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream',
     'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'winget_scan', 'lan_scan',
-    'self_update_signed', 'realtime_ws']) {
+    'self_update_signed', 'realtime_ws', 'sensor_av_posture']) {
     assert.match(WORKER, new RegExp(`"${key}"`), `Windows advertised set missing "${key}"`);
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.9\.0<\/Version>/, 'the capability-advertising build is 1.9.0');
+  assert.match(CSPROJ, /<Version>1\.10\.0<\/Version>/, 'the capability-advertising build is 1.10.0');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 11/, 'the harness must pin the 11-key set');
+  assert.match(HARNESS, /caps\.Length == 12/, 'the harness must pin the 12-key set');
+  assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');
 });
 
