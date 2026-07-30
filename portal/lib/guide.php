@@ -86,7 +86,7 @@ function mp_guide_unfinished(): ?array
         if ($sid > 0 && empty($hasSchedule[$sid])) $ids[] = $sid;
     }
     rsort($ids);
-    foreach (array_slice($ids, 0, 8) as $sid) {
+    foreach ($ids as $sid) {
         $ctx = automation_approval_review_context('script', $sid);
         if ((string)($ctx['script_state'] ?? '') === MP_APPROVAL_APPROVED) return ['script', $sid];
     }
@@ -94,7 +94,7 @@ function mp_guide_unfinished(): ?array
     $ids = [];
     foreach ($schedules as $sc) if (empty($sc['is_enabled'])) $ids[] = (int)($sc['id'] ?? 0);
     rsort($ids);
-    foreach (array_slice($ids, 0, 8) as $scid) {
+    foreach ($ids as $scid) {
         if ($scid <= 0) continue;
         $ctx = automation_approval_review_context('schedule', $scid);
         if (automation_approval_effective_state((string)($ctx['subject_state'] ?? ''), (string)($ctx['script_state'] ?? '')) === MP_APPROVAL_APPROVED) return ['schedule', $scid];
@@ -103,7 +103,7 @@ function mp_guide_unfinished(): ?array
     $ids = [];
     foreach ($automations as $au) if (empty($au['is_enabled'])) $ids[] = (int)($au['id'] ?? 0);
     rsort($ids);
-    foreach (array_slice($ids, 0, 8) as $auid) {
+    foreach ($ids as $auid) {
         if ($auid <= 0) continue;
         $ctx = automation_approval_review_context('automation', $auid);
         if (automation_approval_effective_state((string)($ctx['subject_state'] ?? ''), (string)($ctx['script_state'] ?? '')) === MP_APPROVAL_APPROVED) return ['automation', $auid];
