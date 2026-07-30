@@ -250,7 +250,8 @@ build() { ( cd "$REPO" && bash "$DEPLOY/build_release.sh" "$1" "$2" "$3" ) ; }
 
 # Run remote_apply against the throwaway roots. TMPDIR is pinned so staging cleanup is observable.
 apply() { # <mode> <archive> [test-http-stub] [test-reload-stub]
-  local http="${3:-$HTTP_OK}" reload="${4:-$RELOAD_OK}"
+  local http="${3:-$HTTP_OK}" reload="${4:-${RELOAD_OK:-}}"
+  [[ -n "$reload" ]] || { echo "apply(): no reload stub — this scenario's fixture must define RELOAD_OK (see setup_common)" >&2; return 70; }
   TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
   MP_BASE_URL="https://milepost.invalid" MP_TEST_HTTP_CHECK="bash $http" MP_RELOAD_CMD="bash $reload" MP_PHP="php" \
     bash "$DEPLOY/remote_apply.sh" "$1" "$2"
@@ -338,7 +339,7 @@ run_gate() { # <script> <GH_MAIN_TIP-value>
 install_receiver() { # [extra-conf-line]
   INSTALL="$WORK/install"; mkdir -p "$INSTALL"
   cp "$DEPLOY/lib.sh" "$DEPLOY/remote_apply.sh" "$DEPLOY/receiver.sh" "$DEPLOY/verify_archive.sh" "$DEPLOY/validate_release_metadata.php" "$INSTALL/"
-  { echo "MP_PORTAL_ROOT=\"$LIVE\""; echo "MP_DOCROOT=\"$DOCROOT\""; echo "MP_BACKUP_ROOT=\"$BACKUP\""; echo "MP_STATE_FILE=\"$STATE\""; echo "MP_BASE_URL=\"https://milepost.invalid\""; [[ -n "${1:-}" ]] && echo "$1"; } > "$INSTALL/receiver.conf"
+  { echo "MP_PORTAL_ROOT=\"$LIVE\""; echo "MP_DOCROOT=\"$DOCROOT\""; echo "MP_BACKUP_ROOT=\"$BACKUP\""; echo "MP_STATE_FILE=\"$STATE\""; echo "MP_BASE_URL=\"https://milepost.invalid\""; [[ -n "${1:-}" ]] && echo "$1"; [[ -n "${2:-}" ]] && echo "$2"; } > "$INSTALL/receiver.conf"
 }
 
 setup_ssh_fixture() {
@@ -1194,6 +1195,8 @@ STUB
     BACKUP="$WORK/backups"; mkdir -p "$BACKUP"; STATE="$WORK/state/current.txt"; mkdir -p "$(dirname "$STATE")"; RTMP="$WORK/rtmp"; mkdir -p "$RTMP"
     HTTP_OK="$WORK/ok.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$HTTP_OK"; chmod +x "$HTTP_OK"
     HTTP_FAIL="$WORK/f.sh"; printf '#!/usr/bin/env bash\nexit 7\n' > "$HTTP_FAIL"; chmod +x "$HTTP_FAIL"
+    RELOAD_LOG="$WORK/reload.log"; : > "$RELOAD_LOG"
+    RELOAD_OK="$WORK/reload_ok.sh"; printf '#!/usr/bin/env bash\nprintf "RELOAD\\n" >> "%s"\nexit 0\n' "$RELOAD_LOG" > "$RELOAD_OK"; chmod +x "$RELOAD_OK"
     O="$WORK/rel"; ( cd "$R" && bash "$DEPLOY/build_release.sh" "$A0" "$A1" "$O" ) || fail "build failed"
     printf '%s\n' "$A0" > "$STATE"
     if [[ "$SCEN" == "mode_rollback_restore" ]]; then
