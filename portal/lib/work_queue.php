@@ -19,8 +19,13 @@
  *     id, IP, or raw config ever leaves through it.
  *   - Single-tenant: it reads the whole non-archived fleet exactly like the Dashboard; it adds no per-client
  *     scoping, no Mission Control access, and no write-back.
+ *
+ * Phase 1.6 R2: the alert/job source semantics (severity whitelist, status vocabularies) come from the
+ * SHARED event model in lib/activity_events.php — this file no longer whitelists a source by hand.
  */
 declare(strict_types=1);
+
+require_once __DIR__ . '/activity_events.php';
 
 /** Bounded, fail-closed reader: the most recent failed (error/expired) jobs for non-archived agents. */
 function work_queue_recent_failed_jobs(int $limit = 40): array
@@ -98,9 +103,9 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
 
     // --- Open/acked alerts. ---------------------------------------------------------------------------
     foreach ($alerts as $al) {
-        $status = in_array($al['status'] ?? '', ['open', 'acked', 'resolved'], true) ? (string)$al['status'] : 'open';
+        $status = in_array($al['status'] ?? '', MP_EVENT_ALERT_STATUS, true) ? (string)$al['status'] : 'open';
         if ($status === 'resolved') continue;   // the queue is what still needs attention
-        $sev  = in_array($al['severity'] ?? '', ['critical', 'warning', 'info'], true) ? (string)$al['severity'] : 'warning';
+        $sev  = mp_event_alert_sev($al['severity'] ?? '');   // the shared event-model whitelist
         $rule = (string)($al['rule_key'] ?? '');
         $msg  = (string)($al['message'] ?? '');
         $title = 'Alert: ' . ($msg !== '' ? $msg : ($rule !== '' ? $rule : 'condition met'));
@@ -137,7 +142,7 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
     // --- Recently failed jobs. ------------------------------------------------------------------------
     foreach ($failedJobs as $j) {
         $aid   = (int)($j['agent_id'] ?? 0);
-        $st    = in_array($j['status'] ?? '', ['error', 'expired'], true) ? (string)$j['status'] : 'error';
+        $st    = in_array($j['status'] ?? '', MP_EVENT_JOB_FAILED, true) ? (string)$j['status'] : 'error';
         $jt    = (string)($j['job_type'] ?? 'command');
         $title = 'Failed job: ' . $jt . ($st === 'expired' ? ' (expired)' : '');
         $at    = (string)($j['finished_at'] ?? '') !== '' ? (string)$j['finished_at'] : (string)($j['created_at'] ?? '');

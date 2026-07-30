@@ -16,8 +16,13 @@
  *   - The active tab lives in the URL (?tab=…, strict allowlist) so a reload restores it.
  *
  * Lives in lib/ (like lib/inventory_view.php) so it is not a directly-fetchable template under public/.
+ *
+ * Phase 1.6 R2: the failed-job status vocabulary comes from the SHARED event model
+ * (lib/activity_events.php) — the summary no longer whitelists a source by hand.
  */
 declare(strict_types=1);
+
+require_once __DIR__ . '/activity_events.php';
 
 /**
  * PURE: build the device "work summary" chips shown above the Workspace tabs — what needs attention on
@@ -26,11 +31,15 @@ declare(strict_types=1);
  * the same code path. Output is whitelisted — label/severity/tab/count only; no alert message bodies, job
  * payload/output, RustDesk fields, tokens, or IPs can leave through it.
  *
+ * R2: the page feeds SHARED EVENTS (mp_event_from_alert / mp_event_from_job) — the same events the
+ * Timeline renders from the same rows. Only the event 'severity'/'status' fields are read, so legacy
+ * rows carrying those two safe fields remain accepted (the hermetic fixtures prove both).
+ *
  * @param bool   $online     the existing agent_is_online(_with_presence) verdict.
- * @param array  $openAlerts rows with severity + status for THIS device's open/acked alerts.
+ * @param array  $openAlerts alert events (mp_event_from_alert) — severity + status are the only fields read.
  * @param ?array $patch      the device's patch_status() row (pending_count/critical_count/reboot_pending), or null.
  * @param bool   $patchOn    whether update reporting is enabled (patch_enabled()).
- * @param array  $recentJobs the device's recent job rows (status is the only field read).
+ * @param array  $recentJobs job events (mp_event_from_job) — status is the only field read.
  * @return array chips: ['key','label','severity'(ok|info|warning|critical),'tab'(?string),'count'(?int)].
  */
 function mp_workspace_summary(bool $online, array $openAlerts, ?array $patch, bool $patchOn, array $recentJobs): array
@@ -70,7 +79,7 @@ function mp_workspace_summary(bool $online, array $openAlerts, ?array $patch, bo
     // Recently failed jobs (within the injected recent rows) → the Console tab.
     $failed = 0;
     foreach ($recentJobs as $j) {
-        if (in_array((string)($j['status'] ?? ''), ['error', 'expired'], true)) $failed++;
+        if (in_array((string)($j['status'] ?? ''), MP_EVENT_JOB_FAILED, true)) $failed++;   // shared event-model vocabulary
     }
     if ($failed > 0) {
         $chips[] = ['key' => 'jobs', 'label' => $failed . ' failed job' . ($failed === 1 ? '' : 's') . ' recently',

@@ -106,6 +106,29 @@ t('F: cursor round-trips (ts/rank/id)', $parsed !== null && $parsed['ts'] === '2
 t('F: a malformed cursor parses to null', mp_event_cursor_parse('not!a!cursor') === null);
 t('F: a cursor with an out-of-set rank is rejected', mp_event_cursor_parse(mp_event_b64url('2026-07-18 10:00:00|99|1')) === null);
 
+/* ── G. R2: shared source vocabulary + sparse-row hardening ───────────────────────────────── */
+t('G: shared alert-status taxonomy', MP_EVENT_ALERT_STATUS === ['open', 'acked', 'resolved']);
+t('G: shared failed-job vocabulary', MP_EVENT_JOB_FAILED === ['error', 'expired']);
+t('G: shared severity whitelist', MP_EVENT_ALERT_SEV === ['info', 'warning', 'critical']);
+t('G: mp_event_alert_sev passes valid, clamps garbage', mp_event_alert_sev('critical') === 'critical'
+    && mp_event_alert_sev('bogus') === 'warning' && mp_event_alert_sev('') === 'warning' && mp_event_alert_sev(null) === 'warning');
+// Sparse rows (missing keys) must map to safe defaults with ZERO PHP warnings — the R2 convergence
+// feeds severity+status-only alert rows and status-only job rows through these mappers.
+$warned = [];
+set_error_handler(static function ($no, $str) use (&$warned) { $warned[] = $str; return true; });
+$sparseAl = mp_event_from_alert(['severity' => 'critical', 'status' => 'open']);
+$sparseJob = mp_event_from_job(['status' => 'error']);
+$sparseAu = mp_event_from_automation_run(['aname' => 'x']);
+$sparseAd = mp_event_from_audit(['action' => 'archive']);
+restore_error_handler();
+t('G: sparse rows map with zero PHP warnings', $warned === []);
+t('G: sparse alert row keeps severity+status, degrades the rest safely', $sparseAl['severity'] === 'critical'
+    && $sparseAl['status'] === 'open' && $sparseAl['alert_id'] === '' && $sparseAl['detail'] === '');
+t('G: sparse job row keeps status, degrades the rest safely', $sparseJob['status'] === 'error'
+    && $sparseJob['severity'] === 'critical' && $sparseJob['job_id'] === 0 && $sparseJob['title'] === '');
+t('G: sparse events keep the exact event shape', array_keys($sparseAl) === $SHAPE && array_keys($sparseJob) === $SHAPE
+    && array_keys($sparseAu) === $SHAPE && array_keys($sparseAd) === $SHAPE);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6 ACTIVITY-EVENT TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 1.6 ACTIVITY-EVENT TESTS PASSED: all $PASS checks passed.\n";

@@ -12,6 +12,10 @@
  *   { ts, epoch, source, type, title, detail, severity, status, actor, icon, job_id, alert_id,
  *     cursor, _rank, _id }
  *
+ * SHARED SOURCE VOCABULARY (Phase 1.6 R2): the status/severity taxonomies below are the ONE
+ * place the four sources' vocabularies live. The Timeline mappers, the Work Queue, and the
+ * Workspace summary all delegate to them — no consumer re-whitelists a source by hand.
+ *
  * LEAK POLICY (load-bearing, unchanged from the timeline): mappers build titles/details ONLY from
  * safe, server-derived fields. The CALLER is responsible for fetching SAFE columns only — these
  * mappers read exactly those columns and NEVER a payload/output/raw-detail/ip/token. The audit
@@ -34,6 +38,24 @@ const MP_EVENT_JOB_SEV = ['error' => 'critical', 'expired' => 'critical', 'done'
 
 /** The ONLY audit_log actions that surface on the timeline (each safe-formatted, never raw detail). */
 const MP_EVENT_AUDIT_KEEP = ['update_agent_version', 'archive', 'remote_open', 'enroll', 'agent_update', 'tool_action_denied'];
+
+/* ── Shared source vocabulary (R2) — the ONE whitelist per source semantic ─────────────────────── */
+
+/** Alert severities (matches the alerts.severity ENUM). Unknown values clamp to 'warning'. */
+const MP_EVENT_ALERT_SEV = ['info', 'warning', 'critical'];
+
+/** Alert statuses (matches the alerts.status ENUM) — the active-work views read all three. */
+const MP_EVENT_ALERT_STATUS = ['open', 'acked', 'resolved'];
+
+/** Job statuses that mean "this job failed" (error + expired) — Work Queue / Workspace summary. */
+const MP_EVENT_JOB_FAILED = ['error', 'expired'];
+
+/** The ONE alert-severity whitelist: a valid severity passes through; anything else is 'warning'. */
+function mp_event_alert_sev($severity): string
+{
+    $sev = (string)$severity;
+    return in_array($sev, MP_EVENT_ALERT_SEV, true) ? $sev : 'warning';
+}
 
 /* ── Opaque cursor + numeric helpers (BIGINT-safe) ─────────────────────────────────────────────── */
 function mp_event_b64url(string $s): string { return rtrim(strtr(base64_encode($s), '+/', '-_'), '='); }
@@ -64,65 +86,73 @@ function mp_event_cursor_parse(string $token): ?array
 
 /* ── Row → event mappers (each mirrors the timeline's inline mapping exactly) ─────────────────── */
 
-/** jobs row → event. Expects: id, job_type, status, exit_code, created_at, created_by, action_name, au, an. */
+/** jobs row → event. Expects: id, job_type, status, exit_code, created_at, created_by, action_name, au, an.
+ *  Sparse rows (missing keys) degrade to safe defaults instead of warnings; full rows are unaffected. */
 function mp_event_from_job(array $r): array
 {
-    $ts = (string)$r['created_at'];
-    $exit = $r['exit_code'] !== null ? (int)$r['exit_code'] : null;
-    $status = (string)$r['status'];
+    $ts = (string)($r['created_at'] ?? '');
+    $exit = ($r['exit_code'] ?? null) !== null ? (int)$r['exit_code'] : null;
+    $status = (string)($r['status'] ?? '');
     $detail = ucfirst($status) . ($exit !== null ? ' · exit ' . $exit : '');
     $actor = ($r['an'] ?? null) !== null && $r['an'] !== '' ? (string)$r['an']
-           : (($r['au'] ?? null) !== null ? (string)$r['au'] : ($r['created_by'] === null ? 'System' : null));
+           : (($r['au'] ?? null) !== null ? (string)$r['au'] : (($r['created_by'] ?? null) === null ? 'System' : null));
     $isQa = ($r['action_name'] ?? null) !== null && $r['action_name'] !== '';
+    $jt = (string)($r['job_type'] ?? '');
+    $id = (string)($r['id'] ?? '');
     return [
         'ts' => $ts, 'epoch' => strtotime($ts . ' UTC'), 'source' => 'jobs',
         'type' => $isQa ? 'quick_action' : 'command',
-        'title' => $isQa ? (string)$r['action_name'] : (MP_EVENT_JOB_LABEL[$r['job_type']] ?? (string)$r['job_type']),
+        'title' => $isQa ? (string)$r['action_name'] : (MP_EVENT_JOB_LABEL[$jt] ?? $jt),
         'detail' => $detail, 'severity' => MP_EVENT_JOB_SEV[$status] ?? 'info', 'status' => $status,
         'actor' => $actor, 'icon' => $isQa ? 'action' : 'job',
-        'job_id' => (int)$r['id'], 'alert_id' => null,
-        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['jobs'], (string)$r['id']),
-        '_rank' => MP_EVENT_RANK['jobs'], '_id' => (string)$r['id'],
+        'job_id' => (int)$id, 'alert_id' => null,
+        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['jobs'], $id),
+        '_rank' => MP_EVENT_RANK['jobs'], '_id' => $id,
     ];
 }
 
-/** alerts row → event. Expects: id, rule_key, severity, status, message, opened_at. */
+/** alerts row → event. Expects: id, rule_key, severity, status, message, opened_at.
+ *  Severity flows through the shared mp_event_alert_sev whitelist; sparse rows degrade safely. */
 function mp_event_from_alert(array $r): array
 {
-    $ts = (string)$r['opened_at'];
-    $sev = (string)$r['severity']; if (!in_array($sev, ['info', 'warning', 'critical'], true)) $sev = 'warning';
+    $ts = (string)($r['opened_at'] ?? '');
+    $sev = mp_event_alert_sev($r['severity'] ?? '');
+    $id = (string)($r['id'] ?? '');
     return [
         'ts' => $ts, 'epoch' => strtotime($ts . ' UTC'), 'source' => 'alerts', 'type' => 'alert',
-        'title' => 'Alert: ' . (string)$r['rule_key'],
-        'detail' => (string)$r['message'], 'severity' => $sev, 'status' => (string)$r['status'],
-        'actor' => null, 'icon' => 'alert', 'job_id' => null, 'alert_id' => (string)$r['id'],
-        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['alerts'], (string)$r['id']),
-        '_rank' => MP_EVENT_RANK['alerts'], '_id' => (string)$r['id'],
+        'title' => 'Alert: ' . (string)($r['rule_key'] ?? ''),
+        'detail' => (string)($r['message'] ?? ''), 'severity' => $sev, 'status' => (string)($r['status'] ?? ''),
+        'actor' => null, 'icon' => 'alert', 'job_id' => null, 'alert_id' => $id,
+        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['alerts'], $id),
+        '_rank' => MP_EVENT_RANK['alerts'], '_id' => $id,
     ];
 }
 
-/** automation_runs row → event. Expects: id, alert_id, job_id, created_at, aname. */
+/** automation_runs row → event. Expects: id, alert_id, job_id, created_at, aname.
+ *  Sparse rows degrade to safe defaults; full rows are unaffected. */
 function mp_event_from_automation_run(array $r): array
 {
-    $ts = (string)$r['created_at'];
+    $ts = (string)($r['created_at'] ?? '');
     $name = (($r['aname'] ?? null) !== null && $r['aname'] !== '') ? (string)$r['aname'] : 'automation';
+    $id = (string)($r['id'] ?? '');
     return [
         'ts' => $ts, 'epoch' => strtotime($ts . ' UTC'), 'source' => 'automation', 'type' => 'self_heal',
         'title' => 'Self-healing: ' . $name, 'detail' => 'Automated self-heal script ran on this device.',
         'severity' => 'info', 'status' => 'ran', 'actor' => 'System', 'icon' => 'automation',
-        'job_id' => $r['job_id'] !== null ? (int)$r['job_id'] : null,
-        'alert_id' => $r['alert_id'] !== null ? (string)$r['alert_id'] : null,
-        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['automation'], (string)$r['id']),
-        '_rank' => MP_EVENT_RANK['automation'], '_id' => (string)$r['id'],
+        'job_id' => ($r['job_id'] ?? null) !== null ? (int)$r['job_id'] : null,
+        'alert_id' => ($r['alert_id'] ?? null) !== null ? (string)$r['alert_id'] : null,
+        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['automation'], $id),
+        '_rank' => MP_EVENT_RANK['automation'], '_id' => $id,
     ];
 }
 
 /** audit_log row → event. Expects: id, action, detail, created_at, user_id, au, an. Safe per-action
- *  formatting; the raw detail is parsed for ONE whitelisted token and never emitted verbatim. */
+ *  formatting; the raw detail is parsed for ONE whitelisted token and never emitted verbatim.
+ *  Sparse rows degrade to safe defaults; full rows are unaffected. */
 function mp_event_from_audit(array $r): array
 {
-    $ts = (string)$r['created_at'];
-    $action = (string)$r['action'];
+    $ts = (string)($r['created_at'] ?? '');
+    $action = (string)($r['action'] ?? '');
     $raw = (string)($r['detail'] ?? '');   // parsed for a token ONLY — never emitted verbatim
     $title = 'Activity'; $detail = ''; $sev = 'info'; $icon = 'audit';
     switch ($action) {
@@ -155,8 +185,8 @@ function mp_event_from_audit(array $r): array
         'ts' => $ts, 'epoch' => strtotime($ts . ' UTC'), 'source' => 'audit', 'type' => 'audit:' . $action,
         'title' => $title, 'detail' => $detail, 'severity' => $sev, 'status' => null,
         'actor' => $actor, 'icon' => $icon, 'job_id' => null, 'alert_id' => null,
-        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['audit'], (string)$r['id']),
-        '_rank' => MP_EVENT_RANK['audit'], '_id' => (string)$r['id'],
+        'cursor' => mp_event_cursor($ts, MP_EVENT_RANK['audit'], (string)($r['id'] ?? '')),
+        '_rank' => MP_EVENT_RANK['audit'], '_id' => (string)($r['id'] ?? ''),
     ];
 }
 

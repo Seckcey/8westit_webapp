@@ -51,7 +51,10 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true)) {
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-if (!@copy($portalDir . '/lib/work_queue.php', $root . '/portal/lib/work_queue.php')) { fwrite(STDERR, "copy failed\n"); exit(2); }
+foreach (['activity_events.php', 'work_queue.php'] as $f) {
+    if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
+}
+require_once $root . '/portal/lib/activity_events.php';   // R2: the queue delegates to the shared event vocabulary
 require_once $root . '/portal/lib/work_queue.php';
 
 $PASS = 0; $FAIL = 0;
@@ -160,6 +163,12 @@ $weird = work_queue_snapshot([
 t('unknown severity normalized to warning', $weird['items'][0]['severity'] === 'warning');
 t('unknown alert status normalized to open', $weird['items'][0]['status_label'] === 'open');
 t('raw bad severity never surfaces', strpos(json_encode($weird), 'apocalyptic') === false);
+
+/* ── 8. R2: the queue's source semantics ARE the shared event vocabulary. ──────────────────────────── */
+t('R2: severity decision IS the shared event whitelist', mp_event_alert_sev('apocalyptic') === $weird['items'][0]['severity']
+    && mp_event_from_alert(['severity' => 'apocalyptic', 'status' => 'open'])['severity'] === 'warning');
+t('R2: status vocabularies are the shared taxonomy consts', MP_EVENT_ALERT_STATUS === ['open', 'acked', 'resolved']
+    && MP_EVENT_JOB_FAILED === ['error', 'expired']);
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 5.1 WORK QUEUE TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
