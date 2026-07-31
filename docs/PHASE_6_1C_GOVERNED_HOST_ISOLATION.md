@@ -164,17 +164,25 @@ agent itself is impaired — and the dead-man switch (§6.2) usually beats the q
 Before applying blocks, the agent self-checks: can it currently reach the portal or RT through
 the candidate allowlist? **If the management plane is already unreachable, the agent refuses to
 isolate** and reports the refusal as the job result. Isolating a host we cannot talk to is the
-one outcome this design exists to prevent. The refusal is itself evidence (§8).
+one outcome this design exists to prevent. The refusal is itself evidence (§8). Founder ruling
+(2026-07-31): this refusal is absolute — while our system is down, **no** computer gets
+quarantined until it is back online.
 
 ### 6.2 Portal/RT lost *after* isolation — the dead-man switch
 
 If, while isolated, the agent cannot reach portal **or** RT for a bounded continuous window
-(**recommended 60 minutes, D1**), the agent **lifts isolation itself** and reports the self-lift
-on next contact (or immediately, if the lift restored the channel). Rationale, stated once and
-pinned: a host we cannot reach *and* cannot manage is worse than a host that is merely
-un-isolated — isolation's entire value is that the management plane survives it. Self-reversal
-reduces control; it never adds any. This is the only agent-initiated firewall change permitted,
-ever, and it is pinned as an implementation-guard boundary (§9).
+(**15 minutes, founder-ruled 2026-07-31, D1**), the agent **lifts isolation itself** and reports
+the self-lift on next contact (or immediately, if the lift restored the channel). The founder
+cut the original 60-minute proposal on client-experience grounds: a client whose PC can't reach
+anything will not sit in quarantine for an hour — and per §6.1, no *new* isolation lands while
+our system is down anyway, so a short self-lift window never strands a fleet. 15 minutes also
+deliberately coincides with the portal-side probe (§7): at the same moment the agent releases
+itself, the portal is already asking "why is this isolated device silent?", so the operator
+alert and the self-lift report corroborate each other instead of arriving an hour apart.
+Rationale, stated once and pinned: a host we cannot reach *and* cannot manage is worse than a
+host that is merely un-isolated — isolation's entire value is that the management plane
+survives it. Self-reversal reduces control; it never adds any. This is the only agent-initiated
+firewall change permitted, ever, and it is pinned as an implementation-guard boundary (§9).
 
 ### 6.3 Agent dies mid-isolation
 
@@ -211,6 +219,14 @@ Recorded so nobody mistakes a relay outage for an isolation defect.
   says "safe," "clean," or "contained-threat" (§2.3). Source of truth: the agent reports
   isolation state on the existing heartbeat (a boolean beside the capabilities the R3 slice
   already lands), so the badge is *measured*, not assumed from job history (D5).
+- **Silent-isolated-device probe** (founder-ruled 2026-07-31, part of D5): if an isolated device
+  misses **three consecutive 5-minute reporting windows** (~15 minutes of silence — heartbeats
+  run ~60 s, so this is ~15 missed beats, far beyond the ordinary 2.5×-interval "offline"
+  judgment), the portal **actively reaches out to the computer** — an RT presence probe plus a
+  status query on the management plane that isolation always leaves open — and raises an
+  operator-visible "isolated device not reporting" alert with the probe result. A silent
+  quarantined box is never allowed to be a mystery: either the probe answers (state shown), or
+  the alert and the §6.2 self-lift report converge on the same timeline.
 - **Lift UX**: same rail, same confirm. The isolated device page leads with the lift action.
 - **No suggested-action automation in v1.** A 6.1b critical alert does not carry an "Isolate
   now" deep link yet; the operator navigates. If we later add the link, it is still a human
@@ -244,23 +260,25 @@ truth pre-rollout and the job type refuses to dispatch to an agent that doesn't 
 These boundaries are implementation-guard pins, not intentions — pinned statically exactly as
 6.1a's were.
 
-## 10. Open design decisions for the founder (the review asks)
+## 10. Design decisions — RULED by the founder 2026-07-31
 
-- **D1 — Dead-man window.** How long isolated-without-control-channel before self-lift.
-  Recommendation: **60 minutes** — long enough to ride out ordinary portal/RT maintenance,
-  short enough that a genuinely lost box doesn't sit cut off from its users all night.
-- **D2 — Reason text.** Optional free-text ≤200 chars on both actions, stored in the invocation
-  params and audit. Recommendation: optional but prompted-for; mandatory text fields train
-  operators to type "asdf".
-- **D3 — Direction.** Full inbound+new-outbound block except the allowlist (true quarantine) vs.
-  outbound-only (milder, leaves inbound exposure). Recommendation: **both directions**, as §4 —
-  half-quarantine is the worst of both.
-- **D4 — Management-plane resolution.** Resolve-and-pin with periodic re-resolve (proposed) vs.
-  static pinned IPs in config (simpler, rots) vs. firewall FQDN support (not reliably available
-  across the supported Windows floor). Recommendation: resolve-and-pin, 5-minute re-resolve.
-- **D5 — State source.** Heartbeat-reported boolean (measured, proposed) vs. derived from job
-  history (assumed). Recommendation: heartbeat-reported; the badge must survive portal-side
-  bookkeeping errors.
+All five review asks were ruled on 2026-07-31; the doc now reads as decided. Recorded here so
+the implementation slice never re-litigates them:
+
+- **D1 — Dead-man window: 15 minutes.** The founder cut the proposed 60 on client-experience
+  grounds: a client whose PC can't reach anything will not wait an hour in quarantine. Paired
+  ruling (now §6.1): while our system is down, no new computer gets quarantined at all — so a
+  short self-lift window never strands a fleet during an outage.
+- **D2 — Reason text: optional, as recommended.** Prompted-for free text ≤200 chars on both
+  actions; never required (required fields train operators to type "asdf").
+- **D3 — Direction: both, as recommended.** Full inbound + new-outbound block except the
+  management-plane allowlist. "No point in blocking one way."
+- **D4 — Management-plane resolution: resolve-and-pin, as recommended.** Resolve the three
+  names at apply time, pin the IPs, re-check every 5 minutes while isolated.
+- **D5 — State source: heartbeat-reported boolean (Option B), plus the founder's probe.** The
+  badge follows the agent's own report, never job history — and if an isolated device misses
+  three consecutive 5-minute reporting windows in a row, the portal actively contacts the
+  computer to establish its status and alerts the operator (§7).
 
 ## 11. Acceptance (what the implementation slice must prove)
 
@@ -273,9 +291,13 @@ These boundaries are implementation-guard pins, not intentions — pinned static
   verify the firewall is byte-identical to the pre-isolation export (`netsh advfirewall export`
   before/after diffed clean).
 - Failure drills on the same dogfood box: portal-blocked apply → refusal, no rules written;
-  dead-man expiry → self-lift with the distinct activity event; agent kill mid-isolation →
-  queued lift fires on revival; break-glass deletion documented and demonstrated once.
+  dead-man expiry at the ruled 15-minute value → self-lift with the distinct activity event;
+  agent kill mid-isolation → queued lift fires on revival; break-glass deletion documented and
+  demonstrated once.
 - The `ISOLATED` badge follows the heartbeat boolean exactly, including across a portal restart.
+- The silent-isolated-device probe fires after three missed 5-minute windows: drill a silenced
+  isolated dogfood agent and verify the portal probe runs, the operator alert opens, and the
+  probe result (or the §6.2 self-lift report) lands on the same incident timeline.
 - Audit, ledger, and activity events present and correct for every path above — including every
   refusal.
 
