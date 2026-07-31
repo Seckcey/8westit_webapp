@@ -1,15 +1,16 @@
 # 8 West ID → Suite Apps — Claims Contract v1 (DRAFT for ratification)
 
-**Status:** **DRAFT 2026-07-31 — NOT LIVE.** Co-authored by the 8 West ID / Milepost side and the
-Mission Control side. Nothing in §3+ is binding until both sides sign §8. Until then, consumers
-must treat this document as a proposal and keep failing closed on anything not already verified
-in production (§2).
+**Status:** **DRAFT 2026-07-31 (rev 2) — NOT LIVE.** Co-authored by the 8 West ID / Milepost side
+and the Mission Control side. Nothing in §3+ is binding until both sides sign §8. Until then,
+consumers must treat this document as a proposal and keep failing closed on anything not already
+verified in production (§2). The Mission Control half of this contract lives as PR #43 in
+`Seckcey/mission_control` — the two drafts are meant to converge into one ratified document.
 
 Governing records: `docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md` (APPROVED Option C,
 2026-07-07 — separate identities now, shared identity later through the neutral layer that now
 exists as 8 West ID), `docs/MONETIZATION_STRATEGY.md` (multi-tenant = Stage B, deferred;
 reconfirmed 2026-07-30), founder doctrine 2026-07-30 (MC 3.2 = 8 West's SaaS subscription
-billing; Coastmark = the MSP's internal books; the Microsoft 365 connector is PARKED).
+billing; Coastmark = the MSP's internal books).
 
 ---
 
@@ -28,6 +29,14 @@ proposes to add — and the producer/consumer rules that keep every app fail-clo
 `8west:role`, `8west:theme` (+ standard `iat`/`exp`).
 
 - `sub` = `t{tenant_id}u{user_id}` (numeric ids from the 8 West ID database).
+  **`sub` is the stable external identity key**: it is minted from AUTO_INCREMENT primary keys,
+  which are never updated and never recycled. It does not change for the life of the user row.
+- `email` is the per-tenant unique **login handle**. There is no email-edit path in the product
+  today, but consumers MUST treat `email` as mutable-in-principle and **map users by `sub`**,
+  never by email. (Mission Control flagged this first — they're right.)
+- **One tenant per user row.** `users.tenant_id` is a single FK; a session always carries exactly
+  one tenant. If one human belongs to two organizations, they hold two separate user rows (two
+  `sub`s, two sign-ins). v1 never issues multi-tenant tokens.
 - `8west:tenant` = the user's tenant **slug** (`tenants.slug`, unique at the DB level).
 - `8west:role` ∈ `owner` | `admin` | `tech` | `readonly` — **all staff-side. No customer role
   exists today.**
@@ -42,7 +51,7 @@ proposes to add — and the producer/consumer rules that keep every app fail-clo
 External **client** users (a customer org's owner and employees) sign in through 8 West ID and
 land in suite apps as their control panel. For that, v1 proposes:
 
-1. **Two new customer role strings**, added to the `users.role` enum by migration:
+1. **Two new customer role strings — FINAL (pending §8 ratification):**
    - `client_owner` — the customer org's owner (Option C role matrix "Customer owner").
    - `client_staff` — the org's employees/viewers (Option C "Customer staff / viewer").
    These are the ONLY customer values. Anything else reaching a customer surface = deny.
@@ -54,23 +63,38 @@ land in suite apps as their control panel. For that, v1 proposes:
    — the Business subscribes to suite apps. `8west:products` = org grant **plus** per-user
    overrides (`user_products`). Subscription STATE stays in Mission Control (MC 3.2); 8 West ID
    only mints the enforcement claim.
-4. **Claim stability:** v1 changes are **additive only**. No claim is renamed, removed, or has
+4. **Lapsed subscription behavior:** when an org's subscription lapses, the lapsed product is
+   removed from its `tenant_products` grant; sessions lose the product claim on next token issue
+   (~8 h TTL), and the suite app **must also deny entry app-side** the moment a presented token
+   lacks its product in `8west:products`. Sign-in itself still works — identity is not
+   entitlement: the user lands on the 8 West ID dashboard with no tile for the lapsed product.
+5. **Claim stability:** v1 changes are **additive only**. No claim is renamed, removed, or has
    its meaning changed without a new contract version (§5).
 
 ## 4. Consumer rules (every suite app, incl. Mission Control)
 
 1. **Verify the signature FIRST** with the configured secret; then `iss`, `exp`, and the required
    claims (`sub`, `email`). No claim is trusted before signature verification.
-2. **Fail closed on every error shape** — bad signature, expired, missing claim, unknown role.
-3. **Role gating by audience:**
+2. **Fail closed on every error shape**, with a generic "please sign in again" response — no
+   detail leak: bad signature · expired · missing claim · unknown role · unknown tenant slug ·
+   product absent from `8west:products` (denied app-side at request time, not just at login) ·
+   any claim shape this document does not describe. Every deny is audit-logged app-side.
+3. **Role gating by audience (the no-crossing rule), as TWO separate guards, not one role list:**
    - Customer-facing apps accept exactly `client_owner` / `client_staff` for customer surfaces
      and must **deny staff roles there** (staff reach staff tooling, not customer views).
    - Internal apps (Milepost) accept staff roles only and deny customer roles outright —
      Milepost stays internal/operator-facing by design (Option C hard rules).
-4. **Authorization is app-side.** The token says WHO the user is and which PRODUCTS they may
-   enter; WHAT they may see inside an app is enforced by that app (e.g. Mission Control scopes
-   every Milepost-read query by the viewer's mapped client folders — app-level, tested).
-5. **Identity mapping, never reuse:** a consumer maps the tenant/user claims to its own records
+4. **Map users by `sub`, never by `email`** (§2). Any consumer still mapping by email must
+   switch BEFORE external sign-in goes live — an email change would otherwise silently strand
+   the user from their own account.
+5. **Authorization is app-side.** The token says WHO the user is and which PRODUCTS they may
+   enter; WHAT they may see inside an app is enforced by that app. For Mission Control's
+   Milepost reads specifically: the grant is SELECT-only and **not per-tenant**, so tenant
+   isolation is enforced by Mission Control's application code — **all scoping centralized in
+   the read adapter, unscoped adapter queries forbidden, and tests pinned for the
+   cross-Business, empty-mapping, and unknown-slug cases** (the highest-risk area of the
+   multi-tenant build, per the Mission Control side's own assessment — adopted here).
+6. **Identity mapping, never reuse:** a consumer maps the tenant/user claims to its own records
    (Mission Control: Business ↔ tenant ↔ Milepost client folders, 1:many, via a separate stable
    reference key). A consumer never repurposes another product's rows as login accounts.
 
@@ -81,6 +105,7 @@ land in suite apps as their control panel. For that, v1 proposes:
 2. Role enum migrations are announced here BEFORE deploy, with the exact new strings.
 3. Tenant slugs: unique, lowercase, stable; never recycled to a different organization.
 4. The reserved slugs (`8west`, `internal`) never denote a customer org.
+5. User ids are never recycled; `sub` stability is guaranteed for the life of a user row.
 
 ## 6. Vocabulary (fixed by Option C §4 — repeated so consumers need one doc)
 
@@ -95,8 +120,10 @@ land in suite apps as their control panel. For that, v1 proposes:
 - Milepost multi-tenancy — **Stage B**, deferred, not authorized here (founder, 2026-07-30).
 - The signed server-to-server read API — a separate, **NOT-authorized** Mission Control project;
   the current read-only DB connection stays operational and unchanged.
-- The Microsoft 365 connector — **PARKED** by the founder; design so mail is a pluggable module
-  behind the tenant boundary, never load-bearing for it.
+- The Microsoft 365 connector is **active** (unparked 2026-07-31: the original blocker was
+  diagnosed as a continuation-validation bug, fixed and in production). Per the Mission Control
+  side's own design decision — which this contract adopts — **mail is a pluggable module behind
+  the tenant boundary, never load-bearing for it.**
 
 ## 8. Ratification
 
@@ -105,5 +132,13 @@ land in suite apps as their control panel. For that, v1 proposes:
 | 8 West ID / Milepost | | | |
 | Mission Control | | | |
 
-*Change log: 2026-07-31 — v1 DRAFT created (8 West side) from the verified production token
-shape and the Option C record; offered to the Mission Control side for review.*
+*Change log:*
+- *2026-07-31 rev 1 — v1 DRAFT created (8 West side) from the verified production token shape
+  and the Option C record; offered to the Mission Control side for review.*
+- *2026-07-31 rev 2 — answers to the Mission Control side's five open questions (their PR #43):
+  customer role strings FINAL; one tenant per user row recorded as FACT; lapsed-subscription
+  behavior added (§3.4); map-by-`sub` rule adopted as a consumer requirement (§4.4) with `sub`
+  stability pinned as FACT (§2, §5.5); deny behavior consolidated (§4.2); the adapter-isolation
+  obligations adopted (§4.5); staleness corrected — the suite-SSO guard is deployed inert on
+  coastline (08f397ae, awaiting only `SUITE_SSO_SECRET` from the 8 West ID side) and the M365
+  connector is unparked.*
