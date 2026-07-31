@@ -55,6 +55,11 @@ function agent_row(array $r): void {
     <tr>
       <td><span class="dot <?= $on ? 'dot-on' : 'dot-off' ?>"></span></td>
       <td><a href="agent.php?id=<?= (int)$r['id'] ?>"><?= e($r['display_name'] ?: $r['hostname']) ?></a><?php
+        // Phase 6.1c: measured ISOLATED tag (agents.isolated via SELECT a.*; absent pre-migration
+        // => no tag — never derived from job history). Tooltip detail lives on the device page.
+        if ((int)($r['isolated'] ?? 0) === 1) {
+            echo ' <span class="tag tag-sev-critical" title="Network quarantined — everything except 8 West management access is blocked.">ISOLATED</span>';
+        }
         $p = $r['_patch'] ?? null;
         if ($p !== null || !empty($r['_patchActive'])) {
             echo ' ';

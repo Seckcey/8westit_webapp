@@ -20,6 +20,8 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/realtime.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/job_dispatch.php';
+require_once __DIR__ . '/capabilities.php';   // 6.1c: capability-gated dispatch (spec §2.2)
+require_once __DIR__ . '/isolation.php';      // 6.1c: governed host isolation decisions (pure)
 
 /** Master kill-switch (config tools.enabled). While false the whole Quick Actions surface is off. */
 function tools_enabled(): bool
@@ -252,17 +254,41 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     $agSt->execute([$agentId]);
     if (!$agSt->fetch())                           { tool_audit_denied($uid, $actionId, $agentId, 'unknown_device'); return ['ok' => false, 'error' => 'Device not found.', 'code' => 404]; }
 
+    // Phase 6.1c — capability-gated dispatch (spec §2.2): a governed action whose job type requires
+    // an agent capability may ONLY dispatch to an agent that advertises it. This is what makes
+    // portal-before-agent ship order safe: the rows can exist (disabled), the portal can know about
+    // the job type, and no old agent can ever receive it. Unreadable/absent capabilities = honest
+    // "not advertised" => refusal, never a guess.
+    $reqCap = mp_isolation_required_capability($jobType);
+    if ($reqCap !== null) {
+        $capSet = [];
+        try {
+            $cSt = db()->prepare('SELECT capabilities_json FROM agents WHERE id=?');
+            $cSt->execute([$agentId]);
+            $capSet = mp_capabilities_from_stored($cSt->fetchColumn());
+        } catch (Throwable $e) { $capSet = []; }
+        if (!in_array($reqCap, $capSet, true)) {
+            tool_audit_denied($uid, $actionId, $agentId, 'capability_missing');
+            return ['ok' => false, 'error' => 'This device\'s agent does not support that action yet.', 'code' => 409];
+        }
+    }
+
     // Validate params BEFORE rendering/creating anything (reject unknown/extra/missing/bad values).
     $vr = tool_params_validate($row['params_schema'], $rawParams);
     if (empty($vr['ok']))                          { tool_audit_denied($uid, $actionId, $agentId, 'invalid_param'); return ['ok' => false, 'error' => $vr['error'], 'code' => 400]; }
     $clean = $vr['clean'];
 
     // Offline guard: destructive actions must NOT be silently queued for later (deferred class anyway).
+    // Phase 6.1c: the decision (including the founder-ruled host_isolate_lift carve-out — a queued
+    // lift only ever RESTORES connectivity, so it may queue with the audible note) lives in the pure
+    // mp_isolation_offline_decision() so the hermetic suite pins the whole table (spec §2.3).
     $online = rt_enabled() && rt_agent_online($agentId);
-    if (!$online && tool_tier_rank($tier) >= tool_tier_rank('destructive')) {
-        tool_audit_denied($uid, $actionId, $agentId, 'offline_destructive');
+    $od = mp_isolation_offline_decision($actionId, $tier, $online);
+    if ($od['deny']) {
+        tool_audit_denied($uid, $actionId, $agentId, $od['reason']);
         return ['ok' => false, 'error' => 'Device is offline — this action cannot be queued.', 'code' => 409];
     }
+    $offlineNote = $od['note'];   // 'queued_offline_lift' on the carve-out path, else ''
 
     $payload = tool_render_payload((string)$row['payload_tmpl'], $clean, $jobType);
 
@@ -286,8 +312,10 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     // 3) Link the invocation to the job and mark it dispatched.
     db()->prepare('UPDATE tool_invocations SET job_id=?, status=\'dispatched\' WHERE id=?')->execute([$jobId, $invId]);
 
-    // 4) Audit (who/what/when/device) — NEVER the rendered command body.
-    audit($uid, $agentId, 'tool_action', "action=$actionId tier=$tier via=$via job=$jobId inv=$invId");
+    // 4) Audit (who/what/when/device) — NEVER the rendered command body. The carve-out note makes
+    // a queued-offline lift unmistakable in the ledger (6.1c spec §2.3).
+    audit($uid, $agentId, 'tool_action', "action=$actionId tier=$tier via=$via job=$jobId inv=$invId"
+        . ($offlineNote !== '' ? " note=$offlineNote" : ''));
 
     return ['ok' => true, 'job_id' => $jobId, 'invocation_id' => $invId, 'via' => $via, 'tier' => $tier];
 }
