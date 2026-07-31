@@ -90,6 +90,57 @@ if (($p['kind'] ?? '') === 'schedule') {
     ]);
 }
 
+// ── kind="automation" (Phase 6.2c r2) ───────────────────────────────────────────────────────────
+// Saved through the SAME automation_save() the Alert-triggered fixes tile uses. A save NEVER
+// activates (Phase 4A.2): the row is born OFF, and enablement stays a human, approval-gated toggle
+// on the Automatic Fixes page (the gated enable function is deliberately NEVER reachable from any
+// Westy path). Prerequisite honesty: missing pieces ride the confirmation message in plain words.
+if (($p['kind'] ?? '') === 'automation') {
+    if (!function_exists('automation_save')) require_once __DIR__ . '/../../lib/automation.php';
+    if (!function_exists('automation_approval_state')) {
+        $__ap = __DIR__ . '/../../lib/automation_approval.php';
+        if (is_file($__ap)) require_once $__ap;
+        unset($__ap);
+    }
+    $script = westy_proposal_resolve_script((int)$p['automation']['script_id']);
+    if (empty($script['ok'])) json_err((string)$script['error'], 422);
+    if ($hasGlobal && (string)($_POST['confirm_global'] ?? '') !== '1') {
+        json_err('This affects EVERY device — tick the global confirmation first.', 409);
+    }
+    $a = $p['automation'];
+    $scope = $p['scopes'][0];
+    $r = automation_save([
+        'script_id'      => (int)$a['script_id'],
+        'name'           => $p['name'],
+        'match_rule'     => (string)$a['match_rule'],
+        'match_severity' => (string)$a['match_severity'],
+        'scope_type'     => (string)$scope['type'],
+        'scope_id'       => $scope['id'] === null ? null : (int)$scope['id'],
+        'cooldown_min'   => (int)$a['cooldown_min'],
+        'max_per_day'    => (int)$a['max_per_day'],
+    ], $uid);
+    if (empty($r['ok'])) json_err('The automatic fix did not save: ' . (string)($r['error'] ?? 'unknown'), 409);
+    audit($uid, null, 'automation_save', 'automation=' . (int)$r['id'] . ' via=westy');
+    $autoLabels = [];
+    foreach ($res['scopes'] as $sc) $autoLabels[] = (string)$sc['label'];
+    $pre  = westy_proposal_fix_prereqs((int)$a['script_id']);
+    $next = " It is saved turned OFF, and nothing ran. To get it going: approve it on the Approvals page"
+          . " (top menu), then turn it on in Automatic Fixes → Alert-triggered fixes.";
+    if (!empty($pre['missing'])) {
+        $next .= " Before it can run: " . implode(' ', array_map(static function ($m) { return (string)$m; }, $pre['missing']));
+    }
+    json_out([
+        'ok'           => true,
+        'automation_id' => (int)$r['id'],
+        'ready'        => !empty($pre['ok']),
+        'missing'      => $pre['missing'],
+        'message'      => "Saved '" . $p['name'] . "' — when an alert matching '" . (string)$a['match_rule']
+            . "' fires on " . implode(', ', $autoLabels) . ", it runs '" . (string)$script['label']
+            . "' (at most " . (int)$a['max_per_day'] . "×/day, " . (int)$a['cooldown_min'] . "-minute cooldown)."
+            . $next,
+    ]);
+}
+
 if ($mode === 'activate' && $hasGlobal && (string)($_POST['confirm_global'] ?? '') !== '1') {
     json_err('This affects EVERY device — tick the global confirmation first.', 409);
 }

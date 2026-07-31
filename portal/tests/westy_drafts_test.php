@@ -108,12 +108,12 @@ t('A: top-level closed object requiring reply + proposal',
     && ($schema['required'] ?? []) === ['reply', 'proposal']
     && count($schema['properties'] ?? []) === 2);
 $prop = $schema['properties']['proposal'] ?? [];
-t('A: proposal is a nullable closed object with the 6.2c required fields',
+t('A: proposal is a nullable closed object with the 6.2c r2 required fields',
     ($prop['type'] ?? null) === ['object', 'null']
     && ($prop['additionalProperties'] ?? null) === false
-    && ($prop['required'] ?? []) === ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'doc', 'scopes']);
-t('A: kind enum is exactly policy_doc | schedule',
-    ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule']);
+    && ($prop['required'] ?? []) === ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'doc', 'scopes']);
+t('A: kind enum is exactly policy_doc | schedule | automation',
+    ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule', 'automation']);
 $docSchema = $schema['properties']['proposal']['properties']['doc'] ?? [];
 t('A: doc is a nullable closed object (null when kind=schedule)',
     ($docSchema['type'] ?? null) === ['object', 'null'] && ($docSchema['additionalProperties'] ?? null) === false);
@@ -162,6 +162,12 @@ t('B: grounding carries the SCHEDULE DRAFTING block (6.2c)', str_contains($g, 'S
 t('B: grounding names the REAL script library with ids', str_contains($g, 'REAL script library') && str_contains($g, 'Clear Temporary Files (id 7)'));
 t('B: grounding speaks the born-OFF truth for schedules', str_contains($g, 'SAVES TURNED OFF'));
 t('B: grounding pins the recurrence vocabulary', str_contains($g, '"interval"') && str_contains($g, '"daily"') && str_contains($g, '"weekly"') && str_contains($g, '0=Sunday'));
+t('B: grounding carries the AUTOMATION DRAFTING block (6.2c r2)', str_contains($g, 'AUTOMATION DRAFTING'));
+t('B: grounding teaches the real trigger vocabulary',
+    str_contains($g, 'svc_running:') && str_contains($g, '"disk"') && str_contains($g, 'av_rtp_enabled')
+    && str_contains($g, 'script_signal') && str_contains($g, 'baseline:cpu'));
+t('B: grounding preloads the fix defaults', str_contains($g, 'default 60') && str_contains($g, 'default 10'));
+t('B: grounding demands the fix summary narrate trigger + cooldown', str_contains($g, 'HOW OFTEN it may fire'));
 
 /* ── C. Normalizer: the strict validator is THE gate; nulls strip; scopes bounded ────────────── */
 $r = westy_proposal_normalize(valid_proposal());
@@ -267,6 +273,60 @@ t('G: two scopes refused — a schedule applies to exactly one place',
 t('G: a schedule never runs the policy validator — doc stays null and irrelevant',
     !empty(westy_proposal_normalize(valid_schedule(['doc' => null]))['ok']));
 t('G: unknown kinds are still refused by the dispatcher', empty(westy_proposal_normalize(valid_schedule(['kind' => 'scheduled_task']))['ok']));
+
+/* ── H. Phase 6.2c r2 automatic fixes: shape mirrors automation_save()'s own rules ────────────── */
+/** A fully-populated valid automation proposal (provider sends nulls for the unused fields). */
+function valid_automation(array $overrides = []): array
+{
+    return array_merge([
+        'kind'          => 'automation',
+        'name'          => 'Restart spooler when it stops',
+        'description'   => 'Restart the print spooler when it stops.',
+        'human_summary' => 'When an alert saying the Spooler service stopped fires on FRANKIE_DESKTOP, this runs the restart fix — at most 10 times a day, once an hour. It saves turned OFF; you approve it and turn it on. It never touches anything else.',
+        'script_id'     => 8,
+        'match_rule'    => 'svc_running:Spooler',
+        'match_severity' => null,
+        'cooldown_min'  => null,
+        'max_per_day'   => null,
+        'doc'           => null,
+        'scopes'        => [['type' => 'device', 'id' => 2]],
+    ], $overrides);
+}
+
+$r = westy_proposal_normalize(valid_automation());
+t('H: a valid automation is ok + approvable', !empty($r['ok']) && !empty($r['approvable']) && ($r['error'] ?? null) === null);
+t('H: defaults preload (severity any, cooldown 60, cap 10) when the provider sends nulls',
+    ($r['proposal']['automation'] ?? null) === ['script_id' => 8, 'match_rule' => 'svc_running:Spooler', 'match_severity' => 'any', 'cooldown_min' => 60, 'max_per_day' => 10]);
+t('H: kind + name + single scope round-trip',
+    $r['proposal']['kind'] === 'automation' && $r['proposal']['scopes'] === [['type' => 'device', 'id' => 2]]);
+
+$r = westy_proposal_normalize(valid_automation(['match_severity' => 'critical', 'cooldown_min' => 120, 'max_per_day' => 2]));
+t('H: explicit severity/cooldown/cap are honored', !empty($r['ok']) && $r['proposal']['automation']['match_severity'] === 'critical'
+    && $r['proposal']['automation']['cooldown_min'] === 120 && $r['proposal']['automation']['max_per_day'] === 2);
+
+$r = westy_proposal_normalize(valid_automation(['scopes' => [['type' => 'global', 'id' => null]]]));
+t('H: a global fix (one scope) is approvable — the red confirm is the UI/apply layer',
+    !empty($r['ok']) && $r['proposal']['scopes'] === [['type' => 'global', 'id' => null]]);
+
+$r = westy_proposal_normalize(valid_automation(['match_rule' => str_repeat('x', 80)]));
+t('H: an 80-char match_rule passes (the writer\'s own cap)', !empty($r['ok']));
+t('H: match_rule longer than 80 is truncated to the writer\'s cap, never rejected outright',
+    !empty(westy_proposal_normalize(valid_automation(['match_rule' => str_repeat('y', 120)]))['ok'])
+    && strlen(westy_proposal_normalize(valid_automation(['match_rule' => str_repeat('y', 120)]))['proposal']['automation']['match_rule']) === 80);
+
+t('H: a BLANK trigger is refused — it would fire on EVERY alert', empty(westy_proposal_normalize(valid_automation(['match_rule' => '  ']))['ok']));
+t('H: missing script_id refused', empty(westy_proposal_normalize(valid_automation(['script_id' => null]))['ok']));
+t('H: an invented severity refused', empty(westy_proposal_normalize(valid_automation(['match_severity' => 'fatal']))['ok']));
+t('H: a negative cooldown refused', empty(westy_proposal_normalize(valid_automation(['cooldown_min' => -5]))['ok']));
+t('H: cooldown above 10080 refused', empty(westy_proposal_normalize(valid_automation(['cooldown_min' => 20000]))['ok']));
+t('H: a negative daily cap refused', empty(westy_proposal_normalize(valid_automation(['max_per_day' => -1]))['ok']));
+t('H: two scopes refused — a fix applies to exactly one place',
+    empty(westy_proposal_normalize(valid_automation(['scopes' => [['type' => 'device', 'id' => 2], ['type' => 'group', 'id' => 5]]]))['ok']));
+t('H: missing human_summary refused', empty(westy_proposal_normalize(valid_automation(['human_summary' => '']))['ok']));
+t('H: an automation never runs the policy validator — doc stays null and irrelevant',
+    !empty(westy_proposal_normalize(valid_automation(['doc' => null]))['ok']));
+t('H: dispatcher routes automation to its own normalizer',
+    !empty(westy_proposal_normalize(valid_automation())['ok']) && westy_proposal_normalize(valid_automation())['proposal']['kind'] === 'automation');
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL > 0 ? 1 : 0);
