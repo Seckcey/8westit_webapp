@@ -9,6 +9,7 @@ require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/winget.php';
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/tools.php';
+require_once __DIR__ . '/../lib/isolation.php';   // 6.1c: measured ISOLATED badge (pure fold)
 require_once __DIR__ . '/../lib/rustdesk.php';
 require_once __DIR__ . '/../lib/lan.php';
 enforce_https();
@@ -24,6 +25,21 @@ $stmt = db()->prepare(
 $stmt->execute([$id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
+
+// Phase 6.1c: the ISOLATED badge reads ONLY the measured agents.isolated flag (founder-ruled D5 —
+// never job history); the tooltip context comes from the latest isolation invocation. Pre-migration
+// the column is absent ($agent['isolated'] ?? 0 => no badge); a tooltip lookup failure likewise
+// degrades to a bare badge — this page never 500s over a deploy-order slip.
+$isoBadge = null;
+if ((int)($agent['isolated'] ?? 0) === 1) {
+    $isoInv = null;
+    try {
+        $iSt = db()->prepare("SELECT * FROM tool_invocations WHERE agent_id=? AND action_id IN ('host_isolate','host_isolate_lift') ORDER BY id DESC LIMIT 1");
+        $iSt->execute([(int)$agent['id']]);
+        $isoInv = $iSt->fetch() ?: null;
+    } catch (Throwable $e) { $isoInv = null; }
+    $isoBadge = mp_isolation_badge($agent['isolated'], $isoInv);
+}
 
 // macOS device (Phase 7 Slice 7.1): presence + inventory ONLY. The Mac agent has no execution
 // surface — it never polls jobs, and PowerShell/CMD, Windows Update, winget, RustDesk repair/update,
@@ -440,12 +456,15 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
    Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
 
-$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $csrf): void {
+$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $csrf, $isoBadge): void {
 ?>
 <div class="page-head">
   <h2>
     <span class="dot <?= $online ? 'dot-on':'dot-off' ?>"></span>
     <?= e($agent['display_name'] ?: $agent['hostname']) ?>
+    <?php if ($isoBadge): ?>
+      <span class="tag tag-sev-critical" title="<?= e($isoBadge['title']) ?>"><?= e($isoBadge['label']) ?></span>
+    <?php endif; ?>
   </h2>
   <div>
     <?php if ($online && $agent['rustdesk_id']): ?>

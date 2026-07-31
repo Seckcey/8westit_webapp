@@ -50,11 +50,15 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 13 rows, the planned 6.1 sensor, exactly 3 recorded minimums', () => {
+test('the registry is the closed universe: 14 rows, the planned 6.1 sensor, exactly 3 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
-  assert.equal(rows.length, 13, `registry must hold exactly 13 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 14, `registry must hold exactly 14 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
+  // 6.1c: the governed-isolation capability ships with min_version null until the i2 agent release
+  // records its number — the registry never invents one (count moved 13 -> 14 deliberately).
+  assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
+    'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
   assert.equal(mins.length, 3, `exactly the three code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,

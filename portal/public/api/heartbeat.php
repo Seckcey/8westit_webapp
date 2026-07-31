@@ -22,6 +22,8 @@ require_once __DIR__ . '/../../lib/winget.php';
 require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
+require_once __DIR__ . '/../../lib/isolation.php';      // 6.1c: measured isolation state + events (pure)
+require_once __DIR__ . '/../../lib/alerts.php';         // 6.1c: latched alerts for agent-reported isolation events
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -50,6 +52,14 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
         if ($enc !== false && strlen($enc) <= 4000) $capJson = $enc;
     }
 }
+
+// Phase 6.1c: MEASURED isolation state (founder-ruled D5 "Option B" — the badge follows the
+// agent's own report, never job history). null = not reported (older agent) -> the CASE guard
+// keeps the stored value, exactly like capabilities_json. The transition EVENT (dead-man
+// self-lift / external removal) is handled after the write — self-reversal must be MORE visible
+// than operator action, never less.
+$iso      = mp_isolation_sanitize_state($in['isolated'] ?? null);
+$isoEvent = mp_isolation_sanitize_event($in['isolation_event'] ?? null);
 
 // Tech-phishing tripwire: a change to an already-provisioned RustDesk ID is unusual (reinstall
 // aside) and is exactly what a stolen agent token would push to steer a technician's "Remote
@@ -101,11 +111,12 @@ try {
             rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END,
             rustdesk_version     = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_version END,
             rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END,
-            capabilities_json    = CASE WHEN ? <> \'\' THEN ? ELSE capabilities_json    END
+            capabilities_json    = CASE WHEN ? <> \'\' THEN ? ELSE capabilities_json    END,
+            isolated             = CASE WHEN ? IS NOT NULL THEN ? ELSE isolated         END
          WHERE id = ?'
     );
     $stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
-                    $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $agent['id']]);
+                    $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $iso, $iso, $agent['id']]);
 } catch (PDOException $e) {
     // Pre-migration tolerance: if 2026-07-09_rustdesk_reliability.sql hasn't been imported
     // yet (SQLSTATE 42S22, unknown column), fall back to the legacy column set so a
@@ -119,6 +130,13 @@ try {
          WHERE id = ?'
     );
     $stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass, $agent['id']]);
+}
+
+// Phase 6.1c: an agent-reported isolation transition becomes a first-class fact — latched
+// critical alert + audit (lib/isolation.php). Best-effort: visibility must never fail a heartbeat.
+if ($isoEvent !== null) {
+    try { isolation_record_event(db(), (int)$agent['id'], $isoEvent, gmdate('Y-m-d H:i:s')); }
+    catch (Throwable $e) { /* best-effort */ }
 }
 
 $stmt = db()->prepare('SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status = "queued"');
