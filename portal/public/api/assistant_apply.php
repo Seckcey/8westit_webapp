@@ -1,7 +1,7 @@
 <?php
 /**
- * JSON: apply a Westy-drafted proposal (Phase 6.2b policy docs; Phase 6.2c schedules) — ADMIN-ONLY,
- * POST + CSRF.
+ * JSON: apply a Westy-drafted proposal (Phase 6.2b policy docs; Phase 6.2c schedules, automatic
+ * fixes, and alert rules) — ADMIN-ONLY, POST + CSRF.
  *
  * The human's approval click is the ONLY thing that persists anything Westy drafts (founder directive
  * 2026-07-30: Westy writes the machine documents; humans approve). This endpoint NEVER trusts the
@@ -138,6 +138,36 @@ if (($p['kind'] ?? '') === 'automation') {
             . "' fires on " . implode(', ', $autoLabels) . ", it runs '" . (string)$script['label']
             . "' (at most " . (int)$a['max_per_day'] . "×/day, " . (int)$a['cooldown_min'] . "-minute cooldown)."
             . $next,
+    ]);
+}
+
+// ── kind="alert_rule" (Phase 6.2c r3) ───────────────────────────────────────────────────────────
+// Saved through the SAME alert_rule_save() the Alerts page's rule_save uses — a thresholds-only
+// policy-doc carrier, so operational keys can never be smuggled. An alert rule EXECUTES NOTHING:
+// it only alerts, never repairs — no born-OFF doctrine here because nothing runs; the on/off
+// toggle stays on the Alerts page, exactly as a hand-saved rule.
+if (($p['kind'] ?? '') === 'alert_rule') {
+    if (!function_exists('alert_rule_save')) require_once __DIR__ . '/../../lib/alerts.php';
+    if ($hasGlobal && (string)($_POST['confirm_global'] ?? '') !== '1') {
+        json_err('This affects EVERY device — tick the global confirmation first.', 409);
+    }
+    $scope = $p['scopes'][0];
+    $r = alert_rule_save([
+        'name'       => $p['name'],
+        'scope_type' => (string)$scope['type'],
+        'scope_id'   => $scope['id'] === null ? null : (int)$scope['id'],
+        'thresholds' => $p['thresholds'],
+    ], $uid);
+    if (empty($r['ok'])) json_err('The alert rule did not save: ' . (string)($r['error'] ?? 'unknown'), 409);
+    audit($uid, null, 'alert_rule_save', 'policy=' . (int)$r['policy_id'] . ' via=westy');
+    $ruleLabels = [];
+    foreach ($res['scopes'] as $sc) $ruleLabels[] = (string)$sc['label'];
+    json_out([
+        'ok'        => true,
+        'policy_id' => (int)$r['policy_id'],
+        'message'   => "Saved '" . $p['name'] . "' on " . implode(', ', $ruleLabels)
+            . " — it only alerts, it never repairs anything. It starts watching now; you can turn it "
+            . "off or tune it anytime on the Alerts page under Alert rules.",
     ]);
 }
 

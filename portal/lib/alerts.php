@@ -498,6 +498,106 @@ function alert_offline_rule(int $agentId): array
     return ['for_min' => max(1, $forMin), 'severity' => $sev];
 }
 
+/* ── Alert rule writer (shared: Alerts page AND Westy's apply path, Phase 6.2c r3) ───────────── */
+
+/**
+ * Create or update an alert rule — a policy-doc `thresholds` carrier plus its scope assignment.
+ * THE single writer for alert rules: the Alerts page (alerts_action.php rule_save) and Westy's
+ * apply endpoint (api/assistant_apply.php kind="alert_rule") BOTH call this — one behavior, two
+ * front doors, no parallel path.
+ *
+ * Behavior contract (preserved exactly from the original Alerts-page rule_save):
+ *   - scope in {global, client, site, group, device}; a non-global scope must name an existing
+ *     target row;
+ *   - thresholds are re-cleaned server-side (key-shape regex, op allowlist, numeric lines only, a
+ *     line with neither warning nor critical is dropped); an empty result refuses the save;
+ *   - editing (policy_id) is a read-modify-write of ONLY the `thresholds` key, preserving any
+ *     operational keys the policy row already carries; creating carries ONLY
+ *     ['thresholds' => …] — operational keys can never be smuggled through an alert-rule save;
+ *   - is_enabled defaults ON: an alert rule executes nothing (it only alerts — never repairs), so
+ *     there is no born-OFF doctrine here; the on/off toggle stays on the Alerts page.
+ *
+ * $in = ['policy_id'=>?int, 'name'=>?string, 'scope_type'=>?string, 'scope_id'=>?int,
+ *        'thresholds'=>?array, 'is_enabled'=>mixed (the KEY's presence means "set explicitly")].
+ * Returns ['ok'=>bool, 'policy_id'=>?int, 'error'=>?plain, 'code'=>?int,
+ *          'scope_type'=>?string, 'scope_id'=>?int].
+ */
+function alert_rule_save(array $in, int $uid): array
+{
+    $fail = static function (string $msg, int $code): array {
+        return ['ok' => false, 'policy_id' => null, 'error' => $msg, 'code' => $code, 'scope_type' => null, 'scope_id' => null];
+    };
+
+    // Scope.
+    $scopeType = (string)($in['scope_type'] ?? 'global');
+    if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) return $fail('Bad scope', 400);
+    $scopeId = null;
+    if ($scopeType !== 'global') {
+        $scopeId = (int)($in['scope_id'] ?? 0);
+        if ($scopeId <= 0) return $fail('scope target required', 400);
+        $tbl = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'][$scopeType];
+        $chk = db()->prepare("SELECT id FROM $tbl WHERE id=?");
+        $chk->execute([$scopeId]);
+        if (!$chk->fetch()) return $fail('scope target not found', 404);
+    }
+
+    // Thresholds — cleaned server-side (never trust the caller's shape).
+    $clean = [];
+    if (is_array($in['thresholds'] ?? null)) {
+        $i = 0;
+        foreach ($in['thresholds'] as $k => $v) {
+            if ($i++ >= 100) break;
+            if (!is_string($k) || !preg_match('/^[a-z][a-z0-9_]{0,39}(:[A-Za-z0-9 :._\-]{1,64})?$/', $k)) continue;
+            if (!is_array($v)) continue;
+            $opv   = $v['op'] ?? 'gt';
+            $op    = in_array($opv, ['gt', 'lt', 'gte', 'lte', 'eq'], true) ? $opv : 'gt';
+            $entry = ['op' => $op];
+            if (isset($v['warning'])  && is_numeric($v['warning']))  $entry['warning']  = (float)$v['warning'];
+            if (isset($v['critical']) && is_numeric($v['critical'])) $entry['critical'] = (float)$v['critical'];
+            $entry['for_min'] = max(0, (int)($v['for_min'] ?? 0));
+            if (isset($v['clear_min']) && is_numeric($v['clear_min'])) $entry['clear_min'] = max(0, (int)$v['clear_min']);
+            if (array_key_exists('enabled', $v)) $entry['enabled'] = (bool)$v['enabled'];
+            if (!isset($entry['warning']) && !isset($entry['critical'])) continue;   // nothing to compare
+            $clean[$k] = $entry;
+        }
+    }
+    if (!$clean) return $fail('No valid thresholds provided', 400);
+
+    $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 128);
+    if ($name === '') {
+        $name = 'Alerts — ' . ($scopeType === 'global' ? 'Global' : ucfirst($scopeType) . ' #' . $scopeId);
+    }
+    $isEnabled = array_key_exists('is_enabled', $in) ? (int)!!$in['is_enabled'] : 1;
+
+    $pdo      = db();
+    $policyId = (int)($in['policy_id'] ?? 0);
+    if ($policyId > 0) {
+        // Read-modify-write: set ONLY the thresholds key, preserving any operational keys the policy
+        // already carries (this policy row is shared with agent-facing policy resolution).
+        $sel = $pdo->prepare('SELECT doc_json FROM policies WHERE id=?');
+        $sel->execute([$policyId]);
+        $cur     = $sel->fetchColumn();
+        $decoded = ($cur !== false) ? json_decode((string)$cur, true) : [];
+        if (!is_array($decoded)) $decoded = [];
+        $decoded['thresholds'] = $clean;
+        $doc = json_encode($decoded, JSON_UNESCAPED_SLASHES);
+        $pdo->prepare('UPDATE policies SET name=?, doc_json=? WHERE id=?')->execute([$name, $doc, $policyId]);
+        $pdo->prepare('UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')
+            ->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
+    } else {
+        $doc = json_encode(['thresholds' => $clean], JSON_UNESCAPED_SLASHES);
+        $pdo->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
+            ->execute([$name, 'Alert thresholds', $doc, $uid]);
+        $policyId = (int)$pdo->lastInsertId();
+        try {
+            $pdo->prepare('INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?)')
+                ->execute([$policyId, $scopeType, $scopeId, 100, $isEnabled]);
+        } catch (PDOException $e) { /* uq_assign collision — assignment already exists */ }
+    }
+    return ['ok' => true, 'policy_id' => $policyId, 'error' => null, 'code' => 200,
+            'scope_type' => $scopeType, 'scope_id' => $scopeId];
+}
+
 /* ── Read + action helpers (Alerts UI) ──────────────────────────────────────────────────────── */
 
 /** Count of currently-open (un-acked) alerts, for the nav badge. Tolerant of a pre-migration DB. */

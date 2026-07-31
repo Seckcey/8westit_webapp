@@ -32,7 +32,7 @@ const JS = read('portal/public/assets/js/westy.js');
 const SCRIPTS = read('portal/lib/scripts.php');
 
 test('kind="schedule" rides the same pipeline: schema, normalizer dispatch, existence re-checks', () => {
-  assert.match(LIB, /'enum' => \['policy_doc', 'schedule', 'automation'\]/, 'the schema kind enum includes schedule (r2 added automation)');
+  assert.match(LIB, /'enum' => \['policy_doc', 'schedule', 'automation', 'alert_rule'\]/, 'the schema kind enum includes schedule (r2 added automation, r3 added alert_rule)');
   assert.match(LIB, /function westy_proposal_normalize_schedule\(/, 'the schedule normalizer exists');
   assert.match(LIB, /function westy_proposal_resolve_script\(/, 'script existence is a DB resolve step');
   assert.match(LIB, /if \(\$kind === 'schedule'\)\s+return westy_proposal_normalize_schedule\(\$raw\);/,
@@ -83,9 +83,9 @@ test('the plan card shows the schedule in words, the born-OFF line, and no fake 
   assert.ok(JS.includes("'Runs: ' + prop.script_label"), 'the card names the real script');
   assert.match(JS, /Saves turned OFF — nothing runs until you approve it and turn it on\./,
     'the born-OFF line is always visible');
-  assert.match(JS, /\(isSchedule \|\| isAutomation\) \? 'draft' : 'activate'/, 'schedules (and r2 fixes) always save in the born-OFF mode');
-  assert.match(JS, /if \(!isSchedule && !isAutomation\) row\.appendChild\(draft\)/,
-    'no "Save as draft" button on schedules (or r2 fixes) — a saved-OFF row IS the draft');
+  assert.match(JS, /\(isSchedule \|\| isAutomation \|\| isAlertRule\) \? 'draft' : 'activate'/, 'schedules (and r2 fixes, r3 rules) always save in the single-button mode');
+  assert.match(JS, /if \(!isSchedule && !isAutomation && !isAlertRule\) row\.appendChild\(draft\)/,
+    'no "Save as draft" button on schedules (or r2 fixes, r3 rules) — a saved-OFF row IS the draft');
   assert.match(JS, /This affects EVERY device/, 'the fleet-wide red confirm survives');
 });
 

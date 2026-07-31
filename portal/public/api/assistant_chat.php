@@ -164,6 +164,11 @@ if (is_array($rawProp)) {
             $proposalOut['script_label'] = !empty($script['ok']) ? $script['label'] : null;
             $proposalOut['ready']        = !empty($pre['ok']);
             $proposalOut['missing']      = $pre['missing'];
+        } elseif ($p['kind'] === 'alert_rule') {
+            // Phase 6.2c r3: the normalized thresholds ride the card payload (already strict-checked
+            // against the real metric vocabulary); there is nothing further to resolve — the shared
+            // writer re-cleans server-side on apply, exactly as a hand-saved rule.
+            $proposalOut['alert_rule'] = ['thresholds' => $p['thresholds']];
         }
     }
 }

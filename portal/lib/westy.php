@@ -59,15 +59,47 @@ function westy_chat_system_prompt(): string
 }
 
 /**
+ * The bare metric keys an alert-rule draft may use (Phase 6.2c r3) — the bare keys of
+ * alert_default_thresholds() (lib/alerts.php) MINUS 'offline' (it carries no warning/critical pair
+ * and is swept from last_seen_at, not sampled). Duplicated here on purpose: westy.php must stay
+ * hermetic-pure (no alerts.php dependency), and the repo guard pins parity with
+ * alert_default_thresholds() so the two lists can never drift apart silently.
+ */
+function westy_alert_rule_metric_keys(): array
+{
+    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days'];
+}
+
+/**
  * JSON schema for a Westy chat reply (structured output). Phase 6.2b adds the OPTIONAL proposal:
  * null on ordinary how-to answers, a policy-draft object when the user asked Westy to set something
  * up. The doc sub-schema is deliberately a CLOSED object whose keys are EXACTLY the authorable
  * policy settings (policy_admin_authorable_keys()) — Westy structurally cannot emit a key the
  * strict validator would refuse. Strict-mode providers require every key in `required`; unused
- * settings arrive as null and are stripped by westy_proposal_normalize().
+ * settings arrive as null and are stripped by westy_proposal_normalize(). Phase 6.2c r3 adds the
+ * OPTIONAL thresholds sub-object (alert rules) — a CLOSED object keyed EXACTLY by
+ * westy_alert_rule_metric_keys(), built from that one allowlist below.
  */
 function westy_chat_schema(): array
 {
+    // Phase 6.2c r3: one threshold-entry shape, mirrored across the metric allowlist so the schema
+    // and the normalizer can never disagree about which metrics exist. All fields nullable (strict
+    // providers require every key in `required`); nulls are stripped by the normalizer. NO enums on
+    // union types (provider-compat, field-found 2026-07-31) — op vocabulary is enforced server-side.
+    $thrEntry = [
+        'type' => ['object', 'null'], 'additionalProperties' => false,
+        'properties' => [
+            'op'        => ['type' => ['string', 'null']],
+            'warning'   => ['type' => ['number', 'null']],
+            'critical'  => ['type' => ['number', 'null']],
+            'for_min'   => ['type' => ['integer', 'null']],
+            'clear_min' => ['type' => ['integer', 'null']],
+        ],
+        'required' => ['op', 'warning', 'critical', 'for_min', 'clear_min'],
+    ];
+    $thrProps = [];
+    foreach (westy_alert_rule_metric_keys() as $mk) $thrProps[$mk] = $thrEntry;
+
     return [
         'type' => 'object', 'additionalProperties' => false,
         'properties' => [
@@ -75,7 +107,7 @@ function westy_chat_schema(): array
             'proposal' => [
                 'type' => ['object', 'null'], 'additionalProperties' => false,
                 'properties' => [
-                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc', 'schedule', 'automation']],
+                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc', 'schedule', 'automation', 'alert_rule']],
                     'name'          => ['type' => 'string'],
                     'description'   => ['type' => 'string'],
                     'human_summary' => ['type' => 'string'],
@@ -95,6 +127,14 @@ function westy_chat_schema(): array
                     'match_severity'  => ['type' => ['string', 'null']],
                     'cooldown_min'    => ['type' => ['integer', 'null']],
                     'max_per_day'     => ['type' => ['integer', 'null']],
+                    // Phase 6.2c r3 alert-rule field — a nullable CLOSED object keyed EXACTLY by
+                    // westy_alert_rule_metric_keys() (bare keys only; no key:instance form in v1).
+                    // kind="alert_rule" requires at least one non-null entry (doc rides null).
+                    'thresholds'      => [
+                        'type' => ['object', 'null'], 'additionalProperties' => false,
+                        'properties' => $thrProps,
+                        'required' => westy_alert_rule_metric_keys(),
+                    ],
                     'doc'           => [
                         'type' => ['object', 'null'], 'additionalProperties' => false,
                         'properties' => [
@@ -133,7 +173,7 @@ function westy_chat_schema(): array
                         ],
                     ],
                 ],
-                'required' => ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'doc', 'scopes'],
+                'required' => ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'thresholds', 'doc', 'scopes'],
             ],
         ],
         'required' => ['reply', 'proposal'],
@@ -194,6 +234,25 @@ function westy_drafts_grounding(array $inventory): string
          . 'triggers it, WHAT it runs, WHERE, HOW OFTEN it may fire (the cooldown and daily cap), and that '
          . 'it SAVES TURNED OFF — the human approves it and turns it on themselves. Never invent triggers '
          . "or scripts; if nothing real fits, proposal=null and ask a short follow-up.\n"
+         . "ALERT RULE DRAFTING (Phase 6.2c r3): when the user asks to be TOLD, WARNED, or PAGED when a "
+         . 'reading crosses a line ("only page me when disk drops under 5%", "warn me if CPU stays above '
+         . '90 for a while"), fill proposal with kind "alert_rule", doc null, script/cadence/trigger '
+         . 'fields null, thresholds an object using ONLY these REAL metric keys, and scopes = EXACTLY '
+         . 'ONE entry. The metric vocabulary: cpu = processor busy percent; mem = memory used percent; '
+         . 'disk_pct = disk full percent; disk_free_gb = free gigabytes left; disk_health = disk failure '
+         . 'prediction (1 healthy, 0 failing); svc_running = a watched Windows service (1 running, 0 '
+         . 'stopped); av_rtp_enabled = antivirus real-time protection (1 on, 0 off); '
+         . 'av_signature_age_days = days since the antivirus signatures updated. Each metric you use '
+         . 'gets {"op","warning","critical","for_min","clear_min"}: op is "gt" (alert when the reading '
+         . 'goes ABOVE the line) or "lt" (BELOW it); warning = the courtesy line, critical = the '
+         . 'page-me line — set at least one per metric, null the fields you do not need; for_min = how '
+         . 'many whole minutes it must HOLD before alerting (0 = right away); clear_min = minutes it '
+         . 'must stay good before the alert clears (null = same as for_min). The human_summary must say '
+         . 'WHICH metric, the warn/page lines IN WORDS ("warn me over 85%, page me over 95%"), how long '
+         . 'it must HOLD, WHERE it applies, that it only ALERTS — it never repairs anything — and that '
+         . 'it STARTS WATCHING as soon as it is saved (the human can turn it off or tune it anytime on '
+         . 'the Alerts page under Alert rules). Never invent metrics or lines; if nothing real fits, '
+         . "proposal=null and ask a short follow-up.\n"
          . 'REAL inventory — devices: ' . $fmt($inventory['devices'] ?? [])
          . '. groups: ' . $fmt($inventory['groups'] ?? [])
          . '. sites: ' . $fmt($inventory['sites'] ?? [])
@@ -217,7 +276,8 @@ function westy_proposal_normalize($raw): array
     if ($kind === 'policy_doc') return westy_proposal_normalize_policy($raw);
     if ($kind === 'schedule')   return westy_proposal_normalize_schedule($raw);
     if ($kind === 'automation') return westy_proposal_normalize_automation($raw);
-    return ['ok' => false, 'error' => 'Westy can draft policy settings, scheduled tasks, and automatic fixes — not that kind.'];
+    if ($kind === 'alert_rule') return westy_proposal_normalize_alert_rule($raw);
+    return ['ok' => false, 'error' => 'Westy can draft policy settings, scheduled tasks, automatic fixes, and alert rules — not that kind.'];
 }
 
 /** Scope shape rules, shared by every kind: v1 allowlist, real positive ids, deduped, capped. PURE. */
@@ -418,6 +478,86 @@ function westy_proposal_normalize_automation(array $raw): array
             'cooldown_min'   => $cool,
             'max_per_day'    => $maxd,
         ],
+        'scopes'        => $scopesN['scopes'],
+    ]];
+}
+
+/**
+ * kind="alert_rule" (Phase 6.2c r3): an alert-thresholds rule — the policy-doc `thresholds` carrier
+ * the Alerts page manages. Mirrors the rule_save cleaning rules EXACTLY (metric-key allowlist, op
+ * vocabulary, numeric warn/critical lines, a line with neither is dropped, hold/clear minutes are
+ * whole and non-negative) so an approvable card can never fail the shared writer (alert_rule_save,
+ * lib/alerts.php — the SAME function the Alerts page uses). An alert rule EXECUTES NOTHING: it only
+ * alerts, never repairs — there is no born-OFF doctrine here because nothing runs; the on/off
+ * toggle stays where it always was, on the Alerts page.
+ */
+function westy_proposal_normalize_alert_rule(array $raw): array
+{
+    $name = mb_substr(trim((string)($raw['name'] ?? '')), 0, 128);
+    if ($name === '') return ['ok' => false, 'error' => 'The proposal needs a name.'];
+    $desc = mb_substr(trim((string)($raw['description'] ?? '')), 0, 255);
+    $summary = mb_substr(trim((string)($raw['human_summary'] ?? '')), 0, 2000);
+    if ($summary === '') return ['ok' => false, 'error' => 'The proposal is missing its plain-words summary.'];
+
+    $thrRaw = $raw['thresholds'] ?? null;
+    if (!is_array($thrRaw) || !policy_is_assoc($thrRaw)) {
+        return ['ok' => false, 'error' => 'The alert rule thresholds must be a settings object.'];
+    }
+    $allowed = westy_alert_rule_metric_keys();
+    $clean = [];
+    foreach ($thrRaw as $k => $v) {
+        // A metric outside the REAL vocabulary is refused outright — never silently dropped. This is
+        // also the anti-smuggling gate: operational policy keys (allow_remote and friends) can never
+        // ride an alert-rule draft, because they are not metric keys.
+        if (!is_string($k) || !in_array($k, $allowed, true)) {
+            return ['ok' => false, 'error' => "Westy drafts alert rules for the real metrics only ("
+                . implode(', ', $allowed) . ") — not '" . (is_string($k) ? $k : '?') . "'."];
+        }
+        if ($v === null) continue;
+        if (!is_array($v)) return ['ok' => false, 'error' => "The threshold line for $k must be an object (op, warning, critical, for_min)."];
+        $opv = $v['op'] ?? null;
+        $op = $opv === null ? 'gt' : (string)$opv;
+        if (!in_array($op, ['gt', 'lt', 'gte', 'lte', 'eq'], true)) {
+            return ['ok' => false, 'error' => "A threshold compares with gt, lt, gte, lte, or eq — not '" . $op . "'."];
+        }
+        $entry = ['op' => $op];
+        foreach (['warning', 'critical'] as $lvl) {
+            $val = $v[$lvl] ?? null;
+            if ($val !== null) {
+                if (!is_numeric($val)) return ['ok' => false, 'error' => "The $lvl line for $k must be a number."];
+                $entry[$lvl] = (float)$val;
+            }
+        }
+        foreach (['for_min', 'clear_min'] as $mk) {
+            $val = $v[$mk] ?? null;
+            if ($val !== null) {
+                if (!is_numeric($val) || (float)$val !== floor((float)$val) || (int)$val < 0) {
+                    return ['ok' => false, 'error' => "The $mk for $k is whole minutes, 0 or more."];
+                }
+                $entry[$mk] = (int)$val;
+            }
+        }
+        // The writer's own rule: a line with neither a warning nor a critical compares nothing —
+        // drop it (never smuggle it through).
+        if (!isset($entry['warning']) && !isset($entry['critical'])) continue;
+        $clean[$k] = $entry;
+    }
+    if ($clean === []) {
+        return ['ok' => false, 'error' => 'The alert rule sets no thresholds — name at least one warn or page line.'];
+    }
+
+    $scopesN = westy_proposal_normalize_scopes($raw['scopes'] ?? null);
+    if (empty($scopesN['ok'])) return ['ok' => false, 'error' => (string)$scopesN['error']];
+    if (count($scopesN['scopes']) !== 1) {
+        return ['ok' => false, 'error' => 'An alert rule applies to exactly one place — one device, one group, one site, or everyone.'];
+    }
+
+    return ['ok' => true, 'approvable' => true, 'error' => null, 'proposal' => [
+        'kind'          => 'alert_rule',
+        'name'          => $name,
+        'description'   => $desc,
+        'human_summary' => $summary,
+        'thresholds'    => $clean,
         'scopes'        => $scopesN['scopes'],
     ]];
 }
