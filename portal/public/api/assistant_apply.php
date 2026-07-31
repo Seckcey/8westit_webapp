@@ -1,16 +1,22 @@
 <?php
 /**
- * JSON: apply a Westy-drafted policy proposal (Phase 6.2b) — ADMIN-ONLY, POST + CSRF.
+ * JSON: apply a Westy-drafted proposal (Phase 6.2b policy docs; Phase 6.2c schedules) — ADMIN-ONLY,
+ * POST + CSRF.
  *
  * The human's approval click is the ONLY thing that persists anything Westy drafts (founder directive
  * 2026-07-30: Westy writes the machine documents; humans approve). This endpoint NEVER trusts the
- * proposal as received: it re-runs the full normalizer (shape → the strict policy_validate_doc — THE
- * single final gate → scope existence re-checked against the DB), then calls the SAME shared writers
- * the Policies page uses (policy_admin_create / policy_admin_assign). One behavior, two front doors.
+ * proposal as received: it re-runs the full normalizer (shape → the strict per-kind gate → scope and
+ * script existence re-checked against the DB), then calls the SAME shared writers the owning pages
+ * use (policy_admin_create / policy_admin_assign for policies; schedule_save for schedules). One
+ * behavior, two front doors.
  *
- * mode=draft    — save the policy with NO assignments (nothing changes on any device).
- * mode=activate — save + assign (enabled, priority 100) in one go; a 'global' scope additionally
- *                 requires the explicit confirm_global flag (fleet-wide changes get fleet-wide honesty).
+ * mode=draft    — policies: save with NO assignments (nothing changes on any device).
+ *                 schedules: identical to activate — a schedule save NEVER activates (Phase 4A.2);
+ *                 the row is born OFF and only a human's gated toggle can turn it on.
+ * mode=activate — policies: save + assign (enabled, priority 100) in one go; a 'global' scope
+ *                 additionally requires the explicit confirm_global flag (fleet-wide changes get
+ *                 fleet-wide honesty). schedules: same as draft; a global scope still requires
+ *                 confirm_global.
  *
  * No provider is invoked here and no Assistant approval gate applies: the human's click plus the
  * strict validator IS the approval. Every save is audited with via=westy.
@@ -47,6 +53,43 @@ if (empty($res['ok'])) json_err((string)$res['error'], 422);
 
 $hasGlobal = false;
 foreach ($p['scopes'] as $s) { if (($s['type'] ?? '') === 'global') { $hasGlobal = true; break; } }
+
+// ── kind="schedule" (Phase 6.2c) ────────────────────────────────────────────────────────────────
+// Saved through the SAME schedule_save() the Scheduled tasks tile uses. A save NEVER activates
+// (Phase 4A.2): the row is born OFF, and enablement stays a human, approval-gated toggle on the
+// Automatic Fixes page (the gated enable function is deliberately NEVER reachable from any Westy path).
+if (($p['kind'] ?? '') === 'schedule') {
+    if (!function_exists('schedule_save')) require_once __DIR__ . '/../../lib/scripts.php';
+    $script = westy_proposal_resolve_script((int)$p['schedule']['script_id']);
+    if (empty($script['ok'])) json_err((string)$script['error'], 422);
+    if ($hasGlobal && (string)($_POST['confirm_global'] ?? '') !== '1') {
+        json_err('This affects EVERY device — tick the global confirmation first.', 409);
+    }
+    $s = $p['schedule'];
+    $scope = $p['scopes'][0];
+    $r = schedule_save([
+        'script_id'    => (int)$s['script_id'],
+        'name'         => $p['name'],
+        'scope_type'   => (string)$scope['type'],
+        'scope_id'     => $scope['id'] === null ? null : (int)$scope['id'],
+        'recurrence'   => (string)$s['recurrence'],
+        'interval_min' => $s['interval_min'],
+        'at_time'      => $s['at_time'],
+        'dow'          => $s['dow'],
+    ], $uid);
+    if (empty($r['ok'])) json_err('The schedule did not save: ' . (string)($r['error'] ?? 'unknown'), 409);
+    audit($uid, null, 'schedule_save', 'schedule=' . (int)$r['id'] . ' via=westy');
+    $schedLabels = [];
+    foreach ($res['scopes'] as $sc) $schedLabels[] = (string)$sc['label'];
+    json_out([
+        'ok'          => true,
+        'schedule_id' => (int)$r['id'],
+        'message'     => "Saved '" . $p['name'] . "' — it runs '" . (string)$script['label'] . "' on "
+            . implode(', ', $schedLabels) . ". It is saved turned OFF, and nothing ran. To get it going: "
+            . "approve it on the Approvals page (top menu), then turn it on in Automatic Fixes → Scheduled tasks.",
+    ]);
+}
+
 if ($mode === 'activate' && $hasGlobal && (string)($_POST['confirm_global'] ?? '') !== '1') {
     json_err('This affects EVERY device — tick the global confirmation first.', 409);
 }

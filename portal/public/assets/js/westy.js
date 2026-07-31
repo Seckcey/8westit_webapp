@@ -1,4 +1,4 @@
-/* Milepost — Phase 6 build 6.0c + 6.2b: Westy chat bubble with policy drafts.
+/* Milepost — Phase 6 build 6.0c + 6.2b + 6.2c: Westy chat bubble with policy & schedule drafts.
  * Advise-only on the chat call; the ONLY network calls this file makes are
  * POST api/assistant_chat.php (advice + an optional draft) and POST api/assistant_apply.php
  * (the human's OWN approval click). No secrets, no storage beyond this page's in-memory
@@ -52,11 +52,21 @@
     var body = new URLSearchParams();
     body.set('csrf', root.getAttribute('data-csrf') || '');
     body.set('mode', mode);
-    body.set('proposal', JSON.stringify({
+    var pj = {
       kind: prop.kind, name: prop.name, description: prop.description,
-      human_summary: prop.human_summary, doc: prop.doc,
+      human_summary: prop.human_summary,
       scopes: (prop.scopes || []).map(function (s) { return { type: s.type, id: s.id }; })
-    }));
+    };
+    if (prop.kind === 'schedule' && prop.schedule) {
+      pj.script_id = prop.schedule.script_id;
+      pj.recurrence = prop.schedule.recurrence;
+      pj.interval_min = prop.schedule.interval_min;
+      pj.at_time = prop.schedule.at_time;
+      pj.dow = prop.schedule.dow;
+    } else {
+      pj.doc = prop.doc;
+    }
+    body.set('proposal', JSON.stringify(pj));
     if (prop.__globalConfirmed) body.set('confirm_global', '1');
     fetch('api/assistant_apply.php', {
       method: 'POST',
@@ -81,16 +91,24 @@
   }
 
   function addProposalCard(prop) {
+    var isSchedule = prop.kind === 'schedule';
     var card = document.createElement('div');
     card.className = 'westy-card';
 
     card.appendChild(cardLine('westy-card-summary', prop.human_summary || ''));
-    card.appendChild(cardLine('westy-card-name', 'Policy: ' + (prop.name || '')));
+    card.appendChild(cardLine('westy-card-name', (isSchedule ? 'Scheduled task: ' : 'Policy: ') + (prop.name || '')));
+    if (isSchedule && prop.script_label) {
+      card.appendChild(cardLine('westy-card-scopes', 'Runs: ' + prop.script_label));
+    }
 
     var labels = (prop.scopes || []).map(function (s) {
       return s.label || (s.type === 'global' ? 'Every device' : s.type + ' ' + s.id);
     });
     card.appendChild(cardLine('westy-card-scopes', 'Applies to: ' + labels.join(', ')));
+    if (isSchedule) {
+      // The born-OFF truth, always visible (Phase 4A.2 — a save never activates).
+      card.appendChild(cardLine('westy-card-note', 'Saves turned OFF — nothing runs until you approve it and turn it on.'));
+    }
 
     var det = document.createElement('details');
     det.className = 'westy-card-details';
@@ -98,7 +116,7 @@
     detSum.textContent = 'The exact settings (for the curious)';
     det.appendChild(detSum);
     var pre = document.createElement('pre');
-    pre.textContent = JSON.stringify(prop.doc, null, 2);
+    pre.textContent = JSON.stringify(isSchedule ? prop.schedule : prop.doc, null, 2);
     det.appendChild(pre);
     card.appendChild(det);
 
@@ -146,10 +164,14 @@
       cb.addEventListener('change', function () { prop.__globalConfirmed = cb.checked; approve.disabled = !cb.checked; });
     }
 
-    approve.addEventListener('click', function () { applyProposal(card, prop, 'activate', buttons); });
+    approve.addEventListener('click', function () { applyProposal(card, prop, isSchedule ? 'draft' : 'activate', buttons); });
     draft.addEventListener('click', function () { applyProposal(card, prop, 'draft', buttons); });
     discard.addEventListener('click', function () { card.remove(); addMsg('westy', 'No problem — nothing was saved.'); });
-    row.appendChild(approve); row.appendChild(draft); row.appendChild(discard);
+    row.appendChild(approve);
+    // A saved-OFF schedule IS the draft (Phase 4A.2) — a separate "Save as draft" button would
+    // promise a distinction that doesn't exist, so schedules get Approve & save / Discard only.
+    if (!isSchedule) row.appendChild(draft);
+    row.appendChild(discard);
     card.appendChild(row);
     log.scrollTop = log.scrollHeight;
   }

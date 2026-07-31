@@ -1,6 +1,8 @@
 <?php
 /**
  * Phase 6.2b — Westy Drafts (policy proposals a human approves): portal unit tests. CLI only.
+ * Phase 6.2c — adds kind="schedule" (a saved script on a timer) coverage: schema, grounding,
+ * normalizer shape rules that mirror schedule_save()'s own input rules.
  * FULLY HERMETIC and DB-FREE.
  *
  *   php portal/tests/westy_drafts_test.php
@@ -106,10 +108,20 @@ t('A: top-level closed object requiring reply + proposal',
     && ($schema['required'] ?? []) === ['reply', 'proposal']
     && count($schema['properties'] ?? []) === 2);
 $prop = $schema['properties']['proposal'] ?? [];
-t('A: proposal is a nullable closed object with the six required fields',
+t('A: proposal is a nullable closed object with the 6.2c required fields',
     ($prop['type'] ?? null) === ['object', 'null']
     && ($prop['additionalProperties'] ?? null) === false
-    && ($prop['required'] ?? []) === ['kind', 'name', 'description', 'human_summary', 'doc', 'scopes']);
+    && ($prop['required'] ?? []) === ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'doc', 'scopes']);
+t('A: kind enum is exactly policy_doc | schedule',
+    ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule']);
+$docSchema = $schema['properties']['proposal']['properties']['doc'] ?? [];
+t('A: doc is a nullable closed object (null when kind=schedule)',
+    ($docSchema['type'] ?? null) === ['object', 'null'] && ($docSchema['additionalProperties'] ?? null) === false);
+foreach (['script_id' => ['integer', 'null'], 'interval_min' => ['integer', 'null'], 'dow' => ['integer', 'null'], 'at_time' => ['string', 'null']] as $f => $ty) {
+    t('A: schedule field "' . $f . '" is nullable in the schema', ($schema['properties']['proposal']['properties'][$f]['type'] ?? null) === $ty);
+}
+t('A: recurrence enum is interval | daily | weekly | null',
+    ($schema['properties']['proposal']['properties']['recurrence']['enum'] ?? []) === ['interval', 'daily', 'weekly', null]);
 $docKeys = array_keys($schema['properties']['proposal']['properties']['doc']['properties'] ?? []);
 $authKeys = policy_admin_authorable_keys();
 sort($docKeys); sort($authKeys);
@@ -123,6 +135,7 @@ $g = westy_drafts_grounding([
     'devices' => [['id' => 2, 'name' => 'FRANKIE_DESKTOP']],
     'groups'  => [['id' => 5, 'name' => 'Front Desk']],
     'sites'   => [['id' => 1, 'name' => 'Main Office']],
+    'scripts' => [['id' => 7, 'name' => 'Clear Temporary Files']],
 ]);
 t('B: grounding carries the drafting contract', str_contains($g, 'POLICY DRAFTING') && str_contains($g, 'proposal=null'));
 t('B: grounding names the REAL inventory with ids',
@@ -133,6 +146,10 @@ foreach (['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_a
     t('B: grounding documents the authorable key "' . $k . '"', str_contains($g, $k));
 }
 t('B: empty inventory degrades to (none), never invented names', str_contains(westy_drafts_grounding([]), '(none)'));
+t('B: grounding carries the SCHEDULE DRAFTING block (6.2c)', str_contains($g, 'SCHEDULE DRAFTING'));
+t('B: grounding names the REAL script library with ids', str_contains($g, 'REAL script library') && str_contains($g, 'Clear Temporary Files (id 7)'));
+t('B: grounding speaks the born-OFF truth for schedules', str_contains($g, 'SAVES TURNED OFF'));
+t('B: grounding pins the recurrence vocabulary', str_contains($g, '"interval"') && str_contains($g, '"daily"') && str_contains($g, '"weekly"') && str_contains($g, '0=Sunday'));
 
 /* ── C. Normalizer: the strict validator is THE gate; nulls strip; scopes bounded ────────────── */
 $r = westy_proposal_normalize(valid_proposal());
@@ -182,6 +199,62 @@ $r = westy_proposal_normalize(valid_proposal(['doc' => ['alert_dependency' => ['
 t('E: a null gateway strips the dependency key (leaving no settings → refused)', empty($r['ok']));
 $r = westy_proposal_normalize(valid_proposal(['doc' => ['alert_dependency' => ['gateway_device' => 12]]]));
 t('E: a real gateway id is approvable', !empty($r['ok']) && !empty($r['approvable']));
+
+/* ── F/G. Phase 6.2c schedules: shape mirrors schedule_save()'s own rules; exactly one scope ──── */
+/** A fully-populated valid schedule proposal (provider sends nulls for the unused cadence fields). */
+function valid_schedule(array $overrides = []): array
+{
+    return array_merge([
+        'kind'          => 'schedule',
+        'name'          => 'Sunday disk cleanup',
+        'description'   => 'Run the temp-file cleanup every week.',
+        'human_summary' => 'Runs Clear Temporary Files on FRANKIE_DESKTOP every Sunday at 2:00 AM UTC. It saves turned OFF — you approve it and turn it on. It never runs anything else.',
+        'script_id'     => 7,
+        'recurrence'    => 'weekly',
+        'interval_min'  => null,
+        'at_time'       => '02:00',
+        'dow'           => 0,
+        'doc'           => null,
+        'scopes'        => [['type' => 'device', 'id' => 2]],
+    ], $overrides);
+}
+
+$r = westy_proposal_normalize(valid_schedule());
+t('F: a valid weekly schedule is ok + approvable', !empty($r['ok']) && !empty($r['approvable']) && ($r['error'] ?? null) === null);
+t('F: the schedule payload normalizes (HH:MM gains seconds; unused cadence fields null)',
+    ($r['proposal']['schedule'] ?? null) === ['script_id' => 7, 'recurrence' => 'weekly', 'interval_min' => null, 'at_time' => '02:00:00', 'dow' => 0]);
+t('F: kind + name + single scope round-trip',
+    $r['proposal']['kind'] === 'schedule' && $r['proposal']['name'] === 'Sunday disk cleanup' && $r['proposal']['scopes'] === [['type' => 'device', 'id' => 2]]);
+
+$r = westy_proposal_normalize(valid_schedule(['recurrence' => 'interval', 'interval_min' => 15, 'at_time' => null, 'dow' => null]));
+t('F: a valid interval schedule is approvable with only interval_min set',
+    !empty($r['ok']) && !empty($r['approvable']) && $r['proposal']['schedule']['interval_min'] === 15 && $r['proposal']['schedule']['at_time'] === null);
+
+$r = westy_proposal_normalize(valid_schedule(['recurrence' => 'daily', 'at_time' => '09:30:00', 'dow' => null]));
+t('F: a valid daily schedule keeps HH:MM:SS and needs no dow',
+    !empty($r['ok']) && !empty($r['approvable']) && $r['proposal']['schedule']['at_time'] === '09:30:00' && $r['proposal']['schedule']['dow'] === null);
+
+$r = westy_proposal_normalize(valid_schedule(['scopes' => [['type' => 'global', 'id' => null]]]));
+t('F: a global schedule (one scope) is approvable — the red confirm is the UI/apply layer',
+    !empty($r['ok']) && !empty($r['approvable']) && $r['proposal']['scopes'] === [['type' => 'global', 'id' => null]]);
+
+$r = westy_proposal_normalize(valid_schedule(['script_id' => '7']));
+t('F: a JSON numeric-string script_id normalizes to int', !empty($r['ok']) && $r['proposal']['schedule']['script_id'] === 7);
+
+t('G: missing script_id refused', empty(westy_proposal_normalize(valid_schedule(['script_id' => null]))['ok']));
+t('G: script_id 0 refused', empty(westy_proposal_normalize(valid_schedule(['script_id' => 0]))['ok']));
+t('G: an invented recurrence ("hourly") refused', empty(westy_proposal_normalize(valid_schedule(['recurrence' => 'hourly']))['ok']));
+t('G: interval without interval_min refused', empty(westy_proposal_normalize(valid_schedule(['recurrence' => 'interval', 'interval_min' => null, 'at_time' => null, 'dow' => null]))['ok']));
+t('G: interval above the 43200 bound refused', empty(westy_proposal_normalize(valid_schedule(['recurrence' => 'interval', 'interval_min' => 50000, 'at_time' => null, 'dow' => null]))['ok']));
+t('G: daily without at_time refused', empty(westy_proposal_normalize(valid_schedule(['recurrence' => 'daily', 'at_time' => '', 'dow' => null]))['ok']));
+t('G: an impossible time (25:00) refused', empty(westy_proposal_normalize(valid_schedule(['at_time' => '25:00']))['ok']));
+t('G: weekly without dow refused', empty(westy_proposal_normalize(valid_schedule(['dow' => null]))['ok']));
+t('G: dow outside 0-6 refused', empty(westy_proposal_normalize(valid_schedule(['dow' => 7]))['ok']));
+t('G: two scopes refused — a schedule applies to exactly one place',
+    empty(westy_proposal_normalize(valid_schedule(['scopes' => [['type' => 'device', 'id' => 2], ['type' => 'device', 'id' => 3]]]))['ok']));
+t('G: a schedule never runs the policy validator — doc stays null and irrelevant',
+    !empty(westy_proposal_normalize(valid_schedule(['doc' => null]))['ok']));
+t('G: unknown kinds are still refused by the dispatcher', empty(westy_proposal_normalize(valid_schedule(['kind' => 'scheduled_task']))['ok']));
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL > 0 ? 1 : 0);
