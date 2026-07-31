@@ -75,7 +75,7 @@ function westy_chat_schema(): array
             'proposal' => [
                 'type' => ['object', 'null'], 'additionalProperties' => false,
                 'properties' => [
-                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc', 'schedule']],
+                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc', 'schedule', 'automation']],
                     'name'          => ['type' => 'string'],
                     'description'   => ['type' => 'string'],
                     'human_summary' => ['type' => 'string'],
@@ -89,6 +89,12 @@ function westy_chat_schema(): array
                     'interval_min'  => ['type' => ['integer', 'null']],
                     'at_time'       => ['type' => ['string', 'null']],
                     'dow'           => ['type' => ['integer', 'null']],
+                    // Phase 6.2c r2 automatic-fix fields — all nullable, NO enums (provider-compat above);
+                    // kind="automation" requires them (doc rides null, cadence fields stay null).
+                    'match_rule'      => ['type' => ['string', 'null']],
+                    'match_severity'  => ['type' => ['string', 'null']],
+                    'cooldown_min'    => ['type' => ['integer', 'null']],
+                    'max_per_day'     => ['type' => ['integer', 'null']],
                     'doc'           => [
                         'type' => ['object', 'null'], 'additionalProperties' => false,
                         'properties' => [
@@ -127,7 +133,7 @@ function westy_chat_schema(): array
                         ],
                     ],
                 ],
-                'required' => ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'doc', 'scopes'],
+                'required' => ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'doc', 'scopes'],
             ],
         ],
         'required' => ['reply', 'proposal'],
@@ -173,6 +179,21 @@ function westy_drafts_grounding(array $inventory): string
          . 'to 6=Saturday), and scopes = EXACTLY ONE entry. The human_summary must say in words WHEN it '
          . 'runs and that it SAVES TURNED OFF — the human approves it and turns it on themselves. If the '
          . "script they mean is not in the library, proposal=null and say so in words.\n"
+         . "AUTOMATION DRAFTING (Phase 6.2c r2): when the user asks to FIX, RESTART, CLEAR, or RUN something "
+         . 'WHEN/IF a problem happens ("if the spooler stops, restart it", "when disk is low, clean it"), '
+         . 'fill proposal with kind "automation", doc null, cadence fields null, script_id from the REAL '
+         . 'script library below, match_rule = a fragment of the alert key that should trigger it, '
+         . 'match_severity "any"/"warning"/"critical" (default "any"), cooldown_min (default 60), '
+         . 'max_per_day (default 10), and scopes = EXACTLY ONE entry. The trigger vocabulary (match_rule '
+         . 'is a case-insensitive piece of the alert key): a stopped watched service = "svc_running:" + '
+         . 'the service name (e.g. "svc_running:Spooler"); low/failing disk = "disk"; high cpu = "cpu"; '
+         . 'high memory = "mem"; device offline = "offline"; antivirus off = "av_rtp_enabled"; '
+         . 'out-of-date antivirus signatures = "av_signature_age_days"; abnormal baseline drift = '
+         . '"baseline:cpu" or "baseline:mem"; a scheduled script that printed MP-ALERT: = "script_signal". '
+         . 'Use the service/device words the user actually said. The human_summary must say in words WHAT '
+         . 'triggers it, WHAT it runs, WHERE, HOW OFTEN it may fire (the cooldown and daily cap), and that '
+         . 'it SAVES TURNED OFF — the human approves it and turns it on themselves. Never invent triggers '
+         . "or scripts; if nothing real fits, proposal=null and ask a short follow-up.\n"
          . 'REAL inventory — devices: ' . $fmt($inventory['devices'] ?? [])
          . '. groups: ' . $fmt($inventory['groups'] ?? [])
          . '. sites: ' . $fmt($inventory['sites'] ?? [])
@@ -195,7 +216,8 @@ function westy_proposal_normalize($raw): array
     $kind = (string)($raw['kind'] ?? '');
     if ($kind === 'policy_doc') return westy_proposal_normalize_policy($raw);
     if ($kind === 'schedule')   return westy_proposal_normalize_schedule($raw);
-    return ['ok' => false, 'error' => 'Westy can draft policy settings and scheduled tasks — not that kind.'];
+    if ($kind === 'automation') return westy_proposal_normalize_automation($raw);
+    return ['ok' => false, 'error' => 'Westy can draft policy settings, scheduled tasks, and automatic fixes — not that kind.'];
 }
 
 /** Scope shape rules, shared by every kind: v1 allowlist, real positive ids, deduped, capped. PURE. */
@@ -341,8 +363,106 @@ function westy_proposal_normalize_schedule(array $raw): array
 }
 
 /**
- * NON-PURE companion for kind="schedule" (db-touching, like westy_proposal_resolve_scopes): verify the
- * proposed script actually exists in the library and attach its name for the plan card.
+ * kind="automation" (Phase 6.2c r2): an alert-triggered automatic fix. Mirrors automation_save()'s own
+ * input rules EXACTLY (script id, one scope, match_rule <= 80 chars, severity allowlist, cooldown/cap
+ * bounds) so an approvable card can never fail the writer. Sensible defaults are PRELOADED (cooldown
+ * 60 min, daily cap 10 — the writer's own defaults) so the human just clicks through. The rule is
+ * always born OFF — enablement stays a human, approval-gated toggle (Phase 4A.2/4A.4), and the
+ * prerequisite chain is reported by westy_proposal_fix_prereqs, never bypassed.
+ */
+function westy_proposal_normalize_automation(array $raw): array
+{
+    $name = mb_substr(trim((string)($raw['name'] ?? '')), 0, 128);
+    if ($name === '') return ['ok' => false, 'error' => 'The proposal needs a name.'];
+    $desc = mb_substr(trim((string)($raw['description'] ?? '')), 0, 255);
+    $summary = mb_substr(trim((string)($raw['human_summary'] ?? '')), 0, 2000);
+    if ($summary === '') return ['ok' => false, 'error' => 'The proposal is missing its plain-words summary.'];
+
+    $sidRaw = $raw['script_id'] ?? null;
+    $sid = (is_int($sidRaw) && $sidRaw >= 1) ? $sidRaw
+        : ((is_numeric($sidRaw) && (float)$sidRaw >= 1 && (float)$sidRaw === floor((float)$sidRaw)) ? (int)$sidRaw : null);
+    if ($sid === null) return ['ok' => false, 'error' => 'Pick a real script from the library.'];
+
+    // A blank trigger would fire on EVERY alert — Westy must always name what it reacts to.
+    $rule = mb_substr(trim((string)($raw['match_rule'] ?? '')), 0, 80);
+    if ($rule === '') return ['ok' => false, 'error' => 'The fix needs a trigger — the alert it reacts to (e.g. svc_running:Spooler or disk).'];
+
+    $sevRaw = $raw['match_severity'] ?? null;
+    $sev = $sevRaw === null ? 'any' : (string)$sevRaw;
+    if (!in_array($sev, ['any', 'warning', 'critical'], true)) {
+        return ['ok' => false, 'error' => "Severity is 'any', 'warning', or 'critical' — not '" . $sev . "'."];
+    }
+
+    $coolRaw = $raw['cooldown_min'] ?? null;
+    $cool = $coolRaw === null ? 60 : (is_numeric($coolRaw) ? (int)$coolRaw : -1);
+    if ($cool < 0 || $cool > 10080) return ['ok' => false, 'error' => 'The cooldown is 0 to 10080 minutes (a week).'];
+    $maxRaw = $raw['max_per_day'] ?? null;
+    $maxd = $maxRaw === null ? 10 : (is_numeric($maxRaw) ? (int)$maxRaw : -1);
+    if ($maxd < 0 || $maxd > 1000) return ['ok' => false, 'error' => 'The daily cap is 0 to 1000 runs.'];
+
+    $scopesN = westy_proposal_normalize_scopes($raw['scopes'] ?? null);
+    if (empty($scopesN['ok'])) return ['ok' => false, 'error' => (string)$scopesN['error']];
+    if (count($scopesN['scopes']) !== 1) {
+        return ['ok' => false, 'error' => 'An automatic fix applies to exactly one place — one device, one group, one site, or everyone.'];
+    }
+
+    return ['ok' => true, 'approvable' => true, 'error' => null, 'proposal' => [
+        'kind'          => 'automation',
+        'name'          => $name,
+        'description'   => $desc,
+        'human_summary' => $summary,
+        'automation'    => [
+            'script_id'      => $sid,
+            'match_rule'     => $rule,
+            'match_severity' => $sev,
+            'cooldown_min'   => $cool,
+            'max_per_day'    => $maxd,
+        ],
+        'scopes'        => $scopesN['scopes'],
+    ]];
+}
+
+/**
+ * NON-PURE prerequisite check for kind="automation" (Phase 6.2c r2, spec §3.9 prerequisite honesty):
+ * the chain a fix needs BEFORE a human can turn it on — the script must exist AND be approved at its
+ * current revision, and the automatic-fixes master switch must be on. Missing pieces come back as
+ * plain sentences with the exact page to visit. This NEVER blocks saving (a save is born OFF and
+ * harmless) — it drives the card's "Before it can run:" list. Fails CLOSED and truthful: if the
+ * approval library is unavailable, that itself is the reported missing piece.
+ * Returns ['ok'=>bool (ready), 'missing'=>[plain…], 'script_label'=>?name].
+ */
+function westy_proposal_fix_prereqs(int $scriptId): array
+{
+    $missing = [];
+    $script  = westy_proposal_resolve_script($scriptId);
+    if (empty($script['ok'])) {
+        return ['ok' => false, 'missing' => [(string)$script['error']], 'script_label' => null];
+    }
+    $label = (string)$script['label'];
+
+    if (!function_exists('automation_approval_state')) {
+        $missing[] = 'The approval status cannot be checked right now — treat this fix as not ready until the Approvals page loads.';
+    } else {
+        try {
+            $st = automation_approval_state('script', $scriptId);
+            if ((string)($st['state'] ?? '') !== 'approved') {
+                $missing[] = "The script '" . $label . "' is not approved at its current version — open the Approvals page (top menu), click its name, and click Approve.";
+            }
+        } catch (Throwable $e) {
+            $missing[] = 'The approval status cannot be checked right now — treat this fix as not ready until the Approvals page loads.';
+        }
+    }
+
+    if (!function_exists('automation_enabled') || !automation_enabled()) {
+        $missing[] = "The automatic-fixes master switch is off (the 'automation.enabled' server setting) — turning fixes on is refused sitewide until an admin enables it.";
+    }
+
+    return ['ok' => $missing === [], 'missing' => $missing, 'script_label' => $label];
+}
+
+/**
+ * NON-PURE companion for kind="schedule"/"automation" (db-touching, like westy_proposal_resolve_scopes):
+ * verify the proposed script actually exists in the library and attach its name for the plan card.
  * Returns ['ok'=>bool, 'label'=>?name, 'error'=>?plain].
  */
 function westy_proposal_resolve_script(int $id): array

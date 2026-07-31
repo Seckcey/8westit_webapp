@@ -1,7 +1,7 @@
 # Phase 6.2c — Westy Drafts: schedules, automatic fixes, alert rules (spec)
 
-Status: **r1 (scheduled tasks) APPROVED + IMPLEMENTED 2026-07-30** — founder directive ("Yes, lets get
-westy working" / "Go!"). r2 (automatic fixes) and r3 (alert rules) remain ahead. Umbrella spec for the
+Status: **r1 (scheduled tasks) + r2 (automatic fixes) APPROVED + IMPLEMENTED 2026-07-31** — founder
+directive ("build R2"). r3 (alert rules) remains ahead. Umbrella spec for the
 three remaining "developer-speak" surfaces named in `PHASE_6_2B_WESTY_DRAFTS.md` §6. Builds on the
 6.2b plan-card pattern (proposal → human approves → server re-validates → shared writer persists,
 `via=westy` audit). **The 6.2b doctrine is inherited, not re-invented** — this doc only adds what is

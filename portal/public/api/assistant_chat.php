@@ -141,6 +141,29 @@ if (is_array($rawProp)) {
             }
             $proposalOut['schedule']     = $p['schedule'];
             $proposalOut['script_label'] = !empty($script['ok']) ? $script['label'] : null;
+        } elseif ($p['kind'] === 'automation') {
+            // Phase 6.2c r2: prerequisite honesty (spec §3.9) — the chain the fix needs BEFORE a human
+            // can turn it on, narrated on the card. Never blocks saving (born OFF); never bypassed.
+            if (!function_exists('automation_approval_state')) {
+                $__ap = __DIR__ . '/../../lib/automation_approval.php';
+                if (is_file($__ap)) require_once $__ap;
+                unset($__ap);
+            }
+            if (!function_exists('automation_enabled')) {
+                $__au = __DIR__ . '/../../lib/automation.php';
+                if (is_file($__au)) require_once $__au;
+                unset($__au);
+            }
+            $script = westy_proposal_resolve_script((int)$p['automation']['script_id']);
+            if ($safe && empty($script['ok'])) {
+                $proposalOut['approvable'] = false;
+                $proposalOut['error']      = (string)$script['error'];
+            }
+            $pre = westy_proposal_fix_prereqs((int)$p['automation']['script_id']);
+            $proposalOut['automation']   = $p['automation'];
+            $proposalOut['script_label'] = !empty($script['ok']) ? $script['label'] : null;
+            $proposalOut['ready']        = !empty($pre['ok']);
+            $proposalOut['missing']      = $pre['missing'];
         }
     }
 }

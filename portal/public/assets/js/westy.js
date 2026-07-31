@@ -63,6 +63,12 @@
       pj.interval_min = prop.schedule.interval_min;
       pj.at_time = prop.schedule.at_time;
       pj.dow = prop.schedule.dow;
+    } else if (prop.kind === 'automation' && prop.automation) {
+      pj.script_id = prop.automation.script_id;
+      pj.match_rule = prop.automation.match_rule;
+      pj.match_severity = prop.automation.match_severity;
+      pj.cooldown_min = prop.automation.cooldown_min;
+      pj.max_per_day = prop.automation.max_per_day;
     } else {
       pj.doc = prop.doc;
     }
@@ -92,22 +98,39 @@
 
   function addProposalCard(prop) {
     var isSchedule = prop.kind === 'schedule';
+    var isAutomation = prop.kind === 'automation';
     var card = document.createElement('div');
     card.className = 'westy-card';
 
     card.appendChild(cardLine('westy-card-summary', prop.human_summary || ''));
-    card.appendChild(cardLine('westy-card-name', (isSchedule ? 'Scheduled task: ' : 'Policy: ') + (prop.name || '')));
-    if (isSchedule && prop.script_label) {
+    card.appendChild(cardLine('westy-card-name',
+      (isSchedule ? 'Scheduled task: ' : isAutomation ? 'Automatic fix: ' : 'Policy: ') + (prop.name || '')));
+    if ((isSchedule || isAutomation) && prop.script_label) {
       card.appendChild(cardLine('westy-card-scopes', 'Runs: ' + prop.script_label));
+    }
+    if (isAutomation && prop.automation) {
+      var when = 'When: an alert matching "' + (prop.automation.match_rule || '') + '" fires'
+        + (prop.automation.match_severity && prop.automation.match_severity !== 'any'
+           ? ' (' + prop.automation.match_severity + ' only)' : '')
+        + ' — at most ' + (prop.automation.max_per_day || 0) + '×/day, '
+        + (prop.automation.cooldown_min || 0) + '-minute cooldown';
+      card.appendChild(cardLine('westy-card-scopes', when));
     }
 
     var labels = (prop.scopes || []).map(function (s) {
       return s.label || (s.type === 'global' ? 'Every device' : s.type + ' ' + s.id);
     });
     card.appendChild(cardLine('westy-card-scopes', 'Applies to: ' + labels.join(', ')));
-    if (isSchedule) {
+    if (isSchedule || isAutomation) {
       // The born-OFF truth, always visible (Phase 4A.2 — a save never activates).
       card.appendChild(cardLine('westy-card-note', 'Saves turned OFF — nothing runs until you approve it and turn it on.'));
+    }
+    if (isAutomation && prop.missing && prop.missing.length) {
+      // Prerequisite honesty (spec §3.9): the chain this fix still needs, in plain words.
+      card.appendChild(cardLine('westy-card-note', 'Before it can run:'));
+      for (var mi = 0; mi < prop.missing.length; mi++) {
+        card.appendChild(cardLine('westy-card-note westy-card-missing', '• ' + prop.missing[mi]));
+      }
     }
 
     var det = document.createElement('details');
@@ -116,7 +139,7 @@
     detSum.textContent = 'The exact settings (for the curious)';
     det.appendChild(detSum);
     var pre = document.createElement('pre');
-    pre.textContent = JSON.stringify(isSchedule ? prop.schedule : prop.doc, null, 2);
+    pre.textContent = JSON.stringify(isSchedule ? prop.schedule : isAutomation ? prop.automation : prop.doc, null, 2);
     det.appendChild(pre);
     card.appendChild(det);
 
@@ -164,13 +187,16 @@
       cb.addEventListener('change', function () { prop.__globalConfirmed = cb.checked; approve.disabled = !cb.checked; });
     }
 
-    approve.addEventListener('click', function () { applyProposal(card, prop, isSchedule ? 'draft' : 'activate', buttons); });
+    approve.addEventListener('click', function () { applyProposal(card, prop, (isSchedule || isAutomation) ? 'draft' : 'activate', buttons); });
     draft.addEventListener('click', function () { applyProposal(card, prop, 'draft', buttons); });
     discard.addEventListener('click', function () { card.remove(); addMsg('westy', 'No problem — nothing was saved.'); });
+    // A saved-OFF schedule/fix IS the draft (Phase 4A.2) — a separate "Save as draft" button would
+    // promise a distinction that doesn't exist. And when a fix's prerequisite chain is incomplete,
+    // the one save button is honestly labeled "Save as draft" instead of "Approve & save" (spec §3.9:
+    // it can be saved, but it must never pretend it's one click from live).
+    if (isAutomation && prop.ready === false) approve.textContent = 'Save as draft';
     row.appendChild(approve);
-    // A saved-OFF schedule IS the draft (Phase 4A.2) — a separate "Save as draft" button would
-    // promise a distinction that doesn't exist, so schedules get Approve & save / Discard only.
-    if (!isSchedule) row.appendChild(draft);
+    if (!isSchedule && !isAutomation) row.appendChild(draft);
     row.appendChild(discard);
     card.appendChild(row);
     log.scrollTop = log.scrollHeight;
