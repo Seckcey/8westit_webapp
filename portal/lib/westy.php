@@ -81,8 +81,11 @@ function westy_chat_schema(): array
                     'human_summary' => ['type' => 'string'],
                     // Phase 6.2c schedule fields — all nullable; nulls are stripped by the normalizer.
                     // kind="policy_doc" ignores them, kind="schedule" requires them (doc then rides null).
+                    // NOTE (provider-compat, field-found 2026-07-31): a UNION type (['string','null']) must
+                    // NOT carry an enum — Anthropic rejects the whole schema ("Enum value … does not match
+                    // declared type"). The vocabulary is enforced server-side by the normalizer instead.
                     'script_id'     => ['type' => ['integer', 'null']],
-                    'recurrence'    => ['type' => ['string', 'null'], 'enum' => ['interval', 'daily', 'weekly', null]],
+                    'recurrence'    => ['type' => ['string', 'null']],
                     'interval_min'  => ['type' => ['integer', 'null']],
                     'at_time'       => ['type' => ['string', 'null']],
                     'dow'           => ['type' => ['integer', 'null']],
