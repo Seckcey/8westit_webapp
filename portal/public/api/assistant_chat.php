@@ -84,12 +84,14 @@ if ($hist) {
 // Phase 6.2b: seed the drafting grounding with the REAL scope inventory (read-only, capped) so a
 // proposal can only name real devices/groups/sites. Failure degrades to an empty inventory — Westy
 // then answers without proposing rather than proposing against invented targets.
-$inv = ['sites' => [], 'groups' => [], 'devices' => []];
+// Phase 6.2c: the REAL script library joins the inventory so schedules can only name real scripts.
+$inv = ['sites' => [], 'groups' => [], 'devices' => [], 'scripts' => []];
 try {
     $inv['sites']   = db()->query('SELECT id, name FROM sites ORDER BY name LIMIT 150')->fetchAll();
     $inv['groups']  = db()->query('SELECT id, name FROM device_groups ORDER BY name LIMIT 150')->fetchAll();
     $inv['devices'] = db()->query("SELECT id, COALESCE(NULLIF(display_name, ''), hostname) AS name FROM agents WHERE is_archived = 0 ORDER BY name LIMIT 150")->fetchAll();
-} catch (Throwable $e) { $inv = ['sites' => [], 'groups' => [], 'devices' => []]; }
+    $inv['scripts'] = db()->query('SELECT id, name FROM scripts ORDER BY name LIMIT 150')->fetchAll();
+} catch (Throwable $e) { $inv = ['sites' => [], 'groups' => [], 'devices' => [], 'scripts' => []]; }
 
 $sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);
 $r = ai_provider_complete($sys, $userTurn, westy_chat_schema());
@@ -106,31 +108,44 @@ if ($reply === '') {
 // Phase 6.2b: an optional policy-draft proposal rides the reply. It is validated HERE, server-side,
 // before it is ever shown as approvable — the strict policy validator is the single final gate, and
 // scope existence is re-checked against the DB. The browser receives only the normalized result.
+// Phase 6.2c: kind="schedule" proposals take the same ride — the schedule shape rules mirror
+// schedule_save()'s own input rules, and script existence is re-checked against the library.
 $proposalOut = null;
 $rawProp = $r['data']['proposal'] ?? null;
 if (is_array($rawProp)) {
     if (!function_exists('policy_validate_doc')) require_once __DIR__ . '/../../lib/policy_admin.php';
     $norm = westy_proposal_normalize($rawProp);
     if (!empty($norm['ok'])) {
-        $res  = westy_proposal_resolve_scopes($norm['proposal']['scopes']);
+        $p    = $norm['proposal'];
+        $res  = westy_proposal_resolve_scopes($p['scopes']);
         $safe = !empty($norm['approvable']);
         $err  = $safe ? null : (string)$norm['error'];
         if ($safe && empty($res['ok'])) { $safe = false; $err = (string)$res['error']; }
         $proposalOut = [
-            'kind'          => 'policy_doc',
-            'name'          => $norm['proposal']['name'],
-            'description'   => $norm['proposal']['description'],
-            'human_summary' => $norm['proposal']['human_summary'],
-            'doc'           => $norm['proposal']['doc'],
-            'scopes'        => !empty($res['ok']) ? $res['scopes'] : $norm['proposal']['scopes'],
+            'kind'          => (string)$p['kind'],
+            'name'          => $p['name'],
+            'description'   => $p['description'],
+            'human_summary' => $p['human_summary'],
+            'scopes'        => !empty($res['ok']) ? $res['scopes'] : $p['scopes'],
             'approvable'    => $safe,
-            'can_apply'     => ($role === 'admin'),   // policy authoring is admin-only (mirrors policies.php)
+            'can_apply'     => ($role === 'admin'),   // authoring is admin-only (mirrors the owning pages)
             'error'         => $err,
         ];
+        if ($p['kind'] === 'policy_doc') {
+            $proposalOut['doc'] = $p['doc'];
+        } elseif ($p['kind'] === 'schedule') {
+            $script = westy_proposal_resolve_script((int)$p['schedule']['script_id']);
+            if ($safe && empty($script['ok'])) {
+                $proposalOut['approvable'] = false;
+                $proposalOut['error']      = (string)$script['error'];
+            }
+            $proposalOut['schedule']     = $p['schedule'];
+            $proposalOut['script_label'] = !empty($script['ok']) ? $script['label'] : null;
+        }
     }
 }
 
 // Bounded audit: lengths + proposal metadata only, never the message body.
 audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len=' . mb_strlen($reply)
-    . ($proposalOut !== null ? ' proposal=policy_doc approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : ''));
+    . ($proposalOut !== null ? ' proposal=' . (string)$proposalOut['kind'] . ' approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : ''));
 json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut]);

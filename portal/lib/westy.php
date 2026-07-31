@@ -75,12 +75,19 @@ function westy_chat_schema(): array
             'proposal' => [
                 'type' => ['object', 'null'], 'additionalProperties' => false,
                 'properties' => [
-                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc']],
+                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc', 'schedule']],
                     'name'          => ['type' => 'string'],
                     'description'   => ['type' => 'string'],
                     'human_summary' => ['type' => 'string'],
+                    // Phase 6.2c schedule fields — all nullable; nulls are stripped by the normalizer.
+                    // kind="policy_doc" ignores them, kind="schedule" requires them (doc then rides null).
+                    'script_id'     => ['type' => ['integer', 'null']],
+                    'recurrence'    => ['type' => ['string', 'null'], 'enum' => ['interval', 'daily', 'weekly', null]],
+                    'interval_min'  => ['type' => ['integer', 'null']],
+                    'at_time'       => ['type' => ['string', 'null']],
+                    'dow'           => ['type' => ['integer', 'null']],
                     'doc'           => [
-                        'type' => 'object', 'additionalProperties' => false,
+                        'type' => ['object', 'null'], 'additionalProperties' => false,
                         'properties' => [
                             'metrics_interval_s' => ['type' => ['integer', 'null']],
                             'allow_remote'       => ['type' => ['boolean', 'null']],
@@ -117,7 +124,7 @@ function westy_chat_schema(): array
                         ],
                     ],
                 ],
-                'required' => ['kind', 'name', 'description', 'human_summary', 'doc', 'scopes'],
+                'required' => ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'doc', 'scopes'],
             ],
         ],
         'required' => ['reply', 'proposal'],
@@ -142,7 +149,8 @@ function westy_drafts_grounding(array $inventory): string
         return $out === [] ? '(none)' : implode('; ', $out);
     };
     return "\n\nPOLICY DRAFTING (Phase 6.2b): when the user asks you to SET UP, WATCH, MONITOR, CHANGE, or "
-         . 'TURN something ON/OFF for devices, ALSO fill the proposal field; otherwise proposal=null. '
+         . 'TURN something ON/OFF for devices, ALSO fill the proposal field (kind "policy_doc"); otherwise '
+         . 'proposal=null. '
          . 'Rules: (1) doc may use ONLY these settings, all optional — metrics_interval_s (whole seconds '
          . '15-3600), allow_remote (true/false), allowed_tools (list of tool names), deny (list of tool '
          . 'names), auto_approve_tiers (list, only "read" and/or "mutate"), max_blast_radius (1-100), '
@@ -155,25 +163,68 @@ function westy_drafts_grounding(array $inventory): string
          . 'plain sentences covering WHAT it does, WHERE it applies, WHEN it acts, and WHAT it never does. '
          . '(4) If the request is unclear or no real setting fits, set proposal=null and ask a short '
          . "follow-up instead — never invent settings, ids, or names.\n"
+         . "SCHEDULE DRAFTING (Phase 6.2c): when the user asks to RUN a saved fix/script ON A TIMER (every N "
+         . 'minutes, hourly, daily at a time, weekly on a day), fill proposal with kind "schedule", doc '
+         . 'null, script_id from the REAL script library below, recurrence "interval" (with interval_min '
+         . '1-43200), "daily" (with at_time "HH:MM" 24-hour UTC), or "weekly" (at_time plus dow 0=Sunday '
+         . 'to 6=Saturday), and scopes = EXACTLY ONE entry. The human_summary must say in words WHEN it '
+         . 'runs and that it SAVES TURNED OFF — the human approves it and turns it on themselves. If the '
+         . "script they mean is not in the library, proposal=null and say so in words.\n"
          . 'REAL inventory — devices: ' . $fmt($inventory['devices'] ?? [])
          . '. groups: ' . $fmt($inventory['groups'] ?? [])
-         . '. sites: ' . $fmt($inventory['sites'] ?? []) . '.';
+         . '. sites: ' . $fmt($inventory['sites'] ?? [])
+         . '. REAL script library: ' . $fmt($inventory['scripts'] ?? []) . '.';
 }
 
 /**
- * Normalize + validate a Westy policy proposal. PURE given its inputs (no DB): shape and bounds, then
- * the strict policy validator as THE single final gate (policy_validate_doc — exactly what the
- * Policies page uses), then scope shape. Scope EXISTENCE is the caller's job (westy_proposal_resolve_scopes).
+ * Normalize + validate a Westy proposal — THE dispatcher. PURE given its inputs (no DB). Each kind has
+ * its own strict shape rules below; scope EXISTENCE is the caller's job (westy_proposal_resolve_scopes),
+ * and schedule-script existence is westy_proposal_resolve_script.
  *
  * Returns one of:
  *   ['ok'=>false, 'error'=>plain] — shape so broken the card should not render at all;
- *   ['ok'=>true, 'proposal'=>[kind,name,description,human_summary,doc,scopes], 'approvable'=>bool, 'error'=>?plain]
+ *   ['ok'=>true, 'proposal'=>[kind,…], 'approvable'=>bool, 'error'=>?plain]
  *   — approvable=false means render the card as "Westy couldn't build that safely" with the plain error.
  */
 function westy_proposal_normalize($raw): array
 {
     if (!is_array($raw)) return ['ok' => false, 'error' => 'That proposal was not understandable.'];
-    if (($raw['kind'] ?? '') !== 'policy_doc') return ['ok' => false, 'error' => 'Westy can only draft policy settings right now.'];
+    $kind = (string)($raw['kind'] ?? '');
+    if ($kind === 'policy_doc') return westy_proposal_normalize_policy($raw);
+    if ($kind === 'schedule')   return westy_proposal_normalize_schedule($raw);
+    return ['ok' => false, 'error' => 'Westy can draft policy settings and scheduled tasks — not that kind.'];
+}
+
+/** Scope shape rules, shared by every kind: v1 allowlist, real positive ids, deduped, capped. PURE. */
+function westy_proposal_normalize_scopes($scopesRaw): array
+{
+    if (!is_array($scopesRaw)) return ['ok' => false, 'error' => 'The proposal scopes are not a list.'];
+    $scopes = [];
+    foreach ($scopesRaw as $s) {
+        if (!is_array($s)) continue;
+        $t = (string)($s['type'] ?? '');
+        if (!in_array($t, ['global', 'site', 'group', 'device'], true)) {
+            return ['ok' => false, 'error' => "Westy can draft device, group, or site scopes — not '" . $t . "'."];
+        }
+        if ($t === 'global') { $scopes['global'] = ['type' => 'global', 'id' => null]; continue; }
+        $idRaw = $s['id'] ?? null;
+        $id = (is_int($idRaw) && $idRaw >= 1) ? $idRaw
+            : ((is_numeric($idRaw) && (float)$idRaw >= 1 && (float)$idRaw === floor((float)$idRaw)) ? (int)$idRaw : null);
+        if ($id === null) return ['ok' => false, 'error' => 'A ' . $t . ' scope needs a real id.'];
+        $scopes[$t . ':' . $id] = ['type' => $t, 'id' => $id];
+    }
+    $scopes = array_values($scopes);
+    if ($scopes === []) return ['ok' => false, 'error' => 'The proposal applies nowhere — pick at least one device, group, or site.'];
+    if (count($scopes) > 10) return ['ok' => false, 'error' => 'Too many scopes at once (10 max).'];
+    return ['ok' => true, 'scopes' => $scopes];
+}
+
+/**
+ * kind="policy_doc": shape and bounds, then the strict policy validator as THE single final gate
+ * (policy_validate_doc — exactly what the Policies page uses), then scope shape.
+ */
+function westy_proposal_normalize_policy(array $raw): array
+{
     $name = mb_substr(trim((string)($raw['name'] ?? '')), 0, 128);
     if ($name === '') return ['ok' => false, 'error' => 'The proposal needs a name.'];
     $desc = mb_substr(trim((string)($raw['description'] ?? '')), 0, 255);
@@ -205,27 +256,8 @@ function westy_proposal_normalize($raw): array
     // THE single final gate — the strict allowlist validator, shared with the Policies page.
     $v = policy_validate_doc($doc);
 
-    // scopes: type allowlist (device/group/site; global only via the schema's honest intent), real
-    // positive ids, deduped, capped.
-    $scopesRaw = $raw['scopes'] ?? [];
-    if (!is_array($scopesRaw)) return ['ok' => false, 'error' => 'The proposal scopes are not a list.'];
-    $scopes = [];
-    foreach ($scopesRaw as $s) {
-        if (!is_array($s)) continue;
-        $t = (string)($s['type'] ?? '');
-        if (!in_array($t, ['global', 'site', 'group', 'device'], true)) {
-            return ['ok' => false, 'error' => "Westy can draft device, group, or site scopes — not '" . $t . "'."];
-        }
-        if ($t === 'global') { $scopes['global'] = ['type' => 'global', 'id' => null]; continue; }
-        $idRaw = $s['id'] ?? null;
-        $id = (is_int($idRaw) && $idRaw >= 1) ? $idRaw
-            : ((is_numeric($idRaw) && (float)$idRaw >= 1 && (float)$idRaw === floor((float)$idRaw)) ? (int)$idRaw : null);
-        if ($id === null) return ['ok' => false, 'error' => 'A ' . $t . ' scope needs a real id.'];
-        $scopes[$t . ':' . $id] = ['type' => $t, 'id' => $id];
-    }
-    $scopes = array_values($scopes);
-    if ($scopes === []) return ['ok' => false, 'error' => 'The proposal applies nowhere — pick at least one device, group, or site.'];
-    if (count($scopes) > 10) return ['ok' => false, 'error' => 'Too many scopes at once (10 max).'];
+    $scopesN = westy_proposal_normalize_scopes($raw['scopes'] ?? null);
+    if (empty($scopesN['ok'])) return ['ok' => false, 'error' => (string)$scopesN['error']];
 
     $proposal = [
         'kind'          => 'policy_doc',
@@ -233,10 +265,96 @@ function westy_proposal_normalize($raw): array
         'description'   => $desc,
         'human_summary' => $summary,
         'doc'           => $v['ok'] ? $v['doc'] : $doc,
-        'scopes'        => $scopes,
+        'scopes'        => $scopesN['scopes'],
     ];
     if (!$v['ok']) return ['ok' => true, 'proposal' => $proposal, 'approvable' => false, 'error' => (string)$v['error']];
     return ['ok' => true, 'proposal' => $proposal, 'approvable' => true, 'error' => null];
+}
+
+/**
+ * kind="schedule" (Phase 6.2c): a saved script on a timer. Mirrors schedule_save()'s own input rules
+ * EXACTLY (script id, one scope, recurrence shape) so an approvable card can never fail the writer.
+ * Script EXISTENCE is resolved separately (westy_proposal_resolve_script). The schedule is always
+ * born OFF — enablement stays a human, gated toggle (schedule_set_enabled, Phase 4A.2/4A.4).
+ */
+function westy_proposal_normalize_schedule(array $raw): array
+{
+    $name = mb_substr(trim((string)($raw['name'] ?? '')), 0, 128);
+    if ($name === '') return ['ok' => false, 'error' => 'The proposal needs a name.'];
+    $desc = mb_substr(trim((string)($raw['description'] ?? '')), 0, 255);
+    $summary = mb_substr(trim((string)($raw['human_summary'] ?? '')), 0, 2000);
+    if ($summary === '') return ['ok' => false, 'error' => 'The proposal is missing its plain-words summary.'];
+
+    $sidRaw = $raw['script_id'] ?? null;
+    $sid = (is_int($sidRaw) && $sidRaw >= 1) ? $sidRaw
+        : ((is_numeric($sidRaw) && (float)$sidRaw >= 1 && (float)$sidRaw === floor((float)$sidRaw)) ? (int)$sidRaw : null);
+    if ($sid === null) return ['ok' => false, 'error' => 'Pick a real script from the library.'];
+
+    $rec = (string)($raw['recurrence'] ?? '');
+    if (!in_array($rec, ['interval', 'daily', 'weekly'], true)) {
+        return ['ok' => false, 'error' => "A schedule repeats every N minutes, daily, or weekly — not '" . $rec . "'."];
+    }
+    $intervalMin = null; $atTime = null; $dow = null;
+    if ($rec === 'interval') {
+        $ivRaw = $raw['interval_min'] ?? null;
+        $iv = is_numeric($ivRaw) ? (int)$ivRaw : 0;
+        if ($iv < 1 || $iv > 43200) return ['ok' => false, 'error' => 'An interval schedule needs every-how-many-minutes (1 to 43200).'];
+        $intervalMin = $iv;
+    } else {
+        $t = trim((string)($raw['at_time'] ?? ''));
+        if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/', $t)) {
+            return ['ok' => false, 'error' => 'A daily or weekly schedule needs a time (HH:MM, 24-hour UTC).'];
+        }
+        $atTime = strlen($t) === 5 ? $t . ':00' : $t;
+        if ($rec === 'weekly') {
+            $dRaw = $raw['dow'] ?? null;
+            if (!is_numeric($dRaw) || (int)$dRaw < 0 || (int)$dRaw > 6 || (float)$dRaw !== floor((float)$dRaw)) {
+                return ['ok' => false, 'error' => 'A weekly schedule needs a day of the week (0 = Sunday to 6 = Saturday).'];
+            }
+            $dow = (int)$dRaw;
+        }
+    }
+
+    $scopesN = westy_proposal_normalize_scopes($raw['scopes'] ?? null);
+    if (empty($scopesN['ok'])) return ['ok' => false, 'error' => (string)$scopesN['error']];
+    if (count($scopesN['scopes']) !== 1) {
+        return ['ok' => false, 'error' => 'A scheduled task applies to exactly one place — one device, one group, one site, or everyone.'];
+    }
+
+    return ['ok' => true, 'approvable' => true, 'error' => null, 'proposal' => [
+        'kind'          => 'schedule',
+        'name'          => $name,
+        'description'   => $desc,
+        'human_summary' => $summary,
+        'schedule'      => [
+            'script_id'    => $sid,
+            'recurrence'   => $rec,
+            'interval_min' => $intervalMin,
+            'at_time'      => $atTime,
+            'dow'          => $dow,
+        ],
+        'scopes'        => $scopesN['scopes'],
+    ]];
+}
+
+/**
+ * NON-PURE companion for kind="schedule" (db-touching, like westy_proposal_resolve_scopes): verify the
+ * proposed script actually exists in the library and attach its name for the plan card.
+ * Returns ['ok'=>bool, 'label'=>?name, 'error'=>?plain].
+ */
+function westy_proposal_resolve_script(int $id): array
+{
+    try {
+        $st = db()->prepare('SELECT name FROM scripts WHERE id = ?');
+        $st->execute([$id]);
+        $name = (string)($st->fetchColumn() ?: '');
+    } catch (Throwable $e) {
+        return ['ok' => false, 'label' => null, 'error' => 'The script check could not run right now.'];
+    }
+    if ($name === '') {
+        return ['ok' => false, 'label' => null, 'error' => 'Westy named a script that is not in the library — ask Westy to try again with a real one.'];
+    }
+    return ['ok' => true, 'label' => $name, 'error' => null];
 }
 
 /**
