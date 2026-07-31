@@ -33,7 +33,7 @@ const JS = read('portal/public/assets/js/westy.js');
 const AUTOLIB = read('portal/lib/automation.php');
 
 test('kind="automation" rides the same pipeline', () => {
-  assert.match(LIB, /'enum' => \['policy_doc', 'schedule', 'automation'\]/, 'the kind enum gains automation');
+  assert.match(LIB, /'enum' => \['policy_doc', 'schedule', 'automation', 'alert_rule'\]/, 'the kind enum gains automation (r3 later added alert_rule)');
   assert.match(LIB, /function westy_proposal_normalize_automation\(/, 'the automation normalizer exists');
   assert.match(LIB, /if \(\$kind === 'automation'\) return westy_proposal_normalize_automation\(\$raw\);/,
     'the dispatcher routes automation to its own normalizer');
@@ -90,7 +90,7 @@ test('the plan card narrates the trigger, the chain, and the honest button label
   assert.match(JS, /Saves turned OFF — nothing runs until you approve it and turn it on\./, 'born-OFF line visible');
   assert.match(JS, /prop\.ready === false\) approve\.textContent = 'Save as draft'/,
     'an unready fix is honestly labeled "Save as draft", never "Approve & save"');
-  assert.match(JS, /if \(!isSchedule && !isAutomation\) row\.appendChild\(draft\)/,
+  assert.match(JS, /if \(!isSchedule && !isAutomation && !isAlertRule\) row\.appendChild\(draft\)/,
     'fixes get one save button + Discard (a saved-OFF fix IS the draft)');
   assert.match(JS, /pj\.match_rule = prop\.automation\.match_rule/, 'the automation payload rides the apply POST');
 });

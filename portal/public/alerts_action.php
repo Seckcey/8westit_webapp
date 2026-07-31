@@ -61,74 +61,20 @@ if ($action === 'rule_delete') {
 if ($action === 'rule_save') {
     // See rule_delete above: rule writes (including global scope) are admin-only.
     if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);
-    // Scope.
-    $scopeType = (string)($_POST['scope_type'] ?? 'global');
-    if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);
-    $scopeId = null;
-    if ($scopeType !== 'global') {
-        $scopeId = (int)($_POST['scope_id'] ?? 0);
-        if ($scopeId <= 0) json_err('scope target required', 400);
-        $tbl = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'][$scopeType];
-        $chk = db()->prepare("SELECT id FROM $tbl WHERE id=?");
-        $chk->execute([$scopeId]);
-        if (!$chk->fetch()) json_err('scope target not found', 404);
-    }
-
-    // Thresholds — validate server-side (never trust the client's shape).
-    $rawT  = json_decode((string)($_POST['thresholds'] ?? ''), true);
-    $clean = [];
-    if (is_array($rawT)) {
-        $i = 0;
-        foreach ($rawT as $k => $v) {
-            if ($i++ >= 100) break;
-            if (!is_string($k) || !preg_match('/^[a-z][a-z0-9_]{0,39}(:[A-Za-z0-9 :._\-]{1,64})?$/', $k)) continue;
-            if (!is_array($v)) continue;
-            $opv   = $v['op'] ?? 'gt';
-            $op    = in_array($opv, ['gt', 'lt', 'gte', 'lte', 'eq'], true) ? $opv : 'gt';
-            $entry = ['op' => $op];
-            if (isset($v['warning'])  && is_numeric($v['warning']))  $entry['warning']  = (float)$v['warning'];
-            if (isset($v['critical']) && is_numeric($v['critical'])) $entry['critical'] = (float)$v['critical'];
-            $entry['for_min'] = max(0, (int)($v['for_min'] ?? 0));
-            if (isset($v['clear_min']) && is_numeric($v['clear_min'])) $entry['clear_min'] = max(0, (int)$v['clear_min']);
-            if (array_key_exists('enabled', $v)) $entry['enabled'] = (bool)$v['enabled'];
-            if (!isset($entry['warning']) && !isset($entry['critical'])) continue;   // nothing to compare
-            $clean[$k] = $entry;
-        }
-    }
-    if (!$clean) json_err('No valid thresholds provided', 400);
-
-    $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
-    if ($name === '') {
-        $name = 'Alerts — ' . ($scopeType === 'global' ? 'Global' : ucfirst($scopeType) . ' #' . $scopeId);
-    }
-    $isEnabled = array_key_exists('is_enabled', $_POST) ? (int)!!$_POST['is_enabled'] : 1;
-
-    $pdo      = db();
-    $policyId = (int)($_POST['policy_id'] ?? 0);
-    if ($policyId > 0) {
-        // Read-modify-write: set ONLY the thresholds key, preserving any operational keys the policy
-        // already carries (this policy row is shared with agent-facing policy resolution).
-        $sel = $pdo->prepare('SELECT doc_json FROM policies WHERE id=?');
-        $sel->execute([$policyId]);
-        $cur     = $sel->fetchColumn();
-        $decoded = ($cur !== false) ? json_decode((string)$cur, true) : [];
-        if (!is_array($decoded)) $decoded = [];
-        $decoded['thresholds'] = $clean;
-        $doc = json_encode($decoded, JSON_UNESCAPED_SLASHES);
-        $pdo->prepare('UPDATE policies SET name=?, doc_json=? WHERE id=?')->execute([$name, $doc, $policyId]);
-        $pdo->prepare('UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')
-            ->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
-    } else {
-        $doc = json_encode(['thresholds' => $clean], JSON_UNESCAPED_SLASHES);
-        $pdo->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
-            ->execute([$name, 'Alert thresholds', $doc, $uid]);
-        $policyId = (int)$pdo->lastInsertId();
-        try {
-            $pdo->prepare('INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?)')
-                ->execute([$policyId, $scopeType, $scopeId, 100, $isEnabled]);
-        } catch (PDOException $e) { /* uq_assign collision — assignment already exists */ }
-    }
-    audit($uid, null, 'alert_rule_save', 'policy#' . $policyId . ' ' . $scopeType . ($scopeId ? (':' . $scopeId) : ''));
+    // THE shared writer (lib/alerts.php alert_rule_save, Phase 6.2c r3) — the SAME function Westy's
+    // apply endpoint calls for kind="alert_rule". One behavior, two front doors.
+    $in = [
+        'policy_id'  => (int)($_POST['policy_id'] ?? 0),
+        'name'       => (string)($_POST['name'] ?? ''),
+        'scope_type' => (string)($_POST['scope_type'] ?? 'global'),
+        'scope_id'   => (int)($_POST['scope_id'] ?? 0),
+        'thresholds' => json_decode((string)($_POST['thresholds'] ?? ''), true),
+    ];
+    if (array_key_exists('is_enabled', $_POST)) $in['is_enabled'] = $_POST['is_enabled'];
+    $r = alert_rule_save($in, $uid);
+    if (empty($r['ok'])) json_err((string)$r['error'], (int)($r['code'] ?? 400));
+    $policyId = (int)$r['policy_id'];
+    audit($uid, null, 'alert_rule_save', 'policy#' . $policyId . ' ' . (string)$r['scope_type'] . ($r['scope_id'] ? (':' . (int)$r['scope_id']) : ''));
     json_out(['ok' => true, 'policy_id' => $policyId]);
 }
 

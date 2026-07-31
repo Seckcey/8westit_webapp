@@ -1,8 +1,9 @@
 <?php
 /**
  * Phase 6.2b — Westy Drafts (policy proposals a human approves): portal unit tests. CLI only.
- * Phase 6.2c — adds kind="schedule" (a saved script on a timer) coverage: schema, grounding,
- * normalizer shape rules that mirror schedule_save()'s own input rules.
+ * Phase 6.2c — adds kind="schedule" (a saved script on a timer), kind="automation" (an
+ * alert-triggered fix), and kind="alert_rule" (an alert-thresholds rule) coverage: schema,
+ * grounding, normalizer shape rules that mirror the owning writers' own input rules.
  * FULLY HERMETIC and DB-FREE.
  *
  *   php portal/tests/westy_drafts_test.php
@@ -108,12 +109,12 @@ t('A: top-level closed object requiring reply + proposal',
     && ($schema['required'] ?? []) === ['reply', 'proposal']
     && count($schema['properties'] ?? []) === 2);
 $prop = $schema['properties']['proposal'] ?? [];
-t('A: proposal is a nullable closed object with the 6.2c r2 required fields',
+t('A: proposal is a nullable closed object with the 6.2c r3 required fields',
     ($prop['type'] ?? null) === ['object', 'null']
     && ($prop['additionalProperties'] ?? null) === false
-    && ($prop['required'] ?? []) === ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'doc', 'scopes']);
-t('A: kind enum is exactly policy_doc | schedule | automation',
-    ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule', 'automation']);
+    && ($prop['required'] ?? []) === ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'thresholds', 'doc', 'scopes']);
+t('A: kind enum is exactly policy_doc | schedule | automation | alert_rule',
+    ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule', 'automation', 'alert_rule']);
 $docSchema = $schema['properties']['proposal']['properties']['doc'] ?? [];
 t('A: doc is a nullable closed object (null when kind=schedule)',
     ($docSchema['type'] ?? null) === ['object', 'null'] && ($docSchema['additionalProperties'] ?? null) === false);
@@ -140,7 +141,26 @@ sort($docKeys); sort($authKeys);
 t('A: doc schema keys are EXACTLY the authorable policy keys (allowlist mirror)', $docKeys === $authKeys);
 $scopeEnum = $schema['properties']['proposal']['properties']['scopes']['items']['properties']['type']['enum'] ?? [];
 t('A: scope types are exactly the v1 allowlist', $scopeEnum === ['global', 'site', 'group', 'device']);
-t('A: thresholds/patch_settings appear NOWHERE in the schema', !str_contains(json_encode($schema), 'thresholds') && !str_contains(json_encode($schema), 'patch_settings'));
+t('A: patch_settings appears NOWHERE in the schema', !str_contains(json_encode($schema), 'patch_settings'));
+// Phase 6.2c r3: thresholds is its OWN closed proposal field (never a doc key — the 6.2b policy
+// surface stays thresholds-free), keyed EXACTLY by the real metric vocabulary.
+$docProps = array_keys($schema['properties']['proposal']['properties']['doc']['properties'] ?? []);
+t('A: the 6.2b doc schema still carries NO thresholds key (policy drafts stay thresholds-free)',
+    !in_array('thresholds', $docProps, true));
+$thrSchema = $schema['properties']['proposal']['properties']['thresholds'] ?? [];
+t('A: thresholds is a nullable closed object keyed EXACTLY by the metric allowlist',
+    ($thrSchema['type'] ?? null) === ['object', 'null']
+    && ($thrSchema['additionalProperties'] ?? null) === false
+    && array_keys($thrSchema['properties'] ?? []) === westy_alert_rule_metric_keys()
+    && ($thrSchema['required'] ?? null) === westy_alert_rule_metric_keys());
+$thrEntry = $thrSchema['properties']['cpu'] ?? [];
+t('A: a threshold entry is a nullable closed op/warning/critical/for_min/clear_min object',
+    ($thrEntry['type'] ?? null) === ['object', 'null']
+    && ($thrEntry['additionalProperties'] ?? null) === false
+    && ($thrEntry['required'] ?? null) === ['op', 'warning', 'critical', 'for_min', 'clear_min']
+    && array_keys($thrEntry['properties'] ?? []) === ['op', 'warning', 'critical', 'for_min', 'clear_min']);
+t('A: the metric allowlist mirrors alert_default_thresholds() bare keys minus offline',
+    westy_alert_rule_metric_keys() === ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days']);
 
 /* ── B. Grounding: real inventory in, invention forbidden ────────────────────────────────────── */
 $g = westy_drafts_grounding([
@@ -168,6 +188,12 @@ t('B: grounding teaches the real trigger vocabulary',
     && str_contains($g, 'script_signal') && str_contains($g, 'baseline:cpu'));
 t('B: grounding preloads the fix defaults', str_contains($g, 'default 60') && str_contains($g, 'default 10'));
 t('B: grounding demands the fix summary narrate trigger + cooldown', str_contains($g, 'HOW OFTEN it may fire'));
+t('B: grounding carries the ALERT RULE DRAFTING block (6.2c r3)', str_contains($g, 'ALERT RULE DRAFTING'));
+t('B: grounding teaches the real metric vocabulary',
+    str_contains($g, 'disk_free_gb') && str_contains($g, 'disk_health') && str_contains($g, 'av_signature_age_days') && str_contains($g, 'svc_running'));
+t('B: grounding speaks the alert-rule truths — only alerts, starts watching on save',
+    str_contains($g, 'it never repairs anything') && str_contains($g, 'STARTS WATCHING'));
+t('B: grounding demands the rule summary narrate warn/page lines + hold', str_contains($g, 'warn me over 85%') && str_contains($g, 'HOLD'));
 
 /* ── C. Normalizer: the strict validator is THE gate; nulls strip; scopes bounded ────────────── */
 $r = westy_proposal_normalize(valid_proposal());
@@ -327,6 +353,82 @@ t('H: an automation never runs the policy validator — doc stays null and irrel
     !empty(westy_proposal_normalize(valid_automation(['doc' => null]))['ok']));
 t('H: dispatcher routes automation to its own normalizer',
     !empty(westy_proposal_normalize(valid_automation())['ok']) && westy_proposal_normalize(valid_automation())['proposal']['kind'] === 'automation');
+
+/* ── I. Phase 6.2c r3 alert rules: shape mirrors the rule_save cleaning rules ────────────────── */
+/** A fully-populated valid alert-rule proposal (provider sends nulls for the unused fields). */
+function valid_alert_rule(array $overrides = []): array
+{
+    return array_merge([
+        'kind'          => 'alert_rule',
+        'name'          => 'Disk pressure watch',
+        'description'   => 'Warn early and page late on disk usage.',
+        'human_summary' => 'Watches disk usage on FRANKIE_DESKTOP: warn over 85%, page over 95%, right away. It only alerts — it never repairs anything. It starts watching as soon as it is saved.',
+        'thresholds'    => [
+            'cpu'          => null,
+            'mem'          => null,
+            'disk_pct'     => ['op' => null, 'warning' => 85, 'critical' => 95, 'for_min' => null, 'clear_min' => null],
+            'disk_free_gb' => null,
+            'disk_health'  => null,
+            'svc_running'  => null,
+            'av_rtp_enabled' => null,
+            'av_signature_age_days' => null,
+        ],
+        'doc'           => null,
+        'scopes'        => [['type' => 'device', 'id' => 2]],
+    ], $overrides);
+}
+
+$r = westy_proposal_normalize(valid_alert_rule());
+t('I: a valid alert rule is ok + approvable', !empty($r['ok']) && !empty($r['approvable']) && ($r['error'] ?? null) === null);
+t('I: null metrics strip; null op defaults to gt; null minutes stay absent (the writer defaults them)',
+    ($r['proposal']['thresholds'] ?? null) === ['disk_pct' => ['op' => 'gt', 'warning' => 85.0, 'critical' => 95.0]]);
+t('I: kind + name + single scope round-trip',
+    $r['proposal']['kind'] === 'alert_rule' && $r['proposal']['name'] === 'Disk pressure watch'
+    && $r['proposal']['scopes'] === [['type' => 'device', 'id' => 2]]);
+
+$r = westy_proposal_normalize(valid_alert_rule(['thresholds' => ['disk_free_gb' => ['op' => 'lt', 'warning' => '20', 'critical' => null, 'for_min' => '15', 'clear_min' => '30']]]));
+t('I: numeric-string values normalize (floats for lines, ints for minutes)',
+    !empty($r['ok']) && ($r['proposal']['thresholds']['disk_free_gb'] ?? null)
+    === ['op' => 'lt', 'warning' => 20.0, 'for_min' => 15, 'clear_min' => 30]);
+
+$r = westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu' => ['op' => null, 'warning' => null, 'critical' => 97, 'for_min' => 10, 'clear_min' => null]]]));
+t('I: a critical-only line is kept (warning is optional)',
+    !empty($r['ok']) && ($r['proposal']['thresholds']['cpu'] ?? null) === ['op' => 'gt', 'critical' => 97.0, 'for_min' => 10]);
+
+$r = westy_proposal_normalize(valid_alert_rule(['thresholds' => [
+    'cpu' => ['op' => null, 'warning' => null, 'critical' => null, 'for_min' => 5, 'clear_min' => null],
+    'mem' => ['op' => null, 'warning' => 90, 'critical' => null, 'for_min' => null, 'clear_min' => null],
+]]));
+t('I: a line with neither warning nor critical is DROPPED (the writer\'s own rule), the rest survive',
+    !empty($r['ok']) && ($r['proposal']['thresholds'] ?? null) === ['mem' => ['op' => 'gt', 'warning' => 90.0]]);
+
+$r = westy_proposal_normalize(valid_alert_rule(['scopes' => [['type' => 'global', 'id' => null]]]));
+t('I: a global alert rule (one scope) is approvable — the red confirm is the UI/apply layer',
+    !empty($r['ok']) && $r['proposal']['scopes'] === [['type' => 'global', 'id' => null]]);
+
+t('I: all-null thresholds refused (sets no thresholds)', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu' => null, 'mem' => null]]))['ok']));
+t('I: empty thresholds object refused', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => []]))['ok']));
+t('I: non-object thresholds refused', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu']]))['ok']));
+t('I: an invented metric key is refused outright — never silently dropped',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['gpu' => ['op' => 'gt', 'warning' => 90, 'critical' => null, 'for_min' => null, 'clear_min' => null]]]))['ok']));
+t('I: a key:instance form is outside v1 (refused as not a bare metric key)',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['disk_pct:C:' => ['op' => 'gt', 'warning' => 90, 'critical' => null, 'for_min' => null, 'clear_min' => null]]]))['ok']));
+t('I: an operational key can NEVER ride the thresholds field (anti-smuggling gate)',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['allow_remote' => true]]))['ok'])
+    && empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['patch_settings' => ['ring' => 'fast']]]))['ok']));
+t('I: an invented op refused', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu' => ['op' => 'between', 'warning' => 90, 'critical' => null, 'for_min' => null, 'clear_min' => null]]]))['ok']));
+t('I: a non-numeric warning refused', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu' => ['op' => 'gt', 'warning' => 'high', 'critical' => null, 'for_min' => null, 'clear_min' => null]]]))['ok']));
+t('I: a negative for_min refused', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu' => ['op' => 'gt', 'warning' => 90, 'critical' => null, 'for_min' => -5, 'clear_min' => null]]]))['ok']));
+t('I: a fractional for_min refused', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu' => ['op' => 'gt', 'warning' => 90, 'critical' => null, 'for_min' => 2.5, 'clear_min' => null]]]))['ok']));
+t('I: a non-object threshold line refused', empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu' => 90]]))['ok']));
+t('I: two scopes refused — an alert rule applies to exactly one place',
+    empty(westy_proposal_normalize(valid_alert_rule(['scopes' => [['type' => 'device', 'id' => 2], ['type' => 'site', 'id' => 1]]]))['ok']));
+t('I: missing human_summary refused', empty(westy_proposal_normalize(valid_alert_rule(['human_summary' => '']))['ok']));
+t('I: missing name refused', empty(westy_proposal_normalize(valid_alert_rule(['name' => '  ']))['ok']));
+t('I: an alert rule never runs the policy validator — doc stays null and irrelevant',
+    !empty(westy_proposal_normalize(valid_alert_rule(['doc' => null]))['ok']));
+t('I: dispatcher routes alert_rule to its own normalizer',
+    westy_proposal_normalize(valid_alert_rule())['proposal']['kind'] === 'alert_rule');
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL > 0 ? 1 : 0);

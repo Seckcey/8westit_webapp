@@ -69,6 +69,8 @@
       pj.match_severity = prop.automation.match_severity;
       pj.cooldown_min = prop.automation.cooldown_min;
       pj.max_per_day = prop.automation.max_per_day;
+    } else if (prop.kind === 'alert_rule' && prop.alert_rule) {
+      pj.thresholds = prop.alert_rule.thresholds;
     } else {
       pj.doc = prop.doc;
     }
@@ -99,12 +101,13 @@
   function addProposalCard(prop) {
     var isSchedule = prop.kind === 'schedule';
     var isAutomation = prop.kind === 'automation';
+    var isAlertRule = prop.kind === 'alert_rule';
     var card = document.createElement('div');
     card.className = 'westy-card';
 
     card.appendChild(cardLine('westy-card-summary', prop.human_summary || ''));
     card.appendChild(cardLine('westy-card-name',
-      (isSchedule ? 'Scheduled task: ' : isAutomation ? 'Automatic fix: ' : 'Policy: ') + (prop.name || '')));
+      (isSchedule ? 'Scheduled task: ' : isAutomation ? 'Automatic fix: ' : isAlertRule ? 'Alert rule: ' : 'Policy: ') + (prop.name || '')));
     if ((isSchedule || isAutomation) && prop.script_label) {
       card.appendChild(cardLine('westy-card-scopes', 'Runs: ' + prop.script_label));
     }
@@ -116,6 +119,25 @@
         + (prop.automation.cooldown_min || 0) + '-minute cooldown';
       card.appendChild(cardLine('westy-card-scopes', when));
     }
+    if (isAlertRule && prop.alert_rule && prop.alert_rule.thresholds) {
+      // The thresholds in words (Phase 6.2c r3): which metric, the warn/page lines, the hold time.
+      var thrLabels = {
+        cpu: 'CPU', mem: 'Memory', disk_pct: 'Disk full', disk_free_gb: 'Disk free',
+        disk_health: 'Disk health', svc_running: 'Service running',
+        av_rtp_enabled: 'AV real-time protection', av_signature_age_days: 'AV signature age'
+      };
+      var thrUnits = { cpu: '%', mem: '%', disk_pct: '%', disk_free_gb: ' GB', av_signature_age_days: ' days' };
+      var opWord = function (op) { return (op === 'lt' || op === 'lte') ? 'below' : 'over'; };
+      var tks = Object.keys(prop.alert_rule.thresholds);
+      for (var ti = 0; ti < tks.length; ti++) {
+        var tk = tks[ti], tv = prop.alert_rule.thresholds[tk] || {}, parts = [];
+        if (tv.warning !== null && tv.warning !== undefined) parts.push('warn ' + opWord(tv.op) + ' ' + tv.warning + (thrUnits[tk] || ''));
+        if (tv.critical !== null && tv.critical !== undefined) parts.push('page ' + opWord(tv.op) + ' ' + tv.critical + (thrUnits[tk] || ''));
+        var tLine = (thrLabels[tk] || tk) + ': ' + parts.join(', ');
+        if (tv.for_min) tLine += ' — must hold ' + tv.for_min + ' minutes';
+        card.appendChild(cardLine('westy-card-scopes', tLine));
+      }
+    }
 
     var labels = (prop.scopes || []).map(function (s) {
       return s.label || (s.type === 'global' ? 'Every device' : s.type + ' ' + s.id);
@@ -124,6 +146,12 @@
     if (isSchedule || isAutomation) {
       // The born-OFF truth, always visible (Phase 4A.2 — a save never activates).
       card.appendChild(cardLine('westy-card-note', 'Saves turned OFF — nothing runs until you approve it and turn it on.'));
+    }
+    if (isAlertRule) {
+      // The alert-rule truths (Phase 6.2c r3): it only ALERTS, and saving starts it watching —
+      // exactly like a rule saved by hand on the Alerts page (nothing executes, ever).
+      card.appendChild(cardLine('westy-card-note', 'It only alerts — it never repairs anything.'));
+      card.appendChild(cardLine('westy-card-note', 'It starts watching as soon as you save it — turn it off or tune it anytime in Alerts → Alert rules.'));
     }
     if (isAutomation && prop.missing && prop.missing.length) {
       // Prerequisite honesty (spec §3.9): the chain this fix still needs, in plain words.
@@ -139,7 +167,7 @@
     detSum.textContent = 'The exact settings (for the curious)';
     det.appendChild(detSum);
     var pre = document.createElement('pre');
-    pre.textContent = JSON.stringify(isSchedule ? prop.schedule : isAutomation ? prop.automation : prop.doc, null, 2);
+    pre.textContent = JSON.stringify(isSchedule ? prop.schedule : isAutomation ? prop.automation : isAlertRule ? (prop.alert_rule ? prop.alert_rule.thresholds : {}) : prop.doc, null, 2);
     det.appendChild(pre);
     card.appendChild(det);
 
@@ -187,16 +215,18 @@
       cb.addEventListener('change', function () { prop.__globalConfirmed = cb.checked; approve.disabled = !cb.checked; });
     }
 
-    approve.addEventListener('click', function () { applyProposal(card, prop, (isSchedule || isAutomation) ? 'draft' : 'activate', buttons); });
+    approve.addEventListener('click', function () { applyProposal(card, prop, (isSchedule || isAutomation || isAlertRule) ? 'draft' : 'activate', buttons); });
     draft.addEventListener('click', function () { applyProposal(card, prop, 'draft', buttons); });
     discard.addEventListener('click', function () { card.remove(); addMsg('westy', 'No problem — nothing was saved.'); });
     // A saved-OFF schedule/fix IS the draft (Phase 4A.2) — a separate "Save as draft" button would
     // promise a distinction that doesn't exist. And when a fix's prerequisite chain is incomplete,
     // the one save button is honestly labeled "Save as draft" instead of "Approve & save" (spec §3.9:
-    // it can be saved, but it must never pretend it's one click from live).
+    // it can be saved, but it must never pretend it's one click from live). An alert rule likewise
+    // gets one save button: it saves exactly the way the Alerts page saves it, so there is no
+    // separate draft state to offer.
     if (isAutomation && prop.ready === false) approve.textContent = 'Save as draft';
     row.appendChild(approve);
-    if (!isSchedule && !isAutomation) row.appendChild(draft);
+    if (!isSchedule && !isAutomation && !isAlertRule) row.appendChild(draft);
     row.appendChild(discard);
     card.appendChild(row);
     log.scrollTop = log.scrollHeight;
