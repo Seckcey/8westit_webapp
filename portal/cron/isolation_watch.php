@@ -20,9 +20,10 @@
  * notifications stay in lockstep with every other alert kind). Pre-migration (no agents.isolated
  * column, SQLSTATE 42S22): logs and exits quietly — a deploy-order slip never breaks the cron.
  *
- * cPanel cron (every 5 minutes):
- *   */5 * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/isolation_watch.php >/dev/null 2>&1
+ * cPanel cron (every 5 minutes) — the schedule line lives in the // comment below because a
+ * `star-slash-5` step cannot appear inside a slash-star docblock (it closes the comment early):
  */
+// */5 * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/isolation_watch.php >/dev/null 2>&1
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') {
