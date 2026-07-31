@@ -44,9 +44,10 @@ on:
           - none
           - phase4a4_approval_table
           - phase4a8_assistant_enum
+          - phase6_1c_isolation
         default: none
       migration_confirmation:
-        description: "deploy + phase4a4 → APPLY MILEPOST PHASE4A4 MIGRATION; deploy + phase4a8 → APPLY MILEPOST PHASE4A8 MIGRATION"
+        description: "deploy + phase4a4 → APPLY MILEPOST PHASE4A4 MIGRATION; deploy + phase4a8 → APPLY MILEPOST PHASE4A8 MIGRATION; deploy + phase6_1c → APPLY MILEPOST PHASE6_1C MIGRATION"
         required: false
         type: string
       # ONE-SHOT, INCIDENT-BOUND recovery. Not a generic adoption path: the only non-'none' option resolves

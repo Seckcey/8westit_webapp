@@ -2,8 +2,9 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently two entries: the 4A.4 approval table, and the 4A.8 ENUM widen that
-# adds the 'assistant' subject kind to it). There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
+# FIXED, hardcoded allow-list (currently three entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# adds the 'assistant' subject kind to it, and the 6.1c governed-host-isolation column + action seed).
+# There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
 # database-name, or URL input anywhere: a caller may only name a pinned identifier, and every pinned value
 # (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap, target table)
 # is baked in here. Any file that does not match the pinned SHA-256/size/mode is refused.
@@ -14,7 +15,7 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifier is 'phase4a4_approval_table'. ──────────────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the three pinned below. ──────────────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
 # `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the single table
@@ -37,9 +38,22 @@ MPM_MODE_PHASE4A8="100644"
 MPM_MAX_BYTES_PHASE4A8="65536"
 MPM_TABLE_PHASE4A8="automation_approval_decisions"
 
+# Phase 6.1c: governed host isolation (portal chain). ALTERs the EXISTING agents table with the additive
+# `isolated` column (TINYINT NOT NULL DEFAULT 0) and seeds the two governed quick-action registry rows in
+# tool_actions DISABLED (is_enabled=0). Requires the agents + tool_actions tables to already exist; preserves
+# all rows, and re-applying the seed can never flip a founder's enable/disable decision. TABLE pins the
+# ALTERed table the acceptance check verifies (the seed rows are verified by the applier as part of schema_ok).
+MPM_ID_PHASE6_1C="phase6_1c_isolation"
+MPM_REPO_PATH_PHASE6_1C="portal/db/migrations/2026-07-31_phase6_1c_isolation.sql"
+MPM_FULL_SHA256_PHASE6_1C="bd70da8f6ff2d1ec7e98d6b98d845e4f1f6f47dbb5f3105853bc719e49a48824"
+MPM_EXEC_SHA256_PHASE6_1C="5585979bfd4ede17d0cd29ae6e28cec22f277cb0c4faab71801f2f2afcee260a"
+MPM_MODE_PHASE6_1C="100644"
+MPM_MAX_BYTES_PHASE6_1C="65536"
+MPM_TABLE_PHASE6_1C="agents"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -51,9 +65,12 @@ mpm_field() {
   if [[ "$id" == "$MPM_ID_PHASE4A4" ]]; then
     path="$MPM_REPO_PATH_PHASE4A4"; full="$MPM_FULL_SHA256_PHASE4A4"; esha="$MPM_EXEC_SHA256_PHASE4A4"
     mode="$MPM_MODE_PHASE4A4"; cap="$MPM_MAX_BYTES_PHASE4A4"; table="$MPM_TABLE_PHASE4A4"
-  else
+  elif [[ "$id" == "$MPM_ID_PHASE4A8" ]]; then
     path="$MPM_REPO_PATH_PHASE4A8"; full="$MPM_FULL_SHA256_PHASE4A8"; esha="$MPM_EXEC_SHA256_PHASE4A8"
     mode="$MPM_MODE_PHASE4A8"; cap="$MPM_MAX_BYTES_PHASE4A8"; table="$MPM_TABLE_PHASE4A8"
+  else
+    path="$MPM_REPO_PATH_PHASE6_1C"; full="$MPM_FULL_SHA256_PHASE6_1C"; esha="$MPM_EXEC_SHA256_PHASE6_1C"
+    mode="$MPM_MODE_PHASE6_1C"; cap="$MPM_MAX_BYTES_PHASE6_1C"; table="$MPM_TABLE_PHASE6_1C"
   fi
   case "$field" in
     path)         printf '%s\n' "$path" ;;
@@ -74,9 +91,10 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8
+  local n="$1" isdir=0 base4 base8 base61c
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
+  base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -88,7 +106,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -99,6 +117,7 @@ mpm_id_for_basename() {
   local b="${1:?basename required}"
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE4A4")" ]]; then printf '%s\n' "$MPM_ID_PHASE4A4"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE4A8")" ]]; then printf '%s\n' "$MPM_ID_PHASE4A8"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE6_1C")" ]]; then printf '%s\n' "$MPM_ID_PHASE6_1C"; return 0; fi
   return 1
 }
 
