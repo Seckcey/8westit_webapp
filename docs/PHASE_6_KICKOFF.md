@@ -173,7 +173,10 @@ failure modes (agent offline mid-isolation, portal unreachable), operator UX, ev
 first production use requires R1's exercised approval gate and runs on a dogfood device.
 
 **Design doc:** `docs/PHASE_6_1C_GOVERNED_HOST_ISOLATION.md` (2026-07-31) — founder ruled on all
-five design decisions (D1–D5) 2026-07-31; awaiting merge.
+five design decisions (D1–D5) 2026-07-31; merged #198.
+**Implementation spec:** `docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md` (2026-07-31) — awaiting founder
+approval; three sub-slices (portal chain → agent → founder-witnessed dogfood drills), with the
+no-autonomous-trigger promise pinned as a CI guard, not just prose.
 The design ships two destructive-tier governed actions (`host_isolate` / `host_isolate_lift`) on the
 existing quick-action gate, a dedicated `Milepost Isolation` firewall group (allow = portal/RT/RustDesk
 + DNS only; lift = delete the group, so byte-identical restore is provable), and an agent-side dead-man
