@@ -172,6 +172,13 @@ lock down a host (firewall: portal/RT/RustDesk only) and its reversal. Design fi
 failure modes (agent offline mid-isolation, portal unreachable), operator UX, evidence capture. The
 first production use requires R1's exercised approval gate and runs on a dogfood device.
 
+**Design doc:** `docs/PHASE_6_1C_GOVERNED_HOST_ISOLATION.md` (2026-07-31) — founder ruled on all
+five design decisions (D1–D5) 2026-07-31; awaiting merge.
+The design ships two destructive-tier governed actions (`host_isolate` / `host_isolate_lift`) on the
+existing quick-action gate, a dedicated `Milepost Isolation` firewall group (allow = portal/RT/RustDesk
++ DNS only; lift = delete the group, so byte-identical restore is provable), and an agent-side dead-man
+switch that self-LIFTS if the control channel stays lost — self-reversal reduces control, never adds it.
+
 ### 6.2 starter — vulnerability and USB visibility (sensing only)
 
 Inventory-driven visibility, honestly labeled: installed-update/CVE mapping from the existing software
