@@ -112,3 +112,32 @@ No enabling anything — ever. No Westy-initiated toggles, approvals, or runs. N
 paths around 4A.2/4A.4. No `patch_settings` through Westy. No invented scripts, metrics, or rule
 keys. No customer-visible Westy (Safe Harbor remains the boundary). No persisted chat history
 (session-only, per 6.0c).
+
+## 7. Production application record
+
+**r3 (alert rules) — COMPLETE 2026-07-31 (UTC).** Branch `feat/phase-6-2c-r3-westy-alert-rules` →
+PR **#196** (head `1cbc033`) → merged `30052bd4f7a5fd39bfdc51b08df204153b32397d` → main CI all 7
+checks green (ci-gate, Repository guards, PHP lint — which carries `portal/tests/westy_drafts_test.php`
+incl. the r3 section — ShellCheck, Real-time backend tests, Authenticode readiness, Windows agent
+build) → `deploy-production.yml` dispatch, deploy mode, exact-SHA gate
+(`expected_sha=30052bd4…`, `expected_current_sha=0eb54f6c…` read from
+`deploy-state/current.sha` before dispatch), no migration (portal code + tests only):
+
+- Deploy run **30621699988**: Validate + build ✅, Deploy over restricted SSH ✅.
+- Backup-first verified: `milepost-backup-20260731T095556Z-30052bd4f7a5fd39bfdc51b08df204153b32397d.*`
+  in `deploy-state/backups/`.
+- Post-deploy verification (read-only, on the host + over HTTPS): `current.sha` =
+  `30052bd4f7a5fd39bfdc51b08df204153b32397d`; `MP_ASSET_VER 20260731b` live in
+  `lib/render.php`; `alert_rule` present in `lib/westy.php`, `public/api/assistant_apply.php`,
+  `public/assets/js/westy.js`; `login.php` → 200; `api/assistant_chat.php` and
+  `api/assistant_apply.php` → 401 unauthenticated (fail-closed, as designed); the versioned
+  `westy.js?v=20260731b` serves the r3 plan-card code.
+- **Dogfood: pending founder session** — in the bubble as admin, "only page me when disk drops
+  under 5% on …" should render the alert-rule plan card (warn/page lines in words; "only alerts —
+  never repairs"; "starts watching on save"); Approve & save → rule visible in Alerts → Alert rules,
+  audit line `alert_rule_save … via=westy`. Evidence lands here when captured.
+
+**r1/r2 deployment context (same night, recorded here so the trail is unbroken):** r1 (#191) and
+r2 (#193, incl. the union-enum hotfix #192) were deployed ahead of r3 — deploy runs
+**30612312635** (`961f9053`) and **30614561586** (`0eb54f6c`), both success; `0eb54f6c…` was the
+verified pre-r3 production baseline above.
