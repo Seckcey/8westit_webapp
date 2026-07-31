@@ -92,6 +92,8 @@ test('the plan card shows the schedule in words, the born-OFF line, and no fake 
 test('6.2b doctrine is intact', () => {
   assert.match(LIB, /policy_validate_doc\(\$doc\)/, 'the strict validator still gates policy_doc');
   assert.ok(!LIB.includes('patch_settings'), 'patch_settings can never appear in the drafting layer');
+  assert.ok(!/'recurrence'\s*=>\s*\[[^\]]*'enum'/.test(LIB),
+    'recurrence must not carry an enum — Anthropic rejects enums on union types (field-found 2026-07-31)');
   assert.doesNotMatch(CHAT, /INSERT INTO(?!.*audit_log)/is, 'the chat endpoint stays read-only');
   const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).sort();
   assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php'],

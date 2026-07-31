@@ -120,8 +120,20 @@ t('A: doc is a nullable closed object (null when kind=schedule)',
 foreach (['script_id' => ['integer', 'null'], 'interval_min' => ['integer', 'null'], 'dow' => ['integer', 'null'], 'at_time' => ['string', 'null']] as $f => $ty) {
     t('A: schedule field "' . $f . '" is nullable in the schema', ($schema['properties']['proposal']['properties'][$f]['type'] ?? null) === $ty);
 }
-t('A: recurrence enum is interval | daily | weekly | null',
-    ($schema['properties']['proposal']['properties']['recurrence']['enum'] ?? []) === ['interval', 'daily', 'weekly', null]);
+t('A: recurrence is a nullable string WITHOUT an enum (provider-compat: union types must not carry enums — Anthropic rejects the schema, field-found 2026-07-31)',
+    ($schema['properties']['proposal']['properties']['recurrence']['type'] ?? null) === ['string', 'null']
+    && !isset($schema['properties']['proposal']['properties']['recurrence']['enum']));
+// The provider-compat rule generalized: walk the whole schema — NO union-typed node may carry an enum.
+$unionEnumOffenders = [];
+$walk = static function ($node) use (&$walk, &$unionEnumOffenders): void {
+    if (!is_array($node)) return;
+    if (isset($node['type'], $node['enum']) && is_array($node['type']) && count($node['type']) > 1) {
+        $unionEnumOffenders[] = json_encode($node['enum']);
+    }
+    foreach ($node as $child) { $walk($child); }
+};
+$walk($schema);
+t('A: no union-typed node anywhere in the schema carries an enum (the provider-compat rule)', $unionEnumOffenders === []);
 $docKeys = array_keys($schema['properties']['proposal']['properties']['doc']['properties'] ?? []);
 $authKeys = policy_admin_authorable_keys();
 sort($docKeys); sort($authKeys);
