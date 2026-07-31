@@ -113,6 +113,13 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'portal/lib/capabilities.php',
     'portal/public/agent.php',
     'portal/tests/isolation_test.php',
+    // The protected-migration machinery names the action ids to CHECK the seeded rows (audit text,
+    // applier verification, hermetic scenario stubs + fixtures) — never to fire them. Server-side,
+    // CLI-only, invoked solely by the pinned protected-migration path.
+    'tools/deploy/apply_phase6_1c_migration.php',
+    'tools/deploy/remote_migrate.sh',
+    'tools/deploy/tests/isolation_migration_fixture_tests.php',
+    'tools/deploy/tests/run_migration_scenarios.sh',
     'tests/repo/phase6_1c_isolation.test.js',
     'tests/repo/phase6_r3_capabilities.test.js',
     'docs/PHASE_6_1C_GOVERNED_HOST_ISOLATION.md',

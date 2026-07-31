@@ -39,6 +39,12 @@ bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase4a8
   || { echo "  [FAIL] could not build the 4A.8 migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
 ARCHIVE8="$PKG8/milepost-migration.tar.gz"
 
+# Phase 6.1c package (agents.isolated + disabled quick-action seed) — used by the p61c_* scenarios.
+PKG61C="$WORK/pkg61c"; mkdir -p "$PKG61C"
+bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase6_1c_isolation "$PKG61C" >/dev/null 2>&1 \
+  || { echo "  [FAIL] could not build the 6.1c migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+ARCHIVE61C="$PKG61C/milepost-migration.tar.gz"
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -84,6 +90,11 @@ run_migrate8() { # <mode> — same, for the 4A.8 package
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVE8" 2>&1)"; RC=$?
+}
+run_migrate61c() { # <mode> — same, for the 6.1c package
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVE61C" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -233,6 +244,62 @@ case "$SCEN" in
     grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "4A.8 audit did not print the plan"
     grep -q "assistant" <<<"$OUT" || fail "4A.8 audit did not describe the ENUM widen"
     [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "4A.8 audit wrote a file under the backup root"
+    finish ;;
+
+  p61c_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVE61C" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "6.1c audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "6.1c audit did not print the plan"
+    grep -q "agents" <<<"$OUT" || fail "6.1c audit did not name the ALTERed table"
+    grep -q "DISABLED" <<<"$OUT" || fail "6.1c audit did not state the seed is disabled"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "6.1c audit wrote a file under the backup root"
+    finish ;;
+
+  p61c_apply_success)
+    # 6.1c: agents exists, isolated column absent, seed rows absent (the expected pre-apply state) — the
+    # additive ALTER + disabled seed applies and succeeds with backup + receipt.
+    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":false,"schema_ok":false,"row_count":0,"mismatches":["column isolated absent","seed row host_isolate absent","seed row host_isolate_lift absent"]}' > "$STUB_INTROSPECT"
+    printf '%s' '{"action":"apply","ok":true,"table_exists":true,"column_exists":true,"schema_ok":true,"row_count":2,"mismatches":[]}' > "$STUB_APPLY"
+    run_migrate61c apply
+    (( RC == 0 )) || fail "6.1c apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "6.1c apply did not report success: $OUT"
+    grep -q "seeded disabled" <<<"$OUT" || fail "6.1c apply did not report the disabled seed: $OUT"
+    [[ -n "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "6.1c: no backup file written"
+    [[ -n "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "6.1c: no receipt written"
+    grep -q '"migrationId": "phase6_1c_isolation"' "$BK"/milepost-migration-receipt-*.json || fail "6.1c: receipt names the wrong migration id"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] || fail "6.1c: the backup credentials file was left behind"
+    finish ;;
+
+  p61c_requires_agents_table)
+    # 6.1c with NO agents table -> refuse before any backup/apply.
+    printf '%s' '{"action":"introspect","table_exists":false,"column_exists":false,"schema_ok":false,"row_count":null,"mismatches":["agents table absent"]}' > "$STUB_INTROSPECT"
+    run_migrate61c apply
+    (( RC != 0 )) || fail "6.1c should refuse when the agents table is absent"
+    grep -qi "absent" <<<"$OUT" || fail "6.1c did not report the missing agents table: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "6.1c wrote a file under the backup root despite refusing"
+    finish ;;
+
+  p61c_unexpected_existing_column)
+    # agents.isolated already present but NOT the exact pinned post-state (and no receipt) -> refuse, no
+    # backup, no apply: unexpected drift is reviewed by a human, never guessed at.
+    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":true,"schema_ok":false,"row_count":0,"mismatches":["column isolated type mismatch"]}' > "$STUB_INTROSPECT"
+    run_migrate61c apply
+    (( RC != 0 )) || fail "6.1c should refuse an unexpected existing isolated column"
+    grep -qi "already exists" <<<"$OUT" || fail "6.1c did not report the unexpected existing column: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "6.1c took a backup despite refusing"
+    finish ;;
+
+  p61c_already_applied_retry)
+    # 6.1c post-state exact + a matching receipt -> report already applied, no new backup.
+    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":true,"schema_ok":true,"row_count":2,"mismatches":[]}' > "$STUB_INTROSPECT"
+    seed_receipt phase6_1c_isolation "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase6_1c_isolation exec_sha256')"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null | wc -l | tr -d ' ')"
+    run_migrate61c apply
+    (( RC == 0 )) || fail "6.1c already-applied retry should succeed: $OUT"
+    grep -qi "ALREADY APPLIED" <<<"$OUT" || fail "6.1c did not report already-applied: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "6.1c already-applied retry created a new backup"
     finish ;;
 
   *)

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Milepost deploy — SERVER-SIDE protected migration runner (Phase 4A.4 / 4A.8).
+# Milepost deploy — SERVER-SIDE protected migration runner (Phase 4A.4 / 4A.8 / 6.1c).
 #
 #   remote_migrate.sh <audit|apply> <migration-archive.tar.gz>
 #
 # Invoked ONLY by the restricted receiver (receiver.sh) for the `milepost-migrate-audit` / `milepost-migrate`
 # commands. It applies EXACTLY ONE pinned, checksum-verified migration per package — the additive 4A.4
-# `automation_approval_decisions` table, or the 4A.8 ENUM widen adding the 'assistant' subject kind to it
-# (the package's payload basename selects the pinned id via the fixed reverse mapping in migration_lib.sh).
+# `automation_approval_decisions` table, the 4A.8 ENUM widen adding the 'assistant' subject kind to it, or
+# the 6.1c governed-host-isolation ALTER (agents.isolated) + disabled quick-action seed (the package's
+# payload basename selects the pinned id via the fixed reverse mapping in migration_lib.sh).
 # There is no arbitrary path/SQL/command/database input: the payload is verified against compiled-in pins
 # (migration_lib.sh) and the DDL is executed by the per-id PHP applier, which re-verifies the pin and
 # connects using the portal's own config.php (credentials never reach a command line, log, or receipt).
@@ -49,8 +50,10 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$CONFIG_PORTAL/config/config.php" ]] || mp_die "portal config.php not found under MP_PORTAL_ROOT"
 
 # The applier is selected per pinned migration id AFTER the package's payload basename identifies it
-# (apply_phase4a4_migration.php / apply_phase4a8_migration.php); both live beside this script.
-[[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" ]] \
+# (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php); all live
+# beside this script.
+[[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
+   && -f "$HERE/apply_phase6_1c_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -93,6 +96,7 @@ MANIFEST="$STAGING/manifests/migration-metadata.json"
 case "$MIG_ID" in
   "$MPM_ID_PHASE4A4") APPLIER="$HERE/apply_phase4a4_migration.php" ;;
   "$MPM_ID_PHASE4A8") APPLIER="$HERE/apply_phase4a8_migration.php" ;;
+  "$MPM_ID_PHASE6_1C") APPLIER="$HERE/apply_phase6_1c_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -115,6 +119,8 @@ if [[ "$MODE" == "audit" ]]; then
   mp_log "  payload      : $BASENAME (verified against pinned full + executable checksums)"
   if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
     mp_log "  action       : would ALTER $TABLE to widen subject_type with 'assistant' (requires the 4A.4 table; inserts no rows) after a verified backup"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
+    mp_log "  action       : would ALTER $TABLE to add the additive isolated column and seed tool_actions rows host_isolate/host_isolate_lift DISABLED (requires the existing agents + tool_actions tables; preserves all rows and any founder enable/disable toggle) after a verified backup"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -132,6 +138,7 @@ pre_field() { printf '%s' "$PRE_JSON" | "$MP_PHP" -r '$j=json_decode(stream_get_
 PRE_EXISTS="$(pre_field table_exists)"
 PRE_SCHEMA_OK="$(pre_field schema_ok)"
 PRE_ROWS="$(pre_field row_count)"
+PRE_COLUMN="$(pre_field column_exists)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -161,6 +168,23 @@ if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE already has the exact post-4A.8 schema and a matching receipt."
     mp_log "  receipt: $(basename "$RECEIPT")"
     exit 0
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
+  # 6.1c ALTERs the EXISTING agents table and seeds the EXISTING tool_actions table. The agents table must
+  # be present; the expected pre-apply state is "agents present, isolated column absent".
+  if [[ "$PRE_EXISTS" != "true" ]]; then
+    mp_die "REFUSED: table $TABLE is absent — the portal base schema must exist first"
+  fi
+  # Idempotent retry ONLY when the post-6.1c state is exact AND a matching receipt exists.
+  if [[ "$PRE_SCHEMA_OK" == "true" ]] && RECEIPT="$(find_matching_receipt)"; then
+    mp_log "MIGRATION ALREADY APPLIED: $TABLE.isolated is exact and both seed rows match; a matching receipt exists."
+    mp_log "  receipt: $(basename "$RECEIPT")"
+    exit 0
+  fi
+  # The column already present WITHOUT the exact pinned post-state (and no matching receipt) is unexpected
+  # drift — never guess; a human reviews.
+  if [[ "$PRE_COLUMN" == "true" ]]; then
+    mp_die "REFUSED: $TABLE.isolated already exists but does not match the pinned post-migration state with a matching receipt — manual review required"
   fi
 elif [[ "$PRE_EXISTS" == "true" ]]; then
   # 4A.4: idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.
@@ -233,6 +257,8 @@ chmod 0600 "$RECEIPT_FILE" 2>/dev/null || true
 
 if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE subject_type widened with 'assistant' (schema verified exact; ${apply_rows:-0} existing rows preserved)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE.isolated added and tool_actions seeded disabled (schema verified exact; all existing rows preserved)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi
