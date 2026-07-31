@@ -142,8 +142,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 audit($uid, null, 'policy_save', 'policy=' . $id);
                 $_SESSION['mp_flash'] = ['ok', 'Policy updated.'];
             } else {
-                db()->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
-                    ->execute([$name, $desc, json_encode($v['doc'], JSON_UNESCAPED_SLASHES), $uid]);
+                // Shared writer (Phase 6.2b): the same INSERT the Westy apply endpoint uses — one
+                // behavior, two front doors. $v['doc'] is already validator-normalized above.
+                policy_admin_create($name, $desc, $v['doc'], $uid);
                 audit($uid, null, 'policy_save', 'policy=new name=' . $name);
                 $_SESSION['mp_flash'] = ['ok', 'Policy created. Assign it to a scope to make it apply.'];
             }
@@ -185,31 +186,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $scopeType = (string)($_POST['scope_type'] ?? '');
             $scopeId   = (int)($_POST['scope_id'] ?? 0);
             $priority  = max(0, min(10000, (int)($_POST['priority'] ?? 100)));
-            if (!in_array($scopeType, policy_admin_scope_types(), true)) {
-                $_SESSION['mp_flash'] = ['err', 'Pick a valid scope.']; pol_redirect('assignments');
-            }
-            $pc = db()->prepare('SELECT id FROM policies WHERE id = ?'); $pc->execute([$policyId]);
-            if (!$pc->fetch()) { $_SESSION['mp_flash'] = ['err', 'Unknown policy.']; pol_redirect('assignments'); }
-            if ($scopeType === 'global') {
-                $scopeId = 0;
-                // MySQL treats each NULL scope_id as distinct, so uq_assign does NOT block duplicate
-                // global rows — guard it in the app so a policy can't be assigned globally twice.
-                $dup = db()->prepare('SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = \'global\'');
-                $dup->execute([$policyId]);
-                if ($dup->fetch()) { $_SESSION['mp_flash'] = ['err', 'That policy is already assigned globally.']; pol_redirect('assignments'); }
-            } else {
-                // device-scope existence excludes archived agents (consistency with member_set).
-                $tables = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'];
-                $where = $scopeType === 'device' ? ' WHERE id = ? AND is_archived = 0' : ' WHERE id = ?';
-                $sc = db()->prepare('SELECT id FROM ' . $tables[$scopeType] . $where);
-                $sc->execute([$scopeId]);
-                if ($scopeId <= 0 || !$sc->fetch()) {
-                    $_SESSION['mp_flash'] = ['err', 'That scope does not exist.']; pol_redirect('assignments');
-                }
-            }
-            db()->prepare('INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,1)')
-                ->execute([$policyId, $scopeType, $scopeType === 'global' ? null : $scopeId, $priority]);
-            policy_refresh_scope_etags($scopeType, $scopeType === 'global' ? null : $scopeId);
+            // Shared writer (Phase 6.2b): the same checks + INSERT + etag refresh the Westy apply
+            // endpoint uses — one behavior, two front doors, one set of plain refusals.
+            $r = policy_admin_assign($policyId, $scopeType, $scopeType === 'global' ? null : $scopeId, $priority);
+            if (empty($r['ok'])) { $_SESSION['mp_flash'] = ['err', (string)$r['error']]; pol_redirect('assignments'); }
             audit($uid, null, 'policy_assign_add', 'policy=' . $policyId . ' scope=' . $scopeType . ':' . ($scopeType === 'global' ? '' : $scopeId));
             $_SESSION['mp_flash'] = ['ok', 'Policy assigned.'];
             pol_redirect('assignments');

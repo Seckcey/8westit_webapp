@@ -231,3 +231,62 @@ function policy_refresh_scope_rows(array $rows): int
     foreach (array_keys($ids) as $aid) refresh_agent_policy_etag((int)$aid);
     return count($ids);
 }
+
+/* ── Phase 6.2b — SHARED writers (one behavior, two front doors) ─────────────────────────────────
+   policies.php (the admin page) and api/assistant_apply.php (the Westy approval click) MUST persist
+   policies and assignments through these two functions — never a parallel write path. Westy drafts;
+   a human approves; these write. */
+
+/**
+ * Shared policy CREATE. $validatedDoc must ALREADY be validator-normalized output
+ * (policy_validate_doc()['doc']) — callers never pass raw input, and this function never re-validates
+ * (validation is the caller's gate, exactly as on the Policies page). Returns the new policy id.
+ */
+function policy_admin_create(string $name, string $desc, array $validatedDoc, int $uid): int
+{
+    $name = mb_substr(trim($name), 0, 128);
+    $desc = mb_substr(trim($desc), 0, 255);
+    db()->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
+        ->execute([$name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
+    return (int)db()->lastInsertId();
+}
+
+/**
+ * Shared assignment ADD — the exact checks the Policies page has always enforced (valid scope type,
+ * existing policy, existing scope target, single global row guarded in-app, archived devices
+ * excluded), then the INSERT (enabled) + scoped etag refresh. Returns ['ok'=>true] or
+ * ['ok'=>false,'error'=>plainMessage] — the same plain refusals the page flashes, so every front
+ * door speaks one language.
+ */
+function policy_admin_assign(int $policyId, string $scopeType, ?int $scopeId, int $priority = 100): array
+{
+    $priority = max(0, min(10000, $priority));
+    if (!in_array($scopeType, policy_admin_scope_types(), true)) {
+        return ['ok' => false, 'error' => 'Pick a valid scope.'];
+    }
+    $pc = db()->prepare('SELECT id FROM policies WHERE id = ?');
+    $pc->execute([$policyId]);
+    if (!$pc->fetch()) return ['ok' => false, 'error' => 'Unknown policy.'];
+    if ($scopeType === 'global') {
+        $scopeId = null;
+        // MySQL treats each NULL scope_id as distinct, so uq_assign does NOT block duplicate
+        // global rows — guard it in the app so a policy can't be assigned globally twice.
+        $dup = db()->prepare("SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global'");
+        $dup->execute([$policyId]);
+        if ($dup->fetch()) return ['ok' => false, 'error' => 'That policy is already assigned globally.'];
+    } else {
+        $scopeId = (int)$scopeId;
+        // device-scope existence excludes archived agents (consistency with member_set).
+        $tables = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'];
+        $where = $scopeType === 'device' ? ' WHERE id = ? AND is_archived = 0' : ' WHERE id = ?';
+        $sc = db()->prepare('SELECT id FROM ' . $tables[$scopeType] . $where);
+        $sc->execute([$scopeId]);
+        if ($scopeId <= 0 || !$sc->fetch()) {
+            return ['ok' => false, 'error' => 'That scope does not exist.'];
+        }
+    }
+    db()->prepare('INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,1)')
+        ->execute([$policyId, $scopeType, $scopeId, $priority]);
+    policy_refresh_scope_etags($scopeType, $scopeId);
+    return ['ok' => true];
+}

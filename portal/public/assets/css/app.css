@@ -696,3 +696,16 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .mp-guide-x{position:absolute;top:10px;right:10px;font-size:14px;font-weight:700;line-height:1;padding:6px 9px;border-radius:8px;background:var(--surface-2);color:var(--ink);text-decoration:none;border:1px solid var(--line)}
 .mp-guide-x:hover{background:var(--surface-hover)}
 .mp-guide .card-head h3{padding-right:34px}
+
+/* ── Phase 6.2b: Westy plan card (policy drafts a human approves) ────────────── */
+#westy-panel .westy-card { margin: 8px 12px; padding: 10px 12px; border: 1px solid var(--border, #d7dee8); border-radius: 10px; background: var(--panel, #fff); font-size: 13px; line-height: 1.45; }
+#westy-panel .westy-card-summary { font-weight: 600; margin-bottom: 6px; }
+#westy-panel .westy-card-name,
+#westy-panel .westy-card-scopes { color: var(--muted, #526071); margin-bottom: 2px; }
+#westy-panel .westy-card-details summary { cursor: pointer; color: var(--muted, #526071); }
+#westy-panel .westy-card-details pre { margin: 6px 0 0; padding: 8px; background: rgba(0,0,0,.04); border-radius: 6px; font-size: 12px; overflow-x: auto; }
+#westy-panel .westy-card-note { margin-top: 8px; color: var(--muted, #526071); }
+#westy-panel .westy-card-blocked { border-color: #d99a2b; }
+#westy-panel .westy-card-global { margin-top: 8px; font-weight: 700; color: #b42318; }
+#westy-panel .westy-card-global-check { display: block; margin-top: 4px; color: #b42318; }
+#westy-panel .westy-card-actions { display: flex; gap: 8px; margin-top: 10px; }

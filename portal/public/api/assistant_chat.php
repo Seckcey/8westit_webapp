@@ -81,7 +81,18 @@ if ($hist) {
     $userTurn = "Earlier in this chat:\n" . implode("\n", $lines) . "\n\nCurrent question: " . $msg;
 }
 
-$r = ai_provider_complete(westy_chat_system_prompt(), $userTurn, westy_chat_schema());
+// Phase 6.2b: seed the drafting grounding with the REAL scope inventory (read-only, capped) so a
+// proposal can only name real devices/groups/sites. Failure degrades to an empty inventory — Westy
+// then answers without proposing rather than proposing against invented targets.
+$inv = ['sites' => [], 'groups' => [], 'devices' => []];
+try {
+    $inv['sites']   = db()->query('SELECT id, name FROM sites ORDER BY name LIMIT 150')->fetchAll();
+    $inv['groups']  = db()->query('SELECT id, name FROM device_groups ORDER BY name LIMIT 150')->fetchAll();
+    $inv['devices'] = db()->query("SELECT id, COALESCE(NULLIF(display_name, ''), hostname) AS name FROM agents WHERE is_archived = 0 ORDER BY name LIMIT 150")->fetchAll();
+} catch (Throwable $e) { $inv = ['sites' => [], 'groups' => [], 'devices' => []]; }
+
+$sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);
+$r = ai_provider_complete($sys, $userTurn, westy_chat_schema());
 if (empty($r['ok'])) {
     audit($uid, null, 'assistant_chat', 'error: provider call failed');
     json_err('Westy is unavailable right now — try again in a minute.', 502);
@@ -92,6 +103,34 @@ if ($reply === '') {
     json_err('Westy came back speechless — try rephrasing the question.', 502);
 }
 
-// Bounded audit: lengths only, never the message body.
-audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len=' . mb_strlen($reply));
-json_out(['ok' => true, 'reply' => $reply]);
+// Phase 6.2b: an optional policy-draft proposal rides the reply. It is validated HERE, server-side,
+// before it is ever shown as approvable — the strict policy validator is the single final gate, and
+// scope existence is re-checked against the DB. The browser receives only the normalized result.
+$proposalOut = null;
+$rawProp = $r['data']['proposal'] ?? null;
+if (is_array($rawProp)) {
+    if (!function_exists('policy_validate_doc')) require_once __DIR__ . '/../../lib/policy_admin.php';
+    $norm = westy_proposal_normalize($rawProp);
+    if (!empty($norm['ok'])) {
+        $res  = westy_proposal_resolve_scopes($norm['proposal']['scopes']);
+        $safe = !empty($norm['approvable']);
+        $err  = $safe ? null : (string)$norm['error'];
+        if ($safe && empty($res['ok'])) { $safe = false; $err = (string)$res['error']; }
+        $proposalOut = [
+            'kind'          => 'policy_doc',
+            'name'          => $norm['proposal']['name'],
+            'description'   => $norm['proposal']['description'],
+            'human_summary' => $norm['proposal']['human_summary'],
+            'doc'           => $norm['proposal']['doc'],
+            'scopes'        => !empty($res['ok']) ? $res['scopes'] : $norm['proposal']['scopes'],
+            'approvable'    => $safe,
+            'can_apply'     => ($role === 'admin'),   // policy authoring is admin-only (mirrors policies.php)
+            'error'         => $err,
+        ];
+    }
+}
+
+// Bounded audit: lengths + proposal metadata only, never the message body.
+audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len=' . mb_strlen($reply)
+    . ($proposalOut !== null ? ' proposal=policy_doc approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : ''));
+json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut]);
