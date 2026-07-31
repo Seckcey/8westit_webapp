@@ -7,8 +7,9 @@
  *
  *   1. the endpoint exists and is session-authed, POST-only, CSRF-checked, internal-roles-only, and
  *      gated on the Assistant's version-bound approval BEFORE any provider invocation;
- *   2. Westy advises, never acts: the bubble JS makes exactly ONE network call (api/assistant_chat.php)
- *      and the endpoint performs exactly ONE mutating write — a bounded audit row that records message
+ *   2. Westy advises, never acts on its own: the bubble JS calls ONLY api/assistant_chat.php and —
+ *      since 6.2b — api/assistant_apply.php, and ONLY from the human's own approval click; the chat
+ *      endpoint performs exactly ONE mutating write — a bounded audit row that records message
  *      LENGTHS, never content;
  *   3. no secrets: nothing in the shipped browser assets mentions API keys, and the endpoint pulls the
  *      provider only through lib/ai.php;
@@ -41,9 +42,10 @@ test('endpoint discipline: auth, POST-only, CSRF, internal roles, gate before pr
     'the gate must run BEFORE any provider invocation');
 });
 
-test('advise-never-act: one network call from the browser, one bounded write on the server', () => {
-  const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  assert.deepEqual(fetches, ['api/assistant_chat.php'], 'the bubble JS calls only the chat endpoint');
+test('advise-never-act: the browser calls only chat + the human-click apply; the server writes one bounded audit row', () => {
+  const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).sort();
+  assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php'],
+    'the bubble JS calls only the chat endpoint and the human-click apply endpoint (6.2b)');
   const audits = [...EP.matchAll(/audit\(\$uid, null, 'assistant_chat', '([^']*)'/g)].map((m) => m[1]);
   assert.ok(audits.length >= 1, 'chat exchanges are audited');
   for (const d of audits) {
@@ -57,7 +59,8 @@ test('no secrets in browser assets; provider only via lib/ai.php', () => {
     assert.doesNotMatch(asset, /sk-[a-zA-Z0-9]/, 'no key material in shipped code');
     assert.doesNotMatch(asset, /api[_-]?key/i, 'no key handling in browser-visible code');
   }
-  assert.match(EP, /ai_provider_complete\(westy_chat_system_prompt\(\)/, 'provider reached only through lib/ai.php');
+  assert.match(EP, /ai_provider_complete\(\$sys, \$userTurn, westy_chat_schema\(\)\)/, 'provider reached only through lib/ai.php (grounded 6.2b prompt)');
+  assert.match(EP, /westy_chat_system_prompt\(\) \. westy_drafts_grounding\(\$inv\)/, 'the grounded prompt is built from the real inventory');
   assert.doesNotMatch(EP, /curl|file_get_contents\(['"]http/, 'the endpoint never talks to the provider directly');
 });
 

@@ -307,6 +307,15 @@ jobs:
           set -euo pipefail
           php portal/tests/westy_chat_test.php
 
+      # Phase 6.2b: Westy Drafts — the proposal schema mirrors the authorable allowlist, grounding
+      # names the REAL inventory, and the strict validator is the single final gate. DB-free
+      # (private fixture tree; unreachable config).
+      - name: Run Westy Drafts tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/westy_drafts_test.php
+
       # Phase 6.1a: AV/EDR posture sensor — tolerant serve/strict authoring lockstep, DEFAULT-OFF
       # by omission, the two default alert rules, the capability registry row, and the agent-facing
       # etag behavior. DB-free (private fixture tree; unreachable config).

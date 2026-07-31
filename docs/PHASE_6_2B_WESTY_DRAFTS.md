@@ -1,7 +1,8 @@
 # Phase 6.2b — Westy Drafts: Westy writes, humans approve (spec)
 
-Status: **SPEC — awaiting founder review.** Builds on `docs/PHASE_6_2_WESTY_CHAT_BUBBLE.md` (the
-bubble, 6.0c) and the founder directive of 2026-07-30: *"No human, outside of a software developer,
+Status: **APPROVED + IMPLEMENTED 2026-07-30** — founder directive ("build it right away; integrating
+Westy as much as possible is a key feature"). The implementation rides the PR that carries this line.
+Builds on `docs/PHASE_6_2_WESTY_CHAT_BUBBLE.md` (the bubble, 6.0c) and the founder directive of 2026-07-30: *"No human, outside of a software developer,
 will know what `{"sensor_av_posture": ...}` is. We need Westy to be generating the policies, not a
 human. Human can approve but Westy needs to be writing the JSON."*
 

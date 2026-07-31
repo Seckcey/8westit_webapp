@@ -87,7 +87,8 @@ new endpoint file that is not added here — or that matches no known auth class
 |---|---|---|
 | `alerts_action.php` | session-json-action | Alert acknowledge/close. |
 | `assistant_action.php` | session-json-action | AI assistant actions (gated by `ai.enabled`). |
-| `api/assistant_chat.php` | session-json-action | Westy chat bubble — advise-only Q&A (internal roles; Assistant approval-gated; bounded audit, lengths only). |
+| `api/assistant_chat.php` | session-json-action | Westy chat bubble — advise-only Q&A + optional validated policy-draft card (internal roles; Assistant approval-gated; bounded audit, lengths only). |
+| `api/assistant_apply.php` | session-json-action | Westy Drafts apply — the human approval click that persists a twice-validated policy proposal through the shared policy writers (admin-only; CSRF; confirm_global for fleet scope; audits via=westy). |
 | `patches_action.php` | session-json-action | Patch rollout + patch-policy mutations (admin-checked in-file). |
 | `terminal_action.php` | session-json-action | Live terminal enqueue/poll (admin + `terminal.enabled`, checked in-file). |
 | `tools_action.php` | session-json-action | Governed quick-action invocation (tier/role gates in `lib/tools.php`). |

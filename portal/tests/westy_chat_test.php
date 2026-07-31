@@ -33,14 +33,16 @@ function t(string $name, bool $cond): void
     else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
-/* ── 1. Schema contract: exactly {reply: string}, closed object. ─────────────────────────────── */
+/* ── 1. Schema contract: {reply: string, proposal: nullable object}, closed. (6.2b: the proposal's
+   own contract — doc keys == the authorable allowlist — is pinned exhaustively in westy_drafts_test.) ── */
 $schema = westy_chat_schema();
-t('A: schema is a closed object requiring only reply:string',
+t('A: schema is a closed object requiring reply:string + the nullable proposal',
     ($schema['type'] ?? '') === 'object'
     && ($schema['additionalProperties'] ?? null) === false
-    && ($schema['required'] ?? []) === ['reply']
+    && ($schema['required'] ?? []) === ['reply', 'proposal']
     && ($schema['properties']['reply']['type'] ?? '') === 'string'
-    && count($schema['properties'] ?? []) === 1);
+    && ($schema['properties']['proposal']['type'] ?? null) === ['object', 'null']
+    && count($schema['properties'] ?? []) === 2);
 
 /* ── 2. Grounding: the prompt names REAL UI surfaces and carries the constitution. ───────────── */
 $p = westy_chat_system_prompt();
