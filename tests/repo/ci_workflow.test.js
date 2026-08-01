@@ -719,7 +719,7 @@ test('the required test commands are actually present', () => {
     ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
-    ['all 342 assertions', /ALL 342 ASSERTIONS PASSED/],
+    ['all 354 assertions', /ALL 354 ASSERTIONS PASSED/],
   ];
   const missing = REQUIRED.filter(([, re]) => !re.test(CODE)).map(([n]) => n);
   assert.deepEqual(missing, [], 'Required CI command(s) missing: ' + missing.join(', '));

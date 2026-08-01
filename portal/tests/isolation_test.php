@@ -116,9 +116,12 @@ t('M: state rejects everything else (absent/garbage => null => CASE guard keeps 
     mp_isolation_sanitize_state(null) === null && mp_isolation_sanitize_state(2) === null
     && mp_isolation_sanitize_state('yes') === null && mp_isolation_sanitize_state('') === null
     && mp_isolation_sanitize_state([]) === null);
-t('N: events whitelist exactly the two documented kinds',
+t('N: events whitelist the documented kinds (the two originals + the three i4 self-lift safeguards)',
     mp_isolation_sanitize_event('self_lift_deadman') === 'self_lift_deadman'
-    && mp_isolation_sanitize_event('lift_external') === 'lift_external');
+    && mp_isolation_sanitize_event('lift_external') === 'lift_external'
+    && mp_isolation_sanitize_event('self_lift_unreportable') === 'self_lift_unreportable'
+    && mp_isolation_sanitize_event('self_lift_apply_wedged') === 'self_lift_apply_wedged'
+    && mp_isolation_sanitize_event('self_lift_orphan_rules') === 'self_lift_orphan_rules');
 t('O: invented/oversized/non-string events are dropped',
     mp_isolation_sanitize_event('self_destruct') === null && mp_isolation_sanitize_event('') === null
     && mp_isolation_sanitize_event(42) === null && mp_isolation_sanitize_event(null) === null
@@ -187,6 +190,28 @@ t('AE: the badge NEVER claims safe/clean/contained (the false-comfort rule)',
     $full !== null && !preg_match('/\b(safe|clean|contained)\b/i', $full['label'] . ' ' . $full['title']));
 $badJson = mp_isolation_badge(1, ['requested_by' => 'frankie', 'params_json' => '{broken']);
 t('AF: a corrupt params_json degrades to no-reason (never fatal)', $badJson !== null && !str_contains($badJson['title'], 'Reason:'));
+
+/* ── 7. i4 take-five repairs (2026-08-01): the three new self-lift safeguards page CRITICAL. ──── */
+t('AG: all three i4 self-lift kinds map to the shared self-lift rule (one latched alert per device)',
+    mp_isolation_event_alert('self_lift_unreportable')['rule_key'] === 'host_isolation_self_lift'
+    && mp_isolation_event_alert('self_lift_apply_wedged')['rule_key'] === 'host_isolation_self_lift'
+    && mp_isolation_event_alert('self_lift_orphan_rules')['rule_key'] === 'host_isolation_self_lift');
+t('AH: each i4 spec names its mechanism honestly (no false comfort, no guessing)',
+    str_contains(mp_isolation_event_alert('self_lift_unreportable')['msg'], 'could not report')
+    && str_contains(mp_isolation_event_alert('self_lift_apply_wedged')['msg'], 'wedged')
+    && str_contains(mp_isolation_event_alert('self_lift_orphan_rules')['msg'], 'fail-open')
+    && mp_isolation_event_alert('self_lift_unreportable')['audit_detail'] === 'mechanism=unreportable'
+    && mp_isolation_event_alert('self_lift_apply_wedged')['audit_detail'] === 'mechanism=apply_wedged'
+    && mp_isolation_event_alert('self_lift_orphan_rules')['audit_detail'] === 'mechanism=orphan_rules');
+
+$pdo = $reset();
+$pdo->fetchQueue = [false];   // no active alert
+isolation_record_event($pdo, 7, 'self_lift_unreportable', '2026-08-01 19:35:00');
+$c = $GLOBALS['calls'];
+t('AI: an unreportable self-lift opens CRITICAL with the full choreography + mechanism audit',
+    ($c[0] ?? null) !== null && $c[0][0] === 'insert' && $c[0][2] === 'host_isolation_self_lift' && $c[0][5] === 'critical'
+    && ($c[1] ?? null) === ['enqueue', 555, 'open']
+    && ($c[3] ?? null) === ['audit', null, 7, 'host_isolation_self_lift', 'mechanism=unreportable']);
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL ? 1 : 0);

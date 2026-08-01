@@ -97,6 +97,15 @@ namespace EightWest.Agent
         // in IsolationManager; the Worker only gathers the management plane from its own config,
         // runs the maintenance cadence, and reports state on the heartbeat.
         private DateTime _lastIsoReconcile = DateTime.MinValue;
+        // i4 (take-five repair): in-memory apply-watchdog arming. Set BEFORE IsolationManager.Apply
+        // runs and cleared when it returns — a wedged apply (an unbounded wait anywhere in the
+        // firewall COM shell) must never leave live rules without a watchdog. The dead-man-armed
+        // case of a COMPLETED apply is the persisted _state.Isolated; this covers the in-flight
+        // case. In-memory is correct: a process death wipes it, and the startup orphan sweep
+        // (fail-open) removes whatever the dead process left behind.
+        private volatile bool _isolationApplyInFlight = false;
+        private DateTime _isolationApplyStartedUtc = DateTime.MinValue;
+        private DateTime _lastOrphanCheck = DateTime.MinValue;
 
         // --- Milepost real-time (Phase 1) ---
         private RealtimeClient _rt;
@@ -862,7 +871,17 @@ namespace EightWest.Agent
                             new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
                             { ["job_id"] = jobId, ["status"] = ir.Success ? "done" : "error", ["exit_code"] = ir.ExitCode, ["output"] = ir.Output });
                         }
-                        catch (Exception ex) { Log.Warn(itype + " result report failed: " + ex.Message); }
+                        catch (Exception ex)
+                        {
+                            Log.Warn(itype + " result report failed: " + ex.Message);
+                            // i4 (take-five repair): an unreportable isolation must not persist —
+                            // bounded confirm, else self-lift (report-or-rollback, design §6.5).
+                            if (itype == "host_isolate" && ir.Success)
+                            {
+                                try { ConfirmIsolationOrLift(); }
+                                catch (Exception cex) { Log.Warn("confirm-isolation error: " + cex.Message); }
+                            }
+                        }
                     })
                     { IsBackground = true, Name = "IsolationOp" }.Start();
                     Log.Info($"{type} job {id} started (background thread).");
@@ -958,8 +977,14 @@ namespace EightWest.Agent
             var reason = IsolationManager.ParseReason(payload);   // audit text ONLY — never instructions
             string receipt;
             bool ok;
+            // i4 (take-five repair): ARM THE WATCHDOG BEFORE THE FIRST FIREWALL CALL. If anything
+            // in the apply wedges, IsolationMaintenance self-lifts at the D1 window even though
+            // _state.Isolated was never set — live rules can never outlive their watchdog again.
+            _isolationApplyStartedUtc = DateTime.UtcNow;
+            _isolationApplyInFlight = true;
             try { ok = IsolationManager.Apply(ManagementPlaneEndpoints(), out receipt); }
             catch (Exception ex) { ok = false; receipt = "apply error: " + ex.Message; }
+            finally { _isolationApplyInFlight = false; }
 
             if (!ok)
             {
@@ -1023,7 +1048,51 @@ namespace EightWest.Agent
         /// </summary>
         private void IsolationMaintenance(bool portalContactThisCycle)
         {
-            if (!_state.Isolated) return;
+            if (!_state.Isolated)
+            {
+                // i4 (take-five repair) — the two not-isolated failure modes, both fail OPEN
+                // (connectivity beats containment when state and reality disagree):
+                //
+                // (a) WEDGED APPLY: an apply in flight older than the D1 window. The rules may
+                //     be live with no persisted state behind them — self-lift and report.
+                if (_isolationApplyInFlight
+                    && DateTime.UtcNow - _isolationApplyStartedUtc >= TimeSpan.FromMinutes(IsolationManager.DeadManWindowMinutes))
+                {
+                    string wreceipt;
+                    try { IsolationManager.Remove(out wreceipt); }
+                    catch (Exception ex) { wreceipt = "remove error: " + ex.Message; }
+                    _isolationApplyInFlight = false;
+                    _state.IsolationEvent = "self_lift_apply_wedged";
+                    SaveStateQuiet();
+                    Log.Warn("Isolation apply WEDGED past the " + IsolationManager.DeadManWindowMinutes
+                           + "-minute window; self-lift (" + wreceipt + "). Reporting self_lift_apply_wedged.");
+                    PushHeartbeatQuiet();
+                    return;
+                }
+                //
+                // (b) ORPHANED RULES: the group exists but no state and no apply says it should
+                //     (crash/kill mid-apply, state wipe, tamper-by-creation). Swept at startup
+                //     and on a slow cadence; two agreeing sightings required because
+                //     GroupPresent answers TRUE on a COM hiccup (right for the tamper watch,
+                //     wrong for fail-open removal).
+                var onow = DateTime.UtcNow;
+                if ((onow - _lastOrphanCheck).TotalMinutes >= IsolationManager.OrphanCheckMinutes)
+                {
+                    _lastOrphanCheck = onow;
+                    if (OrphanedRulesPresent())
+                    {
+                        string oreceipt;
+                        try { IsolationManager.Remove(out oreceipt); }
+                        catch (Exception ex) { oreceipt = "remove error: " + ex.Message; }
+                        _state.IsolationEvent = "self_lift_orphan_rules";
+                        SaveStateQuiet();
+                        Log.Warn("Orphaned isolation rules found with NO matching state (crash/tamper). Removed fail-open ("
+                               + oreceipt + "). Reporting self_lift_orphan_rules.");
+                        PushHeartbeatQuiet();
+                    }
+                }
+                return;
+            }
             var now = DateTime.UtcNow;
 
             // Contact ledger (D1 clock inputs), persisted.
@@ -1094,6 +1163,45 @@ namespace EightWest.Agent
             }
 
             if (ledgerChanged) SaveStateQuiet();
+        }
+
+        /// <summary>
+        /// Fail-open orphan detector (i4): GroupPresent answers TRUE on a COM hiccup by design
+        /// (a flaky firewall API must never fabricate a tamper signal) — but for fail-OPEN
+        /// removal that bias is wrong, so require two agreeing sightings a few seconds apart.
+        /// </summary>
+        private bool OrphanedRulesPresent()
+        {
+            if (!IsolationManager.GroupPresent()) return false;
+            Thread.Sleep(TimeSpan.FromSeconds(3));
+            return IsolationManager.GroupPresent();
+        }
+
+        /// <summary>
+        /// REPORT-OR-ROLLBACK (i4 take-five repair): a host_isolate apply succeeded but the
+        /// receipt could not reach the portal. Give the channel one bounded chance (15 s + one
+        /// heartbeat); if the portal is still unreachable the isolation ROLLS ITSELF BACK — a
+        /// host we cannot talk to is never left isolated (the D1 philosophy, applied to the
+        /// commit boundary). The apply's own §6.5 post-write probes make this rare; this is the
+        /// end-to-end backstop for "probes passed but the real channel is dead". Runs on the
+        /// IsolationOp background thread; bounded at well under the D1 window.
+        /// </summary>
+        private void ConfirmIsolationOrLift()
+        {
+            if (!_state.Isolated) return;
+            Thread.Sleep(TimeSpan.FromSeconds(15));
+            try { Heartbeat(); return; }   // the channel is alive: keep isolation; the receipt rides a later contact
+            catch { }
+            string receipt;
+            try { IsolationManager.Remove(out receipt); }
+            catch (Exception ex) { receipt = "remove error: " + ex.Message; }
+            _state.Isolated = false;
+            _state.IsolationSinceUtc = "";
+            _state.IsolationEvent = "self_lift_unreportable";
+            SaveStateQuiet();
+            Log.Warn("Isolation SELF-LIFT (unreportable): the portal stayed unreachable after a successful apply ("
+                   + receipt + "). Reporting self_lift_unreportable.");
+            PushHeartbeatQuiet();
         }
 
         private void SendInventory()

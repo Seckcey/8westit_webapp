@@ -90,8 +90,9 @@ function mp_isolation_sanitize_state($v): ?int
 }
 
 /**
- * Sanitize the agent-reported isolation transition event. Only the two documented kinds pass;
- * anything else (including invented strings) is dropped — the portal acts ONLY on known events.
+ * Sanitize the agent-reported isolation transition event. Only the documented kinds pass
+ * (the two original plus the three i4 self-lift safeguards); anything else (including invented
+ * strings) is dropped — the portal acts ONLY on known events.
  *
  * @param mixed $v raw $in['isolation_event']
  */
@@ -99,7 +100,11 @@ function mp_isolation_sanitize_event($v): ?string
 {
     if (!is_string($v)) return null;
     $t = trim(mb_substr($v, 0, 40));
-    return in_array($t, ['self_lift_deadman', 'lift_external'], true) ? $t : null;
+    // i4 (2026-08-01): the take-five repairs added three self-lift kinds — report-or-rollback,
+    // wedged-apply watchdog, orphan fail-open sweep. All are agent-initiated LIFTS (control only
+    // ever reduced), so all pass the same closed world.
+    return in_array($t, ['self_lift_deadman', 'lift_external',
+        'self_lift_unreportable', 'self_lift_apply_wedged', 'self_lift_orphan_rules'], true) ? $t : null;
 }
 
 /** The founder-ruled silence window (D5): three consecutive 5-minute reporting windows. */
@@ -123,7 +128,7 @@ function mp_isolation_silent(?string $lastSeenAt, int $nowTs, int $silentSecs = 
 
 /**
  * The alert spec for an agent-reported isolation event, or null for unknown events.
- * Both kinds are CRITICAL and LATCHED (one active alert per device per kind; human-resolved —
+ * All kinds are CRITICAL and LATCHED (one active alert per device per kind; human-resolved —
  * the canary-trip latch doctrine: a self-lift does not "heal", and an external removal must be
  * explained by a human, not auto-forgotten).
  */
@@ -143,6 +148,30 @@ function mp_isolation_event_alert(string $event): ?array
                 'msg'           => 'Isolation removed outside the portal — the documented break-glass (local admin deleted the rule group) and tampering produce this SAME signal, honestly. Confirm which.',
                 'audit_action'  => 'host_isolation_lift_external',
                 'audit_detail'  => 'source=agent_verify',
+            ];
+        // i4 (take-five repairs, 2026-08-01): three more agent-initiated self-lifts. SAME rule_key
+        // as the dead-man — the latch is "one active self-lift alert per device" regardless of
+        // which safeguard fired; the message names the exact mechanism so the human can tell.
+        case 'self_lift_unreportable':
+            return [
+                'rule_key'      => 'host_isolation_self_lift',
+                'msg'           => 'Isolation self-lifted — the apply succeeded but the agent could not report it to the portal (report-or-rollback safeguard). The device let itself out rather than stay dark; verify the channel.',
+                'audit_action'  => 'host_isolation_self_lift',
+                'audit_detail'  => 'mechanism=unreportable',
+            ];
+        case 'self_lift_apply_wedged':
+            return [
+                'rule_key'      => 'host_isolation_self_lift',
+                'msg'           => 'Isolation self-lifted — the apply wedged past the 15-minute watchdog window with rules possibly live (apply-watchdog safeguard). The device let itself out; investigate the wedge.',
+                'audit_action'  => 'host_isolation_self_lift',
+                'audit_detail'  => 'mechanism=apply_wedged',
+            ];
+        case 'self_lift_orphan_rules':
+            return [
+                'rule_key'      => 'host_isolation_self_lift',
+                'msg'           => 'Orphaned isolation rules removed fail-open — the rule group existed with no matching agent state (crash mid-apply, state wipe, or tamper-by-creation). Connectivity beats containment when state and reality disagree; confirm which.',
+                'audit_action'  => 'host_isolation_self_lift',
+                'audit_detail'  => 'mechanism=orphan_rules',
             ];
     }
     return null;

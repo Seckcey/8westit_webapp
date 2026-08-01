@@ -111,6 +111,16 @@ dotnet build $proj -c $Configuration --nologo
 $agentExe = Join-Path $binDir "EightWestAgent.exe"
 if (-not (Test-Path $agentExe)) { throw "Agent build output missing." }
 
+# MSI package version = the REAL agent version (4-part). Load-bearing since 2026-08-01: without
+# it every build shipped Version=1.8.0.0 with a fresh ProductCode, so MajorUpgrade never matched
+# and Add/Remove Programs stacked a new "Milepost Agent" entry on every auto-update. With the
+# version stamped, the next update sweeps every stale entry in one major-upgrade pass.
+$ver = (Get-Item $agentExe).VersionInfo.ProductVersion
+$ver = (($ver -split '\+')[0]).Trim()
+$msiVer = $ver
+if (($msiVer -split '\.').Count -eq 3) { $msiVer += '.0' }
+if ($msiVer -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Agent version '$ver' cannot be stamped into the MSI (need numeric x.y.z[.w])." }
+
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 # -- STEP: sign the first-party executable BEFORE packaging (so the MSI packages the signed exe). --
@@ -154,9 +164,9 @@ foreach ($v in $variants) {
   $msi = Join-Path $outDir "agent-template-$v.msi"
   Write-Host "==> Building $v template" -ForegroundColor Cyan
   if ($v -eq 'full') {
-    wix build $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" -b "$binDir" -b "$instDir" -o $msi
+    wix build $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
   } else {
-    wix build $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" -b "$binDir" -b "$instDir" -o $msi
+    wix build $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
   }
   if ($LASTEXITCODE -ne 0) { throw "wix build ($v template) failed (exit $LASTEXITCODE)." }
   $builtMsis += $msi
@@ -189,8 +199,6 @@ if ($signing) {
 }
 
 # -- Version-stamped COPIES, made AFTER signing so the embedded signature is preserved byte-for-byte. --
-$ver = (Get-Item $agentExe).VersionInfo.ProductVersion
-$ver = (($ver -split '\+')[0]).Trim()
 foreach ($m in $builtMsis) {
   $vName = [IO.Path]::GetFileNameWithoutExtension($m) + "-v$ver.msi"
   Copy-Item $m (Join-Path $outDir $vName) -Force   # a copy preserves the signature; it is never re-signed
