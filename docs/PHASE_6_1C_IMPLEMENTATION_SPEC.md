@@ -198,3 +198,48 @@ No auto-trigger from 6.1b (or any sensor) — the §2.7 guard pin makes that CI-
 just promised. No suggested-action deep links. No Mac slice. No customer-visible surface. The
 6.1b implementation remains separately parked pending its own approval; this spec does not
 queue it.
+
+## 6. Production application record
+
+**i1 (portal chain) — COMPLETE 2026-08-01 (UTC).** Branch `feat/phase-6-1c-i1-portal-chain` → PR
+**#200** (head `d04c26c` + CI-caught lint fix `483cb9a` — a `*/5` cron line inside a PHP docblock
+closed the comment; moved to a `//` comment) → merged `65d1ecf33401721760f0624fa4f0b2ceff4487c6` →
+main CI all checks green → `deploy-production.yml` run **30666121724** (deploy mode, exact-SHA gate,
+no migration — the migration ships in the repo but applies only through the protected mechanism) →
+verified: `deploy-state/current.sha` = `65d1ecf3…`, `cron/isolation_watch.php` + `lib/isolation.php`
+present on the host and `php -l` clean, `login.php` → 200, alerts-dispatch log healthy.
+
+**Protected migration `phase6_1c_isolation` — APPLIED 2026-08-01 (UTC), after one tooling-sync
+refusal and one honest mid-apply failure, both fail-closed as designed.** Tooling PR **#201**
+(merge `31151ce5217dadcc2bbb9322e49efd4b1f03c874`, three-id catalog + dedicated applier + guards)
+→ repair PR **#202** (merge `0e37fba07c0cd511efdc86be19c65dac403f2e2c`, migration revision 2).
+Server-side tooling synced backup-first both times (`deploy.bak-20260731`, `deploy.bak-20260731-r2`),
+every installed file SHA-256-verified byte-identical to the git blob. Protected run history:
+
+- Run **30668214877** — REFUSED at archive inspection: the server-side catalog pre-dated the third
+  id (fail-closed; no backup taken, no DB contact). Server tooling synced; re-dispatched.
+- Run **30668426490** — FAILED mid-apply after a verified backup (`…-20260731T215926Z-31151ce5….sql`,
+  20,381,807 B, sha256 `5a41e5d6…a647`, preserved). Root cause: migration v1 assumed the Phase 5
+  quick-actions seed (never applied to the EC2 database), so live `tool_actions` had no `description`
+  column and a narrow `job_type` ENUM. The agents ALTER landed exactly; the seed refused. The run's
+  own introspection proved the clean partial state (`column_exists: true`, seed rows absent).
+  Repaired by #202 (v2 matches the live schema; the applier became partial-state aware — skips only
+  the agents ADD COLUMN when the column is already exact, refuses any other shape as drift).
+- Run **30676366079** — SUCCESS. Verified backup `…-20260801T004702Z-0e37fba0….sql` (20,361,092 B,
+  sha256 `f8d818a1…4141`), then `MIGRATION APPLIED: agents.isolated added and tool_actions seeded
+  disabled`, receipt `milepost-migration-receipt-20260801T004702Z-0e37fba0….json`
+  (`verification: ok`; exec checksum `d870b1d3…72c1` matches the repository pin).
+- Post-application verification (read-only, on the host): introspection `column_ok: true,
+  schema_ok: true, row_count: 2, mismatches: []`; `tool_actions` rows `host_isolate` /
+  `host_isolate_lift` present with `job_type` matching their ids, tier `destructive`,
+  `requires_approval=1`, **`is_enabled=0`** (default-off at birth, as designed); portal deploy then
+  landed `0e37fba0…` (`DEPLOY OK`), `login.php` → 200.
+
+**Isolation-watch cron — LIVE.** `/etc/cron.d/milepost` backed up (`milepost.bak-20260801`), the
+`*/5` line registered in the house pattern (www-data, house error/log paths). First fire
+`2026-08-01 00:55:01Z`: `isolation watch: isolated=0 probed=0 opened=0 resolved=0` — truthful: no
+device has ever reported isolated (no shipped agent can yet; i2 ships the capability).
+
+**Pending by design:** both actions remain DISABLED until the founder's audited admin toggle
+(`tools_action.php` → `tool_action_toggle`); i2 (agent) and i3 (founder-witnessed drills) follow
+this record. The drills' i3 acceptance evidence lands here when captured.
