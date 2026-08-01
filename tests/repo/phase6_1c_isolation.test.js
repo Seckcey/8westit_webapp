@@ -187,7 +187,8 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
     'public static bool AllowlistChanged(', 'public static bool SelfCheckPassed(',
     'public static string ParseReason(', 'public static bool Apply(', 'public static bool Remove(',
     'public static bool Reconcile(', 'public static bool GroupPresent(',
-    'public static IpSanitizeResult SanitizeIpTokens(', 'public static bool AddressSetMatches(']) {
+    'public static IpSanitizeResult SanitizeIpTokens(', 'public static bool AddressSetMatches(',
+    'public static List<string> ParseWfasAddressSet(']) {
     assert.ok(AGENT.includes(sig), `IsolationManager missing seam: ${sig}`);
   }
   // i3 drill-2 repairs (2026-08-01): every rule address must be one WFAS accepts, and a refusal
@@ -225,7 +226,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.11\.2<\/Version>/, 'the i3 take-three repair build is 1.11.2 (moved 1.11.1 -> 1.11.2 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
+  assert.match(CSPROJ, /<Version>1\.11\.3<\/Version>/, 'the i3 take-four repair build is 1.11.3 (moved 1.11.2 -> 1.11.3 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
   // The ONLY agent-initiated firewall change is the dead-man self-lift: the maintenance path
   // sets the two ruled event kinds, and IsolationManager.Remove appears ONLY in lift contexts.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
@@ -244,4 +245,6 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(HARNESS, /IsolationManager\.AllowlistChanged\(/, 'the harness exercises the re-resolve differ');
   assert.match(HARNESS, /IsolationManager\.SanitizeIpTokens\(/, 'the harness exercises the i3 IP sanitizer (drill-2 repair)');
   assert.match(HARNESS, /IsolationManager\.AddressSetMatches\(/, 'the harness exercises the canonical comparator (take-three repair)');
+  assert.match(HARNESS, /IsolationManager\.ParseWfasAddressSet\(/, 'the harness exercises the WFAS read-back parser (take-four repair)');
+  assert.match(HARNESS, /255\.255\.255\.255/, 'the harness pins the dotquad-mask dialect WFAS actually returns');
 });

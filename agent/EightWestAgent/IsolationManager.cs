@@ -235,18 +235,86 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// THE PURE ADDRESS-SET COMPARATOR (harness-pinned; drill take-three repair, 2026-08-01).
-        /// WFAS is free to canonicalize what it stores — expand "::" compression, change hex case,
-        /// reorder the list — so a BYTE compare of "what we wrote" vs "what we read back" can
-        /// false-negative against an identical address set (take-three evidenced: 6 rules wrote,
-        /// verify failed, §6.4 rolled back). Compare CANONICAL forms on both sides instead: the
-        /// set matches when the parsed, zone-stripped, site-local-dropped, sorted canonical sets
-        /// are identical. Order, compression, and case differences can never fabricate a mismatch;
-        /// a genuinely different set still fails closed.
+        /// THE PURE WFAS READ-BACK PARSER (harness-pinned; drill take-four repair, 2026-08-01).
+        /// WFAS does not store the RemoteAddresses string we write — it stores its own canonical
+        /// expansion, evidenced verbatim by the take-four production receipt:
+        ///   single IPv4 104.21.22.8       → "104.21.22.8/255.255.255.255"                    (dotquad mask)
+        ///   single IPv6 2606:4700:3033::* → "2606:4700:3033::ac43:c9b0-2606:4700:3033::ac43:c9b0" (range)
+        /// So a live token may be: plain IP · ip/dotquad-mask · ip/prefix · ip-ip range. We only
+        /// ever WRITE plain single IPs (the sanitizer guarantees it), so a rule matching our
+        /// intent reads back as single-host forms ONLY. Returns the canonical single-host set,
+        /// or NULL when any token denotes more than one address or is unparseable — a genuinely
+        /// widened rule (a real subnet, a real range) can never false-match; it fails closed.
+        /// </summary>
+        public static List<string> ParseWfasAddressSet(string csv)
+        {
+            var ips = new List<string>();
+            foreach (var raw in (csv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var s = raw.Trim();
+                var zi = s.IndexOf('%');
+                if (zi >= 0) s = s.Substring(0, zi);          // strip any IPv6 zone id
+                string single = null;
+                var dash = s.IndexOf('-');
+                var slash = s.IndexOf('/');
+                if (dash > 0 && slash < 0)
+                {
+                    // Range form "a-b": single host only when both ends are the SAME address.
+                    IPAddress x, y;
+                    if (IPAddress.TryParse(s.Substring(0, dash).Trim(), out x)
+                        && IPAddress.TryParse(s.Substring(dash + 1).Trim(), out y)
+                        && x.Equals(y))
+                        single = x.ToString();
+                }
+                else if (slash > 0 && dash < 0)
+                {
+                    // Mask form "ip/mask": single host only at /32 (IPv4, dotquad or prefix) or /128 (IPv6).
+                    IPAddress addr;
+                    if (IPAddress.TryParse(s.Substring(0, slash).Trim(), out addr))
+                    {
+                        var m = s.Substring(slash + 1).Trim();
+                        int prefix;
+                        if (addr.AddressFamily == AddressFamily.InterNetwork)
+                        {
+                            IPAddress mask;
+                            if ((IPAddress.TryParse(m, out mask) && mask.GetAddressBytes().SequenceEqual(new byte[] { 255, 255, 255, 255 }))
+                                || (int.TryParse(m, out prefix) && prefix == 32))
+                                single = addr.ToString();
+                        }
+                        else if (int.TryParse(m, out prefix) && prefix == 128)
+                        {
+                            single = addr.ToString();
+                        }
+                    }
+                }
+                else if (dash < 0 && slash < 0)
+                {
+                    IPAddress addr;
+                    if (IPAddress.TryParse(s, out addr)) single = addr.ToString();
+                }
+                if (single == null) return null;   // widened or unparseable token: NOT our intended set
+                ips.Add(single);
+            }
+            return ips.Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>
+        /// THE PURE ADDRESS-SET COMPARATOR (harness-pinned; drill take-three/four repairs,
+        /// 2026-08-01). WFAS is free to canonicalize what it stores — expand "::" compression,
+        /// change hex case, reorder the list, and (take-four) render single hosts in its own
+        /// dotquad-mask / range dialect — so a BYTE compare of "what we wrote" vs "what we read
+        /// back" false-negatives against an identical address set. Parse the live side with the
+        /// WFAS read-back parser and the want side with the write-side sanitizer, then compare
+        /// canonical single-host sets. Rendering differences can never fabricate a mismatch; a
+        /// genuinely different (or widened) set still fails closed.
         /// </summary>
         public static bool AddressSetMatches(string liveCsv, string wantCsv)
-            => SanitizeIpTokens((liveCsv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)).Kept
-                .SequenceEqual(SanitizeIpTokens((wantCsv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)).Kept);
+        {
+            var live = ParseWfasAddressSet(liveCsv);
+            if (live == null) return false;
+            return live.SequenceEqual(
+                SanitizeIpTokens((wantCsv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)).Kept);
+        }
 
         /// <summary>
         /// THE PURE DEAD-MAN PREDICATE (D1, harness-pinned at the ruled 15-minute boundary).
