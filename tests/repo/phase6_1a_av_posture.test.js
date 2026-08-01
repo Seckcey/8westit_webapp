@@ -140,7 +140,7 @@ test('the Mac agent is untouched (6.1a is Windows-only)', () => {
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {
   assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 287 ASSERTIONS PASSED/, 'ci.yml must pin the deliberately moved assertion count');
+  assert.match(CI, /ALL 323 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count (287 -> 323 moved deliberately with 6.1c i2)');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
   for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);

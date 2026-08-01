@@ -368,7 +368,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 287 must pass)
+      - name: Run the assertion harness (all 323 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -383,8 +383,10 @@ jobs:
 
           # The harness prints its own count. Pin it: if an assertion is silently dropped, the count moves
           # and this fails, forcing a deliberate update rather than a quiet loss of coverage.
-          if (-not ($output -match 'ALL 287 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 287 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 287 -> 323 with Phase 6.1c i2 (36 new isolation pins: rule-set builder, dead-man boundary,
+          # re-resolve differ, self-check verdict, reason parse, port formatting, state normalization).
+          if (-not ($output -match 'ALL 323 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 323 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
