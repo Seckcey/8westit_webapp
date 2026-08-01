@@ -2,8 +2,9 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently three entries: the 4A.4 approval table, the 4A.8 ENUM widen that
-# adds the 'assistant' subject kind to it, and the 6.1c governed-host-isolation column + action seed).
+# FIXED, hardcoded allow-list (currently four entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, and the
+# 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types).
 # There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
 # database-name, or URL input anywhere: a caller may only name a pinned identifier, and every pinned value
 # (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap, target table)
@@ -55,9 +56,23 @@ MPM_MODE_PHASE6_1C="100644"
 MPM_MAX_BYTES_PHASE6_1C="65536"
 MPM_TABLE_PHASE6_1C="agents"
 
+# Phase 6.1c jobs-enum (i3 drill repair): widens the EXISTING jobs dispatch table's job_type ENUM to
+# admit the two dedicated isolation job types the 6.1c i1 migration added to the tool_actions REGISTRY
+# but not to dispatch — the gap that fatally refused the first drill-2 dispatch (SQLSTATE 1265 data
+# truncation at job mint). Requires the jobs table to already exist; inserts no rows and preserves all
+# job history (an ENUM widen rewrites nothing). TABLE pins the ALTERed table the acceptance check
+# verifies (the applier compares the live ENUM to the expected post-migration value exactly).
+MPM_ID_PHASE6_1C_JE="phase6_1c_jobs_enum"
+MPM_REPO_PATH_PHASE6_1C_JE="portal/db/migrations/2026-08-01_phase6_1c_jobs_enum.sql"
+MPM_FULL_SHA256_PHASE6_1C_JE="728fa862e4fdceacb27dadaac55dd4c31ddd76d116e471d9483912b9084d69be"
+MPM_EXEC_SHA256_PHASE6_1C_JE="0ee18e1d6d6c2f5ea12e392c73d3d7e0cc04f4f22a4aa6b38b279558c7ea692e"
+MPM_MODE_PHASE6_1C_JE="100644"
+MPM_MAX_BYTES_PHASE6_1C_JE="65536"
+MPM_TABLE_PHASE6_1C_JE="jobs"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -72,9 +87,12 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_PHASE4A8" ]]; then
     path="$MPM_REPO_PATH_PHASE4A8"; full="$MPM_FULL_SHA256_PHASE4A8"; esha="$MPM_EXEC_SHA256_PHASE4A8"
     mode="$MPM_MODE_PHASE4A8"; cap="$MPM_MAX_BYTES_PHASE4A8"; table="$MPM_TABLE_PHASE4A8"
-  else
+  elif [[ "$id" == "$MPM_ID_PHASE6_1C" ]]; then
     path="$MPM_REPO_PATH_PHASE6_1C"; full="$MPM_FULL_SHA256_PHASE6_1C"; esha="$MPM_EXEC_SHA256_PHASE6_1C"
     mode="$MPM_MODE_PHASE6_1C"; cap="$MPM_MAX_BYTES_PHASE6_1C"; table="$MPM_TABLE_PHASE6_1C"
+  else
+    path="$MPM_REPO_PATH_PHASE6_1C_JE"; full="$MPM_FULL_SHA256_PHASE6_1C_JE"; esha="$MPM_EXEC_SHA256_PHASE6_1C_JE"
+    mode="$MPM_MODE_PHASE6_1C_JE"; cap="$MPM_MAX_BYTES_PHASE6_1C_JE"; table="$MPM_TABLE_PHASE6_1C_JE"
   fi
   case "$field" in
     path)         printf '%s\n' "$path" ;;
@@ -95,10 +113,11 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c
+  local n="$1" isdir=0 base4 base8 base61c base61cje
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
+  base61cje="$(basename "$MPM_REPO_PATH_PHASE6_1C_JE")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -110,7 +129,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -122,6 +141,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE4A4")" ]]; then printf '%s\n' "$MPM_ID_PHASE4A4"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE4A8")" ]]; then printf '%s\n' "$MPM_ID_PHASE4A8"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE6_1C")" ]]; then printf '%s\n' "$MPM_ID_PHASE6_1C"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE6_1C_JE")" ]]; then printf '%s\n' "$MPM_ID_PHASE6_1C_JE"; return 0; fi
   return 1
 }
 

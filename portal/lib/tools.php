@@ -303,9 +303,20 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     // 2b) RT-first with a guaranteed polling floor — the shared orchestration. The online check
     // above already probed presence for the offline-destructive guard, so inject it (one probe,
     // one answer — the dispatch decision can never disagree with the guard's).
-    $d = mp_job_dispatch_rt(db(), $agentId, $uid, $jobType, $payload,
-        ['tool_action_id' => $actionId, 'timeout_secs' => 300, 'offline_explicit_poll' => true],
-        static fn (int $aid): bool => $online);
+    // 2c) Fail SAFE, never fatal: if the dispatch layer throws (e.g. the jobs table cannot store the
+    // governed job type — the i3 drill-2 jobs.job_type ENUM gap), the invocation must not be stranded
+    // 'approved' behind an HTTP 500. Mark it 'error' (the ledger stays honest), audit the denial, and
+    // return a clean JSON failure the quick-action UI can display.
+    try {
+        $d = mp_job_dispatch_rt(db(), $agentId, $uid, $jobType, $payload,
+            ['tool_action_id' => $actionId, 'timeout_secs' => 300, 'offline_explicit_poll' => true],
+            static fn (int $aid): bool => $online);
+    } catch (Throwable $e) {
+        db()->prepare('UPDATE tool_invocations SET status=\'error\', reason=? WHERE id=?')
+            ->execute(['dispatch_failed'], $invId);
+        tool_audit_denied($uid, $actionId, $agentId, 'dispatch_failed');
+        return ['ok' => false, 'error' => 'The action was approved but could not be dispatched — no command reached the device. The failure has been logged for review.', 'code' => 500];
+    }
     $jobId = $d['job_id'];
     $via   = $d['via'];
 

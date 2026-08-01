@@ -108,6 +108,9 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
   // rule, an automation, a scheduler, a sensor hook — is a build failure, not a doc promise.
   const ALLOWED = new Set([
     'portal/db/migrations/2026-07-31_phase6_1c_isolation.sql',
+    // i3 drill repair: the jobs.job_type ENUM widen names both isolation job types (the dispatch-side
+    // gap drill 2 evidenced) — registry/dispatch parity DDL, never a firing path.
+    'portal/db/migrations/2026-08-01_phase6_1c_jobs_enum.sql',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',
@@ -120,10 +123,13 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // applier verification, hermetic scenario stubs + fixtures) — never to fire them. Server-side,
     // CLI-only, invoked solely by the pinned protected-migration path.
     'tools/deploy/apply_phase6_1c_migration.php',
+    'tools/deploy/apply_phase6_1c_jobs_enum_migration.php',
     'tools/deploy/remote_migrate.sh',
     'tools/deploy/tests/isolation_migration_fixture_tests.php',
+    'tools/deploy/tests/jobs_enum_migration_fixture_tests.php',
     'tools/deploy/tests/run_migration_scenarios.sh',
     'tests/repo/phase6_1c_isolation.test.js',
+    'tests/repo/phase6_1c_jobs_enum.test.js',
     'tests/repo/phase6_r3_capabilities.test.js',
     // i2 agent side: the Worker job branch, the firewall manager, and the harness legitimately
     // name the job types (handling them / pinning the boundaries) — never firing them.
