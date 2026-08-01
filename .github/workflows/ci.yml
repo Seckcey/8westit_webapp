@@ -385,8 +385,10 @@ jobs:
           # and this fails, forcing a deliberate update rather than a quiet loss of coverage.
           # 287 -> 323 with Phase 6.1c i2 (36 new isolation pins: rule-set builder, dead-man boundary,
           # re-resolve differ, self-check verdict, reason parse, port formatting, state normalization).
-          if (-not ($output -match 'ALL 323 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 323 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 323 -> 328 with the 6.1c i3 drill-2 repair (5 new IP-sanitizer pins: kept/dropped ledger,
+          # dirty resolver lists, all-junk-as-empty, dirty endpoint pins).
+          if (-not ($output -match 'ALL 328 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 328 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
