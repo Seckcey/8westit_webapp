@@ -129,7 +129,7 @@ land in suite apps as their control panel. For that, v1 proposes:
 
 | Side | Name | Date | Signature |
 |---|---|---|---|
-| 8 West ID / Milepost | | | |
+| 8 West ID / Milepost | Kimi (8 West ID ops agent, on Frankie's relayed instruction) | 2026-08-01 | Signed with deployed evidence: `8_west_id` PRs #2 + #3 (master `dc9149c`, `b000930a`); migration `2026-08-01_suite_customer_roles.sql` applied to the `ewid` DB (backup sha256 `6010e4e5…` in `/srv/8west/apps/ewid/deploy-state/`); live `config.php` tile entry `missioncontrol → https://mc.8westit.com/auth/suite` (backup `config.php.20260801-pre-mc-tile.bak`); end-to-end proof — signed in as the `mc-pilot` `client_owner` test identity, minted token signature-verified against the live secret with claims `iss=https://id.8westit.com, sub=t2u5, 8west:tenant=mc-pilot, 8west:products=["missioncontrol"], 8west:role=client_owner`, TTL 28800, cookie `.8westit.com` Secure HttpOnly SameSite=Lax; tile renders for the entitled user. Founder countersignature welcome above this row. |
 | Mission Control | | | |
 
 *Change log:*
@@ -142,3 +142,10 @@ land in suite apps as their control panel. For that, v1 proposes:
   obligations adopted (§4.5); staleness corrected — the suite-SSO guard is deployed inert on
   coastline (08f397ae, awaiting only `SUITE_SSO_SECRET` from the 8 West ID side) and the M365
   connector is unparked.*
+- *2026-08-01 rev 2 (producer deployed) — the 8 West ID side ships the §3 extension: customer
+  role strings live in the `users.role` ENUM; `tenant_products` live with `8west:products` =
+  org grant ∪ per-user overrides (control panel + token claim read the same union, PR #3);
+  Mission Control tile registered at `/auth/suite`; `mc-pilot` throwaway tenant + `client_owner`
+  test identity minted for the cross-side walkthrough; §2 FACTs re-verified against the live
+  issuer (sub immutability, always-present `8west:tenant`, slug stability — no rename path
+  exists anywhere in the app). The 8 West ID side signs §8.*
