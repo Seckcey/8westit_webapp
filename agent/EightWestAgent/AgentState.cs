@@ -105,6 +105,25 @@ namespace EightWest.Agent
         /// </summary>
         public string LanLastScanAtUtc { get; set; } = "";
 
+        /// <summary>
+        /// Governed host isolation (Phase 6.1c i2): the agent's UNDERSTANDING of the firewall
+        /// state, persisted so a service restart or reboot mid-isolation resumes correctly (the
+        /// rules themselves are machine state and survive on their own — spec §3.1).
+        ///   Isolated                        the "Milepost Isolation" group is (believed) in force
+        ///   IsolationSinceUtc               when the current isolation was applied (dead-man floor)
+        ///   IsolationLastPortalContactUtc   last successful portal contact while isolated (D1 clock)
+        ///   IsolationLastRtContactUtc       last moment the RT socket was connected while isolated
+        ///   IsolationEvent                  a transition the NEXT heartbeat must report exactly once:
+        ///                                   "self_lift_deadman" (§6.2) or "lift_external" (break-glass/
+        ///                                   tamper watch); "" when nothing is pending.
+        /// ISO-8601 "o" round-trip strings, NOT DateTimes (the JavaScriptSerializer convention above).
+        /// </summary>
+        public bool Isolated { get; set; } = false;
+        public string IsolationSinceUtc { get; set; } = "";
+        public string IsolationLastPortalContactUtc { get; set; } = "";
+        public string IsolationLastRtContactUtc { get; set; } = "";
+        public string IsolationEvent { get; set; } = "";
+
         /// <summary>job_ids already executed (idempotency LRU). Oldest first.</summary>
         public List<int> SeenJobIds { get; set; } = new List<int>();
 
@@ -161,6 +180,13 @@ namespace EightWest.Agent
             if (s.RustDeskUpdateAttemptAtUtc == null) s.RustDeskUpdateAttemptAtUtc = "";
             // Null-guard the LAN-scan marker (absent in pre-1.7.0 state.json).
             if (s.LanLastScanAtUtc == null) s.LanLastScanAtUtc = "";
+            // Null-guard the isolation fields (absent in pre-1.11.0 state.json). A false/empty
+            // set means "not isolated" — the safe direction: an upgraded agent never INVENTS an
+            // isolation, and a genuinely-isolated endpoint's fields were written by 1.11.0+.
+            if (s.IsolationSinceUtc == null) s.IsolationSinceUtc = "";
+            if (s.IsolationLastPortalContactUtc == null) s.IsolationLastPortalContactUtc = "";
+            if (s.IsolationLastRtContactUtc == null) s.IsolationLastRtContactUtc = "";
+            if (s.IsolationEvent == null) s.IsolationEvent = "";
             // GRANDFATHER (agent upgrade path): a pre-1.6.0 state.json has a password but
             // no Applied flag. Do NOT re-apply or rotate it — mark it "legacy" so routine
             // check-ins keep reporting the same value and nothing mutates the endpoint.

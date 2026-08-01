@@ -91,6 +91,13 @@ namespace EightWest.Agent
         private volatile string _lastRustDeskId = "";
         private volatile string _lastRustDeskVersion = "";
 
+        // --- Governed host isolation (Phase 6.1c i2) ---
+        // D4 re-resolve + external-removal watch cadence while isolated (the dead-man itself is
+        // evaluated every loop from persisted contact stamps). The firewall work lives ENTIRELY
+        // in IsolationManager; the Worker only gathers the management plane from its own config,
+        // runs the maintenance cadence, and reports state on the heartbeat.
+        private DateTime _lastIsoReconcile = DateTime.MinValue;
+
         // --- Milepost real-time (Phase 1) ---
         private RealtimeClient _rt;
         // The wss URL the portal advertised (enroll/heartbeat "realtime_url"); a
@@ -336,9 +343,13 @@ namespace EightWest.Agent
             while (first || !_stop.WaitOne(TimeSpan.FromSeconds(Math.Max(30, _heartbeatSecs))))
             {
                 first = false;
+                // 6.1c D1: did the control channel answer this cycle? Tracked across the whole
+                // iteration so the isolation maintenance below gets an honest contact signal.
+                bool portalContact = false;
                 try
                 {
                     var pending = Heartbeat();
+                    portalContact = true;
                     if (pending > 0) DrainJobs();
 
                     // Real-time fallback maintenance: flush any results the WS path
@@ -400,11 +411,19 @@ namespace EightWest.Agent
                     Log.Warn("Token rejected (401). Re-enrolling.");
                     _state.AuthToken = "";
                     if (!Enroll()) ScheduleRetry();
+                    else portalContact = true;   // a successful re-enroll IS a portal contact
                 }
                 catch (Exception ex)
                 {
                     Log.Warn("Loop iteration error: " + ex.Message);
                 }
+
+                // 6.1c isolation maintenance runs OUTSIDE the heartbeat try/catch on purpose:
+                // it must keep breathing precisely when the heartbeat is FAILING — a dead
+                // portal is exactly the dead-man case (§6.2), and swallowing it inside the
+                // loop's catch would freeze the D1 clock.
+                try { IsolationMaintenance(portalContact); }
+                catch (Exception mex) { Log.Warn("Isolation maintenance error: " + mex.Message); }
             }
             Log.Info("Worker stopped.");
         }
@@ -413,6 +432,14 @@ namespace EightWest.Agent
         {
             if (_rust == null) _rust = new RustDeskManager("", "");
             var resp = _api.Post("/api/heartbeat.php", BuildHeartbeatBody());
+
+            // 6.1c: a pending isolation event rode this heartbeat to a successful post — it is
+            // reported exactly once, then cleared (the portal records it at receipt).
+            if (!string.IsNullOrEmpty(_state.IsolationEvent))
+            {
+                _state.IsolationEvent = "";
+                SaveStateQuiet();
+            }
 
             // Phase 1: the portal advertises the WS endpoint on heartbeat too, so an
             // already-running agent can pick it up after a portal config flip without
@@ -466,7 +493,9 @@ namespace EightWest.Agent
         /// capability its code does not ship), the portal whitelists it against its own registry
         /// (mp_capabilities_registry()), and old portals simply ignore the unknown heartbeat key.
         /// Keys must match the portal registry exactly (lowercase, underscores). The 6.1a AV/EDR
-        /// posture sensor SHIPS in this build (1.10.0) and is advertised; the planned 6.1
+        /// posture sensor SHIPS in this build lineage (1.10.0) and is advertised; 6.1c i2 adds
+        /// "action_host_isolate" (1.11.0) now that IsolationManager ships — the portal refuses to
+        /// dispatch host_isolate/host_isolate_lift to any agent not advertising it; the planned 6.1
         /// script-signal sensor stays deliberately ABSENT until it ships (advertise only what exists).
         /// </summary>
         public static readonly string[] AdvertisedCapabilities =
@@ -483,6 +512,7 @@ namespace EightWest.Agent
             "self_update_signed",
             "realtime_ws",
             "sensor_av_posture",
+            "action_host_isolate",
         };
 
         /// <summary>
@@ -495,7 +525,7 @@ namespace EightWest.Agent
         /// </summary>
         private Dictionary<string, object> BuildHeartbeatBody()
         {
-            return new Dictionary<string, object>
+            var body = new Dictionary<string, object>
             {
                 ["last_user"] = LoggedInUser(),
                 ["local_ip"] = LocalIp(),
@@ -506,7 +536,16 @@ namespace EightWest.Agent
                 ["rustdesk_status"] = BuildRustDeskStatus(),
                 // Phase 6 R3: capability advertisement (compile-time set above; old portals ignore it).
                 ["capabilities"] = AdvertisedCapabilities,
+                // Phase 6.1c (D5, ruled Option B): the MEASURED isolation state — the badge reads
+                // this, never job history. Always sent by capable agents; the portal writes it
+                // CASE-guarded so agents that don't send the key never disturb the stored value.
+                ["isolated"] = _state.Isolated ? 1 : 0,
             };
+            // Reported ONLY when a transition is pending (self_lift_deadman / lift_external) —
+            // the portal acts on present events; absent means "nothing to tell" (spec §3.3).
+            if (!string.IsNullOrEmpty(_state.IsolationEvent))
+                body["isolation_event"] = _state.IsolationEvent;
+            return body;
         }
 
         /// <summary>
@@ -577,6 +616,13 @@ namespace EightWest.Agent
             try
             {
                 new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/heartbeat.php", BuildHeartbeatBody());
+                // Same exactly-once contract as Heartbeat(): a pending isolation event that
+                // rode this post successfully is cleared, never re-reported next cycle.
+                if (!string.IsNullOrEmpty(_state.IsolationEvent))
+                {
+                    _state.IsolationEvent = "";
+                    SaveStateQuiet();
+                }
             }
             catch (Exception ex) { Log.Warn("Post-repair check-in failed (next cycle will deliver): " + ex.Message); }
         }
@@ -792,6 +838,37 @@ namespace EightWest.Agent
                     continue;
                 }
 
+                // Governed host isolation (Phase 6.1c i2): same shape as the patch-job branch —
+                // handled HERE in the Worker (which owns the API + the management-plane config),
+                // MarkJobSeen FIRST (the RT/poll idempotency guard is load-bearing: a twice-
+                // delivered isolation must be a no-op, and IsolationManager.Apply is idempotent),
+                // on a BACKGROUND thread under ExecGate (the §6.1 self-check does short TCP
+                // probes — a sick network must never stall the heartbeat loop). The result post
+                // carries the apply receipt. The payload is used for the human reason ONLY —
+                // the agent never takes firewall instructions from it (design §9).
+                if (type == "host_isolate" || type == "host_isolate_lift")
+                {
+                    if (id != 0) _state.MarkJobSeen(id);
+                    int jobId = id; string ipayload = payload; string itype = type;
+                    new Thread(() =>
+                    {
+                        JobResult ir;
+                        JobRunner.ExecGate.Wait();
+                        try { ir = itype == "host_isolate" ? RunHostIsolate(ipayload) : RunHostIsolateLift(ipayload); }
+                        catch (Exception ex) { ir = new JobResult { Success = false, ExitCode = -1, Output = itype + " error: " + ex.Message }; }
+                        finally { JobRunner.ExecGate.Release(); }
+                        try
+                        {
+                            new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
+                            { ["job_id"] = jobId, ["status"] = ir.Success ? "done" : "error", ["exit_code"] = ir.ExitCode, ["output"] = ir.Output });
+                        }
+                        catch (Exception ex) { Log.Warn(itype + " result report failed: " + ex.Message); }
+                    })
+                    { IsBackground = true, Name = "IsolationOp" }.Start();
+                    Log.Info($"{type} job {id} started (background thread).");
+                    continue;
+                }
+
                 Log.Info($"Running job {id} ({type})");
 
                 // Single-flight across BOTH paths (shared with RealtimeClient): a poll job
@@ -810,6 +887,213 @@ namespace EightWest.Agent
                     ["output"] = result.Output,
                 });
             }
+        }
+
+        /* ---------- governed host isolation (Phase 6.1c i2) ---------- */
+
+        /// <summary>
+        /// The management plane, assembled from the agent's OWN configuration — NEVER from a job
+        /// payload (design §9). Portal: the configured portal URL. RT: the resolved realtime URL
+        /// (only when RT is actually configured/allowed — an unused channel needs no allow entry).
+        /// Relay: the RustDesk relay host the portal handed us at enroll (standard relay ports).
+        /// </summary>
+        private IsolationManager.Endpoint[] ManagementPlaneEndpoints()
+        {
+            var list = new List<IsolationManager.Endpoint>();
+            try
+            {
+                var p = new Uri(_cfg.PortalUrl);
+                if (p.Host.Length > 0)
+                    list.Add(new IsolationManager.Endpoint
+                    {
+                        Key = "portal", Host = p.Host,
+                        TcpPorts = new[] { p.IsDefaultPort ? 443 : p.Port },
+                    });
+            }
+            catch { }
+            var rt = ResolveRtUrl();
+            if (!string.IsNullOrEmpty(rt))
+            {
+                try
+                {
+                    var u = new Uri(rt);
+                    if (u.Host.Length > 0)
+                        list.Add(new IsolationManager.Endpoint
+                        {
+                            Key = "rt", Host = u.Host,
+                            TcpPorts = new[] { u.IsDefaultPort ? 443 : u.Port },
+                        });
+                }
+                catch { }
+            }
+            var relay = _rust != null ? (_rust.RelayHost ?? "") : "";
+            if (relay.Length > 0)
+            {
+                // Defensive: strip a ":port" suffix if the relay string carries one (config
+                // writes rendezvous as host:21116; the allowlist wants the bare host).
+                var host = relay;
+                var colon = relay.IndexOf(':');
+                if (colon > 0 && relay.IndexOf(':', colon + 1) < 0) host = relay.Substring(0, colon);
+                if (host.Length > 0)
+                    list.Add(new IsolationManager.Endpoint
+                    {
+                        Key = "relay", Host = host,
+                        // RustDesk standard service ports: 21115 NAT-type test, 21116 rendezvous
+                        // (TCP+UDP), 21117 relay. Hands-on remote access must survive isolation.
+                        TcpPorts = new[] { 21115, 21116, 21117 },
+                        UdpPorts = new[] { 21116 },
+                    });
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>
+        /// job_type host_isolate: apply the governed ruleset and record the state honestly.
+        /// IsolationManager.Apply does resolve-and-pin → §6.1 self-check → allows → blocks →
+        /// verify, all-or-nothing; on refusal/failure NOTHING changed and the result says why.
+        /// Idempotent: re-applying while already isolated rebuilds the identical group.
+        /// </summary>
+        private JobResult RunHostIsolate(string payload)
+        {
+            var reason = IsolationManager.ParseReason(payload);   // audit text ONLY — never instructions
+            string receipt;
+            bool ok;
+            try { ok = IsolationManager.Apply(ManagementPlaneEndpoints(), out receipt); }
+            catch (Exception ex) { ok = false; receipt = "apply error: " + ex.Message; }
+
+            if (!ok)
+            {
+                Log.Warn("host_isolate did NOT isolate: " + receipt);
+                return new JobResult
+                {
+                    Success = false, ExitCode = 1,
+                    Output = "host_isolate refused/failed — the host was NOT isolated and no firewall state lingers. " + receipt,
+                };
+            }
+
+            var now = DateTime.UtcNow.ToString("o");
+            _state.Isolated = true;
+            _state.IsolationSinceUtc = now;
+            _state.IsolationLastPortalContactUtc = now;   // this job itself arrived via the portal
+            bool rtUp = false;
+            try { rtUp = _rt != null && _rt.IsConnected; } catch { }
+            if (rtUp) _state.IsolationLastRtContactUtc = now;
+            SaveStateQuiet();
+            Log.Warn("HOST ISOLATED (governed job). Reason: " + (reason == "" ? "(none given)" : reason));
+            return new JobResult { Success = true, ExitCode = 0, Output = "isolated: " + receipt };
+        }
+
+        /// <summary>
+        /// job_type host_isolate_lift: delete the group, nothing else — the provable
+        /// byte-identical lift (design §4). Idempotent: lifting a non-isolated host is a
+        /// truthful no-op (0 removed, 0 residual).
+        /// </summary>
+        private JobResult RunHostIsolateLift(string payload)
+        {
+            var reason = IsolationManager.ParseReason(payload);
+            string receipt;
+            bool ok;
+            try { ok = IsolationManager.Remove(out receipt); }
+            catch (Exception ex) { ok = false; receipt = "remove error: " + ex.Message; }
+
+            if (!ok)
+            {
+                Log.Warn("host_isolate_lift FAILED: " + receipt);
+                return new JobResult
+                {
+                    Success = false, ExitCode = 1,
+                    Output = "host_isolate_lift failed — isolation state was NOT cleared. " + receipt,
+                };
+            }
+
+            var wasIsolated = _state.Isolated;
+            _state.Isolated = false;
+            _state.IsolationSinceUtc = "";
+            SaveStateQuiet();
+            Log.Warn("Host isolation LIFTED (governed job" + (wasIsolated ? "" : "; was not isolated") + "). Reason: " + (reason == "" ? "(none given)" : reason));
+            return new JobResult { Success = true, ExitCode = 0, Output = "lifted: " + receipt };
+        }
+
+        /// <summary>
+        /// The while-isolated maintenance cadence, run EVERY loop iteration — including the
+        /// iterations where the heartbeat failed, because that is exactly the dead-man case.
+        /// Order is deliberate: record contacts → dead-man (self-reversal only ever REDUCES
+        /// control, design §6.2) → external-removal watch → D4 re-resolve. The ONLY agent-
+        /// initiated firewall change in existence happens here, and it is a lift.
+        /// </summary>
+        private void IsolationMaintenance(bool portalContactThisCycle)
+        {
+            if (!_state.Isolated) return;
+            var now = DateTime.UtcNow;
+
+            // Contact ledger (D1 clock inputs), persisted.
+            bool ledgerChanged = false;
+            if (portalContactThisCycle)
+            {
+                _state.IsolationLastPortalContactUtc = now.ToString("o");
+                ledgerChanged = true;
+            }
+            try
+            {
+                if (_rt != null && _rt.IsConnected)
+                {
+                    _state.IsolationLastRtContactUtc = now.ToString("o");
+                    ledgerChanged = true;
+                }
+            }
+            catch { }
+
+            // §6.2 DEAD-MAN (D1, ruled 15 minutes): neither portal nor RT reachable for the full
+            // continuous window → SELF-LIFT and report the transition on the next contact (or
+            // immediately, if the lift restored the channel). Checked before everything else.
+            if (IsolationManager.DeadManDue(_state.IsolationLastPortalContactUtc,
+                                            _state.IsolationLastRtContactUtc,
+                                            _state.IsolationSinceUtc, now))
+            {
+                string receipt;
+                try { IsolationManager.Remove(out receipt); }
+                catch (Exception ex) { receipt = "remove error: " + ex.Message; }
+                _state.Isolated = false;
+                _state.IsolationSinceUtc = "";
+                _state.IsolationEvent = "self_lift_deadman";
+                SaveStateQuiet();
+                Log.Warn("Isolation DEAD-MAN self-lift: " + IsolationManager.DeadManWindowMinutes
+                       + " continuous minutes without portal/RT contact (" + receipt + "). Reporting self_lift_deadman.");
+                PushHeartbeatQuiet();   // deliver isolated=0 + the event now, if the lift restored the channel
+                return;
+            }
+
+            if ((now - _lastIsoReconcile).TotalMinutes >= IsolationManager.ReResolveMinutes)
+            {
+                _lastIsoReconcile = now;
+
+                // External-removal watch (design §6.3 / §2.3): state says isolated but the group
+                // is GONE without a portal lift job → break-glass or tamper. A COM hiccup answers
+                // "present" inside GroupPresent, so a flaky firewall API never fabricates this.
+                if (!IsolationManager.GroupPresent())
+                {
+                    _state.Isolated = false;
+                    _state.IsolationSinceUtc = "";
+                    _state.IsolationEvent = "lift_external";
+                    SaveStateQuiet();
+                    Log.Warn("Isolation rules are GONE while state said isolated (break-glass/tamper). Reporting lift_external.");
+                    PushHeartbeatQuiet();
+                    return;
+                }
+
+                // D4: re-resolve the management plane; rewrite allow entries ONLY when an
+                // answer moved. Failures keep the current pins (logged, never fatal).
+                string note;
+                bool moved;
+                try { moved = IsolationManager.Reconcile(ManagementPlaneEndpoints(), out note); }
+                catch (Exception ex) { moved = false; note = "error: " + ex.Message; }
+                if (note.StartsWith("error", StringComparison.OrdinalIgnoreCase))
+                    Log.Warn("Isolation re-resolve failed (current pins stay in force): " + note);
+                else if (moved)
+                    Log.Info("Isolation allowlist re-pinned (D4): " + note);
+            }
+
+            if (ledgerChanged) SaveStateQuiet();
         }
 
         private void SendInventory()

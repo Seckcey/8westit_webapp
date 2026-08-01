@@ -49,10 +49,11 @@ function mp_capabilities_registry(): array
         // exercised from day one (the kickoff acceptance: a capability zero agents support displays
         // honestly rather than being hidden).
         'sensor_script_signals' => ['label' => 'Script-signal sensor (6.1, planned)', 'platforms' => ['windows', 'mac'], 'min_version' => null],
-        // Phase 6.1c governed host isolation (i2 agent ships it). min_version stays null until the
-        // i2 release records its number — the registry never invents one. Zero-support displays
-        // honestly pre-rollout, and tool_invoke refuses dispatch to agents that don't advertise it.
-        'action_host_isolate' => ['label' => 'Governed host isolation (6.1c)', 'platforms' => ['windows'], 'min_version' => null],
+        // Phase 6.1c governed host isolation (i2 agent ships it in 1.11.0 — Worker.AdvertisedCapabilities
+        // + IsolationManager.cs; the minimum is recorded where the codebase documents it, per doctrine).
+        // Zero-support displays honestly pre-rollout, and tool_invoke refuses dispatch to agents that
+        // don't advertise it (mp_isolation_required_capability).
+        'action_host_isolate' => ['label' => 'Governed host isolation (6.1c)', 'platforms' => ['windows'], 'min_version' => '1.11.0'],
     ];
 }
 

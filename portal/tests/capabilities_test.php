@@ -22,10 +22,13 @@ check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exist
 check($reg['rustdesk_remote_in']['min_version'] === '1.6.0', 'A3 rustdesk min matches rustdesk_agent_min_version()');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 3, 'A5 min_version is recorded ONLY where code documents it (exactly three)');
+check(count($mins) === 4, 'A5 min_version is recorded ONLY where code documents it (exactly four — 6.1c i2 added the fourth deliberately)');
 check(isset($reg['sensor_av_posture']) && $reg['sensor_av_posture']['min_version'] === '1.10.0'
       && $reg['sensor_av_posture']['platforms'] === ['windows'],
       'A8 the shipped 6.1a sensor row records its 1.10.0 minimum, Windows-only');
+check(isset($reg['action_host_isolate']) && $reg['action_host_isolate']['min_version'] === '1.11.0'
+      && $reg['action_host_isolate']['platforms'] === ['windows'],
+      'A9 the shipped 6.1c i2 isolation row records its 1.11.0 minimum, Windows-only');
 foreach ($reg as $k => $m) {
     $okp = $m['platforms'] !== [] && count(array_diff($m['platforms'], ['windows', 'mac'])) === 0;
     if (!$okp) { check(false, "A6 platforms valid for $k"); break; }

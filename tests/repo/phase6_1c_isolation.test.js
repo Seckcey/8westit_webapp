@@ -90,8 +90,8 @@ test('heartbeat: measured state CASE-guarded + agent-reported events recorded', 
 });
 
 test('registry, badges, and the probe cron are honest and measured', () => {
-  assert.match(CAPS, /'action_host_isolate' => \['label' => 'Governed host isolation \(6\.1c\)', 'platforms' => \['windows'\], 'min_version' => null\]/,
-    'the capability registry row must exist with no invented minimum');
+  assert.match(CAPS, /'action_host_isolate' => \['label' => 'Governed host isolation \(6\.1c\)', 'platforms' => \['windows'\], 'min_version' => '1\.11\.0'\]/,
+    'the capability registry row must record 1.11.0 (the i2 build that ships it — moved from null deliberately in the i2 PR)');
   assert.match(AGENT_PAGE, /mp_isolation_badge\(\$agent\['isolated'\], \$isoInv\)/, 'the device page badge must come from the pure fold');
   assert.match(AGENT_PAGE, /\$agent\['isolated'\] \?\? 0/, 'the device page must tolerate the pre-migration column');
   assert.match(DASHBOARD, /\$r\['isolated'\] \?\? 0/, 'the dashboard tag must tolerate the pre-migration column');
@@ -113,6 +113,9 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'portal/lib/capabilities.php',
     'portal/public/agent.php',
     'portal/tests/isolation_test.php',
+    // The hermetic capability suite names action_host_isolate to PIN its registry minimum (A9) —
+    // visibility only, it cannot fire anything.
+    'portal/tests/capabilities_test.php',
     // The protected-migration machinery names the action ids to CHECK the seeded rows (audit text,
     // applier verification, hermetic scenario stubs + fixtures) — never to fire them. Server-side,
     // CLI-only, invoked solely by the pinned protected-migration path.
@@ -122,6 +125,11 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'tools/deploy/tests/run_migration_scenarios.sh',
     'tests/repo/phase6_1c_isolation.test.js',
     'tests/repo/phase6_r3_capabilities.test.js',
+    // i2 agent side: the Worker job branch, the firewall manager, and the harness legitimately
+    // name the job types (handling them / pinning the boundaries) — never firing them.
+    'agent/EightWestAgent/Worker.cs',
+    'agent/EightWestAgent/IsolationManager.cs',
+    'agent/EightWestAgent.Tests/Program.cs',
     'docs/PHASE_6_1C_GOVERNED_HOST_ISOLATION.md',
     'docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md',
     'docs/PHASE_6_KICKOFF.md',
@@ -144,4 +152,74 @@ test('the hermetic suite exists and is wired into CI', () => {
   assert.match(SUITE, /queued_offline_lift/, 'the suite must pin the carve-out row of the decision table');
   assert.match(SUITE, /capability/ , 'the suite must exercise the capability map');
   assert.match(CI, /php portal\/tests\/isolation_test\.php/, 'CI must run the hermetic suite');
+});
+
+test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelling, nowhere else', () => {
+  // The design §9 hard boundary, pinned statically exactly as 6.1a's were (spec §3.4):
+  // the native firewall API name may appear ONLY inside IsolationManager.cs, and the firewall
+  // CLI may appear NOWHERE in agent code — containment logic never leaves the guard's reach.
+  const AGENT = readN('agent/EightWestAgent/IsolationManager.cs');
+  const out = execSync('git grep -l -E "INetFwPolicy2|FwPolicy2|HNetCfg" -- "agent/" || true', { cwd: REPO_ROOT, encoding: 'utf8' });
+  const apiFiles = out.split('\n').map((s) => s.trim()).filter(Boolean);
+  assert.deepEqual(apiFiles, ['agent/EightWestAgent/IsolationManager.cs'],
+    `the firewall COM API is referenced outside IsolationManager.cs: ${apiFiles.join(', ')}`);
+  const sh = execSync('git grep -l -i -E "netsh|advfirewall" -- "agent/" || true', { cwd: REPO_ROOT, encoding: 'utf8' });
+  const shFiles = sh.split('\n').map((s) => s.trim()).filter(Boolean);
+  assert.deepEqual(shFiles, [], `the firewall CLI must appear NOWHERE in agent code: ${shFiles.join(', ')}`);
+  // The manager itself must never spawn a process (no shell, ever) — comments stripped, the
+  // doctrine narration lives in comments and may say "no process spawning" freely.
+  const CODE = AGENT.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const forbidden of [/Process\.Start/, /ProcessStartInfo/, /cmd\.exe/, /powershell/i]) {
+    assert.doesNotMatch(CODE, forbidden, `IsolationManager.cs code must not match ${forbidden} — native API only, no shell`);
+  }
+  // The ruled constants and the owned group are pinned where a drift would fail loudly.
+  assert.match(AGENT, /public const string RuleGroup = "Milepost Isolation";/, 'the agent owns exactly the one named group');
+  assert.match(AGENT, /public const int DeadManWindowMinutes = 15;/, 'D1: the ruled 15-minute dead-man window');
+  assert.match(AGENT, /public const int ReResolveMinutes = 5;/, 'D4: the ruled 5-minute re-resolve cadence');
+  for (const sig of ['public static List<RuleSpec> BuildRuleSet(', 'public static bool DeadManDue(',
+    'public static bool AllowlistChanged(', 'public static bool SelfCheckPassed(',
+    'public static string ParseReason(', 'public static bool Apply(', 'public static bool Remove(',
+    'public static bool Reconcile(', 'public static bool GroupPresent(']) {
+    assert.ok(AGENT.includes(sig), `IsolationManager missing seam: ${sig}`);
+  }
+});
+
+test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists', () => {
+  const WORKER = readN('agent/EightWestAgent/Worker.cs');
+  const HARNESS = readN('agent/EightWestAgent.Tests/Program.cs');
+  const STATE = readN('agent/EightWestAgent/AgentState.cs');
+  const CSPROJ = readN('agent/EightWestAgent/EightWestAgent.csproj');
+  // The job branch: both dedicated types, MarkJobSeen BEFORE execution (idempotency is
+  // load-bearing), background thread, the Worker handles them (never the generic shell runner).
+  assert.match(WORKER, /if \(type == "host_isolate" \|\| type == "host_isolate_lift"\)/, 'the dedicated job branch must exist');
+  const branchAt = WORKER.indexOf('if (type == "host_isolate" || type == "host_isolate_lift")');
+  assert.ok(WORKER.indexOf('if (id != 0) _state.MarkJobSeen(id);', branchAt) < WORKER.indexOf('RunHostIsolate(ipayload)', branchAt) + 200
+    && WORKER.indexOf('MarkJobSeen', branchAt) < WORKER.indexOf('RunHostIsolate(ipayload)'),
+    'MarkJobSeen must precede execution in the isolation branch (a twice-applied isolation is a no-op)');
+  assert.match(WORKER, /itype == "host_isolate" \? RunHostIsolate\(ipayload\) : RunHostIsolateLift\(ipayload\)/,
+    'the branch dispatches to the two dedicated handlers');
+  // Heartbeat: measured state always sent; the event only when pending (spec §3.3).
+  assert.match(WORKER, /\["isolated"\] = _state\.Isolated \? 1 : 0,/, 'the heartbeat carries the measured isolated boolean');
+  assert.match(WORKER, /body\["isolation_event"\] = _state\.IsolationEvent;/, 'the event rides the heartbeat only when pending');
+  // Capability 13 ships the action; the build that ships it is 1.11.0.
+  assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
+  assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
+    'the capability appends after the existing set (additive, ordered)');
+  assert.match(CSPROJ, /<Version>1\.11\.0<\/Version>/, 'the i2 build is 1.11.0 (the registry minimum, moved deliberately)');
+  // The ONLY agent-initiated firewall change is the dead-man self-lift: the maintenance path
+  // sets the two ruled event kinds, and IsolationManager.Remove appears ONLY in lift contexts.
+  assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
+  assert.match(WORKER, /_state\.IsolationEvent = "lift_external";/, 'the external-removal (break-glass/tamper) event kind');
+  const removals = WORKER.match(/IsolationManager\.Remove\(out receipt\)/g) || [];
+  assert.equal(removals.length, 2, 'Remove is called exactly twice in the Worker: the governed lift job + the dead-man');
+  assert.match(WORKER, /IsolationManager\.DeadManDue\(/, 'the dead-man routes through the pure predicate');
+  assert.match(WORKER, /IsolationManager\.GroupPresent\(\)/, 'the external-removal watch exists');
+  assert.match(WORKER, /IsolationManager\.Reconcile\(ManagementPlaneEndpoints\(\), out note\)/, 'the D4 re-resolve runs on cadence');
+  // State survives reboot (spec §3.1); the harness pins the pure seams at the moved count.
+  assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
+  assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
+  assert.match(HARNESS, /caps\.Length == 13/, 'the harness pins the 13-key advertised set');
+  assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
+  assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');
+  assert.match(HARNESS, /IsolationManager\.AllowlistChanged\(/, 'the harness exercises the re-resolve differ');
 });
