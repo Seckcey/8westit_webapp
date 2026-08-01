@@ -20,6 +20,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE6_1C MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE6_1C MIGRATION'"; exit 1; }
       ;;
+    phase6_1c_jobs_enum)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION'"; exit 1; }
+      ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;
   esac

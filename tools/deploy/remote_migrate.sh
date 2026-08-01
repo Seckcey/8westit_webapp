@@ -5,8 +5,9 @@
 #
 # Invoked ONLY by the restricted receiver (receiver.sh) for the `milepost-migrate-audit` / `milepost-migrate`
 # commands. It applies EXACTLY ONE pinned, checksum-verified migration per package — the additive 4A.4
-# `automation_approval_decisions` table, the 4A.8 ENUM widen adding the 'assistant' subject kind to it, or
-# the 6.1c governed-host-isolation ALTER (agents.isolated) + disabled quick-action seed (the package's
+# `automation_approval_decisions` table, the 4A.8 ENUM widen adding the 'assistant' subject kind to it,
+# the 6.1c governed-host-isolation ALTER (agents.isolated) + disabled quick-action seed, or the 6.1c
+# jobs.job_type ENUM widen admitting the two isolation job types to the dispatch table (the package's
 # payload basename selects the pinned id via the fixed reverse mapping in migration_lib.sh).
 # There is no arbitrary path/SQL/command/database input: the payload is verified against compiled-in pins
 # (migration_lib.sh) and the DDL is executed by the per-id PHP applier, which re-verifies the pin and
@@ -50,10 +51,10 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$CONFIG_PORTAL/config/config.php" ]] || mp_die "portal config.php not found under MP_PORTAL_ROOT"
 
 # The applier is selected per pinned migration id AFTER the package's payload basename identifies it
-# (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php); all live
-# beside this script.
+# (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php /
+# apply_phase6_1c_jobs_enum_migration.php); all live beside this script.
 [[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
-   && -f "$HERE/apply_phase6_1c_migration.php" ]] \
+   && -f "$HERE/apply_phase6_1c_migration.php" && -f "$HERE/apply_phase6_1c_jobs_enum_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -97,6 +98,7 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE4A4") APPLIER="$HERE/apply_phase4a4_migration.php" ;;
   "$MPM_ID_PHASE4A8") APPLIER="$HERE/apply_phase4a8_migration.php" ;;
   "$MPM_ID_PHASE6_1C") APPLIER="$HERE/apply_phase6_1c_migration.php" ;;
+  "$MPM_ID_PHASE6_1C_JE") APPLIER="$HERE/apply_phase6_1c_jobs_enum_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -121,6 +123,8 @@ if [[ "$MODE" == "audit" ]]; then
     mp_log "  action       : would ALTER $TABLE to widen subject_type with 'assistant' (requires the 4A.4 table; inserts no rows) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
     mp_log "  action       : would ALTER $TABLE to add the additive isolated column (skipped when the column is already exact), widen tool_actions.job_type to admit the dedicated job types, and seed tool_actions rows host_isolate/host_isolate_lift DISABLED (requires the existing agents + tool_actions tables; preserves all rows and any founder enable/disable toggle) after a verified backup"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C_JE" ]]; then
+    mp_log "  action       : would ALTER $TABLE to widen job_type with 'host_isolate' + 'host_isolate_lift' (requires the existing jobs table; inserts no rows and preserves all job history) after a verified backup"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -188,6 +192,19 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
   # exact and applies only the remaining pinned statements.
   if [[ "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" != "true" ]]; then
     mp_die "REFUSED: $TABLE.isolated already exists but is not the pinned shape — manual review required"
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C_JE" ]]; then
+  # 6.1c jobs-enum widens the EXISTING jobs table's job_type ENUM. The table must exist; job history is
+  # legitimate and preserved. Any current ENUM is a valid starting point (the applier verifies the
+  # post-state EXACTLY); a narrow pre-apply ENUM is the expected state, not drift.
+  if [[ "$PRE_EXISTS" != "true" ]]; then
+    mp_die "REFUSED: table $TABLE is absent — the portal base schema must exist first"
+  fi
+  # Idempotent retry ONLY when the post-widen ENUM is exact AND a matching receipt exists.
+  if [[ "$PRE_SCHEMA_OK" == "true" ]] && RECEIPT="$(find_matching_receipt)"; then
+    mp_log "MIGRATION ALREADY APPLIED: $TABLE.job_type already has the exact post-widen ENUM and a matching receipt exists."
+    mp_log "  receipt: $(basename "$RECEIPT")"
+    exit 0
   fi
 elif [[ "$PRE_EXISTS" == "true" ]]; then
   # 4A.4: idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.
@@ -262,6 +279,8 @@ if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE subject_type widened with 'assistant' (schema verified exact; ${apply_rows:-0} existing rows preserved)."
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE.isolated added and tool_actions seeded disabled (schema verified exact; all existing rows preserved)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C_JE" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE.job_type widened with 'host_isolate' + 'host_isolate_lift' (ENUM verified exact; ${apply_rows:-0} existing jobs preserved)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi
