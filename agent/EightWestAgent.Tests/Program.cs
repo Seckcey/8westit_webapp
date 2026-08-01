@@ -872,6 +872,30 @@ namespace EightWest.Agent.Tests
             Assert(IsolationManager.AddressSetMatches("", ""),
                 "empty equals empty (an addressless comparison is honest)");
 
+            Console.WriteLine("== Phase 6.1c i3: WFAS read-back parser (drill take-four repair) ==");
+            // 2026-08-01 take four: verify STILL refused — and the new self-describing receipt
+            // showed why verbatim: WFAS stores its own canonical expansion of what we wrote
+            // (IPv4 -> ip/255.255.255.255 dotquad mask; IPv6 -> ip-ip range). The comparator
+            // must parse that dialect. The exact production strings are the regression pin:
+            Assert(IsolationManager.AddressSetMatches(
+                "104.21.22.8/255.255.255.255,172.67.201.176/255.255.255.255,2606:4700:3033::ac43:c9b0-2606:4700:3033::ac43:c9b0,2606:4700:3037::6815:1608-2606:4700:3037::6815:1608",
+                "104.21.22.8,172.67.201.176,2606:4700:3033::ac43:c9b0,2606:4700:3037::6815:1608"),
+                "THE TAKE-FOUR RECEIPT SET MATCHES — dotquad-mask IPv4 + range IPv6 are the same single hosts (production evidence)");
+            Assert(IsolationManager.AddressSetMatches("10.1.2.3/32", "10.1.2.3"),
+                "IPv4 prefix /32 is a single host");
+            Assert(IsolationManager.AddressSetMatches("fd0f:237:95e4:10::1/128", "fd0f:237:95e4:10::1"),
+                "IPv6 prefix /128 is a single host");
+            Assert(!IsolationManager.AddressSetMatches("104.21.22.8/255.255.255.0", "104.21.22.8"),
+                "a REAL subnet (/24) is not the single host we wrote — fails closed");
+            Assert(!IsolationManager.AddressSetMatches("2606:4700:3033::ac43:c9b0-2606:4700:3033::ac43:c9b1", "2606:4700:3033::ac43:c9b0"),
+                "a REAL range (two different ends) is not the single host we wrote — fails closed");
+            var wf = IsolationManager.ParseWfasAddressSet("104.21.22.8/255.255.255.255");
+            Assert(wf != null && wf.SequenceEqual(new[] { "104.21.22.8" }),
+                "the parser canonicalizes the dotquad-mask form to its single host");
+            Assert(IsolationManager.ParseWfasAddressSet("104.21.22.8/255.255.255.0") == null
+                   && IsolationManager.ParseWfasAddressSet("junk-token") == null,
+                "widened or unparseable live sets return NULL (a mismatch, never a guess)");
+
             Console.WriteLine("== Phase 6.1c i2: dead-man predicate (D1, the ruled 15-minute boundary) ==");
             var t0 = new DateTime(2026, 8, 1, 12, 0, 0, DateTimeKind.Utc);
             var iso = t0.ToString("o");

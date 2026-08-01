@@ -389,8 +389,11 @@ jobs:
           # dirty resolver lists, all-junk-as-empty, dirty endpoint pins).
           # 328 -> 335 with the 6.1c i3 take-three repair (7 new canonical-comparator pins:
           # reorder, expansion, case, zone id, larger-set, empty-vs-set, empty-vs-empty).
-          if (-not ($output -match 'ALL 335 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 335 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 335 -> 342 with the 6.1c i3 take-four repair (7 new WFAS read-back parser pins:
+          # dotquad mask, /32, /128, equal-end range, real-subnet mismatch, real-range mismatch,
+          # exact production drill-2-take-four strings).
+          if (-not ($output -match 'ALL 342 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 342 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
