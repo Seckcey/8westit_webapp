@@ -753,7 +753,7 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 12, "exactly 12 capabilities advertised (the registry's shipped Windows set)");
+            Assert(caps.Length == 13, "exactly 13 capabilities advertised (12 + action_host_isolate, 6.1c i2)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -764,8 +764,117 @@ namespace EightWest.Agent.Tests
                 "version-gated keys present (lan_scan 1.7.0+, rustdesk_remote_in 1.6.0+)");
             Assert(caps.Contains("sensor_av_posture"),
                 "the shipped 6.1a sensor is advertised (1.10.0+)");
+            Assert(caps.Contains("action_host_isolate"),
+                "the shipped 6.1c i2 governed-isolation capability is advertised (1.11.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
+
+            Console.WriteLine("== Phase 6.1c i2: isolation rule-set builder (allows-before-blocks, exact allow set) ==");
+            // A representative management plane: portal + RT + relay resolved-and-pinned, two resolvers.
+            var eps = new[]
+            {
+                new IsolationManager.Endpoint { Key = "portal", Host = "portal.example", TcpPorts = new[] { 443 } },
+                new IsolationManager.Endpoint { Key = "rt", Host = "rt.example", TcpPorts = new[] { 443 } },
+                new IsolationManager.Endpoint { Key = "relay", Host = "relay.example", TcpPorts = new[] { 21115, 21116, 21117 }, UdpPorts = new[] { 21116 } },
+                new IsolationManager.Endpoint { Key = "ghost", Host = "unresolved.example", TcpPorts = new[] { 443 } },  // no pins -> contributes NOTHING
+            };
+            var pins = new Dictionary<string, List<string>>
+            {
+                ["portal"] = new List<string> { "203.0.113.10" },
+                ["rt"] = new List<string> { "203.0.113.20", "203.0.113.21" },   // multi-answer, pinned
+                ["relay"] = new List<string> { "203.0.113.30" },
+                ["ghost"] = new List<string>(),                                  // failed resolution
+            };
+            var dns = new List<string> { "192.0.2.53", "192.0.2.54" };
+            var rules = IsolationManager.BuildRuleSet(eps, pins, dns);
+            var firstBlock = rules.FindIndex(r => r.IsBlock);
+            Assert(firstBlock > 0 && rules.Skip(firstBlock).All(r => r.IsBlock),
+                "EVERY allow precedes BOTH blocks (apply order never cuts the management plane)");
+            Assert(rules.Count(r => r.IsBlock) == 2, "exactly two block rules (inbound + outbound, D3)");
+            Assert(rules.Where(r => r.IsBlock).All(r => r.Protocol == 256 && r.RemoteAddresses == "*"
+                    && r.Profiles == 0x7FFFFFFF && r.RemotePorts == ""),
+                "blocks cover ALL protocols, ALL addresses, ALL profiles, no port restriction");
+            Assert(rules.Any(r => r.IsBlock && r.Direction == 1) && rules.Any(r => r.IsBlock && r.Direction == 2),
+                "both directions are blocked (D3: lock both ways)");
+            Assert(rules.Count(r => r.IsAllow) == 6,
+                "allow set = portal(1) + rt(1) + relay(2) + dns(2) — the unresolved endpoint adds NOTHING");
+            Assert(rules.All(r => r.IsAllow ? r.Direction == 2 : true), "every allow is OUTBOUND-only");
+            var allowAddrs = rules.Where(r => r.IsAllow).Select(r => r.RemoteAddresses).ToList();
+            Assert(allowAddrs.Contains("203.0.113.10") && allowAddrs.Contains("203.0.113.30"),
+                "portal + relay pins present");
+            Assert(allowAddrs.Contains("203.0.113.20,203.0.113.21"), "multi-answer RT pins joined, ordinal-sorted");
+            Assert(allowAddrs.Count(a => a == "192.0.2.53,192.0.2.54") == 2,
+                "DNS allows (UDP+TCP 53) target exactly the system's own resolvers");
+            Assert(rules.Where(r => r.IsAllow).All(r => r.RemotePorts != ""),
+                "every allow is port-scoped (no portless allow)");
+            var dnsRules = rules.Where(r => r.IsAllow && r.Name.Contains("dns")).ToList();
+            Assert(dnsRules.Count == 2 && dnsRules.All(r => r.RemotePorts == "53")
+                   && dnsRules.Any(r => r.Protocol == 6) && dnsRules.Any(r => r.Protocol == 17),
+                "DNS allowed on UDP+TCP 53 only");
+            Assert(rules.Any(r => r.Name == "MP-ISO Allow relay TCP 21115-21117"),
+                "contiguous relay ports collapse to a range in the rule name");
+            Assert(rules.All(r => r.Name.StartsWith("MP-ISO ", StringComparison.Ordinal)),
+                "every rule carries the MP-ISO name prefix");
+            // No DNS resolvers -> no DNS allows (never an invented default resolver).
+            var noDns = IsolationManager.BuildRuleSet(eps, pins, new List<string>());
+            Assert(noDns.Count(r => r.IsAllow) == 4 && noDns.All(r => !r.Name.Contains("dns")),
+                "no configured resolvers => no DNS allow entries (no invented defaults)");
+
+            Console.WriteLine("== Phase 6.1c i2: dead-man predicate (D1, the ruled 15-minute boundary) ==");
+            var t0 = new DateTime(2026, 8, 1, 12, 0, 0, DateTimeKind.Utc);
+            var iso = t0.ToString("o");
+            Assert(IsolationManager.DeadManDue(null, null, iso, t0.AddMinutes(14).AddSeconds(59)),
+                "dead-man does NOT fire at 14:59 with no contacts since apply");
+            Assert(IsolationManager.DeadManDue(null, null, iso, t0.AddMinutes(15)),
+                "dead-man fires AT exactly 15:00 with no contacts since apply");
+            Assert(!IsolationManager.DeadManDue(t0.AddMinutes(10).ToString("o"), null, iso, t0.AddMinutes(20)),
+                "a portal contact 10 minutes ago keeps the host isolated (clock runs from the LATER contact)");
+            Assert(!IsolationManager.DeadManDue(null, t0.AddMinutes(14).ToString("o"), iso, t0.AddMinutes(20)),
+                "RT liveness alone resets the dead-man clock (either side answering = channel alive)");
+            Assert(IsolationManager.DeadManDue(t0.AddMinutes(4).ToString("o"), t0.AddMinutes(5).ToString("o"), iso, t0.AddMinutes(20)),
+                "both contacts stale (the LATER is 15 minutes old) => fires");
+            Assert(!IsolationManager.DeadManDue(null, null, null, t0.AddHours(3)),
+                "no history at all NEVER fabricates a trigger");
+            Assert(!IsolationManager.DeadManDue("not-a-date", "", iso, t0.AddMinutes(14)),
+                "unparseable stamps are ignored, not treated as ancient");
+            Assert(IsolationManager.DeadManWindowMinutes == 15, "the ruled window is 15 minutes (D1, 2026-07-31)");
+            Assert(IsolationManager.ReResolveMinutes == 5, "the ruled re-resolve cadence is 5 minutes (D4, 2026-07-31)");
+
+            Console.WriteLine("== Phase 6.1c i2: re-resolve differ + self-check verdict + reason parse ==");
+            var oldPins = new Dictionary<string, List<string>> { ["portal"] = new List<string> { "203.0.113.10" } };
+            Assert(!IsolationManager.AllowlistChanged(oldPins,
+                new Dictionary<string, List<string>> { ["portal"] = new List<string> { "203.0.113.10", "203.0.113.10" } }),
+                "same answer (even duplicated) => NO rewrite");
+            Assert(IsolationManager.AllowlistChanged(oldPins,
+                new Dictionary<string, List<string>> { ["portal"] = new List<string> { "203.0.113.11" } }),
+                "a moved answer => rewrite");
+            Assert(IsolationManager.AllowlistChanged(oldPins, new Dictionary<string, List<string>>()),
+                "a vanished answer => rewrite (differ is honest both directions)");
+            Assert(IsolationManager.SelfCheckPassed(true, false) && IsolationManager.SelfCheckPassed(false, true),
+                "self-check passes when EITHER side answers (§6.1)");
+            Assert(!IsolationManager.SelfCheckPassed(false, false),
+                "self-check REFUSES when both sides are dark — while our system is down, no computer gets quarantined");
+            Assert(IsolationManager.ParseReason("{\"reason\":\"suspected ransomware trip\"}") == "suspected ransomware trip",
+                "the human reason is extracted from the payload");
+            Assert(IsolationManager.ParseReason("{\"reason\":\"" + new string('x', 250) + "}").Length == 200,
+                "the reason is clamped to 200 chars (D2)");
+            Assert(IsolationManager.ParseReason("") == "" && IsolationManager.ParseReason("not json") == ""
+                   && IsolationManager.ParseReason("{\"other\":1}") == "",
+                "absent/malformed payloads yield an empty reason, never an error, never an instruction");
+            Assert(IsolationManager.FormatPorts(new[] { 21117, 21115, 21116, 21115 }) == "21115-21117",
+                "port formatting: sorted, deduped, ranges collapsed");
+            Assert(IsolationManager.FormatPorts(new[] { 443 }) == "443", "a single port renders bare");
+            Assert(IsolationManager.FormatPorts(new[] { 53, 443, 444 }) == "53,443-444",
+                "mixed runs render as list+ranges");
+
+            Console.WriteLine("== Phase 6.1c i2: isolation state normalization (upgrade-safe) ==");
+            var isoState = AgentState.NormalizeLoaded(new AgentState
+            {
+                IsolationSinceUtc = null, IsolationLastPortalContactUtc = null,
+                IsolationLastRtContactUtc = null, IsolationEvent = null,
+            });
+            Assert(!isoState.Isolated && isoState.IsolationSinceUtc == "" && isoState.IsolationEvent == "",
+                "a pre-1.11.0 state.json normalizes to NOT isolated (an upgrade never invents an isolation)");
 
             Console.WriteLine();
             Console.WriteLine(_failed == 0

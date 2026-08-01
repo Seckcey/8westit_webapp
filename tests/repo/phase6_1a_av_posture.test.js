@@ -122,10 +122,10 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.10\.0<\/Version>/, 'the sensor ships in agent 1.10.0');
+  assert.match(CSPROJ, /<Version>1\.11\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the build is now 1.11.0 (pin moved deliberately with 6.1c i2 — the next version bump must move it again)');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
-  assert.match(HARNESS, /caps\.Length == 12/, 'the harness pins the 12-key advertised set');
+  assert.match(HARNESS, /caps\.Length == 13/, 'the harness pins the advertised set at its moved count (12 -> 13 with 6.1c i2, deliberate)');
 });
 
 test('the Mac agent is untouched (6.1a is Windows-only)', () => {

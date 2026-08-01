@@ -52,6 +52,12 @@ namespace EightWest.Agent
         private readonly string _installerUrl;
         private readonly string _installerSha256;
 
+        /// <summary>
+        /// The relay hostname the portal handed us at enroll ("" when none). Read-only exposure
+        /// for the 6.1c isolation allowlist — the management plane the firewall must keep alive.
+        /// </summary>
+        public string RelayHost => _relayHost;
+
         public RustDeskManager(string relayHost, string relayKey,
                                string installerUrl = null, string installerSha256 = null)
         {

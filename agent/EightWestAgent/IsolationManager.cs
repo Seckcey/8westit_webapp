@@ -1,0 +1,656 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace EightWest.Agent
+{
+    /// <summary>
+    /// Phase 6.1c (i2) — governed host isolation. Design: docs/PHASE_6_1C_GOVERNED_HOST_ISOLATION.md
+    /// (D1–D5 founder-ruled 2026-07-31); build plan: docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md §3.
+    ///
+    /// This is the ONLY file in the agent that may touch the Windows Firewall (design §9 — a
+    /// static repo guard pins that confinement; nothing else in agent/ may reference the firewall
+    /// API or the firewall CLI). It speaks the NATIVE firewall COM API (the INetFwPolicy2 surface,
+    /// ProgIDs "HNetCfg.FwPolicy2" / "HNetCfg.FWRule") through late-bound reflection — no interop
+    /// assembly, no generated wrappers, and NO process spawning of any kind. Typed rules, atomic
+    /// group operations, nothing parsed from CLI output.
+    ///
+    /// It owns exactly ONE named rule group — "Milepost Isolation" — and never touches any other
+    /// rule, group, or profile default. Lift = delete the group, nothing else, which is what makes
+    /// the byte-identical prior state provable without snapshot/restore machinery (design §4/§11).
+    ///
+    /// Boundaries (design §9, pinned by the harness + static guards):
+    ///   - Isolation is applied ONLY on a portal-minted host_isolate job. There is no local
+    ///     trigger, no sensor hook, no schedule anywhere in this file.
+    ///   - The ONE agent-initiated firewall change ever permitted is the dead-man SELF-LIFT
+    ///     (design §6.2): 15 continuous minutes (D1, ruled) with neither portal nor RT reachable
+    ///     while isolated → lift. Self-reversal only ever REDUCES the platform's control.
+    ///   - Before any block is written, the §6.1 self-check must pass (founder-ruled ABSOLUTE):
+    ///     portal-or-RT reachable through the candidate allowlist, else REFUSE with zero rules
+    ///     written. While our system is down, no computer gets quarantined.
+    ///   - Apply is all-or-nothing (§6.4): any failure mid-apply rolls back to NO isolation.
+    ///
+    /// All decision logic is pure and harness-tested WITHOUT the firewall (BuildRuleSet /
+    /// DeadManDue / AllowlistChanged / ParseReason / SelfCheckPassed / FormatPorts). The COM shell
+    /// is a thin impure layer over those decisions and never invents policy of its own.
+    /// </summary>
+    public static class IsolationManager
+    {
+        /// <summary>The one and only firewall group this agent may create or delete.</summary>
+        public const string RuleGroup = "Milepost Isolation";
+
+        /// <summary>D1 (founder-ruled): continuous portal+RT unreachability while isolated before self-lift.</summary>
+        public const int DeadManWindowMinutes = 15;
+
+        /// <summary>D4 (founder-ruled): management-plane re-resolve cadence while isolated.</summary>
+        public const int ReResolveMinutes = 5;
+
+        // NET_FW_* constant values (the COM surface is late-bound, so these are plain ints):
+        private const int ProtocolTcp = 6;
+        private const int ProtocolUdp = 17;
+        private const int ProtocolAny = 256;
+        private const int DirIn = 1;
+        private const int DirOut = 2;
+        private const int ActBlock = 0;
+        private const int ActAllow = 1;
+        private const int ProfilesAll = 0x7FFFFFFF;   // domain | private | public (+ future)
+
+        /// <summary>
+        /// One management-plane endpoint the allowlist must keep alive. Assembled by the Worker
+        /// from the agent's OWN configuration (portal URL, RT URL, RustDesk relay host) — NEVER
+        /// from a job payload (payloads carry only a human reason string; the agent takes no
+        /// firewall instructions from the wire, design §9).
+        /// </summary>
+        public sealed class Endpoint
+        {
+            public string Key = "";                 // "portal" | "rt" | "relay" (stable; used in rule names)
+            public string Host = "";                // hostname — resolved-and-pinned at apply time (D4)
+            public int[] TcpPorts = new int[0];
+            public int[] UdpPorts = new int[0];
+        }
+
+        /// <summary>One fully-specified firewall rule. The pure builder emits these; the COM shell writes them verbatim.</summary>
+        public sealed class RuleSpec
+        {
+            public string Name = "";
+            public int Direction;
+            public int Action;
+            public int Protocol;
+            public string RemoteAddresses = "*";
+            public string RemotePorts = "";
+            public int Profiles = ProfilesAll;
+
+            public bool IsBlock => Action == ActBlock;
+            public bool IsAllow => Action == ActAllow;
+        }
+
+        /* ====================================================================================
+           PURE DECISION SEAMS (harness-pinned; no firewall, no network, no DNS, no clock)
+           ==================================================================================== */
+
+        /// <summary>
+        /// THE PURE RULE-SET BUILDER (harness-pinned). allowlist → the exact ordered rule list.
+        /// ORDER IS THE SECURITY PROPERTY (design §4): EVERY allow precedes BOTH blocks, so an
+        /// in-order apply never cuts the management plane — no wide-open window, no
+        /// block-before-allow window. The allow set is EXACTLY the management plane (only
+        /// endpoints with pinned IPs) plus DNS/53 to the system's own resolvers; the two block
+        /// rules cover ALL profiles, ALL addresses, BOTH directions (D3: "lock both ways").
+        /// An endpoint that failed to resolve contributes NO allow entry — the §6.1 self-check
+        /// is what decides whether isolation may proceed at all.
+        /// </summary>
+        public static List<RuleSpec> BuildRuleSet(
+            Endpoint[] endpoints, IReadOnlyDictionary<string, List<string>> pinnedIps, List<string> dnsResolvers)
+        {
+            var rules = new List<RuleSpec>();
+            foreach (var ep in endpoints ?? new Endpoint[0])
+            {
+                if (ep == null || ep.Key.Length == 0) continue;
+                List<string> ips;
+                if (pinnedIps == null || !pinnedIps.TryGetValue(ep.Key, out ips)) continue;
+                var addrs = NormalizeIps(ips);
+                if (addrs.Count == 0) continue;   // unresolvable: no allow entry (self-check decides)
+                var joined = string.Join(",", addrs);
+                if (ep.TcpPorts != null && ep.TcpPorts.Length > 0)
+                    rules.Add(new RuleSpec
+                    {
+                        Name = AllowName(ep.Key, "TCP", ep.TcpPorts),
+                        Direction = DirOut, Action = ActAllow, Protocol = ProtocolTcp,
+                        RemoteAddresses = joined, RemotePorts = FormatPorts(ep.TcpPorts),
+                    });
+                if (ep.UdpPorts != null && ep.UdpPorts.Length > 0)
+                    rules.Add(new RuleSpec
+                    {
+                        Name = AllowName(ep.Key, "UDP", ep.UdpPorts),
+                        Direction = DirOut, Action = ActAllow, Protocol = ProtocolUdp,
+                        RemoteAddresses = joined, RemotePorts = FormatPorts(ep.UdpPorts),
+                    });
+            }
+            var dns = NormalizeIps(dnsResolvers);
+            if (dns.Count > 0)
+            {
+                var joined = string.Join(",", dns);
+                rules.Add(new RuleSpec
+                {
+                    Name = AllowName("dns", "UDP", new[] { 53 }),
+                    Direction = DirOut, Action = ActAllow, Protocol = ProtocolUdp,
+                    RemoteAddresses = joined, RemotePorts = "53",
+                });
+                rules.Add(new RuleSpec
+                {
+                    Name = AllowName("dns", "TCP", new[] { 53 }),
+                    Direction = DirOut, Action = ActAllow, Protocol = ProtocolTcp,
+                    RemoteAddresses = joined, RemotePorts = "53",
+                });
+            }
+            // The two blocks — LAST, always, on ALL profiles, BOTH directions (D3).
+            rules.Add(new RuleSpec
+            {
+                Name = "MP-ISO Block All Outbound",
+                Direction = DirOut, Action = ActBlock, Protocol = ProtocolAny, RemoteAddresses = "*",
+            });
+            rules.Add(new RuleSpec
+            {
+                Name = "MP-ISO Block All Inbound",
+                Direction = DirIn, Action = ActBlock, Protocol = ProtocolAny, RemoteAddresses = "*",
+            });
+            return rules;
+        }
+
+        /// <summary>The deterministic rule name for an allow entry (re-resolution finds rules by it).</summary>
+        public static string AllowName(string key, string proto, int[] ports)
+            => "MP-ISO Allow " + key + " " + proto + " " + FormatPorts(ports);
+
+        /// <summary>Compact port list: sorted, deduped, contiguous runs collapsed ("21115-21117").</summary>
+        public static string FormatPorts(int[] ports)
+        {
+            if (ports == null || ports.Length == 0) return "";
+            var p = ports.Distinct().OrderBy(x => x).ToList();
+            var parts = new List<string>();
+            int start = p[0], prev = p[0];
+            for (int i = 1; i <= p.Count; i++)
+            {
+                if (i < p.Count && p[i] == prev + 1) { prev = p[i]; continue; }
+                parts.Add(start == prev ? start.ToString() : start + "-" + prev);
+                if (i < p.Count) { start = p[i]; prev = p[i]; }
+            }
+            return string.Join(",", parts);
+        }
+
+        /// <summary>Distinct, trimmed, ordinal-sorted IP strings (canonical form for comparisons).</summary>
+        public static List<string> NormalizeIps(IEnumerable<string> ips)
+            => (ips ?? Enumerable.Empty<string>())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim())
+                .Distinct()
+                .OrderBy(s => s, StringComparer.Ordinal)
+                .ToList();
+
+        /// <summary>
+        /// THE PURE DEAD-MAN PREDICATE (D1, harness-pinned at the ruled 15-minute boundary).
+        /// The control channel is alive when EITHER side answered recently — a portal heartbeat
+        /// OR an open RT socket — so the clock runs from the LATER of the two contacts, falling
+        /// back to the moment isolation was applied. Fires only at/after the FULL window, never
+        /// early; with no history at all it never fabricates a trigger.
+        /// </summary>
+        public static bool DeadManDue(string lastPortalContactUtc, string lastRtContactUtc,
+                                      string isolatedSinceUtc, DateTime nowUtc)
+        {
+            var last = MaxTimestamp(ParseUtc(lastPortalContactUtc), ParseUtc(lastRtContactUtc),
+                                    ParseUtc(isolatedSinceUtc));
+            if (!last.HasValue) return false;
+            return (nowUtc - last.Value) >= TimeSpan.FromMinutes(DeadManWindowMinutes);
+        }
+
+        /// <summary>
+        /// THE PURE RE-RESOLVE DIFFER (D4): old pins × new answers → rewrite? True when any
+        /// endpoint's normalized IP set changed or an endpoint appeared/disappeared.
+        /// </summary>
+        public static bool AllowlistChanged(IReadOnlyDictionary<string, List<string>> oldPins,
+                                            IReadOnlyDictionary<string, List<string>> newPins)
+        {
+            var a = oldPins ?? new Dictionary<string, List<string>>();
+            var b = newPins ?? new Dictionary<string, List<string>>();
+            var keys = new HashSet<string>(a.Keys, StringComparer.Ordinal);
+            keys.UnionWith(b.Keys);
+            foreach (var k in keys)
+            {
+                List<string> x, y;
+                var xa = a.TryGetValue(k, out x) ? NormalizeIps(x) : new List<string>();
+                var yb = b.TryGetValue(k, out y) ? NormalizeIps(y) : new List<string>();
+                if (!xa.SequenceEqual(yb)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// THE PURE SELF-CHECK VERDICT (design §6.1, founder-ruled ABSOLUTE): at least one side
+        /// of the management plane must answer through the candidate allowlist, else isolation
+        /// is REFUSED. There is no override, no payload flag, no config escape.
+        /// </summary>
+        public static bool SelfCheckPassed(bool portalReachable, bool rtReachable)
+            => portalReachable || rtReachable;
+
+        /// <summary>
+        /// Extract the optional human reason (≤200 chars, D2) from a job payload — the ONLY use
+        /// a payload may have in this subsystem. Malformed payloads yield "", never an error,
+        /// and nothing here is ever interpreted as a firewall instruction.
+        /// </summary>
+        public static string ParseReason(string payload)
+        {
+            if (string.IsNullOrEmpty(payload)) return "";
+            try
+            {
+                var d = new System.Web.Script.Serialization.JavaScriptSerializer()
+                            .Deserialize<Dictionary<string, object>>(payload);
+                object r;
+                if (d != null && d.TryGetValue("reason", out r) && r != null)
+                {
+                    var s = r.ToString().Trim();
+                    return s.Length > 200 ? s.Substring(0, 200) : s;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static DateTime? ParseUtc(string s)
+        {
+            DateTime t;
+            if (!string.IsNullOrEmpty(s) &&
+                DateTime.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out t))
+                return t.ToUniversalTime();
+            return null;
+        }
+
+        private static DateTime? MaxTimestamp(params DateTime?[] ts)
+        {
+            DateTime? max = null;
+            foreach (var t in ts)
+                if (t.HasValue && (!max.HasValue || t.Value > max.Value)) max = t;
+            return max;
+        }
+
+        /* ====================================================================================
+           IMPURE SHELL (late-bound firewall COM + DNS + one TCP self-check). Thin: it executes
+           the pure decisions above and reports honestly. Public methods never throw.
+           ==================================================================================== */
+
+        /// <summary>
+        /// Apply isolation, ALL-OR-NOTHING (design §6.4): resolve-and-pin (D4) → §6.1 self-check
+        /// → clean slate → allows → blocks → verify. ANY failure rolls back to NO isolation and
+        /// returns false with an honest receipt. Idempotent: re-applying while isolated rebuilds
+        /// the identical group (a twice-delivered job is a no-op, spec §3.2).
+        /// </summary>
+        public static bool Apply(Endpoint[] endpoints, out string receipt)
+        {
+            receipt = "";
+            try
+            {
+                // Resolve-and-pin (D4): hostnames → IPs at apply time.
+                var pins = ResolveAll(endpoints);
+                var dns = SystemDnsResolvers();
+
+                // §6.1 self-check BEFORE anything is written: portal-or-RT must answer through
+                // the candidate allowlist. Founder-ruled ABSOLUTE — while our system is down,
+                // NO computer gets quarantined until it is back online.
+                bool portalOk = false, rtOk = false;
+                foreach (var ep in endpoints ?? new Endpoint[0])
+                {
+                    if (ep == null || ep.TcpPorts == null || ep.TcpPorts.Length == 0) continue;
+                    List<string> ips;
+                    if (!pins.TryGetValue(ep.Key, out ips) || ips.Count == 0) continue;
+                    if (ep.Key == "portal") portalOk = TcpReachableAny(ips, ep.TcpPorts[0], 3000);
+                    else if (ep.Key == "rt") rtOk = TcpReachableAny(ips, ep.TcpPorts[0], 3000);
+                }
+                if (!SelfCheckPassed(portalOk, rtOk))
+                {
+                    receipt = "REFUSED (design §6.1): management plane unreachable through the candidate allowlist "
+                            + "(portal=" + (portalOk ? "ok" : "unreachable") + ", rt=" + (rtOk ? "ok" : "unreachable")
+                            + "). ZERO rules written; the host stays fully online.";
+                    return false;
+                }
+
+                var specs = BuildRuleSet(endpoints, pins, dns);
+                object policy = null;
+                var written = 0;
+                try
+                {
+                    policy = NewFwPolicy();
+                    RemoveGroupRules(policy);                 // clean slate (idempotent apply)
+                    foreach (var spec in specs) { AddRule(policy, spec); written++; }
+                    if (!Verify(policy, specs))
+                    {
+                        RemoveGroupRules(policy);             // §6.4 rollback to NO isolation
+                        receipt = "verify failed after writing " + written + " rules; rolled back to NO isolation (§6.4). The host was never left half-isolated.";
+                        return false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    try { if (policy != null) RemoveGroupRules(policy); } catch { }
+                    receipt = "apply error after " + written + " rules; rolled back to NO isolation (§6.4): " + ex.Message;
+                    return false;
+                }
+                finally { TryRelease(policy); }
+
+                receipt = "rules_written=" + specs.Count
+                        + " self_check=ok(portal=" + (portalOk ? "ok" : "no") + ",rt=" + (rtOk ? "ok" : "no") + ")"
+                        + " allowlist=" + AllowlistSummary(pins, dns);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                receipt = "apply error before any rule was written: " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Lift = delete the group, NOTHING else (design §4): the provable byte-identical lift —
+        /// no snapshot/restore machinery exists or is needed. Idempotent (already-lifted → 0/0).
+        /// </summary>
+        public static bool Remove(out string receipt)
+        {
+            object policy = null;
+            try
+            {
+                policy = NewFwPolicy();
+                int removed = RemoveGroupRules(policy);
+                int residual = GroupRules(policy).Count;
+                receipt = "removed=" + removed + " residual=" + residual
+                        + " (group '" + RuleGroup + "' fully gone; no other rule/group/profile was touched)";
+                return residual == 0;
+            }
+            catch (Exception ex)
+            {
+                receipt = "remove error: " + ex.Message;
+                return false;
+            }
+            finally { TryRelease(policy); }
+        }
+
+        /// <summary>
+        /// The external-removal watch (design §6.3 break-glass / §2.3 tamper): is our group
+        /// present at all? A COM failure answers TRUE — a hiccup must never fabricate a
+        /// tamper signal.
+        /// </summary>
+        public static bool GroupPresent()
+        {
+            object policy = null;
+            try
+            {
+                policy = NewFwPolicy();
+                return GroupRules(policy).Count > 0;
+            }
+            catch { return true; }
+            finally { TryRelease(policy); }
+        }
+
+        /// <summary>
+        /// D4 maintenance while isolated: re-resolve the management plane and rewrite ALLOW
+        /// entries ONLY where an answer actually moved (a missing rule for a now-resolvable
+        /// endpoint is added). The two block rules are never touched. Returns true when any
+        /// rule changed; details in <paramref name="note"/> ("error: …" on failure — the
+        /// current pins stay in force).
+        /// </summary>
+        public static bool Reconcile(Endpoint[] endpoints, out string note)
+        {
+            note = "";
+            object policy = null;
+            try
+            {
+                var pins = ResolveAll(endpoints);
+                var dns = SystemDnsResolvers();
+                var wanted = BuildRuleSet(endpoints, pins, dns).Where(s => s.IsAllow).ToList();
+
+                policy = NewFwPolicy();
+                var byName = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var r in GroupRules(policy))
+                {
+                    string n;
+                    try { n = Convert.ToString(GetProp(r, "Name")) ?? ""; } catch { continue; }
+                    byName[n] = r;
+                }
+                var changes = new List<string>();
+                foreach (var spec in wanted)
+                {
+                    object live;
+                    if (byName.TryGetValue(spec.Name, out live))
+                    {
+                        var cur = NormalizeIps((Convert.ToString(GetProp(live, "RemoteAddresses")) ?? "")
+                            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+                        if (!cur.SequenceEqual(NormalizeIps(spec.RemoteAddresses.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))))
+                        {
+                            SetProp(live, "RemoteAddresses", spec.RemoteAddresses);
+                            changes.Add(spec.Name + " re-pinned to " + spec.RemoteAddresses);
+                        }
+                    }
+                    else
+                    {
+                        AddRule(policy, spec);
+                        changes.Add(spec.Name + " added (" + spec.RemoteAddresses + ")");
+                    }
+                }
+                note = changes.Count == 0 ? "no answer moved" : string.Join("; ", changes);
+                return changes.Count > 0;
+            }
+            catch (Exception ex)
+            {
+                note = "error: " + ex.Message + " (current pins stay in force)";
+                return false;
+            }
+            finally { TryRelease(policy); }
+        }
+
+        /* ---------- impure helpers ---------- */
+
+        /// <summary>Resolve every endpoint hostname to its pinned IP set (failures → empty set, never throw).</summary>
+        private static Dictionary<string, List<string>> ResolveAll(Endpoint[] endpoints)
+        {
+            var pins = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var ep in endpoints ?? new Endpoint[0])
+            {
+                if (ep == null || ep.Key.Length == 0 || ep.Host.Length == 0) continue;
+                pins[ep.Key] = ResolveHost(ep.Host);
+            }
+            return pins;
+        }
+
+        /// <summary>Resolve one hostname to its pinned IPs (D4). Empty on any failure — never throws.</summary>
+        public static List<string> ResolveHost(string host)
+        {
+            try
+            {
+                return Dns.GetHostAddresses(host).Select(a => a.ToString()).Distinct()
+                          .OrderBy(s => s, StringComparer.Ordinal).ToList();
+            }
+            catch { return new List<string>(); }
+        }
+
+        /// <summary>The resolvers the system is ALREADY configured with (design §4) — read-only inventory.</summary>
+        public static List<string> SystemDnsResolvers()
+        {
+            var list = new List<string>();
+            try
+            {
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    IPAddressCollection addrs;
+                    try { addrs = ni.GetIPProperties().DnsAddresses; } catch { continue; }
+                    foreach (var a in addrs)
+                    {
+                        var s = a.ToString();
+                        if (!list.Contains(s)) list.Add(s);
+                    }
+                }
+            }
+            catch { }
+            list.Sort(StringComparer.Ordinal);
+            return list;
+        }
+
+        /// <summary>The §6.1 probe: a short TCP connect to ANY of the pinned IPs on the endpoint's port.</summary>
+        private static bool TcpReachableAny(IEnumerable<string> ips, int port, int timeoutMs)
+        {
+            foreach (var ip in ips ?? Enumerable.Empty<string>())
+            {
+                try
+                {
+                    using (var c = new TcpClient())
+                    {
+                        var ar = c.BeginConnect(ip, port, null, null);
+                        if (ar.AsyncWaitHandle.WaitOne(timeoutMs) && c.Connected)
+                        {
+                            try { c.EndConnect(ar); } catch { }
+                            return true;
+                        }
+                        try { c.Close(); } catch { }
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private static string AllowlistSummary(IReadOnlyDictionary<string, List<string>> pins, List<string> dns)
+        {
+            var parts = new List<string>();
+            foreach (var k in new[] { "portal", "rt", "relay" })
+            {
+                List<string> ips;
+                if (pins != null && pins.TryGetValue(k, out ips) && ips.Count > 0)
+                    parts.Add(k + ":" + string.Join("+", NormalizeIps(ips)));
+            }
+            if (dns != null && dns.Count > 0) parts.Add("dns:" + string.Join("+", dns));
+            var s = string.Join(" ", parts);
+            return s.Length > 400 ? s.Substring(0, 400) : s;   // the receipt rides a job result; keep it bounded
+        }
+
+        /* ---------- late-bound COM plumbing (the ONLY firewall access in the agent) ---------- */
+
+        private static object NewFwPolicy()
+        {
+            var t = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
+            if (t == null) throw new InvalidOperationException("Windows Firewall policy object unavailable.");
+            return Activator.CreateInstance(t);
+        }
+
+        private static object NewFwRule()
+        {
+            var t = Type.GetTypeFromProgID("HNetCfg.FWRule");
+            if (t == null) throw new InvalidOperationException("Windows Firewall rule object unavailable.");
+            return Activator.CreateInstance(t);
+        }
+
+        private static object GetProp(object com, string name)
+            => com.GetType().InvokeMember(name, BindingFlags.GetProperty, null, com, null);
+
+        private static void SetProp(object com, string name, object value)
+            => com.GetType().InvokeMember(name, BindingFlags.SetProperty, null, com, new[] { value });
+
+        /// <summary>Live rule objects in OUR group — and ONLY our group (we never enumerate into writes elsewhere).</summary>
+        private static List<object> GroupRules(object policy)
+        {
+            var found = new List<object>();
+            var rules = GetProp(policy, "Rules");
+            foreach (var r in (IEnumerable)rules)
+            {
+                string g;
+                try { g = Convert.ToString(GetProp(r, "Grouping")) ?? ""; }
+                catch { continue; }
+                if (string.Equals(g, RuleGroup, StringComparison.Ordinal)) found.Add(r);
+            }
+            return found;
+        }
+
+        private static int RemoveGroupRules(object policy)
+        {
+            var live = GroupRules(policy);
+            var rules = GetProp(policy, "Rules");
+            int n = 0;
+            foreach (var r in live)
+            {
+                var name = Convert.ToString(GetProp(r, "Name"));
+                rules.GetType().InvokeMember("Remove", BindingFlags.InvokeMethod, null, rules, new object[] { name });
+                TryRelease(r);
+                n++;
+            }
+            return n;
+        }
+
+        private static void AddRule(object policy, RuleSpec spec)
+        {
+            var rule = NewFwRule();
+            try
+            {
+                SetProp(rule, "Name", spec.Name);
+                SetProp(rule, "Description",
+                    "Milepost governed host isolation (6.1c). Managed ONLY by the 8 West agent. " +
+                    "Break-glass lift: delete the entire '" + RuleGroup + "' group as local admin.");
+                SetProp(rule, "Grouping", RuleGroup);
+                SetProp(rule, "Protocol", spec.Protocol);
+                SetProp(rule, "Direction", spec.Direction);
+                SetProp(rule, "Action", spec.Action);
+                SetProp(rule, "Enabled", true);
+                SetProp(rule, "Profiles", spec.Profiles);
+                SetProp(rule, "InterfaceTypes", "All");
+                if (spec.RemoteAddresses != "*") SetProp(rule, "RemoteAddresses", spec.RemoteAddresses);
+                if (spec.RemotePorts != "") SetProp(rule, "RemotePorts", spec.RemotePorts);
+                var rules = GetProp(policy, "Rules");
+                rules.GetType().InvokeMember("Add", BindingFlags.InvokeMethod, null, rules, new object[] { rule });
+            }
+            finally { TryRelease(rule); }
+        }
+
+        /// <summary>
+        /// Post-write proof (§6.4): the group exists, BOTH blocks are enabled on all profiles in
+        /// the right directions, and every allow entry is present with EXACTLY the intended
+        /// address set. Any mismatch → false → the caller rolls back to no isolation.
+        /// </summary>
+        private static bool Verify(object policy, List<RuleSpec> specs)
+        {
+            var byName = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var r in GroupRules(policy))
+            {
+                string n;
+                try { n = Convert.ToString(GetProp(r, "Name")) ?? ""; } catch { continue; }
+                byName[n] = r;
+            }
+            foreach (var spec in specs)
+            {
+                object r;
+                if (!byName.TryGetValue(spec.Name, out r)) return false;
+                try
+                {
+                    if (!Convert.ToBoolean(GetProp(r, "Enabled"))) return false;
+                    if (Convert.ToInt32(GetProp(r, "Action")) != spec.Action) return false;
+                    if (Convert.ToInt32(GetProp(r, "Direction")) != spec.Direction) return false;
+                    if (spec.IsBlock && (Convert.ToInt32(GetProp(r, "Profiles")) & 0x7) != 0x7) return false;
+                    if (spec.IsAllow)
+                    {
+                        var liveAddrs = NormalizeIps((Convert.ToString(GetProp(r, "RemoteAddresses")) ?? "")
+                            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+                        var wantAddrs = NormalizeIps(spec.RemoteAddresses.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+                        if (!liveAddrs.SequenceEqual(wantAddrs)) return false;
+                    }
+                }
+                catch { return false; }
+            }
+            return true;
+        }
+
+        private static void TryRelease(object com)
+        {
+            try { if (com != null && Marshal.IsComObject(com)) Marshal.ReleaseComObject(com); }
+            catch { }
+        }
+    }
+}
