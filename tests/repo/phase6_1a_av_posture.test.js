@@ -122,7 +122,7 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.11\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the build is now 1.11.0 (pin moved deliberately with 6.1c i2 — the next version bump must move it again)');
+  assert.match(CSPROJ, /<Version>1\.11\.1<\/Version>/, 'the sensor shipped in agent 1.10.0; the build is now 1.11.1 (pin moved deliberately with the 6.1c i3 drill-2 repair — the next version bump must move it again)');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
   assert.match(HARNESS, /caps\.Length == 13/, 'the harness pins the advertised set at its moved count (12 -> 13 with 6.1c i2, deliberate)');
@@ -140,7 +140,7 @@ test('the Mac agent is untouched (6.1a is Windows-only)', () => {
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {
   assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 323 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count (287 -> 323 moved deliberately with 6.1c i2)');
+  assert.match(CI, /ALL 328 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count (287 -> 323 with 6.1c i2 -> 328 with the 6.1c i3 drill-2 repair, moved deliberately)');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
   for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);

@@ -186,9 +186,17 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
   for (const sig of ['public static List<RuleSpec> BuildRuleSet(', 'public static bool DeadManDue(',
     'public static bool AllowlistChanged(', 'public static bool SelfCheckPassed(',
     'public static string ParseReason(', 'public static bool Apply(', 'public static bool Remove(',
-    'public static bool Reconcile(', 'public static bool GroupPresent(']) {
+    'public static bool Reconcile(', 'public static bool GroupPresent(',
+    'public static IpSanitizeResult SanitizeIpTokens(']) {
     assert.ok(AGENT.includes(sig), `IsolationManager missing seam: ${sig}`);
   }
+  // i3 drill-2 repairs (2026-08-01): every rule address must be one WFAS accepts, and a refusal
+  // must name the rule + the unwrapped HRESULT — never "target of an invocation" again.
+  assert.match(AGENT, /SanitizeIpTokens\(ips\)\.Kept/, 'endpoint pins route through the sanitizer');
+  assert.match(AGENT, /SanitizeIpTokens\(dnsResolvers\)\.Kept/, 'the resolver inventory routes through the sanitizer');
+  assert.match(AGENT, /b\[0\] == 0xFE && \(b\[1\] & 0xC0\) == 0xC0/, 'the fec0::/10 site-local drop exists (drill-2 root cause)');
+  assert.match(AGENT, /sanitized=/, 'the success receipt reports dropped tokens by name');
+  assert.match(AGENT, /rex\.InnerException != null \? rex\.InnerException\.Message/, 'late-bound COM refusals unwrap to the real HRESULT detail');
 });
 
 test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists', () => {
@@ -212,7 +220,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.11\.0<\/Version>/, 'the i2 build is 1.11.0 (the registry minimum, moved deliberately)');
+  assert.match(CSPROJ, /<Version>1\.11\.1<\/Version>/, 'the i3 drill-repair build is 1.11.1 (moved 1.11.0 -> 1.11.1 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
   // The ONLY agent-initiated firewall change is the dead-man self-lift: the maintenance path
   // sets the two ruled event kinds, and IsolationManager.Remove appears ONLY in lift contexts.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
@@ -229,4 +237,5 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');
   assert.match(HARNESS, /IsolationManager\.AllowlistChanged\(/, 'the harness exercises the re-resolve differ');
+  assert.match(HARNESS, /IsolationManager\.SanitizeIpTokens\(/, 'the harness exercises the i3 IP sanitizer (drill-2 repair)');
 });
