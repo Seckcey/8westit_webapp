@@ -258,9 +258,9 @@ case "$SCEN" in
 
   p61c_apply_success)
     # 6.1c: agents exists, isolated column absent, seed rows absent (the expected pre-apply state) — the
-    # additive ALTER + disabled seed applies and succeeds with backup + receipt.
-    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":false,"schema_ok":false,"row_count":0,"mismatches":["column isolated absent","seed row host_isolate absent","seed row host_isolate_lift absent"]}' > "$STUB_INTROSPECT"
-    printf '%s' '{"action":"apply","ok":true,"table_exists":true,"column_exists":true,"schema_ok":true,"row_count":2,"mismatches":[]}' > "$STUB_APPLY"
+    # additive ALTER + enum widen + disabled seed applies and succeeds with backup + receipt.
+    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":false,"column_ok":false,"schema_ok":false,"row_count":0,"mismatches":["column isolated absent","tool_actions.job_type enum mismatch","seed row host_isolate absent","seed row host_isolate_lift absent"]}' > "$STUB_INTROSPECT"
+    printf '%s' '{"action":"apply","ok":true,"table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"row_count":2,"mismatches":[]}' > "$STUB_APPLY"
     run_migrate61c apply
     (( RC == 0 )) || fail "6.1c apply exited $RC: $OUT"
     grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "6.1c apply did not report success: $OUT"
@@ -271,9 +271,22 @@ case "$SCEN" in
     [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] || fail "6.1c: the backup credentials file was left behind"
     finish ;;
 
+  p61c_partial_apply_recovery)
+    # The known partial-apply state (protected run 30668426490): agents.isolated landed EXACT, the enum
+    # widen + seed did not. column_ok=true means this is NOT drift — the apply proceeds (the applier skips
+    # the agents ADD COLUMN and runs only the remaining pinned statements) and receipts.
+    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":false,"row_count":0,"mismatches":["tool_actions.job_type enum mismatch","seed row host_isolate absent","seed row host_isolate_lift absent"]}' > "$STUB_INTROSPECT"
+    printf '%s' '{"action":"apply","ok":true,"table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"row_count":2,"mismatches":[]}' > "$STUB_APPLY"
+    run_migrate61c apply
+    (( RC == 0 )) || fail "6.1c partial-apply recovery exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "6.1c partial-apply recovery did not report success: $OUT"
+    [[ -n "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "6.1c recovery: no backup file written"
+    [[ -n "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "6.1c recovery: no receipt written"
+    finish ;;
+
   p61c_requires_agents_table)
     # 6.1c with NO agents table -> refuse before any backup/apply.
-    printf '%s' '{"action":"introspect","table_exists":false,"column_exists":false,"schema_ok":false,"row_count":null,"mismatches":["agents table absent"]}' > "$STUB_INTROSPECT"
+    printf '%s' '{"action":"introspect","table_exists":false,"column_exists":false,"column_ok":false,"schema_ok":false,"row_count":null,"mismatches":["agents table absent"]}' > "$STUB_INTROSPECT"
     run_migrate61c apply
     (( RC != 0 )) || fail "6.1c should refuse when the agents table is absent"
     grep -qi "absent" <<<"$OUT" || fail "6.1c did not report the missing agents table: $OUT"
@@ -281,18 +294,17 @@ case "$SCEN" in
     finish ;;
 
   p61c_unexpected_existing_column)
-    # agents.isolated already present but NOT the exact pinned post-state (and no receipt) -> refuse, no
-    # backup, no apply: unexpected drift is reviewed by a human, never guessed at.
-    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":true,"schema_ok":false,"row_count":0,"mismatches":["column isolated type mismatch"]}' > "$STUB_INTROSPECT"
+    # agents.isolated present in a NON-pinned shape (column_ok=false) -> drift: refuse, no backup, no apply.
+    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":true,"column_ok":false,"schema_ok":false,"row_count":0,"mismatches":["column isolated type mismatch"]}' > "$STUB_INTROSPECT"
     run_migrate61c apply
-    (( RC != 0 )) || fail "6.1c should refuse an unexpected existing isolated column"
-    grep -qi "already exists" <<<"$OUT" || fail "6.1c did not report the unexpected existing column: $OUT"
+    (( RC != 0 )) || fail "6.1c should refuse a drifted isolated column"
+    grep -qi "not the pinned shape" <<<"$OUT" || fail "6.1c did not report the drifted column: $OUT"
     [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "6.1c took a backup despite refusing"
     finish ;;
 
   p61c_already_applied_retry)
     # 6.1c post-state exact + a matching receipt -> report already applied, no new backup.
-    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":true,"schema_ok":true,"row_count":2,"mismatches":[]}' > "$STUB_INTROSPECT"
+    printf '%s' '{"action":"introspect","table_exists":true,"column_exists":true,"column_ok":true,"schema_ok":true,"row_count":2,"mismatches":[]}' > "$STUB_INTROSPECT"
     seed_receipt phase6_1c_isolation "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase6_1c_isolation exec_sha256')"
     before="$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null | wc -l | tr -d ' ')"
     run_migrate61c apply
