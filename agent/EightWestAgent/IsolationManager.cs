@@ -235,6 +235,20 @@ namespace EightWest.Agent
         }
 
         /// <summary>
+        /// THE PURE ADDRESS-SET COMPARATOR (harness-pinned; drill take-three repair, 2026-08-01).
+        /// WFAS is free to canonicalize what it stores — expand "::" compression, change hex case,
+        /// reorder the list — so a BYTE compare of "what we wrote" vs "what we read back" can
+        /// false-negative against an identical address set (take-three evidenced: 6 rules wrote,
+        /// verify failed, §6.4 rolled back). Compare CANONICAL forms on both sides instead: the
+        /// set matches when the parsed, zone-stripped, site-local-dropped, sorted canonical sets
+        /// are identical. Order, compression, and case differences can never fabricate a mismatch;
+        /// a genuinely different set still fails closed.
+        /// </summary>
+        public static bool AddressSetMatches(string liveCsv, string wantCsv)
+            => SanitizeIpTokens((liveCsv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)).Kept
+                .SequenceEqual(SanitizeIpTokens((wantCsv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)).Kept);
+
+        /// <summary>
         /// THE PURE DEAD-MAN PREDICATE (D1, harness-pinned at the ruled 15-minute boundary).
         /// The control channel is alive when EITHER side answered recently — a portal heartbeat
         /// OR an open RT socket — so the clock runs from the LATER of the two contacts, falling
@@ -374,10 +388,12 @@ namespace EightWest.Agent
                     policy = NewFwPolicy();
                     RemoveGroupRules(policy);                 // clean slate (idempotent apply)
                     foreach (var spec in specs) { AddRuleGuarded(policy, spec); written++; }
-                    if (!Verify(policy, specs))
+                    string vdetail;
+                    if (!Verify(policy, specs, out vdetail))
                     {
                         RemoveGroupRules(policy);             // §6.4 rollback to NO isolation
-                        receipt = "verify failed after writing " + written + " rules; rolled back to NO isolation (§6.4). The host was never left half-isolated.";
+                        receipt = "verify failed after writing " + written + " rules; rolled back to NO isolation (§6.4). "
+                                + vdetail + " The host was never left half-isolated.";
                         return false;
                     }
                 }
@@ -477,9 +493,8 @@ namespace EightWest.Agent
                     object live;
                     if (byName.TryGetValue(spec.Name, out live))
                     {
-                        var cur = NormalizeIps((Convert.ToString(GetProp(live, "RemoteAddresses")) ?? "")
-                            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-                        if (!cur.SequenceEqual(NormalizeIps(spec.RemoteAddresses.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))))
+                        var liveAddrs = Convert.ToString(GetProp(live, "RemoteAddresses")) ?? "";
+                        if (!AddressSetMatches(liveAddrs, spec.RemoteAddresses))
                         {
                             SetProp(live, "RemoteAddresses", spec.RemoteAddresses);
                             changes.Add(spec.Name + " re-pinned to " + spec.RemoteAddresses);
@@ -684,10 +699,14 @@ namespace EightWest.Agent
         /// <summary>
         /// Post-write proof (§6.4): the group exists, BOTH blocks are enabled on all profiles in
         /// the right directions, and every allow entry is present with EXACTLY the intended
-        /// address set. Any mismatch → false → the caller rolls back to no isolation.
+        /// address set (canonical compare — WFAS may re-render the string). Any mismatch → false
+        /// → the caller rolls back to no isolation, and <paramref name="detail"/> names the first
+        /// failing rule, the failed check, and the live-vs-want values, so a refusal is
+        /// self-describing in the receipt (take-three diagnosability, 2026-08-01).
         /// </summary>
-        private static bool Verify(object policy, List<RuleSpec> specs)
+        private static bool Verify(object policy, List<RuleSpec> specs, out string detail)
         {
+            detail = "";
             var byName = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var r in GroupRules(policy))
             {
@@ -698,22 +717,28 @@ namespace EightWest.Agent
             foreach (var spec in specs)
             {
                 object r;
-                if (!byName.TryGetValue(spec.Name, out r)) return false;
+                if (!byName.TryGetValue(spec.Name, out r))
+                {
+                    detail = "rule '" + spec.Name + "' missing from the live group";
+                    return false;
+                }
                 try
                 {
-                    if (!Convert.ToBoolean(GetProp(r, "Enabled"))) return false;
-                    if (Convert.ToInt32(GetProp(r, "Action")) != spec.Action) return false;
-                    if (Convert.ToInt32(GetProp(r, "Direction")) != spec.Direction) return false;
-                    if (spec.IsBlock && (Convert.ToInt32(GetProp(r, "Profiles")) & 0x7) != 0x7) return false;
+                    if (!Convert.ToBoolean(GetProp(r, "Enabled"))) { detail = "rule '" + spec.Name + "' is not enabled"; return false; }
+                    if (Convert.ToInt32(GetProp(r, "Action")) != spec.Action) { detail = "rule '" + spec.Name + "' action mismatch"; return false; }
+                    if (Convert.ToInt32(GetProp(r, "Direction")) != spec.Direction) { detail = "rule '" + spec.Name + "' direction mismatch"; return false; }
+                    if (spec.IsBlock && (Convert.ToInt32(GetProp(r, "Profiles")) & 0x7) != 0x7) { detail = "rule '" + spec.Name + "' does not cover all profiles"; return false; }
                     if (spec.IsAllow)
                     {
-                        var liveAddrs = NormalizeIps((Convert.ToString(GetProp(r, "RemoteAddresses")) ?? "")
-                            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-                        var wantAddrs = NormalizeIps(spec.RemoteAddresses.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-                        if (!liveAddrs.SequenceEqual(wantAddrs)) return false;
+                        var live = Convert.ToString(GetProp(r, "RemoteAddresses")) ?? "";
+                        if (!AddressSetMatches(live, spec.RemoteAddresses))
+                        {
+                            detail = "rule '" + spec.Name + "' address mismatch: live=[" + live + "] want=[" + spec.RemoteAddresses + "]";
+                            return false;
+                        }
                     }
                 }
-                catch { return false; }
+                catch (Exception ex) { detail = "rule '" + spec.Name + "' verify read error: " + ex.Message; return false; }
             }
             return true;
         }

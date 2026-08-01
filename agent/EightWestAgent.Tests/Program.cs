@@ -852,6 +852,26 @@ namespace EightWest.Agent.Tests
                     .Any(r => r.Name.StartsWith("MP-ISO Allow portal") && r.RemoteAddresses == "203.0.113.10"),
                 "endpoint pins sanitize too — the fec0 token never reaches a rule");
 
+            Console.WriteLine("== Phase 6.1c i3: canonical address-set comparator (drill take-three repair) ==");
+            // 2026-08-01 take three: 6 rules WROTE (the sanitizer worked) but verify failed and §6.4
+            // rolled back — WFAS is free to re-render the address string (expand ::, change case,
+            // reorder), and a byte compare can false-negative an identical set. Compare canonically.
+            Assert(IsolationManager.AddressSetMatches("192.168.1.1,fd0f:237:95e4:10::1", "fd0f:237:95e4:10::1,192.168.1.1"),
+                "reordered lists are the SAME set");
+            Assert(IsolationManager.AddressSetMatches("fd0f:0237:95e4:0010:0000:0000:0000:0001", "fd0f:237:95e4:10::1"),
+                "WFAS-expanded IPv6 equals the compressed form we wrote (the take-three root cause)");
+            Assert(IsolationManager.AddressSetMatches("FD0F:237:95E4:10::1", "fd0f:237:95e4:10::1"),
+                "hex case is not an address difference");
+            Assert(IsolationManager.AddressSetMatches("fe80::abcd%12", "fe80::abcd"),
+                "a zone id on the live side is not an address difference");
+            Assert(!IsolationManager.AddressSetMatches("192.168.1.1,10.0.0.1", "192.168.1.1"),
+                "a genuinely larger set still fails closed");
+            Assert(!IsolationManager.AddressSetMatches("", "192.168.1.1")
+                   && !IsolationManager.AddressSetMatches("192.168.1.1", ""),
+                "empty-vs-set mismatches in BOTH directions (never vacuously equal)");
+            Assert(IsolationManager.AddressSetMatches("", ""),
+                "empty equals empty (an addressless comparison is honest)");
+
             Console.WriteLine("== Phase 6.1c i2: dead-man predicate (D1, the ruled 15-minute boundary) ==");
             var t0 = new DateTime(2026, 8, 1, 12, 0, 0, DateTimeKind.Utc);
             var iso = t0.ToString("o");
