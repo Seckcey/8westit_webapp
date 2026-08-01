@@ -73,7 +73,7 @@ test('authoring is strict, the allowlist is lockstep, and the alert defaults are
 });
 
 test('the CI harness pin moved with the new assertions (no silent coverage loss)', () => {
-  assert.match(CI, /ALL 342 ASSERTIONS PASSED/, 'ci.yml must pin the live count (287 -> 323 i2 -> 328 drill-2 -> 335 take-three -> 342 take-four, moved deliberately)');
+  assert.match(CI, /ALL 355 ASSERTIONS PASSED/, 'ci.yml must pin the live count (287 -> 323 i2 -> 328 drill-2 -> 335 take-three -> 342 take-four -> 355 take-five, moved deliberately)');
   assert.match(HARNESS, /ServiceWatch\.ParseNames/, 'the harness must exercise ServiceWatch');
   assert.match(HARNESS, /capped at MaxServices \(32\)/, 'the harness must prove the cap');
 });

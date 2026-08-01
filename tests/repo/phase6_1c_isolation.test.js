@@ -8,7 +8,7 @@
  *
  *   1. the migration ships agents.isolated (measured state, D5) + the two governed actions seeded
  *      DISABLED (is_enabled=0 at birth), destructive-tier, requires_approval, EMPTY payload_tmpl
- *      (dedicated agent job types — never shell templates), and the seed's UPDATE clause can never
+ *      (dedicated agent job types — never shell templates; the i4 migration then puts the operator reason into the job payload as inert audit text), and the seed's UPDATE clause can never
  *      flip a founder's toggle;
  *   2. tool_invoke carries the capability gate (capability_missing) and routes the offline guard
  *      through the pure decision with the audible queued_offline_lift carve-out note;
@@ -188,7 +188,8 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
     'public static string ParseReason(', 'public static bool Apply(', 'public static bool Remove(',
     'public static bool Reconcile(', 'public static bool GroupPresent(',
     'public static IpSanitizeResult SanitizeIpTokens(', 'public static bool AddressSetMatches(',
-    'public static List<string> ParseWfasAddressSet(']) {
+    'public static List<string> ParseWfasAddressSet(', 'public static bool CommitCheckPassed(',
+    'public static byte[] BuildDnsQuery(', 'public static bool DnsResponseOk(']) {
     assert.ok(AGENT.includes(sig), `IsolationManager missing seam: ${sig}`);
   }
   // i3 drill-2 repairs (2026-08-01): every rule address must be one WFAS accepts, and a refusal
@@ -203,6 +204,15 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
   assert.match(AGENT, /AddressSetMatches\(live, spec\.RemoteAddresses\)/, 'verify + reconcile compare canonical address sets, never raw strings');
   assert.match(AGENT, /Verify\(object policy, List<RuleSpec> specs, out string detail\)/, 'verify reports the first failing check');
   assert.match(AGENT, /address mismatch: live=\[/, 'a verify refusal shows live-vs-want addresses in the receipt');
+  // i4 take-five repairs (2026-08-01): the apply may only COMMIT behind a management plane that
+  // provably survives the live rules — TCP re-probe + a raw DNS wire query that bypasses the
+  // Windows DNS client cache (the cache masked a dead UDP/53 for ~6 minutes in take-five) —
+  // else roll back within seconds. A host is NEVER stranded behind its own isolation again.
+  assert.match(AGENT, /CommitCheckPassed\(portalLive, rtLive, dnsLive\)/, 'the post-write commit verdict gates the apply (§6.5)');
+  assert.match(AGENT, /DnsWireProbe\(DnsProbeHost\(endpoints\), SanitizeIpTokens\(dns\)\.Kept, 3000\)/, 'the DNS wire probe runs through the live rules against the sanitized resolvers');
+  assert.match(AGENT, /post-write commit check failed after writing /, 'a commit-check refusal is self-describing in the receipt');
+  assert.match(AGENT, /the host was isolated for seconds, never stranded/, 'the rollback receipt says the strand promise out loud');
+  assert.match(AGENT, /ProbeManagementPlane\(endpoints, pins, out portalOk, out rtOk\)/, 'pre- and post-write probes share the one code path');
 });
 
 test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists', () => {
@@ -226,13 +236,30 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.11\.3<\/Version>/, 'the i3 take-four repair build is 1.11.3 (moved 1.11.2 -> 1.11.3 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
-  // The ONLY agent-initiated firewall change is the dead-man self-lift: the maintenance path
-  // sets the two ruled event kinds, and IsolationManager.Remove appears ONLY in lift contexts.
+  assert.match(CSPROJ, /<Version>1\.11\.4<\/Version>/, 'the i4 take-five repair build is 1.11.4 (moved 1.11.3 -> 1.11.4 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
+  // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
+  // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
   assert.match(WORKER, /_state\.IsolationEvent = "lift_external";/, 'the external-removal (break-glass/tamper) event kind');
+  assert.match(WORKER, /_state\.IsolationEvent = "self_lift_unreportable";/, 'the i4 report-or-rollback self-lift event kind');
+  assert.match(WORKER, /_state\.IsolationEvent = "self_lift_apply_wedged";/, 'the i4 wedged-apply watchdog event kind');
+  assert.match(WORKER, /_state\.IsolationEvent = "self_lift_orphan_rules";/, 'the i4 orphan fail-open sweep event kind');
   const removals = WORKER.match(/IsolationManager\.Remove\(out receipt\)/g) || [];
-  assert.equal(removals.length, 2, 'Remove is called exactly twice in the Worker: the governed lift job + the dead-man');
+  assert.equal(removals.length, 3, 'Remove(out receipt) appears exactly 3x: governed lift job + dead-man + report-or-rollback');
+  assert.equal((WORKER.match(/IsolationManager\.Remove\(out wreceipt\)/g) || []).length, 1, 'the wedged-apply watchdog lifts through Remove(out wreceipt)');
+  assert.equal((WORKER.match(/IsolationManager\.Remove\(out oreceipt\)/g) || []).length, 1, 'the orphan fail-open sweep lifts through Remove(out oreceipt)');
+  // i4 ARM-BEFORE-APPLY: the in-memory watchdog arms BEFORE the first firewall call and disarms
+  // when the apply returns — a wedged apply can never leave live rules without a watchdog.
+  assert.ok(WORKER.indexOf('_isolationApplyInFlight = true;') > 0
+    && WORKER.indexOf('_isolationApplyInFlight = true;') < WORKER.indexOf('IsolationManager.Apply(ManagementPlaneEndpoints(), out receipt)'),
+    'the watchdog arms BEFORE IsolationManager.Apply runs');
+  assert.match(WORKER, /finally \{ _isolationApplyInFlight = false; \}/, 'the watchdog disarms when the apply returns, success or not');
+  // i4 REPORT-OR-ROLLBACK: an unreportable isolation gets one bounded confirm, then self-lifts.
+  assert.match(WORKER, /private void ConfirmIsolationOrLift\(\)/, 'the report-or-rollback helper exists');
+  assert.match(WORKER, /if \(itype == "host_isolate" && ir\.Success\)/, 'only a successful isolate reports-or-rolls-back (a refused apply changed nothing)');
+  // i4 ORPHAN SWEEP: fail-open when rules exist with no state behind them; two sightings required.
+  assert.match(WORKER, /private bool OrphanedRulesPresent\(\)/, 'the fail-open orphan detector exists');
+  assert.match(WORKER, /OrphanCheckMinutes/, 'the orphan sweep runs on the ruled cadence');
   assert.match(WORKER, /IsolationManager\.DeadManDue\(/, 'the dead-man routes through the pure predicate');
   assert.match(WORKER, /IsolationManager\.GroupPresent\(\)/, 'the external-removal watch exists');
   assert.match(WORKER, /IsolationManager\.Reconcile\(ManagementPlaneEndpoints\(\), out note\)/, 'the D4 re-resolve runs on cadence');
@@ -247,4 +274,31 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(HARNESS, /IsolationManager\.AddressSetMatches\(/, 'the harness exercises the canonical comparator (take-three repair)');
   assert.match(HARNESS, /IsolationManager\.ParseWfasAddressSet\(/, 'the harness exercises the WFAS read-back parser (take-four repair)');
   assert.match(HARNESS, /255\.255\.255\.255/, 'the harness pins the dotquad-mask dialect WFAS actually returns');
+  assert.match(HARNESS, /IsolationManager\.CommitCheckPassed\(/, 'the harness exercises the §6.5 commit verdict (take-five repair)');
+  assert.match(HARNESS, /IsolationManager\.BuildDnsQuery\(/, 'the harness exercises the DNS wire-query builder (take-five repair)');
+  assert.match(HARNESS, /IsolationManager\.DnsResponseOk\(/, 'the harness exercises the DNS response verdict (take-five repair)');
+});
+
+test('i4: the reason rides the job as inert audit text, and the MSI stamps the real version', () => {
+  const REASON_MIG = readN('portal/db/migrations/2026-08-01_phase6_1c_reason_payload.sql');
+  assert.match(REASON_MIG, /SET payload_tmpl = '\{"reason":\{\{reason\}\}\}'/,
+    'the i4 migration puts the operator reason into the job payload (agent-side audit line)');
+  assert.match(REASON_MIG, /WHERE id IN \('host_isolate', 'host_isolate_lift'\)/, 'only the two governed rows change');
+  // The original applied migration keeps its EMPTY payload_tmpl — doctrine is amended by the new
+  // migration, never by rewriting an applied one.
+  assert.ok(MIG.includes("'host_isolate', ''"), 'the original seed stays byte-stable (empty tmpl at birth)');
+  // tool_escape: a JSON string literal for the two isolation job types — shell quoting would
+  // produce invalid JSON; the agent reads the reason for its local audit line ONLY (§9 unchanged).
+  assert.match(TOOLS, /if \(\$jobType === 'host_isolate' \|\| \$jobType === 'host_isolate_lift'\)/, 'the JSON escape branch exists for the two governed job types');
+  assert.match(TOOLS, /return json_encode\(\$s, JSON_UNESCAPED_SLASHES \| JSON_UNESCAPED_UNICODE\);/,
+    'the reason is JSON-encoded, never shell-quoted');
+  // MSI version stamping (2026-08-01): Version pinned at 1.8.0.0 + a fresh ProductCode per build
+  // meant MajorUpgrade never matched — Add/Remove Programs stacked an entry per auto-update (7 on
+  // FRANKIE_DESKTOP). The stamped version makes the next update a true major upgrade that sweeps
+  // every stale entry in one pass.
+  const WXS = readN('agent/installer/Product.wxs');
+  const TPL = readN('agent/build-templates.ps1');
+  assert.match(WXS, /Version="\$\(var\.AgentVersion\)"/, 'the MSI package version comes from the build — never hard-coded again');
+  assert.match(TPL, /"-d" "AgentVersion=\$msiVer"/, 'the template build stamps the real agent version into the MSI');
+  assert.match(TPL, /\$msiVer -notmatch '\^\\d\+\\\.\\d\+\\\.\\d\+\\\.\\d\+\$'/, 'a non-numeric version fails the template build closed');
 });

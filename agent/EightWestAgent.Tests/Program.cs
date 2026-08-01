@@ -896,6 +896,40 @@ namespace EightWest.Agent.Tests
                    && IsolationManager.ParseWfasAddressSet("junk-token") == null,
                 "widened or unparseable live sets return NULL (a mismatch, never a guess)");
 
+            Console.WriteLine("== Phase 6.1c i4: commit verdict + DNS wire probe (drill take-five repair) ==");
+            // 2026-08-01 take five: the 1.11.3 apply COMMITTED behind an allowlist that did not
+            // actually carry the management plane — and the Windows DNS client cache masked the
+            // dead UDP/53 for ~6 minutes. The host went fully dark until the D1 dead-man fired.
+            // The post-write commit check (§6.5) makes that class impossible: TCP through the
+            // live rules AND a raw DNS wire query that bypasses the cache, or roll back.
+            Assert(IsolationManager.CommitCheckPassed(true, true, true), "full commit: portal + rt + dns all live");
+            Assert(IsolationManager.CommitCheckPassed(true, false, true) && IsolationManager.CommitCheckPassed(false, true, true),
+                "either side answering + DNS commits (mirrors the §6.1 asymmetry)");
+            Assert(!IsolationManager.CommitCheckPassed(false, false, true),
+                "both sides dark refuses the commit even with DNS alive");
+            Assert(!IsolationManager.CommitCheckPassed(true, true, false),
+                "DNS is REQUIRED — a dead resolver is a dead management plane within one cache TTL (the take-five root cause)");
+            Assert(!IsolationManager.CommitCheckPassed(false, false, false), "nothing alive, nothing commits");
+            var dq = IsolationManager.BuildDnsQuery("support.8westit.com", 0x1234);
+            Assert(dq[0] == 0x12 && dq[1] == 0x34 && dq[2] == 0x01 && dq[3] == 0x00
+                   && dq[4] == 0 && dq[5] == 1 && dq[6] == 0 && dq[7] == 0 && dq[8] == 0 && dq[9] == 0 && dq[10] == 0 && dq[11] == 0,
+                "the wire header: big-endian txid, RD set, exactly one question, no other counts");
+            Assert(dq.Length == 37 && dq[12] == 7 && dq[13] == 's' && dq[20] == 7 && dq[21] == '8'
+                   && dq[28] == 3 && dq[29] == 'c' && dq[32] == 0,
+                "QNAME is length-prefixed labels (support/8westit/com) ending at the root zero");
+            Assert(dq[33] == 0 && dq[34] == 1 && dq[35] == 0 && dq[36] == 1, "QTYPE=A, QCLASS=IN");
+            var badHost = false;
+            try { IsolationManager.BuildDnsQuery(new string('a', 300) + ".com", 1); }
+            catch (ArgumentException) { badHost = true; }
+            Assert(badHost, "an over-long host is refused, never truncated onto the wire");
+            var dnsOkResp = new byte[] { 0xBE, 0xEF, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0 };
+            Assert(IsolationManager.DnsResponseOk(dnsOkResp, 0xBEEF),
+                "a NOERROR response carrying our txid proves the live DNS path");
+            Assert(!IsolationManager.DnsResponseOk(dnsOkResp, 0x1234),
+                "a response to someone else's txid is NOT our proof");
+            Assert(!IsolationManager.DnsResponseOk(new byte[] { 0xBE, 0xEF, 0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0 }, 0xBEEF),
+                "NXDOMAIN/RCODE!=0 fails closed (never commits behind a refusing resolver)");
+
             Console.WriteLine("== Phase 6.1c i2: dead-man predicate (D1, the ruled 15-minute boundary) ==");
             var t0 = new DateTime(2026, 8, 1, 12, 0, 0, DateTimeKind.Utc);
             var iso = t0.ToString("o");

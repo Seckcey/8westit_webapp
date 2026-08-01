@@ -25,9 +25,20 @@
     <?define EnrollDefault = "8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000" ?>
   <?endif?>
 
+  <!-- MSI package version. Template builds (build-templates.ps1) MUST pass the real agent version
+       via -d AgentVersion=x.y.z.0 — the default below exists only so a direct `wix build` still
+       compiles. WHY THIS IS LOAD-BEARING (2026-08-01): with Version pinned identical across
+       builds, every auto-update installed a BRAND-NEW product (new ProductCode, same version —
+       MajorUpgrade only removes strictly OLDER versions) and Add/Remove Programs stacked entries
+       (7 on FRANKIE_DESKTOP). Stamping the real version makes the next update a true major
+       upgrade that sweeps every stale entry in one pass. -->
+  <?ifndef AgentVersion ?>
+    <?define AgentVersion = "1.8.0.0" ?>
+  <?endif?>
+
   <Package Name="Milepost Agent"
            Manufacturer="8 West Ventures, LLC"
-           Version="1.8.0.0"
+           Version="$(var.AgentVersion)"
            UpgradeCode="7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90"
            Compressed="yes"
            Scope="perMachine">

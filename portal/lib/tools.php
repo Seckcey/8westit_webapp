@@ -198,6 +198,13 @@ function tool_escape($value, string $jobType): string
         $s = str_replace(['"', '%', '!', '^', '&', '|', '<', '>'], '', $s);   // defense-in-depth (enum params carry none)
         return '"' . $s . '"';
     }
+    // host_isolate / host_isolate_lift: the payload is a small JSON document ({"reason":{{reason}}}),
+    // so the value must be a JSON string literal — json_encode, never shell quoting. The agent reads
+    // the reason for its local audit line ONLY; the payload still carries no firewall instructions.
+    if ($jobType === 'host_isolate' || $jobType === 'host_isolate_lift') {
+        $s = str_replace("\0", '', $s);
+        return json_encode($s, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
     // powershell (and any other shell-ish default): single-quoted literal.
     $s = str_replace("\0", '', $s);
     return "'" . str_replace("'", "''", $s) . "'";

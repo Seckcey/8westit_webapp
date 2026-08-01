@@ -51,6 +51,9 @@ namespace EightWest.Agent
         /// <summary>D4 (founder-ruled): management-plane re-resolve cadence while isolated.</summary>
         public const int ReResolveMinutes = 5;
 
+        /// <summary>i4 (take-five repair): orphan-rule sweep cadence when NOT isolated (fail-open).</summary>
+        public const int OrphanCheckMinutes = 5;
+
         // NET_FW_* constant values (the COM surface is late-bound, so these are plain ints):
         private const int ProtocolTcp = 6;
         private const int ProtocolUdp = 17;
@@ -362,6 +365,71 @@ namespace EightWest.Agent
             => portalReachable || rtReachable;
 
         /// <summary>
+        /// THE PURE POST-WRITE COMMIT VERDICT (harness-pinned; i4 take-five repair, 2026-08-01).
+        /// After the rules are live, isolation may only COMMIT when the management plane provably
+        /// survives them: portal-or-RT still answers through the allow rules AND name resolution
+        /// still works through the DNS allow. Take-five evidence: the 1.11.3 apply committed with
+        /// the portal/RT allows ineffective AND UDP/53 dead — the Windows DNS client cache masked
+        /// it for ~6 minutes, then the host went fully dark (including the portal) until the D1
+        /// dead-man self-lifted at 15 minutes. DNS is REQUIRED (not optional): every agent
+        /// channel dials by hostname, so a dead resolver is a dead management plane within one
+        /// cache TTL. A false verdict rolls the whole apply back to NO isolation within seconds —
+        /// a host is never left isolated behind a management plane it cannot reach (§6.4/§6.5).
+        /// </summary>
+        public static bool CommitCheckPassed(bool portalOk, bool rtOk, bool dnsOk)
+            => (portalOk || rtOk) && dnsOk;
+
+        /// <summary>
+        /// THE PURE DNS WIRE-QUERY BUILDER (harness-pinned; i4 take-five repair). A standard
+        /// recursive A-record query per RFC 1035: TXID (2 bytes, big-endian), flags 0x0100 (RD),
+        /// QDCOUNT=1 (all other counts 0), QNAME (length-prefixed labels, root zero), QTYPE=A(1),
+        /// QCLASS=IN(1). Building the packet
+        /// ourselves is what lets the post-write check test the LIVE network path to the system
+        /// resolver instead of the Windows DNS client cache — the exact thing the cache masked
+        /// in take-five. Throws ArgumentException on an over-long/invalid host (the caller's
+        /// hosts come from the agent's own config, never the wire).
+        /// </summary>
+        public static byte[] BuildDnsQuery(string host, int txid)
+        {
+            if (string.IsNullOrEmpty(host) || host.Length > 253)
+                throw new ArgumentException("invalid host for a DNS query", "host");
+            var labels = host.TrimEnd('.').Split('.');
+            var ms = new System.IO.MemoryStream();
+            void W16(int v) { ms.WriteByte((byte)((v >> 8) & 0xFF)); ms.WriteByte((byte)(v & 0xFF)); }
+            W16(txid & 0xFFFF);            // transaction id (matched in the response)
+            W16(0x0100);                   // standard query, recursion desired
+            W16(1); W16(0); W16(0); W16(0); // QD=1, AN=0, NS=0, AR=0
+            foreach (var raw in labels)
+            {
+                var b = System.Text.Encoding.ASCII.GetBytes(raw);
+                if (b.Length == 0 || b.Length > 63) throw new ArgumentException("invalid DNS label", "host");
+                ms.WriteByte((byte)b.Length);
+                ms.Write(b, 0, b.Length);
+            }
+            ms.WriteByte(0);               // root label terminates QNAME
+            W16(1);                        // QTYPE = A
+            W16(1);                        // QCLASS = IN
+            return ms.ToArray();
+        }
+
+        /// <summary>
+        /// THE PURE DNS RESPONSE VERDICT (harness-pinned; i4). A response proves the live DNS
+        /// path when it carries OUR transaction id, has the QR bit set, and RCODE==0 (NOERROR).
+        /// A mismatched txid, a refusal (RCODE 5/3), or a truncated/garbled datagram all answer
+        /// FALSE — the commit verdict then fails closed and the apply rolls back. We do not
+        /// parse answers: a NOERROR from the system resolver is enough to prove UDP/53 both ways.
+        /// </summary>
+        public static bool DnsResponseOk(byte[] resp, int txid)
+        {
+            if (resp == null || resp.Length < 12) return false;
+            var rx = (resp[0] << 8) | resp[1];
+            if (rx != (txid & 0xFFFF)) return false;      // not answering our query
+            var flags = (resp[2] << 8) | resp[3];
+            if ((flags & 0x8000) == 0) return false;      // QR bit: must be a response
+            return (flags & 0x000F) == 0;                 // RCODE == NOERROR
+        }
+
+        /// <summary>
         /// Extract the optional human reason (≤200 chars, D2) from a job payload — the ONLY use
         /// a payload may have in this subsystem. Malformed payloads yield "", never an error,
         /// and nothing here is ever interpreted as a firewall instruction.
@@ -408,9 +476,10 @@ namespace EightWest.Agent
 
         /// <summary>
         /// Apply isolation, ALL-OR-NOTHING (design §6.4): resolve-and-pin (D4) → §6.1 self-check
-        /// → clean slate → allows → blocks → verify. ANY failure rolls back to NO isolation and
-        /// returns false with an honest receipt. Idempotent: re-applying while isolated rebuilds
-        /// the identical group (a twice-delivered job is a no-op, spec §3.2).
+        /// → clean slate → allows → blocks → verify → §6.5 post-write COMMIT CHECK (i4). ANY
+        /// failure rolls back to NO isolation and returns false with an honest receipt.
+        /// Idempotent: re-applying while isolated rebuilds the identical group (a twice-delivered
+        /// job is a no-op, spec §3.2).
         /// </summary>
         public static bool Apply(Endpoint[] endpoints, out string receipt)
         {
@@ -431,15 +500,8 @@ namespace EightWest.Agent
                 // §6.1 self-check BEFORE anything is written: portal-or-RT must answer through
                 // the candidate allowlist. Founder-ruled ABSOLUTE — while our system is down,
                 // NO computer gets quarantined until it is back online.
-                bool portalOk = false, rtOk = false;
-                foreach (var ep in endpoints ?? new Endpoint[0])
-                {
-                    if (ep == null || ep.TcpPorts == null || ep.TcpPorts.Length == 0) continue;
-                    List<string> ips;
-                    if (!pins.TryGetValue(ep.Key, out ips) || ips.Count == 0) continue;
-                    if (ep.Key == "portal") portalOk = TcpReachableAny(ips, ep.TcpPorts[0], 3000);
-                    else if (ep.Key == "rt") rtOk = TcpReachableAny(ips, ep.TcpPorts[0], 3000);
-                }
+                bool portalOk, rtOk;
+                ProbeManagementPlane(endpoints, pins, out portalOk, out rtOk);
                 if (!SelfCheckPassed(portalOk, rtOk))
                 {
                     receipt = "REFUSED (design §6.1): management plane unreachable through the candidate allowlist "
@@ -462,6 +524,28 @@ namespace EightWest.Agent
                         RemoveGroupRules(policy);             // §6.4 rollback to NO isolation
                         receipt = "verify failed after writing " + written + " rules; rolled back to NO isolation (§6.4). "
                                 + vdetail + " The host was never left half-isolated.";
+                        return false;
+                    }
+
+                    // §6.5 POST-WRITE COMMIT CHECK (i4 take-five repair, 2026-08-01): the rules
+                    // are LIVE now — prove the management plane actually survives them before
+                    // committing. Two probes through the live rules: TCP to the pinned
+                    // portal/RT addresses, and a RAW DNS wire query to the system's own
+                    // resolvers (bypassing the Windows DNS client cache — the cache masked a
+                    // dead UDP/53 for ~6 minutes in take-five, and every agent channel dials
+                    // by hostname). ANY negative → roll back within seconds; a host is never
+                    // left isolated behind a management plane it cannot reach.
+                    bool portalLive, rtLive;
+                    ProbeManagementPlane(endpoints, pins, out portalLive, out rtLive);
+                    var dnsLive = DnsWireProbe(DnsProbeHost(endpoints), SanitizeIpTokens(dns).Kept, 3000);
+                    if (!CommitCheckPassed(portalLive, rtLive, dnsLive))
+                    {
+                        RemoveGroupRules(policy);             // §6.4/§6.5 rollback to NO isolation
+                        receipt = "post-write commit check failed after writing " + written
+                                + " rules; rolled back to NO isolation (§6.4/§6.5). Through the live rules: portal="
+                                + (portalLive ? "ok" : "unreachable") + ", rt=" + (rtLive ? "ok" : "unreachable")
+                                + ", dns=" + (dnsLive ? "ok" : "unreachable")
+                                + ". The management plane did not survive the candidate rules — the host was isolated for seconds, never stranded.";
                         return false;
                     }
                 }
@@ -650,6 +734,79 @@ namespace EightWest.Agent
                             return true;
                         }
                         try { c.Close(); } catch { }
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// TCP-probe the portal/RT endpoints against their pinned IPs (used BEFORE writing —
+        /// §6.1 — and again THROUGH the live rules at the §6.5 commit check). Never throws.
+        /// </summary>
+        private static void ProbeManagementPlane(Endpoint[] endpoints,
+            IReadOnlyDictionary<string, List<string>> pins, out bool portalOk, out bool rtOk)
+        {
+            portalOk = false; rtOk = false;
+            foreach (var ep in endpoints ?? new Endpoint[0])
+            {
+                if (ep == null || ep.TcpPorts == null || ep.TcpPorts.Length == 0) continue;
+                List<string> ips;
+                if (pins == null || !pins.TryGetValue(ep.Key, out ips) || ips.Count == 0) continue;
+                if (ep.Key == "portal") portalOk = TcpReachableAny(ips, ep.TcpPorts[0], 3000);
+                else if (ep.Key == "rt") rtOk = TcpReachableAny(ips, ep.TcpPorts[0], 3000);
+            }
+        }
+
+        /// <summary>The hostname the DNS wire probe resolves: the portal's, else the RT's, else "".</summary>
+        private static string DnsProbeHost(Endpoint[] endpoints)
+        {
+            string rt = "";
+            foreach (var ep in endpoints ?? new Endpoint[0])
+            {
+                if (ep == null || ep.Host.Length == 0) continue;
+                if (ep.Key == "portal") return ep.Host;
+                if (ep.Key == "rt") rt = ep.Host;
+            }
+            return rt;
+        }
+
+        /// <summary>
+        /// The §6.5 DNS probe (i4 take-five repair): a RAW DNS wire query (BuildDnsQuery) sent
+        /// over UDP/53 to each sanitized system resolver THROUGH whatever rules are live right
+        /// now. This deliberately bypasses the Windows DNS client cache — the cache is what
+        /// masked a dead UDP/53 for ~6 minutes in take-five. True when any resolver returns a
+        /// NOERROR response carrying our transaction id; false on any failure — never throws.
+        /// </summary>
+        private static bool DnsWireProbe(string host, List<string> resolvers, int timeoutMs)
+        {
+            if (string.IsNullOrEmpty(host) || resolvers == null || resolvers.Count == 0) return false;
+            var txid = unchecked((ushort)Guid.NewGuid().GetHashCode());
+            byte[] query;
+            try { query = BuildDnsQuery(host, txid); } catch { return false; }
+            foreach (var raw in resolvers)
+            {
+                try
+                {
+                    var ip = IPAddress.Parse(raw);
+                    using (var udp = new UdpClient(ip.AddressFamily))
+                    {
+                        udp.Client.ReceiveTimeout = timeoutMs;
+                        udp.Connect(new IPEndPoint(ip, 53));
+                        udp.Send(query, query.Length);
+                        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+                        var remote = new IPEndPoint(
+                            ip.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
+                        while (DateTime.UtcNow < deadline)
+                        {
+                            if (udp.Available <= 0) { System.Threading.Thread.Sleep(25); continue; }
+                            byte[] resp;
+                            try { resp = udp.Receive(ref remote); } catch { break; }
+                            if (DnsResponseOk(resp, txid)) return true;
+                            // A response that is not ours (txid/RCODE): ignore and keep waiting
+                            // until the deadline — stray traffic must not fail the probe early.
+                        }
                     }
                 }
                 catch { }
