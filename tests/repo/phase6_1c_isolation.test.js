@@ -111,6 +111,10 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // i3 drill repair: the jobs.job_type ENUM widen names both isolation job types (the dispatch-side
     // gap drill 2 evidenced) — registry/dispatch parity DDL, never a firing path.
     'portal/db/migrations/2026-08-01_phase6_1c_jobs_enum.sql',
+    // i4 take-five repair: the reason-payload migration sets payload_tmpl on the two seeded
+    // tool_actions rows so the operator's typed reason reaches the agent log — a data fix on the
+    // governed registry rows, never a firing path.
+    'portal/db/migrations/2026-08-01_phase6_1c_reason_payload.sql',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',
