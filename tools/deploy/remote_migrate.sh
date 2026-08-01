@@ -120,7 +120,7 @@ if [[ "$MODE" == "audit" ]]; then
   if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
     mp_log "  action       : would ALTER $TABLE to widen subject_type with 'assistant' (requires the 4A.4 table; inserts no rows) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
-    mp_log "  action       : would ALTER $TABLE to add the additive isolated column and seed tool_actions rows host_isolate/host_isolate_lift DISABLED (requires the existing agents + tool_actions tables; preserves all rows and any founder enable/disable toggle) after a verified backup"
+    mp_log "  action       : would ALTER $TABLE to add the additive isolated column (skipped when the column is already exact), widen tool_actions.job_type to admit the dedicated job types, and seed tool_actions rows host_isolate/host_isolate_lift DISABLED (requires the existing agents + tool_actions tables; preserves all rows and any founder enable/disable toggle) after a verified backup"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -139,6 +139,7 @@ PRE_EXISTS="$(pre_field table_exists)"
 PRE_SCHEMA_OK="$(pre_field schema_ok)"
 PRE_ROWS="$(pre_field row_count)"
 PRE_COLUMN="$(pre_field column_exists)"
+PRE_COLUMN_OK="$(pre_field column_ok)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -170,8 +171,8 @@ if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
     exit 0
   fi
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
-  # 6.1c ALTERs the EXISTING agents table and seeds the EXISTING tool_actions table. The agents table must
-  # be present; the expected pre-apply state is "agents present, isolated column absent".
+  # 6.1c ALTERs the EXISTING agents table, widens tool_actions.job_type, and seeds tool_actions. The agents
+  # table must be present; the expected pre-apply state is "agents present, isolated column absent".
   if [[ "$PRE_EXISTS" != "true" ]]; then
     mp_die "REFUSED: table $TABLE is absent — the portal base schema must exist first"
   fi
@@ -181,10 +182,12 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
     mp_log "  receipt: $(basename "$RECEIPT")"
     exit 0
   fi
-  # The column already present WITHOUT the exact pinned post-state (and no matching receipt) is unexpected
-  # drift — never guess; a human reviews.
-  if [[ "$PRE_COLUMN" == "true" ]]; then
-    mp_die "REFUSED: $TABLE.isolated already exists but does not match the pinned post-migration state with a matching receipt — manual review required"
+  # The column present in a NON-pinned shape is drift — never guess; a human reviews. The column ABSENT
+  # (fresh apply) or present and EXACT (the known partial-apply state: the agents ALTER landed, the enum
+  # widen/seed did not) proceeds — the applier skips the agents ADD COLUMN when the column is already
+  # exact and applies only the remaining pinned statements.
+  if [[ "$PRE_COLUMN" == "true" && "$PRE_COLUMN_OK" != "true" ]]; then
+    mp_die "REFUSED: $TABLE.isolated already exists but is not the pinned shape — manual review required"
   fi
 elif [[ "$PRE_EXISTS" == "true" ]]; then
   # 4A.4: idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.

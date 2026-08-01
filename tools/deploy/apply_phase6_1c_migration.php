@@ -15,12 +15,21 @@
  * pinned artifact (one ALTER TABLE … ADD COLUMN plus one INSERT … ON DUPLICATE KEY UPDATE seed).
  *
  * Like the 4A.8 applier, the tables are EXPECTED to exist (the portal base schema) and may legitimately
- * contain rows — the ALTER is additive and the seed preserves a founder's enable/disable decision (the
+ * contain rows — the ALTERs are additive and the seed preserves a founder's enable/disable decision (the
  * UPDATE clause deliberately omits is_enabled). The seed-row count is reported for the receipt but is NOT
  * an acceptance criterion by itself: schema_ok requires the isolated column to be exact (type, NOT NULL,
- * default 0, positioned AFTER capabilities_json) AND both seed rows present with their pinned governance
- * fields (job_type, empty payload_tmpl, destructive tier, blast radius 1, approval required). is_enabled,
- * display_name, description, and params_schema are deliberately NOT pinned — they stay operator-editable.
+ * default 0, positioned AFTER capabilities_json), the tool_actions.job_type ENUM to admit the two dedicated
+ * job types, AND both seed rows present with their pinned governance fields (job_type, empty payload_tmpl,
+ * destructive tier, blast radius 1, approval required). is_enabled, display_name, and params_schema are
+ * deliberately NOT pinned — they stay operator-editable.
+ *
+ * PARTIAL-STATE AWARE (revision 2): the pinned artifact is three statements, and DDL auto-commits in MySQL,
+ * so a failure mid-apply leaves agents.isolated in place with the seed missing (exactly the state protected
+ * run 30668426490 left behind). `apply` therefore introspects FIRST: when agents.isolated is absent it runs
+ * every pinned statement; when the column is already EXACT (type, nullability, default, position) it skips
+ * only the agents ADD COLUMN and runs the rest (the ENUM widen and the seed are naturally idempotent); when
+ * the column exists in ANY other shape it refuses as drift for manual review. No statement is ever invented
+ * or altered — the executed set is always a subset of the pinned, checksum-verified artifact.
  *
  * Subcommands (all read-only except `apply`):
  *   introspect --portal-root P                      -> JSON schema/seed snapshot (no mutation)
@@ -33,8 +42,8 @@
 const MP_MIG_ID               = 'phase6_1c_isolation';
 const MP_MIG_TABLE            = 'agents';
 const MP_MIG_SEED_TABLE       = 'tool_actions';
-const MP_MIG_EXEC_SHA256      = '5585979bfd4ede17d0cd29ae6e28cec22f277cb0c4faab71801f2f2afcee260a';
-const MP_MIG_FULL_SHA256      = 'bd70da8f6ff2d1ec7e98d6b98d845e4f1f6f47dbb5f3105853bc719e49a48824';
+const MP_MIG_EXEC_SHA256      = 'd870b1d3735e330fe1710302accaedc133c84d1016a530987def736fb20072c1';
+const MP_MIG_FULL_SHA256      = '9615add7ff0bc7484d8657a1bf07aeeadd46630c13fff114ed53c083445fb951';
 const MP_MIG_MODE             = '100644';
 const MP_MIG_START_MARKER     = 'SET NAMES utf8mb4;';
 
@@ -76,6 +85,24 @@ function mp_expected_seed_rows(): array {
             'tier' => 'destructive', 'max_blast_radius' => 1, 'requires_approval' => 1,
         ],
     ];
+}
+
+/**
+ * The exact expected tool_actions.job_type ENUM after the widen — the live four job kinds plus the two
+ * dedicated isolation job types. Compared case-insensitively against information_schema.COLUMN_TYPE.
+ */
+function mp_expected_job_type_enum(): string {
+    return "enum('powershell','cmd','restart','message','host_isolate','host_isolate_lift')";
+}
+
+/**
+ * Compare the expected job_type ENUM to the live one; return human-safe mismatch strings.
+ * Deterministic and side-effect free.
+ */
+function mp_compare_job_type_enum(string $exp, ?string $act): array {
+    if ($act === null) return ['tool_actions.job_type column absent'];
+    if (strcasecmp($act, $exp) !== 0) return ['tool_actions.job_type enum mismatch'];
+    return [];
 }
 
 /**
@@ -208,6 +235,18 @@ function mp_actual_column(PDO $pdo, string $schema): array {
     return [$isolated, $positionOk, isset($cols['capabilities_json'])];
 }
 
+/** The live tool_actions.job_type COLUMN_TYPE (null when the table or column is absent). */
+function mp_actual_job_type_enum(PDO $pdo, string $schema): ?string {
+    if (!mp_table_exists($pdo, $schema, MP_MIG_SEED_TABLE)) return null;
+    $st = $pdo->prepare(
+        'SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = \'job_type\''
+    );
+    $st->execute([$schema, MP_MIG_SEED_TABLE]);
+    $row = $st->fetch();
+    return $row ? strtolower((string)$row['COLUMN_TYPE']) : null;
+}
+
 /** The live seed rows (id => pinned governance fields), for the two pinned action ids only. */
 function mp_actual_seed_rows(PDO $pdo, string $schema): array {
     $out = [];
@@ -231,34 +270,39 @@ function mp_actual_seed_rows(PDO $pdo, string $schema): array {
 
 /**
  * The read-only snapshot. table_exists is the ALTERed agents table; column_exists tracks agents.isolated
- * (the pre-apply state is table present + column absent). schema_ok means the column is exact (including
- * its position AFTER capabilities_json) AND both seed rows are present with their pinned governance fields.
- * row_count is the number of seed rows present AND matching (0..2) — reported for the receipt, not itself
- * an acceptance criterion.
+ * (the pre-apply state is table present + column absent); column_ok means the column is present AND exact
+ * (type, NOT NULL, default 0, positioned AFTER capabilities_json) — the state a partial apply leaves behind.
+ * schema_ok means column_ok AND the tool_actions.job_type ENUM admits the dedicated job types AND both seed
+ * rows are present with their pinned governance fields. row_count is the number of seed rows present AND
+ * matching (0..2) — reported for the receipt, not itself an acceptance criterion.
  */
 function mp_snapshot(PDO $pdo, string $schema): array {
     $exists = mp_table_exists($pdo, $schema, MP_MIG_TABLE);
     if (!$exists) {
-        return ['table_exists' => false, 'column_exists' => false, 'schema_ok' => false,
+        return ['table_exists' => false, 'column_exists' => false, 'column_ok' => false, 'schema_ok' => false,
                 'row_count' => null, 'mismatches' => ['agents table absent']];
     }
-    $mismatches = [];
     [$column, $positionOk, $anchorPresent] = mp_actual_column($pdo, $schema);
-    $mismatches = array_merge($mismatches, mp_compare_column(mp_expected_column(), $column));
+    $colM = mp_compare_column(mp_expected_column(), $column);
     if ($column !== null) {
-        if (!$anchorPresent)  { $mismatches[] = 'capabilities_json anchor column absent'; }
-        elseif (!$positionOk) { $mismatches[] = 'column isolated is not positioned after capabilities_json'; }
+        if (!$anchorPresent)  { $colM[] = 'capabilities_json anchor column absent'; }
+        elseif (!$positionOk) { $colM[] = 'column isolated is not positioned after capabilities_json'; }
     }
+    $columnOk = $column !== null && count($colM) === 0;
+    $mismatches = $colM;
     if (!mp_table_exists($pdo, $schema, MP_MIG_SEED_TABLE)) {
         $mismatches[] = 'tool_actions table absent';
         $present = 0;
     } else {
+        $mismatches = array_merge($mismatches,
+            mp_compare_job_type_enum(mp_expected_job_type_enum(), mp_actual_job_type_enum($pdo, $schema)));
         [$seedM, $present] = mp_compare_seed_rows(mp_expected_seed_rows(), mp_actual_seed_rows($pdo, $schema));
         $mismatches = array_merge($mismatches, $seedM);
     }
     return [
         'table_exists'  => true,
         'column_exists' => $column !== null,
+        'column_ok'     => $columnOk,
         'schema_ok'     => count($mismatches) === 0,
         'row_count'     => $present,
         'mismatches'    => array_values($mismatches),
@@ -364,7 +408,7 @@ if ($sub === 'apply') {
     $pdo = mp_connect($d);
     $schema = mp_db_name($d);
 
-    // The 6.1c ALTER + seed require the EXISTING portal base tables; refuse cleanly when either is absent.
+    // The 6.1c ALTERs + seed require the EXISTING portal base tables; refuse cleanly when either is absent.
     if (!mp_table_exists($pdo, $schema, MP_MIG_TABLE)) {
         mp_fail('the agents table is absent — the portal base schema must exist first');
     }
@@ -372,11 +416,20 @@ if ($sub === 'apply') {
         mp_fail('the tool_actions table is absent — the portal base schema must exist first');
     }
 
-    // Execute the pinned, checksum-verified statements. The ADD COLUMN is additive; the seed's
-    // ON DUPLICATE KEY UPDATE omits is_enabled, so a retry can never flip a founder's toggle. DDL
-    // auto-commits in MySQL.
+    // Partial-state awareness (revision 2): introspect BEFORE executing. A column present in a non-pinned
+    // shape is drift — refuse for manual review (the runner refuses this state earlier; this is defense in
+    // depth). A column already EXACT is the known partial-apply state: skip ONLY the agents ADD COLUMN
+    // statement and run the rest. Every executed statement is a pinned, checksum-verified one — nothing is
+    // invented or altered.
+    $pre = mp_snapshot($pdo, $schema);
+    if ($pre['column_exists'] && !$pre['column_ok']) {
+        mp_fail('agents.isolated exists but is not the pinned shape — manual review required');
+    }
     try {
-        foreach ($statements as $stmt) { $pdo->exec($stmt); }
+        foreach ($statements as $stmt) {
+            if ($pre['column_ok'] && preg_match('/^ALTER\s+TABLE\s+agents\b/i', $stmt)) continue;
+            $pdo->exec($stmt);
+        }
     } catch (Throwable $e) {
         mp_fail('migration execution failed');
     }

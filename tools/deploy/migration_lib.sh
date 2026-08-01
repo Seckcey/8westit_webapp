@@ -39,14 +39,18 @@ MPM_MAX_BYTES_PHASE4A8="65536"
 MPM_TABLE_PHASE4A8="automation_approval_decisions"
 
 # Phase 6.1c: governed host isolation (portal chain). ALTERs the EXISTING agents table with the additive
-# `isolated` column (TINYINT NOT NULL DEFAULT 0) and seeds the two governed quick-action registry rows in
-# tool_actions DISABLED (is_enabled=0). Requires the agents + tool_actions tables to already exist; preserves
-# all rows, and re-applying the seed can never flip a founder's enable/disable decision. TABLE pins the
-# ALTERed table the acceptance check verifies (the seed rows are verified by the applier as part of schema_ok).
+# `isolated` column (TINYINT NOT NULL DEFAULT 0), widens tool_actions.job_type to admit the two dedicated
+# job types, and seeds the two governed quick-action registry rows in tool_actions DISABLED (is_enabled=0).
+# Requires the agents + tool_actions tables to already exist; preserves all rows, and re-applying the seed
+# can never flip a founder's enable/disable decision. Revision 2 (partial-state aware): matches the LIVE
+# tool_actions shape (no description column; narrow job_type ENUM) and the applier skips the agents ADD
+# COLUMN when the column is already exact (the state protected run 30668426490 left behind). TABLE pins
+# the ALTERed table the acceptance check verifies (the enum + seed rows are verified by the applier as
+# part of schema_ok).
 MPM_ID_PHASE6_1C="phase6_1c_isolation"
 MPM_REPO_PATH_PHASE6_1C="portal/db/migrations/2026-07-31_phase6_1c_isolation.sql"
-MPM_FULL_SHA256_PHASE6_1C="bd70da8f6ff2d1ec7e98d6b98d845e4f1f6f47dbb5f3105853bc719e49a48824"
-MPM_EXEC_SHA256_PHASE6_1C="5585979bfd4ede17d0cd29ae6e28cec22f277cb0c4faab71801f2f2afcee260a"
+MPM_FULL_SHA256_PHASE6_1C="9615add7ff0bc7484d8657a1bf07aeeadd46630c13fff114ed53c083445fb951"
+MPM_EXEC_SHA256_PHASE6_1C="d870b1d3735e330fe1710302accaedc133c84d1016a530987def736fb20072c1"
 MPM_MODE_PHASE6_1C="100644"
 MPM_MAX_BYTES_PHASE6_1C="65536"
 MPM_TABLE_PHASE6_1C="agents"

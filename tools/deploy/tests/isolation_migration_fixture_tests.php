@@ -98,6 +98,20 @@ check('the pinned seed fields exclude is_enabled (founder toggle is never drift)
     !array_key_exists('is_enabled', mp_expected_seed_rows()['host_isolate'])
     && !array_key_exists('is_enabled', mp_expected_seed_rows()['host_isolate_lift']));
 
+/* ── job_type ENUM fixtures: the widen the live database needs for the dedicated job types ────────────── */
+
+check('the expected job_type ENUM admits the live four kinds plus both isolation job types',
+    mp_expected_job_type_enum() === "enum('powershell','cmd','restart','message','host_isolate','host_isolate_lift')");
+check('the exact widened ENUM yields no mismatches',
+    mp_compare_job_type_enum(mp_expected_job_type_enum(), "enum('powershell','cmd','restart','message','host_isolate','host_isolate_lift')") === []);
+check('the narrow live ENUM (the revision-1 failure cause) is caught',
+    mp_compare_job_type_enum(mp_expected_job_type_enum(), "enum('powershell','cmd','restart','message')")
+    === ['tool_actions.job_type enum mismatch']);
+check('an absent job_type column is reported absent',
+    mp_compare_job_type_enum(mp_expected_job_type_enum(), null) === ['tool_actions.job_type column absent']);
+check('ENUM comparison is case-insensitive (information_schema normalization is lowercased)',
+    mp_compare_job_type_enum(mp_expected_job_type_enum(), "ENUM('powershell','cmd','restart','message','host_isolate','host_isolate_lift')") === []);
+
 /* ── executable-section split (the applied statements come from the pinned artifact only) ─────────────── */
 
 $exec = mp_exec_section("header comment\nSET NAMES utf8mb4;\nALTER TABLE x;\n");

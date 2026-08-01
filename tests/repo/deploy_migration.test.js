@@ -35,8 +35,8 @@ const MIG8_REL = 'portal/db/migrations/2026-07-27_phase4a8_assistant_approval.sq
 const PIN8_FULL = '5116c5add39fe5c5e97ca855351ba0636f4c9339b40dddf36bb48fb6fdf4a0e5';
 const PIN8_EXEC = 'fa771691e56782a312253644a43df6c385d4cb39067902559fddb0365ae3a119';
 const MIG61C_REL = 'portal/db/migrations/2026-07-31_phase6_1c_isolation.sql';
-const PIN61C_FULL = 'bd70da8f6ff2d1ec7e98d6b98d845e4f1f6f47dbb5f3105853bc719e49a48824';
-const PIN61C_EXEC = '5585979bfd4ede17d0cd29ae6e28cec22f277cb0c4faab71801f2f2afcee260a';
+const PIN61C_FULL = '9615add7ff0bc7484d8657a1bf07aeeadd46630c13fff114ed53c083445fb951';
+const PIN61C_EXEC = 'd870b1d3735e330fe1710302accaedc133c84d1016a530987def736fb20072c1';
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -65,6 +65,7 @@ const SCENARIOS = [
   'p4a8_already_applied_retry',
   'p61c_audit',
   'p61c_apply_success',
+  'p61c_partial_apply_recovery',
   'p61c_requires_agents_table',
   'p61c_unexpected_existing_column',
   'p61c_already_applied_retry',
