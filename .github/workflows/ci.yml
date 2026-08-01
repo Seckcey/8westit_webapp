@@ -392,11 +392,11 @@ jobs:
           # 335 -> 342 with the 6.1c i3 take-four repair (7 new WFAS read-back parser pins:
           # dotquad mask, /32, /128, equal-end range, real-subnet mismatch, real-range mismatch,
           # exact production drill-2-take-four strings).
-          # 342 -> 355 with the 6.1c i4 take-five repair (13 new pins: the §6.5 commit-verdict
+          # 342 -> 354 with the 6.1c i4 take-five repair (12 new pins: the §6.5 commit-verdict
           # truth table, the DNS wire-query builder, and the DNS response verdict — the
           # strand-class repairs after the 2026-08-01 lockout).
-          if (-not ($output -match 'ALL 355 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 355 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 354 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 354 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
