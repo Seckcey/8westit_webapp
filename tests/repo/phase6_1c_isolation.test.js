@@ -132,6 +132,7 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'agent/EightWestAgent.Tests/Program.cs',
     'docs/PHASE_6_1C_GOVERNED_HOST_ISOLATION.md',
     'docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md',
+    'docs/PHASE_6_1C_I3_DRILL_RUNBOOK.md',
     'docs/PHASE_6_KICKOFF.md',
   ]);
   const out = execSync('git grep -l -E "host_isolate" -- .', { cwd: REPO_ROOT, encoding: 'utf8' });
