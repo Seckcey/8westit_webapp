@@ -113,7 +113,7 @@ namespace EightWest.Agent
                 if (ep == null || ep.Key.Length == 0) continue;
                 List<string> ips;
                 if (pinnedIps == null || !pinnedIps.TryGetValue(ep.Key, out ips)) continue;
-                var addrs = NormalizeIps(ips);
+                var addrs = SanitizeIpTokens(ips).Kept;
                 if (addrs.Count == 0) continue;   // unresolvable: no allow entry (self-check decides)
                 var joined = string.Join(",", addrs);
                 if (ep.TcpPorts != null && ep.TcpPorts.Length > 0)
@@ -131,7 +131,7 @@ namespace EightWest.Agent
                         RemoteAddresses = joined, RemotePorts = FormatPorts(ep.UdpPorts),
                     });
             }
-            var dns = NormalizeIps(dnsResolvers);
+            var dns = SanitizeIpTokens(dnsResolvers).Kept;
             if (dns.Count > 0)
             {
                 var joined = string.Join(",", dns);
@@ -190,6 +190,49 @@ namespace EightWest.Agent
                 .Distinct()
                 .OrderBy(s => s, StringComparer.Ordinal)
                 .ToList();
+
+        /// <summary>The sanitizer's honest ledger: what survived (canonical) and what was refused (named).</summary>
+        public sealed class IpSanitizeResult
+        {
+            public List<string> Kept = new List<string>();    // canonical, deduped, ordinal-sorted
+            public List<string> Dropped = new List<string>(); // original tokens, input order, deduped
+        }
+
+        /// <summary>
+        /// THE PURE IP SANITIZER (harness-pinned; drill-2 root-cause repair, 2026-08-01). Every
+        /// address token from a DNS answer or the resolver inventory must be one WFAS will ACCEPT:
+        ///   - zone ids are stripped ("fe80::1%12" → "fe80::1" — WFAS address fields reject %zone);
+        ///   - anything IPAddress.TryParse refuses is DROPPED (junk never reaches a rule);
+        ///   - deprecated RFC 3879 site-local fec0::/10 is DROPPED — WFAS rejects it outright
+        ///     (HRESULT 0x80070057 "The address is invalid", reproduced on 8WV-FRANKIE: rules 1-2
+        ///     wrote, rule 3 — the DNS allow carrying fec0 junk from 8 adapters — refused, §6.4
+        ///     rolled back). Link-local fe80::/10 is KEPT (valid, zone-stripped).
+        /// Kept tokens are canonicalized via IPAddress.ToString(); dropped tokens are reported
+        /// verbatim so the apply receipt can name exactly what was refused.
+        /// </summary>
+        public static IpSanitizeResult SanitizeIpTokens(IEnumerable<string> tokens)
+        {
+            var r = new IpSanitizeResult();
+            var dropped = new List<string>();
+            foreach (var raw in tokens ?? Enumerable.Empty<string>())
+            {
+                var s = (raw ?? "").Trim();
+                if (s.Length == 0) continue;
+                var zi = s.IndexOf('%');
+                if (zi >= 0) s = s.Substring(0, zi);          // strip the IPv6 zone id
+                IPAddress addr;
+                if (s.Length == 0 || !IPAddress.TryParse(s, out addr)) { dropped.Add(s.Length > 0 ? s : raw.Trim()); continue; }
+                if (addr.AddressFamily == AddressFamily.InterNetworkV6)
+                {
+                    var b = addr.GetAddressBytes();
+                    if (b[0] == 0xFE && (b[1] & 0xC0) == 0xC0) { dropped.Add(s); continue; }  // fec0::/10 site-local
+                }
+                r.Kept.Add(addr.ToString());
+            }
+            r.Kept = r.Kept.Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+            r.Dropped = dropped.Distinct().ToList();
+            return r;
+        }
 
         /// <summary>
         /// THE PURE DEAD-MAN PREDICATE (D1, harness-pinned at the ruled 15-minute boundary).
@@ -296,6 +339,13 @@ namespace EightWest.Agent
                 var pins = ResolveAll(endpoints);
                 var dns = SystemDnsResolvers();
 
+                // Drill-2 ledger (2026-08-01): name every token the sanitizer refuses, so the
+                // receipt says exactly what WFAS would have choked on (e.g. fec0::/10 junk).
+                var droppedTokens = new List<string>();
+                foreach (var kv in pins) droppedTokens.AddRange(SanitizeIpTokens(kv.Value).Dropped);
+                droppedTokens.AddRange(SanitizeIpTokens(dns).Dropped);
+                droppedTokens = droppedTokens.Distinct().ToList();
+
                 // §6.1 self-check BEFORE anything is written: portal-or-RT must answer through
                 // the candidate allowlist. Founder-ruled ABSOLUTE — while our system is down,
                 // NO computer gets quarantined until it is back online.
@@ -323,7 +373,7 @@ namespace EightWest.Agent
                 {
                     policy = NewFwPolicy();
                     RemoveGroupRules(policy);                 // clean slate (idempotent apply)
-                    foreach (var spec in specs) { AddRule(policy, spec); written++; }
+                    foreach (var spec in specs) { AddRuleGuarded(policy, spec); written++; }
                     if (!Verify(policy, specs))
                     {
                         RemoveGroupRules(policy);             // §6.4 rollback to NO isolation
@@ -341,7 +391,11 @@ namespace EightWest.Agent
 
                 receipt = "rules_written=" + specs.Count
                         + " self_check=ok(portal=" + (portalOk ? "ok" : "no") + ",rt=" + (rtOk ? "ok" : "no") + ")"
-                        + " allowlist=" + AllowlistSummary(pins, dns);
+                        + " allowlist=" + AllowlistSummary(pins, dns)
+                        + (droppedTokens.Count > 0
+                            ? " sanitized=" + droppedTokens.Count + "(" + string.Join(",", droppedTokens.Take(4).ToArray())
+                              + (droppedTokens.Count > 4 ? ",..." : "") + ")"
+                            : "");
                 return true;
             }
             catch (Exception ex)
@@ -433,7 +487,7 @@ namespace EightWest.Agent
                     }
                     else
                     {
-                        AddRule(policy, spec);
+                        AddRuleGuarded(policy, spec);
                         changes.Add(spec.Name + " added (" + spec.RemoteAddresses + ")");
                     }
                 }
@@ -584,6 +638,23 @@ namespace EightWest.Agent
                 n++;
             }
             return n;
+        }
+
+        /// <summary>
+        /// AddRule with drill-2 diagnosability (2026-08-01): a late-bound COM refusal arrives as
+        /// TargetInvocationException whose Message hides the HRESULT. Unwrap it and name the
+        /// RULE, so a receipt says "rule 'MP-ISO Allow dns UDP 53' … 0x80070057" instead of
+        /// "Exception has been thrown by the target of an invocation."
+        /// </summary>
+        private static void AddRuleGuarded(object policy, RuleSpec spec)
+        {
+            try { AddRule(policy, spec); }
+            catch (Exception rex)
+            {
+                throw new InvalidOperationException(
+                    "rule '" + spec.Name + "' (addrs=" + spec.RemoteAddresses + " ports=" + spec.RemotePorts
+                    + ") refused: " + (rex.InnerException != null ? rex.InnerException.Message : rex.Message), rex);
+            }
         }
 
         private static void AddRule(object policy, RuleSpec spec)

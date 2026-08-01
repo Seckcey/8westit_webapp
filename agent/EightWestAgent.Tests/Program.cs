@@ -820,6 +820,38 @@ namespace EightWest.Agent.Tests
             Assert(noDns.Count(r => r.IsAllow) == 4 && noDns.All(r => !r.Name.Contains("dns")),
                 "no configured resolvers => no DNS allow entries (no invented defaults)");
 
+            Console.WriteLine("== Phase 6.1c i3: IP sanitizer (drill-2 root cause — WFAS rejects fec0::/10) ==");
+            // 2026-08-01 drill 2: New-NetFirewallRule refused -RemoteAddress "192.168.1.1,fec0:0:0:ffff::1"
+            // with HRESULT 0x80070057 — deprecated RFC 3879 site-local tokens (reported by 8 of the
+            // laptop's adapters) are NOT valid WFAS addresses. Rules 1-2 wrote, rule 3 refused, §6.4
+            // rolled back. The sanitizer guarantees no rule ever carries such a token again.
+            var san = IsolationManager.SanitizeIpTokens(new List<string>
+            {
+                "192.168.1.1", "fd0f:237:95e4:10::1",   // 8WV-FRANKIE's real resolvers — kept
+                "fec0:0:0:ffff::1", "fec0:0:0:ffff::2", // deprecated site-local — dropped (0x80070057)
+                "fe80::abcd%12",                        // link-local with a zone id — kept, zone stripped
+                "not-an-ip", "", null,                  // junk — dropped or skipped, never thrown
+                "192.168.1.1",                          // duplicate — deduped
+            });
+            Assert(san.Kept.SequenceEqual(new[] { "192.168.1.1", "fd0f:237:95e4:10::1", "fe80::abcd" }),
+                "valid v4 + global v6 + zone-stripped link-local survive, canonical, ordinal-sorted");
+            Assert(san.Dropped.Count == 3 && san.Dropped[0] == "fec0:0:0:ffff::1"
+                   && san.Dropped[1] == "fec0:0:0:ffff::2" && san.Dropped[2] == "not-an-ip",
+                "site-local + junk are dropped AND named in input order (the receipt can report them)");
+            var dirtyDns = new List<string> { "192.0.2.53", "fec0:0:0:ffff::1", "fec0:0:0:ffff::2" };
+            var cleanDnsRules = IsolationManager.BuildRuleSet(eps, pins, dirtyDns)
+                .Where(r => r.IsAllow && r.Name.Contains("dns")).ToList();
+            Assert(cleanDnsRules.Count == 2 && cleanDnsRules.All(r => r.RemoteAddresses == "192.0.2.53"),
+                "BuildRuleSet drops site-local junk from resolver lists — WFAS never sees it (the drill-2 fix)");
+            var allJunkDns = IsolationManager.BuildRuleSet(eps, pins, new List<string> { "fec0:0:0:ffff::1" });
+            Assert(allJunkDns.Count(r => r.IsAllow) == 4 && allJunkDns.All(r => !r.Name.Contains("dns")),
+                "a resolver list that sanitizes to EMPTY behaves as no resolvers — no DNS rules, no crash");
+            var dirtyPins = new Dictionary<string, List<string>>(pins);
+            dirtyPins["portal"] = new List<string> { "203.0.113.10", "fec0:0:0:ffff::9" };
+            Assert(IsolationManager.BuildRuleSet(eps, dirtyPins, dns)
+                    .Any(r => r.Name.StartsWith("MP-ISO Allow portal") && r.RemoteAddresses == "203.0.113.10"),
+                "endpoint pins sanitize too — the fec0 token never reaches a rule");
+
             Console.WriteLine("== Phase 6.1c i2: dead-man predicate (D1, the ruled 15-minute boundary) ==");
             var t0 = new DateTime(2026, 8, 1, 12, 0, 0, DateTimeKind.Utc);
             var iso = t0.ToString("o");
