@@ -823,7 +823,7 @@ namespace EightWest.Agent.Tests
             Console.WriteLine("== Phase 6.1c i2: dead-man predicate (D1, the ruled 15-minute boundary) ==");
             var t0 = new DateTime(2026, 8, 1, 12, 0, 0, DateTimeKind.Utc);
             var iso = t0.ToString("o");
-            Assert(IsolationManager.DeadManDue(null, null, iso, t0.AddMinutes(14).AddSeconds(59)),
+            Assert(!IsolationManager.DeadManDue(null, null, iso, t0.AddMinutes(14).AddSeconds(59)),
                 "dead-man does NOT fire at 14:59 with no contacts since apply");
             Assert(IsolationManager.DeadManDue(null, null, iso, t0.AddMinutes(15)),
                 "dead-man fires AT exactly 15:00 with no contacts since apply");
@@ -856,7 +856,7 @@ namespace EightWest.Agent.Tests
                 "self-check REFUSES when both sides are dark — while our system is down, no computer gets quarantined");
             Assert(IsolationManager.ParseReason("{\"reason\":\"suspected ransomware trip\"}") == "suspected ransomware trip",
                 "the human reason is extracted from the payload");
-            Assert(IsolationManager.ParseReason("{\"reason\":\"" + new string('x', 250) + "}").Length == 200,
+            Assert(IsolationManager.ParseReason("{\"reason\":\"" + new string('x', 250) + "\"}").Length == 200,
                 "the reason is clamped to 200 chars (D2)");
             Assert(IsolationManager.ParseReason("") == "" && IsolationManager.ParseReason("not json") == ""
                    && IsolationManager.ParseReason("{\"other\":1}") == "",
