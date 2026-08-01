@@ -493,8 +493,8 @@ namespace EightWest.Agent
                     object live;
                     if (byName.TryGetValue(spec.Name, out live))
                     {
-                        var live = Convert.ToString(GetProp(live, "RemoteAddresses")) ?? "";
-                        if (!AddressSetMatches(live, spec.RemoteAddresses))
+                        var liveAddrs = Convert.ToString(GetProp(live, "RemoteAddresses")) ?? "";
+                        if (!AddressSetMatches(liveAddrs, spec.RemoteAddresses))
                         {
                             SetProp(live, "RemoteAddresses", spec.RemoteAddresses);
                             changes.Add(spec.Name + " re-pinned to " + spec.RemoteAddresses);
