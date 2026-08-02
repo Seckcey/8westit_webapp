@@ -29,19 +29,23 @@ development.** Since the previous entry (2026-07-27):
   APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
   adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape
   b1 portal chain → b2 agent → b3 founder-witnessed drills, the 6.1a/6.1c template.
+  **b1 SHIPPED** (#222, merge `5ea274e…`, CI run 30772193230 green, founder-merged 2026-08-02):
+  the sensor_rw_canary policy chain, the two ruled default rules, the D4 trip_open latch
+  handshake, the capability row, Westy schema/vocabulary, hermetic suite (32) + the closed-world
+  SENSING-ONLY guard. Merged to main; rides the next protected deploy. Next: **b2 agent**.
 - **6.1c governed host isolation COMPLETE** — design + founder rulings D1–D5 (#198), implementation
   spec (#199), **i1** portal chain (#200, merge `65d1ecf3…`; protected migration applied, run
   30676366079), **i2** agent 1.11.0 (#204, signed, dogfooded), **i3** founder-witnessed drills 1–9
   **ALL PASS** (#214) after the six-take remediation saga (agents 1.11.1–1.11.5, #207–#213 — the
   take-5 stranding and its never-strand-again repairs are recorded in the spec §6a). Findings
   **F1+F8** fixed in #215 (merge `4e83b2b2…`; surgical single-file deploy 2026-08-02, record §6d via
-  #219). Agent fleet: **1.11.5** on both dogfood devices. **Founder items open:** resolve alerts
-  188/191; the recorded toggle-off call on the two isolation actions (currently `is_enabled=1`);
-  the **i5** backlog finding (the updater never surfaces
-  persistent MSI-engine failures). The **F3** decision is RESOLVED (Frankie, 2026-08-02): keep
+  #219). Agent fleet: **1.11.5** on both dogfood devices. **Founder items open:** the recorded toggle-off
+  call on the two isolation actions (currently `is_enabled=1`); the **i5** backlog finding (the
+  updater never surfaces persistent MSI-engine failures). **Alerts 188/191 RESOLVED** (founder,
+  2026-08-02). The **F3** decision is RESOLVED (Frankie, 2026-08-02): keep
   the repair tunnel — pre-existing RustDesk/Tailscale flows surviving isolation are the intended
   remediation channel (spec §6c). Isolation fleet state verified 2026-08-02: **zero agents
-  `isolated=1`**; alerts 188/191 still open awaiting the founder's resolve clicks.
+  `isolated=1`**.
 - **Suite SSO (8 West ID → suite apps):** CLAIMS_CONTRACT_V1 ratified at rev 2 by both sides
   (#194/#195 portal draft + rev 2; #210 the 8 West ID ratification). Portal side merged: map users
   by immutable `sub` + audit every deny (#216), parity-review hardening (#217), refuse `readonly`
@@ -72,8 +76,11 @@ development.** Since the previous entry (2026-07-27):
   all four products granted. Milepost's boundary verified against the deployed bytes: customer
   roles (incl. `client_owner`) are refused at SSO with `role_not_admitted` — no customer login
   can land in Milepost even though the pilot tenant carries the `milepost` product grant.
-  Remaining: the scripted pilot walk (tile → dashboard → inbox connect → judged message) needs
-  the `mc-pilot` credential, which was not shared — deliberately left for a supervised session.
+  **The pilot walk is DONE and the SSO thread is CLOSED** (founder confirmation, Frankie,
+  2026-08-02): the tile → dashboard → inbox connect → judged-message walk was completed with
+  Mission Control's side live. Suite SSO (8 West ID → the suite apps) is COMPLETE across both
+  products; the only loose end carried forward is the `users.suite_subject` receipt backfill
+  noted above.
 - **Production:** full-tree at `0790a7788fbe5dc0ad5250d59959e7daf61317f5` (the 2026-08-02
   21:33 UTC founder-dispatched protected deploy above, which includes the earlier surgical
   `portal/lib/isolation.php` content from `4e83b2b2…` — spec §6d).
