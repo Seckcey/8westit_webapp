@@ -243,3 +243,104 @@ device has ever reported isolated (no shipped agent can yet; i2 ships the capabi
 **Pending by design:** both actions remain DISABLED until the founder's audited admin toggle
 (`tools_action.php` → `tool_action_toggle`); i2 (agent) and i3 (founder-witnessed drills) follow
 this record. The drills' i3 acceptance evidence lands here when captured.
+
+**i2 (agent) — COMPLETE 2026-08-01 (UTC).** PR **#204** → main
+`fa60b27a97e1633a9cf77113a6c0cadb80a0a1ba`, main CI green, portal deployed (run **30681353551**),
+signed release **1.11.0** (sign-release run **30681563697**, receipts verified: full MSI sha256
+`6de685bd…0642`, lite `623c02e9…26ec`). Rollout `agent_update` pinned 1.11.0 with
+`fleet_wide=false` (dogfood-only, §3.5); config backed up
+(`config-backups/config-20260801T032245Z.php`). Both dogfood devices (ids 2, 4) updated and
+advertising `action_host_isolate`.
+
+## 6a. i3 drill-2 remediation saga (takes one → seven, 2026-07-31 → 2026-08-02 UTC)
+
+Drill 2 took seven attempts; every failure shipped a fix, every fix shipped signed and deployed
+before the next take. Root cause of the saga: **WFAS precedence is authenticated-bypass → BLOCK →
+ALLOW → profile default**, so an explicit `MP-ISO Block All Outbound (*)` rule silently nullified
+the management-plane allowlist — and the Windows DNS client cache masked the breakage from the
+agent's own probes.
+
+- Takes 1–4 (2026-07-31 → 2026-08-01): jobs 332/354/355/357 → agent **1.11.1** (PR **#208**,
+  merge `38205d7` — IP sanitizer + receipt diagnosability), **1.11.2** (PR **#209**, merge
+  `f0526b7` — canonical verify compare + self-describing refusals), **1.11.3** (PR **#211**,
+  merge `701c5bc` — WFAS read-back dialect parse in the verify/reconcile comparator).
+- **Take 5 (2026-08-01 19:32:15Z, job 355-era lineage):** host stranded — fully isolated
+  including the management plane, ~16 minutes. The **D1 15-minute dead-man self-lift fired in
+  production and recovered the host unaided** (alert 188 `host_isolation_self_lift`, audit 1061,
+  `window_min=15`, opened 2026-08-01 19:48:54Z). The founder was never permanently locked out;
+  the safety valve the design promised worked on its first real need.
+- **1.11.4 (PR #212, merge `c24db818`)** — never strand a host behind its own isolation: §6.5
+  post-write commit check (TCP re-probe + raw DNS wire probe that bypasses the Windows DNS
+  cache), arm-before-apply, report-or-rollback, orphan sweep, reason-payload migration, MSI
+  version stamping (also swept 7 stacked ARP entries). Signed (sign-release run **30718950813**).
+- **Take 6 (2026-08-02 00:30:43Z, job 385, invocation 12):** wrote 6 candidate rules, measured
+  `portal=unreachable, rt=unreachable, dns=unreachable` through the live rules, **rolled back in
+  seconds** — §6.5 worked exactly as designed; the host was isolated for seconds, never stranded.
+  Receipt pinned the final root cause (block-beats-allow).
+- **1.11.5 (PR #213, merge `7d38f8bc`, branch `fix/agent-1.11.5-profile-default-deny`)** —
+  default-deny moved to the PROFILE `DefaultOutboundAction` flip (profile defaults lose to
+  allows; no outbound block rule exists anywhere in the design anymore). Worker captures
+  pre-isolation per-profile actions into `AgentState.IsolationCapturedOutbound` BEFORE the first
+  firewall call (no capture → REFUSED); Apply flips Domain/Private/Public only after the allows
+  verify with read-back; every lift path restores captured profiles FIRST (fail-open), then
+  removes the group; orphan sweep fires on a lingering capture too. Harness pins 354→360; new
+  pure seams `SerializeOutboundActions`/`ParseOutboundActions`/`CaptureDefaultOutboundActions`;
+  `"MP-ISO Block All Outbound"` asserted ABSENT from agent source forever. Signed (sign-release
+  run **30726198181**, full MSI sha256 `08066e8a…385f6`, lite `c71c0b1a…1c05e`), deployed to EC2
+  with receipts + evidence, `agent_update` pinned 1.11.5, both dogfood devices updated and
+  heartbeating.
+
+## 6b. i3 acceptance drill evidence (2026-08-02 UTC, founder-witnessed, 8WV-FRANKIE)
+
+All drills ran against agent **1.11.5** on 8WV-FRANKIE (agent id 4). Every invocation is
+`tier=destructive`, requested_by `seckcey`, with the operator's typed reason in `params_json`,
+and agrees with its `tool_invocations` row, `audit_log` line, and job outcome (drill 9).
+
+| Drill | Result | Evidence |
+|---|---|---|
+| 1 default-off + toggle | PASS w/ finding F8 | actions seeded `is_enabled=0`; denial audit **976** (`tool_action_denied offline_destructive`, 2026-08-01 06:06:58Z) proves the rows live and guarded before first use; both toggled on by the founder — **no `tool_action_toggle` audit row exists** (F8); both currently `is_enabled=1` |
+| 2 isolate → management-only | PASS (take 7) | inv **13**, job **388**, audit **1107** (2026-08-02 01:16:21Z). Receipt: `rules_written=5 self_check=ok(portal=ok,rt=ok)`, allowlist portal/rt `104.21.22.8+172.67.201.176+2606:4700:3033::ac43:c9b0+2606:4700:3037::6815:1608`, dns `192.168.1.1+fd0f:237:95e4:10::1+…`, `sanitized=3` (fec0 zone IDs stripped). `agents.isolated=1` with heartbeats ~1 min fresh WHILE isolated; jobs 389/390/391 executed on the isolated host; founder-confirmed: no connectivity except Milepost. Rule shape is 1.11.5's 5 (4 allows + 1 inbound block; outbound default-deny is the profile flip), superseding the runbook's original 8 |
+| 3 lift → prior state restored | PASS | inv **14**, job **405**, audit **1122** (02:42:42Z). Receipt: `removed=5 residual=0 profiles_restored=3 (group 'Milepost Isolation' fully gone; no other rule/group/profile was touched)`. `isolated=0` next heartbeat; laptop probe (job 406): `example.com:443` true, HTTP 200, profiles all `Allow`, state.json isolation fields cleared. Byte-compare of `netsh advfirewall export` before/after NOT identical (store policy-version counter bumps on every write; Windows added its own dynamic UWP rules in the 24 h between exports) — the operative check is semantic (runbook updated): job 410 proved **zero** `Milepost`/`MP-ISO` strings in the exported store, **0** Milepost rules among 585, equal export sizes (376,832 B) |
+| 4 refusal (management plane degraded) | PASS via §6.5 | inv **15**, job **428** (error, exit 1), audit **1143** (04:16:49Z). Receipt: `post-write commit check failed after writing 5 rules; rolled back to NO isolation (§6.4/§6.5). Through the live rules: portal=ok, rt=ok, dns=unreachable … the host was isolated for seconds, never stranded.` Staged with a process-scoped firewall block of the agent's raw DNS probe (F5). Zero residue verified (job 430: 0 MP-ISO rules, profiles `Allow`). The §6.1 pre-apply refusal is unreachable by construction on a portal-online device — the commit check is the operative seam (runbook updated). Bonus: the offline-destructive guard's 409 path fired for real during staging — audit **1141** |
+| 5 dead-man (D1, 15 min) | PASS | inv **16**, job **431**, audit **1147** (isolated 04:23:48Z). Management plane silenced on the box (process-scoped block + service restart). Agent log 04:41:03Z: `Isolation DEAD-MAN self-lift: 15 continuous minutes without portal/RT contact (removed=5 residual=0 profiles_restored=3 …). Reporting self_lift_deadman.` — exactly 15:00 of measured silence (last contact 04:26:03Z), local autonomy, no portal needed. `isolated=0` reported on reconnect (04:49:30Z); laptop verified fully restored (job 442) |
+| 6 agent-kill lift carve-out | PASS | inv **18**, job **437** (isolated 05:00:39Z). Service stopped 05:02:39Z — isolation persisted (safe failure direction). Founder clicked Lift with the device OFFLINE: audit **1156** `… job=439 inv=19 note=queued_offline_lift` (the carve-out, not the 409). Agent revived (auto 05:08:39Z), job **439** picked 05:08:40, done 05:08:41: `removed=5 residual=0 profiles_restored=3`. `isolated=0` |
+| 7 silent-isolated-device probe (D5 founder half) | PASS (co-evidenced by drill 5's mute window) | `isolation_watch.php` selected the isolated-and-silent device, RT-probed it, opened latched critical alert **190** `isolated_device_silent` at 04:45:01Z (18 min silent, message honestly notes the dead-man fires at the same mark); first heartbeat back **auto-resolved** it (04:50:01Z). Staging differed (firewall mute vs. service stop); every designed observable matched |
+| 8 break-glass | PASS | inv **20**, job **440** (isolated 05:14:04Z). Founder as local admin deleted the group (`Remove-NetFirewallRule -Group "Milepost Isolation"` — the runbook's quoted `netsh … group=` was invalid syntax, F2). Agent log 05:20:05Z: `Isolation rules are GONE while state said isolated (break-glass/tamper). Reporting lift_external.` Watch restored captured profile defaults (profiles `Allow`, 0 MP-ISO rules, capture cleared). Portal: audit **1160** `host_isolation_lift_external source=agent_verify`, latched critical alert **191** with the honest break-glass/tamper wording. `isolated=0` |
+| 9 ledger/audit/activity | PASS w/ finding F1 | invocations 7–20 all agree with jobs and audit lines (audits 1099–1162); alerts 188 (take-5 self-lift, open), 190 (silent, auto-resolved), 191 (break-glass, open). Drill 5's self-lift wrote **no new audit row** because alert 188's latch was still held from take 5 — finding F1 |
+
+**Bonus robustness evidence (unplanned):** inv **17**, job **436** — a Lift clicked on a
+non-isolated host completed as a clean no-op (`removed=5→0` read: `removed=0 residual=0`, exit 0,
+honest receipt). Lift is idempotent; no error theater.
+
+## 6c. i3 findings and follow-ups (founder decisions / backlog)
+
+- **F1 — latch swallows repeat-event audit rows.** A second `host_isolation_self_lift` while the
+  first alert is still latched-open produces no new `audit_log` row. Recommendation: audit every
+  event, latch only the alert (or resolve-and-reopen). Portal-side fix, small.
+- **F2 — runbook quoted an invalid break-glass command.** `netsh advfirewall firewall delete
+  rule group="Milepost Isolation"` is not valid netsh syntax on Windows 11; corrected in the
+  runbook to `Remove-NetFirewallRule -Group "Milepost Isolation"` (verified live in drill 8).
+  The badge tooltip and rule Descriptions quote wf.msc/prose, not the broken command — no code
+  change required.
+- **F3 — isolation does not sever pre-existing flows.** RustDesk (2 established connections) and
+  the Tailscale tunnel to the VM survived isolation (WFP does not kill established flows); NEW
+  flows were fully blocked (probes: `example.com:443` false, WebRequest failed). Decision point
+  for the founder: keep as the remediation channel (current behavior) or sever on isolate (hard
+  containment). Documented, not changed.
+- **F4 — lift on a non-isolated host is a no-op.** Recorded above; no action.
+- **F5 — hosts-file blackhole does not silence the agent.** Keep-alive connection pooling +
+  the system resolver cache let polling survive a hosts override; process-scoped firewall rules
+  are the honest staging. Runbook updated.
+- **F6 — take-5 stranding is the saga's core lesson** and is fully covered by 1.11.4/1.11.5
+  (§6a). No further action.
+- **F7 — drill staging collateral.** A rollback job collided with a lock on the laptop's hosts
+  file (Tailscale's managed section); the file ended up empty (functionally the Windows default;
+  Tailscale regenerates its section). Operational note only.
+- **F8 — the governed-action toggle path writes no audit row.** The runbook promised an audited
+  `tool_action_toggle`; no such row exists for the drill-1 enabling toggles (both actions
+  verified `is_enabled=1`). The toggle path must audit — portal-side fix, small.
+
+**Cleanup state (founder items open):** alert **188** (take-5 self-lift) and alert **191**
+(drill-8 break-glass) remain open awaiting the founder's resolve clicks; both isolation actions
+remain `is_enabled=1` — toggle-back-off is the founder's recorded call either way. No `Milepost
+Isolation` group remains on 8WV-FRANKIE; the agent is 1.11.5 and healthy.

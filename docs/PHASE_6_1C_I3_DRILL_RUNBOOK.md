@@ -1,10 +1,9 @@
 # Phase 6.1c i3 — governed host isolation: DOGFOOD DRILL RUNBOOK (founder-witnessed)
 
-Status: **STAGED — drills not yet performed.** This is the runbook for the acceptance gate the
-design named (`docs/PHASE_6_1C_GOVERNED_HOST_ISOLATION.md` §11, mapped by
-`docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md` §4). Every drill runs on **8WV-FRANKIE** with the
-founder witnessing, and every drill's evidence lands in the acceptance record (spec §6) in the
-r1/r2/r3 pattern: SHAs, run IDs, timestamps, job ids, audit/ledger references.
+Status: **PERFORMED 2026-08-02 (UTC) — all drills PASS.** The acceptance record (evidence,
+SHAs, run IDs, timestamps, job ids, audit/alert references) lives in
+`docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md` §6a–§6c. This runbook remains the operator playbook;
+the corrections below are the lessons the live drills taught (marked **CORRECTION**).
 
 **What is already true before drill 1 (the shipped state):**
 
@@ -47,43 +46,74 @@ r1/r2/r3 pattern: SHAs, run IDs, timestamps, job ids, audit/ledger references.
 
 - Admin clicks **Isolate host** on 8WV-FRANKIE, reason e.g. "i3 acceptance drill 2",
   confirms the destructive prompt. Evidence: `tool_invocations` row id + job id.
-- Expected within ~1 minute: job result carries the apply receipt (rules_written=8,
-  self_check=ok, the resolved allowlist IPs); device page + NOC list show **ISOLATED**
-  (from the heartbeat boolean, not the job — note the badge appears only after the next
-  heartbeat reports `isolated=1`).
-- On 8WV-FRANKIE verify: portal loads; RT connected (agent log); RustDesk remote-in works
-  (open a session); **browser (any non-portal site), OneDrive/sync clients, and
-  `ping 8.8.8.8` all fail**; `wf.msc` shows exactly the `Milepost Isolation` group —
-  6 allows (portal/RT/relay TCP+UDP, DNS UDP+TCP) + 2 blocks (all-in, all-out).
+- Expected within ~1 minute: job result carries the apply receipt; device page + NOC list show
+  **ISOLATED** (from the heartbeat boolean, not the job — note the badge appears only after the
+  next heartbeat reports `isolated=1`).
+- **CORRECTION (1.11.5, verified live):** the receipt is `rules_written=5 self_check=ok` with
+  the resolved allowlist IPs and a `sanitized=N` count. The rule set is **5**: 4 allows
+  (portal TCP 443, RT TCP 443, DNS UDP 53, DNS TCP 53) + 1 inbound block. **Outbound
+  default-deny is the per-profile `DefaultOutboundAction` flip, not a block rule** — an
+  explicit outbound block rule nullifies the allowlist (WFAS precedence: block beats allow;
+  the take-five stranding root cause, spec §6a). `wf.msc` therefore shows the
+  `Milepost Isolation` group as 5 rules, plus all three profiles at outbound `Block` while
+  isolated.
+- On 8WV-FRANKIE verify: portal loads; RT connected (agent log); **browser (any non-portal
+  site), OneDrive/sync clients, and `ping 8.8.8.8` all fail**. Note (verified live):
+  **pre-existing flows survive** — an already-open RustDesk session or Tailscale tunnel keeps
+  working because WFP does not sever established connections (spec §6c finding F3).
 
-## 3. Lift → byte-identical firewall
+## 3. Lift → prior firewall state restored
 
-- Admin clicks **Lift isolation**, confirms. Job result: `removed=8 residual=0`.
-- On 8WV-FRANKIE: `netsh advfirewall export "%USERPROFILE%\Desktop\fw-after.wfw"`, then
-  `fc /b fw-before.wfw fw-after.wfw` → **identical**. Badge clears on the next heartbeat.
-- Evidence: job id, `fc` output, badge-clear timestamp.
+- Admin clicks **Lift isolation**, confirms. Job result: `removed=5 residual=0
+  profiles_restored=3` (the captured per-profile outbound actions restored FIRST, then the
+  group deleted).
+- **CORRECTION (verified live):** `netsh advfirewall export` before/after is **not** expected
+  byte-identical — the `.wfw` store embeds a policy-version counter that bumps on every write
+  (including our write-then-delete cycles), and Windows itself adds/removes dynamic rules
+  (UWP apps) between any two exports hours apart. The operative check is **semantic**: the
+  exported store contains zero `Milepost`/`MP-ISO` strings, `Get-NetFirewallRule` shows no
+  Milepost rule or group, all profiles are back to their captured outbound action, and
+  `state.json`'s isolation fields are cleared. Badge clears on the next heartbeat.
+- Evidence: job id, the residue/profiles/state check, badge-clear timestamp.
 
-## 4. Refusal drill (management plane blocked pre-apply)
+## 4. Refusal drill (management plane cannot survive the candidate rules)
 
-- On 8WV-FRANKIE, break the management plane WITHOUT the agent: add a temporary hosts-file
- 黑洞 for `support.8westit.com` + `rt.8westit.com` (`0.0.0.0`), `ipconfig /flushdns`.
-- Click **Isolate host**. Expected: the agent's §6.1 self-check fails → job result REFUSED,
-  **zero rules written**, host fully online; the refusal is audited and closes the
-  invocation honestly. Remove the hosts entries, flushdns, confirm normal heartbeat resumes.
+- **CORRECTION (verified live):** the §6.1 pre-apply refusal is unreachable by construction on
+  a device the portal considers online — if the agent can reach the portal to RECEIVE the job,
+  the management plane is definitionally alive pre-apply. The operative seam is the **§6.5
+  post-write commit check**: the agent writes the candidate rules, re-probes the management
+  plane THROUGH them (TCP re-probe + raw DNS wire probe that bypasses the Windows DNS cache),
+  and rolls back in seconds if it does not survive.
+- Also: a hosts-file blackhole does NOT silence the agent (keep-alive connection pooling +
+  the system resolver cache; finding F5). Honest staging: a **process-scoped firewall block**
+  (`New-NetFirewallRule … -Program <agent.exe> -Protocol UDP -RemotePort 53 -Action Block`,
+  plus the TCP twin) — system DNS, polling, and heartbeats are untouched, so the portal never
+  declares the device offline (its offline-destructive guard would otherwise refuse the click
+  with a 409 — verified live: audit `tool_action_denied offline_destructive`).
+- Click **Isolate host**. Expected: job result REFUSED at the commit check
+  (`… portal=ok, rt=ok, dns=unreachable … rolled back to NO isolation — the host was isolated
+  for seconds, never stranded`), leaving **zero** rules and restored profiles; the refusal is
+  audited and closes the invocation honestly. Remove the staging rules; confirm normal
+  heartbeat resumes.
 - Evidence: job id + refusal output + audit id.
 
 ## 5. Dead-man drill (D1, 15 minutes)
 
-- Isolate 8WV-FRANKIE (drill 2 repeat). Then silence the management plane on the PORTAL side:
-  stop the RT service and block the box's portal access (the drill-safe way: on 8WV-FRANKIE,
-  hosts-file 黑洞 for portal+RT as in drill 4 — the allowlist is IP-pinned, so a hosts
-  override does NOT reopen the box; it only breaks the agent's own reachability).
+- Isolate 8WV-FRANKIE (drill 2 repeat). Then silence the management plane on the box (the
+  drill-safe, self-cleaning way — **CORRECTION**, verified live): a process-scoped firewall
+  block of the agent's outbound 443 to the portal/RT IPs (`-Program <agent.exe>` — block beats
+  the MP-ISO allows, so the agent goes silent while containment holds), then restart the
+  service so the established RT socket and pooled connections die. Arm a detached sleeper that
+  removes the block after ~20 minutes — the agent cannot receive a cleanup job while silent.
 - Start a timer. Expected at **15:00 ± one heartbeat**: the agent self-lifts
   (`Milepost Isolation` group gone), reports `isolation_event=self_lift_deadman`; the portal
   raises the latched critical alert + audit `host_isolation_self_lift` with the dead-man
   window and last-contact timestamp; the distinct activity event lands on the timeline.
 - Restore connectivity; resolve the alert. Evidence: agent log line, alert id, audit id,
-  self-lift timestamp vs. isolation timestamp (must be ≥ 15:00, < ~16:30).
+  self-lift timestamp vs. last-contact timestamp (**CORRECTION**: the dead-man measures
+  continuous SILENCE — self-lift at last-contact + 15:00, not isolation + 15:00; verified live
+  at exactly 15:00). Note (verified live): a repeat self-lift while the alert latch is still
+  held produces no NEW audit row (finding F1) — resolve the take-5 alert before this drill.
 
 ## 6. Agent-kill drill (the lift carve-out)
 
@@ -107,12 +137,16 @@ r1/r2/r3 pattern: SHAs, run IDs, timestamps, job ids, audit/ledger references.
 
 ## 8. Break-glass drill
 
-- Isolate 8WV-FRANKIE. As local admin: `netsh advfirewall firewall delete rule group="Milepost Isolation"`
-  (or delete the group in `wf.msc`). This is the documented operator floor (design §6.3).
+- Isolate 8WV-FRANKIE. As local admin: `Remove-NetFirewallRule -Group "Milepost Isolation"`
+  (elevated PowerShell; or delete the group in `wf.msc`). This is the documented operator floor
+  (design §6.3). **CORRECTION (verified live):** the previously quoted
+  `netsh advfirewall firewall delete rule group="Milepost Isolation"` is **not valid netsh
+  syntax** on Windows 11 — `group` filtering is a PowerShell capability, not netsh's.
 - **1.11.5+ (i5):** the default-deny is the profile default-outbound action, so a break-glass
   lift must ALSO restore it: `netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound`
   (the agent's external-removal watch restores it from its capture either way — the command is
-  the no-agent path). Both commands are quoted inside each rule's Description in `wf.msc`.
+  the no-agent path). Each rule's Description in `wf.msc` describes this break-glass in prose
+  and points here.
 - Expected within ~5 minutes (the reconcile cadence): the agent's external-removal watch
   finds the group gone with no lift job → restores the captured profile defaults →
   `isolation_event=lift_external` → latched critical
@@ -128,7 +162,8 @@ r1/r2/r3 pattern: SHAs, run IDs, timestamps, job ids, audit/ledger references.
 ## Cleanup
 
 - Both actions toggled back **off** (founder's call — record either way).
-- Confirm no `Milepost Isolation` group remains on 8WV-FRANKIE; firewall export matches the
-  pre-drill baseline; the agent is at 1.11.0 and healthy; alerts resolved.
+- Confirm no `Milepost Isolation` group remains on 8WV-FRANKIE; the firewall store shows zero
+  `Milepost`/`MP-ISO` residue (semantic check, §3); the agent is at 1.11.5 and healthy; alerts
+  resolved.
 - The drill evidence lands in `docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md` §6 as the i3
   acceptance record (its own docs PR).
