@@ -205,6 +205,13 @@ intentions — the 6.1b implementation guard will statically pin them exactly as
   a specific real document, and never use customer/employee names. Recommendation: adopt as the
   standing deception policy for all future canary types.
 
+**RESOLVED — founder ruling (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended."**
+All five decisions adopt the recommendations above verbatim: D1 loose placement, 5 per volume;
+D2 200/min sustained 2 min (tune down from field data, never up); D3 defer entropy + USN to a
+possible slice 2; D4 trip latches until human-resolved; D5 adopted as the standing deception
+naming policy. The implementation sprint (b1 portal chain → b2 agent → b3 founder-witnessed
+acceptance drills, the 6.1a/6.1c shape) is APPROVED and begins with b1.
+
 ## 10. Acceptance (what the implementation slice must prove)
 
 - Hermetic suite + static guard green; C# harness at its moved count; CI count pins moved

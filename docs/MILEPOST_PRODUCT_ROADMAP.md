@@ -25,9 +25,10 @@ development.** Since the previous entry (2026-07-27):
   automatic fixes + alert rules, born OFF (#193, #196/#197). UX sweep #163–#181.
 - **6.1a AV/EDR posture sensor SHIPPED, DEFAULT-OFF** (#185 spec, #186 implementation) — sensing
   only; the 2.1 chain walked end-to-end a second time.
-- **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). Implementation is
-  the proposed next sprint, parked pending founder approval and the design §9 review answers
-  (D1 placement/count, D2 velocity floor, D3 deferred signals, D4 trip latch, D5 deception naming).
+- **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
+  APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
+  adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape
+  b1 portal chain → b2 agent → b3 founder-witnessed drills, the 6.1a/6.1c template.
 - **6.1c governed host isolation COMPLETE** — design + founder rulings D1–D5 (#198), implementation
   spec (#199), **i1** portal chain (#200, merge `65d1ecf3…`; protected migration applied, run
   30676366079), **i2** agent 1.11.0 (#204, signed, dogfooded), **i3** founder-witnessed drills 1–9
@@ -36,9 +37,11 @@ development.** Since the previous entry (2026-07-27):
   **F1+F8** fixed in #215 (merge `4e83b2b2…`; surgical single-file deploy 2026-08-02, record §6d via
   #219). Agent fleet: **1.11.5** on both dogfood devices. **Founder items open:** resolve alerts
   188/191; the recorded toggle-off call on the two isolation actions (currently `is_enabled=1`);
-  the **F3** decision (pre-existing flows — RustDesk/Tailscale — survive isolation: keep as the
-  remediation channel or sever on isolate); the **i5** backlog finding (the updater never surfaces
-  persistent MSI-engine failures).
+  the **i5** backlog finding (the updater never surfaces
+  persistent MSI-engine failures). The **F3** decision is RESOLVED (Frankie, 2026-08-02): keep
+  the repair tunnel — pre-existing RustDesk/Tailscale flows surviving isolation are the intended
+  remediation channel (spec §6c). Isolation fleet state verified 2026-08-02: **zero agents
+  `isolated=1`**; alerts 188/191 still open awaiting the founder's resolve clicks.
 - **Suite SSO (8 West ID → suite apps):** CLAIMS_CONTRACT_V1 ratified at rev 2 by both sides
   (#194/#195 portal draft + rev 2; #210 the 8 West ID ratification). Portal side merged: map users
   by immutable `sub` + audit every deny (#216), parity-review hardening (#217), refuse `readonly`
