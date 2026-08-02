@@ -84,8 +84,11 @@ function suite_sso_refuse(string $reason, ?string $subject = null): bool
 /**
  * True (once per request) when users.suite_subject exists. All SSO code
  * TOLERATES the column being absent — pre-migration DBs fall back to the
- * previous email/local-part behavior unchanged (same tolerance pattern as
- * the 2026-07-22 users.email migration).
+ * previous email/local-part behavior (same tolerance pattern as the
+ * 2026-07-22 users.email migration). The fallback exists to survive the
+ * deploy window, NOT to run in: while it is active, the email-change
+ * split-account protection is off, and every SSO login is logged as
+ * 'sso_degraded' until the migration lands (it must land with the deploy).
  */
 function suite_sso_has_subject_column(): bool
 {
@@ -278,6 +281,17 @@ function suite_sso_attempt(): bool
 
         $user = suite_sso_pick_user($byEmail, $byLocal);
 
+        // Ambiguity worth a log line: email and local-part matched DIFFERENT
+        // rows. The canonical email row wins (documented mapping), but the
+        // subject is about to be bound permanently — a silent wrong claim is
+        // irreversible in practice, so make it diagnosable. Local row ids
+        // only, no claim payloads.
+        if ($user && $byEmail && $byLocal && (int)$byEmail['id'] !== (int)$byLocal['id']) {
+            audit(null, null, 'sso_claim_ambiguous',
+                'sub=' . $subject . ' email_row=' . (int)$byEmail['id']
+                . ' localpart_row=' . (int)$byLocal['id'] . ' claimed=email_row');
+        }
+
         if ($user && $hasSubject) {
             db()->prepare('UPDATE users SET suite_subject = ? WHERE id = ?')
                 ->execute([$subject, (int)$user['id']]);
@@ -321,6 +335,14 @@ function suite_sso_attempt(): bool
     }
 
     if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);
+
+    if (!$hasSubject) {
+        // Degraded mode (migration not yet applied): SSO works via
+        // email/local-part, but the split-account protection is OFF. One
+        // audit row per degraded login keeps the state visible until the
+        // migration lands — it must land with the deploy, not someday.
+        audit((int)$user['id'], null, 'sso_degraded', 'suite_subject column missing; email/local-part mapping in use');
+    }
 
     session_start_secure();
     session_regenerate_id(true);
