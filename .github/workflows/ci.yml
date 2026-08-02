@@ -395,8 +395,11 @@ jobs:
           # 342 -> 354 with the 6.1c i4 take-five repair (12 new pins: the §6.5 commit-verdict
           # truth table, the DNS wire-query builder, and the DNS response verdict — the
           # strand-class repairs after the 2026-08-01 lockout).
-          if (-not ($output -match 'ALL 354 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 354 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 354 -> 360 with the 6.1c i5 take-six repair (6 new pins: the profile-capture
+          # serializer/parser round-trips and fail-open empties — plus the block-count move
+          # 2 -> 1, since an outbound block RULE beats every allow in WFAS).
+          if (-not ($output -match 'ALL 360 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 360 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

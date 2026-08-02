@@ -123,6 +123,13 @@ namespace EightWest.Agent
         public string IsolationLastPortalContactUtc { get; set; } = "";
         public string IsolationLastRtContactUtc { get; set; } = "";
         public string IsolationEvent { get; set; } = "";
+        /// <summary>
+        /// i5 (take-six repair): the pre-isolation DefaultOutboundAction per managed profile,
+        /// serialized by IsolationManager.SerializeOutboundActions ("1=1;2=1;4=1"). Written
+        /// BEFORE the apply flips anything, so a crash/wedge mid-apply still has a restorable
+        /// receipt; cleared on every successful lift path. Empty = nothing was ever flipped.
+        /// </summary>
+        public string IsolationCapturedOutbound { get; set; } = "";
 
         /// <summary>job_ids already executed (idempotency LRU). Oldest first.</summary>
         public List<int> SeenJobIds { get; set; } = new List<int>();
@@ -187,6 +194,7 @@ namespace EightWest.Agent
             if (s.IsolationLastPortalContactUtc == null) s.IsolationLastPortalContactUtc = "";
             if (s.IsolationLastRtContactUtc == null) s.IsolationLastRtContactUtc = "";
             if (s.IsolationEvent == null) s.IsolationEvent = "";
+            if (s.IsolationCapturedOutbound == null) s.IsolationCapturedOutbound = "";   // i5
             // GRANDFATHER (agent upgrade path): a pre-1.6.0 state.json has a password but
             // no Applied flag. Do NOT re-apply or rotate it — mark it "legacy" so routine
             // check-ins keep reporting the same value and nothing mutates the endpoint.

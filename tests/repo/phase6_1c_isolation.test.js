@@ -193,7 +193,9 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
     'public static bool Reconcile(', 'public static bool GroupPresent(',
     'public static IpSanitizeResult SanitizeIpTokens(', 'public static bool AddressSetMatches(',
     'public static List<string> ParseWfasAddressSet(', 'public static bool CommitCheckPassed(',
-    'public static byte[] BuildDnsQuery(', 'public static bool DnsResponseOk(']) {
+    'public static byte[] BuildDnsQuery(', 'public static bool DnsResponseOk(',
+    'public static string SerializeOutboundActions(', 'public static Dictionary<int, int> ParseOutboundActions(',
+    'public static Dictionary<int, int> CaptureDefaultOutboundActions(']) {
     assert.ok(AGENT.includes(sig), `IsolationManager missing seam: ${sig}`);
   }
   // i3 drill-2 repairs (2026-08-01): every rule address must be one WFAS accepts, and a refusal
@@ -217,6 +219,16 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
   assert.match(AGENT, /post-write commit check failed after writing /, 'a commit-check refusal is self-describing in the receipt');
   assert.match(AGENT, /the host was isolated for seconds, never stranded/, 'the rollback receipt says the strand promise out loud');
   assert.match(AGENT, /ProbeManagementPlane\(endpoints, pins, out portalOk, out rtOk\)/, 'pre- and post-write probes share the one code path');
+  // i5 take-six repairs (2026-08-01): WFAS precedence is block-beats-allow — an explicit
+  // outbound block RULE silently nullified the whole allowlist (take-five strand; take-six
+  // commit check measured portal/rt/dns all dead). The default-deny is the PROFILE default
+  // action, captured-before-flip, restored-first on every lift path.
+  assert.ok(!AGENT.includes('"MP-ISO Block All Outbound"'), 'NO outbound block RULE may ever return — block beats allow in WFAS (take-six root cause)');
+  assert.match(AGENT, /DefaultOutboundAction/, 'the profile default-outbound flip exists (the correct default-deny)');
+  assert.match(AGENT, /SetOutboundDefaultBlock\(policy, capturedOutbound, out fdetail\)/, 'the flip runs only after the allowlist verifies, with a read-back');
+  assert.match(AGENT, /RestoreDefaultOutbound\(policy, capturedOutbound\);   \/\/ fail-open FIRST \(i5\)/, 'the commit-check rollback restores profiles BEFORE removing rules (fail-open)');
+  assert.match(AGENT, /int restored = RestoreDefaultOutbound\(policy, capturedOutbound\);   \/\/ fail-open FIRST/, 'every lift restores the captured profiles FIRST');
+  assert.match(AGENT, /every profile's DefaultOutboundAction to Allow/, 'the break-glass text restores outbound defaults too');
 });
 
 test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists', () => {
@@ -240,7 +252,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.11\.4<\/Version>/, 'the i4 take-five repair build is 1.11.4 (moved 1.11.3 -> 1.11.4 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
+  assert.match(CSPROJ, /<Version>1\.11\.5<\/Version>/, 'the i5 take-six repair build is 1.11.5 (moved 1.11.3 -> 1.11.4 -> 1.11.5 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
@@ -248,14 +260,15 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_unreportable";/, 'the i4 report-or-rollback self-lift event kind');
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_apply_wedged";/, 'the i4 wedged-apply watchdog event kind');
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_orphan_rules";/, 'the i4 orphan fail-open sweep event kind');
-  const removals = WORKER.match(/IsolationManager\.Remove\(out receipt\)/g) || [];
-  assert.equal(removals.length, 3, 'Remove(out receipt) appears exactly 3x: governed lift job + dead-man + report-or-rollback');
-  assert.equal((WORKER.match(/IsolationManager\.Remove\(out wreceipt\)/g) || []).length, 1, 'the wedged-apply watchdog lifts through Remove(out wreceipt)');
-  assert.equal((WORKER.match(/IsolationManager\.Remove\(out oreceipt\)/g) || []).length, 1, 'the orphan fail-open sweep lifts through Remove(out oreceipt)');
+  const removals = WORKER.match(/IsolationManager\.Remove\(out receipt, captured\)/g) || [];
+  assert.equal(removals.length, 2, 'Remove(out receipt, captured) appears exactly 2x: governed lift job + report-or-rollback');
+  assert.equal((WORKER.match(/IsolationManager\.Remove\(out receipt, dcaptured\)/g) || []).length, 1, 'the dead-man lifts through Remove(out receipt, dcaptured)');
+  assert.equal((WORKER.match(/IsolationManager\.Remove\(out wreceipt, wcaptured\)/g) || []).length, 1, 'the wedged-apply watchdog lifts through Remove(out wreceipt, wcaptured)');
+  assert.equal((WORKER.match(/IsolationManager\.Remove\(out oreceipt, ocaptured\)/g) || []).length, 1, 'the orphan fail-open sweep lifts through Remove(out oreceipt, ocaptured)');
   // i4 ARM-BEFORE-APPLY: the in-memory watchdog arms BEFORE the first firewall call and disarms
   // when the apply returns — a wedged apply can never leave live rules without a watchdog.
   assert.ok(WORKER.indexOf('_isolationApplyInFlight = true;') > 0
-    && WORKER.indexOf('_isolationApplyInFlight = true;') < WORKER.indexOf('IsolationManager.Apply(ManagementPlaneEndpoints(), out receipt)'),
+    && WORKER.indexOf('_isolationApplyInFlight = true;') < WORKER.indexOf('IsolationManager.Apply(ManagementPlaneEndpoints(), captured, out receipt)'),
     'the watchdog arms BEFORE IsolationManager.Apply runs');
   assert.match(WORKER, /finally \{ _isolationApplyInFlight = false; \}/, 'the watchdog disarms when the apply returns, success or not');
   // i4 REPORT-OR-ROLLBACK: an unreportable isolation gets one bounded confirm, then self-lifts.
@@ -265,11 +278,21 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /private bool OrphanedRulesPresent\(\)/, 'the fail-open orphan detector exists');
   assert.match(WORKER, /OrphanCheckMinutes/, 'the orphan sweep runs on the ruled cadence');
   assert.match(WORKER, /IsolationManager\.DeadManDue\(/, 'the dead-man routes through the pure predicate');
+  // i5 CAPTURE-BEFORE-FLIP: the pre-isolation profile actions are captured and persisted
+  // BEFORE the watchdog arms and BEFORE Apply runs — a kill mid-apply still has a receipt.
+  assert.match(WORKER, /IsolationManager\.CaptureDefaultOutboundActions\(\)/, 'the Worker captures the live profile actions');
+  assert.ok(WORKER.indexOf('SaveStateQuiet();   // the receipt survives even a kill mid-apply') > 0
+    && WORKER.indexOf('SaveStateQuiet();   // the receipt survives even a kill mid-apply') < WORKER.indexOf('_isolationApplyInFlight = true;'),
+    'the captured profile state is persisted BEFORE the apply arms the watchdog');
+  assert.match(WORKER, /_state\.IsolationCapturedOutbound = IsolationManager\.SerializeOutboundActions\(captured\);/, 'the capture rides AgentState');
+  assert.match(WORKER, /_state\.IsolationCapturedOutbound\.Length > 0/, 'the orphan sweep also fires on a lingering profile flip (rules or not)');
+  assert.match(WORKER, /ParseOutboundActions\(_state\.IsolationCapturedOutbound\)/, 'every lift path parses the persisted capture');
   assert.match(WORKER, /IsolationManager\.GroupPresent\(\)/, 'the external-removal watch exists');
   assert.match(WORKER, /IsolationManager\.Reconcile\(ManagementPlaneEndpoints\(\), out note\)/, 'the D4 re-resolve runs on cadence');
   // State survives reboot (spec §3.1); the harness pins the pure seams at the moved count.
   assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
   assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
+  assert.match(STATE, /public string IsolationCapturedOutbound \{ get; set; \} = "";/, 'the captured profile actions persist (i5 — restorable after any crash)');
   assert.match(HARNESS, /caps\.Length == 13/, 'the harness pins the 13-key advertised set');
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');
@@ -281,6 +304,9 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(HARNESS, /IsolationManager\.CommitCheckPassed\(/, 'the harness exercises the §6.5 commit verdict (take-five repair)');
   assert.match(HARNESS, /IsolationManager\.BuildDnsQuery\(/, 'the harness exercises the DNS wire-query builder (take-five repair)');
   assert.match(HARNESS, /IsolationManager\.DnsResponseOk\(/, 'the harness exercises the DNS response verdict (take-five repair)');
+  assert.match(HARNESS, /IsolationManager\.SerializeOutboundActions\(/, 'the harness exercises the capture serializer (take-six repair)');
+  assert.match(HARNESS, /IsolationManager\.ParseOutboundActions\(/, 'the harness exercises the capture parser (take-six repair)');
+  assert.match(HARNESS, /NO outbound block RULE/, 'the harness pins the take-six root cause: an outbound block rule beats every allow');
 });
 
 test('i4: the reason rides the job as inert audit text, and the MSI stamps the real version', () => {
