@@ -12,7 +12,8 @@
  *     from the offline-destructive queue-block — audibly, via note=queued_offline_lift;
  *   - heartbeat sanitizers (D5 "Option B": the badge follows MEASURED state, never job history);
  *   - agent-reported transition events (dead-man self-lift / external removal) → latched critical
- *     alert + audit. Self-reversal must be MORE visible than operator action, never less (§8);
+ *     alert + audit. Self-reversal must be MORE visible than operator action, never less (§8).
+ *     The ALERT latches; the LEDGER never does — every event writes its audit row (F1);
  *   - the silent-isolated-device probe predicate (the founder-added half of D5);
  *   - the ISOLATED badge fold (measured flag + invocation tooltip, break-glass line included).
  *
@@ -179,9 +180,11 @@ function mp_isolation_event_alert(string $event): ?array
 
 /**
  * Record an agent-reported isolation event: latched critical alert + audit line. The ONLY
- * PDO-injected writer in this lib. Idempotent per (device, event kind) while an alert is active —
- * a flapping agent can never spam the feed. Best-effort caller responsibility (heartbeat wraps in
- * try/catch): visibility must never fail a heartbeat.
+ * PDO-injected writer in this lib. The ALERT is idempotent per (device, event kind) while one is
+ * active — a flapping agent can never spam the feed — but the LEDGER never latches (i3 finding
+ * F1): every event writes its audit row, repeats under a held latch marked latched_repeat=1.
+ * Best-effort caller responsibility (heartbeat wraps in try/catch): visibility must never fail a
+ * heartbeat.
  */
 function isolation_record_event(PDO $pdo, int $agentId, string $event, string $now): void
 {
@@ -189,7 +192,12 @@ function isolation_record_event(PDO $pdo, int $agentId, string $event, string $n
     if ($spec === null) return;
     $st = $pdo->prepare("SELECT id FROM alerts WHERE agent_id=? AND rule_key=? AND status IN ('open','acked') LIMIT 1");
     $st->execute([$agentId, $spec['rule_key']]);
-    if ($st->fetch()) return;   // latched: one active alert per device per event kind
+    if ($st->fetch()) {   // the ALERT latches (one active per device per kind)…
+        // …but the LEDGER never does (i3 finding F1): every event writes its audit row —
+        // a repeat under a held latch marked latched_repeat=1 so the timeline stays complete.
+        if (function_exists('audit')) audit(null, $agentId, $spec['audit_action'], $spec['audit_detail'] . ' latched_repeat=1');
+        return;
+    }
     $id = alert_insert($pdo, $agentId, $spec['rule_key'], 'host_isolation', '', 'critical',
                        'eq', null, null, $spec['msg'], $now);
     alert_enqueue($pdo, $id, 'open');

@@ -314,9 +314,11 @@ honest receipt). Lift is idempotent; no error theater.
 
 ## 6c. i3 findings and follow-ups (founder decisions / backlog)
 
-- **F1 — latch swallows repeat-event audit rows.** A second `host_isolation_self_lift` while the
-  first alert is still latched-open produces no new `audit_log` row. Recommendation: audit every
-  event, latch only the alert (or resolve-and-reopen). Portal-side fix, small.
+- **F1 — latch swallowed repeat-event audit rows.** A second `host_isolation_self_lift` while the
+  first alert was latched-open produced no new `audit_log` row. **FIXED (post-i3):** the ALERT
+  still latches (one active per device per kind), but the LEDGER never does — every event writes
+  its audit row, a repeat under a held latch marked `latched_repeat=1`
+  (`isolation_record_event`; pinned by the repo guard and hermetic test Y).
 - **F2 — runbook quoted an invalid break-glass command.** `netsh advfirewall firewall delete
   rule group="Milepost Isolation"` is not valid netsh syntax on Windows 11; corrected in the
   runbook to `Remove-NetFirewallRule -Group "Milepost Isolation"` (verified live in drill 8).
@@ -336,9 +338,13 @@ honest receipt). Lift is idempotent; no error theater.
 - **F7 — drill staging collateral.** A rollback job collided with a lock on the laptop's hosts
   file (Tailscale's managed section); the file ended up empty (functionally the Windows default;
   Tailscale regenerates its section). Operational note only.
-- **F8 — the governed-action toggle path writes no audit row.** The runbook promised an audited
-  `tool_action_toggle`; no such row exists for the drill-1 enabling toggles (both actions
-  verified `is_enabled=1`). The toggle path must audit — portal-side fix, small.
+- **F8 — drill-1's enablement left no `tool_action_toggle` audit row.** Root cause was
+  OPERATIONAL, not code: the drill-1 toggles were flipped by an out-of-band DB write during the
+  drill staging, bypassing the endpoint. The toggle path itself was verified correct —
+  `tools_action.php` audits `tool_action_toggle` with the operator id on every toggle
+  (admin-only, `tool_set_enabled`). **Fixed (post-i3):** the audit call is now pinned by the repo
+  guard so it can never silently regress; standing rule — governed toggles go through the
+  UI/API, never SQL.
 
 **Cleanup state (founder items open):** alert **188** (take-5 self-lift) and alert **191**
 (drill-8 break-glass) remain open awaiting the founder's resolve clicks; both isolation actions
