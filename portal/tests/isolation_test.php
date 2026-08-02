@@ -14,7 +14,8 @@
  *   (b) the heartbeat sanitizers are closed-world (only documented values pass);
  *   (c) the silent predicate honors the ruled 900s window, including the never-seen case;
  *   (d) agent-reported events open a LATCHED critical alert exactly once with the full
- *       choreography, and unknown events are inert;
+ *       choreography — the ALERT latches but the LEDGER never does: a repeat under a held
+ *       latch still writes its audit row (latched_repeat=1) — and unknown events are inert;
  *   (e) the ISOLATED badge is measured-state-only and never claims "safe"/"clean".
  */
 declare(strict_types=1);
@@ -159,8 +160,9 @@ t('X: open choreography = insert → enqueue(open) → svc(opened) → audit(sel
 $pdo = $reset();
 $pdo->fetchQueue = [['id' => 42]];   // already latched
 isolation_record_event($pdo, 7, 'self_lift_deadman', '2026-07-31 12:05:00');
-t('Y: the latch holds — an active alert means NO repeat page, ever',
-    $GLOBALS['calls'] === [] && count($pdo->executed) === 1);
+t('Y: the ALERT latch holds (no repeat page) — but the LEDGER records the repeat (F1)',
+    $GLOBALS['calls'] === [['audit', null, 7, 'host_isolation_self_lift', 'window_min=15 latched_repeat=1']]
+    && count($pdo->executed) === 1);
 
 $pdo = $reset();
 $pdo->fetchQueue = [false];

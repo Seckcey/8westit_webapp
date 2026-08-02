@@ -20,6 +20,8 @@
  *      any future PR wiring an alert rule, automation, schedule, or sensor to fire isolation
  *      FAILS THIS BUILD;
  *   6. the hermetic PHP suite exists and is wired into CI.
+ *   7. F1/F8 (i3 findings): the latched alert path still writes every audit row (the
+ *      LEDGER never latches), and the governed-action toggle path's audit call is pinned.
  */
 
 const test = require('node:test');
@@ -42,6 +44,7 @@ const DASHBOARD = readN('portal/public/index.php');
 const CRON = readN('portal/cron/isolation_watch.php');
 const SUITE = readN('portal/tests/isolation_test.php');
 const CI = readN('.github/workflows/ci.yml');
+const TOOLS_ACTION = readN('portal/public/tools_action.php');
 
 test('migration: measured column + both actions seeded DISABLED, destructive, approval-gated', () => {
   assert.match(MIG, /ADD COLUMN isolated TINYINT\(1\) NOT NULL DEFAULT 0/, 'agents.isolated must be additive with a truthful default');
@@ -66,6 +69,21 @@ test('the pure library carries the ruled decisions', () => {
   assert.match(LIB, /function mp_isolation_badge\(\$isolatedRaw, \?array \$invocation\): \?array/, 'the badge fold must be pure');
   assert.ok(!/require_once/.test(LIB), 'the library must stay pure (no requires — callers wire alert/audit functions)');
   assert.ok(!/tool_invoke\s*\(/.test(LIB), 'the library must NEVER be able to fire an action');
+  // F1 (i3 finding): the ALERT latch may hold -- the LEDGER never does. Every agent-reported
+  // event writes its audit row; a repeat under a held latch is marked latched_repeat=1.
+  assert.match(LIB, /latched_repeat=1/, 'the latched path must still audit, marked latched_repeat=1');
+  const latchAt = LIB.indexOf('if ($st->fetch()) {');
+  const latchAudit = LIB.indexOf("audit(null, $agentId, $spec['audit_action'], $spec['audit_detail'] . ' latched_repeat=1')", latchAt);
+  const latchReturn = LIB.indexOf('return;', latchAt);
+  assert.ok(latchAt > 0 && latchAudit > latchAt && latchAudit < latchReturn,
+    'the latched branch must audit BEFORE returning (the ledger never latches)');
+});
+
+test('F8: the governed-action toggle path writes its audit row (regression pin)', () => {
+  // i3 drill-1's missing row was OPERATIONAL -- the enablement bypassed the endpoint via an
+  // out-of-band DB write (spec 6c). The endpoint itself audits; this pin keeps it that way.
+  assert.match(TOOLS_ACTION, /'tool_action_toggle'/, 'the toggle path must audit as tool_action_toggle');
+  assert.match(TOOLS_ACTION, /audit\(\(int\)\$user\['id'\], null, 'tool_action_toggle'/, 'the toggle audit names the operator');
 });
 
 test('tool_invoke: capability gate + carve-out routing + audible audit note', () => {
