@@ -1,6 +1,12 @@
-# v1.0 Founder Acceptance Checklist — TEMPLATE (not yet executed)
+# v1.0 Founder Acceptance Checklist — EXECUTED 2026-07-20 (this is the template copy that was walked)
 
-**Status: template awaiting execution. Walking this checklist approves nothing by itself.** It
+**Status: EXECUTED 2026-07-20 — both founders accepted.** The completed, dated acceptance record is
+[`releases/V1_0_ACCEPTANCE_2026-07-20.md`](releases/V1_0_ACCEPTANCE_2026-07-20.md) (dispositions for
+every row below, the shipped v1.0 configuration, and both sign-offs); the raw trail is issue #88.
+v1.0 was DECLARED the same day in [`MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md) and the
+repo tagged `v1.0.0`. This file is preserved as the checklist that was executed.
+
+**Original template preamble (historical):** Walking this checklist approves nothing by itself. It
 implements §5 step 3 of [`V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md):
 the founder UAT pass over the proposed v1.0 surface. When Mary + Frankie execute it, each row gets
 a date, initials, and pass/fail; the completed copy becomes acceptance evidence cited by the
