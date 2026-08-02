@@ -6,6 +6,13 @@
 **Scope of this document:** Assessment + documentation ONLY. No application behavior, schema, auth,
 installers, agents, remote commands, AI scripting, or deployment logic was changed.
 
+> **Status banner (2026-08-02):** This is a **historical point-in-time assessment (2026-07-07)**. The
+> freeze it recommended was lifted by subsequent founder decisions and development resumed — Phases
+> 5–8 slices shipped and **v1.0 was DECLARED 2026-07-20**. The identity/tenancy question it poses has
+> since been answered in production: suite identity lands via **8 West ID SSO** (CLAIMS_CONTRACT_V1
+> rev 2 — Milepost keeps its staff-only `users` table; no customer logins in Milepost). For current
+> status see [`MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md).
+
 > This is a decision/handoff document for Frankie + Mary (product/approval) and a scoped brief for
 > Fable's later review pass. It intentionally does **not** propose code changes — it maps where we are,
 > what is safe to freeze, and what to think about before technicians and before Mission Control.

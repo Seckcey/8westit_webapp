@@ -4,7 +4,51 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-07-27 — **Phase 4A.7–4A.9 deployed to production + the Phase 4A.8 assistant-approval
+Last revised: 2026-08-02 — **Phase 6 security slices land: 6.1c governed host isolation COMPLETE
+end-to-end (founder-witnessed drills ALL PASS), 6.1a AV-posture sensor shipped, the Westy slices
+(6.0a–6.2c) live; the 8 West ID suite-SSO portal side merged pending its own deploy; 6.1b
+ransomware-canary implementation proposed as the next sprint (awaiting founder approval + the D1–D5
+review answers). v1.0 stays DECLARED (2026-07-20, below) — everything since is post-1.0 (v1.x)
+development.** Since the previous entry (2026-07-27):
+
+- **Phase 8.1 (Safe Harbor ticketing) DONE and LIVE** — signed service intake receives Milepost
+  alert open/resolve events; verified end-to-end in production (open → ticket; resolve → auto-close
+  when no human touched it, Safeharbor PR #3; replay dedupes). Readiness gate **R1** (first supervised
+  approval) closed in production 2026-07-29 (approve → run → revoke → refuse, evidence in
+  `docs/PHASE_4A4_VERSION_BOUND_AUTOMATION_APPROVAL.md`).
+- **Phase 6 opened** (kickoff spec #153). Readiness items closed: **R2** (1.6 R2 event convergence,
+  #180), **R3** (agent-capability fleet visibility, #182), **R4** (scoped-token design approved,
+  #183/#184). Builds shipped: **6.0a** script-signal alerts (MP-ALERT → alert → Safe Harbor ticket,
+  auto-close; live proof recorded), **6.0b** disk-space + event-log signal sources (#165), **6.0c/6.2**
+  Westy chat bubble (#157–#164), **6.2b** Westy Drafts (#188/#189), **6.2c r2/r3** Westy drafts
+  automatic fixes + alert rules, born OFF (#193, #196/#197). UX sweep #163–#181.
+- **6.1a AV/EDR posture sensor SHIPPED, DEFAULT-OFF** (#185 spec, #186 implementation) — sensing
+  only; the 2.1 chain walked end-to-end a second time.
+- **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). Implementation is
+  the proposed next sprint, parked pending founder approval and the design §9 review answers
+  (D1 placement/count, D2 velocity floor, D3 deferred signals, D4 trip latch, D5 deception naming).
+- **6.1c governed host isolation COMPLETE** — design + founder rulings D1–D5 (#198), implementation
+  spec (#199), **i1** portal chain (#200, merge `65d1ecf3…`; protected migration applied, run
+  30676366079), **i2** agent 1.11.0 (#204, signed, dogfooded), **i3** founder-witnessed drills 1–9
+  **ALL PASS** (#214) after the six-take remediation saga (agents 1.11.1–1.11.5, #207–#213 — the
+  take-5 stranding and its never-strand-again repairs are recorded in the spec §6a). Findings
+  **F1+F8** fixed in #215 (merge `4e83b2b2…`; surgical single-file deploy 2026-08-02, record §6d via
+  #219). Agent fleet: **1.11.5** on both dogfood devices. **Founder items open:** resolve alerts
+  188/191; the recorded toggle-off call on the two isolation actions (currently `is_enabled=1`);
+  the **F3** decision (pre-existing flows — RustDesk/Tailscale — survive isolation: keep as the
+  remediation channel or sever on isolate); the **i5** backlog finding (the updater never surfaces
+  persistent MSI-engine failures).
+- **Suite SSO (8 West ID → suite apps):** CLAIMS_CONTRACT_V1 ratified at rev 2 by both sides
+  (#194/#195 portal draft + rev 2; #210 the 8 West ID ratification). Portal side merged: map users
+  by immutable `sub` + audit every deny (#216), parity-review hardening (#217), refuse `readonly`
+  (#218). **Undeployed** — including migration `2026-08-02_user_suite_subject.sql`; the SSO thread
+  owns its deploy. Open with Mission Control: confirm `8west:tenant` present on every customer-role
+  token, tenant-slug stability, `sub` immutability; register the tile →
+  `https://mc.8westit.com/auth/suite`; provide the `mc-pilot` test identity.
+- **Production:** last full-tree protected deploy `75f9159c…` (#206) plus the surgical
+  `portal/lib/isolation.php` from `4e83b2b2…` (the deploy-state honesty note, spec §6d).
+
+**Previous entry (2026-07-27):** **Phase 4A.7–4A.9 deployed to production + the Phase 4A.8 assistant-approval
 migration applied** (PR #146 — approval coverage roll-up, assistant activation bound to the version-bound
 approval gate, and computed production readiness; the three hermetic suites re-verified 46/43/38 checks
 green on the production PHP CLI). Production advanced to `8a5a4fab73d7404dd9feb50167b376aaf38877e6`
