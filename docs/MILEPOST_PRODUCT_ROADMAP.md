@@ -60,10 +60,17 @@ development.** Since the previous entry (2026-07-27):
   every token; `sub` = `t{tenant_id}u{user_id}` (immutable numeric IDs); the tenant slug is
   UNIQUE, keyed by immutable tenant id, and no ewid code path updates `tenants` after creation.
   The Mission Control tile IS registered in the live ewid products registry →
-  `https://mc.8westit.com/auth/suite` (cookie `.8westit.com`, Secure, SameSite=Lax). Remaining,
-  all Mission-Control-side: `GET /auth/suite` returns 403 (still gated behind
-  `SUITE_SSO_ENABLED=false`); the `mc-pilot` test identity and the tile → dashboard → inbox →
-  judged-message walk happen when MC flips its flag — a coordinated act with Fable.
+  `https://mc.8westit.com/auth/suite` (cookie `.8westit.com`, Secure, SameSite=Lax).
+  **Mission Control's side is LIVE too** (Fable, 2026-08-02, verified): its disabled path is
+  `abort(404)`, so the 403 that `GET /auth/suite` returns without a valid `ewid_token` cookie is
+  the fail-closed deny of an ENABLED endpoint, not a kill-switch (`/up` → 200; cookieless and
+  garbage-cookie probes both 403). The founder walked tile → dashboard live. The `mc-pilot`
+  identity exists and was verified in the ewid DB: user 5, `client_owner`, tenant 2 = `mc-pilot`,
+  all four products granted. Milepost's boundary verified against the deployed bytes: customer
+  roles (incl. `client_owner`) are refused at SSO with `role_not_admitted` — no customer login
+  can land in Milepost even though the pilot tenant carries the `milepost` product grant.
+  Remaining: the scripted pilot walk (tile → dashboard → inbox connect → judged message) needs
+  the `mc-pilot` credential, which was not shared — deliberately left for a supervised session.
 - **Production:** full-tree at `0790a7788fbe5dc0ad5250d59959e7daf61317f5` (the 2026-08-02
   21:33 UTC founder-dispatched protected deploy above, which includes the earlier surgical
   `portal/lib/isolation.php` content from `4e83b2b2…` — spec §6d).
