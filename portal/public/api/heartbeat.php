@@ -205,6 +205,17 @@ try {
     // (DEFAULT-OFF by omission). Old agents ignore the unknown key.
     $avp = mp_sensor_av_posture_sanitize($eff['sensor_av_posture'] ?? null);
     if ($avp !== []) $resp['sensor_av_posture'] = $avp;
+    // Phase 6.1b: ransomware canary + write-velocity directive (SENSING ONLY — it can never carry
+    // a response action). Present only when the device's effective policy enables it; absent/
+    // disabled policy => no key, the agent plants nothing and samples nothing (DEFAULT-OFF by
+    // omission). `trip_open` tells the agent whether an unresolved canary-trip alert exists:
+    // while true the agent latches 1 and must NOT re-plant; once false it re-plants with new
+    // identities and reports 0 (design §7, D4). Old agents ignore the unknown key.
+    $rwc = mp_sensor_rw_canary_sanitize($eff['sensor_rw_canary'] ?? null);
+    if ($rwc !== []) {
+        $rwc['trip_open'] = alert_canary_trip_open(db(), (int)$agent['id']);
+        $resp['sensor_rw_canary'] = $rwc;
+    }
 } catch (Throwable $e) { /* best-effort: heartbeat must always succeed */ }
 
 json_out($resp);

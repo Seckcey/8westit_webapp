@@ -345,6 +345,26 @@ function mp_sensor_av_posture_sanitize($value): array
 }
 
 /**
+ * Phase 6.1b — sanitize a policy doc's `sensor_rw_canary` value into the ransomware-canary
+ * directive the heartbeat advertises to the agent: ['enabled' => true, 'interval_minutes' => N].
+ * TOLERANT (read/serve side), the exact mp_sensor_av_posture_sanitize shape: a non-array,
+ * malformed, disabled, or absent value is [] — and [] means the directive is OMITTED from the
+ * heartbeat entirely (DEFAULT-OFF by omission: byte-identical agent behavior; the agent plants
+ * nothing and samples nothing). interval_minutes defaults to 5 and clamps to 1–60 — the canary
+ * check is cheap (hash a handful of small files) and the design promises a trip lands inside one
+ * sensor interval, so the cadence band sits far below the AV sensor's. (The AUTHORING side is
+ * strict instead: policy_validate_doc() refuses unknown sub-keys outright.) SENSING ONLY — this
+ * directive can never carry a response action (design §8; pinned by the 6.1b repo guard).
+ */
+function mp_sensor_rw_canary_sanitize($value): array
+{
+    if (!is_array($value) || empty($value['enabled'])) return [];
+    $iv = $value['interval_minutes'] ?? 5;
+    $iv = is_int($iv) ? $iv : (is_numeric($iv) ? (int)$iv : 5);
+    return ['enabled' => true, 'interval_minutes' => max(1, min(60, $iv))];
+}
+
+/**
  * The agent-facing fingerprint: policy_etag() over the effective doc MINUS the server-only keys.
  * `thresholds` (alerting), `patch_settings` (patch rings), and `alert_dependency` (notification
  * suppression, Phase 2.3 slice 3) are SERVER-SIDE concerns the agent never acts on — excluding

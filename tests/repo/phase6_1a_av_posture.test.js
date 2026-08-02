@@ -57,7 +57,8 @@ test('DEFAULT-OFF by omission: the serve side tolerates and omits; authoring sta
   assert.match(POLICY, /if \(!is_array\(\$value\) \|\| empty\(\$value\['enabled'\]\)\) return \[\];/,
     'absent/malformed/disabled => [] => the directive is omitted entirely (DEFAULT-OFF by omission)');
   assert.match(POLICY, /max\(5, min\(1440, \$iv\)\)/, 'the serve side clamps the interval to 5–1440');
-  assert.match(PADMIN, /'alert_dependency', 'sensor_av_posture'\]/,
+  // Pin moved deliberately in 6.1b b1: the list tail gained 'sensor_rw_canary' after this key.
+  assert.match(PADMIN, /'alert_dependency', 'sensor_av_posture',/,
     'the authorable-keys list must include sensor_av_posture (lockstep with the validator)');
   assert.match(PADMIN, /case 'sensor_av_posture':/, 'the validator must own the sensor_av_posture case');
   assert.match(PADMIN, /sensor_av_posture does not accept '/, 'unknown sub-keys are refused by name (strict)');
