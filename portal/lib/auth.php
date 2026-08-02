@@ -202,11 +202,14 @@ function require_login(?string $returnTo = null): array
  * instead of splitting one human into two.
  *
  * Audience (contract §4.3): Milepost is internal/operator-facing — staff
- * roles only (owner/admin/tech/readonly). Customer roles are denied outright
- * and logged as role_not_admitted; they belong to the customer-facing apps.
+ * roles only, and only the ones this app can honour. Customer roles are
+ * denied outright (role_not_admitted); so is the staff `readonly` role,
+ * because Milepost has no viewer role — its ENUM is (admin, tech) — and
+ * mapping readonly → tech would be a silent privilege grant (founder
+ * decision 2026-08-02: refuse until a viewer role exists).
  *
  * Every refusal is audit-logged with a fixed reason code (suite_sso_refuse).
- * Roles map: owner/admin → admin; tech/readonly → tech. Agent token auth is
+ * Roles map: owner/admin → admin; tech → tech. Agent token auth is
  * untouched.
  */
 
@@ -237,10 +240,14 @@ function suite_sso_attempt(): bool
         return suite_sso_refuse('product_not_entitled', $subject);
     }
 
-    // Staff roles only (contract §4.3) — deny customer roles outright, and
-    // fail closed on any role string the contract does not describe.
+    // Staff roles only (contract §4.3), and only the ones Milepost can honour.
+    // `readonly` is deliberately NOT admitted: the app's role ENUM is
+    // (admin, tech) with no viewer role, so mapping readonly → tech would
+    // silently grant write access (parity review, finding 1; founder
+    // decision 2026-08-02: refuse until a viewer role exists). Customer
+    // roles and unknown role strings fail closed the same way.
     $suiteRole = (string)($claims['8west:role'] ?? '');
-    if (!in_array($suiteRole, ['owner', 'admin', 'tech', 'readonly'], true)) {
+    if (!in_array($suiteRole, ['owner', 'admin', 'tech'], true)) {
         return suite_sso_refuse('role_not_admitted', $subject);
     }
 
