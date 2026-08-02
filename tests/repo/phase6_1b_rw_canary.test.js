@@ -102,6 +102,7 @@ test('SENSING ONLY, closed world: the rw_* surface exists only in the allowliste
     'portal/tests/rw_canary_test.php',
     'portal/tests/policy_admin_test.php',   // the D-section lockstep sample (authoring, not response wiring)
     'portal/lib/westy.php',                 // the 6.2c alert-rule metric vocabulary (drafts born OFF — alerting, not response wiring)
+    'portal/tests/westy_drafts_test.php',   // the 6.2c vocabulary pin (moved deliberately with this slice)
   ]);
   const hits = [];
   const walk = (dir) => {
