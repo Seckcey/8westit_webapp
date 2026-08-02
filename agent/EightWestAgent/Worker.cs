@@ -968,26 +968,53 @@ namespace EightWest.Agent
 
         /// <summary>
         /// job_type host_isolate: apply the governed ruleset and record the state honestly.
-        /// IsolationManager.Apply does resolve-and-pin → §6.1 self-check → allows → blocks →
-        /// verify, all-or-nothing; on refusal/failure NOTHING changed and the result says why.
-        /// Idempotent: re-applying while already isolated rebuilds the identical group.
+        /// IsolationManager.Apply does resolve-and-pin → §6.1 self-check → allows + inbound block
+        /// → verify → profile default-deny flip (i5) → §6.5 commit check, all-or-nothing; on
+        /// refusal/failure NOTHING changed and the result says why. The pre-isolation profile
+        /// actions are captured and PERSISTED before the first firewall call, so any crash
+        /// mid-apply still has a restorable receipt. Idempotent: re-applying while already
+        /// isolated rebuilds the identical group.
         /// </summary>
         private JobResult RunHostIsolate(string payload)
         {
             var reason = IsolationManager.ParseReason(payload);   // audit text ONLY — never instructions
             string receipt;
             bool ok;
+
+            // i5 (take-six repair): CAPTURE BEFORE ANYTHING CHANGES, and persist it — the
+            // default-deny flip is only ever made against a restorable receipt. No capture →
+            // refuse (we never default-deny what we cannot put back, §6.4). A re-apply while
+            // already isolated keeps the ORIGINAL capture (the live values are ours).
+            var captured = _state.Isolated
+                ? IsolationManager.ParseOutboundActions(_state.IsolationCapturedOutbound)
+                : IsolationManager.CaptureDefaultOutboundActions();
+            if (captured.Count == 0)
+            {
+                receipt = "REFUSED (§6.4/i5): could not capture the current firewall profile state — "
+                        + "the default-deny flip would be unrestorable. ZERO rules written; the host stays fully online.";
+                Log.Warn("host_isolate did NOT isolate: " + receipt);
+                return new JobResult
+                {
+                    Success = false, ExitCode = 1,
+                    Output = "host_isolate refused/failed — the host was NOT isolated and no firewall state lingers. " + receipt,
+                };
+            }
+            _state.IsolationCapturedOutbound = IsolationManager.SerializeOutboundActions(captured);
+            SaveStateQuiet();   // the receipt survives even a kill mid-apply
+
             // i4 (take-five repair): ARM THE WATCHDOG BEFORE THE FIRST FIREWALL CALL. If anything
             // in the apply wedges, IsolationMaintenance self-lifts at the D1 window even though
             // _state.Isolated was never set — live rules can never outlive their watchdog again.
             _isolationApplyStartedUtc = DateTime.UtcNow;
             _isolationApplyInFlight = true;
-            try { ok = IsolationManager.Apply(ManagementPlaneEndpoints(), out receipt); }
+            try { ok = IsolationManager.Apply(ManagementPlaneEndpoints(), captured, out receipt); }
             catch (Exception ex) { ok = false; receipt = "apply error: " + ex.Message; }
             finally { _isolationApplyInFlight = false; }
 
             if (!ok)
             {
+                _state.IsolationCapturedOutbound = "";   // Apply already rolled back + restored
+                SaveStateQuiet();
                 Log.Warn("host_isolate did NOT isolate: " + receipt);
                 return new JobResult
                 {
@@ -1018,7 +1045,8 @@ namespace EightWest.Agent
             var reason = IsolationManager.ParseReason(payload);
             string receipt;
             bool ok;
-            try { ok = IsolationManager.Remove(out receipt); }
+            var captured = IsolationManager.ParseOutboundActions(_state.IsolationCapturedOutbound);
+            try { ok = IsolationManager.Remove(out receipt, captured); }
             catch (Exception ex) { ok = false; receipt = "remove error: " + ex.Message; }
 
             if (!ok)
@@ -1034,6 +1062,7 @@ namespace EightWest.Agent
             var wasIsolated = _state.Isolated;
             _state.Isolated = false;
             _state.IsolationSinceUtc = "";
+            _state.IsolationCapturedOutbound = "";
             SaveStateQuiet();
             Log.Warn("Host isolation LIFTED (governed job" + (wasIsolated ? "" : "; was not isolated") + "). Reason: " + (reason == "" ? "(none given)" : reason));
             return new JobResult { Success = true, ExitCode = 0, Output = "lifted: " + receipt };
@@ -1059,9 +1088,11 @@ namespace EightWest.Agent
                     && DateTime.UtcNow - _isolationApplyStartedUtc >= TimeSpan.FromMinutes(IsolationManager.DeadManWindowMinutes))
                 {
                     string wreceipt;
-                    try { IsolationManager.Remove(out wreceipt); }
+                    var wcaptured = IsolationManager.ParseOutboundActions(_state.IsolationCapturedOutbound);
+                    try { IsolationManager.Remove(out wreceipt, wcaptured); }
                     catch (Exception ex) { wreceipt = "remove error: " + ex.Message; }
                     _isolationApplyInFlight = false;
+                    _state.IsolationCapturedOutbound = "";
                     _state.IsolationEvent = "self_lift_apply_wedged";
                     SaveStateQuiet();
                     Log.Warn("Isolation apply WEDGED past the " + IsolationManager.DeadManWindowMinutes
@@ -1070,23 +1101,28 @@ namespace EightWest.Agent
                     return;
                 }
                 //
-                // (b) ORPHANED RULES: the group exists but no state and no apply says it should
-                //     (crash/kill mid-apply, state wipe, tamper-by-creation). Swept at startup
-                //     and on a slow cadence; two agreeing sightings required because
-                //     GroupPresent answers TRUE on a COM hiccup (right for the tamper watch,
-                //     wrong for fail-open removal).
+                // (b) ORPHANED STATE: the group exists but no state and no apply says it should
+                //     (crash/kill mid-apply, state wipe, tamper-by-creation) — OR a captured
+                //     profile flip lingers with no isolation behind it (i5: a kill between the
+                //     flip and the state write leaves profiles default-denied with no rules).
+                //     Swept at startup and on a slow cadence; two agreeing sightings required
+                //     for the rules because GroupPresent answers TRUE on a COM hiccup (right
+                //     for the tamper watch, wrong for fail-open removal).
                 var onow = DateTime.UtcNow;
                 if ((onow - _lastOrphanCheck).TotalMinutes >= IsolationManager.OrphanCheckMinutes)
                 {
                     _lastOrphanCheck = onow;
-                    if (OrphanedRulesPresent())
+                    if (!_isolationApplyInFlight
+                        && (OrphanedRulesPresent() || _state.IsolationCapturedOutbound.Length > 0))
                     {
                         string oreceipt;
-                        try { IsolationManager.Remove(out oreceipt); }
+                        var ocaptured = IsolationManager.ParseOutboundActions(_state.IsolationCapturedOutbound);
+                        try { IsolationManager.Remove(out oreceipt, ocaptured); }
                         catch (Exception ex) { oreceipt = "remove error: " + ex.Message; }
+                        _state.IsolationCapturedOutbound = "";
                         _state.IsolationEvent = "self_lift_orphan_rules";
                         SaveStateQuiet();
-                        Log.Warn("Orphaned isolation rules found with NO matching state (crash/tamper). Removed fail-open ("
+                        Log.Warn("Orphaned isolation state found with NO matching isolation (crash/tamper). Removed fail-open ("
                                + oreceipt + "). Reporting self_lift_orphan_rules.");
                         PushHeartbeatQuiet();
                     }
@@ -1120,10 +1156,12 @@ namespace EightWest.Agent
                                             _state.IsolationSinceUtc, now))
             {
                 string receipt;
-                try { IsolationManager.Remove(out receipt); }
+                var dcaptured = IsolationManager.ParseOutboundActions(_state.IsolationCapturedOutbound);
+                try { IsolationManager.Remove(out receipt, dcaptured); }
                 catch (Exception ex) { receipt = "remove error: " + ex.Message; }
                 _state.Isolated = false;
                 _state.IsolationSinceUtc = "";
+                _state.IsolationCapturedOutbound = "";
                 _state.IsolationEvent = "self_lift_deadman";
                 SaveStateQuiet();
                 Log.Warn("Isolation DEAD-MAN self-lift: " + IsolationManager.DeadManWindowMinutes
@@ -1139,10 +1177,20 @@ namespace EightWest.Agent
                 // External-removal watch (design §6.3 / §2.3): state says isolated but the group
                 // is GONE without a portal lift job → break-glass or tamper. A COM hiccup answers
                 // "present" inside GroupPresent, so a flaky firewall API never fabricates this.
+                // i5: restore the captured profile defaults too — break-glass deletes rules, and
+                // without this the host would stay default-denied behind an empty group.
                 if (!IsolationManager.GroupPresent())
                 {
+                    var xcaptured = IsolationManager.ParseOutboundActions(_state.IsolationCapturedOutbound);
+                    if (xcaptured.Count > 0)
+                    {
+                        string xreceipt;
+                        try { IsolationManager.Remove(out xreceipt, xcaptured); }
+                        catch (Exception ex) { Log.Warn("External-lift profile restore error: " + ex.Message); }
+                    }
                     _state.Isolated = false;
                     _state.IsolationSinceUtc = "";
+                    _state.IsolationCapturedOutbound = "";
                     _state.IsolationEvent = "lift_external";
                     SaveStateQuiet();
                     Log.Warn("Isolation rules are GONE while state said isolated (break-glass/tamper). Reporting lift_external.");
@@ -1193,10 +1241,12 @@ namespace EightWest.Agent
             try { Heartbeat(); return; }   // the channel is alive: keep isolation; the receipt rides a later contact
             catch { }
             string receipt;
-            try { IsolationManager.Remove(out receipt); }
+            var captured = IsolationManager.ParseOutboundActions(_state.IsolationCapturedOutbound);
+            try { IsolationManager.Remove(out receipt, captured); }
             catch (Exception ex) { receipt = "remove error: " + ex.Message; }
             _state.Isolated = false;
             _state.IsolationSinceUtc = "";
+            _state.IsolationCapturedOutbound = "";
             _state.IsolationEvent = "self_lift_unreportable";
             SaveStateQuiet();
             Log.Warn("Isolation SELF-LIFT (unreportable): the portal stayed unreachable after a successful apply ("

@@ -109,8 +109,13 @@ r1/r2/r3 pattern: SHAs, run IDs, timestamps, job ids, audit/ledger references.
 
 - Isolate 8WV-FRANKIE. As local admin: `netsh advfirewall firewall delete rule group="Milepost Isolation"`
   (or delete the group in `wf.msc`). This is the documented operator floor (design §6.3).
+- **1.11.5+ (i5):** the default-deny is the profile default-outbound action, so a break-glass
+  lift must ALSO restore it: `netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound`
+  (the agent's external-removal watch restores it from its capture either way — the command is
+  the no-agent path). Both commands are quoted inside each rule's Description in `wf.msc`.
 - Expected within ~5 minutes (the reconcile cadence): the agent's external-removal watch
-  finds the group gone with no lift job → `isolation_event=lift_external` → latched critical
+  finds the group gone with no lift job → restores the captured profile defaults →
+  `isolation_event=lift_external` → latched critical
   alert + audit `host_isolation_lift_external`, text honestly covering break-glass/tamper.
 - Evidence: alert id, audit id, timeline.
 

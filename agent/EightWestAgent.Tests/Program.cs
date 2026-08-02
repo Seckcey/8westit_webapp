@@ -789,13 +789,18 @@ namespace EightWest.Agent.Tests
             var rules = IsolationManager.BuildRuleSet(eps, pins, dns);
             var firstBlock = rules.FindIndex(r => r.IsBlock);
             Assert(firstBlock > 0 && rules.Skip(firstBlock).All(r => r.IsBlock),
-                "EVERY allow precedes BOTH blocks (apply order never cuts the management plane)");
-            Assert(rules.Count(r => r.IsBlock) == 2, "exactly two block rules (inbound + outbound, D3)");
-            Assert(rules.Where(r => r.IsBlock).All(r => r.Protocol == 256 && r.RemoteAddresses == "*"
+                "EVERY allow precedes the block (apply order never cuts the management plane)");
+            // i5 (take-six repair, 2026-08-01): exactly ONE block, INBOUND only. An explicit
+            // outbound block rule beats every allow (WFAS precedence) — the pre-1.11.5
+            // "Block All Outbound" silently nullified the whole allowlist (take-five strand;
+            // take-six §6.5 commit check measured portal/rt/dns all dead). Outbound default-deny
+            // is the PROFILE default action, flipped after the allows verify.
+            Assert(rules.Count(r => r.IsBlock) == 1, "exactly one block rule — inbound only (outbound default-deny is the PROFILE default, i5)");
+            Assert(rules.Where(r => r.IsBlock).All(r => r.Direction == 1 && r.Protocol == 256 && r.RemoteAddresses == "*"
                     && r.Profiles == 0x7FFFFFFF && r.RemotePorts == ""),
-                "blocks cover ALL protocols, ALL addresses, ALL profiles, no port restriction");
-            Assert(rules.Any(r => r.IsBlock && r.Direction == 1) && rules.Any(r => r.IsBlock && r.Direction == 2),
-                "both directions are blocked (D3: lock both ways)");
+                "the inbound block covers ALL protocols, ALL addresses, ALL profiles, no port restriction");
+            Assert(!rules.Any(r => r.IsBlock && r.Direction == 2),
+                "NO outbound block RULE — an explicit one would beat every allow (WFAS block-beats-allow, take-six)");
             Assert(rules.Count(r => r.IsAllow) == 6,
                 "allow set = portal(1) + rt(1) + relay(2) + dns(2) — the unresolved endpoint adds NOTHING");
             Assert(rules.All(r => r.IsAllow ? r.Direction == 2 : true), "every allow is OUTBOUND-only");
@@ -819,6 +824,25 @@ namespace EightWest.Agent.Tests
             var noDns = IsolationManager.BuildRuleSet(eps, pins, new List<string>());
             Assert(noDns.Count(r => r.IsAllow) == 4 && noDns.All(r => !r.Name.Contains("dns")),
                 "no configured resolvers => no DNS allow entries (no invented defaults)");
+
+            Console.WriteLine("== Phase 6.1c i5: profile capture serialization (take-six repair — restorable default-deny) ==");
+            var cap = new Dictionary<int, int> { [4] = 1, [1] = 1, [2] = 0 };
+            Assert(IsolationManager.SerializeOutboundActions(cap) == "1=1;2=0;4=1",
+                "the capture serializes ordinal-sorted by profile, one segment each");
+            var round = IsolationManager.ParseOutboundActions(IsolationManager.SerializeOutboundActions(cap));
+            Assert(round.Count == 3 && round[1] == 1 && round[2] == 0 && round[4] == 1,
+                "serialize → parse round-trips the captured profile actions byte-identically");
+            Assert(IsolationManager.ParseOutboundActions("").Count == 0
+                && IsolationManager.ParseOutboundActions(null).Count == 0,
+                "an absent capture parses EMPTY — Remove restores nothing it never captured (fail-open)");
+            var junk = IsolationManager.ParseOutboundActions("x=y;1=1;;bogus;=2;4=banana;2=0");
+            Assert(junk.Count == 2 && junk[1] == 1 && junk[2] == 0,
+                "malformed segments are skipped, valid ones kept — a corrupt capture NEVER throws");
+            Assert(IsolationManager.ParseOutboundActions("x=y;;=2;banana").Count == 0,
+                "an entirely-unparseable capture yields an EMPTY map (restore nothing, never guess)");
+            Assert(IsolationManager.SerializeOutboundActions(new Dictionary<int, int>()) == ""
+                && IsolationManager.SerializeOutboundActions(null) == "",
+                "an empty capture serializes to the empty string (the honest 'nothing flipped' marker)");
 
             Console.WriteLine("== Phase 6.1c i3: IP sanitizer (drill-2 root cause — WFAS rejects fec0::/10) ==");
             // 2026-08-01 drill 2: New-NetFirewallRule refused -RemoteAddress "192.168.1.1,fec0:0:0:ffff::1"

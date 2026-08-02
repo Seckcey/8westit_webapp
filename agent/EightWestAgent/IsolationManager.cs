@@ -99,13 +99,22 @@ namespace EightWest.Agent
 
         /// <summary>
         /// THE PURE RULE-SET BUILDER (harness-pinned). allowlist → the exact ordered rule list.
-        /// ORDER IS THE SECURITY PROPERTY (design §4): EVERY allow precedes BOTH blocks, so an
-        /// in-order apply never cuts the management plane — no wide-open window, no
-        /// block-before-allow window. The allow set is EXACTLY the management plane (only
-        /// endpoints with pinned IPs) plus DNS/53 to the system's own resolvers; the two block
-        /// rules cover ALL profiles, ALL addresses, BOTH directions (D3: "lock both ways").
+        /// The allow set is EXACTLY the management plane (only endpoints with pinned IPs) plus
+        /// DNS/53 to the system's own resolvers; the single block rule covers INBOUND on all
+        /// profiles (D3: "lock both ways" — outbound is locked at the PROFILE level, see below).
         /// An endpoint that failed to resolve contributes NO allow entry — the §6.1 self-check
         /// is what decides whether isolation may proceed at all.
+        ///
+        /// i5 (take-six repair, 2026-08-01): there is deliberately NO "block all outbound" RULE.
+        /// WFAS precedence is authenticated-bypass → BLOCK → ALLOW → profile default: an explicit
+        /// block rule BEATS every allow that matches the same packet, so the pre-1.11.5
+        /// "MP-ISO Block All Outbound (*)" silently nullified the entire management-plane
+        /// allowlist (take-five stranded the laptop; take-six's §6.5 commit check proved
+        /// portal/rt/dns all dead through the live rules and rolled back in seconds). The
+        /// correct default-deny is the profile's DEFAULT OUTBOUND ACTION (Block) — default
+        /// actions lose to allow rules, so the allowlist actually wins. Apply flips
+        /// Domain/Private/Public default-outbound to Block after the allows verify; Remove
+        /// restores the captured pre-isolation values FIRST (fail-open).
         /// </summary>
         public static List<RuleSpec> BuildRuleSet(
             Endpoint[] endpoints, IReadOnlyDictionary<string, List<string>> pinnedIps, List<string> dnsResolvers)
@@ -151,18 +160,54 @@ namespace EightWest.Agent
                     RemoteAddresses = joined, RemotePorts = "53",
                 });
             }
-            // The two blocks — LAST, always, on ALL profiles, BOTH directions (D3).
-            rules.Add(new RuleSpec
-            {
-                Name = "MP-ISO Block All Outbound",
-                Direction = DirOut, Action = ActBlock, Protocol = ProtocolAny, RemoteAddresses = "*",
-            });
+            // The INBOUND block — LAST, always, on ALL profiles (D3). OUTBOUND default-deny is
+            // NOT a rule: it is the profile default action, flipped by Apply after these allows
+            // verify (i5 — an explicit outbound block rule would beat every allow, take-six).
             rules.Add(new RuleSpec
             {
                 Name = "MP-ISO Block All Inbound",
                 Direction = DirIn, Action = ActBlock, Protocol = ProtocolAny, RemoteAddresses = "*",
             });
             return rules;
+        }
+
+        /* ---------- profile default-outbound capture (i5): pure serialization seams ---------- */
+
+        /// <summary>The WFAS profiles we default-deny on isolation: domain | private | public.</summary>
+        public static readonly int[] ManagedProfiles = new[] { 1, 2, 4 };
+
+        /// <summary>
+        /// THE CAPTURE SERIALIZER (harness-pinned): {profile: action} → "1=1;2=1;4=1" — sorted
+        /// by profile, one segment each. The captured pre-isolation DefaultOutboundAction values
+        /// ride AgentState so Remove can restore them byte-identically after any restart.
+        /// </summary>
+        public static string SerializeOutboundActions(IReadOnlyDictionary<int, int> captured)
+        {
+            if (captured == null || captured.Count == 0) return "";
+            return string.Join(";", captured.OrderBy(kv => kv.Key)
+                .Select(kv => kv.Key.ToString() + "=" + kv.Value.ToString()).ToArray());
+        }
+
+        /// <summary>
+        /// THE CAPTURE PARSER (harness-pinned): the inverse of SerializeOutboundActions.
+        /// Malformed segments are skipped (never throws); an entirely-unparseable string yields
+        /// an EMPTY map — and an empty map means Remove restores NOTHING (fail-open by
+        /// construction: we only ever restore what we verifiably captured).
+        /// </summary>
+        public static Dictionary<int, int> ParseOutboundActions(string s)
+        {
+            var map = new Dictionary<int, int>();
+            if (string.IsNullOrWhiteSpace(s)) return map;
+            foreach (var seg in s.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var eq = seg.IndexOf('=');
+                if (eq <= 0 || eq == seg.Length - 1) continue;
+                int profile, action;
+                if (!int.TryParse(seg.Substring(0, eq), out profile)) continue;
+                if (!int.TryParse(seg.Substring(eq + 1), out action)) continue;
+                map[profile] = action;
+            }
+            return map;
         }
 
         /// <summary>The deterministic rule name for an allow entry (re-resolution finds rules by it).</summary>
@@ -476,12 +521,18 @@ namespace EightWest.Agent
 
         /// <summary>
         /// Apply isolation, ALL-OR-NOTHING (design §6.4): resolve-and-pin (D4) → §6.1 self-check
-        /// → clean slate → allows → blocks → verify → §6.5 post-write COMMIT CHECK (i4). ANY
-        /// failure rolls back to NO isolation and returns false with an honest receipt.
-        /// Idempotent: re-applying while isolated rebuilds the identical group (a twice-delivered
-        /// job is a no-op, spec §3.2).
+        /// → clean slate → allows + inbound block → verify rules → PROFILE DEFAULT-DENY flip (i5)
+        /// → verify flip → §6.5 post-write COMMIT CHECK (i4). ANY failure rolls back to NO
+        /// isolation — captured profile actions restored FIRST, then rules removed — and returns
+        /// false with an honest receipt. Idempotent: re-applying while isolated rebuilds the
+        /// identical group (a twice-delivered job is a no-op, spec §3.2).
+        ///
+        /// <paramref name="capturedOutbound"/> is the pre-isolation DefaultOutboundAction per
+        /// managed profile, captured by the caller and persisted to AgentState BEFORE this call
+        /// (so any crash/wedge mid-apply still has a restorable receipt). An empty map REFUSES
+        /// the apply: we never default-deny a host whose prior state we cannot restore (§6.4).
         /// </summary>
-        public static bool Apply(Endpoint[] endpoints, out string receipt)
+        public static bool Apply(Endpoint[] endpoints, IReadOnlyDictionary<int, int> capturedOutbound, out string receipt)
         {
             receipt = "";
             try
@@ -510,6 +561,15 @@ namespace EightWest.Agent
                     return false;
                 }
 
+                // i5: refuse without a restorable capture — default-denying a host whose prior
+                // profile state we cannot put back would be a strand-by-design (§6.4).
+                if (capturedOutbound == null || capturedOutbound.Count == 0)
+                {
+                    receipt = "REFUSED (§6.4/i5): no captured pre-isolation profile state — the default-deny "
+                            + "flip would be unrestorable. ZERO rules written; the host stays fully online.";
+                    return false;
+                }
+
                 var specs = BuildRuleSet(endpoints, pins, dns);
                 object policy = null;
                 var written = 0;
@@ -527,6 +587,23 @@ namespace EightWest.Agent
                         return false;
                     }
 
+                    // i5 (take-six repair): THE DEFAULT-DENY IS THE PROFILE DEFAULT ACTION, not
+                    // a block rule — an explicit outbound block would beat every allow (WFAS
+                    // precedence) and kill the management plane. Flip Domain/Private/Public
+                    // default-outbound to Block ONLY after the allowlist verified, and read the
+                    // flip back. Any failure restores the captured actions FIRST (fail-open),
+                    // then removes the rules — the host is never left half-isolated.
+                    string fdetail;
+                    if (!SetOutboundDefaultBlock(policy, capturedOutbound, out fdetail))
+                    {
+                        RestoreDefaultOutbound(policy, capturedOutbound);
+                        RemoveGroupRules(policy);             // §6.4 rollback to NO isolation
+                        receipt = "profile default-deny flip failed after writing " + written
+                                + " rules; rolled back to NO isolation (§6.4/i5). " + fdetail
+                                + " The host was never left half-isolated.";
+                        return false;
+                    }
+
                     // §6.5 POST-WRITE COMMIT CHECK (i4 take-five repair, 2026-08-01): the rules
                     // are LIVE now — prove the management plane actually survives them before
                     // committing. Two probes through the live rules: TCP to the pinned
@@ -540,7 +617,8 @@ namespace EightWest.Agent
                     var dnsLive = DnsWireProbe(DnsProbeHost(endpoints), SanitizeIpTokens(dns).Kept, 3000);
                     if (!CommitCheckPassed(portalLive, rtLive, dnsLive))
                     {
-                        RemoveGroupRules(policy);             // §6.4/§6.5 rollback to NO isolation
+                        RestoreDefaultOutbound(policy, capturedOutbound);   // fail-open FIRST (i5)
+                        RemoveGroupRules(policy);                           // §6.4/§6.5 rollback
                         receipt = "post-write commit check failed after writing " + written
                                 + " rules; rolled back to NO isolation (§6.4/§6.5). Through the live rules: portal="
                                 + (portalLive ? "ok" : "unreachable") + ", rt=" + (rtLive ? "ok" : "unreachable")
@@ -551,6 +629,7 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex)
                 {
+                    try { if (policy != null) RestoreDefaultOutbound(policy, capturedOutbound); } catch { }
                     try { if (policy != null) RemoveGroupRules(policy); } catch { }
                     receipt = "apply error after " + written + " rules; rolled back to NO isolation (§6.4): " + ex.Message;
                     return false;
@@ -574,18 +653,22 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// Lift = delete the group, NOTHING else (design §4): the provable byte-identical lift —
-        /// no snapshot/restore machinery exists or is needed. Idempotent (already-lifted → 0/0).
+        /// Lift (design §4): restore the captured profile default-outbound actions FIRST
+        /// (fail-open — i5), then delete the group, NOTHING else. Idempotent: a null/empty
+        /// <paramref name="capturedOutbound"/> means "nothing was ever flipped" (a pre-1.11.5
+        /// isolation or a refused apply) and no profile is touched; already-lifted → 0/0.
         /// </summary>
-        public static bool Remove(out string receipt)
+        public static bool Remove(out string receipt, IReadOnlyDictionary<int, int> capturedOutbound)
         {
             object policy = null;
             try
             {
                 policy = NewFwPolicy();
+                int restored = RestoreDefaultOutbound(policy, capturedOutbound);   // fail-open FIRST
                 int removed = RemoveGroupRules(policy);
                 int residual = GroupRules(policy).Count;
                 receipt = "removed=" + removed + " residual=" + residual
+                        + (restored > 0 ? " profiles_restored=" + restored : "")
                         + " (group '" + RuleGroup + "' fully gone; no other rule/group/profile was touched)";
                 return residual == 0;
             }
@@ -595,6 +678,75 @@ namespace EightWest.Agent
                 return false;
             }
             finally { TryRelease(policy); }
+        }
+
+        /// <summary>
+        /// i5: read the current DefaultOutboundAction for every managed profile. The Worker
+        /// persists this to AgentState BEFORE Apply flips anything, so a crash/wedge mid-apply
+        /// still has a restorable receipt. COM failure → EMPTY map (and Apply refuses without
+        /// a capture — we never default-deny what we cannot restore). Never throws.
+        /// </summary>
+        public static Dictionary<int, int> CaptureDefaultOutboundActions()
+        {
+            var map = new Dictionary<int, int>();
+            object policy = null;
+            try
+            {
+                policy = NewFwPolicy();
+                foreach (var p in ManagedProfiles)
+                    map[p] = Convert.ToInt32(
+                        policy.GetType().InvokeMember("DefaultOutboundAction", BindingFlags.GetProperty, null, policy, new object[] { p }));
+            }
+            catch { map.Clear(); }
+            finally { TryRelease(policy); }
+            return map;
+        }
+
+        /// <summary>
+        /// i5: flip every managed profile's default-outbound to Block, then READ IT BACK — the
+        /// flip is the actual default-deny (default actions lose to allow rules, so the
+        /// management-plane allowlist keeps working). Any failure restores the captured values
+        /// before returning false; <paramref name="detail"/> names the failing profile.
+        /// </summary>
+        private static bool SetOutboundDefaultBlock(object policy, IReadOnlyDictionary<int, int> capturedOutbound, out string detail)
+        {
+            detail = "";
+            try
+            {
+                foreach (var p in ManagedProfiles)
+                    policy.GetType().InvokeMember("DefaultOutboundAction", BindingFlags.SetProperty, null, policy, new object[] { p, ActBlock });
+                foreach (var p in ManagedProfiles)
+                {
+                    var live = Convert.ToInt32(policy.GetType().InvokeMember("DefaultOutboundAction", BindingFlags.GetProperty, null, policy, new object[] { p }));
+                    if (live != ActBlock) { detail = "profile " + p + " default-outbound read-back is " + live + ", want Block(0)"; return false; }
+                }
+                return true;
+            }
+            catch (Exception ex) { detail = "default-outbound flip error: " + ex.Message; return false; }
+        }
+
+        /// <summary>
+        /// i5: put each captured DefaultOutboundAction back. Only profiles present in the
+        /// capture are touched (we only ever restore what we verifiably captured). Returns the
+        /// number of profiles restored; never throws — a restore failure is logged into the
+        /// receipt path by the caller, never masked behind an exception here.
+        /// </summary>
+        private static int RestoreDefaultOutbound(object policy, IReadOnlyDictionary<int, int> capturedOutbound)
+        {
+            if (capturedOutbound == null || capturedOutbound.Count == 0) return 0;
+            int restored = 0;
+            foreach (var p in ManagedProfiles)
+            {
+                int action;
+                if (!capturedOutbound.TryGetValue(p, out action)) continue;
+                try
+                {
+                    policy.GetType().InvokeMember("DefaultOutboundAction", BindingFlags.SetProperty, null, policy, new object[] { p, action });
+                    restored++;
+                }
+                catch { }
+            }
+            return restored;
         }
 
         /// <summary>
@@ -905,7 +1057,9 @@ namespace EightWest.Agent
                 SetProp(rule, "Name", spec.Name);
                 SetProp(rule, "Description",
                     "Milepost governed host isolation (6.1c). Managed ONLY by the 8 West agent. " +
-                    "Break-glass lift: delete the entire '" + RuleGroup + "' group as local admin.");
+                    "Break-glass lift: delete the entire '" + RuleGroup + "' group as local admin AND restore " +
+                    "every profile's DefaultOutboundAction to Allow (the one-line command is in the isolation " +
+                    "runbook's break-glass section).");
                 SetProp(rule, "Grouping", RuleGroup);
                 SetProp(rule, "Protocol", spec.Protocol);
                 SetProp(rule, "Direction", spec.Direction);
@@ -922,8 +1076,9 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// Post-write proof (§6.4): the group exists, BOTH blocks are enabled on all profiles in
-        /// the right directions, and every allow entry is present with EXACTLY the intended
+        /// Post-write proof (§6.4): the group exists, the INBOUND block is enabled on all
+        /// profiles (outbound default-deny is verified separately by SetOutboundDefaultBlock's
+        /// read-back — i5), and every allow entry is present with EXACTLY the intended
         /// address set (canonical compare — WFAS may re-render the string). Any mismatch → false
         /// → the caller rolls back to no isolation, and <paramref name="detail"/> names the first
         /// failing rule, the failed check, and the live-vs-want values, so a refusal is
