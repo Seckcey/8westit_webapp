@@ -28,7 +28,7 @@ function policy_admin_scope_types(): array
  */
 function policy_admin_authorable_keys(): array
 {
-    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture'];
+    return ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary'];
 }
 
 /** Max entries in a tool list — a defensive cap (admin-only, but bounds doc size / etag work). */
@@ -148,6 +148,32 @@ function policy_validate_doc(array $doc): array
                     return ['ok' => false, 'error' => 'sensor_av_posture.interval_minutes must be a whole number between 5 and 1440.'];
                 }
                 $out[$key] = ['enabled' => $avEn, 'interval_minutes' => $avIv];
+                break;
+            case 'sensor_rw_canary':
+                // Phase 6.1b: ransomware canary + write-velocity sensing (SENSING ONLY — the
+                // directive carries enable + cadence and can never carry a response action;
+                // design §8, pinned by the 6.1b repo guard). STRICT here (authoring): unknown
+                // sub-keys are refused so the admin sees the mistake; the serve side
+                // (mp_sensor_rw_canary_sanitize) is tolerant instead and omits the directive
+                // entirely unless enabled. The cadence band is 1–60 minutes (default 5) — far
+                // below the AV sensor's, because the trip promise is "inside one interval".
+                if (!is_array($value) || !policy_is_assoc($value)) {
+                    return ['ok' => false, 'error' => 'sensor_rw_canary must be an object like {"enabled": true, "interval_minutes": 5}.'];
+                }
+                foreach ($value as $sub => $sv) {
+                    if (!in_array($sub, ['enabled', 'interval_minutes'], true)) {
+                        return ['ok' => false, 'error' => "sensor_rw_canary does not accept '" . (string)$sub . "' — only enabled and interval_minutes."];
+                    }
+                }
+                $rwEn = $value['enabled'] ?? null;
+                if (!is_bool($rwEn)) {
+                    return ['ok' => false, 'error' => 'sensor_rw_canary.enabled must be true or false.'];
+                }
+                $rwIv = $value['interval_minutes'] ?? 5;
+                if (!is_int($rwIv) || $rwIv < 1 || $rwIv > 60) {
+                    return ['ok' => false, 'error' => 'sensor_rw_canary.interval_minutes must be a whole number between 1 and 60.'];
+                }
+                $out[$key] = ['enabled' => $rwEn, 'interval_minutes' => $rwIv];
                 break;
             case 'max_blast_radius':
                 if (!is_int($value) || $value < 1 || $value > 100) {

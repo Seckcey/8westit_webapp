@@ -67,7 +67,7 @@ function westy_chat_system_prompt(): string
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days'];
+    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity'];
 }
 
 /**
@@ -158,8 +158,17 @@ function westy_chat_schema(): array
                                 ],
                                 'required' => ['enabled', 'interval_minutes'],
                             ],
+                            // Phase 6.1b b1: same two-field shape as the AV sensor (1–60 min band).
+                            'sensor_rw_canary'   => [
+                                'type' => ['object', 'null'], 'additionalProperties' => false,
+                                'properties' => [
+                                    'enabled'          => ['type' => ['boolean', 'null']],
+                                    'interval_minutes' => ['type' => ['integer', 'null']],
+                                ],
+                                'required' => ['enabled', 'interval_minutes'],
+                            ],
                         ],
-                        'required' => ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture'],
+                        'required' => ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary'],
                     ],
                     'scopes' => [
                         'type' => 'array',
@@ -205,7 +214,9 @@ function westy_drafts_grounding(array $inventory): string
          . 'names), auto_approve_tiers (list, only "read" and/or "mutate"), max_blast_radius (1-100), '
          . 'monitor_services (list of Windows service names, e.g. Spooler), alert_dependency '
          . '({"gateway_device": a real device id}), sensor_av_posture ({"enabled": true/false, '
-         . '"interval_minutes": 5-1440}). Use null for every setting you do not need. (2) scopes name where '
+         . '"interval_minutes": 5-1440}), sensor_rw_canary ({"enabled": true/false, "interval_minutes": '
+         . '1-60} — ransomware canary + write-velocity sensing; detection only, it never takes any '
+         . 'response action). Use null for every setting you do not need. (2) scopes name where '
          . 'it applies: type "device", "group", or "site" with an id from the REAL inventory below, or type '
          . '"global" (id null) meaning EVERY device — propose global ONLY when the user clearly asked for '
          . 'everyone/everything. (3) name = a short label, description = one sentence, human_summary = 2-4 '

@@ -163,7 +163,8 @@ foreach ($authorable as $k) {
                'deny' => ['x'], 'auto_approve_tiers' => ['read'], 'max_blast_radius' => 1,
                'monitor_services' => ['Spooler'],
                'alert_dependency' => ['gateway_device' => 5],
-               'sensor_av_posture' => ['enabled' => true, 'interval_minutes' => 15]][$k] ?? null;
+               'sensor_av_posture' => ['enabled' => true, 'interval_minutes' => 15],
+               'sensor_rw_canary' => ['enabled' => true, 'interval_minutes' => 5]][$k] ?? null;
     if ($sample === null || policy_validate_doc([$k => $sample])['ok'] !== true) $eachValidates = false;
 }
 t('D: every authorable key is accepted by the validator (list ⇄ validator lockstep)', $eachValidates);

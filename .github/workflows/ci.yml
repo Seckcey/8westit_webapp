@@ -325,6 +325,16 @@ jobs:
           set -euo pipefail
           php portal/tests/av_posture_test.php
 
+      # Phase 6.1b: ransomware canary + write-velocity (b1 portal chain) — tolerant serve/strict
+      # authoring lockstep, DEFAULT-OFF by omission, the ruled default rules (the one zero-sustain
+      # trip rule; critical-only velocity), the no-minimum capability row, and the agent-facing
+      # etag behavior. DB-free (private fixture tree; unreachable config).
+      - name: Run ransomware canary tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/rw_canary_test.php
+
       # Phase 6.1c: governed host isolation (portal chain) — the capability map, the offline
       # decision table INCLUDING the founder-ruled lift carve-out, closed-world sanitizers, the
       # ruled 900s probe window, latched event-alert choreography, and the honest badge fold.

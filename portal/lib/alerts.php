@@ -66,6 +66,16 @@ function alert_default_thresholds(): array
         // Signature age: warn past a week, critical past two, sustained 6 hours so a
         // stuck-updates Tuesday doesn't page at midnight.
         'av_signature_age_days' => ['op' => 'gt', 'warning' => 7, 'critical' => 14, 'for_min' => 360],
+        // Phase 6.1b ransomware sensing (samples exist ONLY while a sensor_rw_canary policy enables
+        // the sensor). Canary trip: near-zero-false-positive by construction (users never touch
+        // canaries), so it is the platform's ONE zero-sustain rule — critical the moment a 1
+        // arrives (design §3/§7). The agent latches the 1 until the alert is human-resolved, so
+        // auto-resolve's hysteresis never fires mid-incident (D4, ruled 2026-08-02).
+        'rw_canary_tripped'  => ['op' => 'gte', 'critical' => 1, 'for_min' => 0],
+        // Write velocity: critical-only, NO warning tier (a gauge that can be noisy must never
+        // occupy the warning band — design §5.3). ≥200 events/min sustained 2 minutes (D2, ruled
+        // 2026-08-02: ship conservative; tune DOWN from field data, never up).
+        'rw_write_velocity'  => ['op' => 'gte', 'critical' => 200, 'for_min' => 2],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
         // 4320 min = 72 hours (founder decision, Frankie 2026-07-22): endpoints are routinely off for
         // evenings/weekends/travel, and sub-day windows buried the alert feed in noise. A device is
@@ -255,6 +265,21 @@ function alert_insert(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
     return (int)$pdo->lastInsertId();
 }
 
+/**
+ * Phase 6.1b: does this device hold an unresolved (open/acked) canary-trip alert? The heartbeat
+ * rides this into the sensor_rw_canary directive as `trip_open`, which is how the agent learns
+ * the human has (or has not yet) resolved a trip: while true the agent keeps latching 1 and MUST
+ * NOT re-plant (a mid-incident re-plant could mask the incident); on the first heartbeat after it
+ * turns false the agent re-plants with new identities and reports 0 (design §7, D4 ruled).
+ */
+function alert_canary_trip_open(PDO $pdo, int $agentId): bool
+{
+    $st = $pdo->prepare("SELECT 1 FROM alerts WHERE agent_id=? AND metric_key='rw_canary_tripped'
+                         AND status IN('open','acked') LIMIT 1");
+    $st->execute([$agentId]);
+    return (bool)$st->fetchColumn();
+}
+
 function alert_resolve(PDO $pdo, int $alertId, ?float $val, string $now): void
 {
     $pdo->prepare("UPDATE alerts SET status='resolved', last_val=?, resolved_at=? WHERE id=? AND status<>'resolved'")
@@ -387,6 +412,7 @@ function alert_metric_label(string $mk, string $inst): string
         'temp_c' => 'Temperature', 'offline' => 'Offline', 'svc_running' => 'Service',
         'av_rtp_enabled' => 'AV real-time protection', 'av_tamper_protected' => 'AV tamper protection',
         'av_signature_age_days' => 'AV signature age',
+        'rw_canary_tripped' => 'Ransomware canary', 'rw_write_velocity' => 'File-write velocity',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
 }
@@ -397,6 +423,7 @@ function alert_metric_unit(string $mk): string
         'cpu' => '%', 'mem' => '%', 'disk_pct' => '%', 'disk_free_gb' => ' GB',
         'net_up_kbps' => ' kbps', 'net_down_kbps' => ' kbps', 'temp_c' => '°C',
         'av_signature_age_days' => ' days',
+        'rw_write_velocity' => ' writes/min',
     ][$mk] ?? '';
 }
 
