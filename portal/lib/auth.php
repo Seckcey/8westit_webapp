@@ -1,1 +1,427 @@
-PLACEHOLDER_AUTH
+<?php
+/**
+ * Portal session auth (for the human-facing dashboard) and
+ * agent token auth (for the machine-facing API).
+ */
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/client_dashboard.php';
+
+/* ── 8 West ID suite SSO: minimal HS256 JWT verify (inlined so the portal has
+   no new lib file; the Phase 5.1 hermetic fixture copies lib files by name). ── */
+function suite_jwt_b64url_decode(string $data): string
+{
+    return base64_decode(strtr($data, '-_', '+/') . str_repeat('=', (4 - strlen($data) % 4) % 4));
+}
+
+/** Returns the payload array, or null on any failure (bad sig, expired, wrong issuer). */
+function suite_jwt_verify(string $token, string $secret, string $issuer): ?array
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) return null;
+    [$header, $body, $sig] = $parts;
+
+    $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
+    if (!hash_equals($expected, $sig)) return null;
+
+    $payload = json_decode(suite_jwt_b64url_decode($body), true);
+    if (!is_array($payload)) return null;
+    if (($payload['iss'] ?? '') !== $issuer) return null;
+    if (($payload['exp'] ?? 0) < time()) return null;
+    if (empty($payload['sub']) || empty($payload['email'])) return null;
+
+    return $payload;
+}
+
+/**
+ * Same verification as suite_jwt_verify(), but says WHY it refused.
+ *
+ * CLAIMS_CONTRACT_V1 §4.2 requires every deny to be audited, and a bare null
+ * cannot be audited usefully — "sign-in failed" reads identically whether the
+ * cookie was absent, forged, or simply stale. Returns [payload, null] on
+ * success, [null, reason] on failure. Reasons are fixed strings, safe to
+ * log: they name the check, never the claim values. suite_jwt_verify() keeps
+ * its existing contract for suite_sso_claims() and any other caller.
+ *
+ * @return array{0: array<string, mixed>|null, 1: string|null}
+ */
+function suite_jwt_verify_reason(string $token, string $secret, string $issuer): array
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) return [null, 'malformed_token'];
+    [$header, $body, $sig] = $parts;
+
+    $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
+    if (!hash_equals($expected, $sig)) return [null, 'bad_signature'];
+
+    $payload = json_decode(suite_jwt_b64url_decode($body), true);
+    if (!is_array($payload)) return [null, 'bad_payload'];
+    if (($payload['iss'] ?? '') !== $issuer) return [null, 'wrong_issuer'];
+    if (($payload['exp'] ?? 0) < time()) return [null, 'expired_token'];
+    if (empty($payload['sub']) || empty($payload['email'])) return [null, 'missing_claims'];
+
+    return [$payload, null];
+}
+
+/**
+ * Audit a refused suite sign-in and fail closed (CLAIMS_CONTRACT_V1 §4.2:
+ * fail closed on every error shape, every deny audit-logged app-side).
+ *
+ * The visitor is told nothing specific — they land on the same login page as
+ * before — while the audit log names the check that failed: the reason code
+ * plus, once the signature has verified, the subject. Never claim payloads
+ * (tenant slugs, roles, addresses): an audit row should not become a place
+ * where claim data accumulates in plaintext. House style matches the
+ * existing 'login' / 'failed user=…' rows, IP recorded by audit().
+ */
+function suite_sso_refuse(string $reason, ?string $subject = null): bool
+{
+    audit(null, null, 'sso_deny', 'reason=' . $reason . ($subject !== null ? ' sub=' . $subject : ''));
+    return false;
+}
+
+/**
+ * True (once per request) when users.suite_subject exists. All SSO code
+ * TOLERATES the column being absent — pre-migration DBs fall back to the
+ * previous email/local-part behavior unchanged (same tolerance pattern as
+ * the 2026-07-22 users.email migration).
+ */
+function suite_sso_has_subject_column(): bool
+{
+    static $has = null;
+    if ($has === null) {
+        try {
+            db()->query('SELECT suite_subject FROM users LIMIT 0');
+            $has = true;
+        } catch (PDOException) {
+            $has = false;
+        }
+    }
+    return $has;
+}
+
+function session_start_secure(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) return;
+    $secure = cfg('force_https') ? true : false;
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path'     => '/',
+        'secure'   => $secure,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    session_name('EIGHTWEST_RMM');
+    session_start();
+}
+
+function current_user(): ?array
+{
+    session_start_secure();
+    if (empty($_SESSION['uid'])) return null;
+    static $user = null;
+    if ($user === null) {
+        $stmt = db()->prepare('SELECT * FROM users WHERE id = ? AND is_active = 1');
+        $stmt->execute([$_SESSION['uid']]);
+        $user = $stmt->fetch() ?: null;
+    }
+    if ($user) suite_sso_refresh_claims();
+    return $user;
+}
+
+/**
+ * Verify the 8 West ID suite cookie and return its claims (or null).
+ * Shared by suite_sso_attempt() and suite_sso_refresh_claims().
+ */
+function suite_sso_claims(): ?array
+{
+    $sso = cfg('suite_sso', []);
+    if (!is_array($sso) || empty($sso['enabled'])) return null;
+    $token = (string)($_COOKIE[(string)($sso['cookie_name'] ?? 'ewid_token')] ?? '');
+    if ($token === '') return null;
+    return suite_jwt_verify(
+        $token,
+        (string)($sso['sso_secret'] ?? ''),
+        (string)($sso['issuer'] ?? 'https://id.8westit.com')
+    );
+}
+
+/**
+ * Suite-wide settings sync: when the 8 West ID token changes (theme/avatar
+ * updated at id.8westit.com), refresh the session copies. Render uses them
+ * to apply the theme and show the central avatar. Cheap: one HMAC per request.
+ */
+function suite_sso_refresh_claims(): void
+{
+    $claims = suite_sso_claims();
+    if ($claims === null) return;
+    $etag = $claims['sub'] . '|' . ($claims['8west:theme'] ?? '') . '|' . ($claims['8west:avatar'] ?? '') . '|' . ($claims['exp'] ?? '');
+    if (($_SESSION['suite_claims_etag'] ?? '') === $etag) return;
+    $_SESSION['suite_claims_etag'] = $etag;
+    $_SESSION['suite_theme'] = in_array($claims['8west:theme'] ?? '', ['dark', 'light', 'system'], true)
+        ? $claims['8west:theme'] : 'system';
+    $_SESSION['suite_avatar'] = is_string($claims['8west:avatar'] ?? null) ? $claims['8west:avatar'] : null;
+    $email = (string)($claims['email'] ?? '');
+    $local = strstr($email, '@', true);
+    $_SESSION['suite_avatar_username'] = $local === false ? '' : mb_strtolower($local);
+}
+
+/** Redirect to login if not authenticated. Returns the user row otherwise. */
+function require_login(?string $returnTo = null): array
+{
+    $u = current_user();
+    if (!$u && suite_sso_attempt()) {
+        $u = current_user();
+    }
+    if (!$u) {
+        header('Location: ' . client_dashboard_login_location($returnTo));
+        exit;
+    }
+    return $u;
+}
+
+/**
+ * 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com).
+ *
+ * HARD-GATED on the DEFAULT-OFF 'suite_sso.enabled' kill-switch. When off,
+ * the suite cookie is ignored entirely and nothing below runs (intentional
+ * state, not a deny — nothing is logged).
+ *
+ * Identity: users are mapped by the IMMUTABLE 8 West ID subject (sub =
+ * t{tenant}u{user}, CLAIMS_CONTRACT_V1 rev 2 §4.4), never by email. Accounts
+ * that predate suite entry are claimed once — users.email first (the
+ * canonical, operator-set mapping), then the local-part username fallback,
+ * restricted to rows with no subject yet — and backfilled, so every later
+ * sign-in goes through the subject. New users are auto-provisioned from the
+ * token's claims with the subject written at creation (8 West ID is the
+ * master user list). A changed address syncs onto the matched account
+ * instead of splitting one human into two.
+ *
+ * Audience (contract §4.3): Milepost is internal/operator-facing — staff
+ * roles only (owner/admin/tech/readonly). Customer roles are denied outright
+ * and logged as role_not_admitted; they belong to the customer-facing apps.
+ *
+ * Every refusal is audit-logged with a fixed reason code (suite_sso_refuse).
+ * Roles map: owner/admin → admin; tech/readonly → tech. Agent token auth is
+ * untouched.
+ */
+
+/** SSO user mapping (pure): an explicit users.email match beats the local-part username row. */
+function suite_sso_pick_user(?array $byEmail, ?array $byLocalPart): ?array
+{
+    return $byEmail ?? $byLocalPart;
+}
+
+function suite_sso_attempt(): bool
+{
+    $sso = cfg('suite_sso', []);
+    if (!is_array($sso) || empty($sso['enabled'])) return false; // kill-switch: intentional, not a deny
+
+    $token = (string)($_COOKIE[(string)($sso['cookie_name'] ?? 'ewid_token')] ?? '');
+    if ($token === '') return suite_sso_refuse('no_cookie');
+
+    [$claims, $reason] = suite_jwt_verify_reason(
+        $token,
+        (string)($sso['sso_secret'] ?? ''),
+        (string)($sso['issuer'] ?? 'https://id.8westit.com')
+    );
+    if ($claims === null) return suite_sso_refuse($reason ?? 'token_rejected');
+
+    $subject = trim((string)$claims['sub']);
+
+    if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) {
+        return suite_sso_refuse('product_not_entitled', $subject);
+    }
+
+    // Staff roles only (contract §4.3) — deny customer roles outright, and
+    // fail closed on any role string the contract does not describe.
+    $suiteRole = (string)($claims['8west:role'] ?? '');
+    if (!in_array($suiteRole, ['owner', 'admin', 'tech', 'readonly'], true)) {
+        return suite_sso_refuse('role_not_admitted', $subject);
+    }
+
+    $email = mb_strtolower(trim((string)($claims['email'] ?? '')));
+    $local = strstr($email, '@', true);
+    if ($local === false || $local === '') return suite_sso_refuse('missing_claims', $subject);
+
+    $hasSubject = suite_sso_has_subject_column();
+
+    // Map by the immutable subject first: it never changes, so an email
+    // change cannot strand or split the account.
+    $user = null;
+    if ($hasSubject) {
+        $stmt = db()->prepare('SELECT * FROM users WHERE suite_subject = ?');
+        $stmt->execute([$subject]);
+        $user = $stmt->fetch() ?: null;
+    }
+
+    if (!$user) {
+        // One-time claim for accounts that predate suite entry: the existing
+        // email / local-part mapping, restricted to rows with no subject yet,
+        // then backfilled so every later sign-in goes through the subject.
+        $byEmail = null;
+        if ($email !== '') {
+            // Canonical first: users.email (never match the '' default of unmigrated rows).
+            $sql = "SELECT * FROM users WHERE email <> '' AND email = ?";
+            if ($hasSubject) $sql .= ' AND suite_subject IS NULL';
+            $stmt = db()->prepare($sql);
+            $stmt->execute([$email]);
+            $byEmail = $stmt->fetch() ?: null;
+        }
+        // Fallback: username == email local-part (suite convention).
+        $sql = 'SELECT * FROM users WHERE username = ?';
+        if ($hasSubject) $sql .= ' AND suite_subject IS NULL';
+        $stmt = db()->prepare($sql);
+        $stmt->execute([mb_substr($local, 0, 64)]);
+        $byLocal = $stmt->fetch() ?: null;
+
+        $user = suite_sso_pick_user($byEmail, $byLocal);
+
+        if ($user && $hasSubject) {
+            db()->prepare('UPDATE users SET suite_subject = ? WHERE id = ?')
+                ->execute([$subject, (int)$user['id']]);
+        }
+    }
+
+    if ($user) {
+        // Existing account: keep the address in step with 8 West ID, the
+        // master user list. Matching happens on the subject, so a changed
+        // email updates this record rather than minting a second account.
+        if ($email !== '' && mb_strtolower((string)($user['email'] ?? '')) !== $email) {
+            db()->prepare('UPDATE users SET email = ? WHERE id = ?')->execute([$email, (int)$user['id']]);
+        }
+    } else {
+        // Auto-provision from the master user list at id.8westit.com.
+        $role = in_array($suiteRole, ['owner', 'admin'], true) ? 'admin' : 'tech';
+        $name = trim((string)($claims['name'] ?? $local));
+        $username = mb_substr($local, 0, 64);
+        // Keep the derived username unique if it collides with an unrelated account.
+        $suffix = 2;
+        $candidate = $username;
+        while (true) {
+            $chk = db()->prepare('SELECT 1 FROM users WHERE username = ?');
+            $chk->execute([$candidate]);
+            if (!$chk->fetch()) break;
+            $candidate = mb_substr($username, 0, 60) . $suffix;
+            $suffix++;
+        }
+        // The subject is written here, at creation — not left for the next
+        // sign-in to backfill. If the address changed in between, an
+        // email-only match would miss and mint a second account: the exact
+        // split this change exists to prevent.
+        if ($hasSubject) {
+            $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject]);
+        } else {
+            $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email) VALUES (?, ?, ?, ?, ?)');
+            $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email]);
+        }
+        $user = ['id' => (int)db()->lastInsertId(), 'is_active' => 1];
+    }
+
+    if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);
+
+    session_start_secure();
+    session_regenerate_id(true);
+    $_SESSION['uid'] = (int)$user['id'];
+    db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([(int)$user['id']]);
+    audit((int)$user['id'], null, 'login', 'sso');
+    return true;
+}
+
+/** Require an authenticated admin; 403 for techs. */
+function require_admin(): array
+{
+    $u = require_login();
+    if (($u['role'] ?? '') !== 'admin') {
+        http_response_code(403);
+        exit('This page is for administrators only.');
+    }
+    return $u;
+}
+
+/** Hash and store a new password for a user. */
+function set_password(int $userId, string $plain): void
+{
+    $hash = password_hash($plain, PASSWORD_DEFAULT);
+    db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $userId]);
+}
+
+function login_attempt(string $username, string $password): ?array
+{
+    $stmt = db()->prepare('SELECT * FROM users WHERE username = ? AND is_active = 1');
+    $stmt->execute([$username]);
+    $u = $stmt->fetch();
+    if ($u && password_verify($password, $u['password_hash'])) {
+        session_start_secure();
+        session_regenerate_id(true);
+        $_SESSION['uid'] = (int)$u['id'];
+        db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([$u['id']]);
+        audit((int)$u['id'], null, 'login', 'success');
+        return $u;
+    }
+    audit(null, null, 'login', 'failed user=' . mb_substr($username, 0, 64));
+    return null;
+}
+
+function logout(): void
+{
+    session_start_secure();
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $p = session_get_cookie_params();
+        setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
+    }
+    session_destroy();
+}
+
+/** CSRF token for forms. */
+function csrf_token(): string
+{
+    session_start_secure();
+    if (empty($_SESSION['csrf'])) {
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf'];
+}
+
+function csrf_check(): void
+{
+    session_start_secure();
+    $sent = $_POST['csrf'] ?? '';
+    if (!hash_equals($_SESSION['csrf'] ?? '', $sent)) {
+        http_response_code(403);
+        exit('Invalid CSRF token. Go back and try again.');
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent (machine) auth                                                */
+/* ------------------------------------------------------------------ */
+
+/** Pull the Bearer token from the Authorization header. */
+function bearer_token(): ?string
+{
+    $hdr = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+    if (preg_match('/Bearer\s+(\S+)/i', $hdr, $m)) return $m[1];
+    return null;
+}
+
+/** Authenticate an agent by its bearer token. Returns the agent row or null. */
+function authenticate_agent(): ?array
+{
+    $token = bearer_token();
+    if (!$token) return null;
+    $hash = hash('sha256', $token);
+    $stmt = db()->prepare('SELECT * FROM agents WHERE auth_token_hash = ? AND is_archived = 0');
+    $stmt->execute([$hash]);
+    return $stmt->fetch() ?: null;
+}
+
+function require_agent(): array
+{
+    $a = authenticate_agent();
+    if (!$a) json_err('Unauthorized', 401);
+    return $a;
+}
