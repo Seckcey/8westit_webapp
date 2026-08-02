@@ -50,11 +50,14 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 14 rows, the planned 6.1 sensor, exactly 4 recorded minimums', () => {
+test('the registry is the closed universe: 15 rows, the planned 6.1 sensor, exactly 4 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
-  assert.equal(rows.length, 14, `registry must hold exactly 14 capability rows (found ${rows.length})`);
+  // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary, min_version null until the b2 agent ships).
+  assert.equal(rows.length, 15, `registry must hold exactly 15 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
+  assert.match(LIB, /'sensor_rw_canary' => \['label' => '[^']*\(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => null\]/,
+    'the 6.1b canary row must ship Windows-only with NO minimum until the b2 agent records one');
   // 6.1c: the governed-isolation capability ships in the registry (count moved 13 -> 14 in i1);
   // its min_version moved null -> 1.11.0 DELIBERATELY in the i2 PR — the build that ships the
   // capability is now the documented number, per the R3 doctrine (recorded, never invented).
