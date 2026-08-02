@@ -350,3 +350,34 @@ honest receipt). Lift is idempotent; no error theater.
 (drill-8 break-glass) remain open awaiting the founder's resolve clicks; both isolation actions
 remain `is_enabled=1` — toggle-back-off is the founder's recorded call either way. No `Milepost
 Isolation` group remains on 8WV-FRANKIE; the agent is 1.11.5 and healthy.
+
+## 6d. F1/F8 fix — production application record (2026-08-02 UTC)
+
+Branch `fix/isolation-audit-f1-f8` (head `3e9384b`) → PR **#215** → squash merge
+`4e83b2b20df3f896aac7286e957e34c8217c8d9e`. PR CI run **30736271088**: all 7 checks green
+(ci-gate, Repository guards, PHP lint, Windows agent build + assertion harness, Real-time
+backend tests, ShellCheck 0.11.0, Authenticode readiness). Pre-merge verification: repo guard
+`node --test tests/repo/phase6_1c_isolation.test.js` **11/11** locally (Node v24.15.0 — incl.
+the new F8 toggle-audit pin and the F1 audit-before-return ordering pin); `php -l` clean on
+both changed PHP files; hermetic suite **35/35** on EC2 — incl. rewritten test Y: a latched
+repeat must write exactly one audit row (`window_min=15 latched_repeat=1`) with no
+insert/enqueue/svc.
+
+**Deploy — surgical single-file, founder-approved 2026-08-02**, chosen deliberately to leave
+the in-flight SSO surface untouched: the SSO thread's `portal/lib/auth.php` +
+`2026-08-02_user_suite_subject.sql` migration landed on main via **#216–#218** but remain
+undeployed; that thread owns their deploy. Backup
+`config-backups/isolation.php.bak-20260802-f1f8`, then `portal/lib/isolation.php` →
+`/srv/8west/apps/milepost/current/lib/isolation.php` (owner `mpdeploy:www-data`, mode 640
+preserved). Post-deploy verification on the host: `php -l` clean on the deployed file; the
+deployed bytes contain the fix (3× `latched_repeat=1`); and the hermetic suite run **against
+the deployed bytes themselves** (the lib copied verbatim out of the live tree) — **35/35
+pass**.
+
+**Deploy-state honesty note:** `deploy-state/current.sha` remains `75f9159c…` (the last
+full-tree `deploy-production.yml` deploy, PR **#206**). The live tree is that SHA plus this one
+file; the next full-tree deploy run reconciles the record. No DB change, no agent change, no
+endpoint behavior change beyond F1's added audit row. F8 required no production code change at
+all — the toggle path was already correct (§6c F8); its fix is the repo-guard pin plus the
+standing rule: **governed toggles go through the UI/API, never SQL** — an out-of-band flip
+bypasses the ledger by definition.
