@@ -6,7 +6,8 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-08-02 — **Phase 6 security slices land: 6.1c governed host isolation COMPLETE
 end-to-end (founder-witnessed drills ALL PASS), 6.1a AV-posture sensor shipped, the Westy slices
-(6.0a–6.2c) live; the 8 West ID suite-SSO portal side merged pending its own deploy; 6.1b
+(6.0a–6.2c) live; the 8 West ID suite-SSO portal side merged and then DEPLOYED late 2026-08-02
+(founder-dispatched, evidence in the SSO bullet below — MC's side stays gated); 6.1b
 ransomware-canary implementation proposed as the next sprint (awaiting founder approval + the D1–D5
 review answers). v1.0 stays DECLARED (2026-07-20, below) — everything since is post-1.0 (v1.x)
 development.** Since the previous entry (2026-07-27):
@@ -41,12 +42,31 @@ development.** Since the previous entry (2026-07-27):
 - **Suite SSO (8 West ID → suite apps):** CLAIMS_CONTRACT_V1 ratified at rev 2 by both sides
   (#194/#195 portal draft + rev 2; #210 the 8 West ID ratification). Portal side merged: map users
   by immutable `sub` + audit every deny (#216), parity-review hardening (#217), refuse `readonly`
-  (#218). **Undeployed** — including migration `2026-08-02_user_suite_subject.sql`; the SSO thread
-  owns its deploy. Open with Mission Control: confirm `8west:tenant` present on every customer-role
-  token, tenant-slug stability, `sub` immutability; register the tile →
-  `https://mc.8westit.com/auth/suite`; provide the `mc-pilot` test identity.
-- **Production:** last full-tree protected deploy `75f9159c…` (#206) plus the surgical
-  `portal/lib/isolation.php` from `4e83b2b2…` (the deploy-state honesty note, spec §6d).
+  (#218). **DEPLOYED 2026-08-02** (superseding the "undeployed" wording earlier the same day):
+  founder-dispatched protected deploy run `30768137552` (audit run `30768067864` OK; three prior
+  dispatches `30767334647`/`30767520957`/`30767959369` failed and were retried) advanced production
+  full-tree to `0790a7788fbe5dc0ad5250d59959e7daf61317f5` at 21:33 UTC (receiver backup
+  `20260802T213332Z`; `deploy-state/current.sha` read directly). Verified against deployed bytes
+  2026-08-02: deployed `lib/auth.php` is byte-identical to the repo at `0790a778…` (SHA-256
+  `492db448…dcc00`), `suite_sso.enabled => true` in production `config.php`, and the hermetic
+  `suite_sso_email_test.php` passed **15/15 on the production PHP CLI against a copy of the
+  deployed `lib/`** (never the live tree — the suite swaps `config.php` while it runs).
+  `users.suite_subject` EXISTS in the production DB (varchar(64), UNIQUE, nullable — measured via
+  `SHOW COLUMNS`); **paper-trail gap:** no migration receipt or dated DB backup was found for its
+  application in `deploy-state/backups/` or `founder-backups/` (the two 2026-08-01 receipts are
+  both 6.1c) — the founder must confirm how/when it was applied and backfill the record.
+  The three Fable-side asks are now VERIFIED by direct read of the deployed 8 West ID code
+  (`/srv/8west/apps/ewid/current/lib/auth.php`): `8west:tenant` is emitted unconditionally on
+  every token; `sub` = `t{tenant_id}u{user_id}` (immutable numeric IDs); the tenant slug is
+  UNIQUE, keyed by immutable tenant id, and no ewid code path updates `tenants` after creation.
+  The Mission Control tile IS registered in the live ewid products registry →
+  `https://mc.8westit.com/auth/suite` (cookie `.8westit.com`, Secure, SameSite=Lax). Remaining,
+  all Mission-Control-side: `GET /auth/suite` returns 403 (still gated behind
+  `SUITE_SSO_ENABLED=false`); the `mc-pilot` test identity and the tile → dashboard → inbox →
+  judged-message walk happen when MC flips its flag — a coordinated act with Fable.
+- **Production:** full-tree at `0790a7788fbe5dc0ad5250d59959e7daf61317f5` (the 2026-08-02
+  21:33 UTC founder-dispatched protected deploy above, which includes the earlier surgical
+  `portal/lib/isolation.php` content from `4e83b2b2…` — spec §6d).
 
 **Previous entry (2026-07-27):** **Phase 4A.7–4A.9 deployed to production + the Phase 4A.8 assistant-approval
 migration applied** (PR #146 — approval coverage roll-up, assistant activation bound to the version-bound
