@@ -12,12 +12,21 @@ CREATE TABLE IF NOT EXISTS users (
   username      VARCHAR(64)  NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   full_name     VARCHAR(128) NOT NULL DEFAULT '',
+  -- Self-service password reset + suite SSO address sync
+  -- (migration 2026-07-22_user_email.sql; previously missing here — drift fix).
+  email         VARCHAR(190) NOT NULL DEFAULT '',
   role          ENUM('admin','tech') NOT NULL DEFAULT 'admin',
   is_active     TINYINT(1)   NOT NULL DEFAULT 1,
   created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   last_login_at DATETIME     NULL,
+  -- Immutable 8 West ID subject (migration 2026-08-02_user_suite_subject.sql).
+  -- The suite identifies a person by this, never by email: an address
+  -- changes, sub does not. NULL until the account first arrives through
+  -- 8 West ID.
+  suite_subject VARCHAR(64)  NULL DEFAULT NULL,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_users_username (username)
+  UNIQUE KEY uq_users_username (username),
+  UNIQUE KEY uq_users_suite_subject (suite_subject)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- --------------------------------------------------------

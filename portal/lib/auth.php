@@ -34,6 +34,73 @@ function suite_jwt_verify(string $token, string $secret, string $issuer): ?array
     return $payload;
 }
 
+/**
+ * Same verification as suite_jwt_verify(), but says WHY it refused.
+ *
+ * CLAIMS_CONTRACT_V1 §4.2 requires every deny to be audited, and a bare null
+ * cannot be audited usefully — "sign-in failed" reads identically whether the
+ * cookie was absent, forged, or simply stale. Returns [payload, null] on
+ * success, [null, reason] on failure. Reasons are fixed strings, safe to
+ * log: they name the check, never the claim values. suite_jwt_verify() keeps
+ * its existing contract for suite_sso_claims() and any other caller.
+ *
+ * @return array{0: array<string, mixed>|null, 1: string|null}
+ */
+function suite_jwt_verify_reason(string $token, string $secret, string $issuer): array
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) return [null, 'malformed_token'];
+    [$header, $body, $sig] = $parts;
+
+    $expected = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$body", $secret, true)), '+/', '-_'), '=');
+    if (!hash_equals($expected, $sig)) return [null, 'bad_signature'];
+
+    $payload = json_decode(suite_jwt_b64url_decode($body), true);
+    if (!is_array($payload)) return [null, 'bad_payload'];
+    if (($payload['iss'] ?? '') !== $issuer) return [null, 'wrong_issuer'];
+    if (($payload['exp'] ?? 0) < time()) return [null, 'expired_token'];
+    if (empty($payload['sub']) || empty($payload['email'])) return [null, 'missing_claims'];
+
+    return [$payload, null];
+}
+
+/**
+ * Audit a refused suite sign-in and fail closed (CLAIMS_CONTRACT_V1 §4.2:
+ * fail closed on every error shape, every deny audit-logged app-side).
+ *
+ * The visitor is told nothing specific — they land on the same login page as
+ * before — while the audit log names the check that failed: the reason code
+ * plus, once the signature has verified, the subject. Never claim payloads
+ * (tenant slugs, roles, addresses): an audit row should not become a place
+ * where claim data accumulates in plaintext. House style matches the
+ * existing 'login' / 'failed user=…' rows, IP recorded by audit().
+ */
+function suite_sso_refuse(string $reason, ?string $subject = null): bool
+{
+    audit(null, null, 'sso_deny', 'reason=' . $reason . ($subject !== null ? ' sub=' . $subject : ''));
+    return false;
+}
+
+/**
+ * True (once per request) when users.suite_subject exists. All SSO code
+ * TOLERATES the column being absent — pre-migration DBs fall back to the
+ * previous email/local-part behavior unchanged (same tolerance pattern as
+ * the 2026-07-22 users.email migration).
+ */
+function suite_sso_has_subject_column(): bool
+{
+    static $has = null;
+    if ($has === null) {
+        try {
+            db()->query('SELECT suite_subject FROM users LIMIT 0');
+            $has = true;
+        } catch (PDOException) {
+            $has = false;
+        }
+    }
+    return $has;
+}
+
 function session_start_secure(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) return;
@@ -118,14 +185,26 @@ function require_login(?string $returnTo = null): array
  * 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com).
  *
  * HARD-GATED on the DEFAULT-OFF 'suite_sso.enabled' kill-switch. When off,
- * the suite cookie is ignored entirely and nothing below runs.
+ * the suite cookie is ignored entirely and nothing below runs (intentional
+ * state, not a deny — nothing is logged).
  *
- * Users are matched by users.email first (the canonical, operator-set
- * mapping — lets an account keep a non-email username like 'seckcey' while
- * still resolving from the token), falling back to the suite convention of
- * username == email local-part. Unknown users are auto-provisioned from the
- * token's claims — 8 West ID is the master user list. Roles map:
- * owner/admin → admin; tech/readonly → tech. Agent token auth is untouched.
+ * Identity: users are mapped by the IMMUTABLE 8 West ID subject (sub =
+ * t{tenant}u{user}, CLAIMS_CONTRACT_V1 rev 2 §4.4), never by email. Accounts
+ * that predate suite entry are claimed once — users.email first (the
+ * canonical, operator-set mapping), then the local-part username fallback,
+ * restricted to rows with no subject yet — and backfilled, so every later
+ * sign-in goes through the subject. New users are auto-provisioned from the
+ * token's claims with the subject written at creation (8 West ID is the
+ * master user list). A changed address syncs onto the matched account
+ * instead of splitting one human into two.
+ *
+ * Audience (contract §4.3): Milepost is internal/operator-facing — staff
+ * roles only (owner/admin/tech/readonly). Customer roles are denied outright
+ * and logged as role_not_admitted; they belong to the customer-facing apps.
+ *
+ * Every refusal is audit-logged with a fixed reason code (suite_sso_refuse).
+ * Roles map: owner/admin → admin; tech/readonly → tech. Agent token auth is
+ * untouched.
  */
 
 /** SSO user mapping (pure): an explicit users.email match beats the local-part username row. */
@@ -136,30 +215,85 @@ function suite_sso_pick_user(?array $byEmail, ?array $byLocalPart): ?array
 
 function suite_sso_attempt(): bool
 {
-    $claims = suite_sso_claims();
-    if ($claims === null) return false;
-    if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) return false;
+    $sso = cfg('suite_sso', []);
+    if (!is_array($sso) || empty($sso['enabled'])) return false; // kill-switch: intentional, not a deny
+
+    $token = (string)($_COOKIE[(string)($sso['cookie_name'] ?? 'ewid_token')] ?? '');
+    if ($token === '') return suite_sso_refuse('no_cookie');
+
+    [$claims, $reason] = suite_jwt_verify_reason(
+        $token,
+        (string)($sso['sso_secret'] ?? ''),
+        (string)($sso['issuer'] ?? 'https://id.8westit.com')
+    );
+    if ($claims === null) return suite_sso_refuse($reason ?? 'token_rejected');
+
+    $subject = trim((string)$claims['sub']);
+
+    if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) {
+        return suite_sso_refuse('product_not_entitled', $subject);
+    }
+
+    // Staff roles only (contract §4.3) — deny customer roles outright, and
+    // fail closed on any role string the contract does not describe.
+    $suiteRole = (string)($claims['8west:role'] ?? '');
+    if (!in_array($suiteRole, ['owner', 'admin', 'tech', 'readonly'], true)) {
+        return suite_sso_refuse('role_not_admitted', $subject);
+    }
 
     $email = mb_strtolower(trim((string)($claims['email'] ?? '')));
     $local = strstr($email, '@', true);
-    if ($local === false || $local === '') return false;
+    if ($local === false || $local === '') return suite_sso_refuse('missing_claims', $subject);
 
-    // Canonical first: users.email (never match the '' default of unmigrated rows).
-    $byEmail = null;
-    if ($email !== '') {
-        $stmt = db()->prepare("SELECT * FROM users WHERE email <> '' AND email = ?");
-        $stmt->execute([$email]);
-        $byEmail = $stmt->fetch() ?: null;
+    $hasSubject = suite_sso_has_subject_column();
+
+    // Map by the immutable subject first: it never changes, so an email
+    // change cannot strand or split the account.
+    $user = null;
+    if ($hasSubject) {
+        $stmt = db()->prepare('SELECT * FROM users WHERE suite_subject = ?');
+        $stmt->execute([$subject]);
+        $user = $stmt->fetch() ?: null;
     }
-    // Fallback: username == email local-part (suite convention).
-    $stmt = db()->prepare('SELECT * FROM users WHERE username = ?');
-    $stmt->execute([mb_substr($local, 0, 64)]);
-    $byLocal = $stmt->fetch() ?: null;
-
-    $user = suite_sso_pick_user($byEmail, $byLocal);
 
     if (!$user) {
-        $role = in_array($claims['8west:role'] ?? '', ['owner', 'admin'], true) ? 'admin' : 'tech';
+        // One-time claim for accounts that predate suite entry: the existing
+        // email / local-part mapping, restricted to rows with no subject yet,
+        // then backfilled so every later sign-in goes through the subject.
+        $byEmail = null;
+        if ($email !== '') {
+            // Canonical first: users.email (never match the '' default of unmigrated rows).
+            $sql = "SELECT * FROM users WHERE email <> '' AND email = ?";
+            if ($hasSubject) $sql .= ' AND suite_subject IS NULL';
+            $stmt = db()->prepare($sql);
+            $stmt->execute([$email]);
+            $byEmail = $stmt->fetch() ?: null;
+        }
+        // Fallback: username == email local-part (suite convention).
+        $sql = 'SELECT * FROM users WHERE username = ?';
+        if ($hasSubject) $sql .= ' AND suite_subject IS NULL';
+        $stmt = db()->prepare($sql);
+        $stmt->execute([mb_substr($local, 0, 64)]);
+        $byLocal = $stmt->fetch() ?: null;
+
+        $user = suite_sso_pick_user($byEmail, $byLocal);
+
+        if ($user && $hasSubject) {
+            db()->prepare('UPDATE users SET suite_subject = ? WHERE id = ?')
+                ->execute([$subject, (int)$user['id']]);
+        }
+    }
+
+    if ($user) {
+        // Existing account: keep the address in step with 8 West ID, the
+        // master user list. Matching happens on the subject, so a changed
+        // email updates this record rather than minting a second account.
+        if ($email !== '' && mb_strtolower((string)($user['email'] ?? '')) !== $email) {
+            db()->prepare('UPDATE users SET email = ? WHERE id = ?')->execute([$email, (int)$user['id']]);
+        }
+    } else {
+        // Auto-provision from the master user list at id.8westit.com.
+        $role = in_array($suiteRole, ['owner', 'admin'], true) ? 'admin' : 'tech';
         $name = trim((string)($claims['name'] ?? $local));
         $username = mb_substr($local, 0, 64);
         // Keep the derived username unique if it collides with an unrelated account.
@@ -172,12 +306,21 @@ function suite_sso_attempt(): bool
             $candidate = mb_substr($username, 0, 60) . $suffix;
             $suffix++;
         }
-        $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email) VALUES (?, ?, ?, ?, ?)');
-        $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email]);
+        // The subject is written here, at creation — not left for the next
+        // sign-in to backfill. If the address changed in between, an
+        // email-only match would miss and mint a second account: the exact
+        // split this change exists to prevent.
+        if ($hasSubject) {
+            $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject]);
+        } else {
+            $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email) VALUES (?, ?, ?, ?, ?)');
+            $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email]);
+        }
         $user = ['id' => (int)db()->lastInsertId(), 'is_active' => 1];
     }
 
-    if (!(int)$user['is_active']) return false;
+    if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);
 
     session_start_secure();
     session_regenerate_id(true);
