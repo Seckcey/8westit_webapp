@@ -32,7 +32,18 @@ development.** Since the previous entry (2026-07-27):
   **b1 SHIPPED** (#222, merge `5ea274e…`, CI run 30772193230 green, founder-merged 2026-08-02):
   the sensor_rw_canary policy chain, the two ruled default rules, the D4 trip_open latch
   handshake, the capability row, Westy schema/vocabulary, hermetic suite (32) + the closed-world
-  SENSING-ONLY guard. Merged to main; rides the next protected deploy. Next: **b2 agent**.
+  SENSING-ONLY guard. Merged to main; rides the next protected deploy.
+  **b2 SHIPPED** (#223, squash `5090662c…`, PR CI run 30774552716 green, merged 2026-08-03 UTC
+  under the founder's standing merge authorization of 2026-08-02): agent **1.12.0** — RwCanary.cs
+  (per-device deterministic canary identities, the §4.4 read-hash-read trip rule, the D4 latch
+  with a portal-must-know race guard, count-only FileSystemWatcher velocity; canary map endpoint-
+  only), collector/Worker wiring on the 6.1a pattern, capability advertised (set 13 → 14) and the
+  registry minimum recorded null → 1.12.0 (R3 doctrine). Harness 360 → 391 ALL PASS; every moved
+  pin moved deliberately (ci.yml, 2.1/6.1a/6.1c/r3 guards, capabilities_test 35 → 36).
+  DEFAULT-OFF by omission end to end — no policy anywhere enables it, nothing is planted or
+  sampled. Remaining: signed 1.12.0 dogfood rollout (founder-executed, canary-first per the 1.3
+  doctrine) → **b3 founder-witnessed acceptance drills** (design §10) → any production policy
+  enable stays the founder's click after b3.
 - **6.1c governed host isolation COMPLETE** — design + founder rulings D1–D5 (#198), implementation
   spec (#199), **i1** portal chain (#200, merge `65d1ecf3…`; protected migration applied, run
   30676366079), **i2** agent 1.11.0 (#204, signed, dogfooded), **i3** founder-witnessed drills 1–9
