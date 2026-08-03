@@ -6,7 +6,8 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-08-02 — **Phase 6 security slices land: 6.1c governed host isolation COMPLETE
 end-to-end (founder-witnessed drills ALL PASS), 6.1a AV-posture sensor shipped, the Westy slices
-(6.0a–6.2c) live; the 8 West ID suite-SSO portal side merged pending its own deploy; 6.1b
+(6.0a–6.2c) live; the 8 West ID suite-SSO portal side merged and then DEPLOYED late 2026-08-02
+(founder-dispatched, evidence in the SSO bullet below — MC's side stays gated); 6.1b
 ransomware-canary implementation proposed as the next sprint (awaiting founder approval + the D1–D5
 review answers). v1.0 stays DECLARED (2026-07-20, below) — everything since is post-1.0 (v1.x)
 development.** Since the previous entry (2026-07-27):
@@ -24,29 +25,65 @@ development.** Since the previous entry (2026-07-27):
   automatic fixes + alert rules, born OFF (#193, #196/#197). UX sweep #163–#181.
 - **6.1a AV/EDR posture sensor SHIPPED, DEFAULT-OFF** (#185 spec, #186 implementation) — sensing
   only; the 2.1 chain walked end-to-end a second time.
-- **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). Implementation is
-  the proposed next sprint, parked pending founder approval and the design §9 review answers
-  (D1 placement/count, D2 velocity floor, D3 deferred signals, D4 trip latch, D5 deception naming).
+- **6.1b ransomware-canary DESIGN complete** (#187 — design + threat model only). **Implementation
+  APPROVED (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended"** — all five §9 review asks
+  adopt the recorded recommendations (ruling recorded in the design doc §9). Sprint shape
+  b1 portal chain → b2 agent → b3 founder-witnessed drills, the 6.1a/6.1c template.
+  **b1 SHIPPED** (#222, merge `5ea274e…`, CI run 30772193230 green, founder-merged 2026-08-02):
+  the sensor_rw_canary policy chain, the two ruled default rules, the D4 trip_open latch
+  handshake, the capability row, Westy schema/vocabulary, hermetic suite (32) + the closed-world
+  SENSING-ONLY guard. Merged to main; rides the next protected deploy. Next: **b2 agent**.
 - **6.1c governed host isolation COMPLETE** — design + founder rulings D1–D5 (#198), implementation
   spec (#199), **i1** portal chain (#200, merge `65d1ecf3…`; protected migration applied, run
   30676366079), **i2** agent 1.11.0 (#204, signed, dogfooded), **i3** founder-witnessed drills 1–9
   **ALL PASS** (#214) after the six-take remediation saga (agents 1.11.1–1.11.5, #207–#213 — the
   take-5 stranding and its never-strand-again repairs are recorded in the spec §6a). Findings
   **F1+F8** fixed in #215 (merge `4e83b2b2…`; surgical single-file deploy 2026-08-02, record §6d via
-  #219). Agent fleet: **1.11.5** on both dogfood devices. **Founder items open:** resolve alerts
-  188/191; the recorded toggle-off call on the two isolation actions (currently `is_enabled=1`);
-  the **F3** decision (pre-existing flows — RustDesk/Tailscale — survive isolation: keep as the
-  remediation channel or sever on isolate); the **i5** backlog finding (the updater never surfaces
-  persistent MSI-engine failures).
+  #219). Agent fleet: **1.11.5** on both dogfood devices. **Founder items open:** the recorded toggle-off
+  call on the two isolation actions (currently `is_enabled=1`); the **i5** backlog finding (the
+  updater never surfaces persistent MSI-engine failures). **Alerts 188/191 RESOLVED** (founder,
+  2026-08-02). The **F3** decision is RESOLVED (Frankie, 2026-08-02): keep
+  the repair tunnel — pre-existing RustDesk/Tailscale flows surviving isolation are the intended
+  remediation channel (spec §6c). Isolation fleet state verified 2026-08-02: **zero agents
+  `isolated=1`**.
 - **Suite SSO (8 West ID → suite apps):** CLAIMS_CONTRACT_V1 ratified at rev 2 by both sides
   (#194/#195 portal draft + rev 2; #210 the 8 West ID ratification). Portal side merged: map users
   by immutable `sub` + audit every deny (#216), parity-review hardening (#217), refuse `readonly`
-  (#218). **Undeployed** — including migration `2026-08-02_user_suite_subject.sql`; the SSO thread
-  owns its deploy. Open with Mission Control: confirm `8west:tenant` present on every customer-role
-  token, tenant-slug stability, `sub` immutability; register the tile →
-  `https://mc.8westit.com/auth/suite`; provide the `mc-pilot` test identity.
-- **Production:** last full-tree protected deploy `75f9159c…` (#206) plus the surgical
-  `portal/lib/isolation.php` from `4e83b2b2…` (the deploy-state honesty note, spec §6d).
+  (#218). **DEPLOYED 2026-08-02** (superseding the "undeployed" wording earlier the same day):
+  founder-dispatched protected deploy run `30768137552` (audit run `30768067864` OK; three prior
+  dispatches `30767334647`/`30767520957`/`30767959369` failed and were retried) advanced production
+  full-tree to `0790a7788fbe5dc0ad5250d59959e7daf61317f5` at 21:33 UTC (receiver backup
+  `20260802T213332Z`; `deploy-state/current.sha` read directly). Verified against deployed bytes
+  2026-08-02: deployed `lib/auth.php` is byte-identical to the repo at `0790a778…` (SHA-256
+  `492db448…dcc00`), `suite_sso.enabled => true` in production `config.php`, and the hermetic
+  `suite_sso_email_test.php` passed **15/15 on the production PHP CLI against a copy of the
+  deployed `lib/`** (never the live tree — the suite swaps `config.php` while it runs).
+  `users.suite_subject` EXISTS in the production DB (varchar(64), UNIQUE, nullable — measured via
+  `SHOW COLUMNS`); **paper-trail gap:** no migration receipt or dated DB backup was found for its
+  application in `deploy-state/backups/` or `founder-backups/` (the two 2026-08-01 receipts are
+  both 6.1c) — the founder must confirm how/when it was applied and backfill the record.
+  The three Fable-side asks are now VERIFIED by direct read of the deployed 8 West ID code
+  (`/srv/8west/apps/ewid/current/lib/auth.php`): `8west:tenant` is emitted unconditionally on
+  every token; `sub` = `t{tenant_id}u{user_id}` (immutable numeric IDs); the tenant slug is
+  UNIQUE, keyed by immutable tenant id, and no ewid code path updates `tenants` after creation.
+  The Mission Control tile IS registered in the live ewid products registry →
+  `https://mc.8westit.com/auth/suite` (cookie `.8westit.com`, Secure, SameSite=Lax).
+  **Mission Control's side is LIVE too** (Fable, 2026-08-02, verified): its disabled path is
+  `abort(404)`, so the 403 that `GET /auth/suite` returns without a valid `ewid_token` cookie is
+  the fail-closed deny of an ENABLED endpoint, not a kill-switch (`/up` → 200; cookieless and
+  garbage-cookie probes both 403). The founder walked tile → dashboard live. The `mc-pilot`
+  identity exists and was verified in the ewid DB: user 5, `client_owner`, tenant 2 = `mc-pilot`,
+  all four products granted. Milepost's boundary verified against the deployed bytes: customer
+  roles (incl. `client_owner`) are refused at SSO with `role_not_admitted` — no customer login
+  can land in Milepost even though the pilot tenant carries the `milepost` product grant.
+  **The pilot walk is DONE and the SSO thread is CLOSED** (founder confirmation, Frankie,
+  2026-08-02): the tile → dashboard → inbox connect → judged-message walk was completed with
+  Mission Control's side live. Suite SSO (8 West ID → the suite apps) is COMPLETE across both
+  products; the only loose end carried forward is the `users.suite_subject` receipt backfill
+  noted above.
+- **Production:** full-tree at `0790a7788fbe5dc0ad5250d59959e7daf61317f5` (the 2026-08-02
+  21:33 UTC founder-dispatched protected deploy above, which includes the earlier surgical
+  `portal/lib/isolation.php` content from `4e83b2b2…` — spec §6d).
 
 **Previous entry (2026-07-27):** **Phase 4A.7–4A.9 deployed to production + the Phase 4A.8 assistant-approval
 migration applied** (PR #146 — approval coverage roll-up, assistant activation bound to the version-bound

@@ -329,6 +329,10 @@ honest receipt). Lift is idempotent; no error theater.
   flows were fully blocked (probes: `example.com:443` false, WebRequest failed). Decision point
   for the founder: keep as the remediation channel (current behavior) or sever on isolate (hard
   containment). Documented, not changed.
+  **RESOLVED — founder ruling (Frankie, 2026-08-02): keep the repair tunnel.** Pre-existing
+  RustDesk/Tailscale flows surviving isolation is the intended remediation channel ("the entire
+  best part of that feature"), not a gap. Current behavior stands; no code change. Any future
+  hard-containment mode would be a separate, founder-approved slice.
 - **F4 — lift on a non-isolated host is a no-op.** Recorded above; no action.
 - **F5 — hosts-file blackhole does not silence the agent.** Keep-alive connection pooling +
   the system resolver cache let polling survive a hosts override; process-scoped firewall rules
