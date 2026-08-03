@@ -159,8 +159,8 @@ check(alert_metric_unit('rw_write_velocity') === ' writes/min'
 $reg = mp_capabilities_registry();
 check(isset($reg['sensor_rw_canary'])
       && $reg['sensor_rw_canary']['platforms'] === ['windows']
-      && $reg['sensor_rw_canary']['min_version'] === null,
-      'E1 the 6.1b sensor row exists Windows-only with NO minimum yet (recorded at b2 ship)');
+      && $reg['sensor_rw_canary']['min_version'] === '1.12.0',
+      'E1 the 6.1b sensor row records its 1.12.0 minimum, Windows-only (pin moved null -> 1.12.0 at b2 ship)');
 
 /* ── F. the key is AGENT-FACING (etag behavior) ─────────────────────────────────────── */
 check(policy_agent_etag(['sensor_rw_canary' => ['enabled' => true, 'interval_minutes' => 5]]) !== policy_agent_etag([]),

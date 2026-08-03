@@ -50,21 +50,21 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 15 rows, the planned 6.1 sensor, exactly 4 recorded minimums', () => {
+test('the registry is the closed universe: 15 rows, the planned 6.1 sensor, exactly 5 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
-  // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary, min_version null until the b2 agent ships).
+  // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   assert.equal(rows.length, 15, `registry must hold exactly 15 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
-  assert.match(LIB, /'sensor_rw_canary' => \['label' => '[^']*\(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => null\]/,
-    'the 6.1b canary row must ship Windows-only with NO minimum until the b2 agent records one');
+  assert.match(LIB, /'sensor_rw_canary' => \['label' => '[^']*\(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => '1\.12\.0'\]/,
+    'the 6.1b canary row records its 1.12.0 minimum (moved null -> 1.12.0 DELIBERATELY in the b2 PR)');
   // 6.1c: the governed-isolation capability ships in the registry (count moved 13 -> 14 in i1);
   // its min_version moved null -> 1.11.0 DELIBERATELY in the i2 PR — the build that ships the
   // capability is now the documented number, per the R3 doctrine (recorded, never invented).
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 4, `exactly the four code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 5, `exactly the five code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
     'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
   assert.match(LIB, /'lan_scan'\s+=> \[[^\n]*'min_version' => '1\.7\.0'/,
@@ -145,9 +145,9 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.11\.5<\/Version>/, 'the capability-advertising build is 1.11.5 (moved 1.11.3 -> 1.11.4 -> 1.11.5 with the 6.1c i5 take-six repair, deliberately)');
+  assert.match(CSPROJ, /<Version>1\.12\.0<\/Version>/, 'the capability-advertising build is 1.12.0 (moved 1.11.5 -> 1.12.0 with 6.1b b2, deliberately)');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 13/, 'the harness must pin the 13-key set (12 + action_host_isolate)');
+  assert.match(HARNESS, /caps\.Length == 14/, 'the harness must pin the 14-key set (13 + sensor_rw_canary)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

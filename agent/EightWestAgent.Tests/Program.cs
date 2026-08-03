@@ -434,6 +434,75 @@ namespace EightWest.Agent.Tests
             Assert(avOff.Any(kv => kv.Key == "av_rtp_enabled" && kv.Value == 0.0),
                 "a REAL off reading reports 0 (the alert path) — off is data, never silence");
 
+            Console.WriteLine("== Phase 6.1b RwCanary: directive, identity plan, trip rule, latch, velocity (pure) ==");
+            Assert(!RwCanary.ParseDirective(null).Enabled, "absent rw directive disables the sensor (DEFAULT-OFF by omission)");
+            Assert(!RwCanary.ParseDirective("enabled").Enabled, "a non-object rw directive fails closed to disabled");
+            Assert(!RwCanary.ParseDirective(new Dictionary<string, object> { ["enabled"] = false }).Enabled,
+                "an explicit disabled rw directive stays disabled");
+            var rwOn = RwCanary.ParseDirective(new Dictionary<string, object> { ["enabled"] = true });
+            Assert(rwOn.Enabled && rwOn.IntervalMinutes == RwCanary.DefaultIntervalMinutes && !rwOn.TripOpen,
+                "enabled with no extras: 5-minute default, trip_open false");
+            Assert(RwCanary.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 0 }).IntervalMinutes == 1,
+                "rw interval clamps up to 1");
+            Assert(RwCanary.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 500 }).IntervalMinutes == 60,
+                "rw interval clamps down to 60");
+            Assert(RwCanary.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["trip_open"] = true }).TripOpen,
+                "trip_open rides the directive (the D4 latch handshake)");
+            Assert(!RwCanary.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["trip_open"] = "yes" }).TripOpen,
+                "a non-bool trip_open fails closed to false (can delay a re-plant, never cause one)");
+
+            var namesA = RwCanary.PlanNames("device-A", "C:", 0, RwCanary.CanariesPerVolume);
+            var namesA2 = RwCanary.PlanNames("device-A", "C:", 0, RwCanary.CanariesPerVolume);
+            var namesB = RwCanary.PlanNames("device-B", "C:", 0, RwCanary.CanariesPerVolume);
+            var namesG1 = RwCanary.PlanNames("device-A", "C:", 1, RwCanary.CanariesPerVolume);
+            Assert(namesA.Count == 5, "D1 ruled: exactly 5 canaries planned per volume");
+            Assert(string.Join("|", namesA) == string.Join("|", namesA2),
+                "the name plan is deterministic for one device+volume+generation (re-plant resume-safe)");
+            Assert(string.Join("|", namesA) != string.Join("|", namesB),
+                "two devices draw different names (no global skip-list by construction)");
+            Assert(string.Join("|", namesA) != string.Join("|", namesG1),
+                "a new generation draws NEW identities (release re-plant, design §7)");
+            Assert(namesA.Distinct(StringComparer.OrdinalIgnoreCase).Count() == namesA.Count,
+                "names within one volume are unique");
+            Assert(namesA.All(n => n.EndsWith(".docx") || n.EndsWith(".xlsx") || n.EndsWith(".txt") || n.EndsWith(".pdf")),
+                "extensions are the formats encryptors prioritize (§4.2)");
+            var sz = RwCanary.PlanSizeBytes("device-A", "C:", 0, 0);
+            Assert(sz >= RwCanary.MinSizeBytes && sz <= RwCanary.MaxSizeBytes,
+                "planned size sits in the 1–64 KB band (tiny files are a skip heuristic)");
+
+            Assert(RwCanary.DecideTrip(false, "aa", null, null, false, false, false),
+                "a missing canary is a trip (deleted/renamed/replaced)");
+            Assert(RwCanary.DecideTrip(true, "aa", "aa", "aa", true, false, false),
+                "a canary turned Hidden is a trip (mid-pass attribute tell)");
+            Assert(RwCanary.DecideTrip(true, "aa", "bb", "bb", false, false, false),
+                "a confirmed content change is a trip (read-hash-read agreed)");
+            Assert(!RwCanary.DecideTrip(true, "aa", "bb", "cc", false, false, false),
+                "disagreeing reads are a torn observation — re-check next pass, no trip");
+            Assert(!RwCanary.DecideTrip(true, "aa", null, null, false, false, false),
+                "an unreadable-but-present canary alone is NOT a trip (no 3am page on our own I/O error)");
+            Assert(!RwCanary.DecideTrip(true, "aa", "AA", "aa", false, false, false),
+                "hash comparison is case-insensitive (hex casing never trips)");
+
+            bool replant;
+            Assert(RwCanary.NextLatchState(RwCanary.LatchState.None, true, false, out replant) == RwCanary.LatchState.Tripped && !replant,
+                "a fresh trip latches (None -> Tripped)");
+            Assert(RwCanary.NextLatchState(RwCanary.LatchState.Tripped, false, false, out replant) == RwCanary.LatchState.Tripped && !replant,
+                "trip_open=false CANNOT release an unacknowledged trip (the race guard: portal may not know yet)");
+            Assert(RwCanary.NextLatchState(RwCanary.LatchState.Tripped, false, true, out replant) == RwCanary.LatchState.Acked && !replant,
+                "seeing trip_open=true acknowledges: the portal provably knows");
+            Assert(RwCanary.NextLatchState(RwCanary.LatchState.Acked, false, true, out replant) == RwCanary.LatchState.Acked && !replant,
+                "the latch holds while the alert stays open (no auto-resolve, D4)");
+            Assert(RwCanary.NextLatchState(RwCanary.LatchState.Acked, false, false, out replant) == RwCanary.LatchState.None && replant,
+                "resolution releases the latch and triggers the re-plant — strictly after the human resolved");
+            Assert(RwCanary.LatchReportsTripped(RwCanary.LatchState.Tripped)
+                && RwCanary.LatchReportsTripped(RwCanary.LatchState.Acked)
+                && !RwCanary.LatchReportsTripped(RwCanary.LatchState.None),
+                "the metric reports 1 exactly while the latch holds");
+
+            Assert(RwCanary.VelocityPerMinute(400, 120) == 200.0, "400 events over 2 minutes folds to 200/min");
+            Assert(RwCanary.VelocityPerMinute(10, 10) == null, "a too-short window yields NO rate (never a fabricated spike)");
+            Assert(RwCanary.VelocityPerMinute(-1, 120) == null, "a negative count yields no rate (fail closed)");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");
@@ -753,7 +822,7 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 13, "exactly 13 capabilities advertised (12 + action_host_isolate, 6.1c i2)");
+            Assert(caps.Length == 14, "exactly 14 capabilities advertised (13 + sensor_rw_canary, 6.1b b2)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -766,6 +835,8 @@ namespace EightWest.Agent.Tests
                 "the shipped 6.1a sensor is advertised (1.10.0+)");
             Assert(caps.Contains("action_host_isolate"),
                 "the shipped 6.1c i2 governed-isolation capability is advertised (1.11.0+)");
+            Assert(caps.Contains("sensor_rw_canary"),
+                "the shipped 6.1b b2 ransomware-canary sensor is advertised (1.12.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 

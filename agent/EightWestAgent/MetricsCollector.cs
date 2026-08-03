@@ -77,6 +77,35 @@ namespace EightWest.Agent
             }
         }
 
+        // Phase 6.1b: ransomware canary + write-velocity (SENSING ONLY). The heartbeat
+        // "sensor_rw_canary" directive toggles it; the canary pass (plant-once + verify + latch +
+        // velocity fold) runs at most once per directive interval and its samples replay into
+        // every frame — the exact _avPosture pattern. trip_open rides the directive (D4 latch
+        // handshake) and is re-applied every heartbeat. Disabled => watchers torn down, cache
+        // cleared, zero rw_* samples (DEFAULT-OFF by omission).
+        private volatile bool _rwCanaryEnabled;
+        private volatile int _rwCanaryIntervalMin = RwCanary.DefaultIntervalMinutes;
+        private volatile bool _rwCanaryTripOpen;
+        private volatile string _rwCanarySeed = "";
+        private volatile List<KeyValuePair<string, KeyValuePair<string, double>>> _rwCanaryCache =
+            new List<KeyValuePair<string, KeyValuePair<string, double>>>();
+        private DateTime _rwCanaryNextAt = DateTime.MinValue;
+
+        /// <summary>Apply the heartbeat rw-canary directive (absent/disabled = sample nothing).</summary>
+        public void SetRwCanary(bool enabled, int intervalMinutes, bool tripOpen, string deviceSeed)
+        {
+            _rwCanaryEnabled = enabled;
+            _rwCanaryIntervalMin = intervalMinutes > 0 ? intervalMinutes : RwCanary.DefaultIntervalMinutes;
+            _rwCanaryTripOpen = tripOpen;
+            _rwCanarySeed = deviceSeed ?? "";
+            if (!enabled)
+            {
+                RwCanary.Disable();
+                _rwCanaryCache = new List<KeyValuePair<string, KeyValuePair<string, double>>>();
+                _rwCanaryNextAt = DateTime.MinValue;
+            }
+        }
+
         public MetricsCollector()
         {
             try
@@ -102,6 +131,7 @@ namespace EightWest.Agent
             AddHealthSeries(series);
             AddServiceSeries(series);
             AddAvPostureSeries(series);
+            AddRwCanarySeries(series);
 
             return new Dictionary<string, object>
             {
@@ -356,6 +386,27 @@ namespace EightWest.Agent
             }
             foreach (var kv in _avPostureCache)
                 Add(series, kv.Key, AvPosture.DefenderInstance, kv.Value);
+        }
+
+        // Phase 6.1b: ransomware canary + write-velocity (SENSING ONLY). Runs the canary pass at
+        // the directive cadence and replays its samples into every frame. RwCanary.SamplePass()
+        // never throws and may return fewer samples than volumes (no velocity rate on a too-short
+        // window; no canaries on a volume with no user trees — honest blanks, never fabricated).
+        // The volume root rides the metric INSTANCE label ("C:") — never a file path.
+        private void AddRwCanarySeries(List<Dictionary<string, object>> series)
+        {
+            if (!_rwCanaryEnabled) return;
+            var now = DateTime.UtcNow;
+            if (now >= _rwCanaryNextAt)
+            {
+                string stateDir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "8WestIT", "Agent");
+                _rwCanaryCache = RwCanary.SamplePass(_rwCanaryTripOpen, _rwCanarySeed, stateDir);
+                _rwCanaryNextAt = now.AddMinutes(_rwCanaryIntervalMin);
+            }
+            foreach (var kv in _rwCanaryCache)
+                Add(series, kv.Key, kv.Value.Key, kv.Value.Value);
         }
 
         private static long SampleUptimeSecs()

@@ -62,6 +62,7 @@ namespace EightWest.Agent
         // heartbeat directive (SENSING ONLY). Overwritten every cycle; absent/disabled = sample
         // nothing. Kept as a field so a collector created after the directive still gets it.
         private AvPosture.Directive _avDirective = new AvPosture.Directive();
+        private RwCanary.Directive _rwDirective = new RwCanary.Directive();   // 6.1b (SENSING ONLY)
 
         // --- Third-party app patching (Phase 3, winget) --- advertised by the "winget" directive.
         private DateTime _lastWingetScan = DateTime.MinValue;
@@ -206,6 +207,8 @@ namespace EightWest.Agent
                 _metrics = new MetricsCollector();
                 _metrics.SetWatchedServices(_watchedServices);   // apply any directive that arrived first
                 _metrics.SetAvPosture(_avDirective.Enabled, _avDirective.IntervalMinutes); // 6.1a: same
+                _metrics.SetRwCanary(_rwDirective.Enabled, _rwDirective.IntervalMinutes,
+                                     _rwDirective.TripOpen, _state.AgentUid);              // 6.1b: same
                 _rt = new RealtimeClient(
                     url,
                     () => _state.AuthToken,
@@ -493,6 +496,15 @@ namespace EightWest.Agent
                 resp.ContainsKey("sensor_av_posture") ? resp["sensor_av_posture"] : null);
             _metrics?.SetAvPosture(_avDirective.Enabled, _avDirective.IntervalMinutes);
 
+            // Phase 6.1b: "sensor_rw_canary" directive — ransomware canary + write-velocity
+            // (SENSING ONLY). Overwritten every cycle (absent => disabled => watchers torn down),
+            // so removing the policy stops all sensing within one heartbeat. trip_open is the D4
+            // latch handshake: re-plant strictly follows the operator resolving the trip alert.
+            _rwDirective = RwCanary.ParseDirective(
+                resp.ContainsKey("sensor_rw_canary") ? resp["sensor_rw_canary"] : null);
+            _metrics?.SetRwCanary(_rwDirective.Enabled, _rwDirective.IntervalMinutes,
+                                  _rwDirective.TripOpen, _state.AgentUid);
+
             return (int)Num(resp, "pending_jobs", 0);
         }
 
@@ -522,6 +534,7 @@ namespace EightWest.Agent
             "realtime_ws",
             "sensor_av_posture",
             "action_host_isolate",
+            "sensor_rw_canary",
         };
 
         /// <summary>
