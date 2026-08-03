@@ -80,8 +80,8 @@ test('the ruled default rules ship exactly (D2/D4): one zero-sustain trip, criti
     assert.ok(ALERTS.includes(label), `alert label missing: ${label}`);
   }
   assert.match(ALERTS, /'rw_write_velocity' => ' writes\/min'/, 'velocity renders in writes/min');
-  assert.match(CAPS, /'sensor_rw_canary' => \['label' => 'Ransomware canary sensor \(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => null\]/,
-    'the capability row ships Windows-only with NO minimum until the b2 agent records one');
+  assert.match(CAPS, /'sensor_rw_canary' => \['label' => 'Ransomware canary sensor \(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => '1\.12\.0'\]/,
+    'the capability row records the 1.12.0 minimum, Windows-only (moved null -> 1.12.0 at b2 ship)');
 });
 
 test('the trip latch handshake (D4): the heartbeat rides trip_open so re-plant waits for resolution', () => {
@@ -103,6 +103,7 @@ test('SENSING ONLY, closed world: the rw_* surface exists only in the allowliste
     'portal/tests/policy_admin_test.php',   // the D-section lockstep sample (authoring, not response wiring)
     'portal/lib/westy.php',                 // the 6.2c alert-rule metric vocabulary (drafts born OFF — alerting, not response wiring)
     'portal/tests/westy_drafts_test.php',   // the 6.2c vocabulary pin (moved deliberately with this slice)
+    'portal/tests/capabilities_test.php',   // the A5b registry-minimum pin (b2 recorded 1.12.0)
   ]);
   const hits = [];
   const walk = (dir) => {
@@ -123,19 +124,43 @@ test('SENSING ONLY, closed world: the rw_* surface exists only in the allowliste
     'b1 ships NO schema — the canary map lives only on the endpoint, never in the portal');
 });
 
-test('no agent code ships in b1 (the b2 PR moves this pin deliberately)', () => {
-  for (const rel of ['agent/EightWestAgent', 'agent-mac']) {
-    const walk = (dir) => {
-      for (const e of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
-        const p = `${dir}/${e.name}`;
-        if (e.isDirectory()) { if (!/bin|obj|dist/.test(e.name)) walk(p); continue; }
-        if (!/\.(cs|go|csproj)$/.test(e.name)) continue;
-        assert.ok(!/rw_canary|sensor_rw_canary/.test(fs.readFileSync(path.join(REPO_ROOT, p), 'utf8')),
-          `${p} must not reference the 6.1b sensor yet — the agent ships in b2, signed and dogfooded`);
-      }
-    };
-    walk(rel);
+test('the b2 agent sensor is sensing-only, fails closed, and stays inside its own map', () => {
+  // Pin moved deliberately in b2 (this test replaced the b1 "no agent code" pin).
+  const RW = readN('agent/EightWestAgent/RwCanary.cs');
+  const WORKER = readN('agent/EightWestAgent/Worker.cs');
+  const COLLECTOR = readN('agent/EightWestAgent/MetricsCollector.cs');
+  for (const sig of ['public static Directive ParseDirective(object raw)',
+    'public static List<string> PlanNames(', 'public static int PlanSizeBytes(',
+    'public static bool DecideTrip(', 'public static LatchState NextLatchState(',
+    'public static double? VelocityPerMinute(']) {
+    assert.ok(RW.includes(sig), `RwCanary missing pure seam: ${sig}`);
   }
+  // SENSING ONLY (design §8): no process control, no firewall API, no registry, no kernel/USN/ETW,
+  // no network calls, no shelling out. Pinned on CODE (comments narrate the doctrine).
+  const RWCODE = RW.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const forbidden of [/Process\.Start/, /Kill\(/, /INetFw/, /netsh/i, /Registry/, /HttpWebRequest/,
+    /WebClient/, /HttpClient/, /DeviceIoControl/, /FSCTL/, /UsnJournal/i, /EventTrace/i, /advapi/i]) {
+    assert.doesNotMatch(RWCODE, forbidden, `RwCanary.cs code must not match ${forbidden} — SENSING ONLY`);
+  }
+  // Only its OWN files: every File.Delete/WriteAllBytes call sites live inside plant/replant, and
+  // reads target c.Path from its own map — pinned by requiring the never-overwrite guard verbatim.
+  assert.ok(RW.includes('if (File.Exists(path)) continue;  // NEVER overwrite a file we did not plant'),
+    'the plant path must keep the never-overwrite guard');
+  // Metric closed world in the agent: exactly the two spec keys, and count-only watcher handlers.
+  const keys = [...new Set((RW.match(/"(rw_[a-z_]+)"/g) || []))].sort();
+  assert.deepEqual(keys, ['"rw_canary_tripped"', '"rw_write_velocity"'].sort(),
+    'exactly the spec\'s two metric keys exist — no invented metrics');
+  assert.match(RW, /Interlocked\.Increment\(ref vs\.EventCount\)/,
+    'watcher handlers count events only — the COUNT rides up, never a path');
+  // Worker wiring: parse every heartbeat, apply to the collector, advertise the capability.
+  assert.match(WORKER, /_rwDirective = RwCanary\.ParseDirective\(\s*resp\.ContainsKey\("sensor_rw_canary"\)/,
+    'the heartbeat cycle parses the directive (absent => disabled, overwritten every cycle)');
+  assert.match(WORKER, /"sensor_rw_canary",/, 'the advertised capability set carries the 6.1b sensor');
+  assert.match(COLLECTOR, /if \(!_rwCanaryEnabled\) return;/, 'disabled => zero rw_* samples');
+  assert.match(COLLECTOR, /RwCanary\.SamplePass\(/, 'the pass runs only on the directive cadence');
+  // The Mac agent stays untouched (6.1b is Windows-only).
+  assert.ok(!readN('agent-mac/portal.go').includes('rw_canary') && !readN('agent-mac/main.go').includes('rw_canary'),
+    'no rw_canary surface on the Mac agent');
 });
 
 test('CI runs the hermetic suite and the ruled design doc ships', () => {

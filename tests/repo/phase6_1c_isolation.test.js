@@ -270,7 +270,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.11\.5<\/Version>/, 'the i5 take-six repair build is 1.11.5 (moved 1.11.3 -> 1.11.4 -> 1.11.5 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
+  assert.match(CSPROJ, /<Version>1\.12\.0<\/Version>/, 'the build is 1.12.0 (moved 1.11.5 -> 1.12.0 with 6.1b b2 deliberately; the registry minimum stays 1.11.0 — the capability shipped there)');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
@@ -311,7 +311,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
   assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
   assert.match(STATE, /public string IsolationCapturedOutbound \{ get; set; \} = "";/, 'the captured profile actions persist (i5 — restorable after any crash)');
-  assert.match(HARNESS, /caps\.Length == 13/, 'the harness pins the 13-key advertised set');
+  assert.match(HARNESS, /caps\.Length == 14/, 'the harness pins the 14-key advertised set (13 -> 14 with 6.1b b2, deliberate)');
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');
   assert.match(HARNESS, /IsolationManager\.AllowlistChanged\(/, 'the harness exercises the re-resolve differ');

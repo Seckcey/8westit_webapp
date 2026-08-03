@@ -49,10 +49,11 @@ function mp_capabilities_registry(): array
         // exercised from day one (the kickoff acceptance: a capability zero agents support displays
         // honestly rather than being hidden).
         'sensor_script_signals' => ['label' => 'Script-signal sensor (6.1, planned)', 'platforms' => ['windows', 'mac'], 'min_version' => null],
-        // Phase 6.1b ransomware canary + write-velocity sensing (b1 portal chain). No agent
-        // advertises it yet — the zero-support honesty path displays from day one; the minimum
-        // version is recorded here when the b2 agent ships the sampler, per the R3 doctrine.
-        'sensor_rw_canary' => ['label' => 'Ransomware canary sensor (6.1b)', 'platforms' => ['windows'], 'min_version' => null],
+        // Phase 6.1b ransomware canary + write-velocity sensing. 1.12.0 = the first agent build
+        // shipping the sampler (Worker.AdvertisedCapabilities + RwCanary.cs) — the minimum is
+        // recorded where the codebase documents it, per the R3 doctrine (min moved null -> 1.12.0
+        // DELIBERATELY in the b2 PR, the exact 6.1c i2 shape).
+        'sensor_rw_canary' => ['label' => 'Ransomware canary sensor (6.1b)', 'platforms' => ['windows'], 'min_version' => '1.12.0'],
         // Phase 6.1c governed host isolation (i2 agent ships it in 1.11.0 — Worker.AdvertisedCapabilities
         // + IsolationManager.cs; the minimum is recorded where the codebase documents it, per doctrine).
         // Zero-support displays honestly pre-rollout, and tool_invoke refuses dispatch to agents that
