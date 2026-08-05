@@ -218,6 +218,20 @@ until someone tries to enroll a device.
 > `F9124513AF8ACB2B200666A2EDF551F6AC4E494B`. **Self-update was never affected** — it pins `sha256`
 > (see `agent_update_pin()` / `resolve_agent_update()`), not the thumbprint.
 
+> **VERIFICATION (2026-08-05, dry run — full install deferred by founder decision).** A fresh
+> deployment link (kid=37) was generated in the live portal and the bootstrap's verification
+> sequence was replayed from a real endpoint over the ticket-authenticated path, stopping short of
+> `msiexec`: the manifest emitted `allowed_thumbprints = [F9124513…]` / publisher
+> `"8 West Ventures, LLC"` / `required: true`; the served artifact measured the exact manifest
+> byte count (24,477,696) and SHA-256 (`9393d693…`, equal to the config pin), and
+> `Get-AuthenticodeSignature` returned **Valid** with signer `CN="8 West Ventures, LLC"` and leaf
+> thumbprint `F9124513…` ∈ the allow-list (RFC3161-timestamped). Every gate the FINDING broke now
+> passes. The `msiexec` install + enroll POST — which the defect never touched — were not
+> exercised (no never-enrolled Windows machine was available; a dogfood uninstall/reinstall would
+> resume its saved `state.json` identity rather than enroll fresh, so it would not have proven the
+> path either). **The first real enrollment of a never-enrolled Windows machine completes this
+> record — capture its bootstrap output when it happens.**
+
 **Required steps for every agent release** (all four move together — the artifacts, the two hash
 pins, and the thumbprint are one atomic change):
 
