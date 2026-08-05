@@ -4,6 +4,13 @@
 and they are serious enough that 6.1b must NOT be enabled beyond this drill device until they are
 fixed.**
 
+> **Follow-up: a FOURTH defect (F4, SEVERE) was found while scoping the fix slice** — the velocity
+> watchers set no `InternalBufferSize` and subscribe no `Error` handler, so buffer overflow silently
+> drops events during a storm (false-negative bias, worst exactly when it matters). The b3 velocity
+> drill could not have caught it: any count above the floor still fires. Scope, the corrected
+> `alert_lookup_rule()` naming for F3's mechanism, and the founder rulings that govern the fixes are
+> in [`PHASE_6_1B_B4_FIX_SLICE.md`](PHASE_6_1B_B4_FIX_SLICE.md).
+
 Drills run 2026-08-05 09:01–09:25 UTC against production, founder-directed (Frankie: "lets run the
 drills"), on **8WVFRANKIE_DESKTOP (device id 2)** — the only device the drill policy was ever
 scoped to. Measured against the acceptance list in
