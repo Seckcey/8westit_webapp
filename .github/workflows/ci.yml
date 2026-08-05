@@ -335,6 +335,16 @@ jobs:
           set -euo pipefail
           php portal/tests/rw_canary_test.php
 
+      # Phase 6.1b b4 (F3): the alert state-machine regression net — sustain windows, hysteresis,
+      # escalate-in-place, velocity's auto-resolve asymmetry, plus the human-resolve-only latch
+      # (canary alerts never auto-resolve; no phantom duplicates after an operator resolve).
+      # DB-free: SQLite in-memory stands in for MySQL behind a one-substitution PDO subclass.
+      - name: Run alert state-machine tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/alert_state_machine_test.php
+
       # Phase 6.1c: governed host isolation (portal chain) — the capability map, the offline
       # decision table INCLUDING the founder-ruled lift carve-out, closed-world sanitizers, the
       # ruled 900s probe window, latched event-alert choreography, and the honest badge fold.

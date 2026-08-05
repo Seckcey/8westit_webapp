@@ -104,6 +104,7 @@ test('SENSING ONLY, closed world: the rw_* surface exists only in the allowliste
     'portal/lib/westy.php',                 // the 6.2c alert-rule metric vocabulary (drafts born OFF — alerting, not response wiring)
     'portal/tests/westy_drafts_test.php',   // the 6.2c vocabulary pin (moved deliberately with this slice)
     'portal/tests/capabilities_test.php',   // the A5b registry-minimum pin (b2 recorded 1.12.0)
+    'portal/tests/alert_state_machine_test.php',   // the b4 F3 regression net (alerting, not response wiring)
   ]);
   const hits = [];
   const walk = (dir) => {
