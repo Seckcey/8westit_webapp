@@ -1,0 +1,159 @@
+# Phase 6.1b b4 — Defect-fix slice — SCOPE + FOUNDER RULINGS
+
+**Status: SCOPED AND PARTIALLY RULED. NO IMPLEMENTATION HAS BEGUN — founder-directed stop
+(Frankie, 2026-08-05: "stop before F3, F4, and F2").** This document records what b4 must fix, the
+investigation that scoped it, and the founder rulings made so far. It authorizes no code.
+
+Fixes the defects found by the b3 acceptance drills
+([`PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md`](PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md)) plus one further
+defect (F4) found while scoping this slice.
+
+---
+
+## 1. The defect list
+
+| # | Severity | Defect | Blocks wider enablement? |
+|---|---|---|---|
+| **F1** | SEVERE | `DocumentRoots()` string-builds literal `\Users\<user>\{Documents,Desktop}` and never resolves OneDrive **Known Folder Move**, so on the M365-default configuration the sensor guards leftover shells while real documents sit unwatched | **Yes** |
+| **F3** | SEVERE | A canary alert can **auto-resolve with no human action**; D4's promise is enforced only by agent latching, never by the portal | **Yes** |
+| **F4** | SEVERE (new — found while scoping b4) | `FileSystemWatcher` sets no `InternalBufferSize` and subscribes no `Error` handler, so buffer overflow **silently drops events during a storm** — the gauge under-reports exactly when it matters (false-negative bias) | **Yes** |
+| **F2** | MODERATE | Canary under-planting is silent (3 of 5 planted, failures swallowed, no coverage telemetry); a volume with zero canaries still reports a healthy `rw_canary_tripped = 0` | Ship with the slice |
+
+### F4 in full (new)
+
+`StartWatchers()` creates each `FileSystemWatcher` with only `IncludeSubdirectories` and
+`NotifyFilter` set — no `InternalBufferSize` (the default is 8 KB) and **no `Error` handler**. When
+events arrive faster than the buffer drains, Windows raises `InternalBufferOverflowException` and
+**discards the overflow**. Because nothing subscribes `Error`, the loss is invisible. Mass
+encryption is precisely the condition that overflows the buffer, so the write-velocity gauge
+under-counts hardest during the attack it exists to detect. The b3 velocity drill did not expose
+this: it measured 36,106 events/min *after* whatever was already dropped, and any number above the
+floor still fires the alert — so a passing drill result is compatible with substantial silent loss.
+
+**Fix shape:** raise `InternalBufferSize` (64 KB is the documented practical maximum benefit),
+subscribe `Error`, and treat overflow as a *reportable* condition rather than a swallowed one —
+overflow means "more activity than we could count", which is itself evidence and must never be
+reported as a low rate.
+
+---
+
+## 2. FOUNDER RULINGS (2026-08-05, Frankie)
+
+### Ruling B4-R1 — guard approach for F1: **Option (a)**
+
+> **"Option A for the first question."**
+
+The 6.1b repo guard (`tests/repo/phase6_1b_rw_canary.test.js:140-143`) is a comment-stripped
+closed-world assertion that `RwCanary.cs` contains none of `/Process\.Start/`, `/Kill\(/`,
+`/INetFw/`, `/netsh/i`, **`/Registry/`**, **`/advapi/i`**, … — it is the static proof that the
+canary sensor is SENSING ONLY. F1's fix requires per-user registry reads, which collides with it
+head-on.
+
+**RULED:** take option (a).
+
+- Known-folder resolution goes in a **new file** (`agent/EightWestAgent/KnownFolders.cs`), so
+  `RwCanary.cs` stays genuinely syscall-clean and the existing guard keeps its exact present meaning
+  and stays green **unmodified**.
+- **This must not become guard-evasion by relocation.** The existing guard reads only
+  `RwCanary.cs`, so moving code to a sibling file would otherwise sidestep it silently. Therefore
+  b4 **must** add a matching closed-world pin over `KnownFolders.cs` asserting the same forbidden
+  list **minus** `/Registry/` and `/advapi/i`, with a comment naming exactly why those two are the
+  authorized exception and that the access is **read-only**.
+- The new pin must also assert the registry access is read-only — no `SetValue`, no
+  `CreateSubKey`, no `DeleteSubKey`/`DeleteValue`, no `OpenSubKey(..., true)`.
+- The PR must state the relocation and the new pin explicitly in its description. A reviewer must
+  never have to discover that a safety guard's blast radius moved.
+
+### Ruling B4-R2 — velocity floor: D2's "never up" is **released, with care**
+
+> **"Decision 2, break the ruling but be careful."**
+
+The 2026-08-02 ruling D2 set the floor at 200 events/min sustained 2 minutes and directed: *"tune
+down from field data, never up."* That floor was measured against the **wrong folders** — the
+near-empty literal shells F1 leaves behind. Once F1 is fixed the sensor watches the user's real,
+actively-syncing document tree, where OneDrive/SharePoint sync, backup agents and build loops all
+generate genuine churn (design §5.4 already names them). With ~3 filesystem events per logical file
+write, 200 events/min is only ~65-70 real file operations per minute — little headroom.
+
+**RULED:** b4 **is permitted to raise the floor above 200/min**, superseding D2's "never up" to that
+extent. The "be careful" condition is binding and is recorded here as five constraints:
+
+1. **Evidence first, never a guess.** Any increase must be justified by *measured* field data from
+   a real KFM machine, recorded in this repo with the measurement method. A read-only probe of the
+   real OneDrive-redirected Documents/Desktop was started 2026-08-05 for exactly this purpose.
+2. **Raise as little as possible.** Pick the smallest floor that clears observed benign peaks with
+   margin — not a round number chosen for comfort.
+3. **Name the cost honestly.** A higher floor means *less* sensitivity: slower detection, and a
+   slow/"drip" encryptor is likelier to stay under it. That cost is already acknowledged in design
+   §2.2 and must be restated wherever the new floor is recorded.
+4. **Prefer a narrower instrument if the data allows it.** A global raise is the blunt option.
+   Better, in order: a per-scope threshold override for genuinely noisy machines (the engine
+   already supports this, design §5.4) while the default stays low; or a discriminator that
+   separates sync churn from encryption. Only raise the global default if neither suffices.
+5. **The floor change is founder-visible.** It is pinned in `portal/lib/alerts.php` and asserted
+   verbatim by two guards, so it can never move quietly — keep it that way, and record the new
+   value with its evidence here and in the design doc's D2 entry.
+
+---
+
+## 3. Investigation notes that constrain the implementation
+
+Scoped by a four-agent parallel investigation, 2026-08-05. Items that will bite whoever writes
+the code:
+
+- **The agent runs as LOCAL SYSTEM** (`ServiceInstaller.cs:17`, `Product.wxs:92`), so
+  `Environment.GetFolderPath` / `SHGetKnownFolderPath` for "the current user" resolves the SYSTEM
+  profile — useless, and actively dangerous (it would plant canaries into
+  `C:\Windows\System32\config\systemprofile`). Per-user resolution must come from
+  `HKLM\…\ProfileList` (SID + `ProfileImagePath`) joined to
+  `HKU\<SID>\…\Explorer\User Shell Folders` (`Personal`, `Desktop`), read with
+  `RegistryValueOptions.DoNotExpandEnvironmentNames` and expanded against **the target user's**
+  profile path — never `Environment.ExpandEnvironmentVariables`.
+- **Unloaded hives.** A user who is not logged on has no `HKU\<SID>` subtree. Loading their
+  `NTUSER.DAT` from a service is invasive and is **out of scope**: fall back to the literal path
+  (and, at most, a bounded `<Profile>\OneDrive*\{Documents,Desktop}` directory-name probe), marked
+  as lower-confidence.
+- **Do not lie about the volume.** The metric instance is the owning `VolumeState.VolumeKey`
+  (`RwCanary.cs:254`, `:261`), so a C:-profile user whose real Documents live on D: would have D:
+  events labelled `C:`. Roots must be bucketed by the **resolved** path's volume.
+- **Refuse non-local roots.** Design §6 and the Non-goals forbid network-share watching. GPO
+  folder redirection can point at a UNC path; such a root must be **refused**, not watched.
+- **Resolution happens once per process** (`LoadOrInit`, `RwCanary.cs:246`), so an agent that
+  starts before any user logs on resolves nothing and never retries. The fix must make resolution
+  repeatable.
+- **F3's correct fix is a code-level predicate, not a rule field.** `alert_lookup_rule()`
+  (`portal/lib/alerts.php:108`; the drill report's `alert_rule_normalize()` was a misnomer — the
+  `clear_min = for_min` default is at `:125`) lets a policy document **replace** a default rule
+  wholesale (`:113-115`). Any protection stored in the rule's own fields is therefore switchable
+  off by an authored threshold — and `rw_canary_tripped` is in Westy's authorable allowlist
+  (`westy.php:70`). The protection must be keyed on metric key, in code, unreachable from policy.
+- **F3 must ship with duplicate-suppression, or it regresses.** Fixing auto-resolve alone converts
+  the phantom duplicate into a *permanently open* alert, and because a duplicate re-asserts
+  `trip_open=true` the agent never releases its latch — a resolve→reopen ping-pong.
+- **F2 needs a top-up, not just a metric.** Only `C|` lines rebuild the map, so a 3-of-5 plant is
+  frozen for the life of the device; a coverage gauge alone would honestly report a permanent `3`.
+  Also, per the 6.1a "honest blanks" precedent (pure omission, no sentinel), a volume with zero
+  canaries must **omit** `rw_canary_tripped` entirely rather than report a fabricated healthy `0`.
+- **The alert state machine has no test coverage today** — no test exercises `alerts_apply()` /
+  `alerts_evaluate()` / manual resolve. b4 is editing safety-critical code with no regression net
+  beneath it; the slice should add that net.
+- **Dense pin lattice.** The C# harness count (391) is pinned in four places outside the harness,
+  `caps.Length == 14` in three, and the csproj version in three — several from files whose names
+  give no hint (`phase2_1_service_monitoring`, `phase6_1a_av_posture`, `phase6_1c_isolation`,
+  `phase6_r3_capabilities`). The agent metric vocabulary is pinned to **exactly**
+  `rw_canary_tripped` + `rw_write_velocity`, so F2's coverage gauge moves that pin deliberately.
+
+---
+
+## 4. Status of work
+
+| Item | State |
+|---|---|
+| Defect scoping + investigation | DONE (2026-08-05) |
+| Ruling B4-R1 (guard approach) | RULED — option (a) |
+| Ruling B4-R2 (velocity floor) | RULED — raise permitted, under the five constraints above |
+| OneDrive velocity field measurement | RUNNING (read-only probe started 2026-08-05) |
+| F1 / F2 / F3 / F4 implementation | **NOT STARTED — founder-directed stop** |
+| Re-drill after fixes | Not started |
+
+**6.1b remains enabled on device 2 only, and wider enablement stays BLOCKED on F1, F3 and F4.**
