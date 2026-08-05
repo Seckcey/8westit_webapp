@@ -534,6 +534,30 @@ namespace EightWest.Agent.Tests
             Assert(!buckets.Values.SelectMany(r => r).Any(r => r.StartsWith(@"\\")),
                 "UNC and unrooted candidates are dropped, never watched");
 
+            Console.WriteLine("== Phase 6.1b b4 F4+F2: sample assembly (overflow honesty, coverage, honest blanks) ==");
+            Func<List<KeyValuePair<string, double>>, string, double?> getSample = (l, k) =>
+                { foreach (var kv in l) if (kv.Key == k) return kv.Value; return null; };
+            var healthyWin = RwCanary.AssembleVolumeSamples(false, 5, 300, 0, 150);
+            Assert(getSample(healthyWin, "rw_canary_count") == 5 && getSample(healthyWin, "rw_canary_tripped") == 0
+                && getSample(healthyWin, "rw_write_velocity") == 120 && getSample(healthyWin, "rw_watch_overflow") == null,
+                "a healthy window: count 5, tripped 0, velocity 120/min, no overflow key");
+            var trippedWin = RwCanary.AssembleVolumeSamples(true, 3, 0, 0, 150);
+            Assert(getSample(trippedWin, "rw_canary_tripped") == 1 && getSample(trippedWin, "rw_canary_count") == 3,
+                "a tripped latch reports 1 and the count reports the real 3-of-5 (F2: never silent)");
+            var stormWin = RwCanary.AssembleVolumeSamples(false, 5, 30100, 4, 150);
+            Assert(getSample(stormWin, "rw_watch_overflow") == 4 && getSample(stormWin, "rw_write_velocity") == null,
+                "an overflowed window emits the overflow count and NO velocity — an undercount must never exist (F4)");
+            Assert(getSample(stormWin, "rw_canary_count") == 5, "coverage still reports through a storm");
+            var bareWin = RwCanary.AssembleVolumeSamples(false, 0, 10, 0, 150);
+            Assert(getSample(bareWin, "rw_canary_tripped") == null && getSample(bareWin, "rw_canary_count") == 0,
+                "ZERO canaries => rw_canary_tripped is OMITTED (honest blank), count says 0 honestly");
+            var shortWin = RwCanary.AssembleVolumeSamples(false, 5, 10, 0, 10);
+            Assert(getSample(shortWin, "rw_write_velocity") == null && getSample(shortWin, "rw_canary_count") == 5,
+                "a too-short window still emits no fabricated rate (existing rule preserved through the seam)");
+            Assert(RwCanary.TopUpNames(new List<string> { "a.docx", "b.txt", "c.pdf" }, new[] { "B.TXT" })
+                .SequenceEqual(new[] { "a.docx", "c.pdf" }),
+                "top-up plants exactly the missing plan names (case-insensitive vs tracked)");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");
