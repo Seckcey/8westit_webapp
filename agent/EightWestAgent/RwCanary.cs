@@ -205,6 +205,28 @@ namespace EightWest.Agent
             return Math.Floor(eventCount / (elapsedSeconds / 60.0));
         }
 
+        /// <summary>
+        /// Group resolved document roots by their RESOLVED volume (pure; b4 F1). A D:-redirected
+        /// Documents is watched on D: and its events are labelled D: — the metric instance must
+        /// never lie about the volume. Unacceptable roots (UNC, relative, device-namespace) are
+        /// dropped here, never watched.
+        /// </summary>
+        public static Dictionary<string, List<string>> BucketRootsByVolume(IEnumerable<string> roots)
+        {
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            if (roots == null) return map;
+            foreach (var r in roots)
+            {
+                if (!KnownFolders.IsAcceptableLocalRoot(r)) continue;
+                string vol = KnownFolders.VolumeKeyOf(r);
+                if (vol == null) continue;
+                List<string> list;
+                if (!map.TryGetValue(vol, out list)) { list = new List<string>(); map[vol] = list; }
+                list.Add(r);
+            }
+            return map;
+        }
+
         /* ────────────────────────── impure shell (never throws) ────────────────────────── */
 
         private sealed class CanaryEntry
@@ -221,6 +243,7 @@ namespace EightWest.Agent
             public LatchState Latch = LatchState.None;
             public int Generation;
             public FileSystemWatcher[] Watchers = new FileSystemWatcher[0];
+            public List<string> WatchedRoots = new List<string>();   // what the watchers cover (b4 F1)
             public long EventCount;                      // Interlocked
             public DateTime WindowStart = DateTime.UtcNow;
         }
@@ -243,14 +266,31 @@ namespace EightWest.Agent
                 lock (Gate)
                 {
                     _stateDir = stateDir;
-                    if (_volumes == null) LoadOrInit(deviceSeed);
+                    // b4 F1: resolution is REPEATABLE — every pass re-resolves the real (KFM-aware)
+                    // roots, so an agent that started before any user logged on picks the folders
+                    // up on a later pass, and a volume that appears later gets planted + watched.
+                    var rootMap = BucketRootsByVolume(KnownFolders.ResolveUserDocumentRoots());
+                    if (_volumes == null) LoadOrInit();
+                    foreach (var kv in rootMap)
+                        if (!_volumes.ContainsKey(kv.Key))
+                            _volumes[kv.Key] = new VolumeState { VolumeKey = kv.Key };
                     foreach (var vs in _volumes.Values)
                     {
+                        List<string> roots;
+                        if (!rootMap.TryGetValue(vs.VolumeKey, out roots)) roots = new List<string>();
+                        RefreshWatchers(vs, roots);
+                        // First plant for a newly-seen volume (top-up of a partial plant is separate,
+                        // below). Never plant while a latch is open — a mid-incident plant could mask it.
+                        if (vs.Canaries.Count == 0 && roots.Count > 0 && vs.Latch == LatchState.None)
+                        {
+                            PlantVolume(vs, roots, deviceSeed);
+                            SaveState();
+                        }
                         bool trippedNow = VerifyVolume(vs);
                         bool replant;
                         var next = NextLatchState(vs.Latch, trippedNow, tripOpen, out replant);
                         if (next != vs.Latch) { vs.Latch = next; SaveState(); }
-                        if (replant) ReplantVolume(vs, deviceSeed);
+                        if (replant) ReplantVolume(vs, roots, deviceSeed);
                         outList.Add(Sample("rw_canary_tripped", vs.VolumeKey, LatchReportsTripped(vs.Latch) ? 1.0 : 0.0));
 
                         double elapsed = (DateTime.UtcNow - vs.WindowStart).TotalSeconds;
@@ -288,79 +328,49 @@ namespace EightWest.Agent
         private static KeyValuePair<string, KeyValuePair<string, double>> Sample(string key, string inst, double v)
             => new KeyValuePair<string, KeyValuePair<string, double>>(key, new KeyValuePair<string, double>(inst, v));
 
-        /// <summary>User document roots for a volume (§4.1/§6): each real user's Documents and
-        /// Desktop under &lt;volume&gt;\Users, when they exist. Directory names only — never file
-        /// enumeration. Failures yield fewer roots, never a throw.</summary>
-        private static List<string> DocumentRoots(string volumeRoot)
-        {
-            var roots = new List<string>();
-            try
-            {
-                string usersDir = Path.Combine(volumeRoot, "Users");
-                if (!Directory.Exists(usersDir)) return roots;
-                foreach (var userDir in Directory.GetDirectories(usersDir))
-                {
-                    string baseName = Path.GetFileName(userDir);
-                    if (string.Equals(baseName, "Public", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(baseName, "Default", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(baseName, "Default User", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(baseName, "All Users", StringComparison.OrdinalIgnoreCase)) continue;
-                    foreach (var sub in new[] { "Documents", "Desktop" })
-                    {
-                        string p = Path.Combine(userDir, sub);
-                        try { if (Directory.Exists(p)) roots.Add(p); } catch { }
-                    }
-                }
-            }
-            catch { }
-            return roots;
-        }
-
-        private static void LoadOrInit(string deviceSeed)
+        /// <summary>
+        /// Restore persisted volume state (b4 F1: volumes now come from the persisted map + the
+        /// per-pass resolved roots — never from a drive enumeration; a volume with saved canaries
+        /// keeps being verified even when its roots stop resolving, so deleting the folder tree
+        /// still trips).
+        /// </summary>
+        private static void LoadOrInit()
         {
             _volumes = new Dictionary<string, VolumeState>(StringComparer.OrdinalIgnoreCase);
             var persisted = LoadState();
-            foreach (var drive in SafeFixedDrives())
+            foreach (var volumeKey in PersistedMeta.Keys)
             {
-                string volumeKey = drive.TrimEnd('\\');           // "C:"
                 var vs = new VolumeState { VolumeKey = volumeKey };
                 List<CanaryEntry> saved;
+                if (persisted.TryGetValue(volumeKey, out saved)) vs.Canaries = saved;
                 int savedGen; LatchState savedLatch;
-                if (persisted.TryGetValue(volumeKey, out saved)
-                    && PersistedMeta.TryGetValue(volumeKey, out savedGen))
-                {
-                    vs.Canaries = saved;
-                    vs.Generation = savedGen;
-                    PersistedLatch.TryGetValue(volumeKey, out savedLatch);
-                    vs.Latch = savedLatch;
-                }
-                else
-                {
-                    PlantVolume(vs, drive, deviceSeed);
-                }
-                vs.Watchers = StartWatchers(vs, drive);
+                if (PersistedMeta.TryGetValue(volumeKey, out savedGen)) vs.Generation = savedGen;
+                PersistedLatch.TryGetValue(volumeKey, out savedLatch);
+                vs.Latch = savedLatch;
                 _volumes[volumeKey] = vs;
             }
-            SaveState();
         }
 
-        private static IEnumerable<string> SafeFixedDrives()
+        /// <summary>Rebuild a volume's watchers iff its resolved root set changed (b4 F1).</summary>
+        private static void RefreshWatchers(VolumeState vs, List<string> roots)
         {
-            var drives = new List<string>();
-            try
+            bool same = vs.WatchedRoots.Count == roots.Count;
+            if (same)
             {
-                foreach (var d in DriveInfo.GetDrives())
-                    try { if (d.DriveType == DriveType.Fixed && d.IsReady) drives.Add(d.RootDirectory.FullName); } catch { }
+                var have = new HashSet<string>(vs.WatchedRoots, StringComparer.OrdinalIgnoreCase);
+                foreach (var r in roots) if (!have.Contains(r)) { same = false; break; }
             }
-            catch { }
-            return drives;
+            if (same) return;
+            foreach (var w in vs.Watchers)
+                try { w.EnableRaisingEvents = false; w.Dispose(); } catch { }
+            vs.Watchers = StartWatchers(vs, roots);
+            vs.WatchedRoots = new List<string>(roots);
         }
 
-        private static void PlantVolume(VolumeState vs, string volumeRoot, string deviceSeed)
+        private static void PlantVolume(VolumeState vs, List<string> roots, string deviceSeed)
         {
             vs.Canaries = new List<CanaryEntry>();
-            var roots = DocumentRoots(volumeRoot);
-            if (roots.Count == 0) return;                 // no user trees on this volume: plant nothing
+            if (roots.Count == 0) return;                 // no resolved roots on this volume: plant nothing
             var names = PlanNames(deviceSeed, vs.VolumeKey, vs.Generation, CanariesPerVolume);
             using (var rng = new RNGCryptoServiceProvider())
             {
@@ -408,21 +418,20 @@ namespace EightWest.Agent
         }
 
         /// <summary>Release re-plant (design §7): delete surviving OWN canaries, bump the
-        /// generation (NEW names/sizes), plant fresh.</summary>
-        private static void ReplantVolume(VolumeState vs, string deviceSeed)
+        /// generation (NEW names/sizes), plant fresh into the CURRENT resolved roots (b4 F1).</summary>
+        private static void ReplantVolume(VolumeState vs, List<string> roots, string deviceSeed)
         {
             foreach (var c in vs.Canaries)
                 try { if (File.Exists(c.Path)) File.Delete(c.Path); } catch { }
             vs.Generation++;
-            string root = vs.VolumeKey + "\\";
-            PlantVolume(vs, root, deviceSeed);
+            PlantVolume(vs, roots, deviceSeed);
             SaveState();
         }
 
-        private static FileSystemWatcher[] StartWatchers(VolumeState vs, string volumeRoot)
+        private static FileSystemWatcher[] StartWatchers(VolumeState vs, List<string> roots)
         {
             var list = new List<FileSystemWatcher>();
-            foreach (var root in DocumentRoots(volumeRoot))
+            foreach (var root in roots)
             {
                 try
                 {

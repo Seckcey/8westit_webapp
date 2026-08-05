@@ -524,6 +524,16 @@ namespace EightWest.Agent.Tests
                 "the volume key comes from the RESOLVED path (F1: don't lie about the volume)");
             Assert(KnownFolders.VolumeKeyOf(@"relative\path") == null, "no volume for an unrooted path");
 
+            Console.WriteLine("== Phase 6.1b b4 F1: volume bucketing (pure) ==");
+            var buckets = RwCanary.BucketRootsByVolume(new[] {
+                @"D:\Users\f\OneDrive - X\Documents", @"D:\Users\f\OneDrive - X\Desktop",
+                @"C:\Users\g\Documents", @"\\server\share\Docs", @"relative" });
+            Assert(buckets.Count == 2 && buckets.ContainsKey("D:") && buckets.ContainsKey("C:"),
+                "roots bucket by their RESOLVED volume — a D:-redirected Documents watches D:, labels D:");
+            Assert(buckets["D:"].Count == 2 && buckets["C:"].Count == 1, "each volume carries exactly its own roots");
+            Assert(!buckets.Values.SelectMany(r => r).Any(r => r.StartsWith(@"\\")),
+                "UNC and unrooted candidates are dropped, never watched");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");
