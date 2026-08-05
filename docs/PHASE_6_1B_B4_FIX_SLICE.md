@@ -21,6 +21,30 @@ defect (F4) found while scoping this slice.
 | **F5** | SEVERE (new — a defect **in the b4 F1 fix itself**, found by dogfood 2026-08-05 within minutes of the 1.13.0 rollout) | `KnownFolders.ResolveUserDocumentRoots()` allow-listed ProfileList keys starting `S-1-5-21` (traditional local/domain accounts). **Entra ID / Azure AD accounts use `S-1-12-1…` SIDs** — the Microsoft 365 default, i.e. exactly the KFM machines F1 exists to protect. The operator's own profile was skipped: no real roots resolved, nothing planted on the real volume, coverage 0. Same practical hole as F1, new cause. | **Yes** |
 | **F6** | SEVERE (new — found during the same rollout) | **Agent self-update never completes while a laptop is on battery, and nothing reports the stall.** The updater hands the MSI to a one-shot scheduled task; `schtasks`-created tasks inherit Windows' default *"start only if on AC power"* condition, so the task sits `Queued` indefinitely. The portal shows "update pending" forever. This is the known 6.1c **i5** finding ("the updater never surfaces persistent MSI-engine failures") with a specific, very common trigger. | Own fix — not in b4 |
 | **F7** | LOW (housekeeping, same rollout) | Staged update MSIs are never cleaned up — 15 files ≈ 350 MB accumulated in `C:\ProgramData\8WestIT\Agent\update` going back to 1.6.0. | Backlog |
+| **F9** | SEVERE (new — a **second** defect in the b4 planting path, found by dogfood 2026-08-05 minutes after 1.13.1 rolled out) | Plant targets were index-bound (`roots[i % roots.Count]`), so canary slots assigned to an unwritable root retried **that same root forever** instead of falling back to a sibling that works. Real coverage was pinned at **2 of 5** on `D:` (and 3 of 5 on `C:`) with no path to recovery. | **Yes** |
+
+### F9 in full (the second dogfood defect)
+
+The F5 fix worked — `D:` coverage went `0 → 2` the moment 1.13.1 started — but then held at 2 for
+five consecutive passes. Measured cause on the dogfood desktop: the OneDrive **Known-Folder-Move
+`Documents` folder on `D:`** exists, is **not** a reparse point, and grants
+`NT AUTHORITY\SYSTEM` **FullControl** (ACL byte-identical to the sibling `Desktop`) — yet **refuses
+every file create** with `"Could not find file …"`, for LOCAL SYSTEM *and* for the interactive user.
+The profile carries both `Documents` and `Documents - GG IT Security`: a two-account KFM conflict.
+
+That environment condition is not the agent's to fix; **degrading gracefully is.** With index-bound
+placement, three of the five slots were permanently assigned to that folder and retried it every
+pass while `Desktop` accepted writes happily.
+
+**Fix (b4.2, agent 1.13.2, PR #234):** `PlantRootOrder(roots, planIndex)` — a pure, harness-tested
+seam returning the assigned root FIRST (an all-healthy machine keeps exactly the previous spread,
+pinned by tests) then every other root in rotation. Both plant paths run through one
+`TryPlantOne()`. A remaining shortfall is stated in the local agent log (volume + counts only,
+never a canary path — guard-pinned). The guard also asserts index-bound placement cannot return.
+
+> **Pattern worth keeping:** F5 and F9 were both caught by the **b4 F2 coverage gauge** — F5 because
+> it reported `D: = 0` instead of a fabricated healthy `0 tripped`, F9 because it reported a stuck
+> `2 of 5`. The honesty telemetry has paid for itself twice inside one evening.
 
 ### F5 in full (the dogfood defect)
 
@@ -185,13 +209,19 @@ the code:
 | **F1 / F2 / F4 implementation** | **IMPLEMENTED (agent 1.13.0, this slice's second PR, 2026-08-05) — pending signed release + dogfood rollout + re-drill.** **F1** per ruling B4-R1(a): `KnownFolders.cs` (new file) resolves each real user's Documents/Desktop from `HKLM ProfileList` + `HKU\<SID>\…\User Shell Folders` (read-only registry; `DoNotExpandEnvironmentNames`; expanded against the TARGET profile — never the LOCAL SYSTEM environment; unloaded hive → literal + bounded `OneDrive*` name probe), roots re-resolve **every pass** (repeatable), bucket by the **resolved** volume, UNC refused; the existing RwCanary guard is byte-unmodified and the matching closed-world pin over `KnownFolders.cs` is `tests/repo/phase6_1b_b4_agent_fixes.test.js`. **F4**: 64 KB `InternalBufferSize` + `Error` subscriber; an overflowed window emits the new `rw_watch_overflow` metric **instead of** a knowingly-undercounted velocity (honest blank — an undercount reading "calm" mid-storm could auto-clear a live velocity alert). Portal default rule: `gte 1 / critical / for_min 2` (velocity-shaped sustain, auto-resolve correct; **not** zero-sustain — the trip stays D4's ONE). **F2**: `rw_canary_count` coverage gauge per volume (informational, NO default rule); latch-gated top-up planting every pass (never mid-incident); zero canaries ⇒ `rw_canary_tripped` **omitted** (6.1a honest-blanks doctrine). Harness 391 → 413; agent metric closed-world 2 → 4 keys; Westy vocabulary + parity pins gained `rw_watch_overflow`; csproj 1.13.0 — every pin move named in the PR. |
 | **Velocity floor (B4-R2)** | **NOT raised.** The probe's first ~38 minutes measured 0 events/min on the real KFM roots — the constraint-1 evidence bar for any increase is not met. The floor stays `gte 200 / for_min 2`; revisit only if busy-period data shows benign peaks, and prefer a per-scope override first (constraint 4). |
 | **Agent 1.13.0 SIGNED + RELEASED + ROLLED OUT 2026-08-05** | **DONE.** `sign-release.yml` run `31034752277` at `9076ffb8…` → `SIGN RELEASE OK`; leaf thumbprint `0AAF4FE5…72B1`, signer `CN="8 West Ventures, LLC"`, RFC3161. Templates placed in the trusted installers directory 18:46Z with `.bak-1.12.0` rollback copies; on-disk SHA-256 verified `full fae90d4c…8597f` / `lite 07429fc7…eb13`. `config.php` re-pinned: `target_version 1.13.0`, both `expected_sha256`, and — per the Phase 1D §9 standing rule — `installer_delivery.allowed_thumbprints → 0AAF4FE5…72B1`; `fleet_wide` stays `false`, `mode` stays `immutable`; portal healthy after the edit. Both dogfood devices reached **1.13.0** and their opt-ins consumed themselves correctly (id 4 19:54Z, **manually**, see F6; id 2 20:04Z, automatically). |
-| **F5 fix (agent 1.13.1)** | **IMPLEMENTED — PR #232, CI green; NOT yet signed/rolled out.** Exclusion-based profile selection + the two pure seams + the anti-regression guard pin. Harness 413 → 422; csproj → 1.13.1. |
+| **F5 fix (agent 1.13.1)** | **SHIPPED + ROLLED OUT 2026-08-05.** Merged (#232); signing run `31044916089` at `f5dfc138…` → `SIGN RELEASE OK` (leaf `0AAF4FE5…72B1` unchanged — same ~3-day cert); templates placed with `.bak-1.13.0` rollbacks, on-disk hashes `full 28914363…f862` / `lite 6701b74d…662d` verified equal to the config pins; both devices reached **1.13.1**. **Proven on live hardware:** `D:` coverage moved `0 → 2` — the Entra ID profile now resolves and canaries sit in the operator's real OneDrive Desktop. |
+| **F9 fix (agent 1.13.2)** | **IMPLEMENTED — PR #234, CI green; NOT yet signed/rolled out.** `PlantRootOrder` fallback + single `TryPlantOne` + shortfall logging + the anti-regression guard pin. Harness 422 → 429; csproj → 1.13.2. |
 | **F6 / F7** | **RECORDED, not fixed.** F6 (battery-stalled self-update) needs its own slice — it is the i5 finding and blocks reliable fleet updates generally, not just 6.1b. F7 is housekeeping. |
 | Re-drill after fixes | Not started — required before wider enablement (must exercise: KFM roots watched on the real volume **including an Entra ID profile**, tripped alert held open until human resolve with no duplicate, overflow signal under storm, coverage top-up, honest blanks) |
 
 **6.1b remains enabled on device 2 only, and wider enablement stays BLOCKED until the re-drill passes.**
-**Current real coverage on device 2 is 3 canaries on `C:` and 0 on `D:` (the operator's real
-documents) — F5 is why, and it closes when 1.13.1 rolls out.**
+**Current real coverage on device 2 (agent 1.13.1) is 3 canaries on `C:` and 2 on `D:` — the two on
+`D:` are in the operator's REAL OneDrive Desktop, so the real desktop is genuinely guarded. The
+remaining shortfall is F9 (an unwritable `Documents` root starving three slots) and closes when
+1.13.2 rolls out. The operator's real `Documents` folder cannot hold a canary at all until the
+underlying OneDrive two-account known-folder conflict is resolved — worth investigating
+independently, since a Documents folder that silently refuses new files will affect other software
+too.**
 
 ### Remaining operational steps (founder-executed, outside these PRs)
 
