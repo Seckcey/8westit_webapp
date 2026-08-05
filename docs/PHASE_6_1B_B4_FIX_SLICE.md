@@ -152,8 +152,9 @@ the code:
 | Defect scoping + investigation | DONE (2026-08-05) |
 | Ruling B4-R1 (guard approach) | RULED — option (a) |
 | Ruling B4-R2 (velocity floor) | RULED — raise permitted, under the five constraints above |
-| OneDrive velocity field measurement | RUNNING (read-only probe started 2026-08-05) |
-| F1 / F2 / F3 / F4 implementation | **NOT STARTED — founder-directed stop** |
+| OneDrive velocity field measurement | RUNNING (read-only probe started 2026-08-05; first ~38 idle-machine minutes measured **0 events/min** on the real KFM roots — no evidence yet that the 200/min floor is too low; busy-period data still needed before any raise) |
+| **F3 implementation** | **IMPLEMENTED (this slice's first PR, 2026-08-05) — pending re-drill.** Server-side, exactly the §3 prescription: `alert_human_resolve_only()` keyed on `metric_key` in code (policy-unreachable), the cleared branch of `alerts_apply()` never auto-resolves such alerts, the breaching branch suppresses the in-flight-after-resolve duplicate via the deliberately-un-reset `alert_state` latch memory, and `alert_manual_resolve()` preserves that memory. Ships with the previously-missing state-machine regression net (`portal/tests/alert_state_machine_test.php`, 24 checks, DB-free/SQLite) + repo guard `phase6_1b_b4_alert_latch.test.js` + CI wiring; the 6.1b closed-world allowlist gained the new test file (a named pin move). Velocity's auto-resolve asymmetry is preserved and pinned. |
+| F1 / F2 / F4 implementation | **NOT STARTED — founder-directed stop** (agent slice; planned as one 1.13.0 release) |
 | Re-drill after fixes | Not started |
 
 **6.1b remains enabled on device 2 only, and wider enablement stays BLOCKED on F1, F3 and F4.**
