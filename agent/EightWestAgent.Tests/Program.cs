@@ -503,6 +503,27 @@ namespace EightWest.Agent.Tests
             Assert(RwCanary.VelocityPerMinute(10, 10) == null, "a too-short window yields NO rate (never a fabricated spike)");
             Assert(RwCanary.VelocityPerMinute(-1, 120) == null, "a negative count yields no rate (fail closed)");
 
+            Console.WriteLine("== Phase 6.1b b4 F1: known-folder resolution (pure seams) ==");
+            Assert(KnownFolders.ExpandAgainstProfile(@"%USERPROFILE%\Documents", @"D:\Users\frank") == @"D:\Users\frank\Documents",
+                "USERPROFILE expands against the TARGET profile, never the service's own");
+            Assert(KnownFolders.ExpandAgainstProfile(@"%userprofile%\Desktop", @"C:\Users\a") == @"C:\Users\a\Desktop",
+                "expansion is case-insensitive");
+            Assert(KnownFolders.ExpandAgainstProfile(@"D:\Data\Docs", @"C:\Users\a") == @"D:\Data\Docs",
+                "an absolute redirected value passes through untouched");
+            Assert(KnownFolders.ExpandAgainstProfile(@"%OTHERVAR%\Docs", @"C:\Users\a") == null,
+                "a foreign env var is NEVER machine-expanded — unusable, not guessed");
+            Assert(KnownFolders.ExpandAgainstProfile(null, @"C:\Users\a") == null, "null raw value is unusable");
+            Assert(KnownFolders.IsAcceptableLocalRoot(@"D:\Users\frank\OneDrive - X\Documents"),
+                "a local OneDrive KFM path is acceptable");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(@"\\server\share\Documents"),
+                "a UNC (GPO folder redirection) root is REFUSED — design §6");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(@"\\?\C:\Users\a\Documents"), "a device-namespace path is refused");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(@"Documents"), "a relative path is refused");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(""), "empty is refused");
+            Assert(KnownFolders.VolumeKeyOf(@"D:\Users\frank\Documents") == "D:",
+                "the volume key comes from the RESOLVED path (F1: don't lie about the volume)");
+            Assert(KnownFolders.VolumeKeyOf(@"relative\path") == null, "no volume for an unrooted path");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");
