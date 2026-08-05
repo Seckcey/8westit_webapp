@@ -172,6 +172,62 @@ alerts_evaluate($pdo, 1, [['rw_write_velocity', 'C:', 3]], mp_t($T0, 6));
 check(mp_alert_row($pdo, 1, 'rw_write_velocity:C:')['status'] === 'resolved',
       'A5c velocity AUTO-resolves after the quiet window — the correct asymmetry (b3 verified)');
 
+/* ── B. F3 as fixed: a canary-trip alert is HUMAN-resolve-only ──────────────────────────────── */
+
+$pdo->exec("INSERT INTO agents (id, hostname) VALUES (2, 'CANARY-PC')");
+
+/* B1: a canary trip is critical the moment a 1 arrives (zero-sustain — unchanged). */
+alerts_evaluate($pdo, 2, [['rw_canary_tripped', 'C:', 1]], $T0);
+$c = mp_alert_row($pdo, 2, 'rw_canary_tripped:C:');
+check($c !== null && $c['status'] === 'open' && $c['severity'] === 'critical', 'B1 trip opens critical instantly');
+check(alert_canary_trip_open($pdo, 2) === true, 'B2 trip_open rides true while the alert is open');
+
+/* B3 — THE F3 CORE: a 0 sample must NEVER auto-resolve a canary alert, however long it persists. */
+alerts_evaluate($pdo, 2, [['rw_canary_tripped', 'C:', 0]], mp_t($T0, 1));
+check(mp_alert_row($pdo, 2, 'rw_canary_tripped:C:')['status'] === 'open', 'B3a a clean sample never closes it');
+alerts_evaluate($pdo, 2, [['rw_canary_tripped', 'C:', 0]], mp_t($T0, 120));
+check(mp_alert_row($pdo, 2, 'rw_canary_tripped:C:')['status'] === 'open', 'B3b two hours clean STILL never closes it');
+
+/* B4: a policy-authored rule cannot reopen the door (predicate keyed on metric, not rule fields). */
+$hostile = ['op' => 'gte', 'warning' => null, 'critical' => 1.0, 'for_min' => 0, 'clear_min' => 0];
+alerts_apply($pdo, 2, 'rw_canary_tripped:C:', 'rw_canary_tripped', 'C:', 0.0, $hostile, mp_t($T0, 121),
+             null, mp_alert_row($pdo, 2, 'rw_canary_tripped:C:'));
+check(mp_alert_row($pdo, 2, 'rw_canary_tripped:C:')['status'] === 'open',
+      'B4 an authored clear_min=0 rule STILL cannot auto-resolve (code predicate, policy-unreachable)');
+
+/* B5: the human path works, and releases trip_open. The agent is still latched (reporting 1) at
+   resolve time — reassert that first, exactly as the b3 drill timeline had it. */
+alerts_evaluate($pdo, 2, [['rw_canary_tripped', 'C:', 1]], mp_t($T0, 122));
+$c = mp_alert_row($pdo, 2, 'rw_canary_tripped:C:');
+check(alert_manual_resolve((int)$c['id'], $pdo) === true, 'B5a operator resolve transitions the alert');
+check(mp_alert_row($pdo, 2, 'rw_canary_tripped:C:')['status'] === 'resolved', 'B5b resolved for real');
+check(alert_canary_trip_open($pdo, 2) === false, 'B5c trip_open releases — the agent may re-plant');
+
+/* B6 — DUPLICATE SUPPRESSION: an in-flight latched 1 right after the resolve mints NOTHING.
+   (This exact sequence produced the b3 phantom: two alerts, one operator click.) */
+alerts_evaluate($pdo, 2, [['rw_canary_tripped', 'C:', 1]], mp_t($T0, 123));
+check(mp_alert_count($pdo, 2, 'rw_canary_tripped:C:') === 1,
+      'B6a the in-flight latched 1 after a resolve is the SAME episode — no phantom duplicate');
+check(alert_canary_trip_open($pdo, 2) === false, 'B6b so the latch handshake still releases (no ping-pong)');
+
+/* B7: after the agent re-plants and reports 0, a NEW 1 is a NEW incident. */
+alerts_evaluate($pdo, 2, [['rw_canary_tripped', 'C:', 0]], mp_t($T0, 125));
+alerts_evaluate($pdo, 2, [['rw_canary_tripped', 'C:', 1]], mp_t($T0, 180));
+$c2 = mp_alert_row($pdo, 2, 'rw_canary_tripped:C:');
+check($c2 !== null && $c2['status'] === 'open' && mp_alert_count($pdo, 2, 'rw_canary_tripped:C:') === 2,
+      'B7 a 0 (re-plant confirmed) then a fresh 1 opens a NEW alert — detection is not dulled');
+
+/* ── C. non-canary manual resolve still resets state (fresh-episode semantics unchanged) ────── */
+
+alerts_evaluate($pdo, 1, [['cpu', '', 99]], mp_t($T0, 100));
+alerts_evaluate($pdo, 1, [['cpu', '', 99]], mp_t($T0, 110));
+$cpu = mp_alert_row($pdo, 1, 'cpu');
+check($cpu !== null && $cpu['status'] === 'open', 'C1a second cpu episode open');
+check(alert_manual_resolve((int)$cpu['id'], $pdo) === true, 'C1b manual resolve works');
+$st = $pdo->prepare("SELECT breach_level FROM alert_state WHERE agent_id=1 AND rule_key='cpu'");
+$st->execute();
+check($st->fetchColumn() === 'none', 'C1c non-canary state resets — a still-breaching value starts a fresh for_min');
+
 /* ── result ─────────────────────────────────────────────────────────────────────────────────── */
 echo "\n" . ($fail === 0 ? 'ALERT STATE MACHINE TESTS PASSED' : 'ALERT STATE MACHINE TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

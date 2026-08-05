@@ -212,6 +212,13 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
         if (!$sustained) return;
 
         if (!$active) {
+            // F3 duplicate suppression: an operator resolve deliberately does NOT reset this
+            // metric's alert_state (see alert_manual_resolve), so a still-latched breach arriving
+            // after the resolve shows prior state != 'none' here — the SAME episode, not a new
+            // incident. Opening on it minted the b3 phantom duplicate (and, with auto-resolve
+            // closed, would re-assert trip_open and ping-pong the agent latch forever). A new
+            // episode requires an observed non-breaching sample (state back to 'none') first.
+            if (alert_human_resolve_only($mk) && $state && $state['breach_level'] !== 'none') return;
             $msg = alert_message($mk, $inst, $val, $thr, $rule['op']);
             $id  = alert_insert($pdo, $agentId, $ruleKey, $mk, $inst, $level, $rule['op'], $thr, $val, $msg, $now);
             alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $agentId));
@@ -227,6 +234,13 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
     } else {
         // Cleared: auto-resolve only after the value has been good for the clear window (hysteresis).
         if ($active) {
+            if (alert_human_resolve_only($mk)) {
+                // F3: NEVER auto-resolve — record the clean value, keep the alert for a human.
+                // State returns to 'none' so a later breach reads as a genuine new edge.
+                alert_state_upsert($pdo, $agentId, $ruleKey, 'none', null, null, $val, $now);
+                $pdo->prepare('UPDATE alerts SET last_val=? WHERE id=?')->execute([$val, (int)$active['id']]);
+                return;
+            }
             $clearSince = ($state && !empty($state['clear_since'])) ? (string)$state['clear_since'] : $now;
             $clearedFor = ($nowTs - strtotime($clearSince . ' UTC')) >= $clearSec;
             alert_state_upsert($pdo, $agentId, $ruleKey, 'none', null, $clearedFor ? null : $clearSince, $val, $now);
@@ -263,6 +277,19 @@ function alert_insert(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
          VALUES (?,?,?,?,?,'open',?,?,?,?,?,?)"
     )->execute([$agentId, $ruleKey, $mk, $inst, $sev, $op, $thr, $val, $val, mb_substr($msg, 0, 255), $now]);
     return (int)$pdo->lastInsertId();
+}
+
+/**
+ * Phase 6.1b b4 (F3): metrics whose alerts only a HUMAN may resolve. The engine never
+ * auto-resolves them — and the predicate is keyed on metric_key in CODE, so no policy-authored
+ * rule can reach it (the b3 drills proved rule fields are replaceable wholesale:
+ * alert_lookup_rule() lets a policy doc override clear_min/for_min, and rw_canary_tripped is
+ * Westy-authorable). An authored threshold can tune when these OPEN, never how they CLOSE.
+ * D4's promise, enforced server-side.
+ */
+function alert_human_resolve_only(string $mk): bool
+{
+    return $mk === 'rw_canary_tripped';
 }
 
 /**
@@ -667,18 +694,28 @@ function alert_ack(int $alertId, int $userId): bool
 /**
  * Manually resolve an active alert and reset its state so a still-breaching condition starts a
  * fresh for_min timer (a new episode) rather than immediately re-opening.
+ * Human-resolve-only metrics (Phase 6.1b b4, F3) skip the state reset ON PURPOSE: the agent keeps
+ * asserting the latched value until its next heartbeat sees trip_open=false, and the un-reset
+ * state is what lets alerts_apply() recognize those in-flight samples as the same episode instead
+ * of minting a duplicate (the b3 phantom). Their state returns to 'none' only when a genuine
+ * non-breaching sample arrives.
+ * $pdo is injectable for the hermetic state-machine suite; production callers omit it.
  */
-function alert_manual_resolve(int $alertId): bool
+function alert_manual_resolve(int $alertId, ?PDO $pdo = null): bool
 {
-    $pdo = db();
-    $st  = $pdo->prepare("UPDATE alerts SET status='resolved', resolved_at=? WHERE id=? AND status IN('open','acked')");
+    $pdo  = $pdo ?? db();
+    $mkSt = $pdo->prepare('SELECT metric_key FROM alerts WHERE id=?');
+    $mkSt->execute([$alertId]);
+    $mk = $mkSt->fetchColumn();
+    $st = $pdo->prepare("UPDATE alerts SET status='resolved', resolved_at=? WHERE id=? AND status IN('open','acked')");
     $st->execute([gmdate('Y-m-d H:i:s'), $alertId]);
     if ($st->rowCount() === 0) return false;
+    if ($mk !== false && alert_human_resolve_only((string)$mk)) return true;
+    // Correlated-subquery form of the old UPDATE..JOIN (same rows; portable to the suite's SQLite).
     $pdo->prepare(
-        "UPDATE alert_state s
-            JOIN alerts a ON a.agent_id = s.agent_id AND a.rule_key = s.rule_key
-             SET s.breach_level='none', s.breach_since=NULL, s.clear_since=NULL
-           WHERE a.id = ?"
+        "UPDATE alert_state SET breach_level='none', breach_since=NULL, clear_since=NULL
+          WHERE EXISTS (SELECT 1 FROM alerts a WHERE a.id=? AND a.agent_id=alert_state.agent_id
+                        AND a.rule_key=alert_state.rule_key)"
     )->execute([$alertId]);
     return true;
 }
