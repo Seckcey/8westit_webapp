@@ -503,6 +503,61 @@ namespace EightWest.Agent.Tests
             Assert(RwCanary.VelocityPerMinute(10, 10) == null, "a too-short window yields NO rate (never a fabricated spike)");
             Assert(RwCanary.VelocityPerMinute(-1, 120) == null, "a negative count yields no rate (fail closed)");
 
+            Console.WriteLine("== Phase 6.1b b4 F1: known-folder resolution (pure seams) ==");
+            Assert(KnownFolders.ExpandAgainstProfile(@"%USERPROFILE%\Documents", @"D:\Users\frank") == @"D:\Users\frank\Documents",
+                "USERPROFILE expands against the TARGET profile, never the service's own");
+            Assert(KnownFolders.ExpandAgainstProfile(@"%userprofile%\Desktop", @"C:\Users\a") == @"C:\Users\a\Desktop",
+                "expansion is case-insensitive");
+            Assert(KnownFolders.ExpandAgainstProfile(@"D:\Data\Docs", @"C:\Users\a") == @"D:\Data\Docs",
+                "an absolute redirected value passes through untouched");
+            Assert(KnownFolders.ExpandAgainstProfile(@"%OTHERVAR%\Docs", @"C:\Users\a") == null,
+                "a foreign env var is NEVER machine-expanded — unusable, not guessed");
+            Assert(KnownFolders.ExpandAgainstProfile(null, @"C:\Users\a") == null, "null raw value is unusable");
+            Assert(KnownFolders.IsAcceptableLocalRoot(@"D:\Users\frank\OneDrive - X\Documents"),
+                "a local OneDrive KFM path is acceptable");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(@"\\server\share\Documents"),
+                "a UNC (GPO folder redirection) root is REFUSED — design §6");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(@"\\?\C:\Users\a\Documents"), "a device-namespace path is refused");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(@"Documents"), "a relative path is refused");
+            Assert(!KnownFolders.IsAcceptableLocalRoot(""), "empty is refused");
+            Assert(KnownFolders.VolumeKeyOf(@"D:\Users\frank\Documents") == "D:",
+                "the volume key comes from the RESOLVED path (F1: don't lie about the volume)");
+            Assert(KnownFolders.VolumeKeyOf(@"relative\path") == null, "no volume for an unrooted path");
+
+            Console.WriteLine("== Phase 6.1b b4 F1: volume bucketing (pure) ==");
+            var buckets = RwCanary.BucketRootsByVolume(new[] {
+                @"D:\Users\f\OneDrive - X\Documents", @"D:\Users\f\OneDrive - X\Desktop",
+                @"C:\Users\g\Documents", @"\\server\share\Docs", @"relative" });
+            Assert(buckets.Count == 2 && buckets.ContainsKey("D:") && buckets.ContainsKey("C:"),
+                "roots bucket by their RESOLVED volume — a D:-redirected Documents watches D:, labels D:");
+            Assert(buckets["D:"].Count == 2 && buckets["C:"].Count == 1, "each volume carries exactly its own roots");
+            Assert(!buckets.Values.SelectMany(r => r).Any(r => r.StartsWith(@"\\")),
+                "UNC and unrooted candidates are dropped, never watched");
+
+            Console.WriteLine("== Phase 6.1b b4 F4+F2: sample assembly (overflow honesty, coverage, honest blanks) ==");
+            Func<List<KeyValuePair<string, double>>, string, double?> getSample = (l, k) =>
+                { foreach (var kv in l) if (kv.Key == k) return kv.Value; return null; };
+            var healthyWin = RwCanary.AssembleVolumeSamples(false, 5, 300, 0, 150);
+            Assert(getSample(healthyWin, "rw_canary_count") == 5 && getSample(healthyWin, "rw_canary_tripped") == 0
+                && getSample(healthyWin, "rw_write_velocity") == 120 && getSample(healthyWin, "rw_watch_overflow") == null,
+                "a healthy window: count 5, tripped 0, velocity 120/min, no overflow key");
+            var trippedWin = RwCanary.AssembleVolumeSamples(true, 3, 0, 0, 150);
+            Assert(getSample(trippedWin, "rw_canary_tripped") == 1 && getSample(trippedWin, "rw_canary_count") == 3,
+                "a tripped latch reports 1 and the count reports the real 3-of-5 (F2: never silent)");
+            var stormWin = RwCanary.AssembleVolumeSamples(false, 5, 30100, 4, 150);
+            Assert(getSample(stormWin, "rw_watch_overflow") == 4 && getSample(stormWin, "rw_write_velocity") == null,
+                "an overflowed window emits the overflow count and NO velocity — an undercount must never exist (F4)");
+            Assert(getSample(stormWin, "rw_canary_count") == 5, "coverage still reports through a storm");
+            var bareWin = RwCanary.AssembleVolumeSamples(false, 0, 10, 0, 150);
+            Assert(getSample(bareWin, "rw_canary_tripped") == null && getSample(bareWin, "rw_canary_count") == 0,
+                "ZERO canaries => rw_canary_tripped is OMITTED (honest blank), count says 0 honestly");
+            var shortWin = RwCanary.AssembleVolumeSamples(false, 5, 10, 0, 10);
+            Assert(getSample(shortWin, "rw_write_velocity") == null && getSample(shortWin, "rw_canary_count") == 5,
+                "a too-short window still emits no fabricated rate (existing rule preserved through the seam)");
+            Assert(RwCanary.TopUpNames(new List<string> { "a.docx", "b.txt", "c.pdf" }, new[] { "B.TXT" })
+                .SequenceEqual(new[] { "a.docx", "c.pdf" }),
+                "top-up plants exactly the missing plan names (case-insensitive vs tracked)");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");

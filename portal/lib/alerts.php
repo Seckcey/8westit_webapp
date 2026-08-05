@@ -76,6 +76,14 @@ function alert_default_thresholds(): array
         // occupy the warning band — design §5.3). ≥200 events/min sustained 2 minutes (D2, ruled
         // 2026-08-02: ship conservative; tune DOWN from field data, never up).
         'rw_write_velocity'  => ['op' => 'gte', 'critical' => 200, 'for_min' => 2],
+        // b4 (F4): the agent's watcher buffer overflowed — it saw MORE file activity than it
+        // could count (the agent emits this INSTEAD of a knowingly-undercounted velocity).
+        // Critical-only with velocity's sustain shape; auto-resolve is correct here (the same
+        // asymmetry as velocity). NOT zero-sustain — the trip stays the platform's ONE (D4).
+        // (rw_canary_count deliberately has NO default rule: informational coverage telemetry,
+        // which also keeps it out of the Westy alert-rule vocabulary — the parity guard mirrors
+        // this list's bare keys.)
+        'rw_watch_overflow'  => ['op' => 'gte', 'critical' => 1, 'for_min' => 2],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
         // 4320 min = 72 hours (founder decision, Frankie 2026-07-22): endpoints are routinely off for
         // evenings/weekends/travel, and sub-day windows buried the alert feed in noise. A device is
@@ -440,6 +448,7 @@ function alert_metric_label(string $mk, string $inst): string
         'av_rtp_enabled' => 'AV real-time protection', 'av_tamper_protected' => 'AV tamper protection',
         'av_signature_age_days' => 'AV signature age',
         'rw_canary_tripped' => 'Ransomware canary', 'rw_write_velocity' => 'File-write velocity',
+        'rw_watch_overflow' => 'File-activity overflow', 'rw_canary_count' => 'Ransomware canaries',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
 }

@@ -17,8 +17,13 @@ namespace EightWest.Agent
     ///   - hash its own canaries;
     ///   - count file-write events in the watched user-document set (FileSystemWatcher event
     ///     counting — user mode, no kernel components, no minifilters, no ETW, no USN journal);
-    ///   - report exactly two metrics: rw_canary_tripped (1/0) and rw_write_velocity
-    ///     (events/min), instance = volume root ("C:") — never a file path.
+    ///   - report exactly four metrics, instance = volume root ("C:") — never a file path:
+    ///     rw_canary_tripped (1/0; OMITTED when zero canaries exist — a fabricated healthy 0 is
+    ///     the 6.1a anti-doctrine), rw_canary_count (planted coverage, b4 F2 — an under-plant is
+    ///     never silent), rw_write_velocity (events/min), and rw_watch_overflow (b4 F4: the
+    ///     watcher buffer overflowed — MORE activity than we could count; a window that overflowed
+    ///     emits this INSTEAD of a velocity, because a knowingly-undercounted rate reading "calm"
+    ///     during the storm could auto-clear a live velocity alert).
     /// It may NOT read user file contents, enumerate user files, or touch any file it did not
     /// plant.
     ///
@@ -205,6 +210,70 @@ namespace EightWest.Agent
             return Math.Floor(eventCount / (elapsedSeconds / 60.0));
         }
 
+        /// <summary>
+        /// Group resolved document roots by their RESOLVED volume (pure; b4 F1). A D:-redirected
+        /// Documents is watched on D: and its events are labelled D: — the metric instance must
+        /// never lie about the volume. Unacceptable roots (UNC, relative, device-namespace) are
+        /// dropped here, never watched.
+        /// </summary>
+        public static Dictionary<string, List<string>> BucketRootsByVolume(IEnumerable<string> roots)
+        {
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            if (roots == null) return map;
+            foreach (var r in roots)
+            {
+                if (!KnownFolders.IsAcceptableLocalRoot(r)) continue;
+                string vol = KnownFolders.VolumeKeyOf(r);
+                if (vol == null) continue;
+                List<string> list;
+                if (!map.TryGetValue(vol, out list)) { list = new List<string>(); map[vol] = list; }
+                list.Add(r);
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// Assemble one volume's metric samples (pure; b4 F4+F2 — THE honesty seam):
+        ///   - rw_canary_count always (the coverage gauge; 0 is an honest 0);
+        ///   - rw_canary_tripped ONLY while canaries exist — zero canaries is pure omission,
+        ///     never a fabricated healthy 0 (the 6.1a honest-blanks doctrine);
+        ///   - an overflowed window emits rw_watch_overflow and NO velocity: overflow means MORE
+        ///     activity than we could count, and a knowingly-undercounted rate must never exist —
+        ///     it would read "calm" mid-storm and could auto-clear a live velocity alert;
+        ///   - otherwise velocity via VelocityPerMinute (too-short window => omitted, unchanged).
+        /// </summary>
+        public static List<KeyValuePair<string, double>> AssembleVolumeSamples(
+            bool latchTripped, int canaryCount, long eventCount, long overflowCount, double elapsedSeconds)
+        {
+            var list = new List<KeyValuePair<string, double>>();
+            list.Add(new KeyValuePair<string, double>("rw_canary_count", canaryCount < 0 ? 0 : canaryCount));
+            if (canaryCount > 0)
+                list.Add(new KeyValuePair<string, double>("rw_canary_tripped", latchTripped ? 1.0 : 0.0));
+            if (overflowCount > 0)
+            {
+                list.Add(new KeyValuePair<string, double>("rw_watch_overflow", overflowCount));
+            }
+            else
+            {
+                double? rate = VelocityPerMinute(eventCount, elapsedSeconds);
+                if (rate.HasValue)
+                    list.Add(new KeyValuePair<string, double>("rw_write_velocity", rate.Value));
+            }
+            return list;
+        }
+
+        /// <summary>Plan names not yet tracked on this volume (pure; b4 F2 top-up selection —
+        /// case-insensitive against the tracked canary file names).</summary>
+        public static List<string> TopUpNames(List<string> planNames, IEnumerable<string> trackedFileNames)
+        {
+            var tracked = new HashSet<string>(trackedFileNames ?? new string[0], StringComparer.OrdinalIgnoreCase);
+            var outList = new List<string>();
+            if (planNames != null)
+                foreach (var n in planNames)
+                    if (!tracked.Contains(n)) outList.Add(n);
+            return outList;
+        }
+
         /* ────────────────────────── impure shell (never throws) ────────────────────────── */
 
         private sealed class CanaryEntry
@@ -221,7 +290,9 @@ namespace EightWest.Agent
             public LatchState Latch = LatchState.None;
             public int Generation;
             public FileSystemWatcher[] Watchers = new FileSystemWatcher[0];
+            public List<string> WatchedRoots = new List<string>();   // what the watchers cover (b4 F1)
             public long EventCount;                      // Interlocked
+            public long OverflowCount;                   // Interlocked (b4 F4: watcher buffer overflows)
             public DateTime WindowStart = DateTime.UtcNow;
         }
 
@@ -243,22 +314,36 @@ namespace EightWest.Agent
                 lock (Gate)
                 {
                     _stateDir = stateDir;
-                    if (_volumes == null) LoadOrInit(deviceSeed);
+                    // b4 F1: resolution is REPEATABLE — every pass re-resolves the real (KFM-aware)
+                    // roots, so an agent that started before any user logged on picks the folders
+                    // up on a later pass, and a volume that appears later gets planted + watched.
+                    var rootMap = BucketRootsByVolume(KnownFolders.ResolveUserDocumentRoots());
+                    if (_volumes == null) LoadOrInit();
+                    foreach (var kv in rootMap)
+                        if (!_volumes.ContainsKey(kv.Key))
+                            _volumes[kv.Key] = new VolumeState { VolumeKey = kv.Key };
                     foreach (var vs in _volumes.Values)
                     {
+                        List<string> roots;
+                        if (!rootMap.TryGetValue(vs.VolumeKey, out roots)) roots = new List<string>();
+                        RefreshWatchers(vs, roots);
+                        // b4 F2: first plant AND top-up of a partial plant share one path — plant
+                        // whatever plan names are missing. NEVER while a latch is open (a
+                        // mid-incident plant could mask the incident).
+                        if (vs.Latch == LatchState.None) PlantMissing(vs, roots, deviceSeed);
                         bool trippedNow = VerifyVolume(vs);
                         bool replant;
                         var next = NextLatchState(vs.Latch, trippedNow, tripOpen, out replant);
                         if (next != vs.Latch) { vs.Latch = next; SaveState(); }
-                        if (replant) ReplantVolume(vs, deviceSeed);
-                        outList.Add(Sample("rw_canary_tripped", vs.VolumeKey, LatchReportsTripped(vs.Latch) ? 1.0 : 0.0));
+                        if (replant) ReplantVolume(vs, roots, deviceSeed);
 
                         double elapsed = (DateTime.UtcNow - vs.WindowStart).TotalSeconds;
                         long count = Interlocked.Exchange(ref vs.EventCount, 0);
+                        long overflow = Interlocked.Exchange(ref vs.OverflowCount, 0);   // b4 F4
                         vs.WindowStart = DateTime.UtcNow;
-                        double? rate = VelocityPerMinute(count, elapsed);
-                        if (rate.HasValue)
-                            outList.Add(Sample("rw_write_velocity", vs.VolumeKey, rate.Value));
+                        foreach (var kv in AssembleVolumeSamples(LatchReportsTripped(vs.Latch),
+                                     vs.Canaries.Count, count, overflow, elapsed))
+                            outList.Add(Sample(kv.Key, vs.VolumeKey, kv.Value));
                     }
                 }
             }
@@ -288,79 +373,49 @@ namespace EightWest.Agent
         private static KeyValuePair<string, KeyValuePair<string, double>> Sample(string key, string inst, double v)
             => new KeyValuePair<string, KeyValuePair<string, double>>(key, new KeyValuePair<string, double>(inst, v));
 
-        /// <summary>User document roots for a volume (§4.1/§6): each real user's Documents and
-        /// Desktop under &lt;volume&gt;\Users, when they exist. Directory names only — never file
-        /// enumeration. Failures yield fewer roots, never a throw.</summary>
-        private static List<string> DocumentRoots(string volumeRoot)
-        {
-            var roots = new List<string>();
-            try
-            {
-                string usersDir = Path.Combine(volumeRoot, "Users");
-                if (!Directory.Exists(usersDir)) return roots;
-                foreach (var userDir in Directory.GetDirectories(usersDir))
-                {
-                    string baseName = Path.GetFileName(userDir);
-                    if (string.Equals(baseName, "Public", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(baseName, "Default", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(baseName, "Default User", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(baseName, "All Users", StringComparison.OrdinalIgnoreCase)) continue;
-                    foreach (var sub in new[] { "Documents", "Desktop" })
-                    {
-                        string p = Path.Combine(userDir, sub);
-                        try { if (Directory.Exists(p)) roots.Add(p); } catch { }
-                    }
-                }
-            }
-            catch { }
-            return roots;
-        }
-
-        private static void LoadOrInit(string deviceSeed)
+        /// <summary>
+        /// Restore persisted volume state (b4 F1: volumes now come from the persisted map + the
+        /// per-pass resolved roots — never from a drive enumeration; a volume with saved canaries
+        /// keeps being verified even when its roots stop resolving, so deleting the folder tree
+        /// still trips).
+        /// </summary>
+        private static void LoadOrInit()
         {
             _volumes = new Dictionary<string, VolumeState>(StringComparer.OrdinalIgnoreCase);
             var persisted = LoadState();
-            foreach (var drive in SafeFixedDrives())
+            foreach (var volumeKey in PersistedMeta.Keys)
             {
-                string volumeKey = drive.TrimEnd('\\');           // "C:"
                 var vs = new VolumeState { VolumeKey = volumeKey };
                 List<CanaryEntry> saved;
+                if (persisted.TryGetValue(volumeKey, out saved)) vs.Canaries = saved;
                 int savedGen; LatchState savedLatch;
-                if (persisted.TryGetValue(volumeKey, out saved)
-                    && PersistedMeta.TryGetValue(volumeKey, out savedGen))
-                {
-                    vs.Canaries = saved;
-                    vs.Generation = savedGen;
-                    PersistedLatch.TryGetValue(volumeKey, out savedLatch);
-                    vs.Latch = savedLatch;
-                }
-                else
-                {
-                    PlantVolume(vs, drive, deviceSeed);
-                }
-                vs.Watchers = StartWatchers(vs, drive);
+                if (PersistedMeta.TryGetValue(volumeKey, out savedGen)) vs.Generation = savedGen;
+                PersistedLatch.TryGetValue(volumeKey, out savedLatch);
+                vs.Latch = savedLatch;
                 _volumes[volumeKey] = vs;
             }
-            SaveState();
         }
 
-        private static IEnumerable<string> SafeFixedDrives()
+        /// <summary>Rebuild a volume's watchers iff its resolved root set changed (b4 F1).</summary>
+        private static void RefreshWatchers(VolumeState vs, List<string> roots)
         {
-            var drives = new List<string>();
-            try
+            bool same = vs.WatchedRoots.Count == roots.Count;
+            if (same)
             {
-                foreach (var d in DriveInfo.GetDrives())
-                    try { if (d.DriveType == DriveType.Fixed && d.IsReady) drives.Add(d.RootDirectory.FullName); } catch { }
+                var have = new HashSet<string>(vs.WatchedRoots, StringComparer.OrdinalIgnoreCase);
+                foreach (var r in roots) if (!have.Contains(r)) { same = false; break; }
             }
-            catch { }
-            return drives;
+            if (same) return;
+            foreach (var w in vs.Watchers)
+                try { w.EnableRaisingEvents = false; w.Dispose(); } catch { }
+            vs.Watchers = StartWatchers(vs, roots);
+            vs.WatchedRoots = new List<string>(roots);
         }
 
-        private static void PlantVolume(VolumeState vs, string volumeRoot, string deviceSeed)
+        private static void PlantVolume(VolumeState vs, List<string> roots, string deviceSeed)
         {
             vs.Canaries = new List<CanaryEntry>();
-            var roots = DocumentRoots(volumeRoot);
-            if (roots.Count == 0) return;                 // no user trees on this volume: plant nothing
+            if (roots.Count == 0) return;                 // no resolved roots on this volume: plant nothing
             var names = PlanNames(deviceSeed, vs.VolumeKey, vs.Generation, CanariesPerVolume);
             using (var rng = new RNGCryptoServiceProvider())
             {
@@ -380,6 +435,45 @@ namespace EightWest.Agent
                     catch { /* an unplantable location is skipped, never fatal */ }
                 }
             }
+        }
+
+        /// <summary>
+        /// b4 F2: plant every plan name not yet tracked on this volume (covers both the first
+        /// plant and topping up a partial one — the b3 drill planted 3 of 5 and the shortfall was
+        /// frozen for the life of the device because only a release re-plant rebuilt the map).
+        /// Caller gates on Latch == None. Size/index determinism follows the plan index.
+        /// </summary>
+        private static void PlantMissing(VolumeState vs, List<string> roots, string deviceSeed)
+        {
+            if (roots.Count == 0) return;
+            var plan = PlanNames(deviceSeed, vs.VolumeKey, vs.Generation, CanariesPerVolume);
+            var tracked = new List<string>();
+            foreach (var c in vs.Canaries)
+                try { tracked.Add(Path.GetFileName(c.Path)); } catch { }
+            var missing = new HashSet<string>(TopUpNames(plan, tracked), StringComparer.OrdinalIgnoreCase);
+            if (missing.Count == 0) return;
+            bool planted = false;
+            using (var rng = new RNGCryptoServiceProvider())
+            {
+                for (int i = 0; i < plan.Count; i++)
+                {
+                    if (!missing.Contains(plan[i])) continue;
+                    string dir = roots[i % roots.Count];
+                    string path = Path.Combine(dir, plan[i]);
+                    try
+                    {
+                        if (File.Exists(path)) continue;  // NEVER overwrite a file we did not plant
+                        int size = PlanSizeBytes(deviceSeed, vs.VolumeKey, vs.Generation, i);
+                        var bytes = new byte[size];
+                        rng.GetBytes(bytes);
+                        File.WriteAllBytes(path, bytes);
+                        vs.Canaries.Add(new CanaryEntry { Path = path, HashHex = HashHex(bytes), SizeBytes = size });
+                        planted = true;
+                    }
+                    catch { /* an unplantable location is retried next pass, never fatal */ }
+                }
+            }
+            if (planted) SaveState();
         }
 
         private static bool VerifyVolume(VolumeState vs)
@@ -408,21 +502,20 @@ namespace EightWest.Agent
         }
 
         /// <summary>Release re-plant (design §7): delete surviving OWN canaries, bump the
-        /// generation (NEW names/sizes), plant fresh.</summary>
-        private static void ReplantVolume(VolumeState vs, string deviceSeed)
+        /// generation (NEW names/sizes), plant fresh into the CURRENT resolved roots (b4 F1).</summary>
+        private static void ReplantVolume(VolumeState vs, List<string> roots, string deviceSeed)
         {
             foreach (var c in vs.Canaries)
                 try { if (File.Exists(c.Path)) File.Delete(c.Path); } catch { }
             vs.Generation++;
-            string root = vs.VolumeKey + "\\";
-            PlantVolume(vs, root, deviceSeed);
+            PlantVolume(vs, roots, deviceSeed);
             SaveState();
         }
 
-        private static FileSystemWatcher[] StartWatchers(VolumeState vs, string volumeRoot)
+        private static FileSystemWatcher[] StartWatchers(VolumeState vs, List<string> roots)
         {
             var list = new List<FileSystemWatcher>();
-            foreach (var root in DocumentRoots(volumeRoot))
+            foreach (var root in roots)
             {
                 try
                 {
@@ -430,11 +523,19 @@ namespace EightWest.Agent
                     {
                         IncludeSubdirectories = true,
                         NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
+                        // b4 F4: the 8 KB default overflowed during mass encryption — exactly the
+                        // storm this gauge exists to measure. 64 KB is the documented practical
+                        // maximum benefit.
+                        InternalBufferSize = 65536,
                     };
                     // Count-only handlers (§5.1): the COUNT rides up, never a path.
                     w.Created += (s, e) => Interlocked.Increment(ref vs.EventCount);
                     w.Changed += (s, e) => Interlocked.Increment(ref vs.EventCount);
                     w.Renamed += (s, e) => Interlocked.Increment(ref vs.EventCount);
+                    // b4 F4: overflow was silently swallowed (no Error subscriber), so the gauge
+                    // under-reported hardest mid-attack. Count it — AssembleVolumeSamples turns a
+                    // non-zero overflow into rw_watch_overflow and suppresses the undercounted rate.
+                    w.Error += (s, e) => Interlocked.Increment(ref vs.OverflowCount);
                     w.EnableRaisingEvents = true;
                     list.Add(w);
                 }

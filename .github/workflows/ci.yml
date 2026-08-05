@@ -422,8 +422,12 @@ jobs:
           # the deterministic per-device identity plan, the §4.4 trip rule, the D4 latch
           # machine with its portal-must-know race guard, and the velocity fold — plus the
           # advertised-set move 13 -> 14 for sensor_rw_canary).
-          if (-not ($output -match 'ALL 391 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 391 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 391 -> 413 with 6.1b b4 (22 new pins: the KnownFolders pure seams — target-profile
+          # expansion, UNC refusal, volume keying; F1 volume bucketing; and the F4+F2
+          # AssembleVolumeSamples honesty seam — overflow suppresses velocity, coverage gauge,
+          # honest-blank tripped omission, top-up name selection).
+          if (-not ($output -match 'ALL 413 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 413 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

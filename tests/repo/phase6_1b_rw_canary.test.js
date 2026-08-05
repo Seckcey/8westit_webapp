@@ -147,10 +147,13 @@ test('the b2 agent sensor is sensing-only, fails closed, and stays inside its ow
   // reads target c.Path from its own map — pinned by requiring the never-overwrite guard verbatim.
   assert.ok(RW.includes('if (File.Exists(path)) continue;  // NEVER overwrite a file we did not plant'),
     'the plant path must keep the never-overwrite guard');
-  // Metric closed world in the agent: exactly the two spec keys, and count-only watcher handlers.
+  // Metric closed world in the agent: exactly the four keys, and count-only watcher handlers.
+  // Pin moved deliberately in b4: F2 added rw_canary_count (coverage) and F4 added
+  // rw_watch_overflow (the watcher saw more than it could count) — see
+  // phase6_1b_b4_agent_fixes.test.js for their honesty pins.
   const keys = [...new Set((RW.match(/"(rw_[a-z_]+)"/g) || []))].sort();
-  assert.deepEqual(keys, ['"rw_canary_tripped"', '"rw_write_velocity"'].sort(),
-    'exactly the spec\'s two metric keys exist — no invented metrics');
+  assert.deepEqual(keys, ['"rw_canary_count"', '"rw_canary_tripped"', '"rw_watch_overflow"', '"rw_write_velocity"'].sort(),
+    'exactly the four b4 metric keys exist — no invented metrics');
   assert.match(RW, /Interlocked\.Increment\(ref vs\.EventCount\)/,
     'watcher handlers count events only — the COUNT rides up, never a path');
   // Worker wiring: parse every heartbeat, apply to the collector, advertise the capability.

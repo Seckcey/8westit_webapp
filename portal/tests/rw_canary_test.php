@@ -154,6 +154,13 @@ check(alert_metric_label('rw_canary_tripped', 'C:') === 'Ransomware canary C:'
 check(alert_metric_unit('rw_write_velocity') === ' writes/min'
       && alert_metric_unit('rw_canary_tripped') === '',
       'D7 velocity renders in writes/min; the trip is unitless (1 = tripped)');
+check(($defs['rw_watch_overflow'] ?? null) === ['op' => 'gte', 'critical' => 1, 'for_min' => 2],
+      'D8 the b4 overflow rule ships critical-only, velocity-shaped sustain (never zero-sustain — D4 keeps ONE)');
+check(!isset($defs['rw_canary_count']),
+      'D9 the coverage gauge has NO default alert rule (informational telemetry, stays out of the Westy vocabulary)');
+check(alert_metric_label('rw_watch_overflow', 'C:') === 'File-activity overflow C:'
+      && alert_metric_label('rw_canary_count', 'C:') === 'Ransomware canaries C:',
+      'D10 the two b4 metrics carry human labels (volume instance, never a path)');
 
 /* ── E. capability registry row ─────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
