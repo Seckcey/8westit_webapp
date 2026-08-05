@@ -61,11 +61,22 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   create** (a two-account KFM conflict — the profile carries both `Documents` and
   `Documents - GG IT Security`). Real coverage was pinned at **2 of 5**. **Fixed in PR #234
   (agent 1.13.2, CI green): `PlantRootOrder` fallback, one `TryPlantOne`, shortfall stated in the
-  local log, and a guard pin so index-bound placement cannot return; harness 422 → 429. Not yet
-  signed or rolled out.**
+  local log, and a guard pin so index-bound placement cannot return; harness 422 → 429.**
   **Pattern worth keeping: F5 and F9 were BOTH caught by the b4 F2 coverage gauge** — the honesty
   telemetry paid for itself twice in one evening.
-  **Wider 6.1b enablement stays BLOCKED**: 1.13.2 must ship and the b4 re-drill must pass.
+- **Agent 1.13.2 shipped, rolled out and VERIFIED the same evening — the b4 slice is functionally
+  COMPLETE on live hardware.** Signing run `31051282802` at `f8ce20cb…` → `SIGN RELEASE OK` (MSI
+  `ProductVersion 1.13.2.0`, signature Valid, leaf `0AAF4FE5…72B1` unchanged, so no thumbprint
+  re-pin was due this round); templates placed with `.bak-1.13.1` rollbacks and hash-verified equal
+  to the config pins; both dogfood devices on **1.13.2**. **Measured result: `rw_canary_count` = 5
+  on BOTH `C:` and `D:`, held across consecutive passes, with no shortfall warning in the agent
+  log** — the three canaries that had starved against the unwritable `Documents` root now sit in
+  the operator's real OneDrive Desktop, which is the F9 fallback behaving exactly as designed.
+  **Remaining before wider 6.1b enablement: the b4 re-drill only.** Carried forward, unfixed and
+  recorded: **F6** (self-update stalls on battery — affects ALL fleet updates, recommended as the
+  next slice), **F7** (staged MSIs accumulate), and the machine-local OneDrive two-account
+  known-folder conflict that makes that `Documents` folder unwritable (an environment issue, not a
+  Milepost defect).
 - **Stage B (multi-tenancy) RULED 2026-08-05 (Frankie): the staged path is adopted** — see
   [`STAGE_B_TENANCY_DECISION_BRIEF.md`](STAGE_B_TENANCY_DECISION_BRIEF.md) §6 (rulings T1–T5).
   Destination = row-level pool; selling vehicle until the trigger = instance-per-tenant (silo);

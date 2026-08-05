@@ -210,18 +210,21 @@ the code:
 | **Velocity floor (B4-R2)** | **NOT raised.** The probe's first ~38 minutes measured 0 events/min on the real KFM roots — the constraint-1 evidence bar for any increase is not met. The floor stays `gte 200 / for_min 2`; revisit only if busy-period data shows benign peaks, and prefer a per-scope override first (constraint 4). |
 | **Agent 1.13.0 SIGNED + RELEASED + ROLLED OUT 2026-08-05** | **DONE.** `sign-release.yml` run `31034752277` at `9076ffb8…` → `SIGN RELEASE OK`; leaf thumbprint `0AAF4FE5…72B1`, signer `CN="8 West Ventures, LLC"`, RFC3161. Templates placed in the trusted installers directory 18:46Z with `.bak-1.12.0` rollback copies; on-disk SHA-256 verified `full fae90d4c…8597f` / `lite 07429fc7…eb13`. `config.php` re-pinned: `target_version 1.13.0`, both `expected_sha256`, and — per the Phase 1D §9 standing rule — `installer_delivery.allowed_thumbprints → 0AAF4FE5…72B1`; `fleet_wide` stays `false`, `mode` stays `immutable`; portal healthy after the edit. Both dogfood devices reached **1.13.0** and their opt-ins consumed themselves correctly (id 4 19:54Z, **manually**, see F6; id 2 20:04Z, automatically). |
 | **F5 fix (agent 1.13.1)** | **SHIPPED + ROLLED OUT 2026-08-05.** Merged (#232); signing run `31044916089` at `f5dfc138…` → `SIGN RELEASE OK` (leaf `0AAF4FE5…72B1` unchanged — same ~3-day cert); templates placed with `.bak-1.13.0` rollbacks, on-disk hashes `full 28914363…f862` / `lite 6701b74d…662d` verified equal to the config pins; both devices reached **1.13.1**. **Proven on live hardware:** `D:` coverage moved `0 → 2` — the Entra ID profile now resolves and canaries sit in the operator's real OneDrive Desktop. |
-| **F9 fix (agent 1.13.2)** | **IMPLEMENTED — PR #234, CI green; NOT yet signed/rolled out.** `PlantRootOrder` fallback + single `TryPlantOne` + shortfall logging + the anti-regression guard pin. Harness 422 → 429; csproj → 1.13.2. |
+| **F9 fix (agent 1.13.2)** | **SHIPPED + ROLLED OUT + VERIFIED ON LIVE HARDWARE 2026-08-05.** Merged (#234); signing run `31051282802` at `f8ce20cb…` → `SIGN RELEASE OK`, MSI `ProductVersion 1.13.2.0`, signature Valid, leaf `0AAF4FE5…72B1` (unchanged — same ~3-day cert, so no thumbprint re-pin was due this round); templates placed with `.bak-1.13.1` rollbacks, on-disk hashes `full a7ba58ad…997e` / `lite 50114a26…1892` verified equal to the config pins; both dogfood devices reached **1.13.2**. **Result: coverage is 5 of 5 on BOTH volumes**, held across consecutive passes, with **no shortfall warning in the agent log**. The three canaries that had been starving against the unwritable `Documents` root now sit in the operator's real OneDrive **Desktop** — the fallback working exactly as designed. |
+| **b4 outcome** | **The slice is FUNCTIONALLY COMPLETE on live hardware.** Device 2 guards 5 canaries per volume, including the operator's real OneDrive Desktop; the alert chain is human-resolve-only server-side; overflow is reported instead of an undercounted rate; coverage is honest. **The re-drill is the remaining gate before wider enablement.** |
 | **F6 / F7** | **RECORDED, not fixed.** F6 (battery-stalled self-update) needs its own slice — it is the i5 finding and blocks reliable fleet updates generally, not just 6.1b. F7 is housekeeping. |
 | Re-drill after fixes | Not started — required before wider enablement (must exercise: KFM roots watched on the real volume **including an Entra ID profile**, tripped alert held open until human resolve with no duplicate, overflow signal under storm, coverage top-up, honest blanks) |
 
 **6.1b remains enabled on device 2 only, and wider enablement stays BLOCKED until the re-drill passes.**
-**Current real coverage on device 2 (agent 1.13.1) is 3 canaries on `C:` and 2 on `D:` — the two on
-`D:` are in the operator's REAL OneDrive Desktop, so the real desktop is genuinely guarded. The
-remaining shortfall is F9 (an unwritable `Documents` root starving three slots) and closes when
-1.13.2 rolls out. The operator's real `Documents` folder cannot hold a canary at all until the
-underlying OneDrive two-account known-folder conflict is resolved — worth investigating
-independently, since a Documents folder that silently refuses new files will affect other software
-too.**
+**Current real coverage on device 2 (agent 1.13.2, measured 2026-08-05 22:19Z): 5 canaries on `C:`
+and 5 on `D:`, all present on disk, no shortfall.** The five on `D:` live in the operator's REAL
+OneDrive Desktop, so the real document volume is genuinely guarded.
+
+**Environment note (NOT a Milepost defect, worth chasing independently):** that machine's OneDrive
+KFM `Documents` folder on `D:` refuses every file create — for LOCAL SYSTEM and for the interactive
+user — while granting SYSTEM FullControl and reporting as an ordinary directory. The profile carries
+both `Documents` and `Documents - GG IT Security` (a two-account known-folder conflict). Milepost now
+routes around it; other software will not.
 
 ### Remaining operational steps (founder-executed, outside these PRs)
 
