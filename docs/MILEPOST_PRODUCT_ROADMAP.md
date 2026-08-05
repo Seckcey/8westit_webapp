@@ -4,13 +4,16 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-02 — **Phase 6 security slices land: 6.1c governed host isolation COMPLETE
+Last revised: 2026-08-05 — **Phase 6 security slices land: 6.1c governed host isolation COMPLETE
 end-to-end (founder-witnessed drills ALL PASS), 6.1a AV-posture sensor shipped, the Westy slices
 (6.0a–6.2c) live; the 8 West ID suite-SSO portal side merged and then DEPLOYED late 2026-08-02
 (founder-dispatched, evidence in the SSO bullet below — MC's side stays gated); 6.1b
-ransomware-canary implementation proposed as the next sprint (awaiting founder approval + the D1–D5
-review answers). v1.0 stays DECLARED (2026-07-20, below) — everything since is post-1.0 (v1.x)
-development.** Since the previous entry (2026-07-27):
+ransomware-canary APPROVED and building — b1 (portal chain) and b2 (agent 1.12.0) SHIPPED, with
+1.12.0 installed + pinned in production 2026-08-03 and the canary dogfood rollout DONE
+2026-08-03 (both devices verified on 1.12.0, evidence below); the repaired enrollment delivery
+path verified by dry run 2026-08-05 (full install test deferred, §9 note); b3 founder-witnessed
+drills remain. v1.0 stays DECLARED (2026-07-20, below) — everything since is
+post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
 
 - **Phase 8.1 (Safe Harbor ticketing) DONE and LIVE** — signed service intake receives Milepost
   alert open/resolve events; verified end-to-end in production (open → ticket; resolve → auto-close
@@ -41,9 +44,50 @@ development.** Since the previous entry (2026-07-27):
   registry minimum recorded null → 1.12.0 (R3 doctrine). Harness 360 → 391 ALL PASS; every moved
   pin moved deliberately (ci.yml, 2.1/6.1a/6.1c/r3 guards, capabilities_test 35 → 36).
   DEFAULT-OFF by omission end to end — no policy anywhere enables it, nothing is planted or
-  sampled. Remaining: signed 1.12.0 dogfood rollout (founder-executed, canary-first per the 1.3
-  doctrine) → **b3 founder-witnessed acceptance drills** (design §10) → any production policy
-  enable stays the founder's click after b3.
+  sampled.
+  **1.12.0 INSTALLED + PINNED IN PRODUCTION 2026-08-03 03:29Z** (founder-executed): the signed
+  templates built from `f71d89db…` (sign-release run `30778889457`) are placed in the trusted
+  installers directory and `config.php` now pins them — `agent_update.target_version 1.11.5 →
+  1.12.0`, `expected_sha256` full `9393d693…` / lite `8c758389…`, both verified MATCH against the
+  on-disk bytes (the `resolve_agent_update()` trust anchor). Artifacts verify Authenticode
+  **Valid**, signer `CN="8 West Ventures, LLC"`, leaf `F9124513…`, RFC3161-timestamped. Rollback
+  preserved: `*.bak-1.11.5` artifacts (hash-verified to hold genuine 1.11.5 bytes) +
+  `config.php.bak-1.11.5` + `config-20260803T032937Z.php`; artifacts and config must roll back
+  **together** (coupled through the hash pin). `fleet_wide` stays `false` — canary opt-in only.
+  **The same change re-pinned `installer_delivery.allowed_thumbprints` `9E988977… → F9124513…`,
+  fixing a live enrollment defect** — see the next bullet and Phase 1D §9.
+  **Canary dogfood rollout DONE — both devices on 1.12.0, doctrine order kept** (verified
+  2026-08-05 against the live portal + audit trail): id=4 8WV-FRANKIE opted in first
+  (`UPDATE_AGENT_VERSION target=1.12.0`, seckcey, 2026-08-03 03:31:27Z — two minutes after the
+  production pin), id=2 FRANKIE_DESKTOP 42 minutes later (04:13:22Z) after id=4 reported; its
+  on-device update fired at 04:13:44Z (`state.json LastUpdateAttempt`; installed binary
+  `1.12.0+f71d89db`, VerifyFailCount 0). Both agent pages report **1.12.0 · up to date**, both
+  online. Remaining: **b3 founder-witnessed acceptance drills** (design §10) → any production
+  policy enable stays the founder's click after b3.
+- **Enrollment allow-list defect FOUND + FIXED 2026-08-03** (during the 1.12.0 install):
+  production `installer_delivery.allowed_thumbprints` pinned `9E988977…` while the served 1.11.5
+  MSI was signed with leaf `CA2E0C8D…`, so `id_manifest_response()` handed the bootstrap an
+  allow-list that could not match the artifact it served — **fresh enrollment was failing closed**,
+  silently, for an unknown period. Azure Trusted Signing leafs are ~3-day certs (1.11.5's:
+  2026-07-31 → 2026-08-03), so this pin goes stale on **every** signing run. Re-pinning the
+  thumbprint is now a REQUIRED step of every agent release — recorded as a standing rule in
+  [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md) §9.
+  Self-update was never affected (it pins `sha256`, not the thumbprint).
+  **Corrected delivery path VERIFIED 2026-08-05 (dry run from a real endpoint; full install
+  deliberately deferred).** A fresh deployment link (kid=37, `TEST-` prefix, expires 2026-08-12)
+  was generated in the live portal and the bootstrap's exact verification sequence was replayed
+  from an endpoint over the real ticket-authenticated path — stopping short of `msiexec`:
+  `installer_manifest.php` now emits `allowed_thumbprints = [F9124513…]` with
+  `expected_publisher "8 West Ventures, LLC"`, `required: true`; the served
+  `installer_artifact.php` bytes measured 24,477,696 with SHA-256 `9393d693…` (equal to the
+  config pin), Authenticode **Valid**, signer `CN="8 West Ventures, LLC"`, leaf `F9124513…` ∈
+  the manifest allow-list, RFC3161-timestamped. Every gate the defect broke now passes; the
+  `msiexec` + enroll steps (never affected by the defect) were **not** exercised — no
+  never-enrolled Windows machine was on hand (the Hyper-V lab VM is Ubuntu; a plain
+  uninstall/reinstall of a dogfood device would resume its saved identity rather than enroll
+  fresh, and wiping id=4's state before the b3 drills was rejected). Founder decision
+  (Frankie, 2026-08-05): record the dry run, defer the full install test — the next real
+  enrollment on a never-enrolled Windows machine completes the record (Phase 1D §9 note).
 - **6.1c governed host isolation COMPLETE** — design + founder rulings D1–D5 (#198), implementation
   spec (#199), **i1** portal chain (#200, merge `65d1ecf3…`; protected migration applied, run
   30676366079), **i2** agent 1.11.0 (#204, signed, dogfooded), **i3** founder-witnessed drills 1–9

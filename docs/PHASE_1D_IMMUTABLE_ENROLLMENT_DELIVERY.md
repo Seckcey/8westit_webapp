@@ -187,3 +187,73 @@ None of these (config flip, evidence file, signed installers, certificate) are p
   decision, which stays with the founders. See
   [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md)
   and [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](PHASE_1C_AUTHENTICODE_READINESS.md).
+
+---
+
+## 9. STANDING RULE — re-pin `allowed_thumbprints` on EVERY signing run
+
+**The thumbprint pin is per-artifact, not per-product. A new signed build means a new leaf
+certificate, and an allow-list that still names the previous leaf cannot match the artifact it
+serves — enrollment then fails closed, silently.**
+
+Azure Trusted Signing issues **short-lived leaf certificates** (~3 days: the 1.11.5 signing leaf
+`CA2E0C8D…` ran 2026-07-31 → 2026-08-03). The signature itself stays valid indefinitely because it
+is RFC3161-timestamped, so an *artifact* never "expires" — but the **pin does go stale**, on every
+single signing run.
+
+Where it bites: `id_manifest_response()` (in `portal/lib/installer_delivery.php`) refuses to emit a
+manifest unless `require_authenticode` has a non-blank publisher and ≥1 valid 40-hex thumbprint, and
+the bootstrap (`portal/resources/immutable_installer_bootstrap.ps1`) then verifies the downloaded
+MSI's signer thumbprint against exactly that list. Both are working as designed — a stale pin is a
+**correct fail-closed refusal of a legitimate artifact**, which is precisely why it is invisible
+until someone tries to enroll a device.
+
+> **FINDING (2026-08-03, during the agent 1.12.0 install).** Production pinned
+> `allowed_thumbprints = ['9E9889775CCA07335FD542B60FBBFA69EC329EC3']` while the served
+> `agent-template-full.msi` (1.11.5) was signed with leaf `CA2E0C8DBD2CCB80F7AB293838AA2794C3E97DBF`.
+> The pin matched **neither** the live artifact nor the incoming 1.12.0 one. **Fresh enrollment was
+> failing closed for an unknown period** — it was not detected earlier because nothing enrolls on a
+> normal day and the failure surfaces only at the bootstrap, on the endpoint. Corrected in the same
+> change that installed 1.12.0: re-pinned to the 1.12.0 leaf
+> `F9124513AF8ACB2B200666A2EDF551F6AC4E494B`. **Self-update was never affected** — it pins `sha256`
+> (see `agent_update_pin()` / `resolve_agent_update()`), not the thumbprint.
+
+> **VERIFICATION (2026-08-05, dry run — full install deferred by founder decision).** A fresh
+> deployment link (kid=37) was generated in the live portal and the bootstrap's verification
+> sequence was replayed from a real endpoint over the ticket-authenticated path, stopping short of
+> `msiexec`: the manifest emitted `allowed_thumbprints = [F9124513…]` / publisher
+> `"8 West Ventures, LLC"` / `required: true`; the served artifact measured the exact manifest
+> byte count (24,477,696) and SHA-256 (`9393d693…`, equal to the config pin), and
+> `Get-AuthenticodeSignature` returned **Valid** with signer `CN="8 West Ventures, LLC"` and leaf
+> thumbprint `F9124513…` ∈ the allow-list (RFC3161-timestamped). Every gate the FINDING broke now
+> passes. The `msiexec` install + enroll POST — which the defect never touched — were not
+> exercised (no never-enrolled Windows machine was available; a dogfood uninstall/reinstall would
+> resume its saved `state.json` identity rather than enroll fresh, so it would not have proven the
+> path either). **The first real enrollment of a never-enrolled Windows machine completes this
+> record — capture its bootstrap output when it happens.**
+
+**Required steps for every agent release** (all four move together — the artifacts, the two hash
+pins, and the thumbprint are one atomic change):
+
+1. Place the signed artifacts + `immutable-artifact-evidence.json` in the trusted installers
+   directory, preserving the previous set as `*.bak-<prev-version>`.
+2. Update `agent_update.expected_sha256` (both `full` and `lite`) to the new hashes.
+3. Update `agent_update.target_version`.
+4. **Update `installer_delivery.allowed_thumbprints` to the leaf that signed THIS release** — read it
+   from the release's `receipt-agent-template-*.json` (`certificateThumbprint`) or
+   `immutable-artifact-evidence.json` (`signature.thumbprint`), never from memory.
+5. Assert, after the swap, that each on-disk MSI hashes **equal** its config pin. A mismatch means
+   `resolve_agent_update()` returns null and the update is never advertised — which looks exactly
+   like a canary no-op rather than an error. Verify it explicitly; do not infer it from silence.
+6. Then, and only then, opt in the first canary device.
+
+Two operational traps worth keeping written down, both hit during the 1.12.0 install:
+
+- **Test file existence under `sudo`.** The trusted installers directory is `drwxr-x---
+  mpdeploy:www-data` and the login user (`ubuntu`) is in neither. An unprivileged `[ -e "$D/$f" ]`
+  cannot traverse it and returns **false for files that exist** — it fails *open*. A re-run guard
+  written that way does not guard, and in the 1.12.0 script it would have let a second run copy the
+  new artifacts over the `*.bak-<prev>` rollback copies, destroying the rollback point. Use
+  `sudo test -e`.
+- **A `.bak` that no longer holds the old bytes is not a rollback point.** Verify rollback copies by
+  **hash** against the previous release, not by presence.
