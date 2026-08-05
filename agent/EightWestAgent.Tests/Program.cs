@@ -580,6 +580,21 @@ namespace EightWest.Agent.Tests
                 .SequenceEqual(new[] { "a.docx", "c.pdf" }),
                 "top-up plants exactly the missing plan names (case-insensitive vs tracked)");
 
+            Console.WriteLine("== Phase 6.1b b4.2 F9: plant falls back to a working root (dogfood defect) ==");
+            var threeRoots = new List<string> { @"D:\Docs", @"D:\Desk", @"D:\Third" };
+            Assert(RwCanary.PlantRootOrder(threeRoots, 0).SequenceEqual(new[] { @"D:\Docs", @"D:\Desk", @"D:\Third" }),
+                "plan index 0 keeps its assigned root FIRST (the old round-robin spread is preserved)");
+            Assert(RwCanary.PlantRootOrder(threeRoots, 1).SequenceEqual(new[] { @"D:\Desk", @"D:\Third", @"D:\Docs" }),
+                "plan index 1 starts at its own root, then rotates through the rest as fallbacks");
+            Assert(RwCanary.PlantRootOrder(threeRoots, 4).SequenceEqual(new[] { @"D:\Desk", @"D:\Third", @"D:\Docs" }),
+                "the assigned root wraps (4 % 3 == 1) exactly as the old placement did");
+            Assert(RwCanary.PlantRootOrder(threeRoots, 0).Count == threeRoots.Count,
+                "EVERY root is offered — one unwritable folder can never starve a canary slot (coverage was pinned at 2/5)");
+            Assert(RwCanary.PlantRootOrder(new List<string>(), 3).Count == 0, "no roots => no order, never a throw");
+            Assert(RwCanary.PlantRootOrder(null, 0).Count == 0, "a null root list is tolerated (fail closed to nothing)");
+            var single = RwCanary.PlantRootOrder(new List<string> { @"D:\Only" }, 7);
+            Assert(single.Count == 1 && single[0] == @"D:\Only", "a single root yields exactly itself");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");
