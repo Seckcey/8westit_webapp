@@ -83,6 +83,46 @@ namespace EightWest.Agent
         }
 
         /// <summary>
+        /// Is this ProfileList key a REAL interactive user (pure)? b4.1 DEFECT FIX: the first b4
+        /// implementation allow-listed `S-1-5-21…` (traditional local/domain accounts) and so
+        /// silently skipped **Entra ID / Azure AD** accounts, whose SIDs are `S-1-12-1…` — the
+        /// Microsoft 365 default, i.e. exactly the machines OneDrive Known Folder Move affects and
+        /// exactly the population F1 existed to protect. Found by dogfood 2026-08-05: the operator's
+        /// own profile was skipped, coverage sat at 0 canaries on the real volume, and the F2
+        /// coverage gauge is what surfaced it.
+        ///
+        /// The rule is now EXCLUSION, not allow-listing: refuse only the well-known service
+        /// profiles (and, separately, any profile living under the Windows directory), so any
+        /// present or future real-user SID form is accepted rather than silently dropped.
+        /// `.bak` ProfileList keys (Windows' stale-profile backups) are refused too.
+        /// </summary>
+        public static bool IsRealUserProfileSid(string sid)
+        {
+            if (string.IsNullOrEmpty(sid)) return false;
+            if (sid.IndexOf(".bak", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (!sid.StartsWith("S-1-", StringComparison.Ordinal)) return false;
+            // LocalSystem / LocalService / NetworkService.
+            if (sid == "S-1-5-18" || sid == "S-1-5-19" || sid == "S-1-5-20") return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Is this profile directory a service profile rather than a human's (pure)? Belt-and-braces
+        /// beside <see cref="IsRealUserProfileSid"/>: anything under the Windows directory
+        /// (systemprofile, ServiceProfiles\…) is never a user document location, and planting canaries
+        /// there would be both useless and invasive.
+        /// </summary>
+        public static bool IsServiceProfilePath(string profilePath, string windowsDir)
+        {
+            if (string.IsNullOrEmpty(profilePath)) return true;
+            if (string.IsNullOrEmpty(windowsDir)) return false;
+            var p = profilePath.TrimEnd('\\');
+            var w = windowsDir.TrimEnd('\\');
+            if (p.Equals(w, StringComparison.OrdinalIgnoreCase)) return true;
+            return p.StartsWith(w + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
         /// Resolve every real user's Documents + Desktop on this machine (impure shell; never
         /// throws). Registry access is READ-ONLY throughout. Only existing, local, drive-rooted
         /// directories are returned; failures yield fewer roots.
@@ -97,10 +137,13 @@ namespace EightWest.Agent
                     @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"))
                 {
                     if (profileList == null) return roots;
+                    string windowsDir = null;
+                    try { windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows); } catch { }
                     foreach (var sid in profileList.GetSubKeyNames())
                     {
-                        // Real interactive users only: S-1-5-21-… (never SYSTEM/LocalService/NetworkService).
-                        if (!sid.StartsWith("S-1-5-21", StringComparison.Ordinal)) continue;
+                        // Real interactive users only — by EXCLUSION, so Entra ID (S-1-12-1…)
+                        // accounts are included (b4.1 defect fix; see IsRealUserProfileSid).
+                        if (!IsRealUserProfileSid(sid)) continue;
                         string profilePath = null;
                         try
                         {
@@ -115,6 +158,7 @@ namespace EightWest.Agent
                         }
                         catch { profilePath = null; }
                         if (string.IsNullOrEmpty(profilePath) || !IsAcceptableLocalRoot(profilePath)) continue;
+                        if (IsServiceProfilePath(profilePath, windowsDir)) continue;   // b4.1: never a service profile
 
                         var candidates = new List<string>();
                         bool hiveRead = false;

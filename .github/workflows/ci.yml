@@ -418,6 +418,9 @@ jobs:
           # 354 -> 360 with the 6.1c i5 take-six repair (6 new pins: the profile-capture
           # serializer/parser round-trips and fail-open empties — plus the block-count move
           # 2 -> 1, since an outbound block RULE beats every allow in WFAS).
+          # 413 -> 422 with 6.1b b4.1 (9 new pins: profile selection by EXCLUSION so Entra ID
+          # (S-1-12-1…) accounts are never skipped — the F5 dogfood defect, found because the
+          # b4 coverage gauge honestly reported 0 canaries — plus the service-profile refusal).
           # 360 -> 391 with 6.1b b2 (31 new RwCanary pins: directive parse incl. trip_open,
           # the deterministic per-device identity plan, the §4.4 trip rule, the D4 latch
           # machine with its portal-must-know race guard, and the velocity fold — plus the
@@ -426,8 +429,8 @@ jobs:
           # expansion, UNC refusal, volume keying; F1 volume bucketing; and the F4+F2
           # AssembleVolumeSamples honesty seam — overflow suppresses velocity, coverage gauge,
           # honest-blank tripped omission, top-up name selection).
-          if (-not ($output -match 'ALL 413 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 413 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 422 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 422 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
