@@ -28,10 +28,13 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '8a5a4fab73d7404dd9feb50167b376aaf38877e6';
+const CURRENT_PRODUCTION_SHA = '862a0e77103ff2397e0744a625425cb02feac633';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '604f56a1970d93d8c0dfd0119a20ae2c9e016774',  // 6.1b b1 chain + docs (deployed 2026-08-05 pre-b3-drills; audit 30989320194, deploy 30989450823)
+  '0790a7788fbe5dc0ad5250d59959e7daf61317f5',  // suite-SSO portal side full-tree (deployed 2026-08-02, run 30768137552)
+  '8a5a4fab73d7404dd9feb50167b376aaf38877e6',  // PR #146 (Phase 4A.7–4A.9 + phase4a8 migration; deployed 2026-07-27)
   '973bc1d799ea365b6b378101d446503bfb40e866',  // PR #145 (suite settings sync — theme + avatar follow the 8 West ID token claims; deployed 2026-07-22, recorded 2026-07-27)
   '2b9a5531c8fcd0fa655ae7abc4f271409ac52ddd',  // PRs #142 + #144 (8 West ID SSO + config fix; deployed 2026-07-22, recorded 2026-07-27)
   'ec861b49e67b4f5515344a9c476dbc56156f882a',  // round-20 (PRs #137–#141 — security batch, LAN discovery + WoL, push-deploy, sticky canary fix)
