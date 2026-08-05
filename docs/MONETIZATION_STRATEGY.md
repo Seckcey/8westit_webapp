@@ -98,6 +98,13 @@ priority.
 
 ## 5. How to keep MSPs separate (multi-tenancy options)
 
+> **2026-08-05 — Stage B RULED (Frankie): the staged path is adopted.** The decision paper is
+> [`STAGE_B_TENANCY_DECISION_BRIEF.md`](STAGE_B_TENANCY_DECISION_BRIEF.md) (rulings T1–T5 in its
+> §6): destination = row-level pool; selling vehicle until the trigger = instance-per-tenant;
+> the tenancy-readiness rule is in force now (`CLAUDE.md`); the pool build starts at signed
+> tenant #6 or when instance-ops crowd product work; no second tenant on a shared model without
+> a formal security review. This section stays as the background summary.
+
 Three canonical isolation models (Azure/AWS terms), by effort:
 
 1. **Instance-per-tenant ("silo")** — separate deployment + database per MSP. **Works with today's

@@ -15,6 +15,13 @@ path verified by dry run 2026-08-05 (full install test deferred, §9 note); b3 f
 drills remain. v1.0 stays DECLARED (2026-07-20, below) — everything since is
 post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
 
+- **Stage B (multi-tenancy) RULED 2026-08-05 (Frankie): the staged path is adopted** — see
+  [`STAGE_B_TENANCY_DECISION_BRIEF.md`](STAGE_B_TENANCY_DECISION_BRIEF.md) §6 (rulings T1–T5).
+  Destination = row-level pool; selling vehicle until the trigger = instance-per-tenant (silo);
+  the **tenancy-readiness rule is in force now** (permanent rule in `CLAUDE.md`); the pool build
+  starts at signed tenant #6 or when instance-ops crowd product work; no second tenant on any
+  shared model without a formal security review. Nothing is being built yet — 6.1b b3 remains the
+  active engineering thread, and the wider-rollout gate stays CLOSED independently.
 - **Phase 8.1 (Safe Harbor ticketing) DONE and LIVE** — signed service intake receives Milepost
   alert open/resolve events; verified end-to-end in production (open → ticket; resolve → auto-close
   when no human touched it, Safeharbor PR #3; replay dedupes). Readiness gate **R1** (first supervised

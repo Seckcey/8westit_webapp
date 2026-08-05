@@ -204,6 +204,14 @@ and `agent-template-lite.msi`.
   Write migrations with block `/* */` comments so a phpMyAdmin paste can't break on lost newlines.
 - **Single-tenant portal:** every logged-in user is 8 West staff (`admin` or `tech`) and may view any
   non-archived agent. There is intentionally **no per-client scoping** on agent views — don't add it.
+- **Tenancy-readiness rule (founder ruling T3, 2026-08-05 — see
+  [`docs/STAGE_B_TENANCY_DECISION_BRIEF.md`](docs/STAGE_B_TENANCY_DECISION_BRIEF.md)):** Milepost
+  stays single-tenant today (the rule above is unchanged), but multi-MSP tenancy (row-level pool)
+  is the ruled Stage B destination. Every **new** table, feature, or config surface must be
+  designed so a later `tenant_id` is **additive, never restructuring**: no new global singletons,
+  no cross-client aggregation without a scoping seam, no new assumption baked in that exactly one
+  tenant exists. This adds a design-review question to new work; it does **not** authorize building
+  tenancy now (that waits for the T2 trigger recorded in the brief).
 - **The RT backend has no database.** Live data reaches MySQL only through the throttled, batched,
   HMAC-signed `POST /api/svc/metrics_snapshot.php`. Keep that pattern.
 - **The portal + MySQL are the single source of truth.** `jobs.id` is the canonical, portal-minted
