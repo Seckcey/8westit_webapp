@@ -49,7 +49,23 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   forever). This is the 6.1c **i5** finding with a specific, very common trigger; it needs its own
   slice and affects fleet updates generally, not just 6.1b. Device id 4 was completed manually via
   `msiexec`. **F7 (LOW):** staged update MSIs are never cleaned up (15 files ≈ 350 MB).
-  **Wider 6.1b enablement stays BLOCKED**: 1.13.1 must ship and the b4 re-drill must pass.
+- **Agent 1.13.1 shipped and rolled out the same evening — the F5 fix is PROVEN on live hardware,
+  and it exposed F9.** Signing run `31044916089` at `f5dfc138…` → `SIGN RELEASE OK`; templates
+  placed with `.bak-1.13.0` rollbacks, on-disk hashes verified equal to the config pins; both
+  dogfood devices reached **1.13.1**. Device 2's `D:` coverage moved **0 → 2**: the Entra ID
+  profile now resolves and canaries sit in the operator's real OneDrive Desktop.
+  **F9 (SEVERE, a SECOND defect in the b4 planting path):** plant targets were index-bound
+  (`roots[i % roots.Count]`), so slots assigned to an unwritable root retried that same root
+  forever instead of falling back. Measured cause: the operator's OneDrive KFM `Documents` folder
+  on `D:` exists, is not a reparse point, and grants SYSTEM FullControl, yet **refuses every file
+  create** (a two-account KFM conflict — the profile carries both `Documents` and
+  `Documents - GG IT Security`). Real coverage was pinned at **2 of 5**. **Fixed in PR #234
+  (agent 1.13.2, CI green): `PlantRootOrder` fallback, one `TryPlantOne`, shortfall stated in the
+  local log, and a guard pin so index-bound placement cannot return; harness 422 → 429. Not yet
+  signed or rolled out.**
+  **Pattern worth keeping: F5 and F9 were BOTH caught by the b4 F2 coverage gauge** — the honesty
+  telemetry paid for itself twice in one evening.
+  **Wider 6.1b enablement stays BLOCKED**: 1.13.2 must ship and the b4 re-drill must pass.
 - **Stage B (multi-tenancy) RULED 2026-08-05 (Frankie): the staged path is adopted** — see
   [`STAGE_B_TENANCY_DECISION_BRIEF.md`](STAGE_B_TENANCY_DECISION_BRIEF.md) §6 (rulings T1–T5).
   Destination = row-level pool; selling vehicle until the trigger = instance-per-tenant (silo);

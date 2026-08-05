@@ -262,6 +262,29 @@ namespace EightWest.Agent
             return list;
         }
 
+        /// <summary>
+        /// Root preference order for one plan index (pure; b4.2 F9). The assigned root
+        /// (`index % count`) comes FIRST — so when every root works the spread is exactly the old
+        /// round-robin — followed by every other root in rotation as fallbacks.
+        ///
+        /// WHY: a folder can exist, not be a link, and grant SYSTEM FullControl, and STILL refuse
+        /// file creation. Observed on the dogfood desktop 2026-08-05: a OneDrive Known-Folder-Move
+        /// `Documents` folder (in a two-account KFM conflict — the profile carried both `Documents`
+        /// and `Documents - GG IT Security`) failed every create with "could not find file", for
+        /// LOCAL SYSTEM and for the interactive user alike. With the old index-bound placement the
+        /// three canary slots assigned to that folder retried it every pass forever and coverage
+        /// was permanently pinned at 2 of 5 — even though the sibling Desktop root accepted writes.
+        /// Canary coverage must degrade gracefully onto a root that works.
+        /// </summary>
+        public static List<string> PlantRootOrder(List<string> roots, int planIndex)
+        {
+            var order = new List<string>();
+            if (roots == null || roots.Count == 0) return order;
+            int start = ((planIndex % roots.Count) + roots.Count) % roots.Count;
+            for (int r = 0; r < roots.Count; r++) order.Add(roots[(start + r) % roots.Count]);
+            return order;
+        }
+
         /// <summary>Plan names not yet tracked on this volume (pure; b4 F2 top-up selection —
         /// case-insensitive against the tracked canary file names).</summary>
         public static List<string> TopUpNames(List<string> planNames, IEnumerable<string> trackedFileNames)
@@ -417,24 +440,57 @@ namespace EightWest.Agent
             vs.Canaries = new List<CanaryEntry>();
             if (roots.Count == 0) return;                 // no resolved roots on this volume: plant nothing
             var names = PlanNames(deviceSeed, vs.VolumeKey, vs.Generation, CanariesPerVolume);
+            int failed = 0;
             using (var rng = new RNGCryptoServiceProvider())
             {
                 for (int i = 0; i < names.Count; i++)
-                {
-                    string dir = roots[i % roots.Count];
-                    string path = Path.Combine(dir, names[i]);
-                    try
-                    {
-                        if (File.Exists(path)) continue;  // NEVER overwrite a file we did not plant
-                        int size = PlanSizeBytes(deviceSeed, vs.VolumeKey, vs.Generation, i);
-                        var bytes = new byte[size];
-                        rng.GetBytes(bytes);
-                        File.WriteAllBytes(path, bytes);
-                        vs.Canaries.Add(new CanaryEntry { Path = path, HashHex = HashHex(bytes), SizeBytes = size });
-                    }
-                    catch { /* an unplantable location is skipped, never fatal */ }
-                }
+                    if (!TryPlantOne(vs, roots, names[i], i, deviceSeed, rng)) failed++;
             }
+            ReportShortfall(vs, failed, names.Count);
+        }
+
+        /// <summary>
+        /// Plant ONE canary, trying its assigned root first and every other root as a fallback
+        /// (b4.2 F9 — a root that exists and is ACL-writable can still refuse creation). Returns
+        /// true once the file is written and tracked. Never throws.
+        /// </summary>
+        private static bool TryPlantOne(VolumeState vs, List<string> roots, string name, int planIndex,
+                                        string deviceSeed, RNGCryptoServiceProvider rng)
+        {
+            foreach (var dir in PlantRootOrder(roots, planIndex))
+            {
+                string path = Path.Combine(dir, name);
+                try
+                {
+                    if (File.Exists(path)) continue;  // NEVER overwrite a file we did not plant
+                    int size = PlanSizeBytes(deviceSeed, vs.VolumeKey, vs.Generation, planIndex);
+                    var bytes = new byte[size];
+                    rng.GetBytes(bytes);
+                    File.WriteAllBytes(path, bytes);
+                    vs.Canaries.Add(new CanaryEntry { Path = path, HashHex = HashHex(bytes), SizeBytes = size });
+                    return true;
+                }
+                catch { /* try the next root; a wholly unplantable slot is reported below */ }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// b4.2 F9: say so when a volume could not reach full coverage. The metric
+        /// (rw_canary_count) already reports the shortfall honestly; this puts the fact in the
+        /// local agent log too, so an operator can see that planting was ATTEMPTED and refused
+        /// rather than merely never tried. Volume + counts only — never a canary path.
+        /// </summary>
+        private static void ReportShortfall(VolumeState vs, int failed, int planned)
+        {
+            if (failed <= 0) return;
+            try
+            {
+                Log.Warn("RwCanary: " + failed + " of " + planned + " canaries could not be planted on "
+                         + vs.VolumeKey + " — every resolved root refused the write. Coverage for this "
+                         + "volume is " + vs.Canaries.Count + ".");
+            }
+            catch { }
         }
 
         /// <summary>
@@ -453,25 +509,18 @@ namespace EightWest.Agent
             var missing = new HashSet<string>(TopUpNames(plan, tracked), StringComparer.OrdinalIgnoreCase);
             if (missing.Count == 0) return;
             bool planted = false;
+            int failed = 0;
             using (var rng = new RNGCryptoServiceProvider())
             {
                 for (int i = 0; i < plan.Count; i++)
                 {
                     if (!missing.Contains(plan[i])) continue;
-                    string dir = roots[i % roots.Count];
-                    string path = Path.Combine(dir, plan[i]);
-                    try
-                    {
-                        if (File.Exists(path)) continue;  // NEVER overwrite a file we did not plant
-                        int size = PlanSizeBytes(deviceSeed, vs.VolumeKey, vs.Generation, i);
-                        var bytes = new byte[size];
-                        rng.GetBytes(bytes);
-                        File.WriteAllBytes(path, bytes);
-                        vs.Canaries.Add(new CanaryEntry { Path = path, HashHex = HashHex(bytes), SizeBytes = size });
-                        planted = true;
-                    }
-                    catch { /* an unplantable location is retried next pass, never fatal */ }
+                    // b4.2 F9: assigned root first, then every other root — one unwritable folder
+                    // must never permanently starve a canary slot (it did: coverage pinned at 2/5).
+                    if (TryPlantOne(vs, roots, plan[i], i, deviceSeed, rng)) planted = true;
+                    else failed++;
                 }
+                ReportShortfall(vs, failed, missing.Count);
             }
             if (planted) SaveState();
         }

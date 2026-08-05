@@ -91,6 +91,22 @@ test('F5 (b4.1): profile selection is EXCLUSION-based, so Entra ID accounts are 
   assert.match(RW, /KnownFolders\.ResolveUserDocumentRoots\(\)/, 'RwCanary still consumes the resolver (unchanged)');
 });
 
+test('F9 (b4.2): a canary slot falls back to a working root instead of starving', () => {
+  // Dogfood defect: a OneDrive KFM Documents folder existed, was not a link, and granted SYSTEM
+  // FullControl, yet refused every create. Index-bound placement meant the three slots assigned to
+  // it retried it forever and coverage was pinned at 2 of 5 while the sibling Desktop root worked.
+  assert.match(RW, /public static List<string> PlantRootOrder\(List<string> roots, int planIndex\)/,
+    'the root-preference order is a pure, harness-tested seam');
+  assert.match(RW, /foreach \(var dir in PlantRootOrder\(roots, planIndex\)\)/,
+    'the single-canary plant walks EVERY root, assigned one first');
+  assert.doesNotMatch(RW, /string dir = roots\[i % roots\.Count\];/,
+    'index-bound placement with no fallback must never come back — it is the F9 defect');
+  assert.match(RW, /private static void ReportShortfall\(VolumeState vs, int failed, int planned\)/,
+    'a shortfall is stated in the local log, not merely implied by the coverage metric');
+  assert.ok(!/Log\.(Warn|Info)\([^)]*c\.Path/.test(RW) && !/Log\.(Warn|Info)\([^)]*path/.test(RW),
+    'no log line may carry a canary path — volume and counts only');
+});
+
 test('the version pin moved with the release', () => {
-  assert.match(CSPROJ, /<Version>1\.13\.1<\/Version>/, 'agent 1.13.1 (moved 1.13.0 -> 1.13.1 with the b4.1 F5 fix, deliberately)');
+  assert.match(CSPROJ, /<Version>1\.13\.2<\/Version>/, 'agent 1.13.2 (1.13.0 b4 -> 1.13.1 b4.1 F5 -> 1.13.2 b4.2 F9, each moved deliberately)');
 });
