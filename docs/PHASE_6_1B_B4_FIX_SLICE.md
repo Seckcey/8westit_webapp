@@ -1,12 +1,21 @@
-# Phase 6.1b b4 — Defect-fix slice — SCOPE + FOUNDER RULINGS
+# Phase 6.1b b4 — Defect-fix slice — SCOPE, RULINGS, IMPLEMENTATION, RE-DRILL
 
-**Status: SCOPED AND PARTIALLY RULED. NO IMPLEMENTATION HAS BEGUN — founder-directed stop
-(Frankie, 2026-08-05: "stop before F3, F4, and F2").** This document records what b4 must fix, the
-investigation that scoped it, and the founder rulings made so far. It authorizes no code.
+**Status (2026-08-05, end of day): IMPLEMENTED, SHIPPED, ROLLED OUT, AND RE-DRILLED — PASS.**
+All four scoped defects (F1, F2, F3, F4) plus the two found by dogfooding the fixes themselves
+(F5, F9) are fixed and verified against the live system; the founder-witnessed re-drill is §5.
+Portal side deployed at production `862a0e77…`; agent **1.13.2** on both dogfood devices.
+**6.1b remains enabled on device 2 ONLY — widening it is a separate founder decision**, and §5 is
+the evidence that decision now rests on. Two findings are carried forward unfixed and recorded:
+**F6** (self-update stalls on battery — affects all fleet updates, recommended as the next slice)
+and **F7** (staged MSIs accumulate).
+
+> The original header read *"NO IMPLEMENTATION HAS BEGUN — founder-directed stop"*. That was true
+> when the slice was scoped and is preserved as history in §2's rulings; it is no longer the status.
 
 Fixes the defects found by the b3 acceptance drills
-([`PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md`](PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md)) plus one further
-defect (F4) found while scoping this slice.
+([`PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md`](PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md)), one further defect
+(F4) found while scoping this slice, and two more (F5, F9) found by dogfooding the fixes in
+production the same day.
 
 ---
 
@@ -213,7 +222,7 @@ the code:
 | **F9 fix (agent 1.13.2)** | **SHIPPED + ROLLED OUT + VERIFIED ON LIVE HARDWARE 2026-08-05.** Merged (#234); signing run `31051282802` at `f8ce20cb…` → `SIGN RELEASE OK`, MSI `ProductVersion 1.13.2.0`, signature Valid, leaf `0AAF4FE5…72B1` (unchanged — same ~3-day cert, so no thumbprint re-pin was due this round); templates placed with `.bak-1.13.1` rollbacks, on-disk hashes `full a7ba58ad…997e` / `lite 50114a26…1892` verified equal to the config pins; both dogfood devices reached **1.13.2**. **Result: coverage is 5 of 5 on BOTH volumes**, held across consecutive passes, with **no shortfall warning in the agent log**. The three canaries that had been starving against the unwritable `Documents` root now sit in the operator's real OneDrive **Desktop** — the fallback working exactly as designed. |
 | **b4 outcome** | **The slice is FUNCTIONALLY COMPLETE on live hardware.** Device 2 guards 5 canaries per volume, including the operator's real OneDrive Desktop; the alert chain is human-resolve-only server-side; overflow is reported instead of an undercounted rate; coverage is honest. **The re-drill is the remaining gate before wider enablement.** |
 | **F6 / F7** | **RECORDED, not fixed.** F6 (battery-stalled self-update) needs its own slice — it is the i5 finding and blocks reliable fleet updates generally, not just 6.1b. F7 is housekeeping. |
-| Re-drill after fixes | Not started — required before wider enablement (must exercise: KFM roots watched on the real volume **including an Entra ID profile**, tripped alert held open until human resolve with no duplicate, overflow signal under storm, coverage top-up, honest blanks) |
+| **Re-drill after fixes** | **RUN 2026-08-05, founder-witnessed — PASS. Full record in §5 below.** Every b4 fix verified against the live system on the REAL (KFM/Entra-resolved) volume. One item honestly not provoked: `rw_watch_overflow` (see §5). |
 
 **6.1b remains enabled on device 2 only, and wider enablement stays BLOCKED until the re-drill passes.**
 **Current real coverage on device 2 (agent 1.13.2, measured 2026-08-05 22:19Z): 5 canaries on `C:`
@@ -232,3 +241,136 @@ routes around it; other software will not.
 2. Signed agent release: `sign-release.yml` at the merged SHA; place templates + evidence; **re-pin `installer_delivery.allowed_thumbprints` to the fresh leaf** (the Phase 1D §9 standing rule) and the `agent_update` `target_version`/`expected_sha256` pins.
 3. Dogfood rollout in doctrine order (id 4 first, then id 2 after id 4 reports healthy).
 4. b4 re-drill on device 2 (the acceptance list above), then the founder decision on wider 6.1b enablement.
+
+---
+
+## 5. b4 re-drill — founder-witnessed, 2026-08-05 — PASS
+
+Run against production (`862a0e77…`) with agent **1.13.2** on both dogfood devices. Policy
+`sensor_rw_canary {enabled: true, interval_minutes: 1}`, still scoped to **device 2 only**
+(`policy=10 scope=device:2`). Pre-drill state: coverage 5/5 on both volumes, latches `None`, zero
+open alerts.
+
+**What makes this re-drill different from b3:** the trip was induced on **`D:`** — the operator's
+real OneDrive Known-Folder-Move volume. Under b3 that volume held *zero* canaries and was
+completely unwatched (finding B3-F1). Everything below is therefore the first live proof that the
+sensor guards the documents that actually matter on an Entra ID / M365 machine.
+
+### 5.1 Canary trip on the REAL volume — PASS
+
+Trip induced by renaming a canary away from its recorded path (`budget_v2.txt` →
+`budget_v2.txt.drill`), the same non-destructive §4.4 condition b3 used.
+
+| Time (UTC) | Event | Evidence |
+|---|---|---|
+| 22:31:20 | Canary renamed away | drill-executed |
+| **22:32:05** | Agent latch `None → Tripped` | `V\|D:\|0\|1` — **45 s, inside one interval** |
+| **22:32:56** | Portal opens **CRITICAL** | alert #206, `Ransomware canary D: 1 (≥ 1)` |
+| 22:34:05 | Latch `Tripped → Acked` | `V\|D:\|0\|2` — the D4 portal-must-know handshake |
+
+Rename → operator-visible alert: **96 seconds.**
+
+**No leakage.** The stored alert row was checked programmatically for any drive-letter path,
+`OneDrive`/`Desktop`/`Documents` fragment, or canary file extension: **none**. The instance is the
+volume root `D:` and nothing else. `C:` did not false-trip — the volumes are independent.
+
+### 5.2 F3 — the alert cannot silence itself, and cannot duplicate — PASS
+
+Held open for six sensor passes (22:32:56 → 22:38:29) with the agent latching `1` every pass:
+
+- **Alert stayed OPEN** the whole time — no self-clear.
+- **Canary map byte-unchanged** apart from the latch advancing `1 → 2`: generation stayed `0`,
+  every path and hash identical. **No re-plant while the incident was open.**
+- **Exactly ONE alert row** for the episode.
+
+Then the decisive sequence — the very one that produced the b3 phantom:
+
+```
+22:43:56  rw_canary_tripped D: = 1
+22:44:14  ← OPERATOR RESOLVED (founder click in the portal)
+22:44:56  rw_canary_tripped D: = 1   ← in-flight LATCHED sample, arriving AFTER the resolve
+22:45:56  rw_canary_tripped D: = 0   ← agent saw trip_open=false, released, re-planted
+```
+
+In b3 that post-resolve `1` minted a second alert which then **auto-resolved itself** (finding
+B3-F3). Here it minted **nothing**: the episode ends with one alert row, resolved by a human at
+22:44:14. Duplicate suppression proven against the exact failing sequence.
+
+> The *server-side* never-auto-resolve predicate (`alert_human_resolve_only()`) cannot be provoked
+> live, because the agent correctly latches `1` and never reports a clean `0` while the alert is
+> open. Its guarantee — including refusal to close under a hostile policy-authored `clear_min = 0`
+> rule — is proven by the hermetic suite (`portal/tests/alert_state_machine_test.php`). The live
+> drill proves the observable consequences. Recorded as the honest distinction it is.
+
+### 5.3 Release + re-plant discipline — PASS
+
+Release came **only** after the human resolve (22:46:18, the first pass to see `trip_open=false`):
+
+| | Generation 0 (before) | Generation 1 (after) |
+|---|---|---|
+| | `tax_worksheet_old.docx` 42,297 | `project_plan_backup.pdf` 51,517 |
+| | `contract_draft.pdf` 18,476 | `quarterly_report_2025.xlsx` 13,960 |
+| | `budget_v2.txt` 62,521 | `renewal_quote_2024.docx` 50,523 |
+| | `expenses_final.xlsx` 55,755 | `payroll_summary_final.pdf` 55,694 |
+| | `quarterly_report_final.xlsx` 54,774 | `contract_draft_final.txt` 43,786 |
+
+**Every name, size and hash is new**; all five generation-0 files verified **deleted from disk**;
+all five generation-1 files verified **present**. A re-plant is unpredictable from the previous set.
+
+### 5.4 Write-velocity storm on `D:` — PASS (both directions)
+
+8,880 files created over 170 s (≈3,134 files/min) in a subfolder of the watched Desktop
+(`IncludeSubdirectories=true`).
+
+| Promise | Measured | Verdict |
+|---|---|---|
+| Floor 200/min sustained 2 min | **CRITICAL 22:50:56 — `File-write velocity D: 8984 writes/min (≥ 200)`** | PASS |
+| Critical-only, no warning tier | severity CRITICAL | PASS |
+| Instance = volume root, never a path | `D:` | PASS |
+| Canary independent of velocity | canary latch stayed `0` through all 8,880 writes — **no false trip** | PASS |
+| **Auto-resolves unattended** (unlike the latching canary) | **resolved 22:55:56 with no human action** | PASS |
+
+Event-per-write ratio 8,984 / 3,134 ≈ **2.9**, matching b3's 3.0 — the gauge errs toward
+sensitivity, the safe direction for a floor rule. Cleanup removed all 8,880 files and produced
+**no second spike** (the sensor subscribes only to Created/Changed/Renamed; deletes are not
+counted) — confirmed again.
+
+**The asymmetry, observed in one sitting:** the canary trip needed a human click 12 minutes later;
+the velocity alert cleared itself 5 minutes after the storm stopped. Exactly as designed.
+
+### 5.5 Coverage honesty — PASS
+
+`rw_canary_count` reported **5 on `C:` and 5 on `D:`** before, during and after the incident,
+including through the storm. No shortfall warning in the agent log.
+
+### 5.6 NOT verified in this re-drill (recorded honestly)
+
+- **`rw_watch_overflow` was never provoked.** Zero samples of that metric have ever been recorded
+  on this device: the 64 KB buffer coped with ~52 files/sec. The F4 logic (overflow suppresses the
+  undercounted velocity rather than reporting a falsely calm rate) is pinned by the agent harness,
+  but it has **not** been demonstrated against a live buffer overflow. Provoking one needs a
+  faster/denser storm than this drill produced.
+- **Safe Harbor ticket creation** — external service, not independently verified here (unchanged
+  from b3).
+- **The quiet-week false-positive criterion** — a duration test, still not run.
+- **The operator's real `D:\…\Documents` folder still holds no canary**, because that folder
+  refuses all file creation (the machine-local OneDrive two-account conflict recorded in §4). The
+  five `D:` canaries all live in the real Desktop. Coverage of the volume is honest and complete at
+  5; coverage of that one *folder* is not achievable until the environment issue is fixed.
+
+### 5.7 Verdict
+
+**All four b4 defects are verified fixed against the live system**, plus both dogfood-found
+follow-ups:
+
+| Defect | Verified by |
+|---|---|
+| **F1 / F5** — wrong folders, Entra ID profiles skipped | the trip fired on `D:`, the real KFM volume, from an Entra ID profile |
+| **F3** — self-closing alert, phantom duplicate | held open six passes; exactly one alert row across the post-resolve latched sample |
+| **F2** — silent under-planting | honest 5/5 throughout, no shortfall warning |
+| **F9** — starved canary slots | 5/5 sustained, all five placed on a working root |
+| **F4** — deaf counter | velocity fired and auto-cleared correctly; **overflow path not provoked** (§5.6) |
+
+Cleanup complete: drill decoy removed, all 8,880 storm files removed, latches `None`, zero open
+alerts, coverage 5/5. **6.1b remains enabled on device 2 only — widening it is a separate founder
+decision, and this re-drill is the evidence that decision now rests on.**

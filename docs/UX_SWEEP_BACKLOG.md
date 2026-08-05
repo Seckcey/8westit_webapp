@@ -175,3 +175,26 @@ controlled rollout that precision mattered; for daily operation it's a wall.
   Policies. Copy only — no behavior, no guard-visible strings that tests pin (check the repo guards
   before touching exact phrases).
 
+
+## 10. Alert badge should clear the moment an operator resolves — not on the next refresh
+
+(Added 2026-08-05, founder friction observed live during the 6.1b b4 re-drill: *"The alerts number in
+the left sidebar needs to go away right when a user resolves. Right now it doesn't update until you
+refresh."*)
+
+Resolving an alert updates the server immediately, but the sidebar's open-alert count is rendered
+server-side once per page load (`alerts_open_count()` via the shared layout), so the badge keeps
+showing the old number until the operator navigates or refreshes. During an incident that is exactly
+the wrong signal: the operator has just handled the thing and the UI still says it is outstanding.
+
+- Update the badge client-side as soon as the resolve/ack action succeeds — the action endpoints
+  already return JSON, so the count can ride the response (or be re-read from a small existing JSON
+  read endpoint) and the nav badge re-rendered with `textContent`. Remove/hide the badge at zero.
+- Apply to every path that changes the count: resolve **and** acknowledge, from the Alerts page, the
+  NOC board, and the device page.
+- Vanilla JS + shared layout only; build the DOM with `textContent`/`createElement` (never
+  `innerHTML` on server strings) and bump `MP_ASSET_VER`.
+- Presentation only: no change to who may resolve, to the server-side permission checks, or to the
+  alert state machine. In particular this must **not** touch the human-resolve-only rule for
+  ransomware-canary alerts (`alert_human_resolve_only()`, Phase 6.1b b4 F3) — the badge is a
+  display of state, never a way to change it.
