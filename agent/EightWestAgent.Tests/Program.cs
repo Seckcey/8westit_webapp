@@ -595,6 +595,43 @@ namespace EightWest.Agent.Tests
             var single = RwCanary.PlantRootOrder(new List<string> { @"D:\Only" }, 7);
             Assert(single.Count == 1 && single[0] == @"D:\Only", "a single root yields exactly itself");
 
+            Console.WriteLine("== F6: the upgrade task must run on BATTERY, and a stall must become visible ==");
+            // Half 1 — the task DEFINITION. schtasks command-line flags CANNOT set the power
+            // conditions, and Windows defaults DisallowStartIfOnBatteries to TRUE: that is exactly
+            // why the 1.13.0 upgrade sat 'Queued' forever on a laptop on battery (F6, 2026-08-05).
+            var taskXml = Updater.BuildUpgradeTaskXml(@"C:\ProgramData\8WestIT\Agent\update\run-update.cmd");
+            Assert(taskXml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"),
+                "the task must be allowed to START on battery — THE F6 defect");
+            Assert(taskXml.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"),
+                "unplugging mid-install must not abort the upgrade");
+            Assert(taskXml.Contains("<RunOnlyIfIdle>false</RunOnlyIfIdle>"),
+                "a machine in use must still upgrade");
+            Assert(taskXml.Contains("<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>"),
+                "the MSI is already on disk — no network condition may gate the install");
+            Assert(taskXml.Contains("<UserId>S-1-5-18</UserId>") && taskXml.Contains("<RunLevel>HighestAvailable</RunLevel>"),
+                "still LOCAL SYSTEM at highest privileges (the anti-brick decoupling is unchanged)");
+            Assert(taskXml.Contains(@"C:\ProgramData\8WestIT\Agent\update\run-update.cmd"),
+                "the command path rides the definition");
+            var xmlEsc = Updater.BuildUpgradeTaskXml(@"C:\tmp\a&b.cmd");
+            Assert(xmlEsc.Contains("a&amp;b.cmd") && !xmlEsc.Contains("a&b.cmd"),
+                "the command path is XML-escaped (a path with & must not corrupt the definition)");
+
+            // Half 2 — a launched update that never takes effect must become VISIBLE.
+            var f6T0 = new DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc);
+            var f6Grace = TimeSpan.FromMinutes(30);
+            Assert(Updater.UpdateStallState("1.13.0", "", "", f6T0, f6Grace) == null,
+                "no attempt recorded => nothing to report (omitted, never a fabricated 0)");
+            Assert(Updater.UpdateStallState("1.13.0", "1.13.2", f6T0.AddMinutes(-5).ToString("o"), f6T0, f6Grace) == 0,
+                "inside the grace window the attempt is still in flight, not stalled");
+            Assert(Updater.UpdateStallState("1.13.0", "1.13.2", f6T0.AddMinutes(-31).ToString("o"), f6T0, f6Grace) == 1,
+                "past the grace window and STILL on the old version => STALLED (what F6 never reported)");
+            Assert(Updater.UpdateStallState("1.13.2", "1.13.2", f6T0.AddMinutes(-31).ToString("o"), f6T0, f6Grace) == 0,
+                "now running the attempted version => the update took; healthy");
+            Assert(Updater.UpdateStallState("1.14.0", "1.13.2", f6T0.AddMinutes(-31).ToString("o"), f6T0, f6Grace) == 0,
+                "running NEWER than the attempt (a later update landed) => healthy");
+            Assert(Updater.UpdateStallState("1.13.0", "1.13.2", "not-a-timestamp", f6T0, f6Grace) == null,
+                "an unreadable attempt timestamp omits the sample (never fabricates a stall)");
+
             Console.WriteLine("== Phase 5 LAN scan: subnet host derivation (pure range math) ==");
             // A plain /24 sweeps .1-.254 of that subnet.
             var h24 = LanScanner.HostsForScan("192.168.1.10", "255.255.255.0");

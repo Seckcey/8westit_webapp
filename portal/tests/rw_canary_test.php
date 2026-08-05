@@ -161,6 +161,12 @@ check(!isset($defs['rw_canary_count']),
 check(alert_metric_label('rw_watch_overflow', 'C:') === 'File-activity overflow C:'
       && alert_metric_label('rw_canary_count', 'C:') === 'Ransomware canaries C:',
       'D10 the two b4 metrics carry human labels (volume instance, never a path)');
+check(($defs['agent_update_stalled'] ?? null) === ['op' => 'gte', 'warning' => 1, 'for_min' => 0],
+      'D11 (F6) a stalled agent update warns — the agent already served the 30-min grace, so no second sustain');
+check(!isset($defs['agent_update_stalled']['critical']),
+      'D12 (F6) a stalled update is a WARNING, never critical — it is an operational failure, not a security event');
+check(alert_metric_label('agent_update_stalled', '') === 'Agent update stalled',
+      'D13 (F6) the stall carries a human label and no instance (a per-device fact)');
 
 /* ── E. capability registry row ─────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();

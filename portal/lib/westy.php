@@ -67,7 +67,7 @@ function westy_chat_system_prompt(): string
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow'];
+    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
 }
 
 /**

@@ -421,6 +421,10 @@ jobs:
           # 422 -> 429 with 6.1b b4.2 (7 new pins: PlantRootOrder — a canary slot falls back to a
           # working root instead of retrying one unwritable folder forever; the F9 dogfood defect
           # that pinned real coverage at 2 of 5).
+          # 429 -> 442 with F6 (13 new pins: the upgrade task built from an XML definition with the
+          # battery/idle/network conditions turned OFF — a flag-built task inherits
+          # DisallowStartIfOnBatteries=true and sat 'Queued' forever on a laptop — plus the
+          # UpdateStallState rule that makes a launched-but-never-applied upgrade visible).
           # 413 -> 422 with 6.1b b4.1 (9 new pins: profile selection by EXCLUSION so Entra ID
           # (S-1-12-1…) accounts are never skipped — the F5 dogfood defect, found because the
           # b4 coverage gauge honestly reported 0 canaries — plus the service-profile refusal).
@@ -432,8 +436,8 @@ jobs:
           # expansion, UNC refusal, volume keying; F1 volume bucketing; and the F4+F2
           # AssembleVolumeSamples honesty seam — overflow suppresses velocity, coverage gauge,
           # honest-blank tripped omission, top-up name selection).
-          if (-not ($output -match 'ALL 429 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 429 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 442 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 442 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

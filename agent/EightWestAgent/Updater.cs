@@ -22,7 +22,7 @@ namespace EightWest.Agent
     ///
     /// MaybeUpdate is best-effort and NEVER throws: polling/RT must keep working regardless.
     /// </summary>
-    internal static class Updater
+    public static class Updater
     {
         // Don't retry the SAME target version within this window after a LAUNCHED attempt
         // (bounds crash-loops where the new build fails to come up).
@@ -263,6 +263,103 @@ namespace EightWest.Agent
         private const string TaskName = "EightWestAgentUpdate";
 
         /// <summary>
+        /// How long a LAUNCHED upgrade gets to actually take effect before the agent reports it as
+        /// stalled. Generous on purpose: an MSI MajorUpgrade plus a service restart is minutes, not
+        /// half an hour, and a machine that is asleep or off simply sends no heartbeats (so it can
+        /// never false-alarm).
+        /// </summary>
+        public static readonly TimeSpan StallGrace = TimeSpan.FromMinutes(30);
+
+        /// <summary>
+        /// F6 (2026-08-05): build the one-shot upgrade task as an XML definition.
+        ///
+        /// WHY XML AND NOT FLAGS. `schtasks /create` exposes no command-line switch for the task's
+        /// power CONDITIONS, and Windows defaults <c>DisallowStartIfOnBatteries</c> to <c>true</c>.
+        /// So the flag-built task was created and started correctly, reported `Last Result: 0`, and
+        /// then sat in state <c>Queued</c> **forever** on any laptop running on battery — msiexec
+        /// never ran, no MsiInstaller event was ever logged, and the portal showed "update pending"
+        /// indefinitely. Measured on the dogfood laptop during the 1.13.0 rollout; it is the known
+        /// 6.1c i5 finding ("the updater never surfaces persistent MSI-engine failures") with a
+        /// specific and very common trigger. Most managed endpoints are laptops, so this silently
+        /// blocked fleet updates generally, not just one release.
+        ///
+        /// The definition therefore turns OFF every condition that can defer a security-relevant
+        /// upgrade: battery start/stop, idle, and network. It keeps everything the anti-brick
+        /// design relies on — LOCAL SYSTEM (S-1-5-18) at highest privileges, hosted by the task
+        /// engine rather than the agent's own process tree, so the MSI can stop the service without
+        /// killing the msiexec client driving the transaction.
+        ///
+        /// No trigger is defined: the task is started on demand with `schtasks /run`. The previous
+        /// shape registered a fake ONCE trigger in the past purely to make the task runnable.
+        /// </summary>
+        public static string BuildUpgradeTaskXml(string cmdPath)
+        {
+            string escaped = XmlEscape(cmdPath ?? "");
+            return
+"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+"<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+"  <RegistrationInfo>\r\n" +
+"    <Description>Milepost agent one-shot upgrade (self-deleting).</Description>\r\n" +
+"  </RegistrationInfo>\r\n" +
+"  <Principals>\r\n" +
+"    <Principal id=\"Author\">\r\n" +
+"      <UserId>S-1-5-18</UserId>\r\n" +
+"      <RunLevel>HighestAvailable</RunLevel>\r\n" +
+"    </Principal>\r\n" +
+"  </Principals>\r\n" +
+"  <Settings>\r\n" +
+// THE F6 FIX — these four are unsettable from the schtasks command line.
+"    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
+"    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n" +
+"    <RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n" +
+"    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n" +
+"    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n" +
+"    <Enabled>true</Enabled>\r\n" +
+"    <Hidden>false</Hidden>\r\n" +
+"    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
+"    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>\r\n" +
+"    <IdleSettings>\r\n" +
+"      <StopOnIdleEnd>false</StopOnIdleEnd>\r\n" +
+"      <RestartOnIdle>false</RestartOnIdle>\r\n" +
+"    </IdleSettings>\r\n" +
+"  </Settings>\r\n" +
+"  <Actions Context=\"Author\">\r\n" +
+"    <Exec>\r\n" +
+"      <Command>cmd.exe</Command>\r\n" +
+"      <Arguments>/c \"" + escaped + "\"</Arguments>\r\n" +
+"    </Exec>\r\n" +
+"  </Actions>\r\n" +
+"</Task>\r\n";
+        }
+
+        private static string XmlEscape(string s)
+        {
+            return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;")
+                    .Replace("\"", "&quot;").Replace("'", "&apos;");
+        }
+
+        /// <summary>
+        /// F6 half two (pure): is a LAUNCHED upgrade stalled? The agent used to record that it had
+        /// launched an attempt and then never look again — so a task that silently never ran left
+        /// the portal showing "update pending" forever, with nothing anywhere saying otherwise.
+        ///
+        /// Returns 1 (stalled), 0 (healthy / still in flight), or null = OMIT the sample entirely.
+        /// Null is the honest blank: no attempt on record, or an attempt timestamp we cannot read.
+        /// A stall is never fabricated from missing data.
+        /// </summary>
+        public static int? UpdateStallState(string currentVersion, string attemptVersion,
+                                            string attemptAtUtc, DateTime nowUtc, TimeSpan grace)
+        {
+            if (string.IsNullOrEmpty(attemptVersion)) return null;         // nothing was attempted
+            // Running the attempted version (or newer) => the update took effect.
+            if (!UpdateGuards.IsVersionUpgrade(currentVersion, attemptVersion)) return 0;
+            DateTime at;
+            if (!DateTime.TryParse(attemptAtUtc, System.Globalization.CultureInfo.InvariantCulture,
+                                   System.Globalization.DateTimeStyles.RoundtripKind, out at)) return null;
+            return (nowUtc - at.ToUniversalTime()) >= grace ? 1 : 0;
+        }
+
+        /// <summary>
         /// Register and immediately run a one-shot Scheduled Task (SYSTEM, highest privileges)
         /// that drives the MSI upgrade decoupled from the agent service process tree. Returns
         /// true if the task was created and started. BCL-only (schtasks.exe), no new NuGet.
@@ -271,15 +368,41 @@ namespace EightWest.Agent
         {
             try
             {
-                // /create — replace any stale task (/f), run as SYSTEM with highest privileges,
-                // ONCE, schedule defensively in the past so it is runnable; we then /run it now.
-                var createArgs =
-                    "/create /tn \"" + TaskName + "\" /tr \"cmd.exe /c \\\"" + cmdPath + "\\\"\" " +
-                    "/sc ONCE /st 00:00 /ru SYSTEM /rl HIGHEST /f";
-                if (!RunSchtasks(createArgs))
+                // F6: create from an XML DEFINITION so the power conditions can be turned off.
+                // A flag-built task inherits DisallowStartIfOnBatteries=true and sits 'Queued'
+                // forever on a laptop on battery — the defect this replaces. The flag form is kept
+                // only as a fallback, so a machine where /xml is refused still behaves as before
+                // (works on AC power) rather than not updating at all.
+                bool created = false;
+                string xmlPath = Path.Combine(Path.GetDirectoryName(cmdPath) ?? ".", "upgrade-task.xml");
+                try
                 {
-                    Log.Warn("Updater: schtasks /create failed for upgrade task.");
-                    return false;
+                    // Task Scheduler expects UTF-16 for /xml; the declaration says so too.
+                    File.WriteAllText(xmlPath, BuildUpgradeTaskXml(cmdPath), System.Text.Encoding.Unicode);
+                    created = RunSchtasks("/create /tn \"" + TaskName + "\" /xml \"" + xmlPath + "\" /f");
+                    if (!created) Log.Warn("Updater: schtasks /create /xml refused; falling back to flag-built task (AC-power only).");
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("Updater: could not stage the task XML (" + ex.Message + "); falling back to the flag-built task.");
+                }
+                finally
+                {
+                    try { if (File.Exists(xmlPath)) File.Delete(xmlPath); } catch { }
+                }
+
+                if (!created)
+                {
+                    // Legacy shape: ONCE, scheduled defensively in the past so it is runnable.
+                    // NOTE: this form CANNOT clear the battery condition (that is F6).
+                    var createArgs =
+                        "/create /tn \"" + TaskName + "\" /tr \"cmd.exe /c \\\"" + cmdPath + "\\\"\" " +
+                        "/sc ONCE /st 00:00 /ru SYSTEM /rl HIGHEST /f";
+                    if (!RunSchtasks(createArgs))
+                    {
+                        Log.Warn("Updater: schtasks /create failed for upgrade task.");
+                        return false;
+                    }
                 }
 
                 // Kick it off now (the task host is svchost, not the agent service).
