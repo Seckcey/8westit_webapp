@@ -11,9 +11,11 @@ end-to-end (founder-witnessed drills ALL PASS), 6.1a AV-posture sensor shipped, 
 ransomware-canary APPROVED and building — b1 (portal chain) and b2 (agent 1.12.0) SHIPPED, with
 1.12.0 installed + pinned in production 2026-08-03 and the canary dogfood rollout DONE
 2026-08-03 (both devices verified on 1.12.0, evidence below); the repaired enrollment delivery
-path verified by dry run 2026-08-05 (full install test deferred, §9 note); b3 founder-witnessed
-drills remain. v1.0 stays DECLARED (2026-07-20, below) — everything since is
-post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
+path verified by dry run 2026-08-05 (full install test deferred, §9 note); **the b3 acceptance
+drills RAN 2026-08-05 — the alert chain passes end to end on both signals, but three defects were
+found (two SEVERE) and wider 6.1b enablement is BLOCKED pending a b4 fix slice.** Production
+advanced to `604f56a…` in the process. v1.0 stays DECLARED (2026-07-20, below) — everything since
+is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
 
 - **Stage B (multi-tenancy) RULED 2026-08-05 (Frankie): the staged path is adopted** — see
   [`STAGE_B_TENANCY_DECISION_BRIEF.md`](STAGE_B_TENANCY_DECISION_BRIEF.md) §6 (rulings T1–T5).
@@ -69,8 +71,31 @@ post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   production pin), id=2 FRANKIE_DESKTOP 42 minutes later (04:13:22Z) after id=4 reported; its
   on-device update fired at 04:13:44Z (`state.json LastUpdateAttempt`; installed binary
   `1.12.0+f71d89db`, VerifyFailCount 0). Both agent pages report **1.12.0 · up to date**, both
-  online. Remaining: **b3 founder-witnessed acceptance drills** (design §10) → any production
-  policy enable stays the founder's click after b3.
+  online.
+  **b3 founder-witnessed acceptance drills RUN 2026-08-05 — the chain PASSES, THREE DEFECTS FOUND**
+  (full record + evidence: [`PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md`](PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md)).
+  Prerequisite first: b1 was **not** in production (`0790a778…` predates merge `5ea274e…`), so a
+  founder-authorized protected deploy advanced production to
+  `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194` AUDIT OK; deploy `30989450823`
+  DEPLOY OK; backup `20260805T083306Z`; `migration=none`). Policy scoped to device 2 alone
+  (`POLICY_ASSIGN_ADD policy=10 scope=device:2`). **PASSES:** plant (spec sizes, plausible names,
+  `Archive`-only attributes, map endpoint-only); canary trip detected **09:11:06Z — inside one
+  interval** → CRITICAL `Ransomware canary C: 1 (≥ 1)` carrying instance = **volume root**, with no
+  path or canary-map leakage; latch `Tripped→Acked` 09:13:07Z and **held** (no self-clear, no
+  re-plant while open); operator resolve → release + **re-plant at generation 1, all-new
+  names/sizes/hashes**, old canaries deleted; velocity 30,100 files/150 s → CRITICAL
+  `36106 writes/min (≥ 200)`, canaries did **not** false-trip, and velocity **auto-resolved
+  unattended** — the correct asymmetry. **DEFECTS: F1 (SEVERE)** — `DocumentRoots()` builds literal
+  `\Users\<user>\{Documents,Desktop}` paths and does not resolve OneDrive **Known Folder Move**, so
+  on a KFM machine (the M365 default, including this one) the sensor guards leftover shells while
+  the real documents sit unwatched; the agent's own state proves it (`V|D:|0|0`). **F3 (SEVERE)** —
+  a canary alert **auto-resolved with no human action** (two alerts, one operator click): the rule's
+  `clear_min` defaults to `for_min = 0`, so D4's no-auto-resolve promise is enforced only by agent
+  latching, and an in-flight sample after an operator resolve mints a duplicate that self-clears.
+  **F2 (MODERATE)** — only 3 of 5 canaries planted; failures silently swallowed, no coverage
+  telemetry. Safe Harbor ticket creation was **not** independently verified (external service), and
+  the quiet-week criterion is a duration test not yet run. **Wider enablement stays BLOCKED on
+  F1 + F3; a b4 fix slice needs founder approval.** All drill artifacts were cleaned up.
 - **Enrollment allow-list defect FOUND + FIXED 2026-08-03** (during the 1.12.0 install):
   production `installer_delivery.allowed_thumbprints` pinned `9E988977…` while the served 1.11.5
   MSI was signed with leaf `CA2E0C8D…`, so `id_manifest_response()` handed the bootstrap an

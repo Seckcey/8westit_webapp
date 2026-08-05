@@ -205,6 +205,16 @@ intentions — the 6.1b implementation guard will statically pin them exactly as
   a specific real document, and never use customer/employee names. Recommendation: adopt as the
   standing deception policy for all future canary types.
 
+> **b3 DRILLS RUN 2026-08-05 — see [`PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md`](PHASE_6_1B_B3_ACCEPTANCE_DRILLS.md).**
+> The §10 acceptance list passes on every item testable in a session, but the drills found three
+> defects, two of them SEVERE and blocking wider enablement:
+> **F1** — §4.1/§6's "user document roots" are resolved as *literal* `\Users\<user>\{Documents,
+> Desktop}` paths, so OneDrive **Known Folder Move** (the M365 default) leaves the real documents
+> unwatched; **F3** — the §7/D4 "no auto-resolve" guarantee is enforced only by agent latching
+> (the rule's `clear_min` defaults to `for_min = 0`), and a canary alert was observed
+> auto-resolving with no human action; **F2** — §4.1's "5 per volume" silently degraded to 3 with
+> no coverage telemetry. §6's scope line needs revisiting alongside F1.
+
 **RESOLVED — founder ruling (Frankie, 2026-08-02): "approve 6.1b, D1–D5 as recommended."**
 All five decisions adopt the recommendations above verbatim: D1 loose placement, 5 per volume;
 D2 200/min sustained 2 min (tune down from field data, never up); D3 defer entropy + USN to a
