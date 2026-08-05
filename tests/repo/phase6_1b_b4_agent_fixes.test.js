@@ -78,6 +78,19 @@ test('F2: under-planting is never silent, and a bare volume never fabricates hea
     'top-up runs every pass but NEVER while a latch is open (a mid-incident plant could mask it)');
 });
 
+test('F5 (b4.1): profile selection is EXCLUSION-based, so Entra ID accounts are never skipped', () => {
+  // The dogfood defect: allow-listing S-1-5-21 silently skipped the operator's own Entra ID
+  // (S-1-12-1…) profile — the M365 default, i.e. exactly the machines F1 exists to protect.
+  assert.match(KF, /public static bool IsRealUserProfileSid\(string sid\)/, 'the profile-selection seam is pure and harness-tested');
+  assert.match(KF, /public static bool IsServiceProfilePath\(string profilePath, string windowsDir\)/, 'the service-profile refusal is a pure seam too');
+  assert.doesNotMatch(KF.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, ''),
+    /StartsWith\("S-1-5-21"/, 'the S-1-5-21 ALLOW-LIST must never come back — it is the F5 defect');
+  assert.match(KF, /sid == "S-1-5-18" \|\| sid == "S-1-5-19" \|\| sid == "S-1-5-20"/,
+    'refusal is by naming the service SIDs, so any real-user SID form is accepted');
+  assert.match(KF, /\.bak/, 'stale .bak ProfileList keys are refused');
+  assert.match(RW, /KnownFolders\.ResolveUserDocumentRoots\(\)/, 'RwCanary still consumes the resolver (unchanged)');
+});
+
 test('the version pin moved with the release', () => {
-  assert.match(CSPROJ, /<Version>1\.13\.0<\/Version>/, 'agent 1.13.0 (moved 1.12.0 -> 1.13.0 with 6.1b b4, deliberately)');
+  assert.match(CSPROJ, /<Version>1\.13\.1<\/Version>/, 'agent 1.13.1 (moved 1.13.0 -> 1.13.1 with the b4.1 F5 fix, deliberately)');
 });

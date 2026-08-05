@@ -524,6 +524,28 @@ namespace EightWest.Agent.Tests
                 "the volume key comes from the RESOLVED path (F1: don't lie about the volume)");
             Assert(KnownFolders.VolumeKeyOf(@"relative\path") == null, "no volume for an unrooted path");
 
+            Console.WriteLine("== Phase 6.1b b4.1 F5: profile selection accepts Entra ID accounts (dogfood defect) ==");
+            Assert(KnownFolders.IsRealUserProfileSid("S-1-12-1-1453131165-1186070465-42008457-1190001839"),
+                "an ENTRA ID (Azure AD) profile is a real user — the M365 default, and the b4.1 defect");
+            Assert(KnownFolders.IsRealUserProfileSid("S-1-5-21-969866253-787580068-2119459826-1002"),
+                "a traditional local/domain profile is still a real user");
+            Assert(!KnownFolders.IsRealUserProfileSid("S-1-5-18")
+                && !KnownFolders.IsRealUserProfileSid("S-1-5-19")
+                && !KnownFolders.IsRealUserProfileSid("S-1-5-20"),
+                "the three service profiles are refused (LocalSystem/LocalService/NetworkService)");
+            Assert(!KnownFolders.IsRealUserProfileSid("S-1-5-21-969866253-787580068-2119459826-1002.bak"),
+                "a .bak stale-profile key is refused");
+            Assert(!KnownFolders.IsRealUserProfileSid("") && !KnownFolders.IsRealUserProfileSid("garbage"),
+                "empty/garbage profile keys are refused");
+            Assert(KnownFolders.IsServiceProfilePath(@"C:\WINDOWS\system32\config\systemprofile", @"C:\WINDOWS"),
+                "the SYSTEM profile path is refused (planting there is useless and invasive)");
+            Assert(KnownFolders.IsServiceProfilePath(@"C:\WINDOWS\ServiceProfiles\LocalService", @"C:\WINDOWS"),
+                "a ServiceProfiles path is refused");
+            Assert(!KnownFolders.IsServiceProfilePath(@"C:\Users\FrankGonzalez", @"C:\WINDOWS"),
+                "a real user profile is NOT a service profile");
+            Assert(!KnownFolders.IsServiceProfilePath(@"D:\Users\Frank", @"C:\WINDOWS"),
+                "a profile on another volume is NOT a service profile");
+
             Console.WriteLine("== Phase 6.1b b4 F1: volume bucketing (pure) ==");
             var buckets = RwCanary.BucketRootsByVolume(new[] {
                 @"D:\Users\f\OneDrive - X\Documents", @"D:\Users\f\OneDrive - X\Desktop",
