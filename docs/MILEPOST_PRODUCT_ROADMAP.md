@@ -27,9 +27,29 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   blanks) plus its portal surface. Both merged with green CI; production advanced to `862a0e77…`
   (audit `31030608269` `AUDIT OK`, deploy `31030801182` `DEPLOY OK`). The velocity floor was **not**
   raised (probe measured 0 events/min idle on the real KFM roots — the B4-R2 evidence bar for a
-  raise is unmet). **Still pending: the 1.13.0 signed release + thumbprint/config re-pin, doctrine-
-  order dogfood rollout (id 4 → id 2), and the b4 re-drill — wider 6.1b enablement stays BLOCKED
-  until the re-drill passes.**
+  raise is unmet).
+- **Agent 1.13.0 signed, released and dogfood-rolled 2026-08-05 — and the rollout immediately
+  found three more defects** (full record: [`PHASE_6_1B_B4_FIX_SLICE.md`](PHASE_6_1B_B4_FIX_SLICE.md) §1/§4).
+  Signing run `31034752277` at `9076ffb8…` → `SIGN RELEASE OK` (leaf `0AAF4FE5…72B1`); templates
+  placed with `.bak-1.12.0` rollbacks and hash-verified on disk; `config.php` re-pinned
+  (`target_version 1.13.0`, both `expected_sha256`, and **the thumbprint re-pinned per the Phase 1D
+  §9 standing rule**); `fleet_wide` still `false`, `mode` still `immutable`. Both dogfood devices
+  reached **1.13.0**.
+  **F5 (SEVERE — a defect IN the b4 F1 fix):** `KnownFolders` allow-listed `S-1-5-21` profile SIDs
+  and therefore skipped **Entra ID (`S-1-12-1…`) accounts** — the M365 default, i.e. exactly the
+  KFM machines F1 protects. The operator's own profile was skipped; coverage measured
+  `rw_canary_count C: = 3, D: = 0`. **The b4 F2 coverage gauge is what surfaced it** — before b4 the
+  volume would have reported a healthy `rw_canary_tripped = 0` while guarding nothing.
+  **Fixed in PR #232 (agent 1.13.1, CI green): exclusion-based profile selection, two pure seams,
+  and a guard pin so the allow-list can never return; harness 413 → 422. NOT yet signed or rolled
+  out.**
+  **F6 (SEVERE — recorded, not fixed):** agent self-update **never completes while a laptop is on
+  battery** — the one-shot scheduled task inherits Windows' "AC power only" condition and sits
+  `Queued` indefinitely while nothing surfaces the stall (the portal shows "update pending"
+  forever). This is the 6.1c **i5** finding with a specific, very common trigger; it needs its own
+  slice and affects fleet updates generally, not just 6.1b. Device id 4 was completed manually via
+  `msiexec`. **F7 (LOW):** staged update MSIs are never cleaned up (15 files ≈ 350 MB).
+  **Wider 6.1b enablement stays BLOCKED**: 1.13.1 must ship and the b4 re-drill must pass.
 - **Stage B (multi-tenancy) RULED 2026-08-05 (Frankie): the staged path is adopted** — see
   [`STAGE_B_TENANCY_DECISION_BRIEF.md`](STAGE_B_TENANCY_DECISION_BRIEF.md) §6 (rulings T1–T5).
   Destination = row-level pool; selling vehicle until the trigger = instance-per-tenant (silo);

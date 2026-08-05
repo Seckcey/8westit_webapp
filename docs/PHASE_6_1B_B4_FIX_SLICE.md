@@ -18,6 +18,34 @@ defect (F4) found while scoping this slice.
 | **F3** | SEVERE | A canary alert can **auto-resolve with no human action**; D4's promise is enforced only by agent latching, never by the portal | **Yes** |
 | **F4** | SEVERE (new — found while scoping b4) | `FileSystemWatcher` sets no `InternalBufferSize` and subscribes no `Error` handler, so buffer overflow **silently drops events during a storm** — the gauge under-reports exactly when it matters (false-negative bias) | **Yes** |
 | **F2** | MODERATE | Canary under-planting is silent (3 of 5 planted, failures swallowed, no coverage telemetry); a volume with zero canaries still reports a healthy `rw_canary_tripped = 0` | Ship with the slice |
+| **F5** | SEVERE (new — a defect **in the b4 F1 fix itself**, found by dogfood 2026-08-05 within minutes of the 1.13.0 rollout) | `KnownFolders.ResolveUserDocumentRoots()` allow-listed ProfileList keys starting `S-1-5-21` (traditional local/domain accounts). **Entra ID / Azure AD accounts use `S-1-12-1…` SIDs** — the Microsoft 365 default, i.e. exactly the KFM machines F1 exists to protect. The operator's own profile was skipped: no real roots resolved, nothing planted on the real volume, coverage 0. Same practical hole as F1, new cause. | **Yes** |
+| **F6** | SEVERE (new — found during the same rollout) | **Agent self-update never completes while a laptop is on battery, and nothing reports the stall.** The updater hands the MSI to a one-shot scheduled task; `schtasks`-created tasks inherit Windows' default *"start only if on AC power"* condition, so the task sits `Queued` indefinitely. The portal shows "update pending" forever. This is the known 6.1c **i5** finding ("the updater never surfaces persistent MSI-engine failures") with a specific, very common trigger. | Own fix — not in b4 |
+| **F7** | LOW (housekeeping, same rollout) | Staged update MSIs are never cleaned up — 15 files ≈ 350 MB accumulated in `C:\ProgramData\8WestIT\Agent\update` going back to 1.6.0. | Backlog |
+
+### F5 in full (the dogfood defect)
+
+Measured on the dogfood desktop (`FRANKIE_DESKTOP`, id 2) immediately after it upgraded to 1.13.0:
+
+```
+S-1-12-1-…-1190001839  ->  C:\Users\FrankGonzalez        ← the operator — SKIPPED by the allow-list
+S-1-5-21-…-1002        ->  C:\Users\CodexSandboxOffline
+S-1-5-21-…-1004        ->  C:\Users\WsiAccount
+```
+
+The real folders (`HKCU\…\User Shell Folders`: `Personal` and `Desktop` both under
+`D:\Users\Frank\OneDrive - …\`) were never resolved. Reported coverage held at
+`rw_canary_count C: = 3`, `D: = 0` across consecutive passes, and `rw_canary_tripped` was
+correctly **omitted** for `D:`.
+
+**What caught it is itself the b4 result worth recording:** the F2 coverage gauge and the
+honest-blank rule. Before b4, a volume with zero canaries reported a healthy
+`rw_canary_tripped = 0` — this defect would have looked perfectly fine while guarding nothing.
+
+**Fix (b4.1, agent 1.13.1, PR #232):** profile selection is now **exclusion-based** — refuse the
+well-known service SIDs (`S-1-5-18/19/20`), stale `.bak` keys, and any profile under the Windows
+directory; accept every other real-user SID form. Two pure harness-pinned seams
+(`IsRealUserProfileSid`, `IsServiceProfilePath`), and the guard asserts the `S-1-5-21` allow-list
+can never return.
 
 ### F4 in full (new)
 
@@ -156,9 +184,14 @@ the code:
 | **F3 implementation** | **IMPLEMENTED (this slice's first PR, 2026-08-05) — pending re-drill.** Server-side, exactly the §3 prescription: `alert_human_resolve_only()` keyed on `metric_key` in code (policy-unreachable), the cleared branch of `alerts_apply()` never auto-resolves such alerts, the breaching branch suppresses the in-flight-after-resolve duplicate via the deliberately-un-reset `alert_state` latch memory, and `alert_manual_resolve()` preserves that memory. Ships with the previously-missing state-machine regression net (`portal/tests/alert_state_machine_test.php`, 24 checks, DB-free/SQLite) + repo guard `phase6_1b_b4_alert_latch.test.js` + CI wiring; the 6.1b closed-world allowlist gained the new test file (a named pin move). Velocity's auto-resolve asymmetry is preserved and pinned. |
 | **F1 / F2 / F4 implementation** | **IMPLEMENTED (agent 1.13.0, this slice's second PR, 2026-08-05) — pending signed release + dogfood rollout + re-drill.** **F1** per ruling B4-R1(a): `KnownFolders.cs` (new file) resolves each real user's Documents/Desktop from `HKLM ProfileList` + `HKU\<SID>\…\User Shell Folders` (read-only registry; `DoNotExpandEnvironmentNames`; expanded against the TARGET profile — never the LOCAL SYSTEM environment; unloaded hive → literal + bounded `OneDrive*` name probe), roots re-resolve **every pass** (repeatable), bucket by the **resolved** volume, UNC refused; the existing RwCanary guard is byte-unmodified and the matching closed-world pin over `KnownFolders.cs` is `tests/repo/phase6_1b_b4_agent_fixes.test.js`. **F4**: 64 KB `InternalBufferSize` + `Error` subscriber; an overflowed window emits the new `rw_watch_overflow` metric **instead of** a knowingly-undercounted velocity (honest blank — an undercount reading "calm" mid-storm could auto-clear a live velocity alert). Portal default rule: `gte 1 / critical / for_min 2` (velocity-shaped sustain, auto-resolve correct; **not** zero-sustain — the trip stays D4's ONE). **F2**: `rw_canary_count` coverage gauge per volume (informational, NO default rule); latch-gated top-up planting every pass (never mid-incident); zero canaries ⇒ `rw_canary_tripped` **omitted** (6.1a honest-blanks doctrine). Harness 391 → 413; agent metric closed-world 2 → 4 keys; Westy vocabulary + parity pins gained `rw_watch_overflow`; csproj 1.13.0 — every pin move named in the PR. |
 | **Velocity floor (B4-R2)** | **NOT raised.** The probe's first ~38 minutes measured 0 events/min on the real KFM roots — the constraint-1 evidence bar for any increase is not met. The floor stays `gte 200 / for_min 2`; revisit only if busy-period data shows benign peaks, and prefer a per-scope override first (constraint 4). |
-| Re-drill after fixes | Not started — required before wider enablement (must exercise: KFM roots watched on the real volume, tripped alert held open until human resolve with no duplicate, overflow signal under storm, coverage top-up, honest blanks) |
+| **Agent 1.13.0 SIGNED + RELEASED + ROLLED OUT 2026-08-05** | **DONE.** `sign-release.yml` run `31034752277` at `9076ffb8…` → `SIGN RELEASE OK`; leaf thumbprint `0AAF4FE5…72B1`, signer `CN="8 West Ventures, LLC"`, RFC3161. Templates placed in the trusted installers directory 18:46Z with `.bak-1.12.0` rollback copies; on-disk SHA-256 verified `full fae90d4c…8597f` / `lite 07429fc7…eb13`. `config.php` re-pinned: `target_version 1.13.0`, both `expected_sha256`, and — per the Phase 1D §9 standing rule — `installer_delivery.allowed_thumbprints → 0AAF4FE5…72B1`; `fleet_wide` stays `false`, `mode` stays `immutable`; portal healthy after the edit. Both dogfood devices reached **1.13.0** and their opt-ins consumed themselves correctly (id 4 19:54Z, **manually**, see F6; id 2 20:04Z, automatically). |
+| **F5 fix (agent 1.13.1)** | **IMPLEMENTED — PR #232, CI green; NOT yet signed/rolled out.** Exclusion-based profile selection + the two pure seams + the anti-regression guard pin. Harness 413 → 422; csproj → 1.13.1. |
+| **F6 / F7** | **RECORDED, not fixed.** F6 (battery-stalled self-update) needs its own slice — it is the i5 finding and blocks reliable fleet updates generally, not just 6.1b. F7 is housekeeping. |
+| Re-drill after fixes | Not started — required before wider enablement (must exercise: KFM roots watched on the real volume **including an Entra ID profile**, tripped alert held open until human resolve with no duplicate, overflow signal under storm, coverage top-up, honest blanks) |
 
 **6.1b remains enabled on device 2 only, and wider enablement stays BLOCKED until the re-drill passes.**
+**Current real coverage on device 2 is 3 canaries on `C:` and 0 on `D:` (the operator's real
+documents) — F5 is why, and it closes when 1.13.1 rolls out.**
 
 ### Remaining operational steps (founder-executed, outside these PRs)
 
