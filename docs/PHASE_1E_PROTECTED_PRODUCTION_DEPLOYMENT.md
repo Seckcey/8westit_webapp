@@ -142,17 +142,20 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > avatar follow the 8 West ID token claims; deploy backup `20260722T201811Z`), recorded 2026-07-27 from the
 > receiver's deploy-state evidence.
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The Phase 4A.7–4A.9
-> release `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (PR #146 — approval coverage roll-up, assistant
-> activation bound to the version-bound approval gate, computed production readiness) advanced production on
-> 2026-07-27 (deploy backup `20260728T015051Z`; the remote production state file was read directly and
-> reports this SHA). The same protected run applied the Phase 4A.8 migration `phase4a8_assistant_enum`
-> (receipt `20260728T015047Z`, verification `ok`; full database backup
-> `milepost-dbbackup-20260728T015047Z-….sql` with its SHA-256 recorded on the receipt; the applied
-> artifact's executable-section SHA-256 is byte-identical to the repository-pinned value in
-> `tests/repo/deploy_migration.test.js`). `config.php` was untouched by the workflow and no rollback
-> occurred. **The next production deployment must therefore use
-> `expected_current_sha=8a5a4fab73d7404dd9feb50167b376aaf38877e6`.**
+> The Phase 4A.7–4A.9 release `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (PR #146; deployed 2026-07-27,
+> deploy backup `20260728T015051Z`, migration `phase4a8_assistant_enum` receipt `20260728T015047Z`) is now
+> **historical**, as are the 2026-08-02 suite-SSO full-tree release
+> `0790a7788fbe5dc0ad5250d59959e7daf61317f5` (run `30768137552`, backup `20260802T213332Z`) and the
+> 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
+> `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
+>
+> **Current accepted production (verified by the protected workflow's own gates).** The 6.1b b4 fix-slice
+> release `862a0e77103ff2397e0744a625425cb02feac633` (PRs #229 + #230 — F3 server-side never-auto-resolve
+> latch + duplicate suppression, agent 1.13.0 F1/F4/F2 portal surface) advanced production on 2026-08-05:
+> audit run `31030608269` `AUDIT OK`, deploy run `31030801182` `DEPLOY OK`, receiver backup
+> `20260805T173702Z`, `migration=none`, `config.php` untouched, no rollback. **The next production
+> deployment must therefore use
+> `expected_current_sha=862a0e77103ff2397e0744a625425cb02feac633`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
