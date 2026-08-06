@@ -209,6 +209,12 @@ sensors (6.1a template) feeding the same reports.
 - Phases 1–5 remaining PARTIAL scope continues in the roadmap's priority order **in parallel**; Phase 7
   greenfield (Linux agents, MDM) stays out of the Phase-6 critical path.
 
+> **Where Phase 6 ENDS is a different document.** This section defines only when Phase 6 *began*.
+> The completion boundary, its acceptance criteria, and the measured status against them live in
+> [`PHASE_6_COMPLETION_BOUNDARY.md`](PHASE_6_COMPLETION_BOUNDARY.md) (written 2026-08-06 at founder
+> request, pending founder ratification). Phase 6 must not be described as complete until that
+> document's §6 is signed.
+
 ## 5. Definition of "Phase 6 has begun"
 
 ~~R1 evidence recorded~~ **(done 2026-07-29)** + ~~R2 merged and deployed~~ **(done 2026-07-30)** +
