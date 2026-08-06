@@ -151,6 +151,38 @@ $a = mp_client_report($CLIENT, $agents, $alerts, $patchMap, $cov, ['now' => $NOW
 $b = mp_client_report($CLIENT, $agents, $alerts, $patchMap, $cov, ['now' => $NOW, 'days' => 30]);
 t('H1: identical inputs -> identical output', json_encode($a) === json_encode($b));
 
+/* ── I. The report ROUTE contract (regression net for the 2026-08-06 dead-link bug). ─────────────
+   client_report.php rendered 7/30/90 range links but parsed with the single-parameter DASHBOARD
+   contract, so every link returned null and showed the neutral panel; only the default view worked.
+   These pin BOTH halves: the links now resolve, AND every anti-smuggling property still refuses. */
+$RR = [7, 30, 90];
+t('I1: bare id takes the default range',
+    mp_client_report_request(['id' => '5'], 'id=5', $RR, 30) === [5, 30]);
+t('I2: range=7 RESOLVES (returned null before the fix)',
+    mp_client_report_request(['id' => '5', 'range' => '7'], 'id=5&range=7', $RR, 30) === [5, 7]);
+t('I3: range=90 RESOLVES (returned null before the fix)',
+    mp_client_report_request(['id' => '5', 'range' => '90'], 'id=5&range=90', $RR, 30) === [5, 90]);
+t('I4: an off-whitelist range is REFUSED, never silently defaulted',
+    mp_client_report_request(['id' => '5', 'range' => '14'], 'id=5&range=14', $RR, 30) === null);
+t('I5: reordered raw query refused (anti-smuggling preserved)',
+    mp_client_report_request(['id' => '5', 'range' => '7'], 'range=7&id=5', $RR, 30) === null);
+t('I6: an extra parameter is refused',
+    mp_client_report_request(['id' => '5', 'range' => '7', 'x' => '1'], 'id=5&range=7&x=1', $RR, 30) === null);
+t('I7: duplicate id refused before PHP collapses it',
+    mp_client_report_request(['id' => '2'], 'id=1&id=2', $RR, 30) === null);
+t('I8: percent-encoded key refused',
+    mp_client_report_request(['id' => '5'], '%69d=5', $RR, 30) === null);
+t('I9: non-positive id refused',
+    mp_client_report_request(['id' => '0'], 'id=0', $RR, 30) === null);
+t('I10: a range with no id is refused',
+    mp_client_report_request(['range' => '7'], 'range=7', $RR, 30) === null);
+t('I11: raw query unavailable still validates the parsed values',
+    mp_client_report_request(['id' => '5', 'range' => '7'], null, $RR, 30) === [5, 7]);
+t('I12: canonical-id validator rejects the coercible forms',
+    mp_client_report_canonical_id('01') === null && mp_client_report_canonical_id('1e2') === null
+    && mp_client_report_canonical_id(' 1') === null && mp_client_report_canonical_id(['1']) === null
+    && mp_client_report_canonical_id('7') === 7);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 8.2 CLIENT REPORT TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }
 echo "PHASE 8.2 CLIENT REPORT TESTS PASSED: all $PASS checks passed.\n";

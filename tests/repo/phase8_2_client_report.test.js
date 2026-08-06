@@ -21,6 +21,8 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 
 const LIB = readN('portal/lib/client_report.php');
 const PAGE = readN('portal/public/client_report.php');
+/** Comment-stripped view, for pins about what the CODE does rather than what a comment mentions. */
+const PAGE_CODE = PAGE.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
 const NOC = readN('portal/public/noc.php');
 const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
@@ -66,7 +68,17 @@ test('the report surfaces are READ-ONLY: no POST handling, no writes, no executi
 test('auth + routing match the documented class, with the neutral-404 posture', () => {
   assert.match(PAGE, /enforce_https\(\)/, 'https enforced');
   assert.match(PAGE, /require_login\(\)/, 'client_report.php must be a session page');
-  assert.match(PAGE, /client_dashboard_requested_id\(/, 'id parsing must reuse the hardened client.php helper');
+  // 2026-08-06: this pinned client_dashboard_requested_id(), which enforces the DASHBOARD contract
+  // of exactly ONE query parameter — so every range link the page renders returned null and showed
+  // the neutral "unavailable" panel. The guard passed anyway because it only checked the call was
+  // PRESENT, never that a rendered link resolved. It now pins the report-route helper, which keeps
+  // the same anti-smuggling posture (raw query must equal a canonical shape) while permitting the
+  // one documented `range` parameter.
+  assert.match(PAGE, /mp_client_report_request\(/, 'id+range parsing must reuse the hardened canonical-route helper');
+  // Comment-stripped: the pin is that the CODE does not call it. The docblock above the parse
+  // deliberately NAMES the old helper so the next reader learns why it was wrong.
+  assert.doesNotMatch(PAGE_CODE, /client_dashboard_requested_id\(/,
+    'the single-parameter dashboard contract must NOT be used here — it rejects every range link');
   assert.match(PAGE, /http_response_code\(404\)/, 'unknown/invalid clients must 404 neutrally');
   assert.match(DOC, /\| `client_report\.php` \| session-page \|/, 'client_report.php must be in the API contract');
 });
@@ -78,7 +90,12 @@ test('the rollup reader binds the CANONICAL literals (regression class: baseline
 });
 
 test('the range input is a strict whitelist and the period maths go through the pure lib', () => {
-  assert.match(PAGE, /\$rq === '7' \|\| \$rq === '30' \|\| \$rq === '90'/, 'range must be whitelisted, not parsed');
+  // ONE source of truth: the pills are rendered FROM the same constant the parser whitelists
+  // against, so a range can never be advertised as a link the parser then rejects.
+  assert.match(PAGE, /const MP_CLIENT_REPORT_RANGES = \[7, 30, 90\];/, 'the canonical ranges must be one pinned constant');
+  assert.match(PAGE, /foreach \(MP_CLIENT_REPORT_RANGES as \$d\)/, 'the range pills must be rendered FROM that constant, never hand-listed');
+  assert.match(PAGE, /mp_client_report_request\(\$_GET, \$rawQuery, MP_CLIENT_REPORT_RANGES,/,
+    'the parser must whitelist against that SAME constant — otherwise links and parser can drift');
   assert.ok(!/\(int\)\s*\$_GET\['range'\]/.test(PAGE), 'the raw range must never be cast straight into SQL windows');
 });
 

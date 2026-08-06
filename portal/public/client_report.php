@@ -19,6 +19,13 @@ require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/client_report.php';
 
+/**
+ * The report's canonical ranges, in the order the pills advertise them. ONE source of truth: the
+ * parser whitelists against this and the pills are rendered from it, so a range can never be
+ * offered as a link that the parser then rejects (the 2026-08-06 dead-link bug).
+ */
+const MP_CLIENT_REPORT_RANGES = [7, 30, 90];
+
 enforce_https();
 $user = require_login();
 
@@ -33,18 +40,17 @@ function report_unavailable(array $user): void
     exit;
 }
 
+// The id AND the range are parsed by one canonical-route helper: the raw query string must equal
+// `id=N` or `id=N&range=R` exactly, so encoded, duplicated, reordered or extra fields are rejected
+// before PHP's query parsing can collapse them. (Until 2026-08-06 this used
+// client_dashboard_requested_id(), which enforces the DASHBOARD contract of exactly ONE parameter —
+// so every range link below returned null and rendered the neutral panel. See the helper's docblock.)
 $rawQuery = array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY_STRING'] : null;
-$clientId = client_dashboard_requested_id($_GET, $rawQuery);
-if ($clientId === null) report_unavailable($user);
+$request = mp_client_report_request($_GET, $rawQuery, MP_CLIENT_REPORT_RANGES, 30);
+if ($request === null) report_unavailable($user);
+[$clientId, $days] = $request;
 $client = client_dashboard_find_client(db(), $clientId);
 if ($client === null) report_unavailable($user);
-
-// Range is a strict whitelist — anything else silently becomes the default.
-$days = 30;
-if (isset($_GET['range'])) {
-    $rq = (string)$_GET['range'];
-    if ($rq === '7' || $rq === '30' || $rq === '90') $days = (int)$rq;
-}
 $now = time();
 $fromUtc = gmdate('Y-m-d H:i:s', $now - $days * 86400);
 
@@ -112,7 +118,7 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
 <div class="page-head">
   <h2><?= e((string)$client['name']) ?> — Executive report</h2>
   <div class="stat-pills no-print">
-    <?php foreach ([7 => '7 days', 30 => '30 days', 90 => '90 days'] as $d => $label): ?>
+    <?php foreach (MP_CLIENT_REPORT_RANGES as $d): $label = $d . ' days'; ?>
       <?php if ($d === $days): ?>
         <span class="pill"><b><?= e($label) ?></b></span>
       <?php else: ?>

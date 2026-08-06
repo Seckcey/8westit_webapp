@@ -24,6 +24,68 @@
 declare(strict_types=1);
 
 /**
+ * Canonical positive integer, rejecting coercible or ambiguous values ('01', '+1', ' 1', '1.0',
+ * '1e2', arrays, overflow). Deliberately DUPLICATED from client_dashboard_positive_id() rather than
+ * required: this file's contract is ZERO dependencies — no db(), no cfg(), no requires — so the
+ * hermetic suite can prove every number standalone, and a repo guard pins that. Four lines of
+ * duplication is the price of that guarantee; keep the two in step if either changes.
+ */
+function mp_client_report_canonical_id($value): ?int
+{
+    if (is_int($value)) return $value > 0 ? $value : null;
+    if (!is_string($value) || !preg_match('/^[1-9][0-9]*$/D', $value)) return null;
+    $id = (int)$value;
+    return $id > 0 && (string)$id === $value ? $id : null;
+}
+
+/**
+ * Parse the client-REPORT route: a canonical `id`, optionally followed by a canonical `range` drawn
+ * from the caller's whitelist. Returns [id, range] or null. PURE.
+ *
+ * WHY THIS EXISTS (bug fixed 2026-08-06): client_report.php renders 7/30/90-day range links but
+ * parsed its id with client_dashboard_requested_id(), which enforces the DASHBOARD route contract —
+ * exactly ONE query parameter. Every range link therefore returned null and rendered the neutral
+ * "report is unavailable" panel; only the default `?id=N` view ever worked, and the page's own range
+ * whitelist was unreachable dead code. The existing guard passed because it only checked that the
+ * parse call was PRESENT, never that a rendered link resolved.
+ *
+ * The fix KEEPS the anti-smuggling posture rather than dropping it: the RAW query string must equal
+ * one of the two canonical shapes exactly, so encoded, duplicated, reordered, or extra fields are
+ * still rejected before PHP's query parsing can collapse them. An off-whitelist range is REFUSED,
+ * never silently defaulted.
+ *
+ * @param array<string,mixed> $query         $_GET
+ * @param string|null         $rawQuery      $_SERVER['QUERY_STRING'] when available
+ * @param array<int,int>      $allowedRanges canonical, in the order the caller advertises them
+ * @param int                 $defaultRange  used when no range is supplied
+ * @return array{0:int,1:int}|null
+ */
+function mp_client_report_request(array $query, ?string $rawQuery, array $allowedRanges, int $defaultRange): ?array
+{
+    if (!array_key_exists('id', $query)) return null;
+
+    $id = mp_client_report_canonical_id($query['id']);
+    if ($id === null) return null;
+
+    $hasRange = array_key_exists('range', $query);
+    if (count($query) !== ($hasRange ? 2 : 1)) return null;
+
+    $range = $defaultRange;
+    if ($hasRange) {
+        $r = mp_client_report_canonical_id($query['range']);
+        if ($r === null || !in_array($r, $allowedRanges, true)) return null;
+        $range = $r;
+    }
+
+    if ($rawQuery !== null) {
+        $canonical = $hasRange ? ('id=' . $id . '&range=' . $range) : ('id=' . $id);
+        if ($rawQuery !== $canonical) return null;
+    }
+
+    return [$id, $range];
+}
+
+/**
  * @param array $client     ['id' => int, 'name' => string]
  * @param array $agents     this client's non-archived rows: id, hostname, display_name, site,
  *                          agent_version, and the page-computed `_online` (bool)
