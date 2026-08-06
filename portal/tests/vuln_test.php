@@ -99,6 +99,19 @@ $softwareUnknownApp = [['name' => 'Totally Unknown App', 'version' => '1.2.3', '
 check(vuln_curated_findings($softwareUnknownApp, $verifiedTestCatalog) === [],
       'unknown app not in the catalog => no finding');
 
+/* ── render gate (impure layer; hermetic — shims cfg()/db()/e(), never touches a real DB) ── */
+// Task 2's vuln_render_device_section() must stay OFF by default: with the switch absent,
+// it must return before rendering anything and before ever calling db(). The shim db() below
+// throws if invoked at all, so any code path that reaches it fails this check loudly.
+function cfg(): array { return []; } // no 'vuln' key => vuln.enabled is absent => gate closed
+function db(): void { throw new RuntimeException('db() must not be called while vuln.enabled is off'); }
+function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+
+ob_start();
+vuln_render_device_section(1, []);
+$out = ob_get_clean();
+check($out === '', 'vuln_render_device_section() with vuln.enabled absent renders nothing (and never calls db())');
+
 /* ── result ───────────────────────────────────────────────────────────────────────────── */
 echo "\n" . ($fail === 0 ? 'ALL PASS' : 'FAILED') . " ($pass checks" . ($fail > 0 ? ", $fail failed" : '') . ")\n";
 exit($fail === 0 ? 0 : 1);

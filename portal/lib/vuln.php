@@ -250,3 +250,126 @@ function vuln_curated_findings(array $software, array $catalog): array
 
     return $findings;
 }
+
+/* ════════════════════════════════════════════════════════════════════════════════════════
+ * IMPURE RENDER LAYER — everything ABOVE this line stays pure (no require, no db()/cfg()/e()).
+ * The hermetic pure suite (portal/tests/vuln_test.php) `require`s only this file with zero
+ * bootstrap, so nothing above this line may assume db()/cfg()/e() exist. Below this line,
+ * vuln_render_device_section() is allowed to call them because it is only ever CALLED from a
+ * bootstrapped page (agent.php / agent_workspace.php) or from a test that first defines its
+ * own shims for cfg()/db()/e() before calling it — never at require-time, so the pure suite's
+ * plain `require_once` of this file continues to work unmodified.
+ * ════════════════════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * Render the device-page "Security posture" section. DEFAULT-OFF behind config.php
+ * `vuln.enabled` — while the switch is absent or false, this renders nothing and never
+ * queries the database. Every finding is evidence for a human to review
+ * (`vuln_evidence_label()`), never a pass/fail scan verdict, and every rendered value goes
+ * through `e()`. The USB-presence row is omitted entirely (never fabricated as "No") when no
+ * `usb_storage_present` metric sample exists yet.
+ *
+ * @param int   $agentId
+ * @param array $agentRow may optionally carry a pre-decoded 'software' list (the caller's
+ *              already-loaded inventory) to avoid a redundant query; if absent, the inventory
+ *              is queried directly.
+ */
+function vuln_render_device_section(int $agentId, array $agentRow): void
+{
+    if (!(cfg()['vuln']['enabled'] ?? false)) {
+        return;
+    }
+
+    // ── OS security updates: latest agent_patch_status row, decoded for the pure core. ──
+    $patchRow = null;
+    try {
+        $st = db()->prepare('SELECT last_scan_at, pending_json FROM agent_patch_status WHERE agent_id = ?');
+        $st->execute([$agentId]);
+        $row = $st->fetch();
+        if ($row) {
+            $pending = json_decode((string)($row['pending_json'] ?? ''), true);
+            $patchRow = [
+                'last_scan_at' => $row['last_scan_at'],
+                'pending_json' => is_array($pending) ? $pending : [],
+            ];
+        }
+    } catch (Throwable $e) {
+        $patchRow = null;
+    }
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    $findings = vuln_security_update_findings($patchRow, $now);
+
+    // ── Curated third-party software: reuse the caller's inventory if it supplied one. ──
+    $software = [];
+    if (isset($agentRow['software']) && is_array($agentRow['software'])) {
+        $software = $agentRow['software'];
+    } else {
+        try {
+            $inv = db()->prepare('SELECT data_json FROM inventory WHERE agent_id = ?');
+            $inv->execute([$agentId]);
+            $invRow = $inv->fetch();
+            if ($invRow) {
+                $decoded = json_decode((string)$invRow['data_json'], true);
+                if (is_array($decoded) && is_array($decoded['software'] ?? null)) {
+                    $software = $decoded['software'];
+                }
+            }
+        } catch (Throwable $e) {
+            $software = [];
+        }
+    }
+    $findings = array_merge($findings, vuln_curated_findings($software, vuln_curated_catalog()));
+
+    // ── USB storage presence: latest sample only; omit the row entirely if none exists yet. ──
+    $usbRow = null;
+    try {
+        $st = db()->prepare(
+            "SELECT value, sampled_at FROM agent_metric_samples
+              WHERE agent_id = ? AND metric_key = 'usb_storage_present'
+              ORDER BY sampled_at DESC LIMIT 1"
+        );
+        $st->execute([$agentId]);
+        $usbRow = $st->fetch() ?: null;
+    } catch (Throwable $e) {
+        $usbRow = null;
+    }
+
+    ?>
+<section class="card">
+  <h3>Security posture</h3>
+  <p class="muted small"><?= e(vuln_evidence_label()) ?></p>
+  <?php if ($findings): ?>
+    <table class="grid mini">
+      <thead><tr><th>Type</th><th>Detail</th></tr></thead>
+      <tbody>
+      <?php foreach ($findings as $f): ?>
+        <tr>
+        <?php if (($f['type'] ?? '') === 'os_updates'): ?>
+          <td>OS updates</td>
+          <td class="muted small">
+            <?= (int)$f['security_pending'] ?> security update<?= (int)$f['security_pending'] === 1 ? '' : 's' ?> pending
+            (<?= (int)$f['critical'] ?> critical) &mdash; last scan <?= (int)$f['oldest_scan_age_days'] ?> day<?= (int)$f['oldest_scan_age_days'] === 1 ? '' : 's' ?> ago
+          </td>
+        <?php else: ?>
+          <td><?= e((string)($f['display'] ?? 'Software')) ?></td>
+          <td class="muted small">
+            installed <?= e((string)($f['installed_version'] ?? '')) ?>, fixed in <?= e((string)($f['fixed_version'] ?? '')) ?>
+            (as of <?= e((string)($f['as_of'] ?? '')) ?>)
+          </td>
+        <?php endif; ?>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php else: ?>
+    <p class="muted small">No findings from the current evidence.</p>
+  <?php endif; ?>
+  <?php if ($usbRow): ?>
+    <dl class="kv">
+      <dt>USB storage present</dt>
+      <dd><?= e(((int)$usbRow['value']) === 1 ? 'Yes' : 'No') ?> <span class="muted small">(<?= e((string)$usbRow['sampled_at']) ?>)</span></dd>
+    </dl>
+  <?php endif; ?>
+</section>
+    <?php
+}

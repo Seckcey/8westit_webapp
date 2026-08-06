@@ -425,4 +425,15 @@ return [
     'terminal' => [
         'enabled' => false,
     ],
+
+    // --- Vulnerability / USB visibility evidence (Phase 6.2a) ---
+    // RELEASE SWITCH — DEFAULT OFF. Sensing-only evidence surface: while off (or the block/key
+    // is missing), the device page's "Security posture" section renders nothing and touches no
+    // database. When on, it shows OS security-update and curated third-party-software evidence
+    // (never a pass/fail scan verdict — see lib/vuln.php's vuln_evidence_label()) plus a
+    // USB-storage-present row when that sensor has reported. Flipping this ON in production is
+    // a release: get approval first.
+    'vuln' => [
+        'enabled' => false,
+    ],
 ];
