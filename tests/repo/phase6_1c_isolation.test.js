@@ -153,6 +153,14 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'tests/repo/phase6_1c_isolation.test.js',
     'tests/repo/phase6_1c_jobs_enum.test.js',
     'tests/repo/phase6_r3_capabilities.test.js',
+    // 6.3b compliance evidence packs — VISIBILITY ONLY, exactly like capabilities_test.php above.
+    // The only appearance is `in_array('action_host_isolate', $caps, true)`: a capability PRESENCE
+    // check, so a control area can report that containment is available on a device. It reads the
+    // advertised capability list; it dispatches nothing, seeds nothing, and cannot fire an action.
+    // Moved into the shared compliance_gather_signals() gatherer (lib/compliance.php) so the page
+    // and the CSV export can no longer build two independent, divergent signal bags — the check
+    // itself is unchanged, only its one-and-only location moved.
+    'portal/lib/compliance.php',
     // i2 agent side: the Worker job branch, the firewall manager, and the harness legitimately
     // name the job types (handling them / pinning the boundaries) — never firing them.
     'agent/EightWestAgent/Worker.cs',

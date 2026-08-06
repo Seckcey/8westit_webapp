@@ -57,6 +57,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
 | `audit_trail.php` | session-page-admin | Fleet-wide audit-trail review (read-only; filterable; exposes usernames/IPs, hence admin). |
 | `automation_approvals.php` | session-page-admin | Version-bound automation approval gate (Phase 4A.4). |
+| `compliance_export.php` | session-page-admin | Compliance evidence pack CSV export (read-only; per client; every control area emitted, including those Milepost cannot evidence). |
+| `compliance_pack.php` | session-page-admin | Per-client compliance evidence pack (read-only; print-friendly; framework-mapped evidence for human review, never a compliance claim). |
 | `email_test.php` | session-page-admin | Outbound-email delivery check: non-secret SMTP config summary + send one test message via mailer_send() (CSRF, PRG, audited; changes no config, flips no switch). |
 | `password_reset.php` | public-special | Self-service password reset (necessarily unauthenticated). Stateless single-use HMAC tokens bound to the account's current password_hash (nothing stored; any password change voids all outstanding tokens); 30-min expiry; constant-time compare; no account-existence disclosure (identical generic response always); coarse global rate cap via the audit log; CSRF on POST; audited outcomes only. Inert until the 2026-07-22 user-email migration is applied and a user has an email set. |
 | `policies.php` | session-page-admin | Policy & device-group authoring (Phase 1F.2). |

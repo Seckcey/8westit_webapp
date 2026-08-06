@@ -181,7 +181,7 @@ layout_header('NOC', $user);
     <?php foreach ($snap['clients'] as $c): ?>
       <tr>
         <td><span class="tag <?= e($healthTag[$c['health']] ?? 'tag') ?>"><?= e(ucfirst($c['health'])) ?></span></td>
-        <td><?php if ($c['client_id'] !== null): ?><a href="client.php?id=<?= (int)$c['client_id'] ?>"><?= e($c['name']) ?></a> <a class="muted small" href="client_report.php?id=<?= (int)$c['client_id'] ?>" title="Executive report (read-only)">report</a><?php else: ?><?= e($c['name']) ?><?php endif; ?></td>
+        <td><?php if ($c['client_id'] !== null): ?><a href="client.php?id=<?= (int)$c['client_id'] ?>"><?= e($c['name']) ?></a> <a class="muted small" href="client_report.php?id=<?= (int)$c['client_id'] ?>" title="Executive report (read-only)">report</a><?php if (!empty(cfg('compliance', [])['enabled'])): ?> <a class="muted small" href="compliance_pack.php?id=<?= (int)$c['client_id'] ?>" title="Compliance evidence pack (read-only, internal)">compliance</a><?php endif; ?><?php else: ?><?= e($c['name']) ?><?php endif; ?></td>
         <td class="muted small"><?= (int)$c['online'] ?>/<?= (int)$c['devices'] ?> online</td>
         <td class="muted small"><?= $c['offline'] > 0 ? (int)$c['offline'] : '—' ?></td>
         <td class="muted small"><?php

@@ -436,4 +436,17 @@ return [
     'vuln' => [
         'enabled' => false,
     ],
+
+    // --- Compliance evidence packs (Phase 6.3 slice 2 / 6.3b) ---
+    // RELEASE SWITCH — DEFAULT OFF. Read-only, internal OPERATOR tool: Milepost is operator-facing,
+    // and any customer-facing reporting belongs to Mission Control, not here. While off (or the
+    // block/key is missing), compliance_pack.php and compliance_export.php return the neutral 404
+    // and touch no database. When on, they map existing Milepost telemetry and audit records to
+    // framework control areas FOR HUMAN REVIEW — never a pass/fail verdict, never a compliance
+    // claim, never a certification (see lib/compliance.php's compliance_evidence_label()). Control
+    // areas Milepost cannot evidence are always shown as "not evidenced", never omitted and never
+    // as passing. Flipping this ON in production is a release: get approval first.
+    'compliance' => [
+        'enabled' => false,
+    ],
 ];
