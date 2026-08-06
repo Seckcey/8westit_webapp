@@ -61,15 +61,18 @@ function westy_chat_system_prompt(): string
 /**
  * The bare metric keys an alert-rule draft may use (Phase 6.2c r3) — the bare keys of
  * alert_default_thresholds() (lib/alerts.php) MINUS 'offline' (it carries no warning/critical pair
- * and is swept from last_seen_at, not sampled), PLUS 'usb_storage_present' (Phase 6.2b — a sensed
- * metric with NO default threshold; an admin may still author an explicit alert rule against it).
- * Duplicated here on purpose: westy.php must stay hermetic-pure (no alerts.php dependency), and the
- * repo guard pins parity with alert_default_thresholds() (plus that one deliberate addition) so the
- * two lists can never drift apart silently.
+ * and is swept from last_seen_at, not sampled). Duplicated here on purpose: westy.php must stay
+ * hermetic-pure (no alerts.php dependency), and the repo guard pins parity with
+ * alert_default_thresholds() so the two lists can never drift apart silently.
+ *
+ * A sensed metric that ships with NO default threshold stays OUT of this list — 'rw_canary_count'
+ * (6.1b b4) and 'usb_storage_present' (6.2b) are both informational gauges, and the parity guard
+ * (tests/repo/phase6_2c_r3_westy_alert_rules.test.js) enforces exact equality, so adding one here
+ * without a matching default rule is a guard failure, not an exception.
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'usb_storage_present'];
+    return ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled'];
 }
 
 /**
