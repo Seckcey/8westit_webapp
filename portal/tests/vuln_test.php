@@ -1,0 +1,82 @@
+<?php
+declare(strict_types=1);
+/**
+ * PHASE 6.2a — VULNERABILITY / USB VISIBILITY — hermetic pure suite (DB-free). CLI only.
+ *
+ *   php portal/tests/vuln_test.php
+ *
+ * Requires ONLY portal/lib/vuln.php. That file must stay pure (no `require`, no db()/cfg()) so
+ * this suite never touches bootstrap.php or a database.
+ */
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require_once dirname(__DIR__) . '/lib/vuln.php';
+
+$pass = 0; $fail = 0;
+function check(bool $cond, string $name): void {
+    global $pass, $fail;
+    if ($cond) { $pass++; echo "ok   - $name\n"; }
+    else { $fail++; echo "FAIL - $name\n"; }
+}
+
+/* ── label ────────────────────────────────────────────────────────────────────────────── */
+check(vuln_evidence_label() === 'Evidence for review — not a scan result',
+      'label is pinned verbatim, including the em dash');
+
+/* ── security update findings ────────────────────────────────────────────────────────── */
+$now = new DateTimeImmutable('2026-08-06T00:00:00Z');
+
+check(vuln_security_update_findings(null, $now) === [],
+      'null patch row => []');
+
+check(vuln_security_update_findings(['last_scan_at' => '2026-08-01T00:00:00Z', 'pending_json' => []], $now) === [],
+      'no scan items => []');
+
+$patch = [
+    'last_scan_at' => '2026-07-30T00:00:00Z',
+    'pending_json' => [
+        ['kb' => 'KB1', 'title' => 'Security update A', 'classification' => 'Security Updates', 'severity' => 'Critical', 'reboot_required' => true],
+        ['kb' => 'KB2', 'title' => 'Security update B', 'classification' => 'Security Updates', 'severity' => 'Important', 'reboot_required' => false],
+        ['kb' => 'KB3', 'title' => 'Definition update', 'classification' => 'Definition Updates', 'severity' => 'Low', 'reboot_required' => false],
+    ],
+];
+$findings = vuln_security_update_findings($patch, $now);
+check(count($findings) === 1, 'pending list with 2 security + 1 definition => exactly one finding');
+check(($findings[0]['security_pending'] ?? null) === 2, 'security_pending counts only the 2 security items, excluding the definition update');
+check(($findings[0]['critical'] ?? null) === 1, 'critical counts only the Critical-severity item');
+check(($findings[0]['oldest_scan_age_days'] ?? null) === 7, 'oldest_scan_age_days computed from last_scan_at to now');
+check(count($findings[0]['items'] ?? []) === 2, 'items list carries only the 2 counted security items');
+check(($findings[0]['label'] ?? null) === vuln_evidence_label(), 'os_updates finding carries the pinned label');
+
+/* ── curated catalog ──────────────────────────────────────────────────────────────────── */
+$catalog = vuln_curated_catalog();
+check(count($catalog) >= 6, 'curated catalog defines at least the 6 specced entries');
+$names = [];
+foreach ($catalog as $c) { $names = array_merge($names, $c['match_names']); }
+check(in_array('Google Chrome', $names, true), 'catalog covers Chrome');
+check(in_array('Microsoft Edge', $names, true), 'catalog covers Edge');
+check(in_array('7-Zip', $names, true), 'catalog covers 7-Zip');
+
+/* ── curated findings: honest blanks + real matches ─────────────────────────────────────── */
+$software = [['name' => 'Google Chrome', 'version' => '120.0.1', 'publisher' => 'Google LLC']];
+$hits = vuln_curated_findings($software, $catalog);
+check(count($hits) === 1, 'outdated Chrome 120.0.1 vs fixed 126.0.6478.126 => 1 finding');
+check(($hits[0]['label'] ?? null) === vuln_evidence_label(), 'curated finding carries the pinned label');
+check(($hits[0]['installed_version'] ?? null) === '120.0.1', 'curated finding reports the installed version verbatim');
+
+$softwareUpToDate = [['name' => 'Google Chrome', 'version' => '126.0.6478.126', 'publisher' => 'Google LLC']];
+check(vuln_curated_findings($softwareUpToDate, $catalog) === [],
+      'Chrome exactly at the fixed version => no finding');
+
+$softwareGarbageVersion = [['name' => 'Google Chrome', 'version' => '—', 'publisher' => 'Google LLC']];
+check(vuln_curated_findings($softwareGarbageVersion, $catalog) === [],
+      'unparseable garbage version => no finding (honest blank, never fabricated)');
+
+$softwareUnknownApp = [['name' => 'Totally Unknown App', 'version' => '1.2.3', 'publisher' => 'Nobody']];
+check(vuln_curated_findings($softwareUnknownApp, $catalog) === [],
+      'unknown app not in the catalog => no finding');
+
+/* ── result ───────────────────────────────────────────────────────────────────────────── */
+echo "\n" . ($fail === 0 ? 'ALL PASS' : 'FAILED') . " ($pass checks" . ($fail > 0 ? ", $fail failed" : '') . ")\n";
+exit($fail === 0 ? 0 : 1);
