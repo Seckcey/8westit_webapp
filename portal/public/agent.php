@@ -314,6 +314,15 @@ $inventory = $invRow ? json_decode($invRow['data_json'], true) : null;
 
 $patch = patch_status($id);   // Phase 3: latest Windows Update scan (null if none / feature off)
 
+// Phase 6.2a: "Security posture" evidence section — DEFAULT-OFF (vuln.enabled); the closure
+// itself gates on cfg() and renders nothing (and never queries) while off. Reuses this page's
+// already-decoded inventory software list rather than re-querying it.
+require_once __DIR__ . '/../lib/vuln.php';
+$render_vuln = function () use ($id, $inventory): void {
+    $software = (is_array($inventory) && is_array($inventory['software'] ?? null)) ? $inventory['software'] : [];
+    vuln_render_device_section($id, ['software' => $software]);
+};
+
 $jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? ORDER BY id DESC LIMIT 20');
 $jobs->execute([$id]);
 $jobRows = $jobs->fetchAll();
@@ -1146,6 +1155,9 @@ if (workspace_enabled()) {
         'archive' => $render_archive,
         // Phase 5.2: Live Terminal card (Console tab) — null unless terminal.enabled AND admin.
         'terminal' => $render_terminal,
+        // Phase 6.2a: "Security posture" evidence section (Software tab) — the closure itself
+        // gates on vuln.enabled and renders nothing while off.
+        'vuln' => $render_vuln,
     ]);
 } elseif ($isMac) {
     // Classic layout, macOS device: presence + inventory cards only (no patch/winget/actions/
@@ -1176,6 +1188,8 @@ if (workspace_enabled()) {
     $render_patch();
     echo "\r\n";
     $render_winget();
+    echo "\r\n";
+    $render_vuln();
     echo "\r\n";
     echo "<div class=\"cols\">\r\n";
     $render_system();

@@ -199,6 +199,9 @@ function render_agent_workspace(array $ctx): void
   <div class="ws-panel<?= $active === 'software' ? ' active' : '' ?>" id="ws-panel-software"
        role="tabpanel" aria-labelledby="ws-tab-software" data-ws-panel="software">
     <?php $C['patch'](); $C['winget'](); ?>
+    <?php // Phase 6.2a: "Security posture" evidence section — DEFAULT-OFF (vuln.enabled); the
+    // closure itself gates on cfg() and renders nothing while off. ?>
+    <?php if (!empty($C['vuln']) && is_callable($C['vuln'])) { $C['vuln'](); } ?>
   </div>
 
   <?php // ── SCRIPTS (saved-script run is admin-only; techs see a notice) ── ?>
