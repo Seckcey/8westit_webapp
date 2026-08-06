@@ -28,10 +28,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = 'e86351fc262e50be1a6a219314b76013364fc707';
+const CURRENT_PRODUCTION_SHA = '68882d837ad83ac648ce716c5201cbf117427695';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '01ea3627904ecb6453735730bf493fd246d461b6',  // 6.2 slice a portal+agent surface (deployed 2026-08-06; SUPERSEDED WITHIN MINUTES by the cfg()-arity hotfix 68882d83 — see the incident note in the roadmap)
+  'e86351fc262e50be1a6a219314b76013364fc707',  // F6 battery fix + agent_update_stalled (deployed 2026-08-06; audit 31066599055, deploy 31067445517)
   '862a0e77103ff2397e0744a625425cb02feac633',  // 6.1b b4 fix-slice portal side (deployed 2026-08-05; audit 31030608269, deploy 31030801182)
   '604f56a1970d93d8c0dfd0119a20ae2c9e016774',  // 6.1b b1 chain + docs (deployed 2026-08-05 pre-b3-drills; audit 30989320194, deploy 30989450823)
   '0790a7788fbe5dc0ad5250d59959e7daf61317f5',  // suite-SSO portal side full-tree (deployed 2026-08-02, run 30768137552)

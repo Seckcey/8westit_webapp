@@ -1,5 +1,16 @@
 # Phase 6 slice (a) — Vulnerability + USB visibility (sensing only) — DESIGN
 
+> **STATUS (2026-08-06): BUILT, MERGED AND DEPLOYED — but NOT enabled, and the agent half is NOT
+> rolled out.** PRs #238 (portal findings surface), #239 (agent 1.15.0 USB sensor + policy/pin
+> lattice), #240 (classification token-matching fix), #241 (the `cfg()`-arity hotfix). Production is
+> at `68882d83…`. **`vuln.enabled` is OFF and no policy enables `sensor_usb_storage`**, so nothing in
+> this slice is running. Remaining, in order: sign agent 1.15.0 (founder-dispatched), place templates
+> + re-pin `config.php`, roll out **with the laptop deliberately ON BATTERY** (that rollout is also
+> the F6 proof drill), run the USB drill, then decide separately whether to flip `vuln.enabled`.
+> Three defects were found after the per-task reviews passed — one by CI, one by a 34-agent
+> adversarial verification pass, and one production fatal found by executing the deployed code. All
+> three, and the lessons, are recorded in the roadmap's slice-(a) entries.
+
 **Approved by Frankie 2026-08-06 (chat).** Scope source: `docs/PHASE_6_KICKOFF.md` §3 "6.2 starter".
 Founder rulings taken in the brainstorm: (1) CVE approach = **OS-first + curated apps** (no broad NVD
 name-matching); (2) agent half ships tonight as **1.15.0**, and its rollout doubles as the **F6
