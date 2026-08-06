@@ -172,7 +172,11 @@ check(vuln_usb_presence_text(2) === '2 devices', 'usb presence: 2 => "2 devices"
 // Task 2's vuln_render_device_section() must stay OFF by default: with the switch absent,
 // it must return before rendering anything and before ever calling db(). The shim db() below
 // throws if invoked at all, so any code path that reaches it fails this check loudly.
-function cfg(): array { return []; } // no 'vuln' key => vuln.enabled is absent => gate closed
+// The shim MUST mirror lib/bootstrap.php's real signature — cfg(string $key, $default = null),
+// a FLAT top-level lookup. It originally took no arguments, which let `cfg()['vuln']['enabled']`
+// pass here while throwing ArgumentCountError (a fatal 500 on every device page) in production.
+// A shim that is laxer than the real function tests nothing; keep these signatures identical.
+function cfg(string $key, $default = null) { return $default; } // no 'vuln' => gate closed
 function db(): void { throw new RuntimeException('db() must not be called while vuln.enabled is off'); }
 function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 
