@@ -63,6 +63,7 @@ namespace EightWest.Agent
         // nothing. Kept as a field so a collector created after the directive still gets it.
         private AvPosture.Directive _avDirective = new AvPosture.Directive();
         private RwCanary.Directive _rwDirective = new RwCanary.Directive();   // 6.1b (SENSING ONLY)
+        private UsbStorage.Directive _usbDirective = new UsbStorage.Directive();   // 6.2b (SENSING ONLY)
 
         // --- Third-party app patching (Phase 3, winget) --- advertised by the "winget" directive.
         private DateTime _lastWingetScan = DateTime.MinValue;
@@ -209,6 +210,7 @@ namespace EightWest.Agent
                 _metrics.SetAvPosture(_avDirective.Enabled, _avDirective.IntervalMinutes); // 6.1a: same
                 _metrics.SetRwCanary(_rwDirective.Enabled, _rwDirective.IntervalMinutes,
                                      _rwDirective.TripOpen, _state.AgentUid);              // 6.1b: same
+                _metrics.SetUsbStorage(_usbDirective.Enabled, _usbDirective.IntervalMinutes);   // 6.2b: same
                 _metrics.SetUpdateHealth(_cfg != null && _cfg.AutoUpdateEnabledFlag, _state);   // F6: same
                 _rt = new RealtimeClient(
                     url,
@@ -505,6 +507,14 @@ namespace EightWest.Agent
                 resp.ContainsKey("sensor_rw_canary") ? resp["sensor_rw_canary"] : null);
             _metrics?.SetRwCanary(_rwDirective.Enabled, _rwDirective.IntervalMinutes,
                                   _rwDirective.TripOpen, _state.AgentUid);
+
+            // Phase 6.2b: "sensor_usb_storage" directive — USB/removable storage presence
+            // (SENSING ONLY). Overwritten every cycle (absent => disabled), so removing the
+            // policy stops the sampling within one heartbeat. ParseDirective fails closed to
+            // disabled.
+            _usbDirective = UsbStorage.ParseDirective(
+                resp.ContainsKey("sensor_usb_storage") ? resp["sensor_usb_storage"] : null);
+            _metrics?.SetUsbStorage(_usbDirective.Enabled, _usbDirective.IntervalMinutes);
             // F6: refresh the self-update health inputs every cycle too, so a stalled upgrade
             // becomes visible without waiting for a service restart.
             _metrics?.SetUpdateHealth(_cfg != null && _cfg.AutoUpdateEnabledFlag, _state);
@@ -539,6 +549,7 @@ namespace EightWest.Agent
             "sensor_av_posture",
             "action_host_isolate",
             "sensor_rw_canary",
+            "sensor_usb_storage",
         };
 
         /// <summary>

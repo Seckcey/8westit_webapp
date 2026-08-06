@@ -951,7 +951,7 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 14, "exactly 14 capabilities advertised (13 + sensor_rw_canary, 6.1b b2)");
+            Assert(caps.Length == 15, "exactly 15 capabilities advertised (14 + sensor_usb_storage, 6.2b)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -1209,6 +1209,50 @@ namespace EightWest.Agent.Tests
             });
             Assert(!isoState.Isolated && isoState.IsolationSinceUtc == "" && isoState.IsolationEvent == "",
                 "a pre-1.11.0 state.json normalizes to NOT isolated (an upgrade never invents an isolation)");
+
+            Console.WriteLine("== Phase 6.2b UsbStorage: directive parse + classification + sanitize (pure, sensing only) ==");
+            Assert(!UsbStorage.ParseDirective(null).Enabled, "absent directive disables the sensor (DEFAULT-OFF by omission)");
+            Assert(!UsbStorage.ParseDirective("enabled").Enabled, "a non-object directive fails closed to disabled");
+            Assert(!UsbStorage.ParseDirective(new Dictionary<string, object> { ["enabled"] = false }).Enabled,
+                "enabled:false disables the sensor");
+            var usbOn = UsbStorage.ParseDirective(new Dictionary<string, object> { ["enabled"] = true });
+            Assert(usbOn.Enabled && usbOn.IntervalMinutes == UsbStorage.DefaultIntervalMinutes,
+                "enabled with no interval defaults to 15 minutes");
+            Assert(UsbStorage.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 1 }).IntervalMinutes == 5,
+                "an interval below 5 clamps to the 5-minute floor");
+            Assert(UsbStorage.ParseDirective(new Dictionary<string, object> { ["enabled"] = true, ["interval_minutes"] = 9999 }).IntervalMinutes == 1440,
+                "an interval above 1440 clamps to the 24h ceiling");
+
+            // Classification truth table (driveType is not part of the decision — kept in the
+            // signature only; the rule is USB interface OR removable media, case-insensitive).
+            Assert(UsbStorage.IsRemovableStorage(null, "Fixed hard disk media", "USB"),
+                "USB-interface FIXED disk (external HDD) COUNTS — the signal is removable/external storage present");
+            Assert(UsbStorage.IsRemovableStorage(null, "Removable Media", "SCSI"),
+                "removable media over a non-USB interface still counts");
+            Assert(!UsbStorage.IsRemovableStorage(null, "Fixed hard disk media", "IDE"),
+                "a fixed internal disk over IDE does not count");
+            Assert(!UsbStorage.IsRemovableStorage(null, "Fixed hard disk media", "SCSI"),
+                "a fixed internal disk over SCSI (e.g. internal RAID) does not count");
+            Assert(UsbStorage.IsRemovableStorage(null, null, "usb"),
+                "interface-type match is case-insensitive");
+            Assert(UsbStorage.IsRemovableStorage(null, "removable media", null),
+                "media-type match is case-insensitive");
+            Assert(!UsbStorage.IsRemovableStorage(null, null, null),
+                "unreadable/absent interface and media type does not count");
+            Assert(!UsbStorage.IsRemovableStorage(null, "", ""),
+                "empty interface and media type does not count");
+
+            Assert(UsbStorage.SanitizeModel("  Kingston DataTraveler  ") == "Kingston DataTraveler",
+                "leading/trailing whitespace is trimmed");
+            Assert(UsbStorage.SanitizeModel(new string('x', 100)).Length == 64,
+                "model names longer than 64 chars are capped at 64");
+            Assert(UsbStorage.SanitizeModel("Bad" + (char)7 + "Name" + (char)1 + "Here") == "BadNameHere",
+                "control characters are stripped, not passed through to the log");
+            Assert(UsbStorage.SanitizeModel(null) == "" && UsbStorage.SanitizeModel("") == "" && UsbStorage.SanitizeModel("   ") == "",
+                "null/empty/whitespace-only model sanitizes to empty string");
+
+            Assert(UsbStorage.Sample(false) == null,
+                "policy-off => Sample returns null immediately — no sample, no WMI work (the AvPosture-style policy gate)");
 
             Console.WriteLine();
             Console.WriteLine(_failed == 0
