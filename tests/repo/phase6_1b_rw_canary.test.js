@@ -105,6 +105,15 @@ test('SENSING ONLY, closed world: the rw_* surface exists only in the allowliste
     'portal/tests/westy_drafts_test.php',   // the 6.2c vocabulary pin (moved deliberately with this slice)
     'portal/tests/capabilities_test.php',   // the A5b registry-minimum pin (b2 recorded 1.12.0)
     'portal/tests/alert_state_machine_test.php',   // the b4 F3 regression net (alerting, not response wiring)
+    // 6.3b compliance evidence packs — READ-ONLY REPORTING, never response wiring. lib/compliance.php
+    // names these metric keys only inside descriptive 'source' strings in the signal registry (they
+    // document WHERE a signal lives, e.g. 'agent_metric_samples:rw_canary_tripped'); the page and
+    // export read whether a sample exists so a control area can render "evidence present" instead of
+    // "signal unavailable". Neither file dispatches a job, writes a policy, or touches an action id —
+    // the slice's own guard (phase6_3b_compliance_packs.test.js) pins that closed world separately.
+    'portal/lib/compliance.php',
+    'portal/public/compliance_pack.php',
+    'portal/public/compliance_export.php',
   ]);
   const hits = [];
   const walk = (dir) => {
