@@ -60,21 +60,43 @@ check(in_array('7-Zip', $names, true), 'catalog covers 7-Zip');
 
 /* ── curated findings: honest blanks + real matches ─────────────────────────────────────── */
 $software = [['name' => 'Google Chrome', 'version' => '120.0.1', 'publisher' => 'Google LLC']];
-$hits = vuln_curated_findings($software, $catalog);
-check(count($hits) === 1, 'outdated Chrome 120.0.1 vs fixed 126.0.6478.126 => 1 finding');
+
+// (c) every entry in the REAL catalog currently ships verified === false (fail-closed default).
+$allUnverified = true;
+foreach ($catalog as $c) {
+    if (($c['verified'] ?? null) !== false) { $allUnverified = false; }
+}
+check($allUnverified, 'every entry in the real vuln_curated_catalog() currently has verified === false');
+
+// (a) an outdated version against an UNVERIFIED entry (the real catalog, as shipped) => NO finding.
+check(vuln_curated_findings($software, $catalog) === [],
+      'unverified catalog entry (unsourced placeholder fixed_version) never produces a finding, even when outdated');
+
+// (b) the SAME entry, with a test-local catalog carrying verified => true, DOES produce a finding.
+// Constructed inline — the real catalog is never mutated.
+$verifiedTestCatalog = [[
+    'match_names' => ['Google Chrome'],
+    'display' => 'Google Chrome',
+    'fixed_version' => '126.0.6478.126',
+    'as_of' => '2026-08-06',
+    'note' => 'test-only verified entry',
+    'verified' => true,
+]];
+$hits = vuln_curated_findings($software, $verifiedTestCatalog);
+check(count($hits) === 1, 'outdated Chrome 120.0.1 vs fixed 126.0.6478.126, verified => true => 1 finding');
 check(($hits[0]['label'] ?? null) === vuln_evidence_label(), 'curated finding carries the pinned label');
 check(($hits[0]['installed_version'] ?? null) === '120.0.1', 'curated finding reports the installed version verbatim');
 
 $softwareUpToDate = [['name' => 'Google Chrome', 'version' => '126.0.6478.126', 'publisher' => 'Google LLC']];
-check(vuln_curated_findings($softwareUpToDate, $catalog) === [],
+check(vuln_curated_findings($softwareUpToDate, $verifiedTestCatalog) === [],
       'Chrome exactly at the fixed version => no finding');
 
 $softwareGarbageVersion = [['name' => 'Google Chrome', 'version' => '—', 'publisher' => 'Google LLC']];
-check(vuln_curated_findings($softwareGarbageVersion, $catalog) === [],
+check(vuln_curated_findings($softwareGarbageVersion, $verifiedTestCatalog) === [],
       'unparseable garbage version => no finding (honest blank, never fabricated)');
 
 $softwareUnknownApp = [['name' => 'Totally Unknown App', 'version' => '1.2.3', 'publisher' => 'Nobody']];
-check(vuln_curated_findings($softwareUnknownApp, $catalog) === [],
+check(vuln_curated_findings($softwareUnknownApp, $verifiedTestCatalog) === [],
       'unknown app not in the catalog => no finding');
 
 /* ── result ───────────────────────────────────────────────────────────────────────────── */

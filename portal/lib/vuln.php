@@ -104,7 +104,14 @@ function vuln_security_update_findings(?array $patchStatus, DateTimeImmutable $n
  * Code-defined curated catalog of commonly-exploited third-party software. Not exhaustive —
  * deliberately small and reviewed, since a false "up to date" is worse than an honest blank.
  *
- * @return array<int,array{match_names:array<int,string>,display:string,fixed_version:string,as_of:string,note:string}>
+ * IMPORTANT — the `fixed_version` values below are UNSOURCED PLACEHOLDERS. They were not pulled
+ * from a vendor advisory or CVE feed; they exist only to shape the data structure for this slice.
+ * Every entry therefore ships `verified => false`, and `vuln_curated_findings()` fails closed:
+ * an entry with `verified` not exactly `true` can never produce a client-facing finding. An entry
+ * may only be flipped to `verified => true` in a PR that cites the source (vendor advisory / CVE
+ * feed URL) for its `fixed_version` and updates `as_of` to the date that source was checked.
+ *
+ * @return array<int,array{match_names:array<int,string>,display:string,fixed_version:string,as_of:string,note:string,verified:bool}>
  */
 function vuln_curated_catalog(): array
 {
@@ -115,6 +122,7 @@ function vuln_curated_catalog(): array
             'fixed_version' => '126.0.6478.126',
             'as_of' => '2026-08-06',
             'note' => 'Versions below this are missing published Chrome security fixes as of the as_of date.',
+            'verified' => false,
         ],
         [
             'match_names' => ['Microsoft Edge'],
@@ -122,6 +130,7 @@ function vuln_curated_catalog(): array
             'fixed_version' => '126.0.2592.87',
             'as_of' => '2026-08-06',
             'note' => 'Versions below this are missing published Edge (Chromium) security fixes as of the as_of date.',
+            'verified' => false,
         ],
         [
             'match_names' => ['Mozilla Firefox', 'Firefox'],
@@ -129,6 +138,7 @@ function vuln_curated_catalog(): array
             'fixed_version' => '128.0',
             'as_of' => '2026-08-06',
             'note' => 'Versions below this are missing published Firefox security fixes as of the as_of date.',
+            'verified' => false,
         ],
         [
             'match_names' => ['7-Zip'],
@@ -136,6 +146,7 @@ function vuln_curated_catalog(): array
             'fixed_version' => '24.7',
             'as_of' => '2026-08-06',
             'note' => 'Versions below this are missing published 7-Zip security fixes as of the as_of date.',
+            'verified' => false,
         ],
         [
             'match_names' => ['Java 8', 'Java(TM) 8', 'Java SE 8'],
@@ -143,6 +154,7 @@ function vuln_curated_catalog(): array
             'fixed_version' => '8.0.4110.0',
             'as_of' => '2026-08-06',
             'note' => 'Versions below this are missing published Java 8 security fixes as of the as_of date.',
+            'verified' => false,
         ],
         [
             'match_names' => ['Adobe Acrobat Reader', 'Adobe Reader'],
@@ -150,6 +162,7 @@ function vuln_curated_catalog(): array
             'fixed_version' => '24.002.20991',
             'as_of' => '2026-08-06',
             'note' => 'Versions below this are missing published Adobe Reader security fixes as of the as_of date.',
+            'verified' => false,
         ],
     ];
 }
@@ -204,6 +217,10 @@ function vuln_curated_findings(array $software, array $catalog): array
             }
         }
         if ($catalogEntry === null) {
+            continue;
+        }
+        // Fails closed: an unverified fixed_version can never produce a client-facing finding.
+        if (($catalogEntry['verified'] ?? false) !== true) {
             continue;
         }
 
