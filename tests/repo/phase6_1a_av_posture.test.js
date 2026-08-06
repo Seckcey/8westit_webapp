@@ -123,10 +123,10 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.14\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the build is now 1.14.0 (pin moved deliberately with the F6 slice — the next version bump must move it again)');
+  assert.match(CSPROJ, /<Version>1\.15\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the build is now 1.15.0 (pin moved deliberately with the 6.2b slice — the next version bump must move it again)');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
-  assert.match(HARNESS, /caps\.Length == 14/, 'the harness pins the advertised set at its moved count (13 -> 14 with 6.1b b2, deliberate)');
+  assert.match(HARNESS, /caps\.Length == 15/, 'the harness pins the advertised set at its moved count (13 -> 14 with 6.1b b2 -> 15 with 6.2b, deliberate)');
 });
 
 test('the Mac agent is untouched (6.1a is Windows-only)', () => {
@@ -141,7 +141,7 @@ test('the Mac agent is untouched (6.1a is Windows-only)', () => {
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {
   assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 442 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count (287 -> 323 i2 -> 328 drill-2 -> 335 take-three -> 342 take-four -> 354 take-five -> 360 take-six -> 391 6.1b b2 -> 413 6.1b b4 -> 422 6.1b b4.1 -> 429 6.1b b4.2 -> 442 F6, moved deliberately)');
+  assert.match(CI, /ALL 461 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count (287 -> 323 i2 -> 328 drill-2 -> 335 take-three -> 342 take-four -> 354 take-five -> 360 take-six -> 391 6.1b b2 -> 413 6.1b b4 -> 422 6.1b b4.1 -> 429 6.1b b4.2 -> 442 F6 -> 461 6.2b, moved deliberately)');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
   for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);

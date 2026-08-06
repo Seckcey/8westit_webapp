@@ -365,6 +365,24 @@ function mp_sensor_rw_canary_sanitize($value): array
 }
 
 /**
+ * Phase 6.2b — sanitize a policy doc's `sensor_usb_storage` value into the USB-storage-presence
+ * directive the heartbeat advertises to the agent: ['enabled' => true, 'interval_minutes' => N].
+ * TOLERANT (read/serve side), the exact mp_sensor_av_posture_sanitize shape: a non-array,
+ * malformed, disabled, or absent value is [] — and [] means the directive is OMITTED from the
+ * heartbeat entirely (DEFAULT-OFF by omission: byte-identical agent behavior; the agent samples
+ * nothing). interval_minutes defaults to 15 and clamps to 5–1440, mirroring the agent's own
+ * UsbStorage defaults. (The AUTHORING side is strict instead: policy_validate_doc() refuses
+ * unknown sub-keys outright.) SENSING ONLY — this directive can never carry a response action.
+ */
+function mp_sensor_usb_storage_sanitize($value): array
+{
+    if (!is_array($value) || empty($value['enabled'])) return [];
+    $iv = $value['interval_minutes'] ?? 15;
+    $iv = is_int($iv) ? $iv : (is_numeric($iv) ? (int)$iv : 15);
+    return ['enabled' => true, 'interval_minutes' => max(5, min(1440, $iv))];
+}
+
+/**
  * The agent-facing fingerprint: policy_etag() over the effective doc MINUS the server-only keys.
  * `thresholds` (alerting), `patch_settings` (patch rings), and `alert_dependency` (notification
  * suppression, Phase 2.3 slice 3) are SERVER-SIDE concerns the agent never acts on — excluding

@@ -22,7 +22,7 @@ check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exist
 check($reg['rustdesk_remote_in']['min_version'] === '1.6.0', 'A3 rustdesk min matches rustdesk_agent_min_version()');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 5, 'A5 min_version is recorded ONLY where code documents it (exactly five — 6.1b b2 added the fifth deliberately)');
+check(count($mins) === 6, 'A5 min_version is recorded ONLY where code documents it (exactly six — 6.2b added the sixth deliberately)');
 check(isset($reg['sensor_rw_canary']) && $reg['sensor_rw_canary']['min_version'] === '1.12.0'
       && $reg['sensor_rw_canary']['platforms'] === ['windows'],
       'A5b the shipped 6.1b sensor row records its 1.12.0 minimum, Windows-only');
@@ -32,6 +32,9 @@ check(isset($reg['sensor_av_posture']) && $reg['sensor_av_posture']['min_version
 check(isset($reg['action_host_isolate']) && $reg['action_host_isolate']['min_version'] === '1.11.0'
       && $reg['action_host_isolate']['platforms'] === ['windows'],
       'A9 the shipped 6.1c i2 isolation row records its 1.11.0 minimum, Windows-only');
+check(isset($reg['sensor_usb_storage']) && $reg['sensor_usb_storage']['min_version'] === '1.15.0'
+      && $reg['sensor_usb_storage']['platforms'] === ['windows'],
+      'A10 the shipped 6.2b usb-storage sensor row records its 1.15.0 minimum, Windows-only');
 foreach ($reg as $k => $m) {
     $okp = $m['platforms'] !== [] && count(array_diff($m['platforms'], ['windows', 'mac'])) === 0;
     if (!$okp) { check(false, "A6 platforms valid for $k"); break; }
