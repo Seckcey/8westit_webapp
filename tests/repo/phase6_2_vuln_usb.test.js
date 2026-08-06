@@ -128,6 +128,18 @@ test('lib/alerts.php gains a metric label for usb_storage_present but NO default
  *   1. no PHP source under portal/ may call cfg() with zero arguments;
  *   2. any cfg() shim in portal/tests/ must declare at least one parameter.
  */
+/**
+ * ORPHAN GUARD (2026-08-06). portal/tests/vuln_test.php shipped with the 6.2 slice but was listed in
+ * neither ci.yml nor any repo guard's execFileSync — so its checks (including the fail-closed catalog
+ * and the cfg()-arity render gate) never ran in CI. A suite nothing executes protects nothing, and
+ * the gap is invisible: the file exists, passes locally, and looks covered.
+ */
+test('portal/tests/vuln_test.php is actually executed by CI (not an orphan suite)', () => {
+  const ci = readN('.github/workflows/ci.yml');
+  assert.match(ci, /php\s+portal\/tests\/vuln_test\.php/,
+    'ci.yml must run portal/tests/vuln_test.php — a suite CI never invokes cannot fail, so it guards nothing');
+});
+
 test('cfg() is never called with zero arguments, and test shims mirror its real arity', () => {
   const phpFiles = [];
   const walk = (dir) => {

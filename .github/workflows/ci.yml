@@ -345,6 +345,21 @@ jobs:
           set -euo pipefail
           php portal/tests/alert_state_machine_test.php
 
+      # Phase 6.2a/6.2b: the security-posture evidence surface — the pure findings core
+      # (missing-security-update + curated-app findings), the verbatim evidence label, the
+      # fail-closed curated catalog (every entry verified => false, so an unsourced fixed-version
+      # can never produce a finding), token-based update-classification matching, the USB presence
+      # phrasing, and the DEFAULT-OFF render gate. DB-free: the render check shims cfg()/db()/e().
+      #
+      # WIRED 2026-08-06 because it was an ORPHAN: the suite shipped with the 6.2 slice but was
+      # listed in neither ci.yml nor any repo guard's execFileSync, so its checks never executed in
+      # CI. A test suite nothing runs protects nothing.
+      - name: Run security-posture evidence tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/vuln_test.php
+
       # Phase 6.1c: governed host isolation (portal chain) — the capability map, the offline
       # decision table INCLUDING the founder-ruled lift carve-out, closed-world sanitizers, the
       # ruled 900s probe window, latched event-alert choreography, and the honest badge fold.
