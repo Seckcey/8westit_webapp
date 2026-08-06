@@ -149,15 +149,30 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The F6 release
-> `e86351fc262e50be1a6a219314b76013364fc707` (PR #236 — agent self-update runs on battery, plus the
-> `agent_update_stalled` metric's portal surface) advanced production on 2026-08-06: audit run
-> `31066599055` `AUDIT OK`, deploy run `31067445517` `DEPLOY OK`, receiver backup `20260806T030550Z`,
-> `migration=none`, `config.php` untouched by the workflow, no rollback. It superseded the 2026-08-05
-> b4 fix-slice release `862a0e77103ff2397e0744a625425cb02feac633` (PRs #229 + #230; audit
-> `31030608269`, deploy `31030801182`, backup `20260805T173702Z`). **The next production deployment
-> must therefore use
-> `expected_current_sha=e86351fc262e50be1a6a219314b76013364fc707`.**
+> **Current accepted production (verified by the protected workflow's own gates).** The 6.2 slice-a
+> hotfix release `68882d837ad83ac648ce716c5201cbf117427695` (PR #241 — the `cfg()`-arity fix; see the
+> incident note below) advanced production on 2026-08-06: audit run `31080315777`-gated,
+> `DEPLOY OK`, receiver backup `20260806T072422Z`, `migration=none`, `config.php` untouched by the
+> workflow, no rollback. **The next production deployment must therefore use
+> `expected_current_sha=68882d837ad83ac648ce716c5201cbf117427695`.**
+>
+> **Incident, recorded (2026-08-06).** The deploy immediately before it,
+> `01ea3627904ecb6453735730bf493fd246d461b6` (the 6.2 slice-a surface), shipped a fatal:
+> `lib/vuln.php` gated on `cfg()['vuln']['enabled']`, but `cfg()` requires a key, so the call threw
+> `ArgumentCountError` on every device page that rendered the new section. The protected workflow
+> behaved correctly — it deploys bytes, it cannot know a page fatals — and its `DEPLOY OK` is not a
+> health check. Detection came from executing the deployed code on the production PHP CLI right after
+> the deploy; the fix was deployed as `68882d83…` about twelve minutes later. Both SHAs are preserved
+> as historical evidence. **Measured user impact: none** — the access log shows no `agent.php` request
+> inside the window and zero HTTP 500s, and no PHP fatal was logged; the window fell in the middle of
+> the night. The defect was real and reproducible; it simply never reached a human. **Lesson recorded in the roadmap: a deploy is not verified until the changed
+> code path has been EXECUTED against production, not merely linted and reported `DEPLOY OK`.**
+>
+> Prior releases, now historical: the F6 release `e86351fc262e50be1a6a219314b76013364fc707` (PR #236 —
+> agent self-update runs on battery, plus the `agent_update_stalled` metric's portal surface; audit run
+> `31066599055` `AUDIT OK`, deploy run `31067445517` `DEPLOY OK`, receiver backup `20260806T030550Z`),
+> and before it the 2026-08-05 b4 fix-slice release `862a0e77103ff2397e0744a625425cb02feac633`
+> (PRs #229 + #230; audit `31030608269`, deploy `31030801182`, backup `20260805T173702Z`).
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
