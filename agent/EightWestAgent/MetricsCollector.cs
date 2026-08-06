@@ -106,6 +106,27 @@ namespace EightWest.Agent
             }
         }
 
+        // Phase 6.2b: USB / removable storage presence sensor (SENSING ONLY). The heartbeat
+        // "sensor_usb_storage" directive toggles it; WMI is queried at most once per directive
+        // interval and the result replays into every frame — the exact _avPosture pattern.
+        // Disabled => cache cleared and no sample (DEFAULT-OFF by omission).
+        private volatile bool _usbStorageEnabled;
+        private volatile int _usbStorageIntervalMin = UsbStorage.DefaultIntervalMinutes;
+        private volatile Tuple<int, string[]> _usbStorageCache;
+        private DateTime _usbStorageNextAt = DateTime.MinValue;
+
+        /// <summary>Apply the heartbeat USB-storage directive (absent/disabled = sample nothing).</summary>
+        public void SetUsbStorage(bool enabled, int intervalMinutes)
+        {
+            _usbStorageEnabled = enabled;
+            _usbStorageIntervalMin = intervalMinutes > 0 ? intervalMinutes : UsbStorage.DefaultIntervalMinutes;
+            if (!enabled)
+            {
+                _usbStorageCache = null;
+                _usbStorageNextAt = DateTime.MinValue;
+            }
+        }
+
         public MetricsCollector()
         {
             try
@@ -132,6 +153,7 @@ namespace EightWest.Agent
             AddServiceSeries(series);
             AddAvPostureSeries(series);
             AddRwCanarySeries(series);
+            AddUsbStorageSeries(series);
             AddUpdateHealthSeries(series);
 
             return new Dictionary<string, object>
@@ -408,6 +430,34 @@ namespace EightWest.Agent
             }
             foreach (var kv in _rwCanaryCache)
                 Add(series, kv.Key, kv.Value.Key, kv.Value.Value);
+        }
+
+        // Phase 6.2b: USB / removable storage presence (SENSING ONLY). Replays the cached count
+        // into every frame; refreshes via one read-only WMI round trip at the directive's cadence.
+        // UsbStorage.Sample() never throws; a null result (any enumeration failure) is an honest
+        // blank and emits NO sample, while a successful zero-device enumeration reports 0. Model
+        // names are never sent anywhere — endpoint-only, the same as RwCanary's on-disk canary
+        // map — they go to the local agent log only, never onto the wire.
+        private void AddUsbStorageSeries(List<Dictionary<string, object>> series)
+        {
+            if (!_usbStorageEnabled) return;
+            var now = DateTime.UtcNow;
+            if (now >= _usbStorageNextAt)
+            {
+                _usbStorageCache = UsbStorage.Sample(true);
+                _usbStorageNextAt = now.AddMinutes(_usbStorageIntervalMin);
+                if (_usbStorageCache != null && _usbStorageCache.Item2.Length > 0)
+                {
+                    try
+                    {
+                        Log.Info("UsbStorage: " + _usbStorageCache.Item1 + " removable/external storage device(s) present: "
+                                 + string.Join(", ", _usbStorageCache.Item2));
+                    }
+                    catch { }
+                }
+            }
+            if (_usbStorageCache != null)
+                Add(series, "usb_storage_present", "", _usbStorageCache.Item1);
         }
 
         // F6 (2026-08-05): self-update health. The agent used to record that it had LAUNCHED an

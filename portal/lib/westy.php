@@ -64,6 +64,11 @@ function westy_chat_system_prompt(): string
  * and is swept from last_seen_at, not sampled). Duplicated here on purpose: westy.php must stay
  * hermetic-pure (no alerts.php dependency), and the repo guard pins parity with
  * alert_default_thresholds() so the two lists can never drift apart silently.
+ *
+ * A sensed metric that ships with NO default threshold stays OUT of this list — 'rw_canary_count'
+ * (6.1b b4) and 'usb_storage_present' (6.2b) are both informational gauges, and the parity guard
+ * (tests/repo/phase6_2c_r3_westy_alert_rules.test.js) enforces exact equality, so adding one here
+ * without a matching default rule is a guard failure, not an exception.
  */
 function westy_alert_rule_metric_keys(): array
 {
@@ -167,8 +172,17 @@ function westy_chat_schema(): array
                                 ],
                                 'required' => ['enabled', 'interval_minutes'],
                             ],
+                            // Phase 6.2b final-review: same two-field shape as the AV sensor (5–1440 min band).
+                            'sensor_usb_storage' => [
+                                'type' => ['object', 'null'], 'additionalProperties' => false,
+                                'properties' => [
+                                    'enabled'          => ['type' => ['boolean', 'null']],
+                                    'interval_minutes' => ['type' => ['integer', 'null']],
+                                ],
+                                'required' => ['enabled', 'interval_minutes'],
+                            ],
                         ],
-                        'required' => ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary'],
+                        'required' => ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'],
                     ],
                     'scopes' => [
                         'type' => 'array',
@@ -216,7 +230,8 @@ function westy_drafts_grounding(array $inventory): string
          . '({"gateway_device": a real device id}), sensor_av_posture ({"enabled": true/false, '
          . '"interval_minutes": 5-1440}), sensor_rw_canary ({"enabled": true/false, "interval_minutes": '
          . '1-60} — ransomware canary + write-velocity sensing; detection only, it never takes any '
-         . 'response action). Use null for every setting you do not need. (2) scopes name where '
+         . 'response action), sensor_usb_storage ({"enabled": true/false, "interval_minutes": 5-1440} '
+         . '— USB storage device presence sensing only). Use null for every setting you do not need. (2) scopes name where '
          . 'it applies: type "device", "group", or "site" with an id from the REAL inventory below, or type '
          . '"global" (id null) meaning EVERY device — propose global ONLY when the user clearly asked for '
          . 'everyone/everything. (3) name = a short label, description = one sentence, human_summary = 2-4 '

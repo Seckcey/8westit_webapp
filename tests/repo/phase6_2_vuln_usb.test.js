@@ -1,8 +1,8 @@
 'use strict';
 /**
- * Phase 6.2a — Vulnerability / USB visibility evidence surface guard (test-only).
+ * Phase 6.2a/6.2b — Vulnerability / USB visibility evidence surface guard (test-only).
  *
- * Statically pins the slice's safety posture per the Task 3 brief:
+ * Statically pins the slice's safety posture per the Task 3 and Task 5 briefs:
  *  - lib/vuln.php is a closed world: no network (curl, file_get_contents(...http...), fsockopen)
  *    and no process execution (exec/shell_exec/proc_open) anywhere in the file;
  *  - the verbatim evidence label appears, so every finding stays "evidence for review", never a
@@ -11,8 +11,10 @@
  *    catalog entry literal in the source ships `'verified' => false` (flipping one to true is a
  *    visible, deliberate diff, never a silent default);
  *  - config.sample.php documents the `vuln` block DEFAULT-OFF;
- *  - lib/alerts.php gains no default alert rule for usb_storage_present without a deliberate,
- *    separately-reviewed move.
+ *  - agent/EightWestAgent/UsbStorage.cs (Phase 6.2b) is sensing-only: no process control, no
+ *    firewall/registry API, no write-mode file APIs — mirrors the 6.1b RwCanary/AvPosture doctrine;
+ *  - lib/alerts.php gains the usb_storage_present metric label but NO default alert rule without a
+ *    deliberate, separately-reviewed move.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -29,6 +31,8 @@ const VULN = readN('portal/lib/vuln.php');
 const VULN_CODE = stripPhpComments(VULN);
 const CONFIG_SAMPLE = readN('portal/config/config.sample.php');
 const ALERTS = readN('portal/lib/alerts.php');
+const USB_STORAGE = readN('agent/EightWestAgent/UsbStorage.cs');
+const USB_STORAGE_CODE = stripPhpComments(USB_STORAGE);
 
 test('lib/vuln.php is a closed world: no network, no exec', () => {
   for (const forbidden of [
@@ -88,7 +92,26 @@ test('config.sample.php documents the vuln block, default off', () => {
     "config.sample.php must document the 'vuln' block with 'enabled' => false");
 });
 
-test('lib/alerts.php gains no default alert rule for usb_storage_present', () => {
-  assert.doesNotMatch(ALERTS, /usb_storage_present/,
-    'lib/alerts.php must not contain a usb_storage_present default rule — a rule for it is a deliberate, separately-reviewed move, not a silent default');
+test('agent/EightWestAgent/UsbStorage.cs is sensing-only: no process control, no firewall/registry API, no write-mode file APIs', () => {
+  // SENSING ONLY (mirrors the 6.1b RwCanary/AvPosture doctrine): no process control, no firewall
+  // API, no registry, no write-mode file APIs. Pinned on CODE (comments narrate the doctrine).
+  for (const forbidden of [/Process\.Start/, /\bKill\(/, /INetFw/, /netsh/i, /Registry/, /advapi/i]) {
+    assert.doesNotMatch(USB_STORAGE_CODE, forbidden,
+      `UsbStorage.cs code must not match ${forbidden} — SENSING ONLY`);
+  }
+  // No write-mode file APIs — this module only enumerates/reads device info, it never writes.
+  for (const forbidden of [/\bFileStream\b/, /\bStreamWriter\b/, /File\.Write/, /File\.Create/,
+    /File\.Delete/, /File\.AppendAllText/, /File\.WriteAllText/, /File\.WriteAllBytes/]) {
+    assert.doesNotMatch(USB_STORAGE_CODE, forbidden,
+      `UsbStorage.cs code must not match ${forbidden} — sensing-only, no write-mode file APIs`);
+  }
+});
+
+test('lib/alerts.php gains a metric label for usb_storage_present but NO default alert rule (6.2b)', () => {
+  assert.match(ALERTS, /'usb_storage_present'\s*=>\s*'USB storage devices'/,
+    'lib/alerts.php must carry the usb_storage_present metric label — same treatment as every other sensed metric');
+  const thrFnMatch = ALERTS.match(/function alert_default_thresholds\(\): array\s*\{([\s\S]*?)\n\}/);
+  assert.ok(thrFnMatch, 'alert_default_thresholds() must exist');
+  assert.doesNotMatch(thrFnMatch[1], /usb_storage_present/,
+    'alert_default_thresholds() must not contain a usb_storage_present default rule — a rule for it is a deliberate, separately-reviewed move, not a silent default');
 });

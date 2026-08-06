@@ -59,6 +59,10 @@ function mp_capabilities_registry(): array
         // Zero-support displays honestly pre-rollout, and tool_invoke refuses dispatch to agents that
         // don't advertise it (mp_isolation_required_capability).
         'action_host_isolate' => ['label' => 'Governed host isolation (6.1c)', 'platforms' => ['windows'], 'min_version' => '1.11.0'],
+        // Phase 6.2b USB-storage presence sensor. 1.15.0 = the first agent build shipping the
+        // sampler (Worker.AdvertisedCapabilities + UsbStorage.cs) — the minimum is recorded where
+        // the codebase documents it, per the R3 doctrine.
+        'sensor_usb_storage' => ['label' => 'USB storage presence sensor (6.2b)', 'platforms' => ['windows'], 'min_version' => '1.15.0'],
     ];
 }
 

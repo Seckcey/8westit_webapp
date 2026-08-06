@@ -216,6 +216,12 @@ try {
         $rwc['trip_open'] = alert_canary_trip_open(db(), (int)$agent['id']);
         $resp['sensor_rw_canary'] = $rwc;
     }
+    // Phase 6.2b: USB storage presence directive (SENSING ONLY — it can never carry a response
+    // action). Present only when the device's effective policy enables it; absent/disabled policy
+    // => no key, the agent samples nothing (DEFAULT-OFF by omission). Old agents ignore the
+    // unknown key.
+    $usb = mp_sensor_usb_storage_sanitize($eff['sensor_usb_storage'] ?? null);
+    if ($usb !== []) $resp['sensor_usb_storage'] = $usb;
 } catch (Throwable $e) { /* best-effort: heartbeat must always succeed */ }
 
 json_out($resp);

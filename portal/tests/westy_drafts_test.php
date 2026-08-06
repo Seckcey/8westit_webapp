@@ -162,7 +162,9 @@ t('A: a threshold entry is a nullable closed op/warning/critical/for_min/clear_m
 t('A: the metric allowlist mirrors alert_default_thresholds() bare keys minus offline',
     // Pin moved deliberately in 6.1b b1 (the two ransomware-sensing keys), again in b4
     // (rw_watch_overflow), and again in F6 (agent_update_stalled) — each time because the metric
-    // gained a default rule and parity with alert_default_thresholds() forces it.
+    // gained a default rule and parity with alert_default_thresholds() forces it. 6.2b's
+    // 'usb_storage_present' is NOT here: it ships with no default rule, like b4's 'rw_canary_count',
+    // and parity is exact equality — an informational gauge in this list is a guard failure.
     westy_alert_rule_metric_keys() === ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled']);
 
 /* ── B. Grounding: real inventory in, invention forbidden ────────────────────────────────────── */

@@ -458,6 +458,7 @@ function alert_metric_label(string $mk, string $inst): string
         'rw_canary_tripped' => 'Ransomware canary', 'rw_write_velocity' => 'File-write velocity',
         'rw_watch_overflow' => 'File-activity overflow', 'rw_canary_count' => 'Ransomware canaries',
         'agent_update_stalled' => 'Agent update stalled',
+        'usb_storage_present' => 'USB storage devices',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
 }
