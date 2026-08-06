@@ -86,6 +86,36 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   updates, recommended as the next slice), **F7** (staged MSIs accumulate), and the machine-local
   OneDrive two-account known-folder conflict that makes that `Documents` folder unwritable (an
   environment issue, not a Milepost defect).
+- **PHASE 6 IS COMPLETE — founder-ratified 2026-08-06 (Frankie: "Phase 6 signature is good by me").**
+  The finish line was written the same day
+  ([`PHASE_6_COMPLETION_BOUNDARY.md`](PHASE_6_COMPLETION_BOUNDARY.md)), the one outstanding criterion
+  was closed in a single founder sitting that evening, and §6 is signed. **What closed it:** `vuln`
+  turned ON and `compliance` turned ON (both verified by reading the running config — the first edit
+  silently omitted `compliance`, which a passing `php -l` cannot detect); the 6.2b USB sensor enabled
+  on both dogfood devices via policy 10 **and drilled live** (0 with nothing attached → 1 with a
+  stick inserted, sustained, with the ransomware canary verified unaffected by the same edit); and
+  6.1a confirmed assigned to both devices. The fourth item resolved itself into a finding: **wider
+  6.1b enablement was moot — no other endpoint is eligible**, because every customer machine sits
+  below the 1.12.0 sensor minimum. **Completion is against the §2 boundary only.** The §4f gaps stay
+  open and accepted, not closed: `rw_watch_overflow` has never produced a sample, the quiet-week
+  criterion has never run, Safe Harbor ticket creation is still unverified from Milepost, 6.1a has no
+  dedicated drill, F7 is unfixed, there is no power-state signal, two customer machines remain
+  offline, and Macs have no Phase 6 posture coverage at all. Phase 6 finished its scope; it did not
+  finish the product. **Superseded status (kept for the record):** when written, the boundary read
+  BUILT but NOT COMPLETE —
+  [`PHASE_6_COMPLETION_BOUNDARY.md`](PHASE_6_COMPLETION_BOUNDARY.md) (2026-08-06, founder-requested,
+  **pending founder ratification**) defines six acceptance criteria and measures the live system
+  against them. Five are met: every scoped slice is built, reviewed, merged and deployed; every
+  in-service slice has been drilled on live hardware; the honest-blank doctrine holds and has caught
+  real defects; the permanent boundaries are intact and measured; and the open gaps are named.
+  **One is not met (C2): four switches nobody has been asked to rule on** — `vuln` is OFF,
+  `compliance` is OFF, the 6.2b USB sensor is deployed but no policy enables it (0 samples), and the
+  security sensors run narrowly (6.1a on 1 device, 6.1b on 2 of the 3 devices reporting at all).
+  None of those is a defect; each is a decision that has not been made. **The criterion exists so
+  that "nobody asked" cannot be mistaken for "done", and so a phase that is 100% built and partly
+  dark is never described as finished.** No further code is needed to complete Phase 6 — only a
+  sitting in which the founder rules on those four items. **Until §6 of that document is signed,
+  Phase 6 must be described as built, partially in service, and not complete.**
 - **Phase 6 slice (b) — 6.3b COMPLIANCE EVIDENCE PACKS — BUILT, VERIFIED, MERGED AND DEPLOYED
   2026-08-06, DEFAULT OFF.** Design #244, build #246. An **internal, admin-only, read-only**
   per-client evidence pack mapping Milepost telemetry to HIPAA / SOC 2 / PCI / CMMC control areas.
