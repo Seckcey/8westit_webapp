@@ -26,6 +26,16 @@ claims anywhere in UI or reports. No broad NVD name-matching. No new default ale
 metrics are informational; alerting is a later decision. No autonomous action. No new event dialects
 (R2: any activity rows go through `lib/activity_events.php`).
 
+> **Amendment A1 (2026-08-06, pre-implementation recon).** The planned nightly MSRC fetch, the
+> `vuln_catalog_sync.php` cron, and all three new tables are **dropped**. Reason: Phase 3's
+> `agent_patch_status.pending_json` already stores each device's pending Windows updates with
+> `{kb, title, classification, severity, reboot_required}`, so missing-security-update findings
+> compute directly from existing data; the curated app list is code-defined with dated
+> fixed-version constants updated via ordinary PRs. Result: **no network egress, no migration, no
+> cron** — a strictly smaller, safer slice with the same visible outcome. `lib/vuln.php` computes
+> findings on demand from `agent_patch_status` + the inventory JSON. The §3 table below is
+> superseded to that extent; everything else stands.
+
 ## 3. Components
 
 | Unit | What it does | Depends on |
