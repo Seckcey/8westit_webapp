@@ -149,12 +149,23 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The 6.2 slice-a
-> hotfix release `68882d837ad83ac648ce716c5201cbf117427695` (PR #241 — the `cfg()`-arity fix; see the
-> incident note below) advanced production on 2026-08-06: audit run `31080315777`-gated,
+> **Current accepted production (verified by the protected workflow's own gates).** The 6.3b
+> compliance-evidence-pack release `530bfa55f0fc2b73fd8e66c15dddcf56f22c72ba` (PRs #243/#246/#247)
+> advanced production on 2026-08-06: `AUDIT OK` run `31089197534`, `DEPLOY OK`, receiver backup
+> `20260806T092927Z`, `migration=none`, `config.php` untouched, no rollback. **Verified by EXECUTING
+> the new shared signal gatherer against real production data after the deploy** — not by the
+> workflow's `DEPLOY OK` alone (see the incident note). **The next production deployment must
+> therefore use `expected_current_sha=530bfa55f0fc2b73fd8e66c15dddcf56f22c72ba`.**
+>
+> **Gate behaviour worth recording: a truncated-SHA dispatch was correctly REFUSED** (run
+> `31089187673`, `expected_sha=530bfa55`). The fail-closed exact-40-hex check did its job; this is the
+> second time that refusal has been exercised in production and it worked both times.
+>
+> Superseded: the 6.2 slice-a hotfix release `68882d837ad83ac648ce716c5201cbf117427695`
+> (PR #241 — the `cfg()`-arity fix; see the incident note below) advanced production on 2026-08-06: audit run `31080315777`-gated,
 > `DEPLOY OK`, receiver backup `20260806T072422Z`, `migration=none`, `config.php` untouched by the
-> workflow, no rollback. **The next production deployment must therefore use
-> `expected_current_sha=68882d837ad83ac648ce716c5201cbf117427695`.**
+> workflow, no rollback. It was the `expected_current_sha` for that round only; the current value is
+> the one recorded above.
 >
 > **Incident, recorded (2026-08-06).** The deploy immediately before it,
 > `01ea3627904ecb6453735730bf493fd246d461b6` (the 6.2 slice-a surface), shipped a fatal:
