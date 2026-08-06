@@ -219,3 +219,54 @@ hand; and it is a genuine operational signal in its own right (a laptop running 
 job is worth seeing).
 
 **Not in scope:** any power *action* (sleep, hibernate, wake). This is a sensor, not a control.
+
+## 12. LAN push-deploy: enable and drill it (founder request 2026-08-06)
+
+**Founder's words:** *"We need to get the local LAN scan and deploy to compatible endpoints working.
+We got the scanner down but we need to be able to propagate our agent across a trusted LAN. We can do
+that later though. Just don't forget about it."*
+
+**It is not unbuilt — it is built and switched OFF.** Measured in production 2026-08-06:
+
+| Piece | State |
+|---|---|
+| `lan_discovery` | **ON**, `scan_interval_hours: 6` — this is the "scanner" that works |
+| `lan_deploy` | **`enabled: false`** — the push half, dark since it shipped |
+| Portal code | `lib/lan_deploy.php`, `public/network.php`, `public/installer_patched.php`, `api/jobs.php` claim path |
+| Agent code | `LanDeployer.cs` (shipped in agent 1.8.0) |
+| Tests | `portal/tests/lan_deploy_test.php` |
+
+So the work is **not** "write LAN deploy". It is: rule on the switch, enable it, and drill it on a
+real LAN — the same built-but-never-switched-on pattern that criterion C2 of
+[`PHASE_6_COMPLETION_BOUNDARY.md`](PHASE_6_COMPLETION_BOUNDARY.md) exists to catch.
+
+### The blocker nobody should trip over later
+
+**LAN push-deploy installs the agent on endpoints that do not have it. That is widening the install
+base, which is exactly what the Authenticode wider-rollout gate governs** — and that gate is
+**CLOSED** (`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`; `CLAUDE.md` states existing
+dogfood/canary endpoints are the only permitted install base, and that widening needs a separate
+explicit founder decision).
+
+Turning on `lan_deploy` without that ruling would route around the gate rather than pass through it.
+**So the order is: founder rules on wider rollout → then enable `lan_deploy` → then drill it.** Not
+the other way round.
+
+### What a drill has to prove (none of it exercised yet)
+
+1. Discovery finds a real candidate endpoint on a trusted LAN and names it honestly (no fabricated
+   "compatible" claim for a machine it only guessed at).
+2. The deploy credential path works unattended AND cannot cross a client boundary — the design keeps
+   `secret_enc` under `app_secret`-derived AES-256-GCM, decrypted in exactly one place, with a
+   client-match check at claim time. That check has never been exercised against a real second client.
+3. A pushed install produces a correctly enrolled agent that appears in the portal, with the signed
+   MSI delivered through the Phase 1D immutable path (a byte-patched installer would break the
+   signature).
+4. A refusal path: an endpoint that should NOT receive the agent is refused, visibly.
+
+### Manual installs remain the supported path meanwhile
+
+The founder is on the RPM site 2026-08-07 and will reinstall agents by hand. That is the existing,
+approved install route and needs none of the above. It also incidentally resolves the C2 finding that
+no customer machine can run Phase 6 sensors (all are below the 1.12.0 minimum) — a hand-install of
+1.15.0 makes RPM-001 eligible.
