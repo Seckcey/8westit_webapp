@@ -49,6 +49,70 @@ check(($findings[0]['oldest_scan_age_days'] ?? null) === 7, 'oldest_scan_age_day
 check(count($findings[0]['items'] ?? []) === 2, 'items list carries only the 2 counted security items');
 check(($findings[0]['label'] ?? null) === vuln_evidence_label(), 'os_updates finding carries the pinned label');
 
+/* ── classification token matching (6.2a defect fix) ─────────────────────────────────────
+ * The WUA COM API joins ALL of an update's categories with commas (PatchManager.cs), so the
+ * stored classification field is routinely multi-valued, e.g. "Security Updates,SQL Server
+ * Feature Pack". Strict equality against the whole field silently drops these. The fix must
+ * split on ',', trim, and compare each TOKEN case/space-insensitively — while still excluding
+ * "Definition Updates,Windows Security platform" (the word "Security" appears only as part of
+ * the PRODUCT name "Windows Security platform", not as a real classification token).
+ * Real strings below are taken verbatim from a live Windows 11 WUA scan. ────────────────── */
+$allowed = vuln_security_update_classifications();
+
+check(vuln_classification_matches('Security Updates,SQL Server Feature Pack', $allowed) === true,
+      'multi-valued: "Security Updates,SQL Server Feature Pack" matches (Security Updates token present)');
+check(vuln_classification_matches('Critical Updates,Office 365 Client Update,Office 365 Click-to-Run', $allowed) === true,
+      'multi-valued: "Critical Updates,Office 365 Client Update,Office 365 Click-to-Run" matches (Critical Updates token present)');
+check(vuln_classification_matches('.NET 10.0,Security Updates', $allowed) === true,
+      'multi-valued: ".NET 10.0,Security Updates" matches (Security Updates token present, trailing position)');
+check(vuln_classification_matches('.NET 8.0,Security Updates', $allowed) === true,
+      'multi-valued: ".NET 8.0,Security Updates" matches (Security Updates token present, trailing position)');
+check(vuln_classification_matches('Security Updates', $allowed) === true,
+      'lone token: "Security Updates" still matches (unchanged behavior)');
+check(vuln_classification_matches(
+        'EU Browser Choice Update-For Europe Only,Update Rollups,Windows 10,Security Updates',
+        $allowed
+      ) === true,
+      'long multi-valued (128-char-class real string family) matches when a Security Updates token is present');
+
+check(vuln_classification_matches('Definition Updates,Windows Security platform', $allowed) === false,
+      'PRODUCT name "Windows Security platform" must NOT re-admit Definition Updates via substring match');
+check(vuln_classification_matches('Update Rollups,Windows 10', $allowed) === false,
+      'pure product/category string with no allowed token => no match');
+
+check(vuln_classification_matches('security updates', $allowed) === true,
+      'case-insensitive: "security updates" (all lowercase) matches');
+check(vuln_classification_matches('Security  Updates', $allowed) === true,
+      'space-insensitive: "Security  Updates" (double space) matches');
+check(vuln_classification_matches(' Critical Updates ', $allowed) === true,
+      'trims surrounding whitespace: " Critical Updates " matches');
+
+check(vuln_classification_matches('', $allowed) === false, 'empty classification string => no match');
+check(vuln_classification_matches(',,,', $allowed) === false, 'garbage/comma-only classification => no match');
+check(vuln_classification_matches('Feature Packs,Tools', $allowed) === false,
+      'unrelated multi-valued classification => no match');
+
+/* ── vuln_security_update_findings() end-to-end with real multi-valued classification strings ── */
+$patchRealWorld = [
+    'last_scan_at' => '2026-07-30T00:00:00Z',
+    'pending_json' => [
+        ['kb' => 'KB1', 'title' => 'A', 'classification' => 'Security Updates,SQL Server Feature Pack', 'severity' => 'Important'],
+        ['kb' => 'KB2', 'title' => 'B', 'classification' => 'Critical Updates,Office 365 Client Update,Office 365 Click-to-Run', 'severity' => 'Critical'],
+        ['kb' => 'KB3', 'title' => 'C', 'classification' => '.NET 10.0,Security Updates', 'severity' => 'Important'],
+        ['kb' => 'KB4', 'title' => 'D', 'classification' => '.NET 8.0,Security Updates', 'severity' => 'Important'],
+        ['kb' => 'KB5', 'title' => 'E', 'classification' => 'Definition Updates,Windows Security platform', 'severity' => 'Low'],
+        ['kb' => 'KB6', 'title' => 'F', 'classification' => 'Security Updates', 'severity' => 'Important'],
+        ['kb' => 'KB7', 'title' => 'G', 'classification' => 'EU Browser Choice Update-For Europe Only,Update Rollups,Windows 10,Security Updates', 'severity' => 'Important'],
+        ['kb' => 'KB8', 'title' => 'H', 'classification' => 'Update Rollups,Windows 10', 'severity' => 'Low'],
+    ],
+];
+$realFindings = vuln_security_update_findings($patchRealWorld, $now);
+check(count($realFindings) === 1, 'real-world mixed list => exactly one os_updates finding');
+check(($realFindings[0]['security_pending'] ?? null) === 6,
+      'real-world mixed list: 6 of 8 items carry a Security/Critical Updates token (KB5 definition-update and KB8 pure-rollup excluded) — matches a human count');
+check(($realFindings[0]['critical'] ?? null) === 1,
+      'real-world mixed list: critical count reflects only the Critical-severity item (KB2)');
+
 /* ── curated catalog ──────────────────────────────────────────────────────────────────── */
 $catalog = vuln_curated_catalog();
 check(count($catalog) >= 6, 'curated catalog defines at least the 6 specced entries');

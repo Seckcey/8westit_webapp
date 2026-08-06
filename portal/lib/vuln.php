@@ -31,7 +31,55 @@ function vuln_security_update_classifications(): array
 }
 
 /**
+ * True when $classificationField carries at least one token (split on ',', trimmed,
+ * case/space-insensitive) matching an entry of $allowed.
+ *
+ * WHY THIS EXISTS: the producer (agent/EightWestAgent/PatchManager.cs) builds this field by
+ * joining ALL of a Windows Update's WUA categories with commas — e.g.
+ * "Security Updates,SQL Server Feature Pack" or ".NET 8.0,Security Updates" — so the field is
+ * routinely multi-valued, not a single classification name. Strict equality against the whole
+ * string therefore silently dropped most real security updates (a systematic undercount). This
+ * helper is deliberately NOT a substring test over the whole field: a naive `strpos($field,
+ * 'Security') !== false` would wrongly re-admit "Definition Updates,Windows Security platform",
+ * where "Security" is only part of the *product* name "Windows Security platform" — Definition
+ * Updates (AV signature churn) must stay excluded (see vuln_security_update_classifications()).
+ * Tokenizing avoids that: each comma-separated piece is compared as a whole token, so a
+ * classification word appearing only inside another token's product name never matches.
+ *
+ * Pure — no I/O.
+ *
+ * @param array<int,string> $allowed
+ */
+function vuln_classification_matches(string $classificationField, array $allowed): bool
+{
+    if ($classificationField === '') {
+        return false;
+    }
+    $normalizedAllowed = [];
+    foreach ($allowed as $a) {
+        $normalizedAllowed[] = strtolower(preg_replace('/\s+/', ' ', trim((string) $a)) ?? '');
+    }
+    foreach (explode(',', $classificationField) as $token) {
+        $normalizedToken = strtolower(preg_replace('/\s+/', ' ', trim($token)) ?? '');
+        if ($normalizedToken === '') {
+            continue;
+        }
+        if (in_array($normalizedToken, $normalizedAllowed, true)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Build the (at most one) os_updates finding from a decoded agent_patch_status row.
+ *
+ * KNOWN LIMITATION (not fixed here — see portal/lib/patch.php:41): patch_upsert_status() stores
+ * this field via `mb_substr($v, 0, 64)`. A long WUA category join can be truncated past 64 chars
+ * and lose its classification token entirely (e.g. a Security Updates token pushed off the end
+ * by a long product-name category). When that happens this function silently undercounts and has
+ * no way to detect it — the token is simply gone from the stored string. Widening the column is a
+ * schema migration and is out of scope for this fix.
  *
  * @param array{last_scan_at?:mixed,pending_json?:mixed}|null $patchStatus
  * @param DateTimeImmutable $now
@@ -68,7 +116,7 @@ function vuln_security_update_findings(?array $patchStatus, DateTimeImmutable $n
             continue;
         }
         $classification = $item['classification'] ?? null;
-        if (!is_string($classification) || !in_array($classification, $allowedClassifications, true)) {
+        if (!is_string($classification) || !vuln_classification_matches($classification, $allowedClassifications)) {
             continue;
         }
         $kb = $item['kb'] ?? null;
