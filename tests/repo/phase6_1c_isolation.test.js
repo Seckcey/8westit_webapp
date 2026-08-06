@@ -270,7 +270,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.13\.2<\/Version>/, 'the build is 1.13.2 (1.12.0 -> 1.13.0 b4, -> 1.13.1 b4.1 F5, -> 1.13.2 b4.2 F9; the registry minimum stays 1.11.0 — the capability shipped there)');
+  assert.match(CSPROJ, /<Version>1\.14\.0<\/Version>/, 'the build is 1.14.0 (1.13.0 b4 -> 1.13.1 b4.1 F5 -> 1.13.2 b4.2 F9 -> 1.14.0 F6; the registry minimum stays 1.11.0 — the capability shipped there)');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');

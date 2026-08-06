@@ -132,6 +132,7 @@ namespace EightWest.Agent
             AddServiceSeries(series);
             AddAvPostureSeries(series);
             AddRwCanarySeries(series);
+            AddUpdateHealthSeries(series);
 
             return new Dictionary<string, object>
             {
@@ -407,6 +408,38 @@ namespace EightWest.Agent
             }
             foreach (var kv in _rwCanaryCache)
                 Add(series, kv.Key, kv.Value.Key, kv.Value.Value);
+        }
+
+        // F6 (2026-08-05): self-update health. The agent used to record that it had LAUNCHED an
+        // upgrade and then never look again — so when the one-shot task silently never ran (the
+        // battery-condition defect), the portal showed "update pending" forever and nothing,
+        // anywhere, said the install had failed. This gauge closes that: 1 once a launched upgrade
+        // has had its grace window and the agent is STILL on the old version, 0 while healthy or
+        // still in flight, and OMITTED entirely when there is nothing to report (no attempt on
+        // record, or an unreadable timestamp) — the platform's honest-blank rule. No instance
+        // label: this is a per-device fact, not a per-volume or per-service one.
+        private void AddUpdateHealthSeries(List<Dictionary<string, object>> series)
+        {
+            try
+            {
+                if (!_updateHealthEnabled) return;      // auto-update off locally => nothing to report
+                var st = _updateState;
+                if (st == null) return;
+                int? v = Updater.UpdateStallState(Worker.Version, st.LastUpdateAttemptVersion,
+                                                  st.LastUpdateAttemptAtUtc, DateTime.UtcNow, Updater.StallGrace);
+                if (v.HasValue) Add(series, "agent_update_stalled", "", v.Value);
+            }
+            catch { /* best-effort: telemetry must never break the snapshot */ }
+        }
+
+        private volatile bool _updateHealthEnabled;
+        private volatile AgentState _updateState;
+
+        /// <summary>Give the collector what it needs to report self-update health (F6).</summary>
+        public void SetUpdateHealth(bool autoUpdateEnabled, AgentState state)
+        {
+            _updateHealthEnabled = autoUpdateEnabled;
+            _updateState = state;
         }
 
         private static long SampleUptimeSecs()

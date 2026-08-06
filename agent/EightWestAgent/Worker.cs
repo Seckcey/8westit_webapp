@@ -209,6 +209,7 @@ namespace EightWest.Agent
                 _metrics.SetAvPosture(_avDirective.Enabled, _avDirective.IntervalMinutes); // 6.1a: same
                 _metrics.SetRwCanary(_rwDirective.Enabled, _rwDirective.IntervalMinutes,
                                      _rwDirective.TripOpen, _state.AgentUid);              // 6.1b: same
+                _metrics.SetUpdateHealth(_cfg != null && _cfg.AutoUpdateEnabledFlag, _state);   // F6: same
                 _rt = new RealtimeClient(
                     url,
                     () => _state.AuthToken,
@@ -504,6 +505,9 @@ namespace EightWest.Agent
                 resp.ContainsKey("sensor_rw_canary") ? resp["sensor_rw_canary"] : null);
             _metrics?.SetRwCanary(_rwDirective.Enabled, _rwDirective.IntervalMinutes,
                                   _rwDirective.TripOpen, _state.AgentUid);
+            // F6: refresh the self-update health inputs every cycle too, so a stalled upgrade
+            // becomes visible without waiting for a service restart.
+            _metrics?.SetUpdateHealth(_cfg != null && _cfg.AutoUpdateEnabledFlag, _state);
 
             return (int)Num(resp, "pending_jobs", 0);
         }

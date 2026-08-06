@@ -84,6 +84,14 @@ function alert_default_thresholds(): array
         // which also keeps it out of the Westy alert-rule vocabulary — the parity guard mirrors
         // this list's bare keys.)
         'rw_watch_overflow'  => ['op' => 'gte', 'critical' => 1, 'for_min' => 2],
+        // F6 (2026-08-05): the agent LAUNCHED a self-update that never took effect. Found when a
+        // laptop on battery queued its upgrade task forever — msiexec never ran, and the portal
+        // showed "update pending" indefinitely with nothing anywhere reporting a failure. WARNING,
+        // not critical: it is an operational failure (the endpoint keeps working on its old build),
+        // but a silent one that blocks every future release, so it must be visible. No second
+        // sustain window — the AGENT already served a 30-minute grace before it reports 1 at all,
+        // and it reports 0 the moment the update takes, so this auto-resolves normally.
+        'agent_update_stalled' => ['op' => 'gte', 'warning' => 1, 'for_min' => 0],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
         // 4320 min = 72 hours (founder decision, Frankie 2026-07-22): endpoints are routinely off for
         // evenings/weekends/travel, and sub-day windows buried the alert feed in noise. A device is
@@ -449,6 +457,7 @@ function alert_metric_label(string $mk, string $inst): string
         'av_signature_age_days' => 'AV signature age',
         'rw_canary_tripped' => 'Ransomware canary', 'rw_write_velocity' => 'File-write velocity',
         'rw_watch_overflow' => 'File-activity overflow', 'rw_canary_count' => 'Ransomware canaries',
+        'agent_update_stalled' => 'Agent update stalled',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
 }
