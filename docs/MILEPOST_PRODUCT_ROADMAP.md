@@ -86,7 +86,23 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   updates, recommended as the next slice), **F7** (staged MSIs accumulate), and the machine-local
   OneDrive two-account known-folder conflict that makes that `Documents` folder unwritable (an
   environment issue, not a Milepost defect).
-- **PHASE 6 HAS A FINISH LINE NOW — and by it, Phase 6 is BUILT but NOT COMPLETE.**
+- **PHASE 6 IS COMPLETE — founder-ratified 2026-08-06 (Frankie: "Phase 6 signature is good by me").**
+  The finish line was written the same day
+  ([`PHASE_6_COMPLETION_BOUNDARY.md`](PHASE_6_COMPLETION_BOUNDARY.md)), the one outstanding criterion
+  was closed in a single founder sitting that evening, and §6 is signed. **What closed it:** `vuln`
+  turned ON and `compliance` turned ON (both verified by reading the running config — the first edit
+  silently omitted `compliance`, which a passing `php -l` cannot detect); the 6.2b USB sensor enabled
+  on both dogfood devices via policy 10 **and drilled live** (0 with nothing attached → 1 with a
+  stick inserted, sustained, with the ransomware canary verified unaffected by the same edit); and
+  6.1a confirmed assigned to both devices. The fourth item resolved itself into a finding: **wider
+  6.1b enablement was moot — no other endpoint is eligible**, because every customer machine sits
+  below the 1.12.0 sensor minimum. **Completion is against the §2 boundary only.** The §4f gaps stay
+  open and accepted, not closed: `rw_watch_overflow` has never produced a sample, the quiet-week
+  criterion has never run, Safe Harbor ticket creation is still unverified from Milepost, 6.1a has no
+  dedicated drill, F7 is unfixed, there is no power-state signal, two customer machines remain
+  offline, and Macs have no Phase 6 posture coverage at all. Phase 6 finished its scope; it did not
+  finish the product. **Superseded status (kept for the record):** when written, the boundary read
+  BUILT but NOT COMPLETE —
   [`PHASE_6_COMPLETION_BOUNDARY.md`](PHASE_6_COMPLETION_BOUNDARY.md) (2026-08-06, founder-requested,
   **pending founder ratification**) defines six acceptance criteria and measures the live system
   against them. Five are met: every scoped slice is built, reviewed, merged and deployed; every

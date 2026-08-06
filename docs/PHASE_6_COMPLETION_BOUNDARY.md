@@ -1,9 +1,9 @@
 # Phase 6 — Completion Boundary & Acceptance Criteria
 
-**Status: PROPOSED — awaiting founder ratification (Frankie). NOT a declaration that Phase 6 is
-complete.** Written 2026-08-06 at founder request. The measured status in §4 is fact, verified
-against live production on the date shown; the *decision* about whether that adds up to "done" is
-the founder's alone, exactly as v1.0's was
+**Status: RATIFIED — PHASE 6 IS COMPLETE (founder, Frankie, 2026-08-06).** Written 2026-08-06 at
+founder request; the outstanding criterion (C2) was closed the same evening in a founder sitting, and
+the founder signed §6. The measured status in §4 is fact, verified against live production on the
+date shown; the *decision* that it adds up to "done" is the founder's, exactly as v1.0's was
 ([`V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](V1_0_RELEASE_BOUNDARY_PROPOSAL.md)).
 
 ---
@@ -130,17 +130,30 @@ Sensors actually producing data in the last hour, by device count (3 devices wer
 | `agent_update_stalled` | 2 | F6 |
 | `usb_storage_present` | **0** | 6.2b — no policy enables it |
 
-**C2: NOT MET.** Four items lack a recorded decision:
+**C2: MET as of 2026-08-06.** Four items lacked a recorded decision when this document was written;
+all four were ruled on the same evening and are struck through below with their outcomes:
 
-1. **6.2a (`vuln`) is OFF** with no dated decision to keep it dark.
-2. **6.3b (`compliance`) is OFF** with no dated decision to keep it dark.
-3. **6.2b USB sensor is built and deployed but no policy enables it** — zero samples.
-4. **6.1a AV posture runs on 1 device; 6.1b on 2.** Wider 6.1b enablement is a known open founder
-   decision resting on the b4 re-drill evidence. 6.1a's narrow coverage has no recorded decision at
-   all.
+1. ~~6.2a (`vuln`) is OFF~~ — **RESOLVED 2026-08-06: turned ON.** Verified by reading the running
+   config, not by trusting the edit.
+2. ~~6.3b (`compliance`) is OFF~~ — **RESOLVED 2026-08-06: turned ON.** The first config edit added
+   only `vuln`; reading the live config back caught the omission and a second edit completed it.
+   A passing `php -l` cannot detect a missing line, which is why the switch was read back rather
+   than assumed.
+3. ~~6.2b USB sensor has no policy~~ — **RESOLVED 2026-08-06: enabled on both dogfood devices via
+   policy 10, and DRILLED.** The laptop reported `0` with nothing attached and `1` with a stick
+   inserted, sustained across consecutive samples. The ransomware canary was verified unaffected by
+   the same policy edit (5 decoys per volume, both machines).
+4. ~~6.1a on 1 device; 6.1b on 2~~ — **RESOLVED 2026-08-06.** 6.1a is assigned to both dogfood
+   devices. 6.1b cannot widen further: **no other endpoint is eligible** — every customer machine is
+   below the 1.12.0 sensor minimum (RPM-001 1.10.0, RALLS-HOME 1.6.1, RPM-STEPH 1.6.0) and the Mac
+   is not applicable. The founder is hand-installing 1.15.0 at the RPM site on 2026-08-07, which
+   makes RPM-001 the first eligible customer endpoint.
 
-None of these is a defect. Each is a switch nobody has been asked to flip. **C2 exists so that
-"nobody asked" cannot be mistaken for "done."**
+None of these was a defect. Each was a switch nobody had been asked to flip. **C2 exists so that
+"nobody asked" cannot be mistaken for "done"** — and it did its job: it surfaced four unmade
+decisions that the slice list alone would have hidden.
+
+**C2: MET (2026-08-06).**
 
 ### 4c. Drills — C3
 
@@ -201,18 +214,25 @@ Open and recorded:
 | Criterion | Status |
 |---|---|
 | C1 — built, reviewed, merged | **MET** |
-| C2 — in service, or a dated decision to stay dark | **NOT MET** (4 items) |
+| C2 — in service, or a dated decision to stay dark | **MET** (all 4 ruled 2026-08-06) |
 | C3 — drilled on live hardware | **MET for in-service slices**; 6.1a drill absent |
 | C4 — honest-blank doctrine holds | **MET** |
 | C5 — permanent boundaries intact | **MET** |
 | C6 — gaps named and accepted | **MET** |
 
-**Phase 6 is therefore BUILT but not COMPLETE.** One criterion is outstanding, and it is a set of
-decisions rather than a set of tasks: four switches nobody has been asked to rule on.
+**Phase 6 is COMPLETE** as of 2026-08-06. All six criteria are met and the founder has signed §6.
 
-The shortest honest path to completion is a single sitting in which the founder rules on each of the
-four C2 items — turn it on, or record that it stays dark and why — plus a decision on whether 6.1a
-warrants its own drill. No further code is required to finish Phase 6.
+The path ran exactly as this document predicted: no further code was required, only a single sitting
+in which the founder ruled on the four C2 items. That sitting produced two switch flips, one policy
+change, one live drill (USB 0 → 1 → verified), and one finding that a decision was moot because no
+eligible endpoint existed.
+
+**What completion does NOT mean.** The §4f gaps remain open and accepted, not closed: `rw_watch_overflow`
+has still never produced a sample; the quiet-week false-positive criterion has never been run; Safe
+Harbor ticket creation has never been independently verified from Milepost; 6.1a has no dedicated
+founder-witnessed drill; F7 (staged-MSI accumulation) is unfixed; Milepost still has no power-state
+signal; two customer machines remain offline and unmonitored; and Mac endpoints have no Phase 6
+posture coverage at all. Phase 6 is complete against its stated boundary — not against every wish.
 
 ---
 
@@ -223,7 +243,9 @@ Phase 6 is **built, partially in service, and not complete** — and must be des
 
 | Role | Name | Date | Decision |
 |---|---|---|---|
-| Founder | Frankie | — | *(pending)* |
+| Founder | Frankie | 2026-08-06 | **RATIFIED — "Phase 6 signature is good by me."** Signed after the same-evening sitting closed C2. |
 
 **This document may not be marked complete by anyone else, and the assistant must not describe
-Phase 6 as complete before this row is signed.**
+Phase 6 as complete before this row is signed.** It is now signed, so Phase 6 may be described as
+complete — strictly against the boundary in §2 and with the §4f gaps stated, never as "Milepost is
+finished" or as a claim about the gaps.
