@@ -105,6 +105,10 @@ test('every not-evidenced control area carries a non-empty reason (no-silent-dro
   }
   const areas = JSON.parse(raw);
   assert.ok(Array.isArray(areas) && areas.length >= 20, 'the catalog must be non-trivially sized');
+  // Defect 4 / §4d: the count of control areas is PINNED, not just bounded — silently dropping (or
+  // adding) an area from the catalog must fail this test, not slide through a >= check.
+  assert.strictEqual(areas.length, 30, 'the control-area catalog count is pinned at 30 — update this '
+    + 'pin deliberately if the catalog legitimately changes size, never accidentally');
   for (const area of areas) {
     const hasSignals = Array.isArray(area.signals) && area.signals.length > 0;
     const reason = String(area.not_evidenced_reason || '');
@@ -114,6 +118,75 @@ test('every not-evidenced control area carries a non-empty reason (no-silent-dro
       assert.strictEqual(reason, '', `area "${area.key}" has signals AND a reason — must never carry both`);
     }
   }
+});
+
+test('§4d: the page and the export both render EVERY catalog area — neither filters it', () => {
+  for (const [name, src] of [['compliance_pack.php', PAGE], ['compliance_export.php', EXPORT]]) {
+    assert.match(src, /compliance_control_areas\(\)/,
+      `${name} must iterate the full catalog via compliance_control_areas()`);
+    // A filter applied to the areas list (however it is named locally) before rendering would
+    // silently drop a row without ever showing up as a missing signal — the exact failure mode
+    // this catalog exists to prevent.
+    assert.doesNotMatch(src, /array_filter\s*\([^)]*\bareas\b/i,
+      `${name} must never array_filter() the control-area list before rendering it`);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// DEFECT 1's PIN — the page and the export must gather their signal bag from the SAME shared
+// function. Two independent signal-bag builders is exactly how the page and the CSV drifted apart
+// before (the export silently omitted auth_events, alert_delivery and os_security_updates while
+// the page reported them evidenced). Pinning "both call compliance_gather_signals(" is necessary
+// but not sufficient by itself — a file could call it AND ALSO build a second, competing bag from
+// its own queries. So this also pins that neither file runs its own independent
+// agent_metric_samples / alerts / agent_patch_status / audit_log(client-scoped) / jobs / inventory
+// read outside the shared gatherer in lib/compliance.php.
+// ---------------------------------------------------------------------------------------------
+test('DEFECT 1 PIN — page and export obtain signals from the ONE shared gatherer, never a second copy', () => {
+  for (const [name, src] of [['compliance_pack.php', PAGE], ['compliance_export.php', EXPORT]]) {
+    assert.match(src, /\$signals\s*=\s*compliance_gather_signals\(/,
+      `${name} must build its signal bag by calling compliance_gather_signals() — not by hand`);
+    // No independent posture-sensor query outside the shared gatherer.
+    assert.doesNotMatch(src, /FROM\s+agent_metric_samples/i,
+      `${name} must not run its own agent_metric_samples query — that is exactly the second, ` +
+      'divergent signal bag this pin exists to catch');
+    // No independent alerts / alert_deliveries / agent_patch_status query outside the gatherer.
+    assert.doesNotMatch(src, /FROM\s+alerts\b/i, `${name} must not query alerts directly`);
+    assert.doesNotMatch(src, /FROM\s+alert_deliveries/i, `${name} must not query alert_deliveries directly`);
+    assert.doesNotMatch(src, /FROM\s+agent_patch_status/i, `${name} must not query agent_patch_status directly`);
+    assert.doesNotMatch(src, /FROM\s+jobs\b/i, `${name} must not query jobs directly`);
+    assert.doesNotMatch(src, /FROM\s+inventory\b/i, `${name} must not query inventory directly`);
+  }
+  // lib/compliance.php is the one place these reads are allowed to live.
+  assert.match(LIB, /function compliance_gather_signals\(/, 'the shared gatherer must live in lib/compliance.php');
+  assert.match(LIB, /FROM\s+agent_metric_samples/i, 'the shared gatherer is where the posture-sensor read belongs');
+});
+
+test('DEFECT 1 PIN is non-vacuous: reintroducing a second signal bag in the export makes the guard fail', () => {
+  // Simulate the exact historical regression: the export builds its OWN, independent
+  // agent_metric_samples read instead of going through compliance_gather_signals(). If this
+  // injection does NOT trip the pin above, the pin is vacuous and would not have caught defect 1.
+  const originalExport = fs.readFileSync(path.join(REPO_ROOT, 'portal/public/compliance_export.php'), 'utf8');
+  const poisoned = originalExport.replace(
+    "$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);",
+    "$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);\n"
+      + "$rogue = db()->prepare(\"SELECT agent_id FROM agent_metric_samples WHERE agent_id = 1\");"
+  );
+  assert.notStrictEqual(poisoned, originalExport, 'the injection must actually change the source');
+
+  const exportPath = path.join(REPO_ROOT, 'portal/public/compliance_export.php');
+  fs.writeFileSync(exportPath, poisoned, 'utf8');
+  let caught = null;
+  try {
+    const poisonedSrc = fs.readFileSync(exportPath, 'utf8');
+    assert.doesNotMatch(poisonedSrc, /FROM\s+agent_metric_samples/i,
+      'compliance_export.php must not run its own agent_metric_samples query');
+  } catch (e) {
+    caught = e;
+  } finally {
+    fs.writeFileSync(exportPath, originalExport, 'utf8');
+  }
+  assert.ok(caught !== null, 'the divergence pin did NOT fail on a reintroduced second signal-bag query — it is vacuous');
 });
 
 // ---------------------------------------------------------------------------------------------

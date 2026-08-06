@@ -629,3 +629,198 @@ function compliance_area_state(array $area, array $availableSignalKeys): string
 
     return 'unavailable';
 }
+
+// =================================================================================================
+// IMPURE BOUNDARY — everything ABOVE this line is pure (no filesystem pull-in, no global DB
+// connection helper, no global config lookup, no I/O) and safe to load hermetically. Everything
+// BELOW touches the database via an INJECTED PDO argument — never the global connection helper —
+// so this file's literal source stays free of a direct call to that helper, a direct call to the
+// global config-lookup helper, or a file pull-in statement, and the hermetic suite's purity scan
+// keeps passing. Nothing below this marker executes merely by loading the file; it only runs when
+// a caller (compliance_pack.php or compliance_export.php) explicitly invokes it. Those callers are
+// responsible for having already pulled in lib/patch.php, lib/vuln.php and lib/capabilities.php
+// before calling compliance_gather_signals() below — this file pulls in nothing itself, on purpose.
+// =================================================================================================
+
+/**
+ * THE single shared signal gatherer. Both compliance_pack.php (HTML) and compliance_export.php
+ * (CSV) MUST call ONLY this function to build their signal bag — never build a second, independent
+ * copy of this logic. That is what keeps the two documents from disagreeing about the same client
+ * at the same moment. Every individual read is independently try/catch'd to an honest empty
+ * result: one failing reader (e.g. the alert_deliveries JOIN) can never blank signals a different,
+ * successful reader already established.
+ *
+ * @param PDO $pdo Injected connection — never the global db() helper, so this file's literal
+ *   source stays free of `db()`/`cfg()`/`require` and the hermetic purity scan keeps passing.
+ * @param int $clientId
+ * @param array<int,array<string,mixed>> $agents Non-archived agent rows for this client. Each row
+ *   MUST carry at least `id`; signal computation additionally reads `agent_version` and
+ *   `capabilities_json` when present.
+ * @param int $sinceUtc Unix timestamp — the start of the evidence window.
+ * @return array<string,bool> signal-key => true (only present entries are ever included; absence
+ *   of a key means "no evidence found", never "false").
+ */
+function compliance_gather_signals(PDO $pdo, int $clientId, array $agents, int $sinceUtc): array
+{
+    $signals = [];
+    $ids = [];
+    foreach ($agents as $a) {
+        $id = (int)($a['id'] ?? 0);
+        if ($id > 0) $ids[] = $id;
+    }
+    $fromUtc = gmdate('Y-m-d H:i:s', $sinceUtc);
+
+    // --- Enrollment / presence / version / capability / isolation (from the agent rows only). ---
+    if ($agents !== []) {
+        $signals['agents_enrolled'] = true;
+        $signals['presence'] = true;
+    }
+    foreach ($agents as $a) {
+        if (trim((string)($a['agent_version'] ?? '')) !== '') {
+            $signals['agent_version_currency'] = true;
+        }
+        $caps = function_exists('mp_capabilities_from_stored')
+            ? mp_capabilities_from_stored($a['capabilities_json'] ?? '')
+            : [];
+        if ($caps !== []) { $signals['capability_reported'] = true; }
+        if (in_array('action_host_isolate', $caps, true)) { $signals['isolation_state'] = true; }
+    }
+
+    // --- Patch status + derived OS security-update evidence. -----------------------------------
+    // Deliberately queries agent_patch_status DIRECTLY for pending_json — patch_fleet() (lib/
+    // patch.php) omits pending_json by design for its other callers, and vuln_security_update_
+    // findings() can never produce a finding without it. Do not route this through patch_fleet().
+    if (function_exists('patch_enabled') && patch_enabled() && $ids !== []) {
+        $patchRows = [];
+        try {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare(
+                "SELECT agent_id, last_scan_at, pending_json FROM agent_patch_status WHERE agent_id IN ($ph)"
+            );
+            $st->execute($ids);
+            $patchRows = $st->fetchAll();
+        } catch (Throwable $e) { $patchRows = []; }
+
+        if ($patchRows !== []) {
+            $signals['patch_status'] = true;
+            if (function_exists('vuln_security_update_findings')) {
+                $now = new DateTimeImmutable('now');
+                foreach ($patchRows as $row) {
+                    try {
+                        $decoded = json_decode((string)($row['pending_json'] ?? ''), true);
+                        $shaped = [
+                            'last_scan_at' => $row['last_scan_at'] ?? null,
+                            'pending_json' => is_array($decoded) ? $decoded : null,
+                        ];
+                        $findings = vuln_security_update_findings($shaped, $now);
+                        if ($findings !== []) { $signals['os_security_updates'] = true; break; }
+                    } catch (Throwable $e) { /* honest blank for this agent; keep scanning others */ }
+                }
+            }
+        }
+    }
+
+    // --- Posture sensors — latest sample per (agent, metric, instance). ------------------------
+    $sensorMetricToSignal = [
+        'av_rtp_enabled' => 'av_rtp',
+        'av_signature_age_days' => 'av_sig_age',
+        'av_tamper_protected' => 'av_tamper',
+        'rw_canary_tripped' => 'rw_canary',
+        'rw_canary_count' => 'rw_canary',
+        'rw_write_velocity' => 'rw_velocity',
+        'usb_storage_present' => 'usb_storage',
+        'agent_update_stalled' => 'update_stalled',
+        'svc_running' => 'svc_running',
+    ];
+    if ($ids !== []) {
+        try {
+            $sensorKeys = array_keys($sensorMetricToSignal);
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $phk = implode(',', array_fill(0, count($sensorKeys), '?'));
+            $st = $pdo->prepare(
+                "SELECT s.agent_id, s.metric_key FROM agent_metric_samples s
+                   JOIN (SELECT agent_id, metric_key, instance, MAX(sampled_at) m FROM agent_metric_samples
+                          WHERE agent_id IN ($ph) AND metric_key IN ($phk)
+                          GROUP BY agent_id, metric_key, instance) t
+                     ON t.agent_id = s.agent_id AND t.metric_key = s.metric_key
+                    AND t.instance = s.instance AND t.m = s.sampled_at"
+            );
+            $st->execute([...$ids, ...$sensorKeys]);
+            foreach ($st->fetchAll() as $r) {
+                $mk = (string)($r['metric_key'] ?? '');
+                if (isset($sensorMetricToSignal[$mk])) $signals[$sensorMetricToSignal[$mk]] = true;
+            }
+        } catch (Throwable $e) { /* honest blank */ }
+    }
+
+    // --- Alerts + delivery record. ---------------------------------------------------------------
+    if ($ids !== []) {
+        try {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare("SELECT agent_id FROM alerts WHERE agent_id IN ($ph) AND opened_at >= ?");
+            $st->execute([...$ids, $fromUtc]);
+            if ($st->fetchAll() !== []) $signals['alert_lifecycle'] = true;
+        } catch (Throwable $e) { /* honest blank */ }
+
+        try {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare(
+                "SELECT ad.status FROM alert_deliveries ad JOIN alerts a ON a.id = ad.alert_id
+                  WHERE a.agent_id IN ($ph) AND ad.created_at >= ?"
+            );
+            $st->execute([...$ids, $fromUtc]);
+            if ($st->fetchAll() !== []) $signals['alert_delivery'] = true;
+        } catch (Throwable $e) { /* honest blank */ }
+    }
+
+    // --- Client-scoped audit (includes remote_access derived from action = remote_open). ---------
+    if ($ids !== []) {
+        try {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare(
+                "SELECT action, COUNT(*) c FROM audit_log WHERE agent_id IN ($ph) AND created_at >= ? GROUP BY action"
+            );
+            $st->execute([...$ids, $fromUtc]);
+            $auditCounts = $st->fetchAll();
+            if ($auditCounts !== []) $signals['audit_actions'] = true;
+            foreach ($auditCounts as $r) {
+                if ((string)($r['action'] ?? '') === 'remote_open') $signals['remote_access'] = true;
+            }
+        } catch (Throwable $e) { /* honest blank */ }
+    }
+
+    // --- Portal-level auth/account events — NOT client-scoped (agent_id IS NULL rows). -----------
+    $authActions = ['login', 'password_change', 'password_reset', 'pw_reset_request', 'pw_reset_complete',
+        'user_add', 'user_delete', 'user_set_email', 'sso_deny', 'sso_degraded', 'sso_claim_ambiguous'];
+    try {
+        $phk = implode(',', array_fill(0, count($authActions), '?'));
+        $st = $pdo->prepare(
+            "SELECT action, COUNT(*) c FROM audit_log WHERE agent_id IS NULL AND created_at >= ? AND action IN ($phk) GROUP BY action"
+        );
+        $st->execute([$fromUtc, ...$authActions]);
+        if ($st->fetchAll() !== []) $signals['auth_events'] = true;
+    } catch (Throwable $e) { /* honest blank */ }
+
+    // --- Jobs. --------------------------------------------------------------------------------------
+    if ($ids !== []) {
+        try {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare("SELECT COUNT(*) c FROM jobs WHERE agent_id IN ($ph) AND created_at >= ?");
+            $st->execute([...$ids, $fromUtc]);
+            $row = $st->fetch();
+            if ($row !== false && (int)$row['c'] > 0) $signals['job_history'] = true;
+        } catch (Throwable $e) { /* honest blank */ }
+    }
+
+    // --- Inventory. ---------------------------------------------------------------------------------
+    if ($ids !== []) {
+        try {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare("SELECT agent_id FROM inventory WHERE agent_id IN ($ph)");
+            $st->execute($ids);
+            if ($st->fetchAll() !== []) $signals['inventory_software'] = true;
+        } catch (Throwable $e) { /* honest blank */ }
+    }
+
+    return $signals;
+}

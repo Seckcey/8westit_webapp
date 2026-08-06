@@ -150,32 +150,6 @@ $ids = array_map(static fn ($r) => (int)$r['id'], $agents);
 $live = rt_enabled() ? rt_presence($ids) : [];
 foreach ($agents as $i => $r) $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
 
-$alerts = [];
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare(
-            "SELECT agent_id, severity, status, rule_key, opened_at, resolved_at
-               FROM alerts WHERE agent_id IN ($ph) AND opened_at >= ?"
-        );
-        $st->execute([...$ids, $fromUtc]);
-        $alerts = $st->fetchAll();
-    } catch (Throwable $e) { $alerts = []; }
-}
-
-$alertDeliveries = [];
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare(
-            "SELECT ad.status FROM alert_deliveries ad JOIN alerts a ON a.id = ad.alert_id
-              WHERE a.agent_id IN ($ph) AND ad.created_at >= ?"
-        );
-        $st->execute([...$ids, $fromUtc]);
-        $alertDeliveries = $st->fetchAll();
-    } catch (Throwable $e) { $alertDeliveries = []; }
-}
-
 $covRows = [];
 if ($ids !== []) {
     $ph = implode(',', array_fill(0, count($ids), '?'));
@@ -194,53 +168,10 @@ if ($ids !== []) {
 }
 $telemetryCoverageSeen = $covRows !== [];
 
-$patchFleet = patch_enabled() ? patch_fleet($clientId) : [];
-
-$sensorMetricToSignal = [
-    'av_rtp_enabled' => 'av_rtp',
-    'av_signature_age_days' => 'av_sig_age',
-    'av_tamper_protected' => 'av_tamper',
-    'rw_canary_tripped' => 'rw_canary',
-    'rw_canary_count' => 'rw_canary',
-    'rw_write_velocity' => 'rw_velocity',
-    'usb_storage_present' => 'usb_storage',
-    'agent_update_stalled' => 'update_stalled',
-    'svc_running' => 'svc_running',
-];
-$sensorRows = [];
-if ($ids !== []) {
-    $sensorKeys = array_keys($sensorMetricToSignal);
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    $phk = implode(',', array_fill(0, count($sensorKeys), '?'));
-    try {
-        $st = db()->prepare(
-            "SELECT s.agent_id, s.metric_key, s.instance, s.value, s.sampled_at
-               FROM agent_metric_samples s
-               JOIN (SELECT agent_id, metric_key, instance, MAX(sampled_at) m FROM agent_metric_samples
-                      WHERE agent_id IN ($ph) AND metric_key IN ($phk)
-                      GROUP BY agent_id, metric_key, instance) t
-                 ON t.agent_id = s.agent_id AND t.metric_key = s.metric_key
-                AND t.instance = s.instance AND t.m = s.sampled_at"
-        );
-        $st->execute([...$ids, ...$sensorKeys]);
-        $sensorRows = $st->fetchAll();
-    } catch (Throwable $e) { $sensorRows = []; }
-}
-
-$auditCounts = [];
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare(
-            "SELECT action, COUNT(*) c FROM audit_log WHERE agent_id IN ($ph) AND created_at >= ? GROUP BY action"
-        );
-        $st->execute([...$ids, $fromUtc]);
-        $auditCounts = $st->fetchAll();
-    } catch (Throwable $e) { $auditCounts = []; }
-}
-
 // Portal-level auth/account counts — NOT client-scoped (audit_log has no client seam; these rows
-// carry agent_id = NULL). Rendered in a visually separate section.
+// carry agent_id = NULL). Fetched here (in addition to the shared signal gatherer's own read of
+// the same table) only because THIS page also renders the per-action breakdown in a visually
+// separate section below; the shared gatherer is still the sole source for the auth_events signal.
 $authActions = ['login', 'password_change', 'password_reset', 'pw_reset_request', 'pw_reset_complete',
     'user_add', 'user_delete', 'user_set_email', 'sso_deny', 'sso_degraded', 'sso_claim_ambiguous'];
 $authCounts = [];
@@ -253,56 +184,9 @@ try {
     $authCounts = $st->fetchAll();
 } catch (Throwable $e) { $authCounts = []; }
 
-$jobCount = 0;
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare("SELECT COUNT(*) c FROM jobs WHERE agent_id IN ($ph) AND created_at >= ?");
-        $st->execute([...$ids, $fromUtc]);
-        $row = $st->fetch();
-        $jobCount = $row !== false ? (int)$row['c'] : 0;
-    } catch (Throwable $e) { $jobCount = 0; }
-}
-
-$inventoryAgentIds = [];
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare("SELECT agent_id FROM inventory WHERE agent_id IN ($ph)");
-        $st->execute($ids);
-        foreach ($st->fetchAll() as $r) $inventoryAgentIds[] = (int)$r['agent_id'];
-    } catch (Throwable $e) { $inventoryAgentIds = []; }
-}
-
-// --- Build the signal bag: entries are only added when real data exists. -----------------------
-$signals = [];
-if ($agents !== []) { $signals['agents_enrolled'] = true; $signals['presence'] = true; }
-foreach ($agents as $a) {
-    if (trim((string)($a['agent_version'] ?? '')) !== '') { $signals['agent_version_currency'] = true; }
-    if (mp_capabilities_from_stored($a['capabilities_json'] ?? '') !== []) { $signals['capability_reported'] = true; }
-    $caps = mp_capabilities_from_stored($a['capabilities_json'] ?? '');
-    if (in_array('action_host_isolate', $caps, true)) { $signals['isolation_state'] = true; }
-}
-if ($patchFleet !== []) {
-    $signals['patch_status'] = true;
-    try {
-        $findings = vuln_security_update_findings($patchFleet !== [] ? reset($patchFleet) : null, new DateTimeImmutable('@' . $now));
-        if ($findings !== []) $signals['os_security_updates'] = true;
-    } catch (Throwable $e) { /* honest blank */ }
-}
-foreach ($sensorRows as $r) {
-    $mk = (string)($r['metric_key'] ?? '');
-    if (isset($sensorMetricToSignal[$mk])) $signals[$sensorMetricToSignal[$mk]] = true;
-}
-if ($alerts !== []) $signals['alert_lifecycle'] = true;
-if ($alertDeliveries !== []) $signals['alert_delivery'] = true;
-if ($auditCounts !== []) $signals['audit_actions'] = true;
-foreach ($auditCounts as $r) {
-    if ((string)($r['action'] ?? '') === 'remote_open') $signals['remote_access'] = true;
-}
-if ($authCounts !== []) $signals['auth_events'] = true;
-if ($jobCount > 0) $signals['job_history'] = true;
-if ($inventoryAgentIds !== []) $signals['inventory_software'] = true;
+// --- THE signal bag: built by the ONE shared gatherer compliance_gather_signals() so this page
+// and compliance_export.php can never disagree about what Milepost saw for the same client. ------
+$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);
 $availableSignalKeys = array_keys($signals);
 
 $registry = compliance_signal_registry();

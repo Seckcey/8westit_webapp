@@ -157,8 +157,10 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // The only appearance is `in_array('action_host_isolate', $caps, true)`: a capability PRESENCE
     // check, so a control area can report that containment is available on a device. It reads the
     // advertised capability list; it dispatches nothing, seeds nothing, and cannot fire an action.
-    'portal/public/compliance_pack.php',
-    'portal/public/compliance_export.php',
+    // Moved into the shared compliance_gather_signals() gatherer (lib/compliance.php) so the page
+    // and the CSV export can no longer build two independent, divergent signal bags — the check
+    // itself is unchanged, only its one-and-only location moved.
+    'portal/lib/compliance.php',
     // i2 agent side: the Worker job branch, the firewall manager, and the harness legitimately
     // name the job types (handling them / pinning the boundaries) — never firing them.
     'agent/EightWestAgent/Worker.cs',

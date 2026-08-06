@@ -10,6 +10,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/vuln.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/capabilities.php';
 require_once __DIR__ . '/../lib/compliance.php';
@@ -66,94 +67,10 @@ try {
     $st->execute([$clientId]);
     $agents = $st->fetchAll();
 } catch (Throwable $e) { $agents = []; }
-$ids = array_map(static fn ($r) => (int)$r['id'], $agents);
 
-$alerts = [];
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare("SELECT agent_id FROM alerts WHERE agent_id IN ($ph) AND opened_at >= ?");
-        $st->execute([...$ids, $fromUtc]);
-        $alerts = $st->fetchAll();
-    } catch (Throwable $e) { $alerts = []; }
-}
-
-$patchFleet = patch_enabled() ? patch_fleet($clientId) : [];
-
-$sensorMetricToSignal = [
-    'av_rtp_enabled' => 'av_rtp', 'av_signature_age_days' => 'av_sig_age', 'av_tamper_protected' => 'av_tamper',
-    'rw_canary_tripped' => 'rw_canary', 'rw_canary_count' => 'rw_canary', 'rw_write_velocity' => 'rw_velocity',
-    'usb_storage_present' => 'usb_storage', 'agent_update_stalled' => 'update_stalled', 'svc_running' => 'svc_running',
-];
-$sensorRows = [];
-if ($ids !== []) {
-    $sensorKeys = array_keys($sensorMetricToSignal);
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    $phk = implode(',', array_fill(0, count($sensorKeys), '?'));
-    try {
-        $st = db()->prepare(
-            "SELECT s.agent_id, s.metric_key FROM agent_metric_samples s
-               JOIN (SELECT agent_id, metric_key, instance, MAX(sampled_at) m FROM agent_metric_samples
-                      WHERE agent_id IN ($ph) AND metric_key IN ($phk)
-                      GROUP BY agent_id, metric_key, instance) t
-                 ON t.agent_id = s.agent_id AND t.metric_key = s.metric_key AND t.m = s.sampled_at"
-        );
-        $st->execute([...$ids, ...$sensorKeys]);
-        $sensorRows = $st->fetchAll();
-    } catch (Throwable $e) { $sensorRows = []; }
-}
-
-$auditCounts = [];
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare("SELECT action, COUNT(*) c FROM audit_log WHERE agent_id IN ($ph) AND created_at >= ? GROUP BY action");
-        $st->execute([...$ids, $fromUtc]);
-        $auditCounts = $st->fetchAll();
-    } catch (Throwable $e) { $auditCounts = []; }
-}
-
-$jobCount = 0;
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare("SELECT COUNT(*) c FROM jobs WHERE agent_id IN ($ph) AND created_at >= ?");
-        $st->execute([...$ids, $fromUtc]);
-        $row = $st->fetch();
-        $jobCount = $row !== false ? (int)$row['c'] : 0;
-    } catch (Throwable $e) { $jobCount = 0; }
-}
-
-$inventoryAgentIds = [];
-if ($ids !== []) {
-    $ph = implode(',', array_fill(0, count($ids), '?'));
-    try {
-        $st = db()->prepare("SELECT agent_id FROM inventory WHERE agent_id IN ($ph)");
-        $st->execute($ids);
-        foreach ($st->fetchAll() as $r) $inventoryAgentIds[] = (int)$r['agent_id'];
-    } catch (Throwable $e) { $inventoryAgentIds = []; }
-}
-
-$signals = [];
-if ($agents !== []) { $signals['agents_enrolled'] = true; $signals['presence'] = true; }
-foreach ($agents as $a) {
-    if (trim((string)($a['agent_version'] ?? '')) !== '') { $signals['agent_version_currency'] = true; }
-    $caps = mp_capabilities_from_stored($a['capabilities_json'] ?? '');
-    if ($caps !== []) { $signals['capability_reported'] = true; }
-    if (in_array('action_host_isolate', $caps, true)) { $signals['isolation_state'] = true; }
-}
-if ($patchFleet !== []) $signals['patch_status'] = true;
-foreach ($sensorRows as $r) {
-    $mk = (string)($r['metric_key'] ?? '');
-    if (isset($sensorMetricToSignal[$mk])) $signals[$sensorMetricToSignal[$mk]] = true;
-}
-if ($alerts !== []) $signals['alert_lifecycle'] = true;
-if ($auditCounts !== []) $signals['audit_actions'] = true;
-foreach ($auditCounts as $r) {
-    if ((string)($r['action'] ?? '') === 'remote_open') $signals['remote_access'] = true;
-}
-if ($jobCount > 0) $signals['job_history'] = true;
-if ($inventoryAgentIds !== []) $signals['inventory_software'] = true;
+// --- THE signal bag: built by the ONE shared gatherer compliance_gather_signals() so this CSV
+// and compliance_pack.php can never disagree about what Milepost saw for the same client. ---------
+$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);
 $availableSignalKeys = array_keys($signals);
 
 header('Content-Type: text/csv; charset=utf-8');
