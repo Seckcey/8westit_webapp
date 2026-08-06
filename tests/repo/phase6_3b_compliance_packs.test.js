@@ -299,3 +299,16 @@ test('auth class matches the design: admin-only, https-enforced', () => {
     assert.match(src, /client_dashboard_positive_id\(/, `${name} must parse id with client_dashboard_positive_id()`);
   }
 });
+
+/**
+ * A feature with no door ships as a feature nobody can reach. The design specifies exactly one
+ * entry point — a per-client link on the NOC board, rendered ONLY while the switch is on — and it
+ * was missing from the first build (found by adversarial verification, not by any test).
+ */
+test('the pack is reachable: noc.php links it, switch-gated', () => {
+  const noc = readN('portal/public/noc.php');
+  assert.match(noc, /compliance_pack\.php\?id=/,
+    'noc.php must offer the per-client entry point — otherwise the only way in is typing the URL');
+  assert.match(noc, /cfg\('compliance', \[\]\)\['enabled'\][\s\S]{0,140}compliance_pack\.php/,
+    'the link must render only while compliance.enabled is on — the OFF surface leaks nothing');
+});
