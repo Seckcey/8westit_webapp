@@ -149,13 +149,15 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The 6.1b b4 fix-slice
-> release `862a0e77103ff2397e0744a625425cb02feac633` (PRs #229 + #230 — F3 server-side never-auto-resolve
-> latch + duplicate suppression, agent 1.13.0 F1/F4/F2 portal surface) advanced production on 2026-08-05:
-> audit run `31030608269` `AUDIT OK`, deploy run `31030801182` `DEPLOY OK`, receiver backup
-> `20260805T173702Z`, `migration=none`, `config.php` untouched, no rollback. **The next production
-> deployment must therefore use
-> `expected_current_sha=862a0e77103ff2397e0744a625425cb02feac633`.**
+> **Current accepted production (verified by the protected workflow's own gates).** The F6 release
+> `e86351fc262e50be1a6a219314b76013364fc707` (PR #236 — agent self-update runs on battery, plus the
+> `agent_update_stalled` metric's portal surface) advanced production on 2026-08-06: audit run
+> `31066599055` `AUDIT OK`, deploy run `31067445517` `DEPLOY OK`, receiver backup `20260806T030550Z`,
+> `migration=none`, `config.php` untouched by the workflow, no rollback. It superseded the 2026-08-05
+> b4 fix-slice release `862a0e77103ff2397e0744a625425cb02feac633` (PRs #229 + #230; audit
+> `31030608269`, deploy `31030801182`, backup `20260805T173702Z`). **The next production deployment
+> must therefore use
+> `expected_current_sha=e86351fc262e50be1a6a219314b76013364fc707`.**
 >
 > Unlike the earlier entries, this one is **not** founder-supplied hearsay: the remote production state file
 > was read directly and reports this SHA, and a read-only audit against it returns `AUDIT OK`. Merging a
