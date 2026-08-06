@@ -370,6 +370,18 @@ jobs:
           set -euo pipefail
           php portal/tests/isolation_test.php
 
+      # Phase 6.3 slice 2 (6.3b): compliance evidence packs — the pure control-area catalog, the
+      # verbatim evidence label, referential integrity against the signal registry, the
+      # no-silent-drop invariant (every area carries either mapped signals or a substantive
+      # not_evidenced_reason, never both/neither), the three-state resolution fold, and the
+      # fail-closed framework gate (PCI/CMMC and any unknown framework never carry a mapping).
+      # Hermetic and DB-free: lib/compliance.php takes no db()/cfg()/require.
+      - name: Run compliance evidence pack tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/compliance_pack_test.php
+
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
     name: Windows agent build + assertion harness

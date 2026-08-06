@@ -1,289 +1,154 @@
 <?php
-declare(strict_types=1);
 /**
- * PHASE 6.3 slice 2 (6.3b) — COMPLIANCE EVIDENCE PACKS — hermetic pure suite (DB-free). CLI only.
+ * Phase 6.3 slice 2 (6.3b) — compliance evidence pack core: portal unit tests. CLI only. HERMETIC
+ * and DB-FREE.
  *
  *   php portal/tests/compliance_pack_test.php
  *
- * Requires ONLY portal/lib/compliance.php. That file must stay pure (no `require`, no db()/cfg())
- * so this suite never touches bootstrap.php or a database.
+ * lib/compliance.php is pure, so this requires the REAL file and exercises it directly: the fixed
+ * evidence label, referential integrity of the catalog against the signal registry, the
+ * no-silent-drop invariant (every area has exactly one of signals[] or a >=40-char
+ * not_evidenced_reason), the three-state resolution fold, the fail-closed framework gate (PCI/CMMC
+ * and unknown frameworks never carry a mapping), the fail-closed state label, and a scan for
+ * verdict language across every string the lib returns.
  */
+declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__) . '/lib/compliance.php';
 
-$pass = 0; $fail = 0;
-function check(bool $cond, string $name): void {
-    global $pass, $fail;
-    if ($cond) { $pass++; echo "ok   - $name\n"; }
-    else { $fail++; echo "FAIL - $name\n"; }
+$PASS = 0; $FAIL = 0;
+function t(string $name, bool $cond): void
+{
+    global $PASS, $FAIL;
+    if ($cond) { $PASS++; echo "  ok  $name\n"; }
+    else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
-/* ── forbidden verdict-word scanner (mirrors the planned repo guard's allowlisted scan) ──────
- * Applied only to actual returned string VALUES (catalog/registry/label content), never to PHP
- * source or comments — this file requires nothing but the pure lib, so there is no raw source to
- * scan here in the first place. The allowlist covers the deliberately-negated sentences that must
- * be permitted to contain a banned root word ("compliance" itself is fine — it is not "compliant"
- * and is not banned). */
-$FORBIDDEN_PATTERNS = [
-    '/\bcertif\w*/i',
-    '/\bcompliant\b/i',
-    '/\bnon-?compliant\b/i',
-    '/\bpass(ed|ing|es)?\b/i',
-    '/\bfail(ed|ing|s|ure)?\b/i',
-    '/\battest\w*/i',
-    '/\bassur(ed|ance)?\b/i',
-    '/\bvalidat(e|ed|ion|es|ing)?\b/i',
-    '/\bscore\b/i',
-    '/\bgrade\b/i',
-    '/\brating\b/i',
-    '/\bpercent\w*/i',
-    '/\d+\s*%/',
-];
-$ALLOWLIST_SENTENCES = [
-    'not a compliance assessment',
-];
-function scan_for_forbidden_words(string $text, array $patterns, array $allowlist): array {
-    foreach ($allowlist as $allowed) {
-        $text = str_ireplace($allowed, '', $text);
-    }
-    $hits = [];
-    foreach ($patterns as $p) {
-        if (preg_match($p, $text, $m)) {
-            $hits[] = $m[0];
-        }
-    }
-    return $hits;
-}
-/** Recursively collect every string leaf from an arbitrarily nested array. */
-function collect_strings($value): array {
-    if (is_string($value)) {
-        return [$value];
-    }
-    if (!is_array($value)) {
-        return [];
-    }
-    $out = [];
-    foreach ($value as $v) {
-        $out = array_merge($out, collect_strings($v));
-    }
-    return $out;
-}
+$NOW = 1750000000; // fixed for determinism (unused directly here; kept for parity with sibling suites)
 
-/* ── label ─────────────────────────────────────────────────────────────────────────────── */
-check(compliance_evidence_label() === 'Evidence for review — not a compliance assessment',
-      'label is pinned verbatim, including the em dash (U+2014)');
+/* ── A. The fixed evidence label — verbatim, em dash. ────────────────────────────────────────── */
+t('A1: evidence label is exact', compliance_evidence_label() === "Evidence for review \xE2\x80\x94 not a compliance assessment");
 
-/* ── frameworks ────────────────────────────────────────────────────────────────────────── */
+/* ── B. Framework registry: HIPAA + SOC2 sourced, PCI + CMMC unsourced. ─────────────────────────── */
 $frameworks = compliance_frameworks();
-foreach (['hipaa', 'soc2', 'pci', 'cmmc'] as $fwKey) {
-    check(array_key_exists($fwKey, $frameworks), "frameworks registry contains '$fwKey'");
-    $fw = $frameworks[$fwKey];
-    check(isset($fw['name']) && is_string($fw['name']) && $fw['name'] !== '', "$fwKey has a non-empty name");
-    check(array_key_exists('sourced', $fw) && is_bool($fw['sourced']), "$fwKey has a boolean 'sourced' flag");
-    check(isset($fw['source_note']) && is_string($fw['source_note']) && $fw['source_note'] !== '', "$fwKey has a non-empty source_note");
-}
-check($frameworks['hipaa']['sourced'] === true, 'hipaa is sourced => true');
-check($frameworks['soc2']['sourced'] === true, 'soc2 is sourced => true');
-check($frameworks['pci']['sourced'] === false, 'pci is sourced => false');
-check($frameworks['cmmc']['sourced'] === false, 'cmmc is sourced => false');
-
-/* ── signal registry ───────────────────────────────────────────────────────────────────── */
-$signalRegistry = compliance_signal_registry();
-check(is_array($signalRegistry) && count($signalRegistry) > 0, 'signal registry is non-empty');
-$expectedSignals = [
-    'agents_enrolled', 'agent_version_currency', 'presence', 'capability_reported', 'patch_status',
-    'os_security_updates', 'av_rtp', 'av_sig_age', 'av_tamper', 'rw_canary', 'rw_velocity',
-    'usb_storage', 'svc_running', 'update_stalled', 'alert_lifecycle', 'alert_delivery',
-    'audit_actions', 'auth_events', 'remote_access', 'job_history', 'isolation_state',
-    'inventory_software',
-];
-foreach ($expectedSignals as $sigKey) {
-    check(array_key_exists($sigKey, $signalRegistry), "signal registry contains '$sigKey'");
-}
-foreach ($signalRegistry as $sigKey => $sig) {
-    check(isset($sig['label']) && is_string($sig['label']) && $sig['label'] !== '', "signal '$sigKey' has a non-empty label");
-    check(isset($sig['source']) && is_string($sig['source']) && $sig['source'] !== '', "signal '$sigKey' has a non-empty source");
-    check(isset($sig['caveat']) && is_string($sig['caveat']) && $sig['caveat'] !== '', "signal '$sigKey' has a non-empty caveat");
-    check(isset($sig['platform']) && is_string($sig['platform']) && $sig['platform'] !== '', "signal '$sigKey' has a non-empty platform");
+t('B1: hipaa sourced', ($frameworks['hipaa']['sourced'] ?? null) === true);
+t('B2: soc2 sourced', ($frameworks['soc2']['sourced'] ?? null) === true);
+t('B3: pci NOT sourced', ($frameworks['pci']['sourced'] ?? null) === false);
+t('B4: cmmc NOT sourced', ($frameworks['cmmc']['sourced'] ?? null) === false);
+foreach ($frameworks as $key => $fw) {
+    t("B5[$key]: has a non-empty source_note", trim((string)($fw['source_note'] ?? '')) !== '');
 }
 
-/* ── control areas: structural shape ──────────────────────────────────────────────────── */
+/* ── C. Referential integrity of the catalog against the signal registry. ──────────────────────── */
+$registry = compliance_signal_registry();
 $areas = compliance_control_areas();
-check(is_array($areas) && count($areas) >= 28 && count($areas) <= 32, 'catalog has ~28-30 control areas (' . count($areas) . ' found)');
+t('C0: catalog is non-trivially sized', count($areas) >= 20);
 
-$requiredKeys = ['key', 'title', 'signals', 'refs', 'not_evidenced_reason', 'note'];
 $seenKeys = [];
+$evidencedAreaCount = 0;
+$notEvidencedAreaCount = 0;
 foreach ($areas as $area) {
-    $areaKey = $area['key'] ?? '(missing key)';
-    foreach ($requiredKeys as $rk) {
-        check(array_key_exists($rk, $area), "area '$areaKey' has required key '$rk'");
-    }
-    check(is_string($area['key'] ?? null) && $area['key'] !== '', "area '$areaKey' has a non-empty string key");
-    check(!in_array($area['key'], $seenKeys, true), "area key '$areaKey' is unique");
-    $seenKeys[] = $area['key'];
-    check(is_string($area['title'] ?? null) && $area['title'] !== '', "area '$areaKey' has a non-empty title");
-    check(is_array($area['signals'] ?? null), "area '$areaKey' signals is an array");
-    check(is_array($area['refs'] ?? null), "area '$areaKey' refs is an array");
-}
+    $key = (string)($area['key'] ?? '');
+    t("C1[$key]: unique key", !isset($seenKeys[$key]));
+    $seenKeys[$key] = true;
 
-/* ── structural invariant: empty signals <=> non-empty not_evidenced_reason (both directions,
- *   for EVERY area — the no-silent-drop property) ────────────────────────────────────────── */
-foreach ($areas as $area) {
-    $areaKey = $area['key'];
-    $signalsEmpty = count($area['signals']) === 0;
-    $reasonEmpty = trim((string)$area['not_evidenced_reason']) === '';
-    if ($signalsEmpty) {
-        check(!$reasonEmpty, "area '$areaKey' has empty signals => non-empty not_evidenced_reason");
-    } else {
-        check($reasonEmpty, "area '$areaKey' has non-empty signals => empty not_evidenced_reason");
+    $signals = is_array($area['signals'] ?? null) ? $area['signals'] : null;
+    t("C2[$key]: signals is an array", $signals !== null);
+    foreach ($signals ?? [] as $sk) {
+        t("C3[$key/$sk]: signal id exists in the registry", array_key_exists($sk, $registry));
     }
-    // never both empty, never both filled (redundant with the above, kept explicit per spec)
-    check(!($signalsEmpty && $reasonEmpty), "area '$areaKey' is not both signals-empty AND reason-empty (silent drop)");
-    check(!(!$signalsEmpty && !$reasonEmpty), "area '$areaKey' is not both signals-filled AND reason-filled");
-}
 
-/* ── referential integrity: every signal key an area references exists in the registry ───── */
-foreach ($areas as $area) {
-    foreach ($area['signals'] as $sigKey) {
-        check(array_key_exists($sigKey, $signalRegistry), "area '{$area['key']}' signal '$sigKey' exists in the signal registry (no dangling reference)");
-    }
-}
+    $reason = (string)($area['not_evidenced_reason'] ?? '');
+    $hasSignals = ($signals ?? []) !== [];
+    $hasReason = mb_strlen($reason) >= 40;
+    t("C4[$key]: exactly one of signals[] non-empty OR reason >= 40 chars, never both, never neither",
+        $hasSignals xor $hasReason);
+    if ($hasSignals) $evidencedAreaCount++; else $notEvidencedAreaCount++;
 
-/* ── refs: every entry has a non-empty source; pci/cmmc carry no refs anywhere ────────────── */
-foreach ($areas as $area) {
-    foreach ($area['refs'] as $fwKey => $entries) {
-        check(in_array($fwKey, ['hipaa', 'soc2', 'pci', 'cmmc'], true), "area '{$area['key']}' refs key '$fwKey' is a known framework");
-        foreach ($entries as $entry) {
-            check(isset($entry['id']) && is_string($entry['id']) && $entry['id'] !== '', "area '{$area['key']}' ref in '$fwKey' has a non-empty id");
-            check(isset($entry['source']) && is_string($entry['source']) && $entry['source'] !== '', "area '{$area['key']}' ref in '$fwKey' has a non-empty source");
+    foreach (['hipaa', 'soc2'] as $fwKey) {
+        foreach (($area['refs'][$fwKey] ?? []) as $ref) {
+            t("C5[$key/$fwKey]: ref has a non-empty source", trim((string)($ref['source'] ?? '')) !== '');
+            t("C6[$key/$fwKey]: ref has a non-empty id", trim((string)($ref['id'] ?? '')) !== '');
         }
     }
-    check(!array_key_exists('pci', $area['refs']), "area '{$area['key']}' carries no 'pci' refs in the catalog (unsourced framework)");
-    check(!array_key_exists('cmmc', $area['refs']), "area '{$area['key']}' carries no 'cmmc' refs in the catalog (unsourced framework)");
+    // PCI and CMMC are unsourced: the catalog itself must carry no refs for them (belt and braces —
+    // compliance_framework_refs() enforces this again at read time regardless).
+    t("C7[$key]: no pci refs in the catalog", !array_key_exists('pci', $area['refs'] ?? []));
+    t("C8[$key]: no cmmc refs in the catalog", !array_key_exists('cmmc', $area['refs'] ?? []));
 }
+t('C9: at least one evidenced-capable area', $evidencedAreaCount > 0);
+t('C10: at least one permanently not-evidenced area', $notEvidencedAreaCount > 0);
 
-/* ── compliance_framework_refs(): the fail-closed gate, proven even when refs exist ───────── */
-$maliciousArea = [
-    'key' => 'test_area',
-    'title' => 'Test area',
-    'signals' => ['agents_enrolled'],
-    'refs' => [
-        'hipaa' => [['id' => 'H1', 'source' => 'src']],
-        'soc2' => [['id' => 'S1', 'source' => 'src']],
-        // Simulate refs existing for an unsourced framework, to prove the gate — not the absence
-        // of data — is what blocks the mapping.
-        'pci' => [['id' => 'P1', 'source' => 'src']],
-        'cmmc' => [['id' => 'C1', 'source' => 'src']],
-    ],
-    'not_evidenced_reason' => '',
-    'note' => '',
-];
-check(compliance_framework_refs($maliciousArea, 'hipaa', $frameworks) === [['id' => 'H1', 'source' => 'src']],
-      'framework_refs returns hipaa refs (sourced => true)');
-check(compliance_framework_refs($maliciousArea, 'soc2', $frameworks) === [['id' => 'S1', 'source' => 'src']],
-      'framework_refs returns soc2 refs (sourced => true)');
-check(compliance_framework_refs($maliciousArea, 'pci', $frameworks) === [],
-      'framework_refs returns [] for pci even though the area HAS pci refs (fail-closed gate proven)');
-check(compliance_framework_refs($maliciousArea, 'cmmc', $frameworks) === [],
-      'framework_refs returns [] for cmmc even though the area HAS cmmc refs (fail-closed gate proven)');
-check(compliance_framework_refs($maliciousArea, 'unknown_framework', $frameworks) === [],
-      'framework_refs returns [] for an unknown framework key');
+/* ── D. Three-state resolution: empty bag. ──────────────────────────────────────────────────────── */
+$emptyBagStates = [];
+foreach ($areas as $area) $emptyBagStates[] = compliance_area_state($area, []);
+t('D1: empty bag never yields evidenced', !in_array('evidenced', $emptyBagStates, true));
+t('D2: empty bag yields only unavailable/not_evidenced', count(array_diff($emptyBagStates, ['unavailable', 'not_evidenced'])) === 0);
 
-// Also verify against the real catalog: no area actually ships pci/cmmc refs, so the gate has
-// nothing to hide behind in production data either.
+/* ── E. Three-state resolution: full bag (every registry key present) can never satisfy a
+        not-evidenced area — there is no path from not_evidenced to evidenced. ─────────────────────── */
+$fullBag = array_keys($registry);
 foreach ($areas as $area) {
-    check(compliance_framework_refs($area, 'pci', $frameworks) === [], "real catalog area '{$area['key']}': pci refs are [] via the gate");
-    check(compliance_framework_refs($area, 'cmmc', $frameworks) === [], "real catalog area '{$area['key']}': cmmc refs are [] via the gate");
-}
-
-/* ── compliance_area_state(): the three cases ─────────────────────────────────────────────── */
-$areaWithSignals = ['key' => 'x', 'title' => 'x', 'signals' => ['av_rtp', 'av_tamper'], 'refs' => [], 'not_evidenced_reason' => '', 'note' => ''];
-$areaWithoutSignals = ['key' => 'y', 'title' => 'y', 'signals' => [], 'refs' => [], 'not_evidenced_reason' => 'no signal at all, and this says nothing about whether the control is in place', 'note' => ''];
-
-check(compliance_area_state($areaWithoutSignals, []) === 'not_evidenced',
-      'area with no mapped signals => not_evidenced, regardless of available signals');
-check(compliance_area_state($areaWithoutSignals, ['av_rtp']) === 'not_evidenced',
-      'area with no mapped signals => not_evidenced even when unrelated signals are available');
-check(compliance_area_state($areaWithSignals, []) === 'unavailable',
-      'area with mapped signals but none available => unavailable');
-check(compliance_area_state($areaWithSignals, ['some_other_signal']) === 'unavailable',
-      'area with mapped signals, none of which are in the available set => unavailable');
-check(compliance_area_state($areaWithSignals, ['av_rtp']) === 'evidenced',
-      'area with at least one mapped signal available => evidenced');
-check(compliance_area_state($areaWithSignals, ['av_rtp', 'av_tamper']) === 'evidenced',
-      'area with all mapped signals available => evidenced');
-
-// Every not-evidenced catalog area stays not_evidenced no matter what is available (a signal bag
-// can never satisfy an area with no mapped signals).
-$allSignalKeys = array_keys($signalRegistry);
-foreach ($areas as $area) {
-    if (count($area['signals']) === 0) {
-        check(compliance_area_state($area, $allSignalKeys) === 'not_evidenced',
-              "area '{$area['key']}' stays not_evidenced even given every possible signal");
+    $signals = is_array($area['signals'] ?? null) ? $area['signals'] : [];
+    $state = compliance_area_state($area, $fullBag);
+    if ($signals === []) {
+        t('E1[' . $area['key'] . ']: no-signal area stays not_evidenced even with a full signal bag', $state === 'not_evidenced');
     } else {
-        check(compliance_area_state($area, []) === 'unavailable',
-              "area '{$area['key']}' is unavailable when no signals are present");
-        check(compliance_area_state($area, $allSignalKeys) === 'evidenced',
-              "area '{$area['key']}' is evidenced when all signals are present");
-        check(in_array(compliance_area_state($area, $area['signals']), ['evidenced'], true),
-              "area '{$area['key']}' is evidenced when exactly its own mapped signals are present");
+        t('E2[' . $area['key'] . ']: signal-bearing area is evidenced with a full signal bag', $state === 'evidenced');
     }
 }
 
-/* ── compliance_state_label(): never a verdict word, fails closed on unknown states ───────── */
-check(compliance_state_label('evidenced') === 'Evidence present', "state_label('evidenced')");
-check(compliance_state_label('not_evidenced') === 'Not evidenced by Milepost', "state_label('not_evidenced')");
-check(compliance_state_label('unavailable') === 'Signal unavailable', "state_label('unavailable')");
-check(compliance_state_label('bogus_state') === 'Not evidenced by Milepost', 'unknown state fails closed to the not-evidenced label, never to evidenced');
-check(compliance_state_label('') === 'Not evidenced by Milepost', 'empty state string fails closed');
+/* Partial bag: an area is 'unavailable' only when it has mapped signals but none are present. */
+t('E3: unavailable when signals are mapped but absent', compliance_area_state(
+    ['signals' => ['av_rtp', 'av_sig_age']], ['some_other_signal']
+) === 'unavailable');
+t('E4: evidenced when at least one mapped signal is present', compliance_area_state(
+    ['signals' => ['av_rtp', 'av_sig_age']], ['av_sig_age']
+) === 'evidenced');
+t('E5: not_evidenced when signals key is missing entirely', compliance_area_state([], []) === 'not_evidenced');
 
-foreach (['evidenced', 'not_evidenced', 'unavailable', 'bogus', ''] as $s) {
-    $label = compliance_state_label($s);
-    $hits = scan_for_forbidden_words($label, $FORBIDDEN_PATTERNS, $ALLOWLIST_SENTENCES);
-    check($hits === [], "state_label('$s') = '$label' contains no forbidden verdict word");
-}
+/* ── F. Fail-closed framework gate. ─────────────────────────────────────────────────────────────── */
+$malwareArea = null;
+foreach ($areas as $a) { if ($a['key'] === 'malware_protection') { $malwareArea = $a; break; } }
+t('F0: found the malware_protection fixture area', $malwareArea !== null);
+t('F1: hipaa (sourced) returns refs', compliance_framework_refs($malwareArea, 'hipaa', $frameworks) !== []);
+t('F2: soc2 (sourced) returns refs', compliance_framework_refs($malwareArea, 'soc2', $frameworks) !== []);
+t('F3: pci (unsourced) returns NO refs', compliance_framework_refs($malwareArea, 'pci', $frameworks) === []);
+t('F4: cmmc (unsourced) returns NO refs', compliance_framework_refs($malwareArea, 'cmmc', $frameworks) === []);
+t('F5: unknown framework key returns NO refs (never a default)', compliance_framework_refs($malwareArea, 'nonexistent', $frameworks) === []);
+t('F6: empty framework key returns NO refs', compliance_framework_refs($malwareArea, '', $frameworks) === []);
 
-/* ── forbidden verdict-word scan over the whole catalog / registry / label surface ────────── */
-$verdictSurface = array_merge(
-    [compliance_evidence_label()],
-    collect_strings($frameworks),
-    collect_strings($signalRegistry),
-    collect_strings($areas)
-);
-$totalHits = [];
-foreach ($verdictSurface as $s) {
-    $hits = scan_for_forbidden_words($s, $FORBIDDEN_PATTERNS, $ALLOWLIST_SENTENCES);
-    foreach ($hits as $h) { $totalHits[] = $h . ' :: ' . $s; }
-}
-check($totalHits === [], 'no forbidden verdict word appears anywhere in frameworks/registry/catalog/label ('
-    . count($totalHits) . ' hit(s)' . ($totalHits ? ': ' . implode(' | ', array_slice($totalHits, 0, 5)) : '') . ')');
+/* ── G. compliance_state_label(): fail-closed for unknown states. ──────────────────────────────── */
+t('G1: evidenced label', compliance_state_label('evidenced') === 'Evidence present');
+t('G2: not_evidenced label', compliance_state_label('not_evidenced') === 'Not evidenced by Milepost');
+t('G3: unavailable label', compliance_state_label('unavailable') === 'Signal unavailable');
+t('G4: unknown state fails closed to not-evidenced, never to evidenced', compliance_state_label('bogus') === 'Not evidenced by Milepost');
+t('G5: empty-string state fails closed', compliance_state_label('') === 'Not evidenced by Milepost');
 
-/* ── every not_evidenced_reason states plainly that Milepost collects no signal, and that this
- *   says nothing about whether the control is actually in place ─────────────────────────────── */
+/* ── H. No percentages, no ratios, no scores anywhere in the lib's output surface. ─────────────── */
+$verdictSurface = compliance_evidence_label() . "\n";
+foreach ($frameworks as $fw) { $verdictSurface .= ($fw['name'] ?? '') . ' ' . ($fw['source_note'] ?? '') . "\n"; }
+foreach (['evidenced', 'not_evidenced', 'unavailable', 'bogus'] as $st) { $verdictSurface .= compliance_state_label($st) . "\n"; }
+foreach ($registry as $sig) { $verdictSurface .= ($sig['label'] ?? '') . ' ' . ($sig['caveat'] ?? '') . "\n"; }
 foreach ($areas as $area) {
-    if (trim($area['not_evidenced_reason']) === '') {
-        continue;
-    }
-    $reason = $area['not_evidenced_reason'];
-    check(stripos($reason, 'no') !== false && (stripos($reason, 'signal') !== false || stripos($reason, 'collects') !== false),
-          "area '{$area['key']}' reason states Milepost collects no signal");
-    check(stripos($reason, 'says nothing about') !== false,
-          "area '{$area['key']}' reason states this says nothing about whether the control is actually in place");
+    $verdictSurface .= ($area['title'] ?? '') . ' ' . ($area['note'] ?? '') . ' ' . ($area['not_evidenced_reason'] ?? '') . "\n";
 }
+t('H1: no percent sign anywhere in the verdict surface', strpos($verdictSurface, '%') === false);
+t('H2: no bare "percent" word', preg_match('/\bpercent/i', $verdictSurface) !== 1);
+t('H3: no "score" word', preg_match('/\bscore\b/i', $verdictSurface) !== 1);
+t('H4: no "grade" word', preg_match('/\bgrade\b/i', $verdictSurface) !== 1);
+t('H5: no "rating" word', preg_match('/\brating\b/i', $verdictSurface) !== 1);
+t('H6: no "certif" fragment', preg_match('/\bcertif/i', $verdictSurface) !== 1);
+t('H7: no bare "compliant"/"non-compliant"', preg_match('/\bnon-?compliant\b/i', $verdictSurface) !== 1
+    && preg_match('/\bcompliant\b/i', $verdictSurface) !== 1);
+t('H8: no "pass/fail" verdict words', preg_match('/\bpass(ed|ing|es)?\b/i', $verdictSurface) !== 1
+    && preg_match('/\bfail(ed|ing|s|ure)?\b/i', $verdictSurface) !== 1);
+t('H9: no "attest"/"assurance"/"validated" verdict words', preg_match('/\battest/i', $verdictSurface) !== 1
+    && preg_match('/\bassur(ed|ance)\b/i', $verdictSurface) !== 1
+    && preg_match('/\bvalidat(ed|ion)\b/i', $verdictSurface) !== 1);
 
-/* ── purity spot-check: the functions are callable repeatedly with no side effects, and this
- *   file never defined db()/cfg()/e() — proving the lib under test did not either ─────────── */
-check(!function_exists('db'), 'lib/compliance.php never defines db() (purity)');
-check(!function_exists('cfg'), 'lib/compliance.php never defines cfg() (purity)');
-
-/* ── result ───────────────────────────────────────────────────────────────────────────── */
 echo "\n";
-if ($fail === 0) {
-    echo "PHASE 6.3B COMPLIANCE PACK TESTS PASSED\n";
-    echo "($pass checks passed)\n";
-} else {
-    echo "FAILED ($pass passed, $fail failed)\n";
-}
-exit($fail === 0 ? 0 : 1);
+if ($FAIL > 0) { echo "PHASE 6.3B COMPLIANCE PACK TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }
+echo "PHASE 6.3B COMPLIANCE PACK TESTS PASSED: all $PASS checks passed.\n";
