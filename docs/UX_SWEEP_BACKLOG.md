@@ -270,3 +270,41 @@ The founder is on the RPM site 2026-08-07 and will reinstall agents by hand. Tha
 approved install route and needs none of the above. It also incidentally resolves the C2 finding that
 no customer machine can run Phase 6 sensors (all are below the 1.12.0 minimum) — a hand-install of
 1.15.0 makes RPM-001 eligible.
+
+## 13. The policy form has three sharp edges that bit the founder three times in one sitting
+
+Found 2026-08-06 while enabling the 6.2b USB sensor. None of these is exotic — the founder hit all
+three inside a few minutes, on a form he has used before. Each is a case of the page holding the
+information needed to prevent the mistake and not showing it.
+
+**(a) Selecting an existing policy pre-fills nothing, but saving overwrites everything.**
+Choosing a policy in "Existing policy to update" leaves Name and Description blank. Saving then
+writes those blanks over the stored values (`policies.php` UPDATE sets `name`, `description` and
+`doc_json`). So a routine settings edit silently renames the policy and erases its description
+unless the operator happens to retype both exactly — including an em dash in
+`Ransomware canary — 8 West endpoints`, which cannot be typed on a normal keyboard.
+*Fix:* pre-fill Name and Description from the selected policy.
+
+**(b) The JSON box replaces the ENTIRE authorable set — omissions delete settings.**
+The save drops every authorable key from the stored document and overlays only what was typed
+(`foreach (policy_admin_authorable_keys() as $ak) unset($curDoc[$ak]);` then `array_merge`). So
+typing just the setting you want to add **removes the ones you left out**. In this instance, adding
+`sensor_usb_storage` alone would have **switched off the live ransomware canary on both dogfood
+devices** — a security sensor, disabled by an edit that looks additive. The read-modify-write is
+correct and deliberate for server-only keys (thresholds, patch rings); the gap is that nothing tells
+the operator the authorable half is wholesale replacement.
+*Fix:* pre-fill the box with the policy's current authorable document, so an edit starts from what
+is there instead of from empty.
+
+**(c) The help text documents neither `sensor_usb_storage` nor the interval bounds.**
+The grey "Authorable settings:" paragraph lists `sensor_av_posture` and `sensor_rw_canary` but not
+`sensor_usb_storage`, which shipped the same day — while the page states "Unknown settings are
+refused", so an operator would reasonably conclude USB is unsupported. Nor does it give the accepted
+range; the founder was told to use `interval_minutes: 1` and the validator refused it with
+"must be a whole number between 5 and 1440". **Undiscoverable is indistinguishable from unbuilt.**
+*Fix:* add `sensor_usb_storage` to that paragraph with its bounds, and state the accepted range for
+every interval it documents.
+
+**Severity:** (b) is the serious one — it can silently disable a live security sensor. (a) is data
+loss on a policy record. (c) is discoverability. All three are presentation-layer fixes; none needs a
+schema or validator change, and the strict server-side validation stays exactly as it is.
