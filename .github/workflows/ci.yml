@@ -345,6 +345,16 @@ jobs:
           set -euo pipefail
           php portal/tests/alert_state_machine_test.php
 
+      # 8 West IT 365 app drawer: the entitlement filter behind the Office-style waffle. The property
+      # under test is that the drawer shows ONLY the suite apps the verified token says the viewer is
+      # entitled to — a fixed list would advertise apps they may not be licensed for. DB-free and
+      # token-free: lib/suite_apps.php is pure and takes its inputs as arguments.
+      - name: Run app-drawer entitlement tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/suite_apps_test.php
+
       # Phase 6.2a/6.2b: the security-posture evidence surface — the pure findings core
       # (missing-security-update + curated-app findings), the verbatim evidence label, the
       # fail-closed curated catalog (every entry verified => false, so an unsourced fixed-version

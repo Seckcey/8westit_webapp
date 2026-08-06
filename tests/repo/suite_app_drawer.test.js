@@ -1,0 +1,123 @@
+'use strict';
+/**
+ * 8 West IT 365 app drawer guard (test-only).
+ *
+ * The drawer is presentation, but it makes one substantive promise: it shows ONLY the suite apps the
+ * signed-in person is entitled to, read from the VERIFIED 8 West ID token. The failure this guard
+ * exists to prevent is someone "simplifying" it into a fixed list — which would advertise apps the
+ * viewer may not be licensed for, on a page that customers' data flows through.
+ *
+ * It also pins the honest fallback: a local Milepost login (no suite token) gets a sign-in prompt,
+ * never a guessed list.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { REPO_ROOT } = require('./_helpers');
+
+const IN_CI = process.env.GITHUB_ACTIONS === 'true';
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const stripPhpComments = (src) => src.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+
+const LIB = readN('portal/lib/suite_apps.php');
+const RENDER = readN('portal/lib/render.php');
+const AUTH = readN('portal/lib/auth.php');
+const CSS = readN('portal/public/assets/css/app.css');
+const JS = readN('portal/public/assets/js/app.js');
+
+test('the hermetic app-drawer suite passes', (t) => {
+  let stdout;
+  try {
+    stdout = execFileSync('php', ['portal/tests/suite_apps_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (e) {
+    if (e && e.code === 'ENOENT') {
+      if (IN_CI) assert.fail('php is unavailable in CI — the app-drawer test must not skip');
+      t.skip('php CLI not available locally');
+      return;
+    }
+    assert.fail(`PHP app-drawer test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+  assert.match(stdout, /SUITE APP DRAWER TESTS PASSED/, stdout);
+});
+
+test('lib/suite_apps.php stays PURE (so the suite can prove it without a token or a DB)', () => {
+  const code = stripPhpComments(LIB);
+  for (const forbidden of [/\bdb\(\)/, /\bcfg\(/, /require(_once)?\s/, /\$_SESSION/, /\$_GET/, /\$_POST/]) {
+    assert.doesNotMatch(code, forbidden,
+      `lib/suite_apps.php must not match ${forbidden} — it is pure and takes its inputs as arguments`);
+  }
+});
+
+test('THE PIN: the drawer is entitlement-driven and can never render a fixed list', () => {
+  const code = stripPhpComments(LIB);
+  // The claim is filtered against the registry, closed-world.
+  assert.match(code, /function suite_apps_entitled\(/, 'the entitlement filter must exist');
+  assert.match(code, /array_key_exists\(\$value, \$registry\)/,
+    'an entitlement naming a product this registry does not know must be DROPPED, never rendered');
+  assert.match(code, /if \(!is_array\(\$claim\)\)\s*\{\s*return \[\];/,
+    'a malformed claim must fail closed to no apps');
+  // The renderer must go through the filter, not the registry directly.
+  const renderCode = stripPhpComments(RENDER);
+  assert.match(renderCode, /suite_apps_drawer\(/, 'the topbar must render via suite_apps_drawer()');
+  assert.doesNotMatch(renderCode, /foreach \(suite_app_registry\(\)/,
+    'the topbar must NEVER iterate the raw registry — that would show every app to everyone');
+});
+
+test('no suite session yields the honest prompt, never a guessed list', () => {
+  const code = stripPhpComments(LIB);
+  assert.match(code, /if \(!\$hasSuiteSession\)\s*\{\s*return \['state' => 'no_suite', 'apps' => \[\]\];/,
+    'without a verified suite token the drawer must return no apps at all');
+  assert.match(RENDER, /Sign in with 8 West ID/,
+    'the local-login state must invite an 8 West ID sign-in rather than inventing apps');
+});
+
+test('entitlements come from the VERIFIED token and do not outlive the session', () => {
+  assert.match(AUTH, /\$_SESSION\['suite_products'\] = is_array\(\$claims\['8west:products'\] \?\? null\)/,
+    'the entitlement list must be taken from the verified claims');
+  assert.match(AUTH, /unset\(\$_SESSION\['suite_products'\]\)/,
+    'a request with no valid suite token must CLEAR the entitlements — a stale list would keep offering apps');
+  assert.match(AUTH, /8west:products[\s\S]{0,400}\$etag =/,
+    'the entitlement list must ride the claims etag so a grant or revocation takes effect on the next token');
+});
+
+test('the drawer is presentation only — no execution surface, no remote assets', () => {
+  const renderCode = stripPhpComments(RENDER);
+  const drawerFn = renderCode.slice(renderCode.indexOf('function mp_app_drawer'),
+    renderCode.indexOf('function mp_nav_link'));
+  assert.ok(drawerFn.length > 200, 'coverage self-test: the drawer function must be found');
+  for (const forbidden of [/<form/i, /\$_POST/, /csrf/i, /INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i,
+    /DELETE\s+FROM/i, /mp_job_insert\(/, /audit\(/, /<img/i]) {
+    assert.doesNotMatch(drawerFn, forbidden,
+      `the drawer must not match ${forbidden} — it renders links and nothing else (and hosts no remote artwork)`);
+  }
+  assert.match(drawerFn, /rel="noopener noreferrer"/, 'cross-origin links must carry noopener noreferrer');
+  assert.match(drawerFn, /e\(\$app\['url'\]\)/, 'every rendered value must be escaped');
+});
+
+test('the waffle is always available to a signed-in user, and is wired up', () => {
+  assert.match(RENDER, /<\?php if \(\$u\): \?>\s*\n\s*<\?php mp_app_drawer\(\); \?>/,
+    'the drawer must render for every signed-in user, on every page that uses the shared layout');
+  assert.match(CSS, /\.app-drawer-btn\{/, 'the button must be styled');
+  assert.match(CSS, /\.app-drawer-panel\{[\s\S]{0,200}background:var\(--surface\)/,
+    'the panel must use the themeable surface token so it works in dark mode');
+  assert.match(JS, /\[data-app-drawer-button\]/, 'the open/close behaviour must be wired');
+  assert.match(JS, /aria-expanded/, 'aria-expanded must track the panel state');
+});
+
+test('MP_ASSET_VER moved with the css/js change (cache-buster doctrine)', () => {
+  assert.doesNotMatch(RENDER, /MP_ASSET_VER', '20260731b'/,
+    'app.css and app.js changed in this slice, so the asset version must not still be the previous value');
+  assert.match(RENDER, /define\('MP_ASSET_VER', '[0-9]{8}[a-z]'\)/, 'the asset version must stay well-formed');
+});
+
+/**
+ * ORPHAN GUARD. Tonight a suite shipped that CI never ran (portal/tests/vuln_test.php) — the file
+ * existed, passed locally, and looked covered. A suite nothing executes protects nothing.
+ */
+test('the app-drawer suite is actually executed by CI (not an orphan)', () => {
+  const ci = readN('.github/workflows/ci.yml');
+  assert.match(ci, /php\s+portal\/tests\/suite_apps_test\.php/,
+    'ci.yml must run portal/tests/suite_apps_test.php — a suite CI never invokes cannot fail');
+});

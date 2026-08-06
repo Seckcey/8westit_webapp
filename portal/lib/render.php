@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260731b');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260806a');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -163,6 +163,57 @@ function mp_nav_active(): string
     return $map[$page] ?? $page;
 }
 
+/**
+ * The 8 West IT 365 app drawer — the Office-style waffle, ported from 8 West ID.
+ *
+ * Always rendered for a signed-in user (founder requirement: "always available"), but its CONTENTS
+ * are only ever what we honestly know. The three states come from suite_apps_drawer(); there is no
+ * fourth state that guesses. Tiles carry the product's initial rather than a remote image: Milepost
+ * does not host the other products' artwork, and an <img> to another origin would both break under
+ * the CSP and leak a request on every page load.
+ *
+ * Presentation only — read-only links, no new permission, no switch, nothing executable.
+ */
+function mp_app_drawer(): void
+{
+    require_once __DIR__ . '/suite_apps.php';
+
+    $hasSuite = array_key_exists('suite_products', $_SESSION ?? []);
+    $drawer = suite_apps_drawer($hasSuite, $_SESSION['suite_products'] ?? null, suite_app_registry());
+    ?>
+    <div class="app-drawer" data-app-drawer>
+      <button type="button" class="app-drawer-btn" data-app-drawer-button
+              aria-label="Open 8 West IT 365 apps" aria-haspopup="true" aria-expanded="false"
+              aria-controls="mp-app-drawer-panel" title="8 West IT 365 apps">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><g fill="currentColor">
+          <rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9.5" y="2" width="5" height="5" rx="1"/><rect x="17" y="2" width="5" height="5" rx="1"/>
+          <rect x="2" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="17" y="9.5" width="5" height="5" rx="1"/>
+          <rect x="2" y="17" width="5" height="5" rx="1"/><rect x="9.5" y="17" width="5" height="5" rx="1"/><rect x="17" y="17" width="5" height="5" rx="1"/>
+        </g></svg>
+      </button>
+      <div class="app-drawer-panel" id="mp-app-drawer-panel" data-app-drawer-panel hidden>
+        <div class="app-drawer-head"><strong>8 West IT 365</strong><span>Your apps</span></div>
+        <?php if ($drawer['state'] === 'apps'): ?>
+          <div class="app-drawer-grid">
+            <?php foreach ($drawer['apps'] as $app): ?>
+              <a class="app-drawer-item" href="<?= e($app['url']) ?>" target="_blank" rel="noopener noreferrer"
+                 title="<?= e($app['desc']) ?>">
+                <span class="app-drawer-mark" aria-hidden="true"><?= e(suite_app_initial($app['name'])) ?></span>
+                <span class="app-drawer-name"><?= e($app['name']) ?></span>
+              </a>
+            <?php endforeach; ?>
+          </div>
+        <?php elseif ($drawer['state'] === 'none'): ?>
+          <p class="app-drawer-note">No other 8 West IT 365 apps are licensed for your account.</p>
+        <?php else: ?>
+          <p class="app-drawer-note">Sign in with 8 West ID to see the apps licensed for your account.</p>
+          <a class="app-drawer-link" href="https://id.8westit.com/" target="_blank" rel="noopener noreferrer">Go to 8 West ID</a>
+        <?php endif; ?>
+      </div>
+    </div>
+    <?php
+}
+
 /** One sidebar/topbar nav link with icon, label, optional badge, and active state. */
 function mp_nav_link(string $href, string $icon, string $label, string $active, string $extraClass = '', int $badge = 0): void
 {
@@ -229,6 +280,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
       <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
     <?php endif; ?>
     <?php if ($u): ?>
+      <?php mp_app_drawer(); ?>
       <a class="who" href="account.php" title="My account"><?php if (!empty($_SESSION['suite_avatar']) && mb_strtolower((string)$u['username']) === ($_SESSION['suite_avatar_username'] ?? '')): ?><img class="who-avatar" style="object-fit:cover;" src="<?= e($_SESSION['suite_avatar']) ?>" alt=""><?php else: ?><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><?php endif; ?><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
       <a class="btn-ghost nav-signout" href="logout.php">Sign out</a>
     <?php endif; ?>
