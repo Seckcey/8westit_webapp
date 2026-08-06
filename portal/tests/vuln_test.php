@@ -99,6 +99,11 @@ $softwareUnknownApp = [['name' => 'Totally Unknown App', 'version' => '1.2.3', '
 check(vuln_curated_findings($softwareUnknownApp, $verifiedTestCatalog) === [],
       'unknown app not in the catalog => no finding');
 
+/* ── USB presence count phrasing (plural-aware; the value is a COUNT, never a boolean) ──── */
+check(vuln_usb_presence_text(0) === 'None detected', 'usb presence: 0 => "None detected"');
+check(vuln_usb_presence_text(1) === '1 device', 'usb presence: 1 => "1 device" (singular)');
+check(vuln_usb_presence_text(2) === '2 devices', 'usb presence: 2 => "2 devices" (plural, not "No")');
+
 /* ── render gate (impure layer; hermetic — shims cfg()/db()/e(), never touches a real DB) ── */
 // Task 2's vuln_render_device_section() must stay OFF by default: with the switch absent,
 // it must return before rendering anything and before ever calling db(). The shim db() below

@@ -58,8 +58,8 @@ test('DEFAULT-OFF by omission: the serve side tolerates and omits; authoring sta
     'the rw sanitizer opens with the same absent/malformed/disabled => [] refusal as the av one');
   assert.match(POLICY, /max\(1, min\(60, \$iv\)\)/,
     'the serve side clamps the canary interval to 1–60 (the trip promise: inside one interval)');
-  assert.match(PADMIN, /'sensor_av_posture', 'sensor_rw_canary'\]/,
-    'the authorable-keys list must append sensor_rw_canary (lockstep with the validator)');
+  assert.match(PADMIN, /'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'\]/,
+    'the authorable-keys list must append sensor_rw_canary (lockstep with the validator; sensor_usb_storage follows it as of 6.2b)');
   assert.match(PADMIN, /case 'sensor_rw_canary':/, 'the validator must own the sensor_rw_canary case');
   assert.match(PADMIN, /sensor_rw_canary does not accept '/, 'unknown sub-keys are refused by name (strict)');
   assert.match(HB, /\$rwc = mp_sensor_rw_canary_sanitize\(\$eff\['sensor_rw_canary'\] \?\? null\);/,

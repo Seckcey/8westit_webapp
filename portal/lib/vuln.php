@@ -251,6 +251,18 @@ function vuln_curated_findings(array $software, array $catalog): array
     return $findings;
 }
 
+/**
+ * Plural-aware phrasing for the usb_storage_present COUNT metric (not a boolean). 0 => "None
+ * detected"; 1 => "1 device"; N => "N devices". Pure — no I/O.
+ */
+function vuln_usb_presence_text(int $count): string
+{
+    if ($count <= 0) {
+        return 'None detected';
+    }
+    return $count === 1 ? '1 device' : $count . ' devices';
+}
+
 /* ════════════════════════════════════════════════════════════════════════════════════════
  * IMPURE RENDER LAYER — everything ABOVE this line stays pure (no require, no db()/cfg()/e()).
  * The hermetic pure suite (portal/tests/vuln_test.php) `require`s only this file with zero
@@ -367,7 +379,7 @@ function vuln_render_device_section(int $agentId, array $agentRow): void
   <?php if ($usbRow): ?>
     <dl class="kv">
       <dt>USB storage present</dt>
-      <dd><?= e(((int)$usbRow['value']) === 1 ? 'Yes' : 'No') ?> <span class="muted small">(<?= e((string)$usbRow['sampled_at']) ?>)</span></dd>
+      <dd><?= e(vuln_usb_presence_text((int)$usbRow['value'])) ?> <span class="muted small">(<?= e((string)$usbRow['sampled_at']) ?>)</span></dd>
     </dl>
   <?php endif; ?>
 </section>
