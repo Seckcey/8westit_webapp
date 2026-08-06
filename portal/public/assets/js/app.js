@@ -736,3 +736,36 @@
     })(sortTables[sti]);
   }
 })();
+
+/* 8 West IT 365 app drawer — open/close for the Office-style waffle in the topbar.
+   Ported from 8 West ID's dropdown behaviour: click toggles, an outside click or Escape closes,
+   and aria-expanded always tracks the panel so screen readers are never told the wrong state.
+   Presentation only — every tile is a plain link rendered server-side. */
+(function () {
+  var root = document.querySelector('[data-app-drawer]');
+  if (!root) return;
+  var button = root.querySelector('[data-app-drawer-button]');
+  var panel = root.querySelector('[data-app-drawer-panel]');
+  if (!button || !panel) return;
+
+  function close() {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  }
+
+  button.addEventListener('click', function (event) {
+    event.stopPropagation();
+    var open = panel.hidden;
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+  });
+
+  document.addEventListener('click', function (event) {
+    if (!root.contains(event.target)) close();
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') { close(); button.focus(); }
+  });
+})();

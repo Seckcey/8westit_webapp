@@ -158,10 +158,26 @@ function suite_sso_claims(): ?array
 function suite_sso_refresh_claims(): void
 {
     $claims = suite_sso_claims();
-    if ($claims === null) return;
-    $etag = $claims['sub'] . '|' . ($claims['8west:theme'] ?? '') . '|' . ($claims['8west:avatar'] ?? '') . '|' . ($claims['exp'] ?? '');
+    if ($claims === null) {
+        // No valid suite token on THIS request: the suite session is over (expired, signed out at
+        // id.8westit.com, or this was always a local Milepost login). Entitlements must not linger
+        // — a stale list would keep offering app tiles to someone whose suite access has ended.
+        // Deliberately narrower than the theme/avatar keys above, which are harmless presentation
+        // and are left alone so this stays a drawer change, not an unrelated behaviour change.
+        unset($_SESSION['suite_products']);
+        return;
+    }
+    // The entitlement list rides the etag too: a product granted or revoked at id.8westit.com must
+    // change the app drawer on the next token, not linger until the theme happens to change.
+    $productsSig = json_encode($claims['8west:products'] ?? null);
+    $etag = $claims['sub'] . '|' . ($claims['8west:theme'] ?? '') . '|' . ($claims['8west:avatar'] ?? '')
+        . '|' . (string)$productsSig . '|' . ($claims['exp'] ?? '');
     if (($_SESSION['suite_claims_etag'] ?? '') === $etag) return;
     $_SESSION['suite_claims_etag'] = $etag;
+    // Stored verbatim from the VERIFIED token; suite_apps.php filters it closed-world at render.
+    // Its presence is also how the drawer knows this is a suite session at all (a local Milepost
+    // login never sets it), so it is written on every refresh — including as [] — never left stale.
+    $_SESSION['suite_products'] = is_array($claims['8west:products'] ?? null) ? $claims['8west:products'] : [];
     $_SESSION['suite_theme'] = in_array($claims['8west:theme'] ?? '', ['dark', 'light', 'system'], true)
         ? $claims['8west:theme'] : 'system';
     $_SESSION['suite_avatar'] = is_string($claims['8west:avatar'] ?? null) ? $claims['8west:avatar'] : null;
