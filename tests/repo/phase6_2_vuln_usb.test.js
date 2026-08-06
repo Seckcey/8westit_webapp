@@ -115,3 +115,47 @@ test('lib/alerts.php gains a metric label for usb_storage_present but NO default
   assert.doesNotMatch(thrFnMatch[1], /usb_storage_present/,
     'alert_default_thresholds() must not contain a usb_storage_present default rule — a rule for it is a deliberate, separately-reviewed move, not a silent default');
 });
+
+/**
+ * INCIDENT GUARD (2026-08-06). `lib/vuln.php` shipped `cfg()['vuln']['enabled'] ?? false`. Milepost's
+ * cfg() is `cfg(string $key, $default = null)` — a FLAT top-level lookup that REQUIRES a key — so the
+ * zero-argument call threw ArgumentCountError. `??` cannot rescue it: the error is raised evaluating
+ * the call, before the coalesce runs. That is a fatal 500 on every device page that renders the
+ * section, and it reached production because the hermetic suite shimmed `function cfg(): array` with
+ * NO parameters — a shim laxer than the real function, which tests nothing.
+ *
+ * Two rules, pinned here so neither half can regress:
+ *   1. no PHP source under portal/ may call cfg() with zero arguments;
+ *   2. any cfg() shim in portal/tests/ must declare at least one parameter.
+ */
+test('cfg() is never called with zero arguments, and test shims mirror its real arity', () => {
+  const phpFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(rel);
+      else if (entry.name.endsWith('.php')) phpFiles.push(rel);
+    }
+  };
+  walk('portal');
+  assert.ok(phpFiles.length > 50, `coverage self-test: expected to scan many PHP files, scanned ${phpFiles.length}`);
+
+  const offenders = [];
+  const laxShims = [];
+  for (const rel of phpFiles) {
+    const src = stripPhpComments(readN(rel));
+    // A call, not a declaration: cfg() not preceded by "function ".
+    for (const m of src.matchAll(/(function\s+)?\bcfg\s*\(\s*\)/g)) {
+      if (!m[1]) offenders.push(`${rel} (cfg() with no argument)`);
+    }
+    if (rel.startsWith('portal/tests/')) {
+      for (const m of src.matchAll(/function\s+cfg\s*\(([^)]*)\)/g)) {
+        if (m[1].trim() === '') laxShims.push(`${rel} (cfg shim declares no parameter)`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [],
+    'cfg() requires a key — a zero-argument call is a fatal ArgumentCountError that ?? cannot rescue');
+  assert.deepEqual(laxShims, [],
+    'a cfg() test shim must mirror bootstrap.php arity (at least one parameter), or it hides real fatals');
+});

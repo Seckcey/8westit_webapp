@@ -336,7 +336,10 @@ function vuln_usb_presence_text(int $count): string
  */
 function vuln_render_device_section(int $agentId, array $agentRow): void
 {
-    if (!(cfg()['vuln']['enabled'] ?? false)) {
+    // cfg() is a FLAT top-level lookup and REQUIRES a key: cfg(string $key, $default = null)
+    // (lib/bootstrap.php). Calling cfg() with no argument throws ArgumentCountError — a fatal that
+    // `??` cannot rescue, because the error is raised before the coalesce ever runs.
+    if (!(cfg('vuln', [])['enabled'] ?? false)) {
         return;
     }
 
