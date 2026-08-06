@@ -81,8 +81,33 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   updates, recommended as the next slice), **F7** (staged MSIs accumulate), and the machine-local
   OneDrive two-account known-folder conflict that makes that `Documents` folder unwritable (an
   environment issue, not a Milepost defect).
+- **F6 IS PROVEN ON LIVE HARDWARE — agent 1.15.0 installed itself while the laptop was ON BATTERY
+  (2026-08-06, founder-witnessed).** This is the drill the 1.14.0 release could not perform: 1.14.0
+  was *delivered by* 1.13.2's broken updater, so it carried the fix but could not demonstrate it.
+  The 1.14.0 → 1.15.0 update is performed by **1.14.0's own updater — the fixed one** — and it was
+  run deliberately on battery. **Measured: opt-in registered at 07:54:31Z, agent reporting 1.15.0 by
+  07:55:23Z — under a minute, unplugged.** Before F6 this exact scenario left the one-shot scheduled
+  task `Queued` indefinitely with nothing surfacing the stall. Post-update health on id 4: 15
+  capabilities advertised (including the new `sensor_usb_storage`), `rw_canary_count C: = 5`,
+  `agent_update_stalled = 0`, per-device `target_version` correctly consumed, no new alerts.
+  **F6 is CLOSED.**
+  **Honestly not verified:** Milepost collects **no battery/AC-power signal at all**, so the system
+  cannot confirm its own precondition — "on battery" rests on the founder physically unplugging the
+  machine, not on telemetry. Recorded as a backlog item: a power-state signal would let this drill
+  (and any future battery-related behaviour) be self-evidencing.
+- **Agent 1.15.0 SIGNED + PLACED + PINNED 2026-08-06.** `sign-release.yml` run `31081925382` at
+  `82af8300…` → `SIGN RELEASE OK`. The artifact was downloaded and **independently re-verified before
+  placement**: both MSIs `ProductVersion 1.15.0.0`, Authenticode **Valid**, signer
+  `CN="8 West Ventures, LLC"`, and the measured SHA-256s equal to the workflow's own digests
+  (full `21ee7d0c…5140`, lite `407b7a55…2b35`). Leaf thumbprint `0AAF4FE5…72B1` **unchanged from
+  1.14.0, so no `allowed_thumbprints` re-pin was due this round** (checked against the live pin rather
+  than assumed — this is the Phase 1D §9 stale-pin trap). Templates placed with `.bak-1.14.0`
+  rollbacks whose bytes were verified to equal the outgoing config pins; `config.php` re-pinned to
+  `target_version 1.15.0` + both `expected_sha256`, then **pins and on-disk bytes were re-read and
+  confirmed equal before any rollout**. `fleet_wide` stays `false`, `mode` stays `immutable`.
 - **Phase 6 slice (a) — vulnerability + USB visibility (SENSING ONLY) SHIPPED + DEPLOYED 2026-08-06;
-  agent 1.15.0 is built and merged but NOT yet signed or rolled out.** Founder-approved the same
+  agent 1.15.0 signed and rolled to the dogfood laptop (id 4); the desktop (id 2) rollout is the only
+  remaining step.** Founder-approved the same
   night; design + rulings in
   [`docs/superpowers/specs/2026-08-06-phase6-slice-a-vuln-usb-design.md`](superpowers/specs/2026-08-06-phase6-slice-a-vuln-usb-design.md).
   **PR #238** (portal): `lib/vuln.php` computes missing-security-update findings from the EXISTING
@@ -159,9 +184,11 @@ is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
   re-pinned (`target_version 1.14.0`, both `expected_sha256`), backup `config.php.bak-1.13.2`,
   lint clean. Doctrine order kept: id 4 (laptop, on AC) first — reported 1.14.0 at 03:48Z; id 2 at
   03:56Z. Post-rollout health: coverage 5/5 on both volumes of device 2, `agent_update_stalled = 0`
-  on both devices, no release-related alerts. **Honest limit: 1.14.0 contains the battery fix but
-  this rollout cannot prove it — the OLD (1.13.2) updater delivered it. The proof is the NEXT
-  release, run with the laptop deliberately on battery.** F7 (staged-MSI cleanup) remains open.
+  on both devices, no release-related alerts. **Honest limit at the time: 1.14.0 contained the
+  battery fix but this rollout could not prove it — the OLD (1.13.2) updater delivered it. The proof
+  was deferred to the next release, run with the laptop deliberately on battery — and that drill was
+  RUN AND PASSED the same night; see the F6-IS-PROVEN entry above.** F7 (staged-MSI cleanup) remains
+  open.
 - **b4 RE-DRILL RUN 2026-08-05, founder-witnessed — PASS. The b4 slice is COMPLETE.** Full record:
   [`PHASE_6_1B_B4_FIX_SLICE.md`](PHASE_6_1B_B4_FIX_SLICE.md) §5. Run against production
   `862a0e77…` with agent 1.13.2, policy still scoped to device 2 alone. **The trip was induced on

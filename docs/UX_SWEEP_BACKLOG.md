@@ -198,3 +198,24 @@ the wrong signal: the operator has just handled the thing and the UI still says 
   alert state machine. In particular this must **not** touch the human-resolve-only rule for
   ransomware-canary alerts (`alert_human_resolve_only()`, Phase 6.1b b4 F3) — the badge is a
   display of state, never a way to change it.
+
+## 11. Collect endpoint power state (AC vs battery) — sensing only
+
+**Why this exists.** The F6 battery drill (2026-08-06) proved that agent self-update now completes
+while a laptop is on battery — but Milepost **cannot verify its own precondition**. There is no
+battery or AC-power signal anywhere in the agent's telemetry, so "the laptop was on battery" rests
+entirely on the operator having physically unplugged it. For a fix whose entire subject is battery
+behaviour, that is a real blind spot: the drill is founder-witnessed rather than self-evidencing,
+and it cannot be re-run unattended or regression-tested.
+
+**Shape (sensing only, no execution surface).** A sampled signal on the 6.1a template — power source
+(AC / battery), and optionally battery percentage — behind a policy key, DEFAULT OFF by omission,
+with the usual honest-blank rule: a desktop with no battery **omits** the sample rather than
+reporting a fabricated "on AC".
+
+**What it would unlock.** The battery drill becomes self-evidencing; a future "update stalled on
+battery" regression is detectable from telemetry alone rather than by recreating the conditions by
+hand; and it is a genuine operational signal in its own right (a laptop running flat during a long
+job is worth seeing).
+
+**Not in scope:** any power *action* (sleep, hibernate, wake). This is a sensor, not a control.
