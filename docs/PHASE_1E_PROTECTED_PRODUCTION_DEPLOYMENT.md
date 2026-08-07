@@ -149,13 +149,27 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The 6.3b
+> **Current accepted production (verified by the protected workflow's own gates).** The app-drawer
+> release `5fbd91c39c20895e454ced6c83a24d8a934861f0` (PRs #249/#250/#251/#252 — the 8 West IT 365 app
+> drawer, the ratified Phase 6 completion boundary, and two backlog entries) advanced production on
+> 2026-08-07: `AUDIT OK`, then `DEPLOY OK`, receiver backup `20260807T033342Z`, `migration=none`,
+> `config.php` untouched, no rollback. **Verified by EXECUTING the deployed drawer on the production
+> PHP** — it renders the nine-square waffle, shows the honest sign-in prompt when there is no suite
+> token, and leaks no app list; zero PHP fatals and zero HTTP 500s afterwards. **The next production
+> deployment must therefore use
+> `expected_current_sha=5fbd91c39c20895e454ced6c83a24d8a934861f0`.**
+>
+> **Deployed after a multi-hour GitHub Actions major outage.** During the outage the deploy gate
+> correctly refused to proceed (it requires green push CI, and CI could not run). That is the gate
+> working as designed — the merged work simply waited.
+>
+> Superseded: the 6.3b
 > compliance-evidence-pack release `530bfa55f0fc2b73fd8e66c15dddcf56f22c72ba` (PRs #243/#246/#247)
 > advanced production on 2026-08-06: `AUDIT OK` run `31089197534`, `DEPLOY OK`, receiver backup
 > `20260806T092927Z`, `migration=none`, `config.php` untouched, no rollback. **Verified by EXECUTING
 > the new shared signal gatherer against real production data after the deploy** — not by the
-> workflow's `DEPLOY OK` alone (see the incident note). **The next production deployment must
-> therefore use `expected_current_sha=530bfa55f0fc2b73fd8e66c15dddcf56f22c72ba`.**
+> workflow's `DEPLOY OK` alone (see the incident note). It was the `expected_current_sha` for that
+> round only; the current value is the one recorded at the top of this section.
 >
 > **Gate behaviour worth recording: a truncated-SHA dispatch was correctly REFUSED** (run
 > `31089187673`, `expected_sha=530bfa55`). The fail-closed exact-40-hex check did its job; this is the
