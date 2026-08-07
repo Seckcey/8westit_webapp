@@ -181,9 +181,18 @@ function suite_sso_refresh_claims(): void
     $_SESSION['suite_theme'] = in_array($claims['8west:theme'] ?? '', ['dark', 'light', 'system'], true)
         ? $claims['8west:theme'] : 'system';
     $_SESSION['suite_avatar'] = is_string($claims['8west:avatar'] ?? null) ? $claims['8west:avatar'] : null;
-    $email = (string)($claims['email'] ?? '');
-    $local = strstr($email, '@', true);
-    $_SESSION['suite_avatar_username'] = $local === false ? '' : mb_strtolower($local);
+    // WHOSE avatar this is, keyed on the IMMUTABLE suite subject (`sub`, e.g. "t1u1") — the same
+    // value users.suite_subject stores and that SSO already maps identities on.
+    //
+    // This replaced an email-local-part check (`suite_avatar_username`) compared against the Milepost
+    // USERNAME. That only matched when a person's Milepost username happened to equal their 8 West ID
+    // email prefix — for the founder, "seckcey" vs "frank" — so the avatar silently fell back to a
+    // letter. The intent was right (never show one person's photo to another); the key was wrong.
+    // `sub` is the identifier both sides already agree on, and it does not drift when an email changes.
+    $_SESSION['suite_subject'] = is_string($claims['sub'] ?? null) ? $claims['sub'] : null;
+    // Retired, but cleared rather than left behind: a stale value would otherwise sit in live sessions
+    // long after the code stopped writing it.
+    unset($_SESSION['suite_avatar_username']);
 }
 
 /** Redirect to login if not authenticated. Returns the user row otherwise. */
