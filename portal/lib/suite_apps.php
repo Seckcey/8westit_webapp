@@ -46,11 +46,13 @@ function suite_app_registry(): array
             'name' => 'Milepost',
             'url'  => 'https://support.8westit.com',
             'desc' => 'Client operations & remote management',
+            'logo' => 'milepost.svg',
         ],
         'safeharbor' => [
             'name' => 'Safeharbor',
             'url'  => 'https://safeharbor.8westit.com',
             'desc' => 'Ticketing & helpdesk for MSPs',
+            'logo' => 'safeharbor.svg',
         ],
         'coastmark' => [
             'name' => 'Coastmark',
@@ -58,12 +60,14 @@ function suite_app_registry(): array
             // unauthenticated visitor to the Microsoft sign-in page.
             'url'  => 'https://coastmark.8westit.com/auth/suite',
             'desc' => 'Billing & accounting for MSPs',
+            'logo' => 'coastmark.png',
         ],
         'missioncontrol' => [
             'name' => 'Mission Control',
             // Customer-facing product. Its /auth/suite is the token-reading entry point.
             'url'  => 'https://mc.8westit.com/auth/suite',
             'desc' => 'Customer portal & subscription management',
+            'logo' => 'missioncontrol.png',
         ],
         'coastline_control_panel' => [
             'name' => '8 West IT 365 Control Panel',
@@ -71,6 +75,7 @@ function suite_app_registry(): array
             // instead of relying on the .8westit.com cookie.
             'url'  => 'https://cp.8westit.com/auth/login',
             'desc' => 'Tenant-isolated server monitoring and advisory operations',
+            'logo' => 'coastline_control_panel.svg',
         ],
     ];
 }
@@ -132,6 +137,9 @@ function suite_apps_drawer($hasSuiteSession, $productsClaim, array $registry): a
             'name' => (string)($entry['name'] ?? $key),
             'url'  => (string)($entry['url'] ?? ''),
             'desc' => (string)($entry['desc'] ?? ''),
+            // Local filename only — never a URL. The drawer prefixes the app's own asset path, so a
+            // registry entry can never point the browser at another origin (the CSP is img-src 'self').
+            'logo' => (string)($entry['logo'] ?? ''),
         ];
     }
 

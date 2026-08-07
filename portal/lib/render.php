@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260806a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260807a');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -198,7 +198,19 @@ function mp_app_drawer(): void
             <?php foreach ($drawer['apps'] as $app): ?>
               <a class="app-drawer-item" href="<?= e($app['url']) ?>" target="_blank" rel="noopener noreferrer"
                  title="<?= e($app['desc']) ?>">
-                <span class="app-drawer-mark" aria-hidden="true"><?= e(suite_app_initial($app['name'])) ?></span>
+                <?php if (($app['logo'] ?? '') !== ''): ?>
+                  <?php /* SAME-ORIGIN ONLY: the registry stores a bare FILENAME and the path is built
+                           here, so a registry entry can never aim the browser at another host. The CSP
+                           is img-src 'self', so a cross-origin logo would be blocked anyway — and would
+                           leak a request to that host on every page load. Falls back to the letter mark
+                           if the file is ever missing. */ ?>
+                  <img class="app-drawer-mark" src="assets/img/brand/products/<?= e($app['logo']) ?>?v=<?= MP_ASSET_VER ?>"
+                       alt="" width="34" height="34" loading="lazy"
+                       onerror="this.style.display='none';this.nextElementSibling.style.display='grid';">
+                  <span class="app-drawer-mark" aria-hidden="true" style="display:none"><?= e(suite_app_initial($app['name'])) ?></span>
+                <?php else: ?>
+                  <span class="app-drawer-mark" aria-hidden="true"><?= e(suite_app_initial($app['name'])) ?></span>
+                <?php endif; ?>
                 <span class="app-drawer-name"><?= e($app['name']) ?></span>
               </a>
             <?php endforeach; ?>
