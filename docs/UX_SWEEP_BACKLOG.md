@@ -308,3 +308,22 @@ every interval it documents.
 **Severity:** (b) is the serious one — it can silently disable a live security sensor. (a) is data
 loss on a policy record. (c) is discoverability. All three are presentation-layer fixes; none needs a
 schema or validator change, and the strict server-side validation stays exactly as it is.
+
+## 14. App-drawer logos need light/dark variants (founder note 2026-08-07)
+
+The drawer tiles render each product's real logo, self-hosted. But a single artwork file cannot suit
+both themes: a logo drawn for a light background disappears (or halos) on the dark theme, and vice
+versa. The current mitigation is a white tile behind every logo, which keeps them legible but looks
+like a patch — white squares on a dark sidebar.
+
+**Founder's words:** *"They should use dark background logos for dark backgrounds and light
+background logos for light background environments."* Recorded as a real point, deprioritised by him
+in the same breath ("but whatever") — so it is a backlog item, not a defect.
+
+**Shape of the fix:** carry two filenames per registry entry (e.g. `logo_light` / `logo_dark`) and
+pick with the theme already on `<html data-theme>`, or use a `<picture>` with a
+`prefers-color-scheme` source. Either way the assets must be **self-hosted** — the CSP is
+`img-src 'self'`, and the guard pins same-origin logos.
+
+**Blocked on artwork, not code.** 8 West ID ships one mark per product; someone has to produce the
+second variant (or a mono/knockout version that works on both). Until then the white tile stands.

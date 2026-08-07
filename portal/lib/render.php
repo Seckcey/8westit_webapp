@@ -293,7 +293,13 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <?php endif; ?>
     <?php if ($u): ?>
       <?php mp_app_drawer(); ?>
-      <a class="who" href="account.php" title="My account"><?php if (!empty($_SESSION['suite_avatar']) && mb_strtolower((string)$u['username']) === ($_SESSION['suite_avatar_username'] ?? '')): ?><img class="who-avatar" style="object-fit:cover;" src="<?= e($_SESSION['suite_avatar']) ?>" alt=""><?php else: ?><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><?php endif; ?><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
+      <?php /* The avatar shows ONLY when the suite session's immutable subject matches THIS user's
+               stored suite_subject — so one person's photo can never appear for another. Both must be
+               non-empty; a local login (no subject) or an unmapped user falls back to the letter mark.
+               Previously keyed on the email local-part vs the Milepost username, which only matched by
+               coincidence and silently hid the founder's own avatar. */ ?>
+      <?php $mpSubj = (string)($_SESSION['suite_subject'] ?? ''); $mpUserSubj = (string)($u['suite_subject'] ?? ''); ?>
+      <a class="who" href="account.php" title="My account"><?php if (!empty($_SESSION['suite_avatar']) && $mpSubj !== '' && $mpSubj === $mpUserSubj): ?><img class="who-avatar" style="object-fit:cover;" src="<?= e($_SESSION['suite_avatar']) ?>" alt=""><?php else: ?><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><?php endif; ?><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
       <a class="btn-ghost nav-signout" href="logout.php">Sign out</a>
     <?php endif; ?>
   </nav>
