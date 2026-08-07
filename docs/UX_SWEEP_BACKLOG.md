@@ -327,3 +327,34 @@ pick with the theme already on `<html data-theme>`, or use a `<picture>` with a
 
 **Blocked on artwork, not code.** 8 West ID ships one mark per product; someone has to produce the
 second variant (or a mono/knockout version that works on both). Until then the white tile stands.
+
+## 15. Serve the suite avatar from THIS origin, so it can actually display
+
+**Why the avatar is a letter today.** 8 West ID serves avatars from `https://id.8westit.com/uploads/
+avatars/<n>.png`. Milepost's CSP is `img-src 'self' data:`, so the browser **refuses to load it** — the
+topbar rendered a broken-image box, which is worse than the letter mark it replaced. The renderer now
+requires the avatar URL to be same-origin and falls back to the letter otherwise; correct and honest,
+but it means the photo never shows.
+
+**Two ways to fix it, and the first one is wrong:**
+
+1. ~~Add `id.8westit.com` to `img-src`.~~ Weakens the CSP for every page, and hands another host a
+   request on every page load. Rejected.
+2. **Serve it from Milepost.** A session-authed endpoint fetches the avatar for the CURRENT user's
+   suite subject **server-side** (server-to-server, not CSP-bound), caches it on disk, and serves it
+   same-origin. The renderer's existing same-origin check then passes unchanged.
+
+**Design notes for whoever builds it:**
+- **Resize it.** The founder's avatar is **1,062,889 bytes** — over 1 MB for a 26-pixel circle. Cache
+  a small square (64px is ample); never proxy the original.
+- **Key the cache on the suite subject**, not the username, matching how the renderer decides whose
+  avatar it is.
+- **Fetch only from the configured 8 West ID issuer** — never a URL taken from a claim verbatim, or
+  the portal becomes a request forwarder for whatever a token says.
+- **Fail to the letter mark**, never to a broken image: a fetch failure, a non-image response, or an
+  oversized body must all degrade to the existing fallback.
+- This adds an **outbound HTTP path** to the portal. That is not unprecedented (AI providers, Graph
+  mail) but it deserves its own review rather than being slipped in with a UI tweak.
+
+**Related:** backlog 14 (light/dark product logos) has the same shape — self-host, do not weaken the
+CSP.
