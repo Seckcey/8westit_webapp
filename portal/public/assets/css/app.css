@@ -90,16 +90,30 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--surface-
   text-align:center;text-decoration:none}
 .topnav .app-drawer-item:hover,.topnav .app-drawer-item:focus-visible{
   color:var(--ink);background:var(--surface-hover);outline:none;text-decoration:none}
-.app-drawer-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;
-  background:var(--navy-900);color:#fff;font-size:.95rem;font-weight:700}
+.app-drawer-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;
+  background:var(--navy-900);color:#fff;font-size:.95rem;font-weight:700;flex:0 0 auto}
+/* Real product logos are self-hosted (CSP is img-src 'self'). object-fit keeps non-square marks
+   from distorting; the background stays for letter fallbacks only. */
+img.app-drawer-mark{background:#fff;object-fit:contain;padding:3px}
 .app-drawer-name{min-width:0;overflow-wrap:anywhere}
 .app-drawer-note{margin:0;color:var(--slate);font-size:.8rem;line-height:1.45}
 .topnav .app-drawer-link{display:inline-block;margin-top:10px;color:var(--blue);font-size:.8rem;font-weight:600}
-@media (max-width:900px){
-  /* The topnav collapses into a stacked menu on small screens; the panel follows the flow there
-     rather than floating off-canvas. */
+@media (max-width:780px){
+  /* Mobile: the topnav collapses into a stacked menu, so the panel follows the flow rather than
+     floating off-canvas. */
   .app-drawer{width:100%}
   .app-drawer-panel{position:static;width:auto;margin-top:8px}
+}
+@media (min-width:781px){
+  /* DESKTOP SHELL (Phase 5.3): the same DOM becomes a 246px sidebar — `.topbar` is sticky, full
+     height, and `overflow-y:auto`. An absolutely-positioned child of a scrolling container is
+     CLIPPED by it, which is exactly what cut the panel off at the bottom of the rail. `fixed` takes
+     the panel out of that scroll context so it flies out BESIDE the sidebar, Office-style, and can
+     use the viewport's full height. `--mp-sidebar-w` is the resizable rail width the shell sets. */
+  .app-drawer{width:100%}
+  .app-drawer-btn{width:100%;justify-items:center}
+  .app-drawer-panel{position:fixed;left:calc(var(--mp-sidebar-w,246px) + 12px);bottom:16px;
+    top:auto;right:auto;width:320px;max-height:calc(100vh - 32px);overflow-y:auto}
 }
 
 .row-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
