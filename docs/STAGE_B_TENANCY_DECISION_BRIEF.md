@@ -135,6 +135,13 @@ drills, PR'd, guarded, DEFAULT-OFF.
   doc's read of the market).
 - **SR** Formal security review + adversarial drills **before any second real tenant** on the pool.
 
+> **⚠️ T2's TRIGGER IS SUPERSEDED (2026-08-07).** The founder directed the Model 3 pool build to
+> start for a DIFFERENT reason than T2 anticipated: not sales volume, but **product conformance** —
+> every other 8 West IT 365 app already lives in the suite's tenancy model and Milepost is the last
+> one outside it. T1, T3 and T5 stand unchanged; T4 (the instance-per-tenant selling runbook) is moot
+> if the pool lands first. The rollout plan is
+> [`PHASE_7_MULTITENANCY_ROLLOUT_PLAN.md`](PHASE_7_MULTITENANCY_ROLLOUT_PLAN.md).
+
 ## 6. Founder decision asks — RULED 2026-08-05
 
 **Founder ruling (Frankie, 2026-08-05, verbatim): "Lets do 4 and just prepare for the change
