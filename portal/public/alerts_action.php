@@ -7,6 +7,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';    // current_user()/csrf_check() live here (alerts.php alone does NOT pull them in)
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/alerts.php';
 enforce_https();
 $user = current_user();
@@ -41,7 +42,7 @@ if ($action === 'rule_delete') {
     // allowed_tools, metrics_interval_s, …). Only act on a policy that actually carries alert
     // thresholds, and if it ALSO carries operational keys, strip just the thresholds rather than
     // deleting the whole row (which would silently change fleet-wide policy resolution).
-    $sel = db()->prepare('SELECT doc_json FROM policies WHERE id=?');
+    $sel = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id=?');
     $sel->execute([$pid]);
     $cur = $sel->fetchColumn();
     if ($cur === false) json_err('Not found', 404);
@@ -49,9 +50,9 @@ if ($action === 'rule_delete') {
     if (!is_array($doc) || !isset($doc['thresholds'])) json_err('Not an alert rule', 400);
     unset($doc['thresholds']);
     if ($doc === []) {
-        db()->prepare('DELETE FROM policies WHERE id=?')->execute([$pid]);   // cascade removes the assignment
+        tenant_prepare(db(), 'DELETE FROM policies WHERE id=?')->execute([$pid]);   // cascade removes the assignment
     } else {
-        db()->prepare('UPDATE policies SET doc_json=? WHERE id=?')
+        tenant_prepare(db(), 'UPDATE policies SET doc_json=? WHERE id=?')
             ->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid]);
     }
     audit($uid, null, 'alert_rule_delete', 'policy#' . $pid);
@@ -102,10 +103,10 @@ if ($action === 'mw_save') {
 
     $id = (int)($_POST['id'] ?? 0);
     if ($id > 0) {
-        db()->prepare('UPDATE maintenance_windows SET name=?, scope_type=?, scope_id=?, starts_at=?, ends_at=?, recurrence=?, is_enabled=? WHERE id=?')
+        tenant_prepare(db(), 'UPDATE maintenance_windows SET name=?, scope_type=?, scope_id=?, starts_at=?, ends_at=?, recurrence=?, is_enabled=? WHERE id=?')
             ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $id]);
     } else {
-        db()->prepare('INSERT INTO maintenance_windows (name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?)')
+        tenant_prepare(db(), 'INSERT INTO maintenance_windows (name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?)')
             ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid]);
         $id = (int)db()->lastInsertId();
     }
@@ -117,7 +118,7 @@ if ($action === 'mw_delete') {
     if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);   // maintenance windows are admin-managed
     $id = (int)($_POST['id'] ?? 0);
     if ($id <= 0) json_err('id required', 400);
-    db()->prepare('DELETE FROM maintenance_windows WHERE id=?')->execute([$id]);
+    tenant_prepare(db(), 'DELETE FROM maintenance_windows WHERE id=?')->execute([$id]);
     audit($uid, null, 'maint_window_delete', 'mw#' . $id);
     json_out(['ok' => true]);
 }

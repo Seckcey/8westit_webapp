@@ -24,6 +24,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/activity_events.php';
 enforce_https();
 
@@ -60,8 +61,7 @@ $events = [];
 /* ── Source 1: jobs (rank 40). Quick actions fold in via tool_actions.display_name. ── */
 try {
     [$bw, $bp] = tl_boundary('j.created_at', 'j.id', $cursor, MP_EVENT_RANK['jobs']);
-    $q = db()->prepare(
-        "SELECT j.id, j.job_type, j.status, j.exit_code, j.created_at, j.created_by,
+    $q = tenant_prepare(db(), "SELECT j.id, j.job_type, j.status, j.exit_code, j.created_at, j.created_by,
                 j.tool_action_id, t.display_name AS action_name, u.username AS au, u.full_name AS an
            FROM jobs j
            LEFT JOIN tool_actions t ON t.id = j.tool_action_id
@@ -88,8 +88,7 @@ try {
 /* ── Source 3: automation_runs (rank 20) — self-healing. ── */
 try {
     [$bw, $bp] = tl_boundary('ar.created_at', 'ar.id', $cursor, MP_EVENT_RANK['automation']);
-    $q = db()->prepare(
-        "SELECT ar.id, ar.alert_id, ar.job_id, ar.created_at, am.name AS aname
+    $q = tenant_prepare(db(), "SELECT ar.id, ar.alert_id, ar.job_id, ar.created_at, am.name AS aname
            FROM automation_runs ar LEFT JOIN automations am ON am.id = ar.automation_id
           WHERE ar.agent_id = ?$bw
           ORDER BY ar.created_at DESC, ar.id DESC LIMIT $fetch"
@@ -103,8 +102,7 @@ try {
     $keep = MP_EVENT_AUDIT_KEEP;
     $in   = implode(',', array_fill(0, count($keep), '?'));
     [$bw, $bp] = tl_boundary('a.created_at', 'a.id', $cursor, MP_EVENT_RANK['audit']);
-    $q = db()->prepare(
-        "SELECT a.id, a.action, a.detail, a.created_at, a.user_id, u.username AS au, u.full_name AS an
+    $q = tenant_prepare(db(), "SELECT a.id, a.action, a.detail, a.created_at, a.user_id, u.username AS au, u.full_name AS an
            FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
           WHERE a.agent_id = ? AND a.action IN ($in)$bw
           ORDER BY a.created_at DESC, a.id DESC LIMIT $fetch"

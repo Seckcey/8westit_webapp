@@ -17,6 +17,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/lan.php';
 require_once __DIR__ . '/../lib/lan_deploy.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
@@ -195,8 +196,7 @@ foreach ($agents as $a) {
 
 $tree = [];      // clientName => [ "a.b.c" => [nodes...] ]
 if ($lanOn) {
-    $rows = db()->query(
-        'SELECT n.*, c.name AS client_name FROM lan_nodes n
+    $rows = tenant_query(db(), 'SELECT n.*, c.name AS client_name FROM lan_nodes n
            LEFT JOIN clients c ON c.id = n.client_id
           ORDER BY c.name IS NULL, c.name, n.ip'
     )->fetchAll();
@@ -212,7 +212,7 @@ $depsByClient = [];
 $credsByClient = [];
 $allClients = [];
 if ($isAdmin && $deployOn) {
-    $allClients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
+    $allClients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
     foreach (db()->query(
         'SELECT id, client_id, label, site, bundle_rustdesk, expires_at FROM enrollment_keys
          WHERE is_active = 1 ORDER BY label'

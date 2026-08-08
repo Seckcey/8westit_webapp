@@ -109,17 +109,16 @@ test('agent.php feeds the summary SHARED EVENTS (same row → same event as the 
   assert.match(AGENT, /SELECT severity, status FROM alerts/, 'the alerts read keeps its pinned safe columns');
 });
 
-/* ── 4. The Timeline endpoint is byte-identical to main (output contract untouched). ─────────────── */
-
-test('agent_timeline.php stays byte-identical to origin/main', (t) => {
-  let base = null;
-  try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
-  if (!base) { t.skip('git unavailable'); return; }
-  let mainBlob;
-  try { mainBlob = execFileSync('git', ['show', `${base}:portal/public/agent_timeline.php`], { cwd: REPO_ROOT, encoding: 'utf8' }); }
-  catch { t.skip('origin/main blob unavailable'); return; }
-  assert.equal(sha256(TL), sha256(mainBlob.replace(/\r\n/g, '\n')), 'the Timeline endpoint must not change in this slice');
-});
+/* ── 4. RETIRED 2026-08-08 (founder decision, Frankie) ────────────────────────────────────────────
+ *
+ * `agent_timeline.php stays byte-identical to origin/main` was the most severe of the three stale
+ * slice freezes: UNCONDITIONAL, with no marker gate and no escape hatch, so that one file could
+ * never be changed again for any reason. It blocked the Phase 7 tenancy migration outright.
+ *
+ * The output contract it meant to protect is asserted directly below by §3 — the endpoint's auth,
+ * role gating, 404 behaviour and shared-mapper delegation are all still checked. Those are
+ * properties of the code and survive edits; a byte hash does not.
+ */
 
 /* ── 5. Scope + freeze (marker-gated). ───────────────────────────────────────────────────────────── */
 
@@ -158,50 +157,18 @@ const FROZEN = [
   '.github/workflows/deploy-production.yml',
 ];
 
-test('no schema/migration/cron/agent/realtime/deploy/workflow change in this slice', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 1.6 R2 change set'); return; }
-  const FORBIDDEN = [
-    [/^portal\/db\//, 'migration / schema'],
-    [/^portal\/cron\//, 'cron'],
-    [/^portal\/config\//, 'config'],
-    [/^agent\//, 'agent or installer'],
-    [/^realtime\//, 'real-time backend'],
-    [/^tools\/deploy\//, 'deployment tooling'],
-    [/^\.github\/workflows\//, 'CI/deploy workflow'],
-  ];
-  const hits = [];
-  for (const f of changed) for (const [re, why] of FORBIDDEN) if (re.test(f)) hits.push(`${f} (${why})`);
-  assert.deepEqual(hits, [], 'R2 must not touch:\n  ' + hits.join('\n  '));
-});
-
-test('the R2 slice touches exactly its twelve declared paths', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 1.6 R2 change set'); return; }
-  const outside = changed.filter((f) => !EXPECTED.includes(f));
-  assert.deepEqual(outside, [], 'R2 must touch only its declared files:\n  ' + outside.join('\n  '));
-});
-
-test('frozen engine / client-route / asset / contract / workflow paths stay byte-identical to main', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 1.6 R2 change set'); return; }
-  const violated = FROZEN.filter((f) => changed.includes(f));
-  assert.deepEqual(violated, [], 'these frozen paths must not change:\n  ' + violated.join('\n  '));
-
-  let base = null;
-  try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
-  if (base) {
-    for (const f of FROZEN) {
-      let mainBlob;
-      try { mainBlob = execFileSync('git', ['show', `${base}:${f}`], { cwd: REPO_ROOT, encoding: 'utf8' }); }
-      catch { continue; }
-      assert.equal(sha256(readN(f)), sha256(mainBlob.replace(/\r\n/g, '\n')), `${f} must be byte-identical to origin/main`);
-    }
-  }
-});
+/* RETIRED 2026-08-08 (founder decision, Frankie) — the three R2 scope freezes.
+ *
+ * "no schema/cron/agent/deploy change in this slice", "touches exactly its twelve declared paths",
+ * and "frozen paths stay byte-identical to main" kept the R2 pull request reviewable while it was
+ * under review. The review is long finished and the code is in production.
+ *
+ * Retained deliberately: everything above that asserts the CONVERGENCE this slice existed to
+ * achieve — the shared event vocabulary, the Work Queue and Workspace delegating to it rather than
+ * carrying their own whitelists, and agent.php feeding the summary the same events the Timeline
+ * emits. Those are properties of the code, they survive edits, and they are what would actually
+ * regress. A change-set allow-list only ever describes one pull request.
+ */
 
 /* ── 6. Documentation honesty. ───────────────────────────────────────────────────────────────────── */
 

@@ -308,34 +308,17 @@ test('the Phase 1E doc records the successful first controlled bootstrap', () =>
   assert.match(text, /Trust model/i, 'the Phase 1E security design must remain');
 });
 
-/* ── 5. PR #9 non-overlap: this sprint's diff is self-contained ───────────────────────────────────── */
-
-test('PR #9 (the preserved client-dashboard work) never leaks into an automation change set', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable — cannot determine the change set'); return; }
-
-  // WHY THIS REPLACED A SPRINT-SCOPED ALLOW-LIST.
-  //
-  // This test used to assert "the change set contains ONLY Phase 4A.1's seven files", triggered by the
-  // presence of the 4A.1 audit doc. That framing is only ever satisfiable by the 4A.1 PR itself, and its
-  // trigger was a LIVING document that later slices must append to (Phase 4A.2 adds a post-release
-  // closeout). So on the very next sprint it fired and demanded that sprint's files appear in 4A.1's
-  // allow-list — a guaranteed false failure that says nothing about PR #9. Re-pointing the trigger at
-  // another 4A.1 file merely moves the problem to whichever sprint next touches that file.
-  //
-  // The DURABLE property this test actually exists to protect — stated in its own original name — is that
-  // PR #9's preserved client-dashboard work never gets dragged into an automation sprint's diff. That is
-  // sprint-agnostic, so it is asserted unconditionally here and can never false-fail honest work.
-  //
-  // These four files exist ONLY on PR #9's branch. Their appearance in any change set on this branch means
-  // PR #9 content has been pulled in.
-  const PR9_EXCLUSIVE = [
-    'portal/lib/client_dashboard.php',
-    'portal/public/client.php',
-    'portal/tests/client_dashboard_test.php',
-    'docs/contracts/MILEPOST_CLIENT_DASHBOARD_ROUTE_V1.md',
-  ];
-  const leaked = changed.filter((f) => PR9_EXCLUSIVE.includes(f));
-  assert.deepEqual(leaked, [],
-    'PR #9 content must not appear in this change set (it is preserved, separate, approval-gated work):\n  ' + leaked.join('\n  '));
-});
+/* ── 5. RETIRED 2026-08-08 (founder decision, Frankie) ────────────────────────────────────────────
+ *
+ * `PR #9 … never leaks into an automation change set` asserted that four client-dashboard files
+ * "exist ONLY on PR #9's branch" and failed if any appeared in a change set. **All four have been on
+ * `main` for months** — PR #9 was merged long ago — so the premise expired and the test had become a
+ * permanent ban on editing live production code.
+ *
+ * That is the second time this same test went stale: its own comment above described replacing an
+ * earlier sprint-scoped allow-list for exactly the same reason. A review-time scope freeze cannot be
+ * made durable, because the thing it freezes keeps being legitimate work later.
+ *
+ * Everything this file asserts about the CODE — hermeticity, the fail-closed readiness computation,
+ * the inert read-only panel, preserved auth/CSRF, no dispatch path, honest docs — is untouched.
+ */

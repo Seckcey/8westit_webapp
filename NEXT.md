@@ -36,14 +36,24 @@ tenant-scoped tables — not the "410 statements across 79 files" the rollout pl
 figure counted *all* SQL, including tables that inherit tenancy through `agent_id`/`client_id` and
 need no change). Twenty of the thirty files hold one or two references each.
 
-**Stage 2 in progress.** Batches 1 and 2 have landed: 16 session-authed pages moved onto the seam.
-**Ledger: 47 files / 156 calls -> 31 / 129.** The guard fails the build if the ledger and reality
+**Stage 2 in progress.** Batches 1-3 have landed: **26 session-authed pages** moved onto the seam.
+**Ledger: 47 files / 156 calls -> 22 / 80.** Every remaining entry is a cron job, service endpoint,
+unauthenticated page, or a library shared by those. The guard fails the build if the ledger and reality
 disagree in either direction, so it cannot rot into a permanent allowlist.
 
-**What is left is the harder half.** The remaining 30 files include cron jobs, service endpoints and
-unauthenticated pages (enrollment, password reset, first-run setup). None of them has a session, so
-`tenant_current()` returns null and the seam correctly REFUSES — migrating them naively would break
-production immediately. They need an explicit tenant binding, which is its own design slice.
+**What is left is the harder half, and it is now designed.**
+[`docs/PHASE_7_T1_TENANT_BINDING_DESIGN.md`](docs/PHASE_7_T1_TENANT_BINDING_DESIGN.md) covers the 22
+remaining files: cron, service endpoints, unauthenticated pages, and login. None has a session, so
+the seam correctly refuses them today. The mechanism is `tenant_bind()` — an explicit, local,
+never-widening scope the seam accepts.
+
+Order: (1) `tenant_bind()` itself, (2) service endpoints — safest, tenant derived from a
+cryptographically authenticated device, (3) cron — a loop of length one today, (4) the resolver reads
+that must find a tenant before one is known, (5) login.
+
+**One founder decision blocks step 5:** when two MSPs both have a technician called `admin`, what
+does that username mean? Recommendation in §6 — a subdomain per tenant. `lib/auth.php` stays on the
+ledger until that is answered.
 
 #### Original T-1 scope, for reference
 **Code. The largest piece of this phase, and the one worth doing first.** Authorised alongside T-0.

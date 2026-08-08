@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/installer_delivery.php';
 enforce_https();
 $user = require_login();
@@ -42,11 +43,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $newClient = trim((string)($_POST['new_client'] ?? ''));
         if ($newClient !== '') {
             try {
-                db()->prepare('INSERT INTO clients (name) VALUES (?)')->execute([$newClient]);
+                tenant_prepare(db(), 'INSERT INTO clients (name) VALUES (?)')->execute([$newClient]);
                 $clientId = (int)db()->lastInsertId();
             } catch (PDOException $e) {
                 // Name exists — reuse it.
-                $s = db()->prepare('SELECT id FROM clients WHERE name = ?');
+                $s = tenant_prepare(db(), 'SELECT id FROM clients WHERE name = ?');
                 $s->execute([$newClient]);
                 $clientId = (int)$s->fetchColumn();
             }
@@ -106,9 +107,8 @@ if ($newKeyId > 0) {
 }
 $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 
-$clients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
-$keys = db()->query(
-    'SELECT k.*, c.name AS client_name FROM enrollment_keys k
+$clients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
+$keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_keys k
        LEFT JOIN clients c ON c.id = k.client_id
       ORDER BY k.is_active DESC, k.created_at DESC'
 )->fetchAll();
