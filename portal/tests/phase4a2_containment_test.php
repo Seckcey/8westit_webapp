@@ -288,6 +288,29 @@ $FIXTURE_CONFIG(['scheduled_enabled' => true]);
 t('control: gate ON reaches the database (fails on the unreachable fixture DB)', $rcOn !== 0);
 t('control: gate ON does NOT print the OFF line',    stripos($outOn, 'scheduled scripts are OFF') === false);
 
+/* ── Never queue a job at a device that cannot run it ──────────────────────────
+ * Measured 2026-08-08: agent 9 (a Mac) held 32 PowerShell jobs queued since 2026-07-30 that it will
+ * never claim. Five of the six enabled schedules are `global` scope, and schedule_scope_agents()
+ * returned every non-archived agent — including the Mac, which by design has no execution surface
+ * at all (no jobs, no remote-in; that is Phase 7 slice 7.2). The jobs sit forever, grow daily, and
+ * make queue depth lie. */
+
+$win = ['id' => 2, 'os_name' => 'Microsoft Windows 11 Pro'];
+$srv = ['id' => 10, 'os_name' => 'Microsoft Windows Server 2016 Standard'];
+$mac = ['id' => 9, 'os_name' => 'macOS'];
+
+t('windows agents are eligible for powershell', schedule_eligible_agents([$win, $srv], 'powershell') === [2, 10]);
+t('a mac is never eligible for powershell', schedule_eligible_agents([$mac], 'powershell') === []);
+t('a mac is filtered out of a mixed fleet', schedule_eligible_agents([$win, $mac, $srv], 'powershell') === [2, 10]);
+t('a mac is not eligible for cmd either', schedule_eligible_agents([$mac], 'cmd') === []);
+// The rule is "no execution surface", not "powershell specifically" — a Mac runs NO jobs today, so
+// inventing a language it might accept would queue work nothing claims.
+t('a mac is not eligible for any language', schedule_eligible_agents([$mac], 'bash') === []);
+t('an unknown OS is still eligible (only Macs are known to have no surface)',
+    schedule_eligible_agents([['id' => 5, 'os_name' => '']], 'powershell') === [5]);
+t('an empty fleet yields nothing', schedule_eligible_agents([], 'powershell') === []);
+t('the os test is case-insensitive', schedule_eligible_agents([['id' => 9, 'os_name' => 'MACOS 15']], 'powershell') === []);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 4A.2 CONTAINMENT TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 4A.2 CONTAINMENT TESTS PASSED: all $PASS checks passed.\n";

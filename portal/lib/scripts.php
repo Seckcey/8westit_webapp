@@ -282,18 +282,49 @@ function schedules_list(): array
 }
 
 /** Non-archived agent ids in a schedule's scope (global/client/site/group/device). */
+/**
+ * Which of these agents can actually EXECUTE this script language. PURE.
+ *
+ * WHY. Measured 2026-08-08: agent 9 (a Mac) held 32 PowerShell jobs queued since 2026-07-30 that it
+ * will never claim. Five of the six enabled schedules are `global` scope, and the scope resolver
+ * returned every non-archived agent — including the Mac, which by design has NO execution surface at
+ * all (no jobs, no remote-in; that is Phase 7 slice 7.2). Queueing work at a device that cannot
+ * claim it is not harmless: the rows accumulate forever and make queue depth lie about what is
+ * actually pending.
+ *
+ * The rule is deliberately "no execution surface", not "PowerShell specifically" — a Mac runs no job
+ * of any kind today, so filtering by language would invent a capability it does not have. When slice
+ * 7.2 gives the Mac agent an execution surface, this is the one place that changes.
+ *
+ * Only Macs are excluded: an unknown or empty os_name stays eligible, because the honest default for
+ * "I do not recognise this" is to leave existing behaviour alone rather than silently stop
+ * dispatching to it.
+ */
+function schedule_eligible_agents(array $agentRows, string $language): array
+{
+    $out = [];
+    foreach ($agentRows as $r) {
+        if (!is_array($r)) continue;
+        if (stripos((string)($r['os_name'] ?? ''), 'mac') !== false) continue;
+        $id = (int)($r['id'] ?? 0);
+        if ($id > 0) $out[] = $id;
+    }
+    return $out;
+}
+
 function schedule_scope_agents(string $type, ?int $id): array
 {
     if ($type === 'global') {
-        $rows = db()->query('SELECT id FROM agents WHERE is_archived=0')->fetchAll();
+        $rows = db()->query('SELECT id, os_name FROM agents WHERE is_archived=0')->fetchAll();
     } else {
         $col = ['client' => 'client_id', 'site' => 'site_id', 'group' => 'group_id', 'device' => 'id'][$type] ?? null;
         if ($col === null || $id === null) return [];
-        $st = db()->prepare("SELECT id FROM agents WHERE is_archived=0 AND $col = ?");
+        $st = db()->prepare("SELECT id, os_name FROM agents WHERE is_archived=0 AND $col = ?");
         $st->execute([$id]);
         $rows = $st->fetchAll();
     }
-    return array_map(static fn($r) => (int)$r['id'], $rows);
+    // A device that cannot run the job never gets one queued at it.
+    return schedule_eligible_agents($rows, 'powershell');
 }
 
 /**
