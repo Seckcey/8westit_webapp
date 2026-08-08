@@ -258,17 +258,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } else {
             $invJ = db()->prepare('SELECT data_json FROM inventory WHERE agent_id = ?');
             $invJ->execute([$id]);
-            $mac = lan_agent_mac($agent, json_decode((string)($invJ->fetchColumn() ?: ''), true));
-            if ($mac === '') {
-                $_SESSION['mp_flash'] = ['err', 'Cannot wake — no MAC address on record for this computer yet (needs one inventory report).'];
+            $clientId = $agent['client_id'] !== null ? (int)$agent['client_id'] : null;
+            // An offline computer is exactly the one least likely to have reported a local_ip, so
+            // both its address and its MAC fall back to what a neighbouring agent DISCOVERED.
+            $node   = lan_agent_node($agent, lan_nodes_for_client(db(), $clientId));
+            $target = lan_wake_target($agent, $node,
+                lan_agent_mac($agent, json_decode((string)($invJ->fetchColumn() ?: ''), true)));
+            if ($target['mac'] === '') {
+                $_SESSION['mp_flash'] = ['err', 'Cannot wake — no MAC address on record for this computer yet (needs one inventory report, or one LAN scan that sees it).'];
+            } elseif ($target['ip'] === '') {
+                // Distinct from "nobody to send it": we do not know which network to broadcast on.
+                $_SESSION['mp_flash'] = ['err', 'Cannot wake — no network address on record for this computer, so Milepost cannot tell which network to broadcast on.'];
             } else {
-                $sender = lan_wol_sender_for(db(),
-                    $agent['client_id'] !== null ? (int)$agent['client_id'] : null, (string)$agent['local_ip']);
+                $sender = lan_wol_sender_for(db(), $clientId, $target['ip']);
                 if ($sender === null) {
-                    $_SESSION['mp_flash'] = ['err', 'No online Milepost agent on ' . lan_subnet24((string)$agent['local_ip']) . '.0/24 to broadcast the wake packet.'];
+                    $_SESSION['mp_flash'] = ['err', 'No online Milepost agent on ' . lan_subnet24($target['ip']) . '.0/24 to broadcast the wake packet.'];
                 } else {
-                    $jid = mp_job_insert(db(), (int)$sender['id'], (int)$user['id'], 'wol_send', $mac);
-                    audit((int)$user['id'], (int)$sender['id'], 'wol_send', 'mac=' . $mac . ' for_agent#' . $id . ' job#' . $jid);
+                    $jid = mp_job_insert(db(), (int)$sender['id'], (int)$user['id'], 'wol_send', $target['mac']);
+                    audit((int)$user['id'], (int)$sender['id'], 'wol_send', 'mac=' . $target['mac'] . ' for_agent#' . $id . ' job#' . $jid);
                     $_SESSION['mp_flash'] = ['ok', 'Wake packet queued for this computer via ' . ($sender['hostname'] ?: ('agent #' . $sender['id'])) . '.'];
                 }
             }
@@ -412,14 +419,21 @@ $liveStale  = ($liveSrc === 'snapshot' && $liveAge !== null && $liveAge > $stale
 $online = agent_is_online($agent);
 $csrf = csrf_token();
 
-// Wake-on-LAN readiness for the page-head button (offline devices only): MAC from the agent's
-// reported NIC inventory; sender = an online job-capable agent on the same client + /24.
+// Wake-on-LAN readiness for the page-head button (offline devices only): address + MAC from the
+// agent's own report where it has one, else from what a neighbouring agent discovered (see
+// lan_wake_target); sender = an online job-capable agent on the same client + /24. The button must
+// resolve exactly what the POST handler resolves, or it offers a wake that then refuses itself.
 $wolMac = ''; $wolSender = null;
 if (!$online && lan_enabled()) {
-    $wolMac = lan_agent_mac($agent, $inventory);
-    if ($wolMac !== '') {
-        $wolSender = lan_wol_sender_for(db(),
-            $agent['client_id'] !== null ? (int)$agent['client_id'] : null, (string)$agent['local_ip']);
+    $clientIdForWol = $agent['client_id'] !== null ? (int)$agent['client_id'] : null;
+    $wolTarget = lan_wake_target(
+        $agent,
+        lan_agent_node($agent, lan_nodes_for_client(db(), $clientIdForWol)),
+        lan_agent_mac($agent, $inventory)
+    );
+    $wolMac = $wolTarget['mac'];
+    if ($wolMac !== '' && $wolTarget['ip'] !== '') {
+        $wolSender = lan_wol_sender_for(db(), $clientIdForWol, $wolTarget['ip']);
     }
 }
 
