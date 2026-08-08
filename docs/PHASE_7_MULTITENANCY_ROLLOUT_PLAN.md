@@ -1,6 +1,8 @@
 # Milepost multi-tenancy — rollout plan (8 West IT 365 conformance)
 
-**Status: PLAN — proposed 2026-08-07 at founder request, awaiting ratification.** Nothing here is
+**Status: RATIFIED (Frankie, 2026-08-08) — T2's trigger is overridden and T-0 + T-1 are AUTHORISED.
+Every later slice remains its own approval, and nothing below T-1 is started by this ratification.**
+Nothing here is
 built. The measurements in §2 were taken from live production on the date shown.
 
 **Founder direction (2026-08-07, verbatim):** *"I know we decided on keeping milepost separate for
@@ -161,8 +163,29 @@ gives a real measurement of the effort before committing to the schema program.
 
 | Role | Name | Date | Decision |
 |---|---|---|---|
-| Founder | Frankie | — | *(pending)* |
+| Founder | Frankie | 2026-08-08 | **RATIFIED** — plan accepted; T2's trigger overridden; **T-0 and T-1 authorised** |
 
 Ratifying this plan overrides trigger **T2** of the Stage B brief and authorises **T-0 and T-1 only**.
 Each later slice is its own approval. No `CLAUDE.md` rule changes until the slice that makes it false
 ships in the same PR.
+
+**What the founder actually directed (2026-08-08), recorded so the reason survives the decision:**
+multi-tenancy is required *before Milepost is marketed as an MSP-ready solution*, because every other
+8 West IT 365 app is already multi-tenant ready and Milepost is the last one outside that model. The
+founder explicitly delegated **timing** to the implementer, with the expectation that this is a large
+job.
+
+**Timing call made under that delegation:** start **T-0 and T-1 now**, then stop and re-decide before
+the schema program. The reasoning is that risk and cost move in opposite directions — the enforcement
+seam is safest to build **today**, while exactly one tenant exists and a mistake has *zero* blast
+radius (a condition that will never be true again), while the cost of building it only grows as more
+queries are written against unscoped tables. T-2 (schema) is deliberately NOT started: Phases 2–5 still
+have unfinished scope that will add tables, and tables that do not exist yet cannot be ruled on.
+
+**Two dependencies the founder should not be surprised by:** ratifying this approves a **roadmap
+reordering** (the authoritative priority order runs Phases 1–9 in sequence and 2–5 are still PARTIAL —
+this pulls Phase 7 forward, which that order permits only with founder approval), and **tenancy alone
+does not unlock MSP marketing** — the Authenticode wider-rollout gate is independently CLOSED and
+blocks agents on non-8-West endpoints regardless of tenancy. Both doors must open. That is not a
+blocker for this work: it means tenancy can ship and be hardened before any real second MSP can reach
+it, which is the safe order.
