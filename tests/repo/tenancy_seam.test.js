@@ -32,20 +32,29 @@ const SEAM_FILE = 'portal/lib/tenancy.php';
 const SEAM = readN(SEAM_FILE);
 
 /** Roots scanned for raw scoped SQL. */
-const SCAN_ROOTS = ['portal/lib', 'portal/public'];
+// portal/cron ADDED 2026-08-08. The guard had never watched it: 16 raw scoped driver calls across
+// four cron scripts sat outside the closed world — in exactly the directory where tenant binding is
+// about to land. A closed world with a whole directory outside it is not closed.
+const SCAN_ROOTS = ['portal/lib', 'portal/public', 'portal/cron'];
 
 /** Files exempt from the closed world: the seam itself owns this SQL vocabulary. */
 const EXEMPT = new Set([SEAM_FILE]);
 
 /**
  * MIGRATION LEDGER — files whose RAW driver calls still reach a tenant-scoped table (see
- * rawScopedCalls). 22 files / 80 calls after stage 2 batch 3
+ * rawScopedCalls). 26 files / 96 calls: the 22/80 left after stage 2 batch 3, PLUS four cron
+ * scripts and 16 calls that were never counted because portal/cron was outside SCAN_ROOTS until
+ * 2026-08-08. That is a SCOPE EXTENSION discovering pre-existing debt, not new debt
  * (47/156 -> 37/146 -> 31/129 -> 22/80). Everything still listed is a cron job, a service endpoint,
  * an unauthenticated page, or a library shared by those — none has a session, so none can move onto
  * the seam until the tenant-binding slice lands.
  * Remove an entry in the same PR that routes that file through the seam. Do not add entries.
  */
 const LEDGER = [
+  'portal/cron/alerts_dispatch.php',
+  'portal/cron/automation_run.php',
+  'portal/cron/patch_rollout.php',
+  'portal/cron/script_dispatch.php',
   'portal/lib/ai.php',
   'portal/lib/alerts.php',
   'portal/lib/auth.php',
@@ -71,7 +80,7 @@ const LEDGER = [
 ];
 
 /** Total raw scoped driver calls across the ledger. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 80;
+const LEDGER_TOTAL_REFERENCES = 96;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {
@@ -119,7 +128,10 @@ function scopedRefsIn(text) {
  */
 function rawScopedCalls(text) {
   const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-  const call = /(?:db\(\)|\$pdo|\$db)\s*->\s*(?:query|prepare)\s*\(\s*(['"])([\s\S]*?)\1/g;
+  // Any variable receiver, not just $pdo/$db — a handle can be named anything. And exec() alongside
+  // query/prepare: exec() reaches no scoped table today, so widening costs nothing now, and cron is
+  // exactly where exec() is attractive because there is no result set to fetch.
+  const call = /(?:db\(\)|\$[A-Za-z_]\w*)\s*->\s*(?:query|prepare|exec)\s*\(\s*(['"])([\s\S]*?)\1/g;
   const hits = [];
   let m;
   while ((m = call.exec(code)) !== null) {
@@ -208,8 +220,28 @@ test('the scoped-table world matches the founder ruling', () => {
 
 /* ── 2) Fail-closed, pinned in the source so it cannot be quietly relaxed. ──────────────────────── */
 
+/**
+ * One function's CODE: its declaration through the next top-level `function `, comments stripped.
+ *
+ * Comments must go, or the slice reads prose as code. The trailing slice carries the NEXT function's
+ * docblock, and tenant_prepare's docblock quotes `db()->prepare($sql); … $st->execute($p);` as an
+ * example — which made the "tenant_query must not touch the driver" assertion fail on a sentence.
+ */
+function seamFunction(name) {
+  const i = SEAM.indexOf('function ' + name + '(');
+  assert.ok(i >= 0, `tenancy.php must define ${name}()`);
+  const next = SEAM.indexOf('\nfunction ', i + 1);
+  const raw = next < 0 ? SEAM.slice(i) : SEAM.slice(i, next);
+  return raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+}
+
 test('the seam refuses a scoped statement when no tenant resolves', () => {
-  const fn = SEAM.slice(SEAM.indexOf('function tenant_query'));
+  // ANCHORED TO tenant_prepare's OWN BODY. This assertion and the next used to slice from
+  // `function tenant_query` to the END OF FILE, so both were satisfied by text living in a
+  // DIFFERENT function: an early-return bypass added inside tenant_query() would have left every
+  // fail-closed assertion green. The gate is in tenant_prepare(); assert it there, and assert
+  // separately (below) that tenant_query() cannot reach the driver on its own.
+  const fn = seamFunction('tenant_prepare');
   assert.match(fn, /throw new TenantScopeMissing/,
     'tenant_query() must refuse when no tenant is in scope — a forgotten scope has to yield an empty '
     + 'screen, never everyone rows');
@@ -218,14 +250,24 @@ test('the seam refuses a scoped statement when no tenant resolves', () => {
 });
 
 test('the seam refuses to launder an unscoped statement', () => {
-  const fn = SEAM.slice(SEAM.indexOf('function tenant_query'));
+  const fn = seamFunction('tenant_prepare');
   assert.match(fn, /throw new TenantNotScoped/,
     'a statement touching no scoped table must be refused — the guard treats "went through the seam" '
     + 'as evidence a statement is scoped, so laundering unscoped SQL through it destroys that evidence');
 });
 
+test('tenant_query() cannot reach the driver without going through the gate', () => {
+  const fn = seamFunction('tenant_query');
+  assert.match(fn, /tenant_prepare\s*\(/,
+    'tenant_query() must delegate to tenant_prepare() — one gate, not two');
+  assert.ok(!/->\s*(?:prepare|query|exec)\s*\(/.test(fn),
+    'tenant_query() must not touch the driver itself. If it does, the gate can be bypassed by a '
+    + 'single early return, and the fail-closed assertions above — which read tenant_prepare() — '
+    + 'would not notice.');
+});
+
 test('the single-tenant fallback cannot survive into pool mode', () => {
-  const fn = SEAM.slice(SEAM.indexOf('function tenant_resolve'), SEAM.indexOf('function tenant_current'));
+  const fn = seamFunction('tenant_resolve');
   assert.match(fn, /\$mode === 'single' \? MP_SINGLE_TENANT_ID : null/,
     'in pool mode a user with no tenant is a BUG; answering MP_SINGLE_TENANT_ID would silently hand '
     + "them 8 West's data. The fallback must be conditional on single mode.");
