@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 $user = require_login();
 
@@ -16,12 +17,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Client name is required.'];
         } else {
             try {
-                db()->prepare('INSERT INTO clients (name, notes) VALUES (?,?)')->execute([$name, $notes]);
+                tenant_query(db(), 'INSERT INTO clients (name, notes) VALUES (?,?)', [$name, $notes]);
                 $_SESSION['mp_flash'] = ['ok', 'Client added.'];
             } catch (PDOException $e) { $_SESSION['mp_flash'] = ['err', 'A client with that name already exists.']; }
         }
     } elseif (($_POST['action'] ?? '') === 'delete') {
-        db()->prepare('DELETE FROM clients WHERE id=?')->execute([(int)($_POST['id'] ?? 0)]);
+        tenant_query(db(), 'DELETE FROM clients WHERE id=?', [(int)($_POST['id'] ?? 0)]);
         $_SESSION['mp_flash'] = ['ok', 'Client removed (its computers are now unassigned).'];
     }
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
@@ -29,7 +30,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
-$clients = db()->query(
+$clients = tenant_query(db(),
     'SELECT c.*, (SELECT COUNT(*) FROM agents a WHERE a.client_id=c.id AND a.is_archived=0) AS agent_count
        FROM clients c ORDER BY c.name'
 )->fetchAll();

@@ -2,6 +2,7 @@
 /** Automation — Phase 4. Increment 1: the Script library (admin-managed reusable scripts). */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/automation.php';
 require_once __DIR__ . '/../lib/automation_approval.php';   // Phase 4A.4 — version-bound approval states (display only here)
@@ -204,7 +205,7 @@ $prefillAutoMax  = 6;
 $focusRow = (string)($_GET['focus'] ?? '');
 if (preg_match('/^(schedule|automation)-[1-9]\d*$/', $focusRow) !== 1) $focusRow = '';
 $scopes    = [
-    'clients' => db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll(),
+    'clients' => tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll(),
     'sites'   => db()->query('SELECT id, name FROM sites ORDER BY name')->fetchAll(),
     'groups'  => db()->query('SELECT id, name FROM device_groups ORDER BY name')->fetchAll(),
     'agents'  => db()->query("SELECT id, COALESCE(NULLIF(display_name,''), hostname) AS name FROM agents WHERE is_archived=0 ORDER BY name")->fetchAll(),

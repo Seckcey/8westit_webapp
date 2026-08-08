@@ -16,6 +16,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/noc.php';
@@ -27,7 +28,7 @@ $user = require_login();
 // --- Gather (single-tenant fleet, same reads as the Dashboard / Work Queue). ---
 $agents = [];
 try {
-    $agents = db()->query(
+    $agents = tenant_query(db(),
         'SELECT a.id, a.hostname, a.display_name, a.client_id, a.site, a.last_seen_at, a.heartbeat_secs, a.agent_version, c.name AS client_name
            FROM agents a LEFT JOIN clients c ON c.id = a.client_id
           WHERE a.is_archived = 0

@@ -16,9 +16,9 @@
  *   - a file not on the ledger that touches a scoped table  → a NEW violation, blocked immediately;
  *   - a file on the ledger that no longer touches one       → stale debt, must be removed in the
  *     same PR that cleaned it, so the ledger cannot quietly rot into a permanent allowlist.
- * The total reference count is pinned as well, so debt cannot grow inside an already-listed file.
- * (Per-file counts are deliberately NOT pinned — that would turn every unrelated edit to these 30
- * files into a guard failure, which is how a guard gets switched off.)
+ * The total call count is pinned as well, so debt cannot grow inside an already-listed file.
+ * (Per-file counts are deliberately NOT pinned — that would turn every unrelated edit to these files
+ * into a guard failure, which is how a guard gets switched off.)
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -38,7 +38,8 @@ const SCAN_ROOTS = ['portal/lib', 'portal/public'];
 const EXEMPT = new Set([SEAM_FILE]);
 
 /**
- * MIGRATION LEDGER — files still holding raw SQL against a tenant-scoped table, frozen 2026-08-08.
+ * MIGRATION LEDGER — files whose RAW driver calls still reach a tenant-scoped table (see
+ * rawScopedCalls). 37 files / 146 calls after stage 2 batch 1, down from 47 / 156.
  * Remove an entry in the same PR that routes that file through the seam. Do not add entries.
  */
 const LEDGER = [
@@ -49,33 +50,40 @@ const LEDGER = [
   'portal/lib/automation_approval.php',
   'portal/lib/automation_rollup.php',
   'portal/lib/client_dashboard.php',
+  'portal/lib/compliance.php',
   'portal/lib/patch.php',
+  'portal/lib/policy.php',
   'portal/lib/policy_admin.php',
   'portal/lib/script_catalog.php',
   'portal/lib/scripts.php',
+  'portal/lib/software.php',
   'portal/lib/svc_notify.php',
   'portal/lib/tools.php',
+  'portal/lib/westy.php',
   'portal/lib/work_queue.php',
   'portal/public/agent.php',
+  'portal/public/agent_jobs.php',
   'portal/public/agent_timeline.php',
   'portal/public/alerts_action.php',
   'portal/public/alerts_data.php',
-  'portal/public/automation.php',
-  'portal/public/clients.php',
+  'portal/public/api/assistant_chat.php',
+  'portal/public/deploy.php',
   'portal/public/download.php',
+  'portal/public/enroll-keys.php',
+  'portal/public/mac-install.php',
   'portal/public/network.php',
-  'portal/public/palette_data.php',
   'portal/public/password_reset.php',
   'portal/public/patches_action.php',
   'portal/public/patches_data.php',
   'portal/public/policies.php',
-  'portal/public/script_catalog.php',
-  'portal/public/tools_action.php',
+  'portal/public/policy_preview.php',
+  'portal/public/setup.php',
+  'portal/public/software.php',
   'portal/public/users.php',
 ];
 
-/** Total raw scoped-SQL references across the ledger, frozen 2026-08-08. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 80;
+/** Total raw scoped driver calls across the ledger. It must never rise. */
+const LEDGER_TOTAL_REFERENCES = 146;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {
@@ -86,11 +94,50 @@ function scopedTablesFromSeam() {
 
 const SCOPED = scopedTablesFromSeam();
 
-/** Same matching rule as tenant_sql_scoped_tables(): keyword + table position, literals stripped. */
+/**
+ * Keyword + table position, over the RAW PHP source.
+ *
+ * Deliberately does NOT strip single-quoted strings — the opposite of what the runtime scanner
+ * tenant_sql_scoped_tables() does, because the two read different languages. The runtime one is
+ * handed SQL, where a quoted literal is DATA to be ignored. This one is handed PHP, where a
+ * single-quoted string is exactly where the SQL LIVES. Stripping here deleted the queries: the first
+ * version of this guard reported 80 references in 30 files when the truth was 177 in 48, and 18
+ * files were invisible to it entirely — a closed world with holes in it protects nothing.
+ *
+ * PHP COMMENTS are stripped, though — prose is not SQL, and executing SQL never lives in a comment.
+ * Without this, a file whose only hit is a docblock sentence ("resolved from tool_actions and
+ * rendered…") could never be removed from the ledger no matter how thoroughly it was migrated, and
+ * a ledger entry that cannot be paid off is the permanent allowlist this guard exists to prevent.
+ */
 function scopedRefsIn(text) {
-  const stripped = text.replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   const re = new RegExp('\\b(?:FROM|JOIN|INTO|UPDATE)\\s+`?(' + SCOPED.join('|') + ')`?\\b', 'gi');
-  return stripped.match(re) || [];
+  return code.match(re) || [];
+}
+
+/**
+ * The violations this guard actually counts: RAW driver calls whose SQL reaches a scoped table.
+ *
+ * Counting scoped-table mentions alone cannot measure migration, because routing a query through
+ * tenant_query() leaves its SQL text exactly where it was — the ledger simply never shrank. The
+ * invariant that matters is not "is this table named here" but "does this statement bypass the
+ * seam", so the unit is a `db()->query(...)` / `db()->prepare(...)` / `$pdo->prepare(...)` call
+ * whose SQL argument references a scoped table. A `tenant_query(db(), '…')` call is not a match,
+ * which is what makes migration visible.
+ *
+ * The SQL argument is the first quoted string of the call. Every scoped statement in this codebase
+ * is written that way; a query assembled from concatenated variables would slip past, which is why
+ * the seam ALSO refuses at runtime rather than trusting this scan alone.
+ */
+function rawScopedCalls(text) {
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const call = /(?:db\(\)|\$pdo|\$db)\s*->\s*(?:query|prepare)\s*\(\s*(['"])([\s\S]*?)\1/g;
+  const hits = [];
+  let m;
+  while ((m = call.exec(code)) !== null) {
+    if (scopedRefsIn(m[2]).length > 0) hits.push(m[2].slice(0, 60));
+  }
+  return hits;
 }
 
 function phpFilesUnder(rel) {
@@ -105,6 +152,46 @@ function phpFilesUnder(rel) {
   walk(rel);
   return out;
 }
+
+/* ── 0) The scanner reads PHP, not SQL. ────────────────────────────────────────────────────────── */
+
+test('the scanner finds SQL that lives inside a single-quoted PHP string', () => {
+  // THE BLIND SPOT THIS GUARD SHIPPED WITH. Copying the runtime scanner's literal-stripping into a
+  // guard that reads PHP deleted the very thing it was hunting: in PHP, SQL lives inside quotes.
+  // It reported 80 references in 30 files when there were 177 in 48.
+  const php = "db()->prepare('INSERT INTO clients (name) VALUES (?)')->execute([$n]);";
+  assert.equal(scopedRefsIn(php).length, 1,
+    'SQL inside a single-quoted PHP string must be seen — that is where nearly all of it is');
+
+  const doubleQuoted = 'db()->query("SELECT * FROM users WHERE id = 1");';
+  assert.equal(scopedRefsIn(doubleQuoted).length, 1, 'double-quoted SQL must be seen too');
+
+  const heredoc = "$sql = <<<SQL\nSELECT * FROM policies\nSQL;";
+  assert.equal(scopedRefsIn(heredoc).length, 1, 'heredoc SQL must be seen too');
+
+  // And it must still distinguish tables, or the ledger becomes noise.
+  assert.equal(scopedRefsIn("db()->query('SELECT * FROM script_dispatch_links')").length, 0,
+    'a table that is not tenant-scoped must not be counted');
+});
+
+test('migration is visible: a seam call is not a violation, a raw call is', () => {
+  // WHY THIS EXISTS. The first ledger counted scoped-table MENTIONS, so wrapping a query in
+  // tenant_query() left the SQL text in place and the ledger never moved — ten migrated files still
+  // showed as debt. A progress metric that cannot register progress is worse than none: it would
+  // have been "fixed" by deleting entries by hand, which is precisely the permanent allowlist.
+  const raw = "$r = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();";
+  const migrated = "$r = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();";
+  assert.equal(rawScopedCalls(raw).length, 1, 'a raw db() call reaching a scoped table is a violation');
+  assert.equal(rawScopedCalls(migrated).length, 0, 'the same query through the seam is not');
+
+  // Unscoped tables are never violations, however they are called.
+  assert.equal(rawScopedCalls("db()->query('SELECT * FROM agents')").length, 0,
+    'agents inherits tenancy through client_id — a raw read of it is not this guard\'s business');
+
+  // The PDO-injected pattern (mp_job_insert style) counts too — it is the same bypass.
+  assert.equal(rawScopedCalls("$pdo->prepare('UPDATE users SET is_active=? WHERE id=?')").length, 1,
+    'an injected PDO handle bypasses the seam exactly as db() does');
+});
 
 /* ── 1) The seam exists and is shaped the way the design requires. ──────────────────────────────── */
 
@@ -163,7 +250,7 @@ test('no file outside the ledger holds raw SQL against a tenant-scoped table', (
   for (const root of SCAN_ROOTS) {
     for (const rel of phpFilesUnder(root)) {
       if (EXEMPT.has(rel)) continue;
-      const refs = scopedRefsIn(readN(rel));
+      const refs = rawScopedCalls(readN(rel));
       if (refs.length === 0) continue;
       total += refs.length;
       if (!LEDGER.includes(rel)) offenders.push(`${rel} (${refs.length})`);
@@ -183,7 +270,7 @@ test('the ledger contains no stale entries', () => {
   const stale = LEDGER.filter((rel) => {
     const abs = path.join(REPO_ROOT, rel);
     if (!fs.existsSync(abs)) return true;
-    return scopedRefsIn(readN(rel)).length === 0;
+    return rawScopedCalls(readN(rel)).length === 0;
   });
   assert.deepEqual(stale, [],
     'These ledger entries no longer hold raw scoped SQL (or no longer exist). Remove them from LEDGER\n'

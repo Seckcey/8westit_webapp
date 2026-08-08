@@ -14,6 +14,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/baseline.php';
 require_once __DIR__ . '/../lib/baseline_alerts.php';   // pure parse — for the truthful alerting-status line
 
@@ -31,7 +32,7 @@ $RECENT_HOURS = 3;
 // --- Gather: the fleet (names), the 14-day hourly profile, and the recent averages. ---
 $agents = [];
 try {
-    $agents = db()->query(
+    $agents = tenant_query(db(),
         'SELECT a.id, a.hostname, a.display_name, a.client_id, c.name AS client_name
            FROM agents a LEFT JOIN clients c ON c.id = a.client_id
           WHERE a.is_archived = 0

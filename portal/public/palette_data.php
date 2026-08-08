@@ -10,6 +10,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 $u = current_user();
 if (!$u) json_err('Unauthorized', 401);
@@ -36,7 +37,7 @@ if (($u['role'] ?? '') === 'admin') {
 
 $devices = [];
 try {
-    $rows = db()->query(
+    $rows = tenant_query(db(),
         'SELECT a.id, a.hostname, a.display_name, c.name AS client_name
            FROM agents a LEFT JOIN clients c ON c.id = a.client_id
           WHERE a.is_archived = 0
