@@ -398,6 +398,29 @@ jobs:
           set -euo pipefail
           php portal/tests/compliance_pack_test.php
 
+      # LAN discovery + Wake-on-LAN: the config gate, MAC/subnet normalization, untrusted-report
+      # sanitization, and the wake resolution chain (effective address, the discovered node that IS
+      # a managed agent, wake target address+MAC precedence, and sender selection).
+      #
+      # WIRED 2026-08-08 because BOTH LAN suites were ORPHANS — neither appeared in ci.yml nor in
+      # any repo guard's execFileSync, so nothing ever ran them. lan_deploy_test.php was not merely
+      # unrun but BROKEN: it died on a fatal at its stub-PDO line, so every check after that point
+      # had never executed once. Same lesson as the 6.2 vuln_test orphan: a suite nothing runs
+      # protects nothing, and the gap is invisible from outside.
+      - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/lan_discovery_test.php
+
+      # LAN push deployment: credential envelope encryption (fail-closed on tamper/rotation), the
+      # client-match guard on stored credentials, payload build/validation, and node deployability.
+      - name: Run LAN push deployment tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/lan_deploy_test.php
+
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
     name: Windows agent build + assertion harness

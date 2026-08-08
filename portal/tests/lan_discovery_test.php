@@ -144,5 +144,88 @@ t('no usable MACs => empty', lan_agent_mac(['local_ip' => ''], ['network' => [['
 t('skips empty MAC, uses next NIC', lan_agent_mac(['local_ip' => ''],
     ['network' => [['ipv4' => '1.2.3.4', 'mac' => ''], ['ipv4' => '5.6.7.8', 'mac' => 'aabbccddee03']]]) === 'AA:BB:CC:DD:EE:03');
 
+/* ── Wake resolution when agents.local_ip is blank ──────────────────────────────
+ * Measured 2026-08-08: four of seven production agents carry an EMPTY agents.local_ip
+ * while lan_nodes holds a fresh, correct IP + MAC for the same machines. Wake then fails
+ * twice over — the target's own /24 is underivable, and the sender lookup (which matched on
+ * agents.local_ip) finds nobody, even when the online agent that DISCOVERED the target is
+ * sitting on that exact segment. Discovery data is the fallback for both. */
+
+/* lan_effective_ip: an agent's usable address — reported first, discovered second. */
+t('effective ip prefers reported local_ip',
+    lan_effective_ip(['local_ip' => '192.168.0.5', 'discovered_ip' => '10.9.9.9']) === '192.168.0.5');
+t('effective ip falls back to discovered',
+    lan_effective_ip(['local_ip' => '', 'discovered_ip' => '192.168.0.5']) === '192.168.0.5');
+t('effective ip ignores malformed local_ip',
+    lan_effective_ip(['local_ip' => 'unknown', 'discovered_ip' => '192.168.0.5']) === '192.168.0.5');
+t('effective ip ignores IPv6 local_ip',
+    lan_effective_ip(['local_ip' => 'fe80::1', 'discovered_ip' => '192.168.0.5']) === '192.168.0.5');
+t('effective ip ignores malformed discovered_ip',
+    lan_effective_ip(['local_ip' => '', 'discovered_ip' => 'nope']) === '');
+t('effective ip empty when neither is known',
+    lan_effective_ip(['local_ip' => '', 'discovered_ip' => '']) === '');
+t('effective ip tolerates missing keys', lan_effective_ip([]) === '');
+
+/* lan_agent_node: the discovered node that IS this managed agent. */
+$nodes = [
+    ['matched_agent_id' => 7,    'ip' => '192.168.0.52', 'mac' => 'BC:FC:E7:DB:7C:50', 'last_seen_at' => '2026-08-08 09:53:27'],
+    ['matched_agent_id' => 5,    'ip' => '192.168.0.54', 'mac' => 'A8:A1:59:32:C3:EF', 'last_seen_at' => '2026-08-07 21:52:35'],
+    ['matched_agent_id' => 5,    'ip' => '192.168.0.99', 'mac' => '',                  'last_seen_at' => '2026-07-31 19:53:48'],
+    ['matched_agent_id' => null, 'ip' => '192.168.0.77', 'mac' => 'AA:BB:CC:DD:EE:FF', 'last_seen_at' => '2026-08-08 09:53:27'],
+];
+$n5 = lan_agent_node(['id' => 5], $nodes);
+t('agent node found by matched_agent_id', $n5 !== null && $n5['ip'] === '192.168.0.54');
+t('agent node picks the newest of several', $n5 !== null && $n5['mac'] === 'A8:A1:59:32:C3:EF');
+t('agent node ignores other agents', (lan_agent_node(['id' => 9], $nodes)) === null);
+t('agent node ignores unmatched nodes', (lan_agent_node(['id' => 0], $nodes)) === null);
+t('agent node with no nodes at all', lan_agent_node(['id' => 5], []) === null);
+
+/* lan_wake_target: the address + MAC a wake actually needs. */
+$inv = ['network' => [['ipv4' => '192.168.0.5', 'mac' => 'D0-67-E5-EB-79-85'], ['ipv4' => '10.0.0.1', 'mac' => 'AABBCCDDEE99']]];
+$reported = lan_wake_target(['id' => 10, 'local_ip' => '192.168.0.5'], null, lan_agent_mac(['local_ip' => '192.168.0.5'], $inv));
+t('wake target uses the reported ip', $reported['ip'] === '192.168.0.5');
+t('wake target uses the inventory NIC matching local_ip', $reported['mac'] === 'D0:67:E5:EB:79:85');
+
+$discovered = lan_wake_target(['id' => 5, 'local_ip' => ''], $nodes[1], 'AA:BB:CC:DD:EE:99');
+t('wake target falls back to the discovered ip', $discovered['ip'] === '192.168.0.54');
+t('wake target prefers the MAC measured on the segment over a guessed NIC',
+    $discovered['mac'] === 'A8:A1:59:32:C3:EF');
+
+$noNodeMac = lan_wake_target(['id' => 5, 'local_ip' => ''], $nodes[2], 'AA:BB:CC:DD:EE:99');
+t('wake target keeps the inventory MAC when the node has none', $noNodeMac['mac'] === 'AA:BB:CC:DD:EE:99');
+t('wake target still takes the ip from that node', $noNodeMac['ip'] === '192.168.0.99');
+
+$nothing = lan_wake_target(['id' => 6, 'local_ip' => ''], null, '');
+t('wake target empty when nothing is known', $nothing['ip'] === '' && $nothing['mac'] === '');
+$macOnly = lan_wake_target(['id' => 6, 'local_ip' => ''], null, 'AA:BB:CC:DD:EE:99');
+t('wake target reports a MAC with no ip', $macOnly['ip'] === '' && $macOnly['mac'] === 'AA:BB:CC:DD:EE:99');
+
+/* lan_pick_wol_sender: who can actually broadcast onto that /24. */
+$always = static function (array $r): bool { return true; };
+$never  = static function (array $r): bool { return false; };
+$onlineIds = static function (array $ids): callable {
+    return static function (array $r) use ($ids): bool { return in_array((int)($r['id'] ?? 0), $ids, true); };
+};
+
+$dc1  = ['id' => 10, 'hostname' => 'RPM-DC1',  'os_name' => 'Microsoft Windows Server 2016 Standard', 'local_ip' => '',             'discovered_ip' => '192.168.0.5'];
+$win  = ['id' => 2,  'hostname' => 'DESK',     'os_name' => 'Microsoft Windows 11 Pro',               'local_ip' => '192.168.0.83', 'discovered_ip' => ''];
+$mac  = ['id' => 9,  'hostname' => 'Mac mini', 'os_name' => 'macOS',                                  'local_ip' => '192.168.0.195','discovered_ip' => ''];
+$away = ['id' => 3,  'hostname' => 'OTHER',    'os_name' => 'Microsoft Windows 11 Pro',               'local_ip' => '10.0.0.4',     'discovered_ip' => ''];
+
+$pick = lan_pick_wol_sender([$dc1], '192.168.0', $always);
+t('sender found via discovered ip when local_ip is blank', $pick !== null && (int)$pick['id'] === 10);
+t('sender ignored when its discovered ip is on another /24',
+    lan_pick_wol_sender([$away], '192.168.0', $always) === null);
+t('sender must be online', lan_pick_wol_sender([$dc1], '192.168.0', $never) === null);
+t('mac agents can never send', lan_pick_wol_sender([$mac], '192.168.0', $always) === null);
+t('mac agent skipped, windows agent chosen',
+    (lan_pick_wol_sender([$mac, $win], '192.168.0', $always)['id'] ?? 0) === 2);
+t('offline candidate skipped, online one chosen',
+    (lan_pick_wol_sender([$dc1, $win], '192.168.0', $onlineIds([2]))['id'] ?? 0) === 2);
+t('no candidates at all', lan_pick_wol_sender([], '192.168.0', $always) === null);
+t('empty subnet matches nobody', lan_pick_wol_sender([$dc1, $win], '', $always) === null);
+t('candidate with no usable address skipped',
+    lan_pick_wol_sender([['id' => 4, 'os_name' => 'Microsoft Windows 11 Pro', 'local_ip' => '', 'discovered_ip' => '']], '192.168.0', $always) === null);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

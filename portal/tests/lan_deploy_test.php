@@ -111,7 +111,10 @@ t('key is deterministic per secret', hash_equals($goodKey, ld_key()));
 class LdStubStatement extends PDOStatement
 {
     public $result;
-    protected function __construct($row) { $this->result = $row; }
+    // PUBLIC on purpose: PDOStatement declares __construct protected, and copying that visibility
+    // made LdStubPdo::prepare()'s own `new LdStubStatement(...)` a fatal Error — this suite died
+    // there on every run. Widening visibility in a subclass is legal; narrowing it broke the stub.
+    public function __construct($row) { $this->result = $row; }
     public function execute($params = null): bool { return true; }
     public function fetch($mode = null, $cursorOrientation = PDO::FETCH_ORI_NEXT, $cursorOffset = 0): mixed { return $this->result; }
 }

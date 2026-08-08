@@ -178,10 +178,95 @@ function lan_nodes_for_client(PDO $pdo, ?int $clientId): array
 }
 
 /**
- * Find a live Wake/Scan sender for a /24: an ONLINE, non-archived agent of the same client
- * whose local_ip sits in the target's /24. Returns the agent row or null. The packet has to be
- * broadcast by someone awake on the segment — when this returns null there is legitimately no
- * one to send it (the "more than one node" rule).
+ * The address an agent can actually be reached at on its segment: its OWN reported local_ip when
+ * it has one, else the IP a neighbouring agent DISCOVERED for it. PURE.
+ *
+ * agents.local_ip is not dependable — measured 2026-08-08, four of seven production agents carried
+ * an empty local_ip while lan_nodes held a fresh, correct address for the same machines. Treating
+ * "no local_ip" as "no address" made Wake-on-LAN unusable for exactly those machines. Discovery is
+ * the second source, and it is measured on the wire rather than self-reported.
+ */
+function lan_effective_ip(array $row): string
+{
+    $local = (string)($row['local_ip'] ?? '');
+    if (filter_var($local, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) return $local;
+    $discovered = (string)($row['discovered_ip'] ?? '');
+    if (filter_var($discovered, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) return $discovered;
+    return '';
+}
+
+/**
+ * The discovered node that IS this managed agent (newest wins), or null. PURE.
+ * Only nodes explicitly linked by matched_agent_id count — an unlinked node is someone else's
+ * machine, and guessing would aim a wake packet at the wrong MAC.
+ */
+function lan_agent_node(array $agentRow, array $nodes): ?array
+{
+    $id = (int)($agentRow['id'] ?? 0);
+    if ($id <= 0) return null;
+    $best = null;
+    foreach ($nodes as $n) {
+        if (!is_array($n)) continue;
+        if (!isset($n['matched_agent_id']) || $n['matched_agent_id'] === null) continue;
+        if ((int)$n['matched_agent_id'] !== $id) continue;
+        if ($best === null
+            || strcmp((string)($n['last_seen_at'] ?? ''), (string)($best['last_seen_at'] ?? '')) > 0) {
+            $best = $n;
+        }
+    }
+    return $best;
+}
+
+/**
+ * The address + MAC a wake needs for a managed agent: ['ip' => string, 'mac' => string], either
+ * possibly ''. PURE.
+ *
+ * MAC precedence is deliberate. When the agent reported which address it uses, lan_agent_mac()
+ * resolved the matching NIC and that is the precise answer. When it did NOT, lan_agent_mac() falls
+ * back to "first NIC carrying a MAC" — a guess that can land on a virtual or disconnected adapter,
+ * and a wake packet sent to the wrong NIC is silently useless. The discovered MAC was observed on
+ * the very segment the packet will be broadcast to, so it wins in that case.
+ */
+function lan_wake_target(array $agentRow, ?array $node, string $inventoryMac): array
+{
+    $local     = (string)($agentRow['local_ip'] ?? '');
+    $reported  = filter_var($local, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
+    $nodeIp    = $node !== null ? (string)($node['ip'] ?? '') : '';
+    if (filter_var($nodeIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) $nodeIp = '';
+    $nodeMac   = $node !== null ? lan_normalize_mac((string)($node['mac'] ?? '')) : '';
+    $inventory = lan_normalize_mac($inventoryMac);
+
+    $mac = ($reported && $inventory !== '') ? $inventory : ($nodeMac !== '' ? $nodeMac : $inventory);
+    return ['ip' => $reported ? $local : $nodeIp, 'mac' => $mac];
+}
+
+/**
+ * Choose a Wake/Scan sender from candidate agent rows: the first ONLINE, job-capable agent whose
+ * effective address sits in the target's /24. PURE apart from the injected online test.
+ *
+ * $isOnline is injected rather than called directly so this stays hermetically testable —
+ * agent_is_online() lives in lib/render.php, which the page (not this lib) loads.
+ */
+function lan_pick_wol_sender(array $candidates, string $s24, callable $isOnline): ?array
+{
+    if ($s24 === '') return null;
+    foreach ($candidates as $c) {
+        if (!is_array($c)) continue;
+        // A Mac agent heartbeats but never runs jobs (no execution surface) — a wake queued to one
+        // would sit unclaimed forever, so only Windows (job-capable) agents can send.
+        if (stripos((string)($c['os_name'] ?? ''), 'mac') !== false) continue;
+        $ip = lan_effective_ip($c);
+        if ($ip === '' || lan_subnet24($ip) !== $s24) continue;
+        if ($isOnline($c)) return $c;
+    }
+    return null;
+}
+
+/**
+ * Find a live Wake/Scan sender for a /24: an ONLINE, non-archived agent of the same client whose
+ * effective address (reported OR discovered — see lan_effective_ip) sits in the target's /24.
+ * Returns the agent row or null. The packet has to be broadcast by someone awake on the segment —
+ * when this returns null there is legitimately no one to send it (the "more than one node" rule).
  * NOTE: uses agent_is_online() from lib/render.php — every current caller is a render-loaded
  * page (network.php, agent.php), which is also why this is not a web API helper.
  */
@@ -189,18 +274,19 @@ function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip): ?array
 {
     $s24 = lan_subnet24($ip);
     if ($s24 === '') return null;
+    // The /24 filter is applied by lan_pick_wol_sender over the EFFECTIVE address, so it cannot be
+    // pushed into SQL against local_ip alone — that is the filter that hid every blank-local_ip
+    // agent from this lookup. One client's non-archived fleet is a small set.
     $cand = $pdo->prepare(
-        'SELECT id, hostname, os_name, last_seen_at, heartbeat_secs FROM agents
-         WHERE client_id <=> ? AND is_archived = 0 AND local_ip LIKE ?'
+        'SELECT a.id, a.hostname, a.os_name, a.last_seen_at, a.heartbeat_secs, a.local_ip,
+                (SELECT n.ip FROM lan_nodes n
+                  WHERE n.matched_agent_id = a.id AND n.client_id <=> a.client_id
+                  ORDER BY n.last_seen_at DESC LIMIT 1) AS discovered_ip
+           FROM agents a
+          WHERE a.client_id <=> ? AND a.is_archived = 0'
     );
-    $cand->execute([$clientId, $s24 . '.%']);
-    foreach ($cand->fetchAll() as $c) {
-        // Mac agents heartbeats but never run jobs (no execution surface) — a wake queued to
-        // one would sit unclaimed forever, so only Windows (job-capable) agents can send.
-        if (stripos((string)($c['os_name'] ?? ''), 'mac') !== false) continue;
-        if (agent_is_online($c)) return $c;
-    }
-    return null;
+    $cand->execute([$clientId]);
+    return lan_pick_wol_sender($cand->fetchAll(), $s24, 'agent_is_online');
 }
 
 /**

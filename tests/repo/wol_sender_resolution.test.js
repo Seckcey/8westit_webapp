@@ -1,0 +1,115 @@
+'use strict';
+/**
+ * Wake-on-LAN sender + target resolution guard (test-only).
+ *
+ * The defect this pins, measured against production 2026-08-08: four of seven live agents carried an
+ * EMPTY `agents.local_ip` while `lan_nodes` held a fresh, correct IP and MAC for the same machines.
+ * Wake then failed twice over — the target's own /24 was underivable, and `lan_wol_sender_for()`
+ * filtered candidate senders in SQL with `local_ip LIKE '<s24>.%'`, which hid every blank-local_ip
+ * agent. The online agent that had DISCOVERED the target, sitting on that exact segment, was invisible
+ * to the lookup that needed it.
+ *
+ * Pinned here so no half can quietly regress:
+ *  - the sender lookup never re-introduces a `local_ip LIKE` SQL filter (that filter WAS the bug);
+ *  - the sender lookup reads discovery as a second address source and decides through the pure picker;
+ *  - both the device page's POST handler AND its page-head button resolve through lan_wake_target(),
+ *    so the button can never offer a wake the handler then refuses;
+ *  - the fallback stays fail-closed: only nodes explicitly linked by matched_agent_id are trusted,
+ *    because guessing would aim a magic packet at another machine's MAC;
+ *  - ORPHAN GUARD: CI actually executes both LAN suites. Neither was listed in ci.yml or any repo
+ *    guard before 2026-08-08, and lan_deploy_test.php was not merely unrun but fatal partway through,
+ *    so its later checks had never executed once. A suite nothing runs protects nothing.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REPO_ROOT } = require('./_helpers');
+
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+
+/** Strip PHP // and /* *\/ comments (mirrors the pattern used by the 6.1a/6.2 guards). */
+const stripPhpComments = (src) => src.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+
+const LAN = readN('portal/lib/lan.php');
+const LAN_CODE = stripPhpComments(LAN);
+const AGENT_PAGE = stripPhpComments(readN('portal/public/agent.php'));
+const CI = readN('.github/workflows/ci.yml');
+
+test('the sender lookup never filters candidates by local_ip in SQL', () => {
+  // The exact shape of the original defect. Discovery-backed addresses cannot survive a SQL filter
+  // that only ever sees agents.local_ip, so this filter must not come back in any form.
+  assert.ok(!/local_ip\s+LIKE/i.test(LAN_CODE),
+    'lan.php must not filter sender candidates by `local_ip LIKE` — that filter hid every agent whose '
+    + 'local_ip is blank, which is precisely the fleet Wake-on-LAN needs to reach');
+});
+
+test('lan_wol_sender_for reads discovery as a second address source', () => {
+  const fn = LAN_CODE.slice(LAN_CODE.indexOf('function lan_wol_sender_for'));
+  assert.ok(fn.length > 0, 'lan_wol_sender_for() must exist');
+  const body = fn.slice(0, fn.indexOf('\n}'));
+  assert.match(body, /lan_nodes/,
+    'the sender query must consult lan_nodes — agents.local_ip alone is not dependable');
+  assert.match(body, /discovered_ip/,
+    'the sender query must expose a discovered_ip column for lan_effective_ip() to fall back to');
+  assert.match(body, /lan_pick_wol_sender\s*\(/,
+    'the decision must go through the pure picker, so it stays hermetically testable');
+});
+
+test('effective-address resolution prefers the reported address, then discovery, then nothing', () => {
+  const i = LAN_CODE.indexOf('function lan_effective_ip');
+  assert.ok(i > 0, 'lan_effective_ip() must exist');
+  const body = LAN_CODE.slice(i, LAN_CODE.indexOf('\n}', i));
+  assert.ok(body.indexOf('local_ip') < body.indexOf('discovered_ip'),
+    'the agent\'s own reported address must be preferred over a neighbour\'s observation of it');
+  const validations = body.match(/FILTER_VALIDATE_IP/g) || [];
+  assert.equal(validations.length, 2,
+    'both address sources must be validated as IPv4 — an unvalidated fallback would let a malformed '
+    + 'discovery row produce a bogus subnet');
+});
+
+test('the discovered-node fallback trusts only explicitly matched nodes', () => {
+  const i = LAN_CODE.indexOf('function lan_agent_node');
+  assert.ok(i > 0, 'lan_agent_node() must exist');
+  const body = LAN_CODE.slice(i, LAN_CODE.indexOf('\n}', i));
+  assert.match(body, /matched_agent_id/,
+    'only nodes linked by matched_agent_id may be treated as this agent — a wake packet aimed by '
+    + 'guesswork would carry another machine\'s MAC');
+  assert.ok(!/\bmac\b\s*===?\s*\$/i.test(body),
+    'lan_agent_node() must not match nodes by MAC equality — the link is matched_agent_id alone');
+});
+
+test('a Mac agent can never be chosen as the wake sender', () => {
+  const i = LAN_CODE.indexOf('function lan_pick_wol_sender');
+  assert.ok(i > 0, 'lan_pick_wol_sender() must exist');
+  const body = LAN_CODE.slice(i, LAN_CODE.indexOf('\n}\n', i));
+  assert.match(body, /stripos\(.*os_name.*'mac'\)/,
+    'the Mac exclusion must survive: a Mac agent heartbeats but runs no jobs, so a wake queued to '
+    + 'one would sit unclaimed forever');
+});
+
+test('the device page resolves the wake target through lan_wake_target, not raw local_ip', () => {
+  const handler = AGENT_PAGE.slice(AGENT_PAGE.indexOf("'wol_send'"));
+  assert.ok(handler.length > 0, "agent.php must still handle the 'wol_send' action");
+  const scope = handler.slice(0, 2000);
+  assert.match(scope, /lan_wake_target\s*\(/,
+    'the wol_send handler must resolve address + MAC through lan_wake_target()');
+  assert.ok(!/lan_wol_sender_for\(\s*db\(\),[^)]*\$agent\['local_ip'\]/.test(scope),
+    'the handler must not pass $agent[\'local_ip\'] straight into the sender lookup — that is null '
+    + 'for exactly the offline machines a wake exists to reach');
+});
+
+test('the page-head Wake button resolves the same way the handler does', () => {
+  // A button computed from a laxer rule than the handler offers a wake that then refuses itself.
+  const uses = (AGENT_PAGE.match(/lan_wake_target\s*\(/g) || []).length;
+  assert.ok(uses >= 2,
+    'both the wol_send handler and the page-head button readiness check must call lan_wake_target() — '
+    + `found ${uses} call site(s)`);
+});
+
+test('CI actually executes both LAN suites (not orphans)', () => {
+  assert.match(CI, /php\s+portal\/tests\/lan_discovery_test\.php/,
+    'ci.yml must run portal/tests/lan_discovery_test.php — a suite CI never invokes cannot fail');
+  assert.match(CI, /php\s+portal\/tests\/lan_deploy_test\.php/,
+    'ci.yml must run portal/tests/lan_deploy_test.php — it was fatal partway through and nothing noticed');
+});
