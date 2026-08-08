@@ -64,10 +64,20 @@ test('the metric vocabulary is REAL and pinned to alert_default_thresholds()', (
     .filter((k) => k !== 'offline');
   assert.deepEqual(westyKeys, defKeys,
     'the Westy allowlist mirrors alert_default_thresholds() bare keys minus offline — no drift, no invention');
-  // The schema is BUILT from the same allowlist (one source of truth).
-  assert.match(LIB, /foreach \(westy_alert_rule_metric_keys\(\) as \$mk\) \$thrProps\[\$mk\] = \$thrEntry;/,
-    'the schema thresholds object is generated from the allowlist');
-  assert.match(LIB, /'required' => westy_alert_rule_metric_keys\(\)/, 'the schema requires exactly the allowlist');
+  // 2026-08-07 grammar budget: the schema no longer mirrors one node per metric — repeating a 5-field
+  // nullable object 12 times measured 4957 bytes and the provider REFUSED the whole schema, breaking
+  // every chat. thresholds is now ONE row shape whose grammar cost is independent of the allowlist
+  // length, so the allowlist is enforced where it always actually mattered: server-side, in the
+  // normalizer, which refuses an unknown metric outright (asserted in the next test).
+  assert.match(LIB, /'thresholds'\s+=> \['type' => \['array', 'null'\], 'items' => \$thrRow\]/,
+    'thresholds is a list of rows, not one schema node per metric');
+  assert.match(LIB, /'metric'\s+=> \['type' => 'string'\]/, 'each row names its own metric');
+  assert.doesNotMatch(LIB, /\$thrProps/,
+    'the per-metric schema mirror must not return — growing the allowlist would re-break every chat');
+  // The allowlist must still reach the model, or Westy cannot know which metrics are real.
+  for (const k of westyKeys) {
+    assert.ok(LIB.includes(k), `the drafting layer still names the real metric ${k}`);
+  }
 });
 
 test('the normalizer mirrors the writer cleaning rules; unknown keys are refused, never dropped', () => {

@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260807a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260807b');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -298,8 +298,20 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
                non-empty; a local login (no subject) or an unmapped user falls back to the letter mark.
                Previously keyed on the email local-part vs the Milepost username, which only matched by
                coincidence and silently hid the founder's own avatar. */ ?>
-      <?php $mpSubj = (string)($_SESSION['suite_subject'] ?? ''); $mpUserSubj = (string)($u['suite_subject'] ?? ''); ?>
-      <a class="who" href="account.php" title="My account"><?php if (!empty($_SESSION['suite_avatar']) && $mpSubj !== '' && $mpSubj === $mpUserSubj): ?><img class="who-avatar" style="object-fit:cover;" src="<?= e($_SESSION['suite_avatar']) ?>" alt=""><?php else: ?><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><?php endif; ?><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
+      <?php /* AND the image must be SAME-ORIGIN. Milepost's CSP is `img-src 'self' data:`, so a
+               remote avatar (8 West ID serves them from id.8westit.com) is BLOCKED by the browser and
+               renders as a broken-image box — which is worse than the letter it replaced. Rendering an
+               <img> the CSP will refuse is never right; until the avatar is served from this origin
+               (backlog 15), the letter mark is the honest, working display. */ ?>
+      <?php
+        $mpSubj = (string)($_SESSION['suite_subject'] ?? '');
+        $mpUserSubj = (string)($u['suite_subject'] ?? '');
+        $mpAvatar = (string)($_SESSION['suite_avatar'] ?? '');
+        $mpAvatarUsable = $mpAvatar !== ''
+            && $mpSubj !== '' && $mpSubj === $mpUserSubj
+            && !preg_match('~^(?:[a-z][a-z0-9+.-]*:)?//~i', $mpAvatar);   // same-origin only
+      ?>
+      <a class="who" href="account.php" title="My account"><?php if ($mpAvatarUsable): ?><img class="who-avatar" style="object-fit:cover;" src="<?= e($mpAvatar) ?>" alt=""><?php else: ?><span class="who-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr(trim($u['full_name'] ?: $u['username']), 0, 1))) ?></span><?php endif; ?><span class="nav-txt"><?= e($u['full_name'] ?: $u['username']) ?></span></a>
       <a class="btn-ghost nav-signout" href="logout.php">Sign out</a>
     <?php endif; ?>
   </nav>

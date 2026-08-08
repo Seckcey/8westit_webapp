@@ -15,15 +15,25 @@ require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
 enforce_https();
 
-/** One generic failure for every rejection. No detail, no distinction, no leakage. */
-$fail = static function (): void {
+/**
+ * One generic failure for every rejection. No detail, no distinction, no leakage — the RESPONSE is
+ * byte-identical whatever went wrong, so it still never distinguishes malformed / expired / revoked /
+ * unknown / unauthorized, and never reveals whether a deployment exists.
+ *
+ * The reason is written to the SERVER log only. Twelve call sites shared one silent generic 401, so an
+ * install dying here looked identical whether the ticket was bad or the release evidence on the server
+ * was stale — and the endpoint recorded nothing either way. $reason is always a fixed literal from the
+ * call site below: never the ticket, never the enrollment key, never request-controlled text.
+ */
+$fail = static function (string $reason): void {
+    error_log('[milepost] installer_manifest refused: ' . $reason);
     foreach (id_no_store_headers() as $h) { header($h); }
     json_out(['ok' => false, 'error' => 'unauthorized'], 401);
 };
 
 $deliveryCfg = id_delivery_config(cfg('installer_delivery'));
-if ($deliveryCfg['mode'] !== 'immutable') { $fail(); }        // dormant unless immutable mode is enabled
-if (!id_app_secret_ok(cfg('app_secret', ''))) { $fail(); }    // fail closed on an empty/weak/sample secret
+if ($deliveryCfg['mode'] !== 'immutable') { $fail('delivery mode is not immutable (endpoint dormant)'); }        // dormant unless immutable mode is enabled
+if (!id_app_secret_ok(cfg('app_secret', ''))) { $fail('app_secret missing, weak, or still the sample value'); }    // fail closed on an empty/weak/sample secret
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     foreach (id_no_store_headers() as $h) { header($h); }
@@ -32,35 +42,35 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
 
 // Ticket ONLY from the Authorization header — never query/form/cookie/alternate header.
 $ticket = id_extract_install_ticket($_SERVER);
-if ($ticket === null) { $fail(); }
+if ($ticket === null) { $fail('no install ticket in the Authorization header'); }
 
 $subkey = id_derive_subkey((string)cfg('app_secret', ''));
 $rowId  = id_verify_install_ticket($subkey, $ticket, time());
-if ($rowId === null) { $fail(); }
+if ($rowId === null) { $fail('install ticket failed verification (bad signature, malformed, or expired)'); }
 
 $stmt = db()->prepare('SELECT * FROM enrollment_keys WHERE id = ?');
 $stmt->execute([$rowId]);
 $row = $stmt->fetch() ?: null;
-if (!id_row_is_valid($row, time())) { $fail(); }              // recheck active + expiry EVERY request
+if (!id_row_is_valid($row, time())) { $fail('enrollment key row missing, inactive, or expired'); }              // recheck active + expiry EVERY request
 
 $variant = id_variant_for_row($row);
 
 // Classification: the signing manifest authorizes this variant's filename as a first-party installer.
 $manifest = id_read_signing_manifest(id_signing_manifest_candidates(APP_ROOT));
-if ($manifest === null || id_manifest_installer_record($manifest, $variant) === null) { $fail(); }
+if ($manifest === null || id_manifest_installer_record($manifest, $variant) === null) { $fail('signing manifest missing, or it does not authorize variant ' . $variant); }
 
 // Trust anchor: the RELEASE evidence record (size + SHA-256 + signature). Fail closed if absent.
 $evidence = id_read_artifact_evidence(id_artifact_evidence_candidates(APP_ROOT));
-if ($evidence === null) { $fail(); }
+if ($evidence === null) { $fail('release artifact evidence file missing or unreadable'); }
 $record = id_evidence_record_for_variant($evidence, $variant);   // exactly one, well-formed
-if ($record === null) { $fail(); }
+if ($record === null) { $fail('no well-formed evidence record for variant ' . $variant); }
 
 // Resolve the actual installer inside the trusted root and verify it MATCHES the evidence record.
 $path = id_resolve_installer_path(APP_ROOT . '/installers', $variant);
-if ($path === null) { $fail(); }
+if ($path === null) { $fail('installer file not found in the trusted installers directory for variant ' . $variant); }
 $meta = id_artifact_meta($path);
-if ($meta === null) { $fail(); }
-if (!id_evidence_matches_actual($record, basename($path), $meta['bytes'], $meta['sha256'])) { $fail(); }
+if ($meta === null) { $fail('installer file unreadable (size/SHA-256 could not be computed)'); }
+if (!id_evidence_matches_actual($record, basename($path), $meta['bytes'], $meta['sha256'])) { $fail('installer on disk does NOT match the evidence record (stale or replaced artifact) for variant ' . $variant); }
 
 // Advertise the evidence RECORD's size/SHA (the trust anchor the file was verified against) — never a
 // runtime self-computed digest as the sole trust.
@@ -74,7 +84,7 @@ $resp = id_manifest_response(
     $baseUrl,
     $deliveryCfg
 );
-if ($resp === null) { $fail(); }                              // validate every field (+ policy completeness)
+if ($resp === null) { $fail('manifest response failed field/policy validation'); }                              // validate every field (+ policy completeness)
 
 foreach (id_no_store_headers() as $h) { header($h); }
 json_out($resp, 200);

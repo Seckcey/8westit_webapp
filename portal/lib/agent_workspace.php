@@ -298,16 +298,23 @@ function render_agent_workspace(array $ctx): void
   var POLL_MAX = 80;            // hard cap: stop polling a stuck/queued job (~ a few minutes)
   if (hideBtn) hideBtn.addEventListener('click', function () { if (outCard) outCard.hidden = true;
     if (timer) { clearTimeout(timer); timer = null; } activeJob = null; });
+  // Renders into the panel. Deliberately does NOT scroll — see revealOutput().
   function showOutput(title, text, isErr) {
     if (!outCard) return;
     outCard.hidden = false;
     outTitle.textContent = title || 'Live output';
     outPre.textContent = text;
     outPre.className = 'mp-code' + (isErr ? ' qa-err' : '');
-    try { outCard.scrollIntoView({ block: 'nearest' }); } catch (e) {}
   }
-  function watch(jobId, title) { activeJob = jobId; attempts = 0; if (timer) clearTimeout(timer);
-    showOutput(title, 'Running…', false); pollJob(title); }
+  // Scrolling the page belongs ONLY to a click the operator just made. showOutput() runs on every poll
+  // tick, and watchLatest() auto-opens an already-running job on page load — so scrolling inside
+  // showOutput() dragged the page to the output card on arrival and then again every 1.5–6s for the
+  // whole life of that job, fighting anyone trying to read the rest of the device page. `reveal` is
+  // therefore opt-in per call site: true for a Quick Action / Timeline click, false for the page-load
+  // auto-resume. Never scroll from a poll update.
+  function revealOutput() { try { if (outCard) outCard.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+  function watch(jobId, title, reveal) { activeJob = jobId; attempts = 0; if (timer) clearTimeout(timer);
+    showOutput(title, 'Running…', false); if (reveal) revealOutput(); pollJob(title); }
   function pollJob(title) {
     var jobId = activeJob;   // the job this poll belongs to; guards a late response after Hide / a job switch
     if (!jobId) return;
@@ -374,14 +381,14 @@ function render_agent_workspace(array $ctx): void
   function runAction(a, inputs, btn) {
     if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this device now?')) return;
     var params = {}; for (var k in inputs) params[k] = inputs[k].value;
-    btn.disabled = true; showOutput(a.display_name, 'Sending…', false);
+    btn.disabled = true; showOutput(a.display_name, 'Sending…', false); revealOutput();
     fetch('tools_action.php', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, credentials: 'same-origin',
       body: new URLSearchParams({ csrf: CSRF, action: 'run', action_id: a.id, agent_id: AGENT,
         confirm: a.requires_confirm ? '1' : '0', params: JSON.stringify(params) })
     }).then(function (r) { return r.json(); })
       .then(function (d) { btn.disabled = false;
-        if (d && d.ok) watch(d.job_id, a.display_name);
+        if (d && d.ok) watch(d.job_id, a.display_name, true);   // operator clicked Run — bring it into view
         else showOutput(a.display_name, (d && d.error) ? d.error : 'Action failed.', true); })
       .catch(function () { btn.disabled = false; showOutput(a.display_name, 'Network error.', true); });
   }
@@ -394,7 +401,8 @@ function render_agent_workspace(array $ctx): void
           // Phase 5.2: when the Live Terminal card is present it OWNS powershell/cmd jobs — don't also
           // auto-open the shared Quick-Actions output panel for the same job (avoids two watchers/displays).
           var termOwns = document.getElementById('term-card') && (j.job_type === 'powershell' || j.job_type === 'cmd');
-          if (j.running && !termOwns) watch(j.id, j.action_name || j.job_type);
+          // Page-load auto-resume: show the running job, but NEVER move the page under the operator.
+          if (j.running && !termOwns) watch(j.id, j.action_name || j.job_type, false);
         }
       })
       .catch(function () {});
@@ -431,7 +439,7 @@ function render_agent_workspace(array $ctx): void
     if (ev.job_id) {
       meta.appendChild(el('span', 'ws-tl-dot', '·'));
       var vb = el('button', 'ws-tl-link', 'view output'); vb.type = 'button';
-      (function (jid, ttl) { vb.addEventListener('click', function () { watch(jid, ttl); }); })(ev.job_id, ev.title);
+      (function (jid, ttl) { vb.addEventListener('click', function () { watch(jid, ttl, true); }); })(ev.job_id, ev.title);
       meta.appendChild(vb);
     }
     body.appendChild(meta);
