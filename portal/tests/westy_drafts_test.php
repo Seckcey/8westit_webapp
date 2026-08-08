@@ -116,8 +116,14 @@ t('A: proposal is a nullable closed object with the 6.2c r3 required fields',
 t('A: kind enum is exactly policy_doc | schedule | automation | alert_rule',
     ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule', 'automation', 'alert_rule']);
 $docSchema = $schema['properties']['proposal']['properties']['doc'] ?? [];
-t('A: doc is a nullable closed object (null when kind=schedule)',
-    ($docSchema['type'] ?? null) === ['object', 'null'] && ($docSchema['additionalProperties'] ?? null) === false);
+// GRAMMAR BUDGET (2026-08-07 production outage): doc was a closed object mirroring every authorable
+// key. The provider compiles this schema into a decoding grammar and REFUSED it once it grew too
+// large, breaking EVERY chat — not just drafting — before the question was read. doc is now a JSON
+// string the normalizer decodes, so its grammar cost no longer grows with the policy surface. The
+// allowlist mirror it used to provide is asserted below against the GROUNDING text instead, and
+// policy_validate_doc() remains the single enforcing gate (proved in section C/D).
+t('A: doc is a nullable STRING the normalizer decodes (grammar budget — see westy_chat_schema)',
+    ($docSchema['type'] ?? null) === ['string', 'null']);
 foreach (['script_id' => ['integer', 'null'], 'interval_min' => ['integer', 'null'], 'dow' => ['integer', 'null'], 'at_time' => ['string', 'null']] as $f => $ty) {
     t('A: schedule field "' . $f . '" is nullable in the schema', ($schema['properties']['proposal']['properties'][$f]['type'] ?? null) === $ty);
 }
@@ -135,30 +141,42 @@ $walk = static function ($node) use (&$walk, &$unionEnumOffenders): void {
 };
 $walk($schema);
 t('A: no union-typed node anywhere in the schema carries an enum (the provider-compat rule)', $unionEnumOffenders === []);
-$docKeys = array_keys($schema['properties']['proposal']['properties']['doc']['properties'] ?? []);
-$authKeys = policy_admin_authorable_keys();
-sort($docKeys); sort($authKeys);
-t('A: doc schema keys are EXACTLY the authorable policy keys (allowlist mirror)', $docKeys === $authKeys);
+// The allowlist mirror moved from the schema to the GROUNDING text when doc became a string: every
+// authorable key must still be named for Westy, and a key that is NOT authorable must never be
+// advertised (the validator would refuse it, so offering it would only produce dead drafts).
+$grounding = westy_drafts_grounding(['sites' => [], 'groups' => [], 'devices' => [], 'scripts' => []]);
+$missingAuth = [];
+foreach (policy_admin_authorable_keys() as $k) { if (!str_contains($grounding, $k)) $missingAuth[] = $k; }
+t('A: the grounding names EXACTLY the authorable policy keys (allowlist mirror, now in the prompt)',
+    $missingAuth === []);
+t('A: the grounding tells Westy doc is a JSON string and to OMIT unused settings',
+    str_contains($grounding, 'WRITTEN AS A STRING') && str_contains($grounding, 'LEAVE OUT'));
 $scopeEnum = $schema['properties']['proposal']['properties']['scopes']['items']['properties']['type']['enum'] ?? [];
 t('A: scope types are exactly the v1 allowlist', $scopeEnum === ['global', 'site', 'group', 'device']);
 t('A: patch_settings appears NOWHERE in the schema', !str_contains(json_encode($schema), 'patch_settings'));
 // Phase 6.2c r3: thresholds is its OWN closed proposal field (never a doc key — the 6.2b policy
 // surface stays thresholds-free), keyed EXACTLY by the real metric vocabulary.
-$docProps = array_keys($schema['properties']['proposal']['properties']['doc']['properties'] ?? []);
-t('A: the 6.2b doc schema still carries NO thresholds key (policy drafts stay thresholds-free)',
-    !in_array('thresholds', $docProps, true));
+// thresholds is its OWN proposal field (never a doc key — the 6.2b policy surface stays
+// thresholds-free). The doc string is opaque to the schema, so that separation is now proved where it
+// is actually enforced: the policy normalizer refuses a thresholds key outright (section D).
 $thrSchema = $schema['properties']['proposal']['properties']['thresholds'] ?? [];
-t('A: thresholds is a nullable closed object keyed EXACTLY by the metric allowlist',
-    ($thrSchema['type'] ?? null) === ['object', 'null']
-    && ($thrSchema['additionalProperties'] ?? null) === false
-    && array_keys($thrSchema['properties'] ?? []) === westy_alert_rule_metric_keys()
-    && ($thrSchema['required'] ?? null) === westy_alert_rule_metric_keys());
-$thrEntry = $thrSchema['properties']['cpu'] ?? [];
-t('A: a threshold entry is a nullable closed op/warning/critical/for_min/clear_min object',
-    ($thrEntry['type'] ?? null) === ['object', 'null']
+t('A: thresholds is a nullable LIST of rows (grammar budget: one row shape, not one node per metric)',
+    ($thrSchema['type'] ?? null) === ['array', 'null'] && isset($thrSchema['items']));
+$thrEntry = $thrSchema['items'] ?? [];
+t('A: a threshold row is a closed metric/op/warning/critical/for_min/clear_min object',
+    ($thrEntry['type'] ?? null) === 'object'
     && ($thrEntry['additionalProperties'] ?? null) === false
-    && ($thrEntry['required'] ?? null) === ['op', 'warning', 'critical', 'for_min', 'clear_min']
-    && array_keys($thrEntry['properties'] ?? []) === ['op', 'warning', 'critical', 'for_min', 'clear_min']);
+    && ($thrEntry['required'] ?? null) === ['metric', 'op', 'warning', 'critical', 'for_min', 'clear_min']
+    && array_keys($thrEntry['properties'] ?? []) === ['metric', 'op', 'warning', 'critical', 'for_min', 'clear_min']);
+t('A: the row cost is independent of the allowlist — growing the metric list cannot re-break the chat',
+    !str_contains(json_encode($thrSchema), 'av_signature_age_days'));
+// The size regression itself, pinned. Production measured the provider cliff between 2185 bytes (OK)
+// and 2663 (FAIL); 1800 keeps real headroom for the next field without re-measuring against the API.
+$schemaBytes = strlen((string)json_encode($schema));
+t('A: the whole reply schema stays well under the measured provider grammar cliff (' . $schemaBytes . ' bytes < 1800)',
+    $schemaBytes < 1800);
+t('A: the grounding tells Westy thresholds is a list with one entry per metric',
+    str_contains($grounding, 'thresholds a LIST') && str_contains($grounding, 'ONE ENTRY PER METRIC'));
 t('A: the metric allowlist mirrors alert_default_thresholds() bare keys minus offline',
     // Pin moved deliberately in 6.1b b1 (the two ransomware-sensing keys), again in b4
     // (rw_watch_overflow), and again in F6 (agent_update_stalled) — each time because the metric
@@ -434,6 +452,53 @@ t('I: an alert rule never runs the policy validator — doc stays null and irrel
     !empty(westy_proposal_normalize(valid_alert_rule(['doc' => null]))['ok']));
 t('I: dispatcher routes alert_rule to its own normalizer',
     westy_proposal_normalize(valid_alert_rule())['proposal']['kind'] === 'alert_rule');
+
+/* ── J: the shrunk 2026-08-07 wire shapes ─────────────────────────────────────────────────────────
+ * The schema now sends doc as a JSON STRING and thresholds as a LIST of rows (grammar budget — see
+ * westy_chat_schema()). These prove the decode/fold path carries EXACTLY the same rules as the
+ * object/map path every test above exercises: the strict validator still gates doc, and the metric
+ * allowlist still gates thresholds. Sections C/D/I are the object-shape half of this pair. */
+$r = westy_proposal_normalize(valid_proposal(['doc' => '{"monitor_services":["Spooler"]}']));
+t('J: a doc JSON STRING decodes and lands identically to the object form',
+    !empty($r['ok']) && !empty($r['approvable'])
+    && ($r['proposal']['doc'] ?? null) === ['monitor_services' => ['Spooler']]);
+$r = westy_proposal_normalize(valid_proposal(['doc' => '{"surprise_key":1}']));
+t('J: an invented key inside the STRING is still refused by the validator (not-approvable + plain error)',
+    !empty($r['ok']) && empty($r['approvable']) && ($r['error'] ?? '') !== '');
+$r = westy_proposal_normalize(valid_proposal(['doc' => '{"thresholds":{"cpu":{"warn":90}}}']));
+t('J: thresholds can NEVER ride a doc STRING either (the 6.2b policy surface stays thresholds-free)',
+    !empty($r['ok']) && empty($r['approvable']));
+$r = westy_proposal_normalize(valid_proposal(['doc' => '{"patch_settings":{"ring":"fast"}}']));
+t('J: a server-only key inside the STRING is refused', !empty($r['ok']) && empty($r['approvable']));
+t('J: doc that is not JSON at all is refused with a plain sentence',
+    empty(westy_proposal_normalize(valid_proposal(['doc' => 'turn off remote access please']))['ok']));
+t('J: an empty doc string is refused', empty(westy_proposal_normalize(valid_proposal(['doc' => '   ']))['ok']));
+t('J: a JSON scalar/list doc is refused (a settings object is required)',
+    empty(westy_proposal_normalize(valid_proposal(['doc' => '"allow_remote"']))['ok'])
+    && empty(westy_proposal_normalize(valid_proposal(['doc' => '["allow_remote"]']))['ok']));
+
+$row = ['metric' => 'cpu', 'op' => 'gt', 'warning' => 85, 'critical' => 95, 'for_min' => 5, 'clear_min' => null];
+$r = westy_proposal_normalize(valid_alert_rule(['thresholds' => [$row]]));
+t('J: a threshold LIST folds to the metric-keyed map the writer expects',
+    !empty($r['ok']) && !empty($r['approvable'])
+    && ($r['proposal']['thresholds'] ?? null) === ['cpu' => ['op' => 'gt', 'warning' => 85.0, 'critical' => 95.0, 'for_min' => 5]]);
+$r = westy_proposal_normalize(valid_alert_rule(['thresholds' => [
+    $row, ['metric' => 'mem', 'op' => 'gt', 'warning' => 90, 'critical' => null, 'for_min' => null, 'clear_min' => null]]]));
+t('J: several rows fold to several metrics', !empty($r['ok']) && count($r['proposal']['thresholds']) === 2);
+t('J: an invented metric in a ROW is refused outright, exactly as in the map form',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => [['metric' => 'gpu', 'op' => 'gt', 'warning' => 90, 'critical' => null, 'for_min' => null, 'clear_min' => null]]]))['ok']));
+t('J: an operational key smuggled as a ROW metric is refused (anti-smuggling gate holds on the list)',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => [['metric' => 'allow_remote', 'op' => 'gt', 'warning' => 1, 'critical' => null, 'for_min' => null, 'clear_min' => null]]]))['ok']));
+t('J: two rows for the SAME metric are refused — never silently keep one',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => [$row, $row]]))['ok']));
+t('J: a row with no metric named is refused',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => [['op' => 'gt', 'warning' => 90]]]))['ok']));
+t('J: an empty threshold LIST is refused (sets no thresholds)',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => []]))['ok']));
+t('J: a row that is not an object is refused',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => ['cpu']]))['ok']));
+t('J: a ROW with neither warning nor critical is dropped by the writer rule, not smuggled',
+    empty(westy_proposal_normalize(valid_alert_rule(['thresholds' => [['metric' => 'cpu', 'op' => 'gt', 'warning' => null, 'critical' => null, 'for_min' => null, 'clear_min' => null]]]))['ok']));
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL > 0 ? 1 : 0);

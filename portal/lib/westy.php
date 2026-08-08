@@ -78,32 +78,44 @@ function westy_alert_rule_metric_keys(): array
 /**
  * JSON schema for a Westy chat reply (structured output). Phase 6.2b adds the OPTIONAL proposal:
  * null on ordinary how-to answers, a policy-draft object when the user asked Westy to set something
- * up. The doc sub-schema is deliberately a CLOSED object whose keys are EXACTLY the authorable
- * policy settings (policy_admin_authorable_keys()) — Westy structurally cannot emit a key the
- * strict validator would refuse. Strict-mode providers require every key in `required`; unused
- * settings arrive as null and are stripped by westy_proposal_normalize(). Phase 6.2c r3 adds the
- * OPTIONAL thresholds sub-object (alert rules) — a CLOSED object keyed EXACTLY by
- * westy_alert_rule_metric_keys(), built from that one allowlist below.
+ * up. Strict-mode providers require every key in `required`; unused fields arrive as null and are
+ * stripped by westy_proposal_normalize(). Phase 6.2c r3 adds the OPTIONAL thresholds list (alert
+ * rules).
+ *
+ * KEEP THIS SCHEMA SMALL. The provider compiles it into a decoding grammar and refuses it above a
+ * size limit — an oversized schema breaks EVERY chat, not just drafting, and it fails before the
+ * question is read. Measured production limits and the two shapes that were shrunk to fit are
+ * documented at the top of the function body. When adding a field, prefer a repeated row shape or a
+ * decoded string over a new mirrored/nullable object tree, and re-measure against the live provider —
+ * `php -l` and the hermetic tests cannot catch a grammar-size refusal.
  */
 function westy_chat_schema(): array
 {
-    // Phase 6.2c r3: one threshold-entry shape, mirrored across the metric allowlist so the schema
-    // and the normalizer can never disagree about which metrics exist. All fields nullable (strict
-    // providers require every key in `required`); nulls are stripped by the normalizer. NO enums on
-    // union types (provider-compat, field-found 2026-07-31) — op vocabulary is enforced server-side.
-    $thrEntry = [
-        'type' => ['object', 'null'], 'additionalProperties' => false,
+    // GRAMMAR BUDGET (field-found 2026-08-07, production outage). Anthropic compiles this schema into
+    // a constrained-decoding grammar and REFUSES it outright above a size limit — every chat then fails
+    // with "The compiled grammar is too large", before the question is even read. Measured on
+    // production: the whole schema FAILED; thresholds ALONE failed at 4957 bytes; the limit sits
+    // between 2185 (OK) and 2663 (FAIL). Union-nullable types are what multiply grammar states, so
+    // repeating a 5-field nullable object across 12 metrics was by far the worst offender.
+    //
+    // ONE row shape, repeated by the model as list entries, replaces those 12 mirrored properties —
+    // the grammar cost is now independent of how many metrics exist, so growing the allowlist can
+    // never re-break the chat. `metric` stays a bare string (an enum here would re-add per-metric
+    // grammar): westy_proposal_normalize_alert_rule() refuses any metric outside
+    // westy_alert_rule_metric_keys() OUTRIGHT, so the allowlist is still the one source of truth —
+    // enforced server-side, exactly like the op vocabulary since 2026-07-31.
+    $thrRow = [
+        'type' => 'object', 'additionalProperties' => false,
         'properties' => [
+            'metric'    => ['type' => 'string'],
             'op'        => ['type' => ['string', 'null']],
             'warning'   => ['type' => ['number', 'null']],
             'critical'  => ['type' => ['number', 'null']],
             'for_min'   => ['type' => ['integer', 'null']],
             'clear_min' => ['type' => ['integer', 'null']],
         ],
-        'required' => ['op', 'warning', 'critical', 'for_min', 'clear_min'],
+        'required' => ['metric', 'op', 'warning', 'critical', 'for_min', 'clear_min'],
     ];
-    $thrProps = [];
-    foreach (westy_alert_rule_metric_keys() as $mk) $thrProps[$mk] = $thrEntry;
 
     return [
         'type' => 'object', 'additionalProperties' => false,
@@ -132,58 +144,28 @@ function westy_chat_schema(): array
                     'match_severity'  => ['type' => ['string', 'null']],
                     'cooldown_min'    => ['type' => ['integer', 'null']],
                     'max_per_day'     => ['type' => ['integer', 'null']],
-                    // Phase 6.2c r3 alert-rule field — a nullable CLOSED object keyed EXACTLY by
-                    // westy_alert_rule_metric_keys() (bare keys only; no key:instance form in v1).
-                    // kind="alert_rule" requires at least one non-null entry (doc rides null).
-                    'thresholds'      => [
-                        'type' => ['object', 'null'], 'additionalProperties' => false,
-                        'properties' => $thrProps,
-                        'required' => westy_alert_rule_metric_keys(),
-                    ],
-                    'doc'           => [
-                        'type' => ['object', 'null'], 'additionalProperties' => false,
-                        'properties' => [
-                            'metrics_interval_s' => ['type' => ['integer', 'null']],
-                            'allow_remote'       => ['type' => ['boolean', 'null']],
-                            'allowed_tools'      => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
-                            'deny'               => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
-                            'auto_approve_tiers' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
-                            'max_blast_radius'   => ['type' => ['integer', 'null']],
-                            'monitor_services'   => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
-                            'alert_dependency'   => [
-                                'type' => ['object', 'null'], 'additionalProperties' => false,
-                                'properties' => ['gateway_device' => ['type' => ['integer', 'null']]],
-                                'required' => ['gateway_device'],
-                            ],
-                            'sensor_av_posture'  => [
-                                'type' => ['object', 'null'], 'additionalProperties' => false,
-                                'properties' => [
-                                    'enabled'          => ['type' => ['boolean', 'null']],
-                                    'interval_minutes' => ['type' => ['integer', 'null']],
-                                ],
-                                'required' => ['enabled', 'interval_minutes'],
-                            ],
-                            // Phase 6.1b b1: same two-field shape as the AV sensor (1–60 min band).
-                            'sensor_rw_canary'   => [
-                                'type' => ['object', 'null'], 'additionalProperties' => false,
-                                'properties' => [
-                                    'enabled'          => ['type' => ['boolean', 'null']],
-                                    'interval_minutes' => ['type' => ['integer', 'null']],
-                                ],
-                                'required' => ['enabled', 'interval_minutes'],
-                            ],
-                            // Phase 6.2b final-review: same two-field shape as the AV sensor (5–1440 min band).
-                            'sensor_usb_storage' => [
-                                'type' => ['object', 'null'], 'additionalProperties' => false,
-                                'properties' => [
-                                    'enabled'          => ['type' => ['boolean', 'null']],
-                                    'interval_minutes' => ['type' => ['integer', 'null']],
-                                ],
-                                'required' => ['enabled', 'interval_minutes'],
-                            ],
-                        ],
-                        'required' => ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'],
-                    ],
+                    // Phase 6.2c r3 alert-rule field — a nullable LIST of threshold rows, each naming
+                    // its own metric (bare keys only; no key:instance form in v1). See the grammar-budget
+                    // note above for why this is a list and not one property per metric.
+                    // kind="alert_rule" requires at least one row (doc rides null).
+                    'thresholds'      => ['type' => ['array', 'null'], 'items' => $thrRow],
+                    // kind="policy_doc": the settings document, carried as a JSON **string** the
+                    // normalizer decodes. See the grammar-budget note above: as a closed object this
+                    // was the second-densest node in the schema (11 required-and-nullable keys, three
+                    // of them nested nullable objects), and its cost grew with every policy setting
+                    // added — 6.2b, 6.1b b1 and the 6.2b final review each widened it, and the next
+                    // one would have re-broken the chat. As a string its grammar cost is FIXED.
+                    //
+                    // What this trades away, stated plainly: the closed object made it structurally
+                    // impossible for Westy to EMIT an unauthorable key. That was defence in depth, never
+                    // the boundary — policy_validate_doc() (lib/policy_admin.php, the SAME validator the
+                    // Policies page uses) refuses every unknown key in its `default:` branch, "never
+                    // silently dropped", and westy_proposal_normalize_policy() runs it as THE single
+                    // final gate on every draft. A human still approves before anything is written. So
+                    // an invented key now renders a not-approvable card with a plain error instead of
+                    // being unrepresentable — refused either way, and the vocabulary lives in the
+                    // grounding prompt below.
+                    'doc'           => ['type' => ['string', 'null']],
                     'scopes' => [
                         'type' => 'array',
                         'items' => [
@@ -223,7 +205,10 @@ function westy_drafts_grounding(array $inventory): string
     return "\n\nPOLICY DRAFTING (Phase 6.2b): when the user asks you to SET UP, WATCH, MONITOR, CHANGE, or "
          . 'TURN something ON/OFF for devices, ALSO fill the proposal field (kind "policy_doc"); otherwise '
          . 'proposal=null. '
-         . 'Rules: (1) doc may use ONLY these settings, all optional — metrics_interval_s (whole seconds '
+         . 'Rules: (1) doc is a JSON OBJECT WRITTEN AS A STRING (for example: "{\"allow_remote\":false,'
+         . '\"monitor_services\":[\"Spooler\"]}"). Put in ONLY the settings you actually need and LEAVE '
+         . 'OUT every other one — do not include a setting with a null value. It may use ONLY these '
+         . 'settings — metrics_interval_s (whole seconds '
          . '15-3600), allow_remote (true/false), allowed_tools (list of tool names), deny (list of tool '
          . 'names), auto_approve_tiers (list, only "read" and/or "mutate"), max_blast_radius (1-100), '
          . 'monitor_services (list of Windows service names, e.g. Spooler), alert_dependency '
@@ -231,7 +216,7 @@ function westy_drafts_grounding(array $inventory): string
          . '"interval_minutes": 5-1440}), sensor_rw_canary ({"enabled": true/false, "interval_minutes": '
          . '1-60} — ransomware canary + write-velocity sensing; detection only, it never takes any '
          . 'response action), sensor_usb_storage ({"enabled": true/false, "interval_minutes": 5-1440} '
-         . '— USB storage device presence sensing only). Use null for every setting you do not need. (2) scopes name where '
+         . '— USB storage device presence sensing only). (2) scopes name where '
          . 'it applies: type "device", "group", or "site" with an id from the REAL inventory below, or type '
          . '"global" (id null) meaning EVERY device — propose global ONLY when the user clearly asked for '
          . 'everyone/everything. (3) name = a short label, description = one sentence, human_summary = 2-4 '
@@ -263,13 +248,15 @@ function westy_drafts_grounding(array $inventory): string
          . "ALERT RULE DRAFTING (Phase 6.2c r3): when the user asks to be TOLD, WARNED, or PAGED when a "
          . 'reading crosses a line ("only page me when disk drops under 5%", "warn me if CPU stays above '
          . '90 for a while"), fill proposal with kind "alert_rule", doc null, script/cadence/trigger '
-         . 'fields null, thresholds an object using ONLY these REAL metric keys, and scopes = EXACTLY '
+         . 'fields null, thresholds a LIST with ONE ENTRY PER METRIC you are setting (never two entries '
+         . 'for the same metric), and scopes = EXACTLY '
          . 'ONE entry. The metric vocabulary: cpu = processor busy percent; mem = memory used percent; '
          . 'disk_pct = disk full percent; disk_free_gb = free gigabytes left; disk_health = disk failure '
          . 'prediction (1 healthy, 0 failing); svc_running = a watched Windows service (1 running, 0 '
          . 'stopped); av_rtp_enabled = antivirus real-time protection (1 on, 0 off); '
-         . 'av_signature_age_days = days since the antivirus signatures updated. Each metric you use '
-         . 'gets {"op","warning","critical","for_min","clear_min"}: op is "gt" (alert when the reading '
+         . 'av_signature_age_days = days since the antivirus signatures updated. Each list entry is '
+         . '{"metric","op","warning","critical","for_min","clear_min"}, where metric is one of the keys '
+         . 'just listed: op is "gt" (alert when the reading '
          . 'goes ABOVE the line) or "lt" (BELOW it); warning = the courtesy line, critical = the '
          . 'page-me line — set at least one per metric, null the fields you do not need; for_min = how '
          . 'many whole minutes it must HOLD before alerting (0 = right away); clear_min = minutes it '
@@ -342,9 +329,22 @@ function westy_proposal_normalize_policy(array $raw): array
     $summary = mb_substr(trim((string)($raw['human_summary'] ?? '')), 0, 2000);
     if ($summary === '') return ['ok' => false, 'error' => 'The proposal is missing its plain-words summary.'];
 
-    // doc: strip null-valued keys (the schema sends nulls for unused settings), then require a
-    // non-empty settings object.
+    // doc arrives as a JSON STRING from the chat schema (see westy_chat_schema()'s grammar-budget
+    // note). Decode it here; a decoded object then takes exactly the same path — and the strict
+    // validator below is still the single gate — so a directly-supplied array (the hermetic tests,
+    // and any future caller) keeps working unchanged.
     $docRaw = $raw['doc'] ?? null;
+    if (is_string($docRaw)) {
+        $docRaw = trim($docRaw);
+        if ($docRaw === '') return ['ok' => false, 'error' => 'The proposal document is empty.'];
+        $decoded = json_decode($docRaw, true);
+        if (!is_array($decoded)) {
+            return ['ok' => false, 'error' => 'Westy wrote the settings in a form Milepost could not read — ask again and it will re-draft.'];
+        }
+        $docRaw = $decoded;
+    }
+    // doc: strip null-valued keys (unused settings may still arrive null), then require a
+    // non-empty settings object.
     if (!is_array($docRaw) || !policy_is_assoc($docRaw)) return ['ok' => false, 'error' => 'The proposal document must be a settings object.'];
     $doc = [];
     foreach ($docRaw as $k => $v) { if ($v !== null) $doc[$k] = $v; }
@@ -525,7 +525,29 @@ function westy_proposal_normalize_alert_rule(array $raw): array
     $summary = mb_substr(trim((string)($raw['human_summary'] ?? '')), 0, 2000);
     if ($summary === '') return ['ok' => false, 'error' => 'The proposal is missing its plain-words summary.'];
 
+    // thresholds arrive as a LIST of rows from the chat schema, each row naming its own metric (see
+    // westy_chat_schema()'s grammar-budget note). Fold the list into the metric-keyed map the rules
+    // below have always worked on, so a directly-supplied map (the hermetic tests) still works and
+    // every vocabulary/shape rule stays in exactly one place.
     $thrRaw = $raw['thresholds'] ?? null;
+    if (is_array($thrRaw) && !policy_is_assoc($thrRaw)) {
+        if ($thrRaw === []) {
+            return ['ok' => false, 'error' => 'The alert rule sets no thresholds — name at least one warn or page line.'];
+        }
+        $folded = [];
+        foreach ($thrRaw as $row) {
+            if (!is_array($row)) return ['ok' => false, 'error' => 'Each threshold line must be an object naming its metric.'];
+            $mk = trim((string)($row['metric'] ?? ''));
+            if ($mk === '') return ['ok' => false, 'error' => 'Each threshold line must name the metric it watches.'];
+            // Two lines for one metric is ambiguous — refuse rather than silently keep one of them.
+            if (array_key_exists($mk, $folded)) {
+                return ['ok' => false, 'error' => "The draft sets '" . $mk . "' twice — one line per metric."];
+            }
+            unset($row['metric']);
+            $folded[$mk] = $row;
+        }
+        $thrRaw = $folded;
+    }
     if (!is_array($thrRaw) || !policy_is_assoc($thrRaw)) {
         return ['ok' => false, 'error' => 'The alert rule thresholds must be a settings object.'];
     }
