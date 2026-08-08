@@ -149,15 +149,23 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The Westy
-> restoration `fa2b6db55db9ec4dbaf53e0a6a7ab515829766c8` (PRs #259 + #260 — the chat reply schema
+> **Current accepted production (verified by the protected workflow's own gates).** The device-page and
+> Westy-chat UX slice `587e14e97d33eae4796d51c4df54917a9e3a9c43` (PR #258 — the device page no longer
+> drags itself down while a job runs, and the Westy chat survives navigation) advanced production on
+> 2026-08-08 at 08:32Z: read-only audit `31248563927` `AUDIT OK` (no drift), then protected deployment
+> run `31248590067` `DEPLOY OK`, receiver backup `20260808T083202Z`, `migration=none`, `config.php`
+> untouched, no rollback. **The next production deployment must therefore use
+> `expected_current_sha=587e14e97d33eae4796d51c4df54917a9e3a9c43`.**
+>
+> **Superseded — the Westy
+> restoration** `fa2b6db55db9ec4dbaf53e0a6a7ab515829766c8` (PRs #259 + #260 — the chat reply schema
 > shrunk back under the provider's compiled-grammar limit, which had been refusing every chat outright,
 > plus real failure-reason logging on `assistant_chat.php` and `installer_manifest.php`) advanced
 > production on 2026-08-08 at 07:03Z: read-only audit `31245259593` `AUDIT OK` (live deployable tree
 > matched the expected baseline — no drift), then protected deployment run `31245305521` `DEPLOY OK`,
 > receiver backup `20260808T070342Z`, `migration=none`, `config.php` untouched, no rollback. **The next
 > production deployment must therefore use
-> `expected_current_sha=fa2b6db55db9ec4dbaf53e0a6a7ab515829766c8`.**
+> `expected_current_sha=587e14e97d33eae4796d51c4df54917a9e3a9c43`.**
 >
 > **Superseded — the avatar CSP fix**
 > `29d5f5eab28c0985318a2c033fd40ad058e09a7e` (PR #257 — stop rendering an avatar the CSP blocks, which
