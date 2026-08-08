@@ -11,6 +11,8 @@ running server on 2026-08-08 — so this file deliberately does not repeat statu
 
 **Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-08.
 
+> **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
+
 ---
 
 ## Approved and ready to start
@@ -70,6 +72,9 @@ These are short, and the first two should be picked up at the start of the next 
 | 1 | **Node-to-agent matching by inventory MAC** | Discovered machines are linked to their agent via `agents.local_ip`, which is blank on most of the fleet, so the link never forms. RALLS-HOME is discovered and online yet unmatched, so its device page cannot offer a wake. Matching on the inventory MAC as a second key fixes it — and stops a stale row matching the wrong machine. | Small |
 | 2 | **Wake verification with an honest verdict** | The portal says "Wake packet queued" and then never mentions it again. It should watch for the machine to check in and say plainly "woke" or "did not respond — check BIOS wake-on-LAN, the NIC magic-packet setting, and Windows Fast Startup". Today a silent failure looks identical to success. | Small |
 | 3 | **Pre-flight installer drift check** | See below. | Small |
+| 4 | **Re-scope or disable the `Low disk → clear temp` automation** | It is enabled but scoped to device 1, which has not run a job since 2026-07-06, so it can never fire — the runner logs `nothing to do` every pass. "Enabled" should mean something. | Tiny |
+| 5 | **Stop global schedules queueing PowerShell at Macs** | The Mac agent has no execution surface by design, but global-scope schedules queue jobs to it anyway — 32 sitting unclaimed since 2026-07-30, growing daily and making queue depth misleading. | Small |
+| 6 | **Fix the broken path in the reboot-check script** | Job 361 failed with `ProgramData8WestITAgentagent.log` — the backslashes are being eaten, so the script reads a path that cannot exist. | Tiny |
 
 ### Pre-flight installer drift check — what it is
 
