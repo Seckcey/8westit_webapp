@@ -290,6 +290,12 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_sso_email_test.php
 
+      - name: Run central suite logout tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/suite_logout_test.php
+
       - name: Run suite MFA policy tests (PHP, DB-free)
         shell: bash
         run: |
