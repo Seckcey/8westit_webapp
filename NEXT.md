@@ -24,7 +24,23 @@ who logs in (technicians belong to one MSP; 8 West maintenance is break-glass, n
 classification of all 35 tables, the community script library design, the enforcement design T-1 must
 implement, and a ten-item threat model. **T-1 is unblocked.**
 
-### T-1 — The query scoping seam, with one tenant
+### T-1 — The query scoping seam, with one tenant — **STAGE 1 DONE 2026-08-08**
+
+**Stage 1 shipped:** the seam (`portal/lib/tenancy.php`), tenant resolution for both single and pool
+mode, fail-closed refusal, 62 hermetic tests, and a closed-world repository guard with a **migration
+ledger**. New violations are blocked from today; the existing debt is frozen and burns down in later
+stages.
+
+**The real size, measured rather than estimated:** **30 files, 80 raw SQL references** to
+tenant-scoped tables — not the "410 statements across 79 files" the rollout plan estimated (that
+figure counted *all* SQL, including tables that inherit tenancy through `agent_id`/`client_id` and
+need no change). Twenty of the thirty files hold one or two references each.
+
+**Stages 2+ (not started):** move those 30 files onto the seam, a few per PR, deleting their ledger
+entries as they go. The guard fails the build if the ledger and reality disagree in either direction,
+so it cannot rot into a permanent allowlist.
+
+#### Original T-1 scope, for reference
 **Code. The largest piece of this phase, and the one worth doing first.** Authorised alongside T-0.
 
 There are roughly **410 SQL statements across 79 files**. One missing `WHERE tenant_id = ?` is a
