@@ -73,13 +73,32 @@ test('the strict validator is THE single final gate, on both passes', () => {
   assert.match(APPLY, /Second independent validation pass/, 'the apply endpoint re-runs it');
 });
 
-test('the doc schema mirrors exactly the authorable keys; server-only keys can never ride a draft', () => {
+test('the drafting layer names exactly the authorable keys; server-only keys can never ride a draft', () => {
+  // 2026-08-07 grammar budget: doc moved from a closed schema object to a decoded JSON string, so the
+  // authorable vocabulary now lives in the GROUNDING PROMPT rather than in schema properties. It must
+  // still be named in full — Westy cannot propose a setting it was never told about — and the strict
+  // validator (asserted above) is what actually refuses anything else.
   for (const k of ['metrics_interval_s', 'allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers',
-                   'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture']) {
-    assert.ok(LIB.includes(`'${k}'`), `schema includes the authorable key ${k}`);
+                   'max_blast_radius', 'monitor_services', 'alert_dependency', 'sensor_av_posture',
+                   'sensor_rw_canary', 'sensor_usb_storage']) {
+    assert.ok(LIB.includes(k), `the drafting layer names the authorable key ${k}`);
   }
   assert.ok(!LIB.includes('patch_settings'), 'patch_settings can never appear in the drafting layer');
   assert.match(LIB, /'enum' => \['global', 'site', 'group', 'device'\]/, 'scope types are the v1 allowlist');
+});
+
+test('the reply schema stays under the provider grammar cliff that broke every chat on 2026-08-07', () => {
+  // Anthropic compiles this schema into a decoding grammar and REFUSES it outright above a size limit
+  // ("The compiled grammar is too large"), which fails EVERY chat before the question is read — not
+  // just drafting. Production measured the cliff between 2185 bytes (accepted) and 2663 (refused).
+  // These pin the two shapes that were shrunk to fit, so neither can quietly grow back.
+  assert.match(LIB, /'doc'\s+=> \['type' => \['string', 'null'\]\]/,
+    'doc is a decoded JSON string, not a mirrored object tree whose cost grows with the policy surface');
+  assert.match(LIB, /'thresholds'\s+=> \['type' => \['array', 'null'\], 'items' => \$thrRow\]/,
+    'thresholds is one repeated row shape, not one schema node per metric');
+  assert.doesNotMatch(LIB, /foreach \(westy_alert_rule_metric_keys\(\) as \$mk\) \$thrProps/,
+    'the per-metric schema mirror must not come back — it alone measured 4957 bytes and failed');
+  assert.match(LIB, /KEEP THIS SCHEMA SMALL/, 'the constraint is stated where the next editor will read it');
 });
 
 test('grounding is seeded from the REAL inventory + authorable keys — never imagination', () => {
@@ -120,7 +139,11 @@ test('no secrets; the bubble JS calls only the two endpoints', () => {
 test('the hermetic suite exists and is CI-wired', () => {
   const suite = read('portal/tests/westy_drafts_test.php');
   assert.match(suite, /HERMETIC/, 'suite is hermetic');
-  assert.match(suite, /doc schema keys are EXACTLY the authorable policy keys/, 'suite pins the allowlist mirror');
+  assert.match(suite, /the grounding names EXACTLY the authorable policy keys/, 'suite pins the allowlist mirror');
+  assert.match(suite, /a doc JSON STRING decodes and lands identically to the object form/,
+    'suite proves the decoded-string path carries the same rules as the object path');
+  assert.match(suite, /a threshold LIST folds to the metric-keyed map/,
+    'suite proves the row-list path folds into the map the writer expects');
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/westy_drafts_test\.php/, 'the suite runs in CI');
 });
