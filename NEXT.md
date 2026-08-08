@@ -36,8 +36,9 @@ tenant-scoped tables — not the "410 statements across 79 files" the rollout pl
 figure counted *all* SQL, including tables that inherit tenancy through `agent_id`/`client_id` and
 need no change). Twenty of the thirty files hold one or two references each.
 
-**Stage 2 in progress.** Batches 1 and 2 have landed: 16 session-authed pages moved onto the seam.
-**Ledger: 47 files / 156 calls -> 31 / 129.** The guard fails the build if the ledger and reality
+**Stage 2 in progress.** Batches 1-3 have landed: **26 session-authed pages** moved onto the seam.
+**Ledger: 47 files / 156 calls -> 22 / 80.** Every remaining entry is a cron job, service endpoint,
+unauthenticated page, or a library shared by those. The guard fails the build if the ledger and reality
 disagree in either direction, so it cannot rot into a permanent allowlist.
 
 **What is left is the harder half.** The remaining 30 files include cron jobs, service endpoints and

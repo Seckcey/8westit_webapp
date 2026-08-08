@@ -2,6 +2,7 @@
 /** JSON: patch rollout + patch-policy mutations (session-authed, CSRF, ADMIN-ONLY). POST only. */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/jobs.php';
 enforce_https();
@@ -33,7 +34,7 @@ if ($action === 'rollout_create') {
     $validateScope($scopeType, $scopeId);
     $windowId = ($_POST['window_id'] ?? '') !== '' ? (int)$_POST['window_id'] : null;
     if ($windowId !== null) {
-        $chk = $pdo->prepare('SELECT id FROM maintenance_windows WHERE id=?'); $chk->execute([$windowId]);
+        $chk = tenant_prepare($pdo, 'SELECT id FROM maintenance_windows WHERE id=?'); $chk->execute([$windowId]);
         if (!$chk->fetch()) $windowId = null;
     }
     $known = ['canary', 'early', 'broad'];
@@ -45,8 +46,7 @@ if ($action === 'rollout_create') {
     if (!$rings) $rings = ['canary', 'broad'];
     $advance = max(0, (int)($_POST['advance_after_min'] ?? 1440));
     $maxfail = max(0.0, min(100.0, (float)($_POST['max_failure_pct'] ?? 20)));
-    $pdo->prepare(
-        "INSERT INTO patch_rollouts (name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
+    tenant_prepare($pdo, "INSERT INTO patch_rollouts (name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
          VALUES (?,?,?,?,?,'','draft',?,?,?)"
     )->execute([$name, $scopeType, $scopeId, $windowId, json_encode($rings), $advance, $maxfail, $uid]);
     $rid = (int)$pdo->lastInsertId();
@@ -59,7 +59,7 @@ if ($action === 'rollout_status') {
     $to  = (string)($_POST['to'] ?? '');
     if ($rid <= 0) json_err('id required', 400);
     if (!in_array($to, ['running', 'paused', 'halted'], true)) json_err('bad status', 400);
-    $cs = $pdo->prepare('SELECT status FROM patch_rollouts WHERE id=?');
+    $cs = tenant_prepare($pdo, 'SELECT status FROM patch_rollouts WHERE id=?');
     $cs->execute([$rid]);
     $from = $cs->fetchColumn();
     if ($from === false) json_err('Not found', 404);
@@ -70,7 +70,7 @@ if ($action === 'rollout_status') {
         'halted'  => ['running', 'paused'],
     ];
     if (!in_array((string)$from, $allowed[$to], true)) json_err('bad transition', 400);
-    $pdo->prepare('UPDATE patch_rollouts SET status=? WHERE id=?')->execute([$to, $rid]);
+    tenant_prepare($pdo, 'UPDATE patch_rollouts SET status=? WHERE id=?')->execute([$to, $rid]);
     audit($uid, null, 'patch_rollout_status', "rollout#$rid $from -> $to");
     json_out(['ok' => true]);
 }
@@ -78,7 +78,7 @@ if ($action === 'rollout_status') {
 if ($action === 'rollout_delete') {
     $rid = (int)($_POST['id'] ?? 0);
     if ($rid <= 0) json_err('id required', 400);
-    $pdo->prepare('DELETE FROM patch_rollouts WHERE id=?')->execute([$rid]);   // cascades targets
+    tenant_prepare($pdo, 'DELETE FROM patch_rollouts WHERE id=?')->execute([$rid]);   // cascades targets
     audit($uid, null, 'patch_rollout_delete', "rollout#$rid");
     json_out(['ok' => true]);
 }
@@ -136,19 +136,19 @@ if ($action === 'prule_save') {
 
     $policyId = (int)($_POST['policy_id'] ?? 0);
     if ($policyId > 0) {
-        $cur = $pdo->prepare('SELECT doc_json FROM policies WHERE id=?'); $cur->execute([$policyId]);
+        $cur = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=?'); $cur->execute([$policyId]);
         $c   = $cur->fetchColumn();
         $doc = ($c !== false) ? json_decode((string)$c, true) : [];
         if (!is_array($doc)) $doc = [];
         $doc['patch_settings'] = $ps;
-        $pdo->prepare('UPDATE policies SET name=?, doc_json=? WHERE id=?')->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId]);
-        $pdo->prepare('UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
+        tenant_prepare($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=?')->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId]);
+        tenant_prepare($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
     } else {
-        $pdo->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
+        tenant_prepare($pdo, 'INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
             ->execute([$name, 'Patch settings', json_encode(['patch_settings' => $ps], JSON_UNESCAPED_SLASHES), $uid]);
         $policyId = (int)$pdo->lastInsertId();
         try {
-            $pdo->prepare('INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,100,?)')
+            tenant_prepare($pdo, 'INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,100,?)')
                 ->execute([$policyId, $scopeType, $scopeId, $isEnabled]);
         } catch (PDOException $e) { /* uq_assign collision */ }
     }
@@ -159,14 +159,14 @@ if ($action === 'prule_save') {
 if ($action === 'prule_delete') {
     $pid = (int)($_POST['policy_id'] ?? 0);
     if ($pid <= 0) json_err('policy_id required', 400);
-    $sel = $pdo->prepare('SELECT doc_json FROM policies WHERE id=?'); $sel->execute([$pid]);
+    $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=?'); $sel->execute([$pid]);
     $cur = $sel->fetchColumn();
     if ($cur === false) json_err('Not found', 404);
     $doc = json_decode((string)$cur, true);
     if (!is_array($doc) || !isset($doc['patch_settings'])) json_err('Not a patch policy', 400);
     unset($doc['patch_settings']);
-    if ($doc === []) $pdo->prepare('DELETE FROM policies WHERE id=?')->execute([$pid]);
-    else $pdo->prepare('UPDATE policies SET doc_json=? WHERE id=?')->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid]);
+    if ($doc === []) tenant_prepare($pdo, 'DELETE FROM policies WHERE id=?')->execute([$pid]);
+    else tenant_prepare($pdo, 'UPDATE policies SET doc_json=? WHERE id=?')->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid]);
     audit($uid, null, 'patch_rule_delete', "policy#$pid");
     json_out(['ok' => true]);
 }

@@ -2,6 +2,7 @@
 /** JSON: patch rollouts (+ progress) + patch policy rules + scopes/windows (session-authed). */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/alerts.php';   // mw_is_active_now() for the per-rollout window flags
 enforce_https();
@@ -80,8 +81,7 @@ foreach (patch_rollouts_list() as $ro) {
 // Patch policy rules (policies whose doc carries a patch_settings key).
 $rules = [];
 try {
-    foreach ($pdo->query(
-        "SELECT p.id AS pid, p.name, p.doc_json, pa.scope_type, pa.scope_id, pa.is_enabled
+    foreach (tenant_query($pdo, "SELECT p.id AS pid, p.name, p.doc_json, pa.scope_type, pa.scope_id, pa.is_enabled
            FROM policies p JOIN policy_assignments pa ON pa.policy_id = p.id
           ORDER BY FIELD(pa.scope_type,'global','client','site','group','device'), p.name"
     ) as $p) {

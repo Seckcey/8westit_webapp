@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/job_dispatch.php';
@@ -18,8 +19,7 @@ $isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts a
 $toolsOn = tools_enabled();                      // Governed Quick Actions master switch
 
 $id = (int)($_GET['id'] ?? 0);
-$stmt = db()->prepare(
-    'SELECT a.*, c.name AS client_name FROM agents a
+$stmt = tenant_prepare(db(), 'SELECT a.*, c.name AS client_name FROM agents a
        LEFT JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0'
 );
 $stmt->execute([$id]);
@@ -312,7 +312,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
-$clients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
+$clients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
 
 $inv = db()->prepare('SELECT data_json, updated_at FROM inventory WHERE agent_id=?');
 $inv->execute([$id]);

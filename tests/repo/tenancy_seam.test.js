@@ -39,9 +39,10 @@ const EXEMPT = new Set([SEAM_FILE]);
 
 /**
  * MIGRATION LEDGER — files whose RAW driver calls still reach a tenant-scoped table (see
- * rawScopedCalls). 31 files / 129 calls after stage 2 batch 2 (47/156 -> 37/146 -> 31/129).
- * agent_timeline.php is NOT migrated: tests/repo/phase1_6_r2_convergence.test.js freezes it
- * byte-identical to origin/main unconditionally, so it cannot be touched until that guard is ruled on.
+ * rawScopedCalls). 22 files / 80 calls after stage 2 batch 3
+ * (47/156 -> 37/146 -> 31/129 -> 22/80). Everything still listed is a cron job, a service endpoint,
+ * an unauthenticated page, or a library shared by those — none has a session, so none can move onto
+ * the seam until the tenant-binding slice lands.
  * Remove an entry in the same PR that routes that file through the seam. Do not add entries.
  */
 const LEDGER = [
@@ -63,23 +64,14 @@ const LEDGER = [
   'portal/lib/tools.php',
   'portal/lib/westy.php',
   'portal/lib/work_queue.php',
-  'portal/public/agent.php',
-  'portal/public/agent_timeline.php',
-  'portal/public/alerts_action.php',
-  'portal/public/api/assistant_chat.php',
-  'portal/public/deploy.php',
   'portal/public/download.php',
   'portal/public/mac-install.php',
-  'portal/public/network.php',
   'portal/public/password_reset.php',
-  'portal/public/patches_action.php',
-  'portal/public/patches_data.php',
-  'portal/public/policies.php',
   'portal/public/setup.php',
 ];
 
 /** Total raw scoped driver calls across the ledger. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 129;
+const LEDGER_TOTAL_REFERENCES = 80;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

@@ -18,6 +18,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';    // current_user()/csrf_check() live here (api/ is TWO levels below portal/)
 require_once __DIR__ . '/../../lib/ai.php';
 require_once __DIR__ . '/../../lib/westy.php';
+require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 
 $user = current_user();
@@ -90,7 +91,7 @@ try {
     $inv['sites']   = db()->query('SELECT id, name FROM sites ORDER BY name LIMIT 150')->fetchAll();
     $inv['groups']  = db()->query('SELECT id, name FROM device_groups ORDER BY name LIMIT 150')->fetchAll();
     $inv['devices'] = db()->query("SELECT id, COALESCE(NULLIF(display_name, ''), hostname) AS name FROM agents WHERE is_archived = 0 ORDER BY name LIMIT 150")->fetchAll();
-    $inv['scripts'] = db()->query('SELECT id, name FROM scripts ORDER BY name LIMIT 150')->fetchAll();
+    $inv['scripts'] = tenant_query(db(), 'SELECT id, name FROM scripts ORDER BY name LIMIT 150')->fetchAll();
 } catch (Throwable $e) { $inv = ['sites' => [], 'groups' => [], 'devices' => [], 'scripts' => []]; }
 
 $sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);
