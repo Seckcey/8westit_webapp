@@ -249,6 +249,52 @@ t('CMD rendering refuses a portal URL with CMD metacharacters', $threwMeta);
 /* ── Legacy placeholder untouched (byte-patch length invariant) ───────────────────────────────── */
 t('legacy 64-char placeholder length is preserved', strlen('8WESTIT-ENROLLKEY-PLACEHOLDER-' . str_repeat('0', 64 - strlen('8WESTIT-ENROLLKEY-PLACEHOLDER-'))) === 64);
 
+/* ── Installer drift: what the RPM incident actually was ───────────────────────────────────────
+ * 2026-08-06: the MSIs in the trusted installers directory were replaced and the evidence file that
+ * vouches for them was not regenerated. Every agent installation refused for ~37 HOURS with a bare
+ * "unauthorized", and nobody found out until it failed in front of a client. Nothing was watching,
+ * because the installers directory sits outside the deploy workflow — those files are placed by hand
+ * and can drift apart silently. This is the comparison that would have caught it in minutes. */
+
+$EV = ['artifacts' => [
+    ['variant' => 'full', 'filename' => 'agent-template-full.msi', 'sizeBytes' => 100, 'sha256' => str_repeat('a', 64)],
+    ['variant' => 'lite', 'filename' => 'agent-template-lite.msi', 'sizeBytes' => 50,  'sha256' => str_repeat('b', 64)],
+]];
+$PINS   = ['full' => str_repeat('a', 64), 'lite' => str_repeat('b', 64)];
+$ACTUAL = [
+    'full' => ['filename' => 'agent-template-full.msi', 'bytes' => 100, 'sha256' => str_repeat('a', 64)],
+    'lite' => ['filename' => 'agent-template-lite.msi', 'bytes' => 50,  'sha256' => str_repeat('b', 64)],
+];
+
+t('a healthy installer directory reports no drift', id_drift_findings($EV, $PINS, $ACTUAL) === []);
+
+// THE ACTUAL INCIDENT: new bytes on disk, stale evidence describing the old ones.
+$replaced = $ACTUAL;
+$replaced['full'] = ['filename' => 'agent-template-full.msi', 'bytes' => 111, 'sha256' => str_repeat('c', 64)];
+$f1 = id_drift_findings($EV, $PINS, $replaced);
+t('a replaced artifact with stale evidence is reported', count($f1) >= 1);
+t('the finding names the variant', ($f1[0]['variant'] ?? '') === 'full');
+t('the finding says the evidence does not match', in_array('evidence_mismatch', array_column($f1, 'kind'), true));
+
+// THE OTHER HALF of the same incident: config pinned 1.15.0 while the served templates were 1.13.2,
+// so self-update failed its hash check silently on every opt-in.
+$f2 = id_drift_findings($EV, ['full' => str_repeat('d', 64), 'lite' => str_repeat('b', 64)], $ACTUAL);
+t('a config pin that disagrees with the artifact is reported', in_array('pin_mismatch', array_column($f2, 'kind'), true));
+t('only the disagreeing variant is reported', count($f2) === 1 && $f2[0]['variant'] === 'full');
+
+// Absence must be loud, never "nothing to compare, therefore fine".
+t('a missing artifact is reported', in_array('artifact_missing',
+    array_column(id_drift_findings($EV, $PINS, ['lite' => $ACTUAL['lite']]), 'kind'), true));
+t('a missing evidence record is reported', in_array('evidence_missing',
+    array_column(id_drift_findings(['artifacts' => []], $PINS, $ACTUAL), 'kind'), true));
+t('an unreadable evidence file is reported, not skipped',
+    count(id_drift_findings([], $PINS, $ACTUAL)) > 0);
+// A missing pin is NOT drift: agent_update may legitimately not pin a variant.
+t('an absent config pin is not drift', id_drift_findings($EV, [], $ACTUAL) === []);
+t('size disagreement alone is drift', in_array('evidence_mismatch', array_column(
+    id_drift_findings($EV, $PINS, array_merge($ACTUAL, ['lite' => ['filename' => 'agent-template-lite.msi', 'bytes' => 51, 'sha256' => str_repeat('b', 64)]])),
+    'kind'), true));
+
 /* cleanup */
 @unlink($tmp . '/installers/agent-template-lite.msi');
 @rmdir($tmp . '/installers');
