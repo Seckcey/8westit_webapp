@@ -413,6 +413,16 @@ jobs:
       # unrun but BROKEN: it died on a fatal at its stub-PDO line, so every check after that point
       # had never executed once. Same lesson as the 6.2 vuln_test orphan: a suite nothing runs
       # protects nothing, and the gap is invisible from outside.
+      # Phase 7 / T-1: the tenancy scoping seam — the closed world of tenant-scoped tables, the pure
+      # SQL scanner (including the string-literal and substring traps), tenant resolution in both
+      # single and pool mode, and the fail-closed refusals. A missing tenant predicate is a silent
+      # cross-tenant disclosure, so these test what the seam does when things are MISSING.
+      - name: Run tenancy seam tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/tenancy_test.php
+
       - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
         shell: bash
         run: |
