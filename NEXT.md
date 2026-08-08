@@ -51,9 +51,10 @@ Order: (1) `tenant_bind()` itself, (2) service endpoints — safest, tenant deri
 cryptographically authenticated device, (3) cron — a loop of length one today, (4) the resolver reads
 that must find a tenant before one is known, (5) login.
 
-**One founder decision blocks step 5:** when two MSPs both have a technician called `admin`, what
-does that username mean? Recommendation in §6 — a subdomain per tenant. `lib/auth.php` stays on the
-ledger until that is answered.
+**The login-identity question is RULED (Frankie, 2026-08-08): email is the login identity** — it is
+already globally unique, it matches how 8 West ID authenticates, and it is what technicians expect
+from other RMMs. That obliges T-2 to make `users.email` required and UNIQUE and to resolve the rows
+that lack one. `lib/auth.php` stays on the ledger until then.
 
 #### Original T-1 scope, for reference
 **Code. The largest piece of this phase, and the one worth doing first.** Authorised alongside T-0.

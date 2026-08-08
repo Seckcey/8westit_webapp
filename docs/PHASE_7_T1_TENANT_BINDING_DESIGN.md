@@ -159,11 +159,36 @@ Three answers, with consequences:
 | **Tenant chosen before login** | A subdomain (`msp.support.8westit.com`) or a tenant field on the form | Standard, well understood; needs routing or an extra field |
 | **Email as the identity** | Emails are globally unique anyway | Cleanest, but changes the login UX and every existing account |
 
-**Recommendation: tenant-before-login via subdomain**, because it also gives each MSP a branded
-entry point and keeps the login query scoped from the first byte. It should be decided in T-3, not
-improvised during the migration.
+### RULED 2026-08-08 (Frankie): EMAIL IS THE LOGIN IDENTITY
 
-**Until it is decided, `lib/auth.php` must not be migrated.** Its reads stay on the ledger, and the
+> *"I think we move to email usernames since I'm the only current user and I use my email to login
+> to id.8westit.com. That's how all the other RMM platforms I've used have done it too."*
+
+This overrides the subdomain recommendation above, and it is the better answer for three reasons the
+recommendation undervalued: emails are **already globally unique**, so the resolver constraint in §5
+is satisfied without inventing a namespace rule; it **matches 8 West ID**, which already
+authenticates by email, so the suite stops having two notions of who someone is; and it is what
+technicians moving from other RMMs expect.
+
+**The cost is real and must not be glossed:** the login form changes for every existing account.
+Production has **6 user rows**, of which several are historical (`frankie.archived`, a `Milepost`
+service row, an `owner` row). So the migration cost is small **today** and only grows — another
+reason to do it during T-2 rather than later.
+
+**What this obliges T-2/T-3 to do:**
+
+1. `users.email` becomes **required and UNIQUE** (it is currently nullable — `lib/auth.php` still
+   probes for the column's existence at line 110, a leftover from when it did not exist).
+2. Every user row needs a real email before the constraint can be added. Rows without one must be
+   resolved — filled in, or archived — as an explicit, listed decision, never a generated
+   placeholder.
+3. The password-login read becomes `SELECT … FROM users WHERE email = ?`, which is a **resolver**
+   under §5: one row maximum, two is a hard error, audited.
+4. The SSO path is unaffected — it already matches on the immutable `suite_subject`.
+5. Usernames may remain as display names. They stop being an identity and must stop being treated as
+   unique.
+
+**Until those land, `lib/auth.php` must not be migrated.** Its reads stay on the ledger, and the
 ledger is honest about why.
 
 ---
@@ -197,8 +222,8 @@ real decisions are, and they belong with T-2/T-3 rather than being smuggled into
 
 ## 9. Open decisions for the founder
 
-1. **§6 — how a technician identifies themselves at login** across multiple MSPs. Recommendation:
-   subdomain per tenant.
+1. ~~**§6 — how a technician identifies themselves at login.**~~ **RULED 2026-08-08 (Frankie):
+   email is the login identity.** See §6 for what that obliges T-2/T-3 to do.
 2. Whether cron should process tenants **sequentially in one run** (simple, current shape) or as
    **separate scheduled runs per tenant** (better isolation, more moving parts). Recommendation:
    sequential until there is a reason not to.
