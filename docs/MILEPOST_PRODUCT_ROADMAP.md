@@ -603,6 +603,52 @@ immutable delivery) are now met, but widening rollout remains its own founder de
 
 ---
 
+## AUTOMATION IS RUNNING IN PRODUCTION — measured 2026-08-08 (record correction)
+
+**Scheduled script automation has been dispatching autonomously across the fleet since 2026-07-30.**
+This document previously stated the opposite in several places. Those statements were true when
+written (2026-07-21 and 2026-07-27) and were overtaken by founder action on 2026-07-29/30 that was
+never recorded here. The system behaved correctly throughout; **the record was wrong**, and it was
+found only by counting rows in production rather than by reading this file.
+
+**Measured directly from production on 2026-08-08:**
+
+| Fact | Value |
+|---|---|
+| `automation.enabled` / `automation.scheduled_enabled` | **both true** |
+| Enabled schedules | **6** (5 of them `scope_type = global`, i.e. every enrolled device) |
+| Enabled event-driven automations | **1** — `Low disk → clear temp`, scoped to device 1 |
+| `automation_approval_decisions` | **19 rows**, all by user 1, 2026-07-29 → 2026-07-30 |
+| PowerShell jobs dispatched | **1,005 all-time**, ~90/day since 2026-07-30 |
+| Outcome | 957 `done`, 44 `queued`, 3 `expired`, 1 `error` |
+
+**The approval gate worked exactly as designed.** Every schedule was approved individually, and so
+was every script it runs, each bound to its exact revision fingerprint. Decision id 4 is a
+*rejection* — evidence the flow was genuinely exercised rather than rubber-stamped. Nothing
+self-activated: `is_enabled` was set deliberately, and each activation is traceable to an approval
+minutes before it.
+
+**What this changes.** Milepost **does** take autonomous action on endpoints today: approved scripts
+run on a timer against client machines without a human in the loop at run time. That is a legitimate
+founder decision, correctly gated — but it is a materially different posture from the one recorded at
+the v1.0 declaration, and any statement that Milepost "takes no autonomous action" is now false.
+
+**Two findings recorded, neither a defect in the gate:**
+- **The `Low disk → clear temp` automation cannot fire.** It is scoped to device 1
+  (`DESKTOP-UNAR4O1`), which last ran a job on 2026-07-06. `automation-run.log` reports
+  `done. nothing to do` on every pass. It is enabled and inert — worth re-scoping or disabling so
+  "enabled" means something.
+- **Global-scope schedules queue PowerShell jobs to the Mac.** Agent 9 holds 32 jobs queued since
+  2026-07-30 that it will never claim — the Mac agent has no execution surface by design. Harmless,
+  but it accumulates forever and makes the queue depth misleading.
+
+**The standing lesson.** A guard can check that documents agree with each other; nothing in the
+repository can check that either agrees with the running system. The same gap put the recorded
+production SHA two deploys behind reality on the same day. Measure production before asserting its
+posture.
+
+---
+
 ## PRODUCT v1.0 DECLARED — 2026-07-20 (founder-accepted)
 
 **Milepost v1.0 is declared, with both founders' acceptance.** This is the founder declaration the
@@ -625,6 +671,10 @@ full boundary + acceptance process is now complete:
   realtime; **OFF — automation (master + scheduled) and ai.** Milepost monitors and lets an operator
   act, but takes **no autonomous action** on endpoints (Phase 4 automation and Phase 9 AI ship OFF, per
   the boundary). The version-bound approval layer stays fail-closed (zero approval rows).
+  **SUPERSEDED as a description of TODAY (see the automation record-correction section above):** this
+  records the posture *at the v1.0 declaration on 2026-07-20* and remains accurate as history. On
+  2026-07-29/30 the founder approved and enabled 6 schedules and armed both masters, so Milepost now
+  does take autonomous action on endpoints. Do not quote this bullet as current.
 
 **What v1.0 is (and is not):** v1.0 is the **single-operator MSP daily driver** — one 8 West technician
 runs the MSP day on Milepost with signed agents, hardened auth, and honest telemetry. It is deliberately
@@ -706,8 +756,9 @@ shows the portal account's password set fresh at cutover (`2026-07-17`, post-con
 read-only account distinct and scoped to `mc.8westit.com` (nuance recorded: the DB username retains the
 historical `qygiabte_` prefix — password new, username reused). Evidence:
 [`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md)
-§6. All automation gates remain Off / fail-closed, and `automation_approval_decisions` had **zero rows** at the
-last verified stopping point — nothing is approved for activation.
+§6. All automation gates were Off / fail-closed and `automation_approval_decisions` had **zero rows** at that
+verified stopping point. **Overtaken on 2026-07-29/30** — both masters are armed and 19 approval decisions
+exist; see the automation record-correction section near the top of this document.
 
 > **🧊 Historical evidence — the EC2-migration feature freeze this supersedes (declared 2026-07-17, now
 > LIFTED).** Milepost was frozen at the EC2 migration stopping point: no Script Library v1 or new product
@@ -738,11 +789,11 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | **4A.1** | **Automation production-readiness audit surface** | **released and visually accepted — read-only visibility slice (no activation)** |
 | **4A.2** | **Automation execution containment & safe defaults** | **released and visually accepted — DEFAULT-OFF scheduled-script gate, saves never activate, toggles gated server-side (no activation)** |
 | **4A.3** | **Automation safety inventory & review packet** | **released and visually accepted — read-only review surface deployed to production at `28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3`; `production_ready`=false; activated nothing** |
-| **4A.4** | **Version-bound automation approval gate** | **RELEASED and browser-accepted; activates nothing; `production_ready`=false.** Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions. **The migration WAS applied** (adopted via the incident-bound recovery after deploy `29515119556` failed its verifier; an incident-bound recovery receipt exists under the deploy-state backups). `automation_approval_decisions` exists with **zero rows** — no approval and no activation has ever occurred. Deployed to production at `8888f50278d4a34349461f98b6064630d430965f`; accepted production has since advanced to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. |
+| **4A.4** | **Version-bound automation approval gate** | **RELEASED and browser-accepted; activates nothing; `production_ready`=false.** Approval bound to the exact current revision; ON toggle + both autonomous dispatchers require version-bound approval; append-only decisions. **The migration WAS applied** (adopted via the incident-bound recovery after deploy `29515119556` failed its verifier; an incident-bound recovery receipt exists under the deploy-state backups). `automation_approval_decisions` existed with **zero rows** when this row was written — **no longer true**: as of 2026-08-08 it holds **19 decisions** (all user 1, 2026-07-29/30, including one rejection), and 6 schedules plus 1 automation are enabled with both masters armed. See the automation record-correction section near the top. The gate itself behaved correctly — every activation is traceable to an approval of that exact revision. Deployed to production at `8888f50278d4a34349461f98b6064630d430965f`; accepted production has since advanced to `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`. |
 | **4A.5** | **Script Library Safety Audit** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Classifies every saved script by content-risk signals (destructive / elevation / remote-exec, etc.), AI-review status, declared risk, and reachability by an enabled schedule/automation — the script body is read only to derive signals and is never shown. No engine/migration/config change; Phase 4A remains NOT complete. See [`docs/PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md`](PHASE_4A5_SCRIPT_LIBRARY_SAFETY_AUDIT.md). |
 | **4A.6** | **Automation Review Closeout** | **implemented in code; read-only; activates nothing; `production_ready`=false.** Closes the last two `audit_pending` surfaces: a self-healing-playbook review (actions classified via the 4A.5 catalogue, operational impact, library presence, enabled references) and an activity-history verification that classifies each run strictly from real job evidence (`done`=success only; a missing/absent job is never success; counts are the recent window not all-time; an empty result is ambiguous — no activity OR unavailable — never "nothing dispatched"). Readiness reports all three non-gated audit surfaces (`script_library`, `self_healing_playbooks`, `activity_history`) as `review_available`; no engine/migration/schema change; Phase 4A remains NOT complete. See [`docs/PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md`](PHASE_4A6_AUTOMATION_REVIEW_CLOSEOUT.md). |
 | **4A.7** | **Approval coverage roll-up** | **released; deployed to production at `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (2026-07-27); read-only; activates nothing.** The readiness panel now shows real version-bound approval coverage — scripts, scheduled scripts, and event automations, each with effective-state counts in the fixed 4A.4 state order — instead of only "gate on unverified." Unavailable approval storage is reported as unverified, never as coverage; an approved count remains one prerequisite among several (master switch, individual enablement, AI review) and never implies readiness. Phase 4A remains NOT complete. See [`docs/PHASE_4A7_APPROVAL_COVERAGE_ROLLUP.md`](PHASE_4A7_APPROVAL_COVERAGE_ROLLUP.md). |
-| **4A.8** | **Assistant activation bound to the version-bound approval gate** | **released; deployed to production at `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (2026-07-27); the migration WAS applied via the protected migration mechanism (receipt `20260728T015047Z`, verification `ok`, full DB backup first, applied artifact byte-identical to the repository-pinned checksum); approves nothing — `automation_approval_decisions` has 0 rows.** The assistant is usable iff `ai.enabled` AND approval of its exact current fingerprint (provider/model/prompt-hash/type-catalog — never a secret, so key rotation never invalidates an approval); generate/analyze refuse (403) before any provider call, budget use, or audit row; the Approvals page gains the assistant as a fourth subject (same typed-phrase, append-only flow). Phase 4A remains NOT complete. See [`docs/PHASE_4A8_ASSISTANT_APPROVAL_BINDING.md`](PHASE_4A8_ASSISTANT_APPROVAL_BINDING.md). |
+| **4A.8** | **Assistant activation bound to the version-bound approval gate** | **released; deployed to production at `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (2026-07-27); the migration WAS applied via the protected migration mechanism (receipt `20260728T015047Z`, verification `ok`, full DB backup first, applied artifact byte-identical to the repository-pinned checksum); approved nothing AT THE TIME — `automation_approval_decisions` had 0 rows when this shipped; it holds **19** as of 2026-08-08, one of them the assistant's own fingerprint (decision id 1, 2026-07-29).** The assistant is usable iff `ai.enabled` AND approval of its exact current fingerprint (provider/model/prompt-hash/type-catalog — never a secret, so key rotation never invalidates an approval); generate/analyze refuse (403) before any provider call, budget use, or audit row; the Approvals page gains the assistant as a fourth subject (same typed-phrase, append-only flow). Phase 4A remains NOT complete. See [`docs/PHASE_4A8_ASSISTANT_APPROVAL_BINDING.md`](PHASE_4A8_ASSISTANT_APPROVAL_BINDING.md). |
 | **4A.9** | **Computed production readiness** | **released; deployed to production at `8a5a4fab73d7404dd9feb50167b376aaf38877e6` (2026-07-27); read-only; activates nothing.** The readiness panel's `production_ready` is now computed truthfully from injected 4A.7/4A.8 evidence — true only when every script, schedule, and automation AND the assistant are approved at their exact current revisions (anything missing, unavailable, or ambiguous fails closed); the no-evidence contract stays byte-identical, and even a true verdict is a coverage snapshot, not a release sign-off. It is currently **false** (0 approvals). Phase 4A remains NOT complete. See [`docs/PHASE_4A9_COMPUTED_READINESS.md`](PHASE_4A9_COMPUTED_READINESS.md). |
 | **Runtime consolidation** | **Cron split-brain elimination + PHP diagnostics relocation** | **released to production at `28b8d537fa7ef8e2f2a813b980ce34b7cb27bf15`; activated nothing. Detail below.** |
 | **LAN** | **Network discovery, Wake-on-LAN & push deployment** | **Shipped to production 2026-07-22 (PRs #138–#141, deploys `29925366553`/`29936650352`/`29942402897`/`29944156779`) behind the independent DEFAULT-OFF gates `lan_discovery.enabled` and `lan_deploy.enabled`; both additive migrations applied founder-executed after mysqldump backups.** Agents 1.7.0+ scan their own /24s and report to the new Network page (nodes grouped by client → network, `matched_agent_id` badges); Wake-on-LAN works via an online agent on the segment (device-page + Network-page Wake buttons); push-deploy queues `lan_deploy` jobs (ticket-authed patched MSI, release-pinned hash, identity → stored-credential → console-prompt auth ladder, AES-256-GCM credential store decrypted only into the claiming agent's job). **Production state: `lan_discovery` ENABLED (first live scans recorded same day); `lan_deploy` remains OFF pending the 1.8.0 rollout (canary posture, `fleet_wide=false`) and a founder flip.** The rollout surfaced and fixed the sticky canary-opt-in incident (PR #141 — per-device update opt-ins are now consumed on first reach; stale flags cleared). The PR #137 security-hardening batch (self-update trust anchor, RBAC, headers, svc query-signing) shipped in the same round (deploy `29915320558`). |
