@@ -6,6 +6,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';    // current_user() lives here (alerts.php alone does NOT pull it in)
 require_once __DIR__ . '/../lib/alerts.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -58,8 +59,7 @@ $amap = []; foreach ($agents  as $a) $amap[(int)$a['id']] = $a['name'];
 // ── Threshold rules (policies whose doc carries a `thresholds` key) ─────────────────────────────
 $rules = [];
 try {
-    $prows = db()->query(
-        "SELECT p.id AS policy_id, p.name, p.doc_json,
+    $prows = tenant_query(db(), "SELECT p.id AS policy_id, p.name, p.doc_json,
                 pa.id AS assignment_id, pa.scope_type, pa.scope_id, pa.is_enabled, pa.priority
            FROM policies p JOIN policy_assignments pa ON pa.policy_id = p.id
           ORDER BY FIELD(pa.scope_type,'global','client','site','group','device'), p.name"

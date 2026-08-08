@@ -15,6 +15,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/policy.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 
 enforce_https();
 $user = require_admin();
@@ -52,8 +53,7 @@ if ($agentId <= 0) {
     // Picker: read-only list of devices to inspect.
     $rows = [];
     try {
-        $rows = db()->query(
-            'SELECT a.id, a.display_name, a.hostname, c.name AS client_name
+        $rows = tenant_query(db(), 'SELECT a.id, a.display_name, a.hostname, c.name AS client_name
                FROM agents a LEFT JOIN clients c ON c.id = a.client_id
               WHERE a.is_archived = 0 ORDER BY c.name, a.display_name, a.hostname LIMIT 500'
         )->fetchAll();
@@ -98,7 +98,7 @@ $etag      = policy_agent_etag($effective);   // the one seam for the server-onl
 $names = ['client' => [], 'site' => [], 'group' => []];
 try {
     if (!empty($chain['client_id'])) {
-        $q = db()->prepare('SELECT name FROM clients WHERE id = ?'); $q->execute([(int)$chain['client_id']]);
+        $q = tenant_prepare(db(), 'SELECT name FROM clients WHERE id = ?'); $q->execute([(int)$chain['client_id']]);
         if ($n = $q->fetchColumn()) $names['client'][(int)$chain['client_id']] = (string)$n;
     }
     if (!empty($chain['site_id'])) {

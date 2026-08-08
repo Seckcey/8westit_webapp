@@ -192,5 +192,28 @@ $st = tenant_query($stub, 'SELECT * FROM clients WHERE id = ?', [5], 1);
 t('with a tenant, the statement is prepared', $stub->lastSql === 'SELECT * FROM clients WHERE id = ?');
 t('with a tenant, the params are passed through', $st instanceof TenancyStubStatement && $st->bound === [5]);
 
+/* ── tenant_prepare: the same gate, without executing ──────────────────────────
+ * Most call sites are `$st = db()->prepare($sql); $st->execute($p);` — two statements, often far
+ * apart, sometimes with the execute inside a loop. Rewriting those into tenant_query() by hand is
+ * where a migration of 146 call sites would introduce its bugs. tenant_prepare() makes each one a
+ * single-token change that cannot alter control flow. */
+$threw4 = false;
+try { tenant_prepare($boom, 'SELECT * FROM clients', null); }
+catch (TenantScopeMissing $e) { $threw4 = true; }
+catch (LogicException $e) { $threw4 = false; }
+t('prepare: no tenant => refuses before touching the database', $threw4 === true);
+
+$threw5 = false;
+try { tenant_prepare($boom, 'SELECT * FROM agents', 1); }
+catch (TenantNotScoped $e) { $threw5 = true; }
+catch (LogicException $e) { $threw5 = false; }
+t('prepare: refuses a statement touching no scoped table', $threw5 === true);
+
+$stub2 = new TenancyStubPdo();
+$ps = tenant_prepare($stub2, 'UPDATE users SET is_active=? WHERE id=?', 1);
+t('prepare: with a tenant, the statement is prepared', $stub2->lastSql === 'UPDATE users SET is_active=? WHERE id=?');
+t('prepare: returns the statement UNEXECUTED (the caller still owns execute)',
+    $ps instanceof TenancyStubStatement && $ps->bound === []);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);
