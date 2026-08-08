@@ -57,3 +57,8 @@ ops-staging/
 
 # Local agent release staging (signed build output per version — .exe/.msi live here; never commit)
 releases/
+
+# Playwright MCP scratch output. It lands INSIDE the deployed public web directory, so an accidental
+# commit would publish console logs and page snapshots to the DocumentRoot. Only the .log files were
+# covered by *.log; the .yml page dumps were not.
+portal/public/.playwright-mcp/

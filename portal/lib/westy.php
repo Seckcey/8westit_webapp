@@ -731,7 +731,10 @@ function westy_bubble_render(): void
     if (!function_exists('ai_enabled') || !ai_enabled()) return;
     $ver = defined('MP_ASSET_VER') ? MP_ASSET_VER : '1';
     ?>
-<div id="westy-root" data-csrf="<?= e(csrf_token()) ?>">
+<?php /* data-uid keys the per-tab transcript store so a second sign-in on the same tab can never
+         inherit the previous operator's conversation. Not a secret and not an authorization input —
+         every endpoint still authorizes from the session, never from this attribute. */ ?>
+<div id="westy-root" data-csrf="<?= e(csrf_token()) ?>" data-uid="<?= e((string)(int)($u['id'] ?? 0)) ?>">
   <button type="button" id="westy-bubble" aria-expanded="false" aria-controls="westy-panel"
           aria-label="Ask Westy — Milepost helper"
           title="Ask Westy — Milepost helper"><img src="assets/img/westy-avatar.png?v=<?= e($ver) ?>" alt="Westy" width="56" height="56"></button>
