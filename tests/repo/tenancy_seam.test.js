@@ -39,7 +39,9 @@ const EXEMPT = new Set([SEAM_FILE]);
 
 /**
  * MIGRATION LEDGER — files whose RAW driver calls still reach a tenant-scoped table (see
- * rawScopedCalls). 37 files / 146 calls after stage 2 batch 1, down from 47 / 156.
+ * rawScopedCalls). 31 files / 129 calls after stage 2 batch 2 (47/156 -> 37/146 -> 31/129).
+ * agent_timeline.php is NOT migrated: tests/repo/phase1_6_r2_convergence.test.js freezes it
+ * byte-identical to origin/main unconditionally, so it cannot be touched until that guard is ruled on.
  * Remove an entry in the same PR that routes that file through the seam. Do not add entries.
  */
 const LEDGER = [
@@ -62,28 +64,22 @@ const LEDGER = [
   'portal/lib/westy.php',
   'portal/lib/work_queue.php',
   'portal/public/agent.php',
-  'portal/public/agent_jobs.php',
   'portal/public/agent_timeline.php',
   'portal/public/alerts_action.php',
-  'portal/public/alerts_data.php',
   'portal/public/api/assistant_chat.php',
   'portal/public/deploy.php',
   'portal/public/download.php',
-  'portal/public/enroll-keys.php',
   'portal/public/mac-install.php',
   'portal/public/network.php',
   'portal/public/password_reset.php',
   'portal/public/patches_action.php',
   'portal/public/patches_data.php',
   'portal/public/policies.php',
-  'portal/public/policy_preview.php',
   'portal/public/setup.php',
-  'portal/public/software.php',
-  'portal/public/users.php',
 ];
 
 /** Total raw scoped driver calls across the ledger. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 146;
+const LEDGER_TOTAL_REFERENCES = 129;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {
@@ -197,7 +193,8 @@ test('migration is visible: a seam call is not a violation, a raw call is', () =
 
 test('the seam exposes the functions the design names', () => {
   for (const fn of ['tenant_scoped_tables', 'tenant_sql_scoped_tables', 'tenant_mode',
-                    'tenant_resolve', 'tenant_current', 'tenant_require', 'tenant_query']) {
+                    'tenant_resolve', 'tenant_current', 'tenant_require', 'tenant_query',
+                    'tenant_prepare']) {
     assert.match(SEAM, new RegExp(`function ${fn}\\s*\\(`), `${SEAM_FILE} must define ${fn}()`);
   }
 });

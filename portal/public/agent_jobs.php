@@ -11,6 +11,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -23,8 +24,7 @@ $jobId = (int)($_GET['job'] ?? 0);
 
 // Single-job detail: full stored output (already capped at 1,000,000 bytes on write).
 if ($jobId > 0) {
-    $j = db()->prepare(
-        'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
+    $j = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
                 j.delivered_via, j.tool_action_id, t.display_name AS action_name
            FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id
           WHERE j.id=? AND j.agent_id=?'
@@ -49,8 +49,7 @@ if ($jobId > 0) {
 // Recent-jobs list (short preview only, to keep the poll light). LIMIT matches the row count
 // agent.php server-renders (ORDER BY id DESC LIMIT 20) so the in-place reconciler in app.js covers
 // every rendered row — no orphaned/stale rows past the poll window.
-$rows = db()->prepare(
-    'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
+$rows = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
             j.delivered_via, j.tool_action_id, t.display_name AS action_name
        FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id
       WHERE j.agent_id=? ORDER BY j.id DESC LIMIT 20'
