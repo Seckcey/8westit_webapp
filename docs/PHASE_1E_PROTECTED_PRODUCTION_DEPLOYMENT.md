@@ -149,13 +149,36 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The device-page and
-> Westy-chat UX slice `587e14e97d33eae4796d51c4df54917a9e3a9c43` (PR #258 — the device page no longer
-> drags itself down while a job runs, and the Westy chat survives navigation) advanced production on
-> 2026-08-08 at 08:32Z: read-only audit `31248563927` `AUDIT OK` (no drift), then protected deployment
-> run `31248590067` `DEPLOY OK`, receiver backup `20260808T083202Z`, `migration=none`, `config.php`
-> untouched, no rollback. **The next production deployment must therefore use
-> `expected_current_sha=587e14e97d33eae4796d51c4df54917a9e3a9c43`.**
+> **Current accepted production (verified by the protected workflow's own gates).** The Wake-on-LAN
+> resolution fix `1cc9ced618aaf5db1f867c3173250ffdbed1a4d3` (PR #264 — wake targets and senders resolve
+> from LAN discovery when `agents.local_ip` is blank, which it is on four of seven live agents; plus the
+> repair and CI wiring of both LAN test suites, which were orphans and one of which was fatal partway
+> through) advanced production on 2026-08-08 at 14:57Z: read-only audit `31263172477` `AUDIT OK` (live
+> deployable tree matched the expected baseline — no drift), then protected deployment run
+> `31263231821` `DEPLOY OK`, receiver backup `20260808T145742Z`, `migration=none`, `config.php`
+> untouched, no rollback. **Verified by EXECUTING the deployed code against production**, per the
+> standing lesson that `DEPLOY OK` is a byte-delivery receipt and not a health check: the deployed
+> `lib/lan.php` was loaded on the production PHP and resolved a real wake for RPM-001 (agent 5,
+> `local_ip` blank) to sender RPM-DC1 (agent 10) with the discovered MAC, where the pre-fix path
+> resolved no sender at all; zero PHP fatals and zero HTTP 5xx after the deploy. **The next production
+> deployment must therefore use
+> `expected_current_sha=1cc9ced618aaf5db1f867c3173250ffdbed1a4d3`.**
+>
+> **Superseded — suite-wide MFA authentication evidence**
+> `41fef3aee45d3ef5943f327757f8f2d5ab2281f0` (PR #263) advanced production on 2026-08-08 at 10:56Z
+> (protected deployment runs `31253849934` / `31253876204`). **Recorded retroactively on 2026-08-08:
+> this deployment was live but was never written down**, so `CURRENT_PRODUCTION_SHA` and both
+> current-state documents sat two deploys behind the running server. The gap was found only because the
+> next deploy had to read `deploy-state/current.sha` from the host to learn what was actually live. The
+> guard cannot catch this — it checks that the documents agree with the repo constant, not that either
+> agrees with production.
+>
+> **Superseded — the device-page and Westy-chat UX slice**
+> `587e14e97d33eae4796d51c4df54917a9e3a9c43` (PR #258 — the device page no longer drags itself down
+> while a job runs, and the Westy chat survives navigation) advanced production on 2026-08-08 at 08:32Z:
+> read-only audit `31248563927` `AUDIT OK` (no drift), then protected deployment run `31248590067`
+> `DEPLOY OK`, receiver backup `20260808T083202Z`, `migration=none`, `config.php` untouched, no
+> rollback.
 >
 > **Superseded — the Westy
 > restoration** `fa2b6db55db9ec4dbaf53e0a6a7ab515829766c8` (PRs #259 + #260 — the chat reply schema
@@ -163,9 +186,7 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > plus real failure-reason logging on `assistant_chat.php` and `installer_manifest.php`) advanced
 > production on 2026-08-08 at 07:03Z: read-only audit `31245259593` `AUDIT OK` (live deployable tree
 > matched the expected baseline — no drift), then protected deployment run `31245305521` `DEPLOY OK`,
-> receiver backup `20260808T070342Z`, `migration=none`, `config.php` untouched, no rollback. **The next
-> production deployment must therefore use
-> `expected_current_sha=587e14e97d33eae4796d51c4df54917a9e3a9c43`.**
+> receiver backup `20260808T070342Z`, `migration=none`, `config.php` untouched, no rollback.
 >
 > **Superseded — the avatar CSP fix**
 > `29d5f5eab28c0985318a2c033fd40ad058e09a7e` (PR #257 — stop rendering an avatar the CSP blocks, which
