@@ -752,5 +752,14 @@ function westy_bubble_render(): void
   </section>
 </div>
 <script src="assets/js/westy.js?v=<?= e($ver) ?>" defer></script>
+<?php /* Shared suite layout: drag + resize, served live from the Westy package
+         so a fix reaches every 8 West IT 365 app without a deploy here. It
+         loads its own stylesheet, so this is one tag and not two.
+         Deliberately NOT stamped with MP_ASSET_VER: the version lives in the
+         path (/v1/), the package controls its own cache lifetime, and a query
+         string here would only defeat that. Requires #westy-root,
+         #westy-bubble, #westy-panel, .westy-head, and the panel positioned
+         inside the root — all already true in this app. */ ?>
+<script src="https://westy.8westit.com/v1/westy-layout.js" defer></script>
 <?php
 }
