@@ -13,6 +13,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/work_queue.php';
@@ -23,7 +24,7 @@ $user = require_login();
 // --- Gather (same single-tenant, non-archived fleet the Dashboard reads; no per-client scoping added). ---
 $agents = [];
 try {
-    $agents = db()->query(
+    $agents = tenant_query(db(),
         'SELECT a.*, c.name AS client_name
            FROM agents a LEFT JOIN clients c ON c.id = a.client_id
           WHERE a.is_archived = 0

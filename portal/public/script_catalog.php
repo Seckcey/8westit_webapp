@@ -17,6 +17,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/script_catalog.php';
 require_once __DIR__ . '/../lib/guide.php';   // UX sweep 2026-07-29 — the Setting-up bar starts here too
 
@@ -33,7 +34,7 @@ $problems = mp_catalog_validate($catalog);
 $loadExistingByName = static function (): array {
     $by = [];
     try {
-        foreach (db()->query('SELECT id, name, language, body, generated_by_ai FROM scripts') as $r) {
+        foreach (tenant_query(db(), 'SELECT id, name, language, body, generated_by_ai FROM scripts') as $r) {
             $by[(string)$r['name']] = $r;
         }
     } catch (Throwable $e) { /* tolerate a pre-migration DB: everything shows as not imported */ }

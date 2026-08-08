@@ -10,6 +10,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/audit_trail.php';
 
 enforce_https();
@@ -20,7 +21,7 @@ $fromUtc = gmdate('Y-m-d H:i:s', time() - $f['days'] * 86400);
 
 $usersById = [];
 try {
-    foreach (db()->query('SELECT id, username FROM users')->fetchAll() as $r) {
+    foreach (tenant_query(db(), 'SELECT id, username FROM users')->fetchAll() as $r) {
         $usersById[(int)$r['id']] = (string)$r['username'];
     }
 } catch (Throwable $e) { $usersById = []; }
