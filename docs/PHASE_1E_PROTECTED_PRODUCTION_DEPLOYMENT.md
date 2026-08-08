@@ -149,20 +149,26 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The Wake-on-LAN
-> resolution fix `1cc9ced618aaf5db1f867c3173250ffdbed1a4d3` (PR #264 — wake targets and senders resolve
-> from LAN discovery when `agents.local_ip` is blank, which it is on four of seven live agents; plus the
-> repair and CI wiring of both LAN test suites, which were orphans and one of which was fatal partway
-> through) advanced production on 2026-08-08 at 14:57Z: read-only audit `31263172477` `AUDIT OK` (live
-> deployable tree matched the expected baseline — no drift), then protected deployment run
-> `31263231821` `DEPLOY OK`, receiver backup `20260808T145742Z`, `migration=none`, `config.php`
-> untouched, no rollback. **Verified by EXECUTING the deployed code against production**, per the
-> standing lesson that `DEPLOY OK` is a byte-delivery receipt and not a health check: the deployed
-> `lib/lan.php` was loaded on the production PHP and resolved a real wake for RPM-001 (agent 5,
-> `local_ip` blank) to sender RPM-DC1 (agent 10) with the discovered MAC, where the pre-fix path
-> resolved no sender at all; zero PHP fatals and zero HTTP 5xx after the deploy. **The next production
+> **Current accepted production (verified by the protected workflow's own gates).** The central-ID logout
+> release `4d56a5944b0ea78e71914ce6e80aff0c425b907b` (PR #268) advanced production on 2026-08-08 at
+> 20:13Z: read-only audit `31276310455` reported `AUDIT OK: live deployable tree matches expected_current
+> baseline`, then protected deployment run `31276354147` reported `DEPLOY OK`. Receiver backup
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260808T201316Z-4d56a5944b0ea78e71914ce6e80aff0c425b907b.SSHssB`
+> contains `deploy-receipt.json`; `migration=none`; `config.php` remained untouched at SHA-256
+> `8698033975afc06553e9c989af988d700844c966201ff33c79b98484c5039cb9`; no rollback. A public
+> unauthenticated request to `/logout.php` followed two redirects to `https://id.8westit.com/login.php`
+> and finished HTTP 200. **Repository `main` has since advanced to
+> `feb72a1df330d0200757f85b5a75911a30d1a3c7` through PRs #270–#273; those tenancy and Westy changes
+> are merged but were not part of this production deployment and must not be described as live. The next production
 > deployment must therefore use
-> `expected_current_sha=1cc9ced618aaf5db1f867c3173250ffdbed1a4d3`.**
+> `expected_current_sha=4d56a5944b0ea78e71914ce6e80aff0c425b907b`.**
+>
+> **Superseded — the Wake-on-LAN resolution fix** `1cc9ced618aaf5db1f867c3173250ffdbed1a4d3`
+> (PR #264) advanced production on 2026-08-08 at 14:57Z: read-only audit `31263172477` `AUDIT OK`,
+> protected deployment run `31263231821` `DEPLOY OK`, receiver backup `20260808T145742Z`,
+> `migration=none`, `config.php` untouched, no rollback. The deployed `lib/lan.php` was executed against
+> production data and resolved a real wake for RPM-001 to sender RPM-DC1; zero PHP fatals and zero
+> HTTP 5xx followed.
 >
 > **Superseded — suite-wide MFA authentication evidence**
 > `41fef3aee45d3ef5943f327757f8f2d5ab2281f0` (PR #263) advanced production on 2026-08-08 at 10:56Z
