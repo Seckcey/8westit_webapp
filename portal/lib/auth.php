@@ -8,6 +8,51 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/client_dashboard.php';
 
+/** Suite-wide MFA event contract shared by every 8 West IT 365 consumer. */
+const SUITE_MFA_POLICY_VERSION = 'suite-mfa-v1';
+const SUITE_MFA_METHODS = ['otp', 'recovery', 'mfa_trusted_device'];
+const SUITE_MFA_POLICY_MAX_AGE = 2592000;
+
+function suite_mfa_policy_mode(mixed $value): string
+{
+    $mode = is_string($value) ? strtolower(trim($value)) : '';
+    return in_array($mode, ['off', 'report', 'enforce'], true) ? $mode : 'report';
+}
+
+/** @return array{compliant: bool, reason: string} */
+function suite_mfa_policy_evaluate(array $claims, int $now, int $maxAge, int $clockSkew = 120): array
+{
+    if ($maxAge <= 0 || $maxAge > SUITE_MFA_POLICY_MAX_AGE) {
+        return ['compliant' => false, 'reason' => 'mfa_max_age_invalid'];
+    }
+    if (($claims['8west:auth_policy'] ?? null) !== SUITE_MFA_POLICY_VERSION) {
+        return ['compliant' => false, 'reason' => 'contract_missing'];
+    }
+    if (($claims['8west:mfa_authenticated'] ?? null) !== true) {
+        return ['compliant' => false, 'reason' => 'mfa_not_authenticated'];
+    }
+
+    $authTime = $claims['auth_time'] ?? null;
+    if (! is_int($authTime) || $authTime <= 0 || $authTime > $now + $clockSkew) {
+        return ['compliant' => false, 'reason' => 'auth_time_invalid'];
+    }
+
+    $methods = $claims['amr'] ?? null;
+    if (! is_array($methods) || array_intersect($methods, SUITE_MFA_METHODS) === []) {
+        return ['compliant' => false, 'reason' => 'mfa_method_missing'];
+    }
+
+    $mfaTime = $claims['8west:mfa_time'] ?? null;
+    if (! is_int($mfaTime) || $mfaTime <= 0 || $mfaTime > $now + $clockSkew) {
+        return ['compliant' => false, 'reason' => 'mfa_time_invalid'];
+    }
+    if ($now - $mfaTime > $maxAge) {
+        return ['compliant' => false, 'reason' => 'mfa_too_old'];
+    }
+
+    return ['compliant' => true, 'reason' => 'ok'];
+}
+
 /* ── 8 West ID suite SSO: minimal HS256 JWT verify (inlined so the portal has
    no new lib file; the Phase 5.1 hermetic fixture copies lib files by name). ── */
 function suite_jwt_b64url_decode(string $data): string
@@ -261,6 +306,21 @@ function suite_sso_attempt(): bool
 
     $subject = trim((string)$claims['sub']);
 
+    $policyMode = suite_mfa_policy_mode($sso['mfa_policy_mode'] ?? 'report');
+    $policy = $policyMode === 'off'
+        ? ['compliant' => true, 'reason' => 'off']
+        : suite_mfa_policy_evaluate(
+            $claims,
+            time(),
+            (int)($sso['mfa_max_age'] ?? SUITE_MFA_POLICY_MAX_AGE),
+        );
+    if ($policyMode === 'enforce' && ! $policy['compliant']) {
+        return suite_sso_refuse('mfa_policy_' . $policy['reason'], $subject);
+    }
+    if ($policyMode === 'report' && ! $policy['compliant']) {
+        audit(null, null, 'sso_mfa_report', 'reason=' . $policy['reason'] . ' sub=' . $subject);
+    }
+
     if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) {
         return suite_sso_refuse('product_not_entitled', $subject);
     }
@@ -379,6 +439,7 @@ function suite_sso_attempt(): bool
     session_start_secure();
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$user['id'];
+    $_SESSION['suite_mfa_policy'] = $policy['compliant'] ? 'compliant' : $policy['reason'];
     db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([(int)$user['id']]);
     audit((int)$user['id'], null, 'login', 'sso');
     return true;

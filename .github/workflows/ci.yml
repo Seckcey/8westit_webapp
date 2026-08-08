@@ -290,6 +290,12 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_sso_email_test.php
 
+      - name: Run suite MFA policy tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/suite_auth_policy_test.php
+
       # Phase 6.0a: script-signal alerts — marker contract, attribution gating, error-run inertness,
       # and the open/refresh/resolve choreography. DB-free (stubs + capture double): no config.php,
       # database, email, or svc_outbox.

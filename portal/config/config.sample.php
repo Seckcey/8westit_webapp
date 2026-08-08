@@ -105,6 +105,9 @@ return [
         'issuer'      => 'https://id.8westit.com',
         'sso_secret'  => 'CHANGE_ME_96_HEX',
         'cookie_name' => 'ewid_token',
+        // off | report | enforce. Keep report until the suite-wide rollout gate.
+        'mfa_policy_mode' => 'report',
+        'mfa_max_age' => 2592000,
     ],
 
     'realtime' => [

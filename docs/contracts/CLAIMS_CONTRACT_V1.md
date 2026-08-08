@@ -28,6 +28,13 @@ proposes to add — and the producer/consumer rules that keep every app fail-clo
 **Claims issued:** `iss`, `sub`, `email`, `name`, `8west:tenant`, `8west:products`,
 `8west:role`, `8west:theme` (+ standard `iat`/`exp`).
 
+**Authentication-event extension (2026-08-08):** `suite-mfa-v1` adds
+`8west:auth_policy`, `auth_time`, `amr`, `8west:mfa_authenticated`, and
+`8west:mfa_time`. The older `8west:mfa` value remains an enrollment flag and
+must not be treated as proof of MFA for the current sign-in. Milepost evaluates
+the event through `suite_sso.mfa_policy_mode` (`off | report | enforce`) and
+deploys in `report` mode until the suite rollout gate is approved.
+
 - `sub` = `t{tenant_id}u{user_id}` (numeric ids from the 8 West ID database).
   **`sub` is the stable external identity key**: it is minted from AUTO_INCREMENT primary keys,
   which are never updated and never recycled. It does not change for the life of the user row.
