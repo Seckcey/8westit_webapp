@@ -1,9 +1,11 @@
 /* Milepost — Phase 6 build 6.0c + 6.2b + 6.2c: Westy chat bubble with policy & schedule drafts.
  * Advise-only on the chat call; the ONLY network calls this file makes are
  * POST api/assistant_chat.php (advice + an optional draft) and POST api/assistant_apply.php
- * (the human's OWN approval click). No secrets, no storage beyond this page's in-memory
- * history (sent back bounded). Westy never acts on its own: a draft is saved ONLY when the
- * human clicks Approve & save / Save as draft, and the server re-validates everything. */
+ * (the human's OWN approval click). No secrets. The only thing stored is the SAME bounded
+ * {q,a} history already sent back as context, mirrored to per-tab sessionStorage so the chat
+ * survives navigation (see the persistence block below); approvable draft cards are never
+ * stored. Westy never acts on its own: a draft is saved ONLY when the human clicks
+ * Approve & save / Save as draft, and the server re-validates everything. */
 (function () {
   'use strict';
   var root = document.getElementById('westy-root');
@@ -15,8 +17,26 @@
   var form = document.getElementById('westy-form');
   var input = document.getElementById('westy-input');
   var sendBtn = document.getElementById('westy-send');
-  var history = [];   // [{q,a}] — session-only, capped at 6
+  var history = [];   // [{q,a}] — capped at 6; mirrored to sessionStorage so it survives navigation
   var busy = false;
+
+  /* ── per-tab transcript persistence ───────────────────────────────────────────
+   * The bubble re-renders from layout_footer on EVERY page, so following any link used to wipe the
+   * conversation mid-troubleshoot. We mirror ONLY the bounded {q,a} pairs that are already sent back
+   * to the server as context — nothing new is retained that the page didn't already hold.
+   *   • sessionStorage, never localStorage: the transcript dies with the tab rather than outliving
+   *     the shift on a shared technician workstation.
+   *   • keyed by user id: a second sign-in on the same tab cannot inherit the previous operator's chat.
+   *   • draft/proposal CARDS are deliberately NOT restored — an approvable plan that survived a
+   *     navigation invites approving something stale, which is a far worse failure than losing the
+   *     card. Re-ask and Westy re-drafts it against current data.
+   * The server still records message LENGTHS only, never content. */
+  var STORE = 'mp.westy.' + (root.getAttribute('data-uid') || '0');
+
+  function save() {
+    try { sessionStorage.setItem(STORE, JSON.stringify({ open: !panel.hidden, h: history.slice(-6) })); }
+    catch (e) {}      // private mode / quota / disabled storage → chat simply behaves as before
+  }
 
   function addMsg(who, text) {
     var div = document.createElement('div');
@@ -32,11 +52,37 @@
     if (open && !log.children.length) {
       addMsg('westy', "Hi! I'm Westy. Ask me how to use Milepost — or tell me what to watch, and I'll draft the settings for you to approve.");
     }
-    if (open) input.focus();
+    // preventScroll: restoring an open panel on page load must never move the page (the panel is
+    // position:fixed, but a focus() without this hint can still yank the document on some browsers).
+    if (open) { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } }
+    save();
   }
 
   bubble.addEventListener('click', function () { setOpen(panel.hidden); });
   closeBtn.addEventListener('click', function () { setOpen(false); });
+
+  /* Rebuild the visible transcript from the stored pairs, then reopen if it was open. Runs before
+   * any greeting so a restored chat never gets a duplicate "Hi! I'm Westy". */
+  (function restore() {
+    var raw = null;
+    try { raw = sessionStorage.getItem(STORE); } catch (e) { return; }
+    if (!raw) return;
+    var st = null;
+    try { st = JSON.parse(raw); } catch (e) { return; }
+    if (!st || !Array.isArray(st.h)) return;
+    history = st.h.filter(function (p) { return p && typeof p.q === 'string' && typeof p.a === 'string'; }).slice(-6);
+    for (var i = 0; i < history.length; i++) { addMsg('me', history[i].q); addMsg('westy', history[i].a); }
+    if (st.open) setOpen(true);
+  })();
+
+  /* Signing out must not leave a transcript for the next person at this machine. Capture phase so it
+   * still runs when the click is on a child of the link, and it fires before the navigation. */
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (t && t.closest && t.closest('a[href*="logout.php"]')) {
+      try { sessionStorage.removeItem(STORE); } catch (e) {}
+    }
+  }, true);
 
   /* ── 6.2b plan card ───────────────────────────────────────────────────────── */
 
@@ -274,6 +320,7 @@
           addMsg('westy', res.j.reply);
           history.push({ q: msg, a: res.j.reply });
           if (history.length > 6) history = history.slice(-6);
+          save();   // mirror to the per-tab store so the next page keeps this exchange
           if (res.j.proposal) addProposalCard(res.j.proposal);
           finish();
           return;
