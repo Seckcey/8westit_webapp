@@ -96,6 +96,10 @@ const ACTIVE_DOC_ROOTS = [
   'CLAUDE.md',
   'README.md',
   'DEPLOYMENT.md',
+  // The repo-root work queue (what is left to build, in order). It is a QUEUE, not a status ledger —
+  // status stays in docs/MILEPOST_PRODUCT_ROADMAP.md. Registered here because a tracked, non-archived
+  // markdown file that no guard scans fails the coverage self-test in docs_paths.test.js.
+  'NEXT.md',
   'docs',
   // Active docs that live outside docs/. Omitting these silently narrowed the guard: it asserted
   // "no active documentation contains a stale path" while never opening these four files.
