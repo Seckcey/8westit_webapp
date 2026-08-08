@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/software.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
@@ -28,10 +29,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $exp    = trim((string)($_POST['expires_at'] ?? ''));
             $exp    = preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp) ? $exp : null;
             if ($lid > 0) {
-                db()->prepare('UPDATE software_licenses SET product=?,vendor=?,match_name=?,seats=?,license_key=?,expires_at=?,notes=? WHERE id=?')
+                tenant_prepare(db(), 'UPDATE software_licenses SET product=?,vendor=?,match_name=?,seats=?,license_key=?,expires_at=?,notes=? WHERE id=?')
                     ->execute([$product, $vendor, $match, $seats, $key, $exp, $notes, $lid]);
             } else {
-                db()->prepare('INSERT INTO software_licenses (product,vendor,match_name,seats,license_key,expires_at,notes,created_by) VALUES (?,?,?,?,?,?,?,?)')
+                tenant_prepare(db(), 'INSERT INTO software_licenses (product,vendor,match_name,seats,license_key,expires_at,notes,created_by) VALUES (?,?,?,?,?,?,?,?)')
                     ->execute([$product, $vendor, $match, $seats, $key, $exp, $notes, (int)$user['id']]);
                 $lid = (int)db()->lastInsertId();
             }
@@ -41,7 +42,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'license_delete') {
         $lid = (int)($_POST['id'] ?? 0);
         if ($lid > 0) {
-            db()->prepare('DELETE FROM software_licenses WHERE id=?')->execute([$lid]);
+            tenant_prepare(db(), 'DELETE FROM software_licenses WHERE id=?')->execute([$lid]);
             audit((int)$user['id'], null, 'license_delete', "license#$lid");
             $_SESSION['mp_flash'] = ['ok', 'License deleted.'];
         }

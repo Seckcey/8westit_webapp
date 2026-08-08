@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 $user = require_login();
 
@@ -28,11 +29,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
-$keys = db()->query(
-    'SELECT k.*, c.name AS client_name FROM enrollment_keys k
+$keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_keys k
        LEFT JOIN clients c ON c.id=k.client_id ORDER BY k.created_at DESC'
 )->fetchAll();
-$clients = db()->query('SELECT id, name FROM clients ORDER BY name')->fetchAll();
+$clients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
 $csrf = csrf_token();
 $baseUrl = cfg('base_url', '');
 layout_header('Agents & Keys', $user);

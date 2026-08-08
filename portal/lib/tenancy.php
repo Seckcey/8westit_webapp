@@ -172,9 +172,25 @@ function tenant_require(): int
  */
 function tenant_query(PDO $pdo, string $sql, array $params = [], ?int $tenantId = null): PDOStatement
 {
+    $st = tenant_prepare($pdo, $sql, $tenantId);
+    $st->execute($params);
+    return $st;
+}
+
+/**
+ * The same gate, returning the statement UNEXECUTED.
+ *
+ * Exists because most call sites are `$st = db()->prepare($sql); … $st->execute($p);` — two
+ * statements, often far apart, sometimes with the execute inside a loop or a conditional. Folding
+ * those into tenant_query() by hand across 146 sites is exactly where a migration introduces its
+ * bugs. With this, each one is a single-token change that cannot alter control flow, and the
+ * refusal still happens before the driver is touched.
+ */
+function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatement
+{
     $touches = tenant_sql_scoped_tables($sql);
     if ($touches === []) {
-        throw new TenantNotScoped('tenant_query() received a statement touching no tenant-scoped table');
+        throw new TenantNotScoped('the tenancy seam received a statement touching no tenant-scoped table');
     }
     $tenantId = $tenantId ?? tenant_current();
     if ($tenantId === null || $tenantId <= 0) {
@@ -182,10 +198,8 @@ function tenant_query(PDO $pdo, string $sql, array $params = [], ?int $tenantId 
     }
 
     // T-2 INSERTS THE PREDICATE HERE. Today there is no `tenant_id` column to filter on, and the
-    // single tenant owns every row, so running the statement unmodified is correct AND identical to
-    // current behaviour. What is already enforced is the part that cannot be retrofitted cheaply:
+    // single tenant owns every row, so preparing the statement unmodified is correct AND identical
+    // to current behaviour. What is already enforced is the part that cannot be retrofitted cheaply:
     // nothing reaches these tables without a resolved tenant, and every call site is routed here.
-    $st = $pdo->prepare($sql);
-    $st->execute($params);
-    return $st;
+    return $pdo->prepare($sql);
 }
