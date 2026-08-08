@@ -96,7 +96,16 @@ try {
 $sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);
 $r = ai_provider_complete($sys, $userTurn, westy_chat_schema());
 if (empty($r['ok'])) {
-    audit($uid, null, 'assistant_chat', 'error: provider call failed');
+    // Record WHY, server-side only. ai_provider_complete() always returns a real sentence here — a
+    // missing key, the provider's own error text, a truncation, an unreadable response. This line used
+    // to audit a fixed 'provider call failed' and DISCARD that sentence, and on 2026-08-07 that cost a
+    // full diagnostic session on the production host: every chat was failing on "The compiled grammar
+    // is too large", and nothing anywhere recorded it. The reason is provider-authored, so it is
+    // length-capped, and it never contains the API key (ai.php builds these strings from status codes
+    // and the provider's message field, never from config).
+    $why = trim((string)($r['error'] ?? ''));
+    audit($uid, null, 'assistant_chat', 'error: ' . mb_substr($why === '' ? 'provider call failed' : $why, 0, 300));
+    // The BROWSER still gets the same generic sentence — provider detail is for the operator log only.
     json_err('Westy is unavailable right now — try again in a minute.', 502);
 }
 $reply = trim((string)($r['data']['reply'] ?? ''));

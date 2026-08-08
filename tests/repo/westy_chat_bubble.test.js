@@ -54,6 +54,25 @@ test('advise-never-act: the browser calls only chat + the human-click apply; the
   assert.doesNotMatch(EP, /INSERT INTO(?!.*audit_log)/is, 'no writes besides the audit row');
 });
 
+test('a provider failure records WHY server-side, while the browser keeps the generic sentence', () => {
+  // Field lesson 2026-08-07: the provider answered "The compiled grammar is too large" — every chat
+  // was failing on it — and this endpoint audited a fixed 'provider call failed', throwing the real
+  // sentence away. Diagnosis then needed shell access to the production host.
+  assert.match(EP, /\$why = trim\(\(string\)\(\$r\['error'\] \?\? ''\)\);/,
+    'the provider error string is captured, not discarded');
+  assert.match(EP, /audit\(\$uid, null, 'assistant_chat', 'error: ' \. mb_substr\(/,
+    'the audit row carries the real reason, length-bounded');
+  assert.doesNotMatch(EP, /audit\(\$uid, null, 'assistant_chat', 'error: provider call failed'\)/,
+    'the fixed placeholder detail must not come back');
+  // The BROWSER still gets the generic line — provider detail is operator-only.
+  assert.match(EP, /json_err\('Westy is unavailable right now — try again in a minute\.', 502\)/,
+    'the client-facing sentence is unchanged');
+  const errBodies = [...EP.matchAll(/json_err\(([^;]*?), \d{3}\)/g)].map((m) => m[1]);
+  for (const b of errBodies) {
+    assert.ok(!/\$r\[|\$why/.test(b), `no provider detail may reach the browser: ${b}`);
+  }
+});
+
 test('no secrets in browser assets; provider only via lib/ai.php', () => {
   for (const asset of [JS, LIB]) {
     assert.doesNotMatch(asset, /sk-[a-zA-Z0-9]/, 'no key material in shipped code');
