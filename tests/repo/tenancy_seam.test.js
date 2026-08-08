@@ -273,6 +273,95 @@ test('the single-tenant fallback cannot survive into pool mode', () => {
     + "them 8 West's data. The fallback must be conditional on single mode.");
 });
 
+/* ── 2b) Binding is a SCOPE, never a bypass. ───────────────────────────────────────────────────── */
+
+test('tenant_bind takes exactly one positive int — there is no syntax for "none" or "all"', () => {
+  assert.match(SEAM, /function tenant_bind\(int \$tenantId\): void/,
+    'the signature must be exactly `int $tenantId` returning void. `?int`, `= null`, `= 1`, '
+    + '`= MP_SINGLE_TENANT_ID` or an array form each give "bind nothing" or "bind everything" a '
+    + 'spelling — every widening mutation appears in the signature before it appears in the body');
+  const fn = seamFunction('tenant_bind');
+  assert.match(fn, /\$tenantId <= 0/,
+    'a non-positive id must be refused, or someone will store 0 / -1 to mean "system" or "all"');
+  assert.match(fn, /throw new TenantBindInvalid/, 'and it must throw, not silently ignore');
+  assert.match(fn, /\$current !== null && \$current !== \$tenantId/,
+    're-binding a DIFFERENT tenant must be refused rather than stacked: a stack lets an unbalanced '
+    + 'inner unbind silently restore an outer scope, where refusing leaves the work UNBOUND and it '
+    + 'fails closed loudly instead of running under the wrong tenant');
+});
+
+test('no wildcard vocabulary exists anywhere', () => {
+  const BANNED = ['tenant_bind_all', 'tenant_bind_any', 'tenant_bind_global', 'tenant_unscoped(',
+                  'tenant_bypass(', 'TENANT_ALL', 'TENANT_ANY', 'MP_TENANT_ALL'];
+  const hits = [];
+  for (const root of SCAN_ROOTS) {
+    for (const rel of phpFilesUnder(root)) {
+      const code = readN(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+      for (const b of BANNED) if (code.includes(b)) hits.push(`${rel}: ${b}`);
+    }
+  }
+  assert.deepEqual(hits, [],
+    'A cross-tenant escape hatch. It will be asked for as "the loop is slow" or "the admin needs a '
+    + 'fleet view". T-0 §2.2 rejected the role-shaped version (superadmin); this rejects the '
+    + 'function-shaped one before it is written. Work spanning tenants LOOPS:\n  ' + hits.join('\n  '));
+});
+
+test('a tenant is never taken from the request', () => {
+  const REQUEST = ['$_GET', '$_POST', '$_REQUEST', '$_COOKIE', '$_SERVER', 'php://input', 'read_json_body'];
+  const hits = [];
+  for (const root of SCAN_ROOTS) {
+    for (const rel of phpFilesUnder(root)) {
+      const code = readN(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+      // the bind argument, and the explicit-tenant argument of either seam function
+      const calls = code.match(/(?:tenant_bind|tenant_scope)\s*\([^;]{0,200}/g) || [];
+      for (const c of calls) for (const r of REQUEST) if (c.includes(r)) hits.push(`${rel}: ${c.slice(0, 70)}`);
+    }
+  }
+  assert.deepEqual(hits, [],
+    'The tenant must derive from an AUTHENTICATED identity, never from something the caller supplies. '
+    + '`tenant_bind((int)$_POST["tenant_id"])` is an authorisation bypass wearing a helpful hat:\n  '
+    + hits.join('\n  '));
+});
+
+test('the precedence chain is bound, then session, then nothing', () => {
+  const fn = seamFunction('tenant_effective');
+  assert.match(fn, /return tenant_bound\(\) \?\? tenant_current\(\);/,
+    'exactly `tenant_bound() ?? tenant_current()`. Reversing it silently breaks break-glass; '
+    + 'appending anything re-arms the ambient default in every sessionless path at once');
+  assert.ok(!/\?\?\s*(?:MP_SINGLE_TENANT_ID|1)\b/.test(fn) && !/\?:\s*1\b/.test(fn),
+    'nothing may follow the session in the chain — no `?? MP_SINGLE_TENANT_ID`, no `?: 1`');
+  // One resolution entry point: an authorisation-style check must not pass under one tenant while
+  // the queries run under another.
+  for (const name of ['tenant_prepare', 'tenant_require']) {
+    const body = seamFunction(name);
+    assert.match(body, /tenant_effective\(\)/, `${name}() must resolve through tenant_effective()`);
+    assert.ok(!/tenant_current\(\)/.test(body), `${name}() must not call tenant_current() directly`);
+  }
+});
+
+test('the binding is process-local and cannot be persisted', () => {
+  const code = SEAM.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  for (const bad of ['$_SESSION', 'setcookie', 'putenv', 'apcu_', 'file_put_contents', '$GLOBALS']) {
+    assert.ok(!code.includes(bad),
+      `tenancy.php must not use ${bad}. A session-persisted bind is standing cross-tenant access `
+      + 'that survives logout — the shape T-0 §2.2 rejected — and a global is writable from any file '
+      + 'without calling tenant_bind(), which makes every assertion above unenforceable at a stroke');
+  }
+  assert.match(code, /private static \?int \$bound = null;/,
+    'the holder must be a PRIVATE static, so the only way to change it is the guarded function');
+});
+
+test('the refusal is logged before it is thrown', () => {
+  const fn = seamFunction('tenant_prepare');
+  const logIdx = fn.indexOf('error_log(');
+  const throwIdx = fn.indexOf('throw new TenantScopeMissing');
+  assert.ok(logIdx >= 0 && logIdx < throwIdx,
+    'Several libraries wrap their reads in a tolerant `catch (Throwable) { return <default>; }` from '
+    + 'the pre-migration era. Those would swallow this refusal into a wrong-but-plausible default — '
+    + 'policy.php would hand back DEFAULT POLICY FOR EVERY DEVICE with no exception and no empty '
+    + 'screen. Until each of those learns to re-throw, this log line is the only evidence it happened.');
+});
+
 /* ── 3) The closed world, enforced against the ledger. ──────────────────────────────────────────── */
 
 test('no file outside the ledger holds raw SQL against a tenant-scoped table', () => {

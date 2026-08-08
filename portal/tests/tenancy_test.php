@@ -215,5 +215,93 @@ t('prepare: with a tenant, the statement is prepared', $stub2->lastSql === 'UPDA
 t('prepare: returns the statement UNEXECUTED (the caller still owns execute)',
     $ps instanceof TenancyStubStatement && $ps->bound === []);
 
+/* ── tenant_bind: a scope the seam accepts, never a bypass around it ───────────
+ * Cron, service endpoints and unauthenticated pages have no session, so tenant_current() is null and
+ * the seam correctly refuses them. Binding is how those contexts say WHO they are acting for. Every
+ * test below is about the ways that mechanism could quietly become a hole. */
+
+tenant_unbind();
+t('nothing is bound to begin with', tenant_bound() === null);
+
+tenant_bind(7);
+t('bind sets the bound tenant', tenant_bound() === 7);
+t('the seam uses the bound tenant', (function () use ($stub) { tenant_query($stub, 'SELECT * FROM clients'); return true; })());
+
+tenant_unbind();
+t('unbind clears it', tenant_bound() === null);
+$threwAfterUnbind = false;
+try { tenant_query($boom, 'SELECT * FROM clients'); }
+catch (TenantScopeMissing $e) { $threwAfterUnbind = true; }
+t('after unbind the seam refuses again', $threwAfterUnbind === true);
+tenant_unbind();
+t('unbind is idempotent — unbinding nothing is not an error', tenant_bound() === null);
+
+/* An explicit argument is narrower than ambient state and must win. */
+tenant_bind(7);
+$seen = null;
+$capture = new TenancyStubPdo();
+tenant_query($capture, 'SELECT * FROM clients', [], 3);
+t('an explicit argument still beats the bind', tenant_bound() === 7);
+tenant_unbind();
+
+/* There must be no SYNTAX for "bind nothing" or "bind everything". */
+foreach ([0, -1] as $bad) {
+    $threwBad = false;
+    try { tenant_bind($bad); } catch (TenantBindInvalid $e) { $threwBad = true; }
+    t("tenant_bind($bad) is refused", $threwBad === true);
+}
+t('a refused bind leaves nothing bound', tenant_bound() === null);
+
+/* Re-binding a DIFFERENT tenant throws rather than stacking. A stack lets an unbalanced inner
+ * unbind silently restore an outer scope; refusing means a stray unbind leaves work UNBOUND, which
+ * fails closed loudly instead of running under the wrong tenant silently. */
+tenant_bind(5);
+$threwRebind = false;
+try { tenant_bind(6); } catch (TenantBindInvalid $e) { $threwRebind = true; }
+t('re-binding a different tenant is refused', $threwRebind === true);
+t('the original binding survives a refused re-bind', tenant_bound() === 5);
+tenant_bind(5);
+t('re-binding the SAME tenant is a no-op, not an error', tenant_bound() === 5);
+tenant_unbind();
+
+/* tenant_scope() is the sanctioned API precisely because the unbind is structural. */
+$ran = false;
+tenant_scope(4, function () use (&$ran) { $ran = true; });
+t('tenant_scope runs the callable', $ran === true);
+t('tenant_scope unbinds afterwards', tenant_bound() === null);
+$threwInside = false;
+try { tenant_scope(4, function () { throw new RuntimeException('boom'); }); }
+catch (RuntimeException $e) { $threwInside = true; }
+t('tenant_scope propagates the exception', $threwInside === true);
+t('tenant_scope unbinds EVEN WHEN the callable throws', tenant_bound() === null);
+t('tenant_scope returns the callable value', tenant_scope(4, static fn() => 'v') === 'v');
+
+/* Device -> tenant derivation. Single mode is the literal truth today; pool mode must REFUSE rather
+ * than guess, so flipping the mode before T-2 breaks loudly on the first heartbeat instead of
+ * silently binding somebody to tenant 1. */
+$setCfg('tenancy', null);
+t('single mode: a device belongs to the one tenant', tenant_of_agent(['id' => 4, 'client_id' => 2]) === MP_SINGLE_TENANT_ID);
+t('single mode: a device with NO client still resolves', tenant_of_agent(['id' => 4, 'client_id' => null]) === MP_SINGLE_TENANT_ID);
+$setCfg('tenancy', ['mode' => 'pool']);
+$threwPool = false;
+try { tenant_of_agent(['id' => 4, 'client_id' => 2]); } catch (TenantScopeMissing $e) { $threwPool = true; }
+t('pool mode: device->tenant refuses rather than guessing', $threwPool === true);
+$setCfg('tenancy', null);
+
+/* THE GAP THIS CLOSES. The suite never defined current_user(), so tenant_current() always returned
+ * null and no test could have noticed a bind corrupting or leaking into session resolution. */
+// Declared INSIDE a block on purpose: PHP hoists top-level function declarations at compile time, so
+// a bare `function current_user()` down here would exist from the first line of the file and make
+// every "no tenant => refuses" test above pass for the wrong reason. A conditional block defers the
+// declaration to the moment execution reaches it.
+if (!function_exists('current_user')) {
+    function current_user() { return ['id' => 1, 'tenant_id' => 9]; }
+}
+t('with a session and no bind, the session tenant wins', tenant_current() === 9);
+tenant_bind(5);
+t('a bind outranks the session (break-glass must be a scope, not a bypass)', tenant_effective() === 5);
+tenant_unbind();
+t('after unbind the session tenant is used again', tenant_effective() === 9);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

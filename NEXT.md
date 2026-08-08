@@ -47,9 +47,19 @@ remaining files: cron, service endpoints, unauthenticated pages, and login. None
 the seam correctly refuses them today. The mechanism is `tenant_bind()` — an explicit, local,
 never-widening scope the seam accepts.
 
-Order: (1) `tenant_bind()` itself, (2) service endpoints — safest, tenant derived from a
-cryptographically authenticated device, (3) cron — a loop of length one today, (4) the resolver reads
-that must find a tenant before one is known, (5) login.
+**Steps 1 and 2 are DONE (2026-08-08):** `tenant_bind()` / `tenant_unbind()` / `tenant_scope()` exist,
+and the six bearer-token agent endpoints bind from the authenticated device.
+
+**Step 3 (cron) is STRUCK from T-1 and moved to T-2** — recon proved the loop as designed *creates*
+a cross-tenant write rather than preventing one: cron's driving reads are deliberately unscoped, so
+binding narrows nothing while stamping every scoped write with the bound tenant. Alert recipients
+also come from global config, and four cached statics would serve one tenant's answer to the next.
+
+**Four of the six `api/svc/*` endpoints are deliberately NOT bound** — they take `agent_id` from the
+request, and `service_secret` carries no tenant claim, so a bind there would be the appearance of
+scoping without the substance.
+
+Remaining: (4) the resolver reads that must find a tenant before one is known, (5) login.
 
 **The login-identity question is RULED (Frankie, 2026-08-08): email is the login identity** — it is
 already globally unique, it matches how 8 West ID authenticates, and it is what technicians expect

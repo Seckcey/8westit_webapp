@@ -33,6 +33,25 @@ class TenantScopeMissing extends RuntimeException {}
 /** Raised when a statement touching NO scoped table is routed through the seam (see tenant_query). */
 class TenantNotScoped extends LogicException {}
 
+/** Raised when a bind is nonsensical, or conflicts with a bind already in force. */
+class TenantBindInvalid extends LogicException {}
+
+/**
+ * Holder for the bound tenant.
+ *
+ * A PRIVATE static on a final class, deliberately. NOT $GLOBALS — a global is writable from any file
+ * without ever calling tenant_bind(), which would make every textual guard around binding
+ * unenforceable at a stroke. NOT $_SESSION — a persisted bind is standing cross-tenant access that
+ * survives logout, which is exactly the shape T-0 §2.2 rejected, arrived at by an implementation
+ * detail rather than a decision.
+ */
+final class MpTenantBinding
+{
+    private static ?int $bound = null;
+    public static function get(): ?int { return self::$bound; }
+    public static function set(?int $id): void { self::$bound = $id; }
+}
+
 /**
  * The closed world: tables whose rows belong to exactly one tenant. Code-defined on purpose — the
  * repository guard reads this list, so adding a table here immediately extends the guard's reach.
@@ -150,7 +169,7 @@ function tenant_current(): ?int
 /** The acting tenant, or refuse. Use where a caller genuinely cannot proceed without one. */
 function tenant_require(): int
 {
-    $id = tenant_current();
+    $id = tenant_effective();
     if ($id === null) throw new TenantScopeMissing('no tenant in scope');
     return $id;
 }
@@ -192,8 +211,15 @@ function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatem
     if ($touches === []) {
         throw new TenantNotScoped('the tenancy seam received a statement touching no tenant-scoped table');
     }
-    $tenantId = $tenantId ?? tenant_current();
+    $tenantId = $tenantId ?? tenant_effective();
     if ($tenantId === null || $tenantId <= 0) {
+        // LOG BEFORE THROWING. Several libraries wrap their reads in a tolerant
+        // `catch (Throwable) { return <default>; }` written for the pre-migration era, and those
+        // would swallow this refusal into a wrong-but-plausible default — policy.php would hand back
+        // DEFAULT POLICY FOR EVERY DEVICE with no exception, no log line and no empty screen. Until
+        // each of those blocks learns to re-throw TenantScopeMissing, this line is the only evidence
+        // the refusal ever happened.
+        error_log('[milepost] MP_TENANCY_REFUSED no tenant in scope for: ' . implode(',', $touches));
         throw new TenantScopeMissing('refusing to run a scoped statement with no tenant: ' . implode(',', $touches));
     }
 
@@ -202,4 +228,93 @@ function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatem
     // to current behaviour. What is already enforced is the part that cannot be retrofitted cheaply:
     // nothing reaches these tables without a resolved tenant, and every call site is routed here.
     return $pdo->prepare($sql);
+}
+
+/**
+ * Bind exactly ONE tenant for this process/request. Never widens.
+ *
+ * `int`, not `?int`, and no default: there must be no SYNTAX for "bind nothing" or "bind whatever".
+ * A nullable parameter is how the ambient default gets in. There is deliberately no array or
+ * variadic form either — tenant_bind(array $ids) is "bind all tenants" wearing a plural. Work that
+ * spans tenants LOOPS, which keeps every individual statement scoped to one.
+ *
+ * Re-binding a DIFFERENT tenant throws rather than stacking. A stack lets an unbalanced inner unbind
+ * silently restore an outer scope; refusing means a stray inner unbind leaves the outer work
+ * UNBOUND, which fails closed loudly at the seam instead of running under the wrong tenant silently.
+ */
+function tenant_bind(int $tenantId): void
+{
+    if ($tenantId <= 0) {
+        throw new TenantBindInvalid('tenant_bind: the id must be positive — there is no "all" or "none"');
+    }
+    $current = MpTenantBinding::get();
+    if ($current !== null && $current !== $tenantId) {
+        throw new TenantBindInvalid('tenant_bind: tenant ' . $current . ' is already bound');
+    }
+    MpTenantBinding::set($tenantId);
+}
+
+/** Clear the bound tenant. Idempotent — unbinding nothing is a no-op, not an error. */
+function tenant_unbind(): void
+{
+    MpTenantBinding::set(null);
+}
+
+/** The bound tenant, or null. Read-only introspection for the seam, tests and audit. */
+function tenant_bound(): ?int
+{
+    return MpTenantBinding::get();
+}
+
+/**
+ * THE PREFERRED PUBLIC API: run $fn with $tenantId bound, unbinding in a `finally`.
+ *
+ * Preferred because the unbind is STRUCTURAL. A bind that is never unbound in a long-running CLI
+ * pass means the next tenant's work runs under the previous tenant's scope — a cross-tenant WRITE,
+ * not merely a read. Hand-written bind/unbind pairs are where that goes wrong; this cannot.
+ */
+function tenant_scope(int $tenantId, callable $fn)
+{
+    tenant_bind($tenantId);
+    try {
+        return $fn();
+    } finally {
+        tenant_unbind();
+    }
+}
+
+/**
+ * The single resolution entry point: bound, else session. Never falls through to a default.
+ *
+ * BOUND OUTRANKS SESSION on purpose. T-0 §2.2 requires 8 West maintenance access to be "a scope the
+ * seam accepts, not a bypass around the seam", which means a logged-in operator's session tenant has
+ * to be overridable for a bounded window. If session outranked bind, break-glass could only be built
+ * as a bypass — the design that was rejected. The cost is that a leaked bind in a web request beats
+ * the logged-in user's own tenant, which is exactly why tenant_scope() is the sanctioned API.
+ *
+ * Nothing follows session. No `?? MP_SINGLE_TENANT_ID`, no `?: 1`. The chain ends in null and hits
+ * the seam's refusal.
+ */
+function tenant_effective(): ?int
+{
+    return tenant_bound() ?? tenant_current();
+}
+
+/**
+ * The tenant that owns a device.
+ *
+ * SINGLE MODE: every device belongs to the one tenant, whatever its client_id — including NULL,
+ * which is a real state (agents.client_id is nullable, FK ON DELETE SET NULL). That is the literal
+ * truth today rather than an assumption, so binding it changes no behaviour.
+ *
+ * POOL MODE: unimplemented ON PURPOSE, and it REFUSES. Resolving client -> tenant means reading the
+ * scoped `clients` table before a tenant is known (a resolver, per the binding design §5), and a
+ * client-less device would have no tenant at all. Both are T-2 decisions. Refusing here means that
+ * flipping tenancy.mode to 'pool' before T-2 breaks loudly on the first heartbeat, instead of
+ * silently binding somebody to tenant 1.
+ */
+function tenant_of_agent(array $agent): int
+{
+    if (tenant_mode() === 'single') return MP_SINGLE_TENANT_ID;
+    throw new TenantScopeMissing('tenant_of_agent: pool-mode device-to-tenant resolution is T-2 work');
 }
