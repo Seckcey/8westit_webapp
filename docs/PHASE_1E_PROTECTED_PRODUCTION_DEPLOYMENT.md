@@ -149,15 +149,28 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The app-drawer
-> release `5fbd91c39c20895e454ced6c83a24d8a934861f0` (PRs #249/#250/#251/#252 — the 8 West IT 365 app
+> **Current accepted production (verified by the protected workflow's own gates).** The avatar CSP fix
+> `29d5f5eab28c0985318a2c033fd40ad058e09a7e` (PR #257 — stop rendering an avatar the CSP blocks, which
+> showed as a broken image) advanced production on 2026-08-07 at 20:15Z: protected deployment run
+> `31214975970` `DEPLOY OK`, receiver backup `20260807T201459Z`, `migration=none`, `config.php`
+> untouched, no rollback. **The next production deployment must therefore use
+> `expected_current_sha=29d5f5eab28c0985318a2c033fd40ad058e09a7e`.**
+>
+> **Two further releases the same day, both now historical.** `8ef68744cc3091fa7a43b9a37e1afac249e65091`
+> (PR #255 — the avatar matched on the immutable suite subject, not an email prefix; run `31154615603`
+> `DEPLOY OK` 06:38Z, backup `20260807T063816Z`) and `a9020ac7c93bb78ecc7e4c6316b5b103f484dd9a`
+> (PR #254 — app-drawer sidebar and icons; run `31147442688` `DEPLOY OK` 04:27Z, backup
+> `20260807T042719Z`). Recorded 2026-08-07 after an audit found this document and the roadmap still
+> naming the app-drawer release as current, three deploys behind — the 20:14 dispatch's own gate had
+> already read `expected_current_sha=8ef6874`, so the drift predated the day's last deploy.
+>
+> **Superseded — the app-drawer release** `5fbd91c39c20895e454ced6c83a24d8a934861f0`
+> (PRs #249/#250/#251/#252 — the 8 West IT 365 app
 > drawer, the ratified Phase 6 completion boundary, and two backlog entries) advanced production on
 > 2026-08-07: `AUDIT OK`, then `DEPLOY OK`, receiver backup `20260807T033342Z`, `migration=none`,
 > `config.php` untouched, no rollback. **Verified by EXECUTING the deployed drawer on the production
 > PHP** — it renders the nine-square waffle, shows the honest sign-in prompt when there is no suite
-> token, and leaks no app list; zero PHP fatals and zero HTTP 500s afterwards. **The next production
-> deployment must therefore use
-> `expected_current_sha=5fbd91c39c20895e454ced6c83a24d8a934861f0`.**
+> token, and leaks no app list; zero PHP fatals and zero HTTP 500s afterwards.
 >
 > **Deployed after a multi-hour GitHub Actions major outage.** During the outage the deploy gate
 > correctly refused to proceed (it requires green push CI, and CI could not run). That is the gate
