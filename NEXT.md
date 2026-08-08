@@ -1,0 +1,155 @@
+# NEXT — Milepost work queue
+
+**What this file is:** the short list of what is left to build, in the order it makes sense to do it,
+so you can open one file and decide what to tackle. Each item says what it is in plain language, how
+big it is, and whether it is already approved.
+
+**What this file is NOT:** a status record. What is deployed, what is live, and what is proven lives
+in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which is authoritative.
+Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
+running server on 2026-08-08 — so this file deliberately does not repeat status.
+
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-08.
+
+---
+
+## Approved and ready to start
+
+### T-0 — Multi-tenancy decisions and threat model
+**No code. Half a day of thinking and writing.** Founder-authorised 2026-08-08 in
+[`docs/PHASE_7_MULTITENANCY_ROLLOUT_PLAN.md`](docs/PHASE_7_MULTITENANCY_ROLLOUT_PLAN.md) §7.
+
+Milepost currently assumes one MSP: 8 West. Every other 8 West IT 365 app already supports multiple
+customers on one system, and Milepost is the last one outside that model. Before any code, four
+questions need answers:
+
+1. **The 15 unkeyed tables.** Of 35 tables in production, 15 belong to no client and no device —
+   `clients`, `users`, `policies`, `scripts`, `automations`, `service_nonces` and the rest. Each
+   needs a ruling: does it belong to one tenant, or is it genuinely global? Some are obvious
+   (`scripts` per tenant, `service_nonces` global). Some are not.
+2. **The `users` question.** Does a technician belong to one MSP, or can 8 West staff work across all
+   of them? That single answer decides what the admin experience looks like.
+3. **The enforcement design.** How every query gets scoped without relying on 79 files each being
+   right forever (see T-1).
+4. **What "tenant" means** when 8 West supports another MSP's customers.
+
+### T-1 — The query scoping seam, with one tenant
+**Code. The largest piece of this phase, and the one worth doing first.** Authorised alongside T-0.
+
+There are roughly **410 SQL statements across 79 files**. One missing `WHERE tenant_id = ?` is a
+cross-tenant data leak: one MSP sees another's endpoints, the page renders normally, the numbers are
+just wrong, and nothing warns you. That is not recoverable by a rollback — once data has been shown
+to the wrong tenant, it has been shown.
+
+So the queries do not get hand-scoped. Instead:
+
+- **One seam.** Every read and write against a tenant-scoped table goes through a single helper that
+  injects the scope. No page writes raw SQL against those tables.
+- **A guard that fails the build** when a tenant-scoped table name appears in SQL outside the seam —
+  the same closed-world technique already protecting the ransomware sensor and host isolation, which
+  has caught real violations twice.
+- **Fail closed.** No resolved tenant means *no rows*, never "all rows". A forgotten scope produces
+  an empty screen (loud and obvious) instead of everyone's data (silent and catastrophic).
+
+**Why now, while there is still exactly one tenant:** a mistake today has zero blast radius, because
+there is no second tenant's data to leak. That condition will never be true again, and the cost of
+building the seam only grows as more queries are written against unscoped tables.
+
+**No schema change in T-1.** The `tenants` table and the `tenant_id` columns are T-2, which is
+deliberately NOT approved yet — Phases 2–5 still have unfinished scope that will add tables, and
+tables that do not exist yet cannot be ruled on. Stop after T-1 and re-decide.
+
+---
+
+## Small fixes queued
+
+These are short, and the first two should be picked up at the start of the next coding session.
+
+| # | Fix | Why it matters | Size |
+|---|---|---|---|
+| 1 | **Node-to-agent matching by inventory MAC** | Discovered machines are linked to their agent via `agents.local_ip`, which is blank on most of the fleet, so the link never forms. RALLS-HOME is discovered and online yet unmatched, so its device page cannot offer a wake. Matching on the inventory MAC as a second key fixes it — and stops a stale row matching the wrong machine. | Small |
+| 2 | **Wake verification with an honest verdict** | The portal says "Wake packet queued" and then never mentions it again. It should watch for the machine to check in and say plainly "woke" or "did not respond — check BIOS wake-on-LAN, the NIC magic-packet setting, and Windows Fast Startup". Today a silent failure looks identical to success. | Small |
+| 3 | **Pre-flight installer drift check** | See below. | Small |
+
+### Pre-flight installer drift check — what it is
+
+A check that runs on a schedule and asks one question: **do the installer files on the server still
+match the evidence file that describes them?**
+
+That question is the entire RPM incident. The installer MSIs were replaced on 6 August and the
+evidence file that vouches for them was not regenerated, so the server refused **every** agent
+installation for about 37 hours. Nobody found out until an install failed in front of a client, and
+the error said only `unauthorized`, which reads like a broken PC.
+
+Nothing was watching, because the installers directory sits outside the deployment workflow — the
+deploy ships application code only, so those files are placed by hand and can drift apart silently.
+
+The fix is small: compare the two on a timer, and raise an ordinary Milepost alert when they
+disagree. It changes nothing about how installs work. It only makes the breakage loud instead of
+silent, and turns 37 hours into minutes.
+
+---
+
+## Larger phases still open
+
+The authoritative priority order is in
+[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md). Multi-tenancy (T-0/T-1) pulls
+Phase 7 ahead of these, which the founder approved on 2026-08-08.
+
+| Phase | What is still missing |
+|---|---|
+| **2 — Monitoring & alerting** | Broader sensors (process, event-log, custom metrics), SMS and push channels, richer dependency modelling, NOC assign/mute workflow |
+| **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
+| **4 / 4A — Automation** | Controlled activation, complete capability coverage, production evidence. Both master switches are armed with zero approvals, so nothing runs by itself |
+| **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
+| **8 — Service operations** | Largely unbuilt |
+| **9 — AI copilot** | Largely unbuilt; the governed-action scaffolding is groundwork, not the capability |
+
+---
+
+## Gaps carried forward from Phase 6
+
+Named and accepted when Phase 6 closed on 2026-08-06 — open, not forgotten.
+
+- **No disk-encryption signal anywhere.** No BitLocker or FileVault field exists, so nothing can
+  evidence encryption for any compliance framework.
+- **Three more missing sensors** that Windows already knows: host firewall, local admins, password
+  policy. Each is small, and each closes control areas that currently report "not evidenced".
+- **No power-state signal.** Milepost cannot tell whether a machine is on battery or mains, so it
+  could not confirm its own precondition during the battery-update drill.
+- **Macs have no Phase 6 posture coverage at all.**
+- **`rw_watch_overflow` has never produced a sample** — the ransomware watcher's overflow path is
+  written but has never been exercised.
+- **Staged update MSIs are never cleaned up** (finding F7 — roughly 350 MB accumulating per machine).
+- **Safe Harbor ticket creation is still unverified from Milepost's side.**
+
+---
+
+## Waiting on a founder decision
+
+Nothing below is blocked on engineering.
+
+- **Wider agent rollout** is gated CLOSED. Signing and immutable delivery are both in place, but the
+  open decisions in [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md)
+  §4 have not been made. Until then, only dogfood and canary endpoints may run the agent — which
+  independently limits multi-tenancy: a second MSP's machines cannot be enrolled regardless. Both
+  doors have to open before Milepost can be sold as MSP-ready.
+- **A stale repository guard.** `tests/repo/phase4_readiness_audit.test.js` forbids editing four
+  client-dashboard files on the premise that they exist only on a branch. They were merged long ago,
+  so the guard now permanently blocks editing live production code — the exact failure it was written
+  to prevent. Retire it or re-scope it; deliberately left rather than decided unilaterally.
+- **`users.suite_subject` has no migration receipt.** The column exists in production and no record
+  of how or when it was applied was found. Needs confirming and backfilling into the record.
+- **Two agent kill-switches** were turned on during Phase 6 (`vuln`, `compliance`) and remain the only
+  recent switch changes; everything else stays default-off until separately decided.
+
+---
+
+## Wake-on-LAN — a note so nobody re-investigates it
+
+Wake-on-LAN packets now reach the wire correctly: the sending agent reports
+`WoL packet sent … (2 broadcasts)`, and machines that previously could not even be targeted now
+resolve a sender. The machines at RPM still do not wake, because **Wake-on-LAN was never enabled in
+their BIOS** — a per-machine, one-time setup (firmware wake-on-LAN, the NIC's magic-packet setting,
+Windows Fast Startup off, wired connection). That is outside Milepost. Fix #2 above exists so the
+portal says so instead of implying success.
