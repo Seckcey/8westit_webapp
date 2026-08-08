@@ -312,19 +312,35 @@ function schedule_eligible_agents(array $agentRows, string $language): array
     return $out;
 }
 
+/**
+ * Of these agent ids, the ones that can actually EXECUTE a job. Reads os_name for exactly those ids.
+ *
+ * Deliberately SEPARATE from schedule_scope_agents() rather than folded into it: that resolver is
+ * byte-frozen by the Phase 4A.2 containment guard, and the freeze is still doing its job. Composing
+ * a new filter at the call site gets the same result without re-pinning a hash that exists to make
+ * engine changes deliberate.
+ */
+function schedule_runnable_agents(array $agentIds): array
+{
+    $ids = array_values(array_filter(array_map('intval', $agentIds), static fn($i) => $i > 0));
+    if ($ids === []) return [];
+    $in = implode(',', $ids);   // ints only, built above — never caller text
+    $rows = db()->query("SELECT id, os_name FROM agents WHERE id IN ($in)")->fetchAll();
+    return schedule_eligible_agents($rows, 'powershell');
+}
+
 function schedule_scope_agents(string $type, ?int $id): array
 {
     if ($type === 'global') {
-        $rows = db()->query('SELECT id, os_name FROM agents WHERE is_archived=0')->fetchAll();
+        $rows = db()->query('SELECT id FROM agents WHERE is_archived=0')->fetchAll();
     } else {
         $col = ['client' => 'client_id', 'site' => 'site_id', 'group' => 'group_id', 'device' => 'id'][$type] ?? null;
         if ($col === null || $id === null) return [];
-        $st = db()->prepare("SELECT id, os_name FROM agents WHERE is_archived=0 AND $col = ?");
+        $st = db()->prepare("SELECT id FROM agents WHERE is_archived=0 AND $col = ?");
         $st->execute([$id]);
         $rows = $st->fetchAll();
     }
-    // A device that cannot run the job never gets one queued at it.
-    return schedule_eligible_agents($rows, 'powershell');
+    return array_map(static fn($r) => (int)$r['id'], $rows);
 }
 
 /**

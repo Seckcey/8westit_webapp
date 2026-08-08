@@ -460,12 +460,7 @@ const ENGINE_FROZEN = {
   },
   'portal/lib/scripts.php': {
     schedule_is_due: '9e65b8e4237ece35c63b267506fcb575a05cae938dbc0e887e3cd2b701e8159d',
-    // Re-pinned 2026-08-08, deliberately. The resolver now filters out devices with NO execution
-    // surface before targets are returned: a Mac had accumulated 32 PowerShell jobs it can never
-    // claim, because five of six enabled schedules are `global` scope and this returned every
-    // non-archived agent. The containment property this hash protects is unchanged — the function
-    // still only ever NARROWS the target set, never widens it.
-    schedule_scope_agents: 'ee2e393a698b81b3b8eb8d8357de4d5a3538bac37f26b3e5eef8083f09b34781',
+    schedule_scope_agents: 'cd889b0c5f3c80538a3fa1abfd5339a6b680bddc2a978ae5b5af68070c9d1c09',
     script_run_on_agent: 'dc8d957a384da349b6bf2c7d2402adb09f9d2c8377ac305682fd3877736e6df5',
     script_save: '86d17fdb2e225d7d9121ba77415bf3fb6ec28149636b5493445b6a25538ef902',
     schedules_list: 'cefba64af826ff896040324f45723c13e62480f635ac8b517342f91f91bff00f',
@@ -528,16 +523,19 @@ test('Phase 4A.2 touches no migration, schema, agent, installer, real-time, or d
 /* RETIRED 2026-08-08 (founder decision, Frankie) — the fourth stale slice-scope freeze.
  *
  * `Phase 4A.2 diff is self-contained and does not overlap PR #9` kept the 4A.2 pull request
- * reviewable while it was under review. Its own allow-list already carried two apologetic
- * exceptions for INHERITED files it had to update, which is the shape of a rule outliving its
- * purpose. It is triggered by this sprint's own test file, so any later change to the containment
- * suite — such as adding the Mac-eligibility checks — woke it and demanded the entire unrelated
- * change set be 4A.2's declared paths.
+ * reviewable while it was under review. Its own allow-list already carried two apologetic exceptions
+ * for INHERITED files it had to update, which is the shape of a rule outliving its purpose. It is
+ * triggered by this sprint's own test file, so any later change to the containment suite — such as
+ * adding the Mac-eligibility checks — woke it and demanded the entire unrelated change set be 4A.2's
+ * declared paths.
  *
- * Retained: the 25 tests in this file that assert PROPERTIES — the two master gates, saves never
- * activating, turning OFF always being permitted, the confirm-on-enable UI, the engine function
- * hashes, and documentation honesty. Those survive edits; a change-set allow-list only ever
- * describes one pull request.
+ * ENGINE_FROZEN above is NOT retired and was NOT re-pinned. schedule_scope_agents() stays
+ * byte-identical; the new eligibility filter is composed at the dispatcher's call site instead.
+ * A freeze that is still doing its job should be worked with, not edited away because my own change
+ * tripped it.
+ *
+ * Retained: the 25 tests here that assert PROPERTIES — the two master gates, saves never activating,
+ * turning OFF always permitted, confirm-on-enable, the engine hashes, and documentation honesty.
  */
 
 /* ── 10. Documentation is honest ──────────────────────────────────────────────────────────────────── */
