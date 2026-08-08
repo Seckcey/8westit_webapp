@@ -28,10 +28,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '587e14e97d33eae4796d51c4df54917a9e3a9c43';
+const CURRENT_PRODUCTION_SHA = '1cc9ced618aaf5db1f867c3173250ffdbed1a4d3';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '41fef3aee45d3ef5943f327757f8f2d5ab2281f0',  // PR #263 suite-wide MFA authentication evidence (deployed 2026-08-08, runs 31253849934/31253876204 — recorded retroactively 2026-08-08: this deploy was live but never written down, so the repo constant sat two deploys behind reality)
+  '587e14e97d33eae4796d51c4df54917a9e3a9c43',  // PR #258 device-page scroll + Westy chat persistence (deployed 2026-08-08, run 31248590067)
   'fa2b6db55db9ec4dbaf53e0a6a7ab515829766c8',  // PRs #259 + #260 Westy schema fix + failure logging (deployed 2026-08-08, run 31245305521)
   '29d5f5eab28c0985318a2c033fd40ad058e09a7e',  // PR #257 avatar CSP fix (deployed 2026-08-07, run 31214975970)
   '8ef68744cc3091fa7a43b9a37e1afac249e65091',  // PR #255 avatar matched on the immutable suite subject (deployed 2026-08-07, run 31154615603)
