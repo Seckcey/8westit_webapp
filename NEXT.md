@@ -17,23 +17,12 @@ running server on 2026-08-08 — so this file deliberately does not repeat statu
 
 ## Approved and ready to start
 
-### T-0 — Multi-tenancy decisions and threat model
-**No code. Half a day of thinking and writing.** Founder-authorised 2026-08-08 in
-[`docs/PHASE_7_MULTITENANCY_ROLLOUT_PLAN.md`](docs/PHASE_7_MULTITENANCY_ROLLOUT_PLAN.md) §7.
-
-Milepost currently assumes one MSP: 8 West. Every other 8 West IT 365 app already supports multiple
-customers on one system, and Milepost is the last one outside that model. Before any code, four
-questions need answers:
-
-1. **The 15 unkeyed tables.** Of 35 tables in production, 15 belong to no client and no device —
-   `clients`, `users`, `policies`, `scripts`, `automations`, `service_nonces` and the rest. Each
-   needs a ruling: does it belong to one tenant, or is it genuinely global? Some are obvious
-   (`scripts` per tenant, `service_nonces` global). Some are not.
-2. **The `users` question.** Does a technician belong to one MSP, or can 8 West staff work across all
-   of them? That single answer decides what the admin experience looks like.
-3. **The enforcement design.** How every query gets scoped without relying on 79 files each being
-   right forever (see T-1).
-4. **What "tenant" means** when 8 West supports another MSP's customers.
+### T-0 — Multi-tenancy decisions and threat model — **DONE 2026-08-08**
+All four questions are answered and founder-approved. Written up in
+[`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md): what a tenant is,
+who logs in (technicians belong to one MSP; 8 West maintenance is break-glass, never standing), the
+classification of all 35 tables, the community script library design, the enforcement design T-1 must
+implement, and a ten-item threat model. **T-1 is unblocked.**
 
 ### T-1 — The query scoping seam, with one tenant
 **Code. The largest piece of this phase, and the one worth doing first.** Authorised alongside T-0.
@@ -94,6 +83,15 @@ disagree. It changes nothing about how installs work. It only makes the breakage
 silent, and turns 37 hours into minutes.
 
 ---
+
+### Community script library — after T-2
+Atera-style sharing: a tenant's script stays private unless published, and published scripts are
+visible to every tenant to import. Designed in
+[`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
+roughly one Phase 6 slice — because the hard safety work already exists: an imported script is inert
+until an operator approves that exact revision, and the 4A.5 risk classification runs on import.
+Import **copies**, never links, so a publisher can never edit a script already running in someone
+else's fleet. Meaningless before there are two tenants, so it waits for the schema program.
 
 ## Larger phases still open
 
