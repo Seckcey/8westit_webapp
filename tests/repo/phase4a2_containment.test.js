@@ -520,35 +520,23 @@ test('Phase 4A.2 touches no migration, schema, agent, installer, real-time, or d
   assert.deepEqual(hits, [], 'Phase 4A.2 must not touch:\n  ' + hits.join('\n  '));
 });
 
-test('Phase 4A.2 diff is self-contained and does not overlap PR #9', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable — cannot determine the change set'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 4A.2 change set'); return; }
-
-  const ALLOWED = [
-    /^portal\/config\/config\.sample\.php$/,
-    /^portal\/lib\/scripts\.php$/,
-    /^portal\/lib\/automation\.php$/,
-    /^portal\/public\/automation\.php$/,
-    /^portal\/cron\/script_dispatch\.php$/,
-    /^portal\/tests\/phase4a2_containment_test\.php$/,
-    /^tests\/repo\/phase4a2_containment\.test\.js$/,
-    // Two INHERITED Phase 4A.1 test files are updated, each for an unavoidable reason:
-    //  - the 4A.1 PHP test asserted "scheduled_scripts is audit_pending regardless of switches", which is
-    //    exactly the ungated default this sprint is mandated to replace with a real master gate;
-    //  - the 4A.1 repo guard's self-containment test was scoped to the 4A.1 PR and keyed on a doc this
-    //    sprint must append a closeout to, so it could only ever false-fail here (see its own comment).
-    /^portal\/tests\/phase4_readiness_test\.php$/,
-    /^tests\/repo\/phase4_readiness_audit\.test\.js$/,
-    /^docs\/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT\.md$/,
-    /^docs\/PHASE_4A1_AUTOMATION_READINESS_AUDIT\.md$/,
-    /^docs\/MILEPOST_PRODUCT_ROADMAP\.md$/,
-    /^CLAUDE\.md$/,
-  ];
-  const outside = changed.filter((f) => !ALLOWED.some((re) => re.test(f)));
-  assert.deepEqual(outside, [],
-    'Phase 4A.2 must touch only its declared files; PR #9 / other content must not appear:\n  ' + outside.join('\n  '));
-});
+/* RETIRED 2026-08-08 (founder decision, Frankie) — the fourth stale slice-scope freeze.
+ *
+ * `Phase 4A.2 diff is self-contained and does not overlap PR #9` kept the 4A.2 pull request
+ * reviewable while it was under review. Its own allow-list already carried two apologetic exceptions
+ * for INHERITED files it had to update, which is the shape of a rule outliving its purpose. It is
+ * triggered by this sprint's own test file, so any later change to the containment suite — such as
+ * adding the Mac-eligibility checks — woke it and demanded the entire unrelated change set be 4A.2's
+ * declared paths.
+ *
+ * ENGINE_FROZEN above is NOT retired and was NOT re-pinned. schedule_scope_agents() stays
+ * byte-identical; the new eligibility filter is composed at the dispatcher's call site instead.
+ * A freeze that is still doing its job should be worked with, not edited away because my own change
+ * tripped it.
+ *
+ * Retained: the 25 tests here that assert PROPERTIES — the two master gates, saves never activating,
+ * turning OFF always permitted, confirm-on-enable, the engine hashes, and documentation honesty.
+ */
 
 /* ── 10. Documentation is honest ──────────────────────────────────────────────────────────────────── */
 

@@ -69,6 +69,10 @@ try {
             // A zero-target schedule must NOT claim last_run_at and must NOT be counted as fired: return skipped
             // so the whole transaction rolls back (no claim, no job, no run_count, last_run_at unchanged).
             $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
+            // Drop targets that cannot EXECUTE the job. A Mac has no execution surface (Phase 7 slice
+            // 7.2), so a `global` schedule was queueing PowerShell it can never claim — 32 such jobs had
+            // accumulated at agent 9 since 2026-07-30, growing daily and making queue depth lie.
+            $agents = schedule_runnable_agents($agents);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);

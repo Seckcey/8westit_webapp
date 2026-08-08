@@ -227,5 +227,84 @@ t('empty subnet matches nobody', lan_pick_wol_sender([$dc1, $win], '', $always) 
 t('candidate with no usable address skipped',
     lan_pick_wol_sender([['id' => 4, 'os_name' => 'Microsoft Windows 11 Pro', 'local_ip' => '', 'discovered_ip' => '']], '192.168.0', $always) === null);
 
+/* ── Matching a discovered node to a managed agent ──────────────────────────────
+ * The link was made ONLY by `agents.local_ip = node.ip`. With local_ip blank on most of the fleet
+ * the link never forms: RALLS-HOME is discovered and online at 192.168.0.56 with MAC
+ * 50:EB:F6:CE:A9:3A, its own inventory records exactly that IP and MAC, and matched_agent_id was
+ * still NULL — so its device page could not offer a wake. The agent's inventory MAC is the second
+ * key. */
+
+$invOf = static function (string $ip, string $mac): array {
+    return ['network' => [['ipv4' => $ip, 'mac' => $mac]]];
+};
+
+$map = lan_agent_mac_map([
+    ['id' => 6, 'inventory' => $invOf('192.168.0.56', '50:EB:F6:CE:A9:3A')],
+    ['id' => 7, 'inventory' => $invOf('192.168.0.52', 'BC-FC-E7-DB-7C-50')],
+]);
+t('mac map keys are normalized MACs', isset($map['50:EB:F6:CE:A9:3A']) && isset($map['BC:FC:E7:DB:7C:50']));
+t('mac map values are agent ids', ($map['50:EB:F6:CE:A9:3A'] ?? null) === 6);
+t('mac map skips agents with no inventory', lan_agent_mac_map([['id' => 9, 'inventory' => null]]) === []);
+t('mac map skips unusable MACs', lan_agent_mac_map([['id' => 9, 'inventory' => $invOf('1.2.3.4', 'nope')]]) === []);
+t('mac map collects every NIC of an agent', count(lan_agent_mac_map([
+    ['id' => 4, 'inventory' => ['network' => [
+        ['ipv4' => '10.0.0.1', 'mac' => 'AA:BB:CC:DD:EE:01'],
+        ['ipv4' => '10.0.0.2', 'mac' => 'AA:BB:CC:DD:EE:02'],
+    ]]],
+])) === 2);
+// A MAC claimed by two agents is AMBIGUOUS. Guessing would badge the wrong machine as managed and
+// could aim a wake packet at someone else's NIC, so an ambiguous MAC matches nothing at all.
+$dupe = lan_agent_mac_map([
+    ['id' => 4, 'inventory' => $invOf('10.0.0.1', 'AA:BB:CC:DD:EE:09')],
+    ['id' => 5, 'inventory' => $invOf('10.0.0.2', 'aa-bb-cc-dd-ee-09')],
+]);
+t('a MAC claimed by two agents matches neither', $dupe === []);
+
+$macMap = ['50:EB:F6:CE:A9:3A' => 6];
+t('is_self always wins',
+    lan_node_match_id(['mac' => '50:EB:F6:CE:A9:3A', 'is_self' => true], 10, 3, $macMap) === 10);
+t('an ip match is preferred over the mac map',
+    lan_node_match_id(['mac' => '50:EB:F6:CE:A9:3A', 'is_self' => false], 10, 3, $macMap) === 3);
+t('the mac map is the fallback when the ip match fails',
+    lan_node_match_id(['mac' => '50:EB:F6:CE:A9:3A', 'is_self' => false], 10, null, $macMap) === 6);
+t('mac matching is case/format insensitive',
+    lan_node_match_id(['mac' => '50-eb-f6-ce-a9-3a', 'is_self' => false], 10, null, $macMap) === 6);
+t('an unknown mac matches nothing',
+    lan_node_match_id(['mac' => 'AA:BB:CC:DD:EE:FF', 'is_self' => false], 10, null, $macMap) === null);
+t('a node with no mac and no ip match is unmatched',
+    lan_node_match_id(['mac' => '', 'is_self' => false], 10, null, $macMap) === null);
+t('an empty map never matches',
+    lan_node_match_id(['mac' => '50:EB:F6:CE:A9:3A', 'is_self' => false], 10, null, []) === null);
+
+/* ── Did the wake actually work? ────────────────────────────────────────────────
+ * The portal said "Wake packet queued" and then never mentioned it again, so a machine that cannot
+ * wake looked exactly like one that did. Wake-on-LAN needs BIOS wake enabled, the NIC's
+ * magic-packet setting, and Fast Startup off — none of which Milepost can see. It CAN see whether
+ * the machine came back, and saying so honestly is the difference between a diagnosis and a shrug. */
+
+$NOW = 1000000;
+t('no wake sent => no verdict', lan_wake_verdict(null, null, $NOW, 300)['state'] === 'none');
+
+// Came online AFTER the packet: that is the wake working.
+$woke = lan_wake_verdict($NOW - 120, $NOW - 60, $NOW, 300);
+t('checked in after the packet => woke', $woke['state'] === 'woke');
+t('woke reports how long it took', $woke['seconds'] === 60);
+
+// Still within the grace window and nothing yet: honest "waiting", not a failure.
+t('inside the grace window => waiting', lan_wake_verdict($NOW - 60, $NOW - 600, $NOW, 300)['state'] === 'waiting');
+t('never seen at all, inside grace => waiting', lan_wake_verdict($NOW - 60, null, $NOW, 300)['state'] === 'waiting');
+
+// Past the grace window with no check-in: say so, and say what to look at.
+$dead = lan_wake_verdict($NOW - 900, $NOW - 5000, $NOW, 300);
+t('past the grace window => no response', $dead['state'] === 'no_response');
+t('never seen at all, past grace => no response', lan_wake_verdict($NOW - 900, null, $NOW, 300)['state'] === 'no_response');
+
+// A check-in from BEFORE the packet proves nothing — it is the stale timestamp that was already there.
+t('a check-in older than the packet is not a wake',
+    lan_wake_verdict($NOW - 120, $NOW - 300, $NOW, 300)['state'] === 'waiting');
+// Exactly at the boundary counts as woke (>= sent), not as a coincidence to discard.
+t('a check-in at the same second counts as woke',
+    lan_wake_verdict($NOW - 120, $NOW - 120, $NOW, 300)['state'] === 'woke');
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

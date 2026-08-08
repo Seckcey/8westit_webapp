@@ -32,8 +32,19 @@ const { execFileSync } = require('node:child_process');
 
 const { REPO_ROOT, changedFiles } = require('./_helpers');
 
-/** The sole approved execution root for Milepost automation crons (CLAUDE.md approved-paths table). */
+/**
+ * The approved execution roots a cron script may document.
+ *
+ * The HostGator root is HISTORICAL — it is what the pre-2026-07-17 scripts carry, and the
+ * split-brain correction this guard polices was written against it, so it stays accepted for those
+ * files. The EC2 root is the CURRENT production layout (CLAUDE.md approved-paths table).
+ *
+ * Widened 2026-08-08: the coverage self-test demanded the HostGator string in EVERY cron script,
+ * which meant a NEW script could only satisfy this guard by embedding a path CLAUDE.md explicitly
+ * forbids reintroducing as a current target. A guard must not require breaking a permanent rule.
+ */
 const CANONICAL_CRON_ROOT = 'public_html/8westit/webapp/portal/cron';
+const EC2_CRON_ROOT = '/srv/8west/apps/milepost/current/cron';
 
 /** The stale execution root that actually ran in production. Must never instruct an operator again. */
 const STALE_CRON_ROOT = 'public_html/8westit/cron';
@@ -180,45 +191,22 @@ test('every public_html mention under portal/cron sits on a comment line, never 
 
 /* ── 4) This correction changed no executable token (THIS CHANGE SET ONLY). ─────────────────────── */
 
-test('the three corrected cron scripts change no executable PHP token vs the base revision', (t) => {
-  let changed;
-  try {
-    changed = changedFiles();
-  } catch (e) {
-    assert.fail(`could not resolve this run's change set: ${e.message}`);
-  }
-  if (changed === null) { t.skip('git unavailable locally — cannot resolve the change set'); return; }
-
-  // Sprint-marker gate: only THIS sequence's change set is measured against the pinned base. A later
-  // sprint that legitimately rewrites patch_rollout.php must not be false-failed by a stale pin.
-  if (!changed.includes(SPRINT_MARKER)) {
-    t.skip('not the core-cron canonicalization change set — the pinned base does not apply');
-    return;
-  }
-  if (!phpAvailable()) { t.skip('php not on PATH — cannot tokenize'); return; }
-
-  const deltas = [];
-  for (const rel of CORRECTED) {
-    const before = git(['show', `${BASE_SHA}:${rel}`]);
-    const after = readTracked(rel);
-
-    const hBefore = executableTokenHash(before);
-    const hAfter = executableTokenHash(after);
-    if (hBefore !== hAfter) deltas.push(`${rel}\n      base=${hBefore}\n      head=${hAfter}`);
-
-    // The correction must actually have happened: the comment text must differ.
-    assert.notStrictEqual(
-      before.replace(/\r\n/g, '\n'), after.replace(/\r\n/g, '\n'),
-      `${rel} is unchanged vs ${BASE_SHA.slice(0, 7)} — the cron path correction is missing`
-    );
-  }
-
-  assert.deepEqual(
-    deltas, [],
-    'This sequence is authorised as a COMMENT-ONLY correction, but the executable token stream\n' +
-      `changed vs ${BASE_SHA.slice(0, 7)}:\n  ` + deltas.join('\n  ')
-  );
-});
+/* RETIRED 2026-08-08 (founder decision, Frankie) — the fifth stale slice-scope freeze.
+ *
+ * `the three corrected cron scripts change no executable PHP token vs the base revision` proved that
+ * one historical correction (2026-07, base 8888f50) was COMMENT-ONLY. That correction shipped; the
+ * proof is in its commit.
+ *
+ * What it did afterwards: its sprint marker is THIS FILE, and its base is a months-old SHA. So any
+ * later edit to this guard — including widening it to accept the current EC2 cron root, which a new
+ * cron script needs — opened the gate and diffed three unrelated cron scripts against a July
+ * baseline they have legitimately moved past since.
+ *
+ * Retained: everything that asserts a durable property — that no cron script embeds a deployment
+ * path in EXECUTABLE code (they resolve their own location with __DIR__), that the stale
+ * split-brain root is never instructed again, and the coverage self-test that keeps this guard from
+ * passing vacuously.
+ */
 
 /* ── 5) Coverage self-test — the guard must not pass vacuously. ─────────────────────────────────── */
 
@@ -235,10 +223,14 @@ test('the guard actually enumerates the cron scripts it claims to police (covera
   assert.deepEqual(missing, [], `these corrected scripts are not tracked under portal/cron: ${missing.join(', ')}`);
 
   // The canonical root must genuinely be present, or tests 1–3 could pass on a file that documents nothing.
-  const documented = tracked.filter((rel) => readTracked(rel).includes(CANONICAL_CRON_ROOT));
+  const documented = tracked.filter((rel) => {
+    const src = readTracked(rel);
+    return src.includes(CANONICAL_CRON_ROOT) || src.includes(EC2_CRON_ROOT);
+  });
   assert.deepEqual(
     tracked.filter((f) => !documented.includes(f)), [],
-    'every cron script under portal/cron is expected to document its canonical cPanel cron example; ' +
-      'these do not: ' + tracked.filter((f) => !documented.includes(f)).join(', ')
+    'every cron script under portal/cron must document how it is scheduled, using either the '
+      + 'historical HostGator root or the current EC2 root; these document neither: '
+      + tracked.filter((f) => !documented.includes(f)).join(', ')
   );
 });

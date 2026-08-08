@@ -401,6 +401,72 @@ function id_evidence_record_for_variant(array $evidence, string $variant): ?arra
 }
 
 /** The actual installer must match the evidence record's filename, size, and SHA-256 exactly. */
+/**
+ * Compare what is ON DISK against what vouches for it. PURE. Returns findings; [] means healthy.
+ *
+ * WHY THIS EXISTS. On 2026-08-06 the MSIs in the trusted installers directory were replaced and
+ * `immutable-artifact-evidence.json` was not regenerated. `installer_manifest.php` then refused
+ * EVERY agent installation for about 37 hours with a bare "unauthorized", and it was found only when
+ * an install failed in front of a client. Nothing was watching, because the installers directory
+ * sits outside the deploy workflow: those files are placed by hand and can fall out of step
+ * silently. Separately, `config.php` stayed pinned to a version the served templates no longer
+ * matched, so agent self-update failed its hash check on every opt-in — the same class of drift, a
+ * different pair of things disagreeing.
+ *
+ * So this checks BOTH pairs: artifact vs evidence, and artifact vs the config release pin. It
+ * decides nothing and repairs nothing — regenerating evidence to match whatever is sitting there
+ * would bless an unverified artifact and defeat the entire check.
+ *
+ * @param array $evidence decoded immutable-artifact-evidence.json (empty/garbage is itself a finding)
+ * @param array $pins     variant => expected sha256, from agent_update.expected_sha256 (absent is fine)
+ * @param array $actual   variant => ['filename' =>, 'bytes' =>, 'sha256' =>] measured on disk
+ */
+function id_drift_findings(array $evidence, array $pins, array $actual): array
+{
+    $findings = [];
+    $records = (isset($evidence['artifacts']) && is_array($evidence['artifacts'])) ? $evidence['artifacts'] : null;
+    if ($records === null) {
+        return [['variant' => '*', 'kind' => 'evidence_unreadable',
+                 'detail' => 'the artifact evidence file is missing or has no artifacts list']];
+    }
+
+    foreach (['full', 'lite'] as $variant) {
+        $rec = null;
+        foreach ($records as $r) {
+            if (is_array($r) && (string)($r['variant'] ?? '') === $variant) { $rec = $r; break; }
+        }
+        $act = $actual[$variant] ?? null;
+
+        if ($rec === null) {
+            $findings[] = ['variant' => $variant, 'kind' => 'evidence_missing',
+                           'detail' => 'no evidence record describes this variant'];
+            continue;
+        }
+        if (!is_array($act)) {
+            $findings[] = ['variant' => $variant, 'kind' => 'artifact_missing',
+                           'detail' => 'evidence describes this variant but no installer is on disk'];
+            continue;
+        }
+
+        if (!id_evidence_matches_actual($rec, (string)$act['filename'], (int)$act['bytes'], (string)$act['sha256'])) {
+            $findings[] = ['variant' => $variant, 'kind' => 'evidence_mismatch',
+                'detail' => 'installer on disk does not match its evidence record — expected '
+                    . (int)($rec['sizeBytes'] ?? 0) . ' bytes / ' . substr((string)($rec['sha256'] ?? ''), 0, 16)
+                    . '…, found ' . (int)$act['bytes'] . ' bytes / ' . substr((string)$act['sha256'], 0, 16) . '…'];
+            continue;   // one finding per variant: the pin comparison below would just restate it
+        }
+
+        // A variant with no pin is not drift — agent_update need not pin every variant.
+        $pin = isset($pins[$variant]) ? strtolower(trim((string)$pins[$variant])) : '';
+        if ($pin !== '' && $pin !== strtolower((string)$act['sha256'])) {
+            $findings[] = ['variant' => $variant, 'kind' => 'pin_mismatch',
+                'detail' => 'agent_update.expected_sha256 does not match the installer on disk — '
+                    . 'self-update will fail its hash check for every device that opts in'];
+        }
+    }
+    return $findings;
+}
+
 function id_evidence_matches_actual(array $record, string $actualFilename, int $actualBytes, string $actualSha): bool
 {
     if ($record['filename'] !== $actualFilename) return false;

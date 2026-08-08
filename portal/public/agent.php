@@ -437,6 +437,35 @@ if (!$online && lan_enabled()) {
     }
 }
 
+// Did the last wake for THIS computer actually work? "Wake packet queued" and then silence made a
+// machine that cannot wake look exactly like one that did. The wake is queued on the SENDING agent,
+// so the target is recorded in the audit detail (for_agent#<id>); the JOB's finish time is when the
+// packet really went out, which is what the verdict is measured from.
+$wolVerdict = ['state' => 'none', 'seconds' => null];
+if (lan_enabled()) {
+    $wa = db()->prepare(
+        "SELECT detail, created_at FROM audit_log
+          WHERE action = 'wol_send' AND detail LIKE ? ORDER BY id DESC LIMIT 1"
+    );
+    $wa->execute(['%for_agent#' . $id . ' %']);
+    $waRow = $wa->fetch();
+    if ($waRow) {
+        $sentAt = (string)$waRow['created_at'];
+        if (preg_match('/job#(\d+)/', (string)$waRow['detail'], $jm)) {
+            $jf = db()->prepare('SELECT finished_at FROM jobs WHERE id = ?');
+            $jf->execute([(int)$jm[1]]);
+            $fin = $jf->fetchColumn();
+            if (is_string($fin) && $fin !== '') $sentAt = $fin;   // the packet's real send time
+        }
+        $wolVerdict = lan_wake_verdict(
+            strtotime($sentAt . ' UTC') ?: null,
+            !empty($agent['last_seen_at']) ? (strtotime($agent['last_seen_at'] . ' UTC') ?: null) : null,
+            time(),
+            300
+        );
+    }
+}
+
 // ── Auto-update / targeted-push state for the System card.
 $au           = cfg('agent_update', []);
 $auEnabled    = !empty($au['enabled']);
@@ -479,7 +508,7 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
    Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
 
-$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $csrf, $isoBadge): void {
+$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge): void {
 ?>
 <div class="page-head">
   <h2>
@@ -503,6 +532,9 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
       <span class="muted small"><?= $wolMac === ''
           ? 'No wake: no MAC on record yet (needs one inventory report).'
           : 'No wake: no online agent on this computer\'s /24 to send the packet.' ?></span>
+    <?php endif; ?>
+    <?php if ($wolVerdict['state'] !== 'none'): ?>
+      <span class="muted small" style="display:block;margin-top:.35rem"><?= e(lan_wake_verdict_text($wolVerdict)) ?></span>
     <?php endif; ?>
     <a class="back-link" href="index.php">&larr; Dashboard</a>
   </div>

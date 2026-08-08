@@ -109,10 +109,62 @@ function lan_sanitize_report($data): ?array
 }
 
 /**
+ * MAC → agent id, built from the agents' own reported NIC inventory (PURE).
+ *
+ * The second key for linking a discovered node to a managed agent. The first key, the agent's
+ * `local_ip`, is not dependable: measured 2026-08-08, RALLS-HOME was discovered and online at
+ * 192.168.0.56 with MAC 50:EB:F6:CE:A9:3A, its own inventory recorded exactly that IP and MAC, and
+ * `matched_agent_id` was still NULL — so its device page could not offer a wake.
+ *
+ * A MAC claimed by MORE THAN ONE agent is dropped entirely. Guessing between them would badge the
+ * wrong machine as managed and could aim a wake packet at another machine's NIC, so an ambiguous
+ * MAC matches nothing at all.
+ *
+ * @param array $agentRows rows of ['id' => int, 'inventory' => decoded inventory array|null]
+ */
+function lan_agent_mac_map(array $agentRows): array
+{
+    $map = [];
+    $ambiguous = [];
+    foreach ($agentRows as $row) {
+        $id = (int)($row['id'] ?? 0);
+        if ($id <= 0) continue;
+        $inv = $row['inventory'] ?? null;
+        $nets = (is_array($inv) && isset($inv['network']) && is_array($inv['network'])) ? $inv['network'] : [];
+        foreach ($nets as $n) {
+            if (!is_array($n)) continue;
+            $mac = lan_normalize_mac((string)($n['mac'] ?? ''));
+            if ($mac === '') continue;
+            if (isset($map[$mac]) && $map[$mac] !== $id) { $ambiguous[$mac] = true; continue; }
+            $map[$mac] = $id;
+        }
+    }
+    foreach (array_keys($ambiguous) as $mac) unset($map[$mac]);
+    return $map;
+}
+
+/**
+ * Which managed agent a discovered node IS, or null (PURE).
+ *
+ * Precedence: the scanner's own node → an address match → the inventory MAC map. Address before MAC
+ * because an address match is a live fact about this scan, while the MAC map is a record of what an
+ * agent once reported.
+ */
+function lan_node_match_id(array $node, int $reportingAgentId, ?int $ipMatchedId, array $macMap): ?int
+{
+    if (!empty($node['is_self'])) return $reportingAgentId;
+    if ($ipMatchedId !== null) return $ipMatchedId;
+    $mac = lan_normalize_mac((string)($node['mac'] ?? ''));
+    if ($mac === '' || !isset($macMap[$mac])) return null;
+    return (int)$macMap[$mac];
+}
+
+/**
  * Apply a sanitized report to lan_nodes (PDO-injected; the caller passes the reporting agent's
  * id + client). Reported nodes are upserted online; nodes previously reported BY THIS SCANNER
  * and absent from this report go offline. matched_agent_id is set when a node's IP belongs to an
- * enrolled, non-archived agent of the same client (the scanner's own is_self node matches itself).
+ * enrolled, non-archived agent of the same client, else when its MAC matches one the agents have
+ * reported in their inventory (the scanner's own is_self node matches itself).
  */
 function lan_upsert_report(PDO $pdo, int $agentId, ?int $clientId, array $clean): void
 {
@@ -120,20 +172,33 @@ function lan_upsert_report(PDO $pdo, int $agentId, ?int $clientId, array $clean)
     $matchStmt = $pdo->prepare(
         'SELECT id FROM agents WHERE client_id <=> ? AND local_ip = ? AND is_archived = 0 LIMIT 1'
     );
+
+    // One read for the whole report: the client's agents and their reported NICs. Built once rather
+    // than per node — a report carries up to 512 nodes.
+    $macRows = $pdo->prepare(
+        'SELECT a.id, i.data_json
+           FROM agents a LEFT JOIN inventory i ON i.agent_id = a.id
+          WHERE a.client_id <=> ? AND a.is_archived = 0'
+    );
+    $macRows->execute([$clientId]);
+    $agentRows = [];
+    foreach ($macRows->fetchAll() as $r) {
+        $agentRows[] = ['id' => (int)$r['id'], 'inventory' => json_decode((string)($r['data_json'] ?? ''), true)];
+    }
+    $macMap = lan_agent_mac_map($agentRows);
     $findByMac = $pdo->prepare('SELECT id, mac FROM lan_nodes WHERE client_id <=> ? AND mac = ? AND mac <> \'\' LIMIT 1');
     $findByIp  = $pdo->prepare('SELECT id, mac FROM lan_nodes WHERE client_id <=> ? AND ip = ? LIMIT 1');
 
     foreach ($clean['nodes'] as $n) {
         // A discovered node that is actually one of ours gets linked, so the UI badges it
-        // "managed" instead of offering discovery actions for it.
-        $matched = null;
-        if (!empty($n['is_self'])) {
-            $matched = $agentId;
-        } else {
+        // "managed" instead of offering discovery actions for it — and so a wake can find it.
+        $ipMatched = null;
+        if (empty($n['is_self'])) {
             $matchStmt->execute([$clientId, $n['ip']]);
             $m = $matchStmt->fetchColumn();
-            if ($m !== false) $matched = (int)$m;
+            if ($m !== false) $ipMatched = (int)$m;
         }
+        $matched = lan_node_match_id($n, $agentId, $ipMatched, $macMap);
 
         if ($n['mac'] !== '') { $findByMac->execute([$clientId, $n['mac']]); }
         $found = $n['mac'] !== '' ? $findByMac->fetch() : false;
@@ -308,6 +373,50 @@ function lan_agent_mac(array $agentRow, $inventory): string
         if ($fallback === '') $fallback = $mac;
     }
     return $fallback;
+}
+
+/**
+ * Did a wake actually work? PURE. Returns ['state' => …, 'seconds' => int|null] where state is
+ * 'none' (nothing sent), 'woke', 'waiting' (sent recently, nothing yet) or 'no_response'.
+ *
+ * WHY THIS EXISTS. The portal said "Wake packet queued" and then never mentioned it again, so a
+ * machine that CANNOT wake looked exactly like one that did. Wake-on-LAN needs firmware wake
+ * enabled, the NIC's magic-packet setting, and Windows Fast Startup off — none of which Milepost can
+ * see, and all of which are commonly unset (they were unset on every RPM machine). What Milepost CAN
+ * see is whether the machine came back, and saying that plainly is the difference between a
+ * diagnosis and a shrug.
+ *
+ * A check-in from BEFORE the packet proves nothing — it is the stale timestamp that was already
+ * there — so only a check-in at or after the send counts.
+ *
+ * @param ?int $sentTs     unix ts the wake packet was sent, or null if none was
+ * @param ?int $lastSeenTs unix ts of the target's last check-in, or null if it has never checked in
+ */
+function lan_wake_verdict(?int $sentTs, ?int $lastSeenTs, int $nowTs, int $graceSec): array
+{
+    if ($sentTs === null) return ['state' => 'none', 'seconds' => null];
+    if ($lastSeenTs !== null && $lastSeenTs >= $sentTs) {
+        return ['state' => 'woke', 'seconds' => $lastSeenTs - $sentTs];
+    }
+    if (($nowTs - $sentTs) <= $graceSec) return ['state' => 'waiting', 'seconds' => $nowTs - $sentTs];
+    return ['state' => 'no_response', 'seconds' => $nowTs - $sentTs];
+}
+
+/** Operator-facing sentence for a wake verdict — names the real suspects instead of shrugging. */
+function lan_wake_verdict_text(array $verdict): string
+{
+    switch ($verdict['state']) {
+        case 'woke':
+            return 'Woke — this computer checked in ' . (int)$verdict['seconds'] . 's after the wake packet.';
+        case 'waiting':
+            return 'Wake packet sent ' . (int)$verdict['seconds'] . 's ago — waiting for it to check in.';
+        case 'no_response':
+            return 'No response ' . (int)round($verdict['seconds'] / 60) . ' minutes after the wake packet. '
+                 . 'Wake-on-LAN has to be enabled on the computer itself: BIOS/UEFI wake-on-LAN, the network '
+                 . 'adapter\'s "allow this device to wake the computer" and magic-packet settings, and Windows '
+                 . 'Fast Startup turned OFF. Milepost cannot see or change any of those.';
+    }
+    return '';
 }
 
 /**

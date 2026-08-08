@@ -136,6 +136,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 $scripts     = scripts_list();
 $schedules   = schedules_list();
 $automations = automations_list();
+// How many LIVE devices each automatic fix can actually reach. An automation aimed at an archived or
+// deleted device is enabled and DEAD: measured 2026-08-08, "Low disk → clear temp" had been On since
+// 2026-07-02 pointing at device 1, which is archived, so the runner logged "nothing to do" every 24
+// minutes and nobody could tell. "Enabled" has to mean something.
+$auTargets = [];
+foreach ($automations as $au0) {
+    $auTargets[(int)$au0['id']] = count(
+        schedule_scope_agents((string)$au0['scope_type'], $au0['scope_id'] !== null ? (int)$au0['scope_id'] : null)
+    );
+}
 $templates   = automation_playbook_templates();
 // Read-only Phase 4A readiness view. Reads only the non-secret automation.enabled /
 // automation.scheduled_enabled / ai.enabled gates; touches no database, enables nothing, and contacts no AI
@@ -536,6 +546,9 @@ if ($mpGuide): ?>
             ?>
             <span class="tag <?= $au['is_enabled'] ? 'tag-st-resolved' : 'tag-st-acked' ?>"><?= $au['is_enabled'] ? 'On' : 'Off' ?></span>
             <?= $approvalBadge($auEff, 'automation', (int)$au['id']) ?>
+            <?php if ($au['is_enabled'] && ($auTargets[(int)$au['id']] ?? 0) === 0): ?>
+              <span class="muted small">· On but reaches no computer — its target is archived or gone, so it can never run</span>
+            <?php endif; ?>
             <?php if ($au['is_enabled'] && $auEff !== MP_APPROVAL_APPROVED): ?>
               <span class="muted small">· On but blocked by approval (<?= e((string)$auInfo['state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix' : 'the referenced script') ?>)</span>
             <?php endif; ?>
