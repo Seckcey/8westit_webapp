@@ -113,6 +113,28 @@ test('the immutable download branch audits no key or ticket', () => {
   assert.ok(/agent_download_immutable/.test(auditMatch[0]), 'the immutable audit action must be labelled');
 });
 
+test('the manifest 401 is diagnosable in the server log while staying generic on the wire', () => {
+  const s = read(MANIFEST_EP);
+  // Field lesson 2026-08-07: twelve call sites shared ONE silent generic 401, so a failed enrollment
+  // looked identical whether the ticket was bad or the release evidence on the server had gone stale —
+  // and nothing was recorded anywhere. The reason is now logged server-side.
+  assert.match(s, /\$fail = static function \(string \$reason\)/, '$fail takes a reason');
+  assert.match(s, /error_log\('\[milepost\] installer_manifest refused: ' \. \$reason\)/,
+    'the reason goes to the server log');
+  // Every rejection must still answer the CLIENT identically — one generic 401 body, no distinction.
+  const bodies = [...s.matchAll(/json_out\(\['ok' => false, 'error' => '([^']+)'\], (\d+)\)/g)]
+    .map((m) => `${m[2]}:${m[1]}`);
+  assert.deepEqual([...new Set(bodies)].sort(), ['401:unauthorized', '405:method not allowed'],
+    'the wire responses are unchanged — no failure reason ever reaches the client');
+  // Reasons are fixed literals, never the ticket, the key, or request-controlled text.
+  const reasons = [...s.matchAll(/\$fail\(([^;]*)\);/g)].map((m) => m[1]);
+  assert.ok(reasons.length >= 12, 'every rejection path names a reason');
+  for (const r of reasons) {
+    assert.ok(!/\$ticket|\$row\b|key_value|\$subkey|\$_SERVER|\$_GET|\$_POST/.test(r),
+      `a manifest failure reason must never carry secret or request data: ${r}`);
+  }
+});
+
 /* ── 5. Byte-patching is confined to the explicit legacy path ─────────────────────────────────── */
 
 test('substr_replace (byte-patching) exists only in the legacy branch of download.php', () => {
