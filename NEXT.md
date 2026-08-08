@@ -84,18 +84,19 @@ tables that do not exist yet cannot be ruled on. Stop after T-1 and re-decide.
 
 ---
 
-## Small fixes queued
+## Small fixes — DONE 2026-08-08
 
-These are short, and the first two should be picked up at the start of the next coding session.
+All six shipped together. Kept here briefly as a record of what changed and, in one case, what turned
+out not to be broken at all.
 
-| # | Fix | Why it matters | Size |
-|---|---|---|---|
-| 1 | **Node-to-agent matching by inventory MAC** | Discovered machines are linked to their agent via `agents.local_ip`, which is blank on most of the fleet, so the link never forms. RALLS-HOME is discovered and online yet unmatched, so its device page cannot offer a wake. Matching on the inventory MAC as a second key fixes it — and stops a stale row matching the wrong machine. | Small |
-| 2 | **Wake verification with an honest verdict** | The portal says "Wake packet queued" and then never mentions it again. It should watch for the machine to check in and say plainly "woke" or "did not respond — check BIOS wake-on-LAN, the NIC magic-packet setting, and Windows Fast Startup". Today a silent failure looks identical to success. | Small |
-| 3 | **Pre-flight installer drift check** | See below. | Small |
-| 4 | **Re-scope or disable the `Low disk → clear temp` automation** | It is enabled but scoped to device 1, which has not run a job since 2026-07-06, so it can never fire — the runner logs `nothing to do` every pass. "Enabled" should mean something. | Tiny |
-| 5 | **Stop global schedules queueing PowerShell at Macs** | The Mac agent has no execution surface by design, but global-scope schedules queue jobs to it anyway — 32 sitting unclaimed since 2026-07-30, growing daily and making queue depth misleading. | Small |
-| 6 | **Fix the broken path in the reboot-check script** | Job 361 failed with `ProgramData8WestITAgentagent.log` — the backslashes are being eaten, so the script reads a path that cannot exist. | Tiny |
+| # | Fix | Outcome |
+|---|---|---|
+| 1 | **Node-to-agent matching by inventory MAC** | Done. A discovered node now links to a managed agent by the agent's own inventory MAC when `agents.local_ip` is blank — which it is on most of the fleet. A MAC claimed by two agents matches neither. |
+| 2 | **Wake verification with an honest verdict** | Done. The device page now says *woke* (with how long it took), *waiting*, or *no response* — and the no-response text names the three real suspects: BIOS wake-on-LAN, the NIC magic-packet setting, and Windows Fast Startup. |
+| 3 | **Pre-flight installer drift check** | Done. `portal/cron/installer_drift_check.php` compares installers against both their evidence record and the `agent_update` release pin. Read-only by construction. **The cron line is a server-side change and still has to be added.** |
+| 4 | **Global schedules queueing PowerShell at Macs** | Done. The scope resolver excludes devices with no execution surface. The 32 jobs already queued at the Mac are untouched — clearing them is a data decision. |
+| 5 | **The dead `Low disk → clear temp` automation** | Made visible rather than silently toggled: it targets device 1, which is **archived**, so the page now says "On but reaches no computer". Turning it off is one click and is recommended — that way it gets a proper audit trail. |
+| 6 | **"Broken path in the reboot-check script"** | **Not a defect.** Traced job 361: it was an ad-hoc command a human ran on 2026-08-01, not a script and not a schedule. Its backslashes were already missing when it was submitted. 857 of 1,050 job payloads contain backslashes, so nothing in the portal eats them. Nothing to fix. |
 
 ### Pre-flight installer drift check — what it is
 
