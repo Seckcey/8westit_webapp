@@ -4,6 +4,14 @@
  *
  * This file deliberately has no bootstrap dependency so its identifier, redirect,
  * and isolation rules can be exercised without credentials or a database.
+ *
+ * ONE CONSEQUENCE OF THAT, and it is deliberate. client_dashboard_find_client() reads the
+ * tenant-scoped `clients` table through the tenancy seam (tenant_prepare(), lib/tenancy.php), but
+ * this file still requires nothing — a require of tenancy.php would drag bootstrap.php in behind it
+ * and end the DB-free property above. Every portal caller loads lib/auth.php, which requires
+ * tenancy.php (auth.php:9) BEFORE it requires this file, so the seam is always present at runtime.
+ * A future caller that loads this file without auth.php gets a loud undefined-function fatal, which
+ * is the intended failure — never a silent unscoped read.
  */
 declare(strict_types=1);
 
@@ -65,14 +73,16 @@ function client_dashboard_login_location($returnTo): string
 /** Fetch only the requested client with a bound identifier. */
 function client_dashboard_find_client(PDO $pdo, int $clientId): ?array
 {
-    $statement = $pdo->prepare('SELECT id, name FROM clients WHERE id = ? LIMIT 1');
+    $statement = tenant_prepare($pdo, 'SELECT id, name FROM clients WHERE id = ? LIMIT 1');
     $statement->execute([$clientId]);
     return $statement->fetch() ?: null;
 }
 
 /**
  * Fetch the minimum controlled device fields for this client. Sensitive agent fields
- * are intentionally absent, and both tenancy and archive state are constrained in SQL.
+ * are intentionally absent, and both client ownership and archive state are constrained in SQL.
+ * ("client ownership", not "tenancy" — `agents` is not a tenant-scoped table; it reaches a tenant
+ * through the client row that client_dashboard_find_client() above resolves through the seam.)
  */
 function client_dashboard_find_agents(PDO $pdo, int $clientId): array
 {

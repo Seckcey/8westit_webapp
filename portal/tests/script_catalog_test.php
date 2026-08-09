@@ -13,6 +13,23 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
+/**
+ * Tenancy-seam double, declared BEFORE the lib so mp_catalog_import() finds it.
+ *
+ * `scripts` is a tenant-scoped table, so the import's two statements go through tenant_prepare()
+ * (lib/tenancy.php). In the portal, public/script_catalog.php loads lib/auth.php — and therefore the
+ * real seam — long before it calls the import, so a request with no tenant in scope is REFUSED before
+ * the driver is touched. This suite is deliberately database-free and bootstrap-free (it imports into
+ * a throwaway in-memory SQLite), and requiring tenancy.php here would pull bootstrap.php in behind it,
+ * which exits 'Configuration missing' wherever config.php is absent — i.e. in CI. So it supplies the
+ * one seam function the lib calls. The source assertion at the end of this file is what proves the
+ * real call sites still route through the seam; this double only keeps the import testable.
+ */
+function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatement
+{
+    return $pdo->prepare($sql);
+}
+
 require_once __DIR__ . '/../lib/script_catalog.php';
 
 $PASS = 0; $FAIL = 0;
@@ -118,7 +135,14 @@ $machinery = $cut !== false ? substr($libSrc, $cut) : '';
 t('the machinery section was located for scanning', $machinery !== '');
 
 // Every SQL statement the lib prepares must target the scripts table and nothing else.
-$sqlOk = preg_match_all('/->\s*prepare\s*\(\s*(?<q>[\'"])(?<sql>.*?)\k<q>/s', $machinery, $mm) > 0;
+// The pattern accepts BOTH shapes — a raw `$pdo->prepare('…')` and the Phase 7 seam call
+// `tenant_prepare($pdo, '…')` — so routing the import through the tenancy seam cannot make the
+// statements invisible to this scan. Broadening what the scan FINDS, never what it ASSERTS: a
+// statement that matched neither shape would leave $sqlOk false via the `> 0` check below, which is
+// what stops the invariant from being switched off by renaming the call.
+$sqlOk = preg_match_all(
+    '/(?:->\s*prepare|\btenant_prepare)\s*\(\s*(?:\$\w+\s*,\s*)?(?<q>[\'"])(?<sql>.*?)\k<q>/s',
+    $machinery, $mm) > 0;
 foreach ($mm['sql'] ?? [] as $sql) {
     if (!preg_match('/^\s*(INSERT\s+INTO\s+scripts\b|UPDATE\s+scripts\b)/i', $sql)) $sqlOk = false;
 }
@@ -217,6 +241,16 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $enabledCols = $pdo->query('SELECT COUNT(*) FROM pragma_table_info(\'scripts\') WHERE name=\'is_enabled\'')->fetchColumn();
     t('the scripts table has no is_enabled for import to touch (sanity)', (int)$enabledCols === 0);
 }
+
+/* ── 7. The import's writes go through the tenancy seam. ──────────────────────────────────────── */
+// Pays back the proof the seam double at the top removes: that stub makes the runtime path pass
+// whatever the call sites do, so without this the suite would keep passing if someone reverted the
+// import to raw driver calls and quietly reintroduced an unscoped write to a tenant-owned table.
+$libSrc = file_get_contents(__DIR__ . '/../lib/script_catalog.php') ?: '';
+t('the catalog INSERT goes through the tenancy seam', str_contains($libSrc, '$ins = tenant_prepare($pdo,'));
+t('the catalog UPDATE goes through the tenancy seam', str_contains($libSrc, '$upd = tenant_prepare($pdo,'));
+t('a tenancy refusal is re-thrown, never reported as an import failure',
+    str_contains($libSrc, 'catch (TenantScopeMissing|TenantNotScoped $e)'));
 
 echo "\n";
 if ($FAIL === 0) { echo "ALL $PASS ASSERTIONS PASSED\n"; exit(0); }

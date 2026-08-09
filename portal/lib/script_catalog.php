@@ -23,6 +23,13 @@
  *
  * All pure helpers below take explicit inputs so they are exhaustively testable without a database;
  * only mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
+ *
+ * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s two statements go
+ * through the tenancy seam (tenant_prepare(), lib/tenancy.php). This file still requires NOTHING —
+ * a require of tenancy.php would pull bootstrap.php in behind it and end the no-database property
+ * above. Its one production caller, public/script_catalog.php, loads lib/auth.php (which requires
+ * tenancy.php) long before it calls in here. A future caller that does not gets a loud
+ * undefined-function fatal, which is the intended failure — never a silent unscoped write.
  */
 declare(strict_types=1);
 
@@ -947,8 +954,8 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid): array
 {
     $created = 0; $updated = 0;
     try {
-        $ins = $pdo->prepare("INSERT INTO scripts (name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,0,'none',?,?)");
-        $upd = $pdo->prepare("UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=?");
+        $ins = tenant_prepare($pdo, "INSERT INTO scripts (name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,0,'none',?,?)");
+        $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=?");
         foreach ($plan['create'] ?? [] as $e) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
             $ins->execute([$e['name'], $e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, $uid]);
@@ -960,6 +967,12 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid): array
             $updated++;
         }
         return ['ok' => true, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => null];
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        // NEVER swallowed. A tenancy refusal is not an import failure: reported as "Import failed."
+        // it tells the operator the DATABASE rejected the write, when nothing was ever asked of the
+        // database — and the honest 42S22 branch below would then point them at a production
+        // migration they do not need. Let it escape: fail closed, loudly, where it can be seen.
+        throw $e;
     } catch (Throwable $e) {
         // Server-side detail goes to the private PHP log ONLY (bounded; never surfaced to the UI).
         $code = $e instanceof PDOException ? (string)$e->getCode() : '';

@@ -656,9 +656,11 @@ function westy_proposal_fix_prereqs(int $scriptId): array
 function westy_proposal_resolve_script(int $id): array
 {
     try {
-        $st = db()->prepare('SELECT name FROM scripts WHERE id = ?');
+        $st = tenant_prepare(db(), 'SELECT name FROM scripts WHERE id = ?');
         $st->execute([$id]);
         $name = (string)($st->fetchColumn() ?: '');
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;   // a refusal must never read as "that script does not exist"
     } catch (Throwable $e) {
         return ['ok' => false, 'label' => null, 'error' => 'The script check could not run right now.'];
     }

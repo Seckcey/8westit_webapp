@@ -16,6 +16,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/tenancy.php';               // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/automation_approval.php';   // Phase 4A.8 — the assistant's activation is approval-bound
 
 /** Effective `ai` config merged over safe defaults. User-set keys win. */
@@ -732,12 +733,12 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
         }
         $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a secret)
 
-        $pdo->prepare('INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
+        tenant_prepare($pdo, 'INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
             ->execute(['assistant', MP_ASSISTANT_SUBJECT_ID, $fp, $decision, $noteVal, $uid]);
         $newId = (int)$pdo->lastInsertId();
 
         // Read the inserted row back and confirm every field.
-        $rb = $pdo->prepare('SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
+        $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
         $rb->execute([$newId]);
         $row = $rb->fetch();
         if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== 'assistant'
@@ -764,6 +765,11 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
                 'subject_state' => $state, 'script_state' => ''];
     } catch (Throwable $e) {
         try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
+        // Phase 7 / T-1: a tenancy refusal is NOT "approval storage unavailable". Reported as $fail it
+        // sends the administrator to check MySQL and the provider config, while the real defect — a
+        // caller with no tenant in scope — leaves no trace but tenancy.php's MP_TENANCY_REFUSED log
+        // line. Re-thrown AFTER the rollback, so the transaction is still closed and the fault is loud.
+        if ($e instanceof TenantScopeMissing || $e instanceof TenantNotScoped) throw $e;
         return $fail;
     }
 }

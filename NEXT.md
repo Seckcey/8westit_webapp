@@ -9,7 +9,7 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-08.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-09.
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
@@ -35,7 +35,7 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 | Slice | State |
 |---|---|
 | T-0 decisions | done |
-| T-1 scoping seam | done |
+| T-1 scoping seam | done (stage-2 batch 4, 2026-08-09: ledger 26/96 → 16/76) |
 | **T-2 schema** | **not started** — `tenants` table, `tenant_id` on 12 tables, backfill to tenant 1 |
 | T-3 auth + claims | not started |
 | T-4 enrollment/installer scoping | not started |
@@ -43,20 +43,32 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 | T-6 tenant lifecycle + billing | not started |
 | T-SR security review + leak drills | not started, blocks any second real MSP |
 
-**26 files are still on the migration ledger** (`tests/repo/tenancy_seam.test.js`): cron, service
-endpoints, unauthenticated pages, and the libraries they share. None can move until T-2 exists.
+**16 files are still on the migration ledger** (`tests/repo/tenancy_seam.test.js`): cron, service
+endpoints, unauthenticated pages, and the libraries they share.
 
-**Three specific things must happen before those libraries migrate**, all found by audit rather than
-by planning:
+> **Batch 4 landed 2026-08-09, and it corrected a wrong premise.** The ledger claimed all 26 files
+> were blocked because "none has a session". That was false for **ten of them** — `ai.php`,
+> `automation_rollup.php`, `client_dashboard.php`, `compliance.php`, `policy_admin.php`,
+> `script_catalog.php`, `software.php`, `tools.php`, `westy.php`, `work_queue.php` are reached only
+> from logged-in pages. Their 20 calls needed no schema and no binding. Ledger: **26/96 → 16/76**.
+> **T-2 removes none of the remaining 16** — nothing left on it is blocked by a missing column.
+
+**Three specific things must happen before the REMAINING libraries migrate**, all found by audit
+rather than by planning:
 1. `policy.php`, `patch.php`, `alerts.php`, `svc_notify.php` and `script_signal.php` wrap their reads
    in `catch (Throwable) { return <default>; }`. Those would swallow the seam's refusal into a
    wrong-but-plausible default — `policy.php` would hand back DEFAULT POLICY FOR EVERY DEVICE with no
-   error and no empty screen. Each must re-throw `TenantScopeMissing` first.
+   error and no empty screen. Each must re-throw `TenantScopeMissing` first. *(Batch 4 did exactly
+   this for the ten files it migrated, so the pattern and its wording are now established.)*
 2. The cron per-tenant loop cannot land as designed: cron's driving reads are unscoped, so binding
    narrows nothing while stamping every scoped write with the bound tenant. Alert recipients also
    come from global config, and four cached statics would serve one tenant's answer to the next.
-3. Four of six `api/svc/*` endpoints take `agent_id` from the request and cannot be bound until the
-   service channel carries a tenant claim.
+   **Worse than recorded:** a `global`-scope automation matches ANY agent, so under the loop one
+   tenant's automation would create a real SYSTEM-privilege job on another tenant's device.
+3. **Five** of six `api/svc/*` endpoints take `agent_id` from the request (not four — `job_requeue.php`
+   does too) and cannot be bound until the service channel carries a tenant claim. `verify_agent.php`
+   was recorded as bound on 2026-08-08; it was not. `job_create.php` and `agent_policy.php` have no
+   caller anywhere in this repository.
 
 ### Community script library — after T-2
 Atera-style sharing: a tenant's script stays private unless published, and published scripts are

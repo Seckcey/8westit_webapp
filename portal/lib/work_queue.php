@@ -32,7 +32,7 @@ function work_queue_recent_failed_jobs(int $limit = 40): array
 {
     $limit = max(1, min(200, $limit));
     try {
-        $st = db()->prepare(
+        $st = tenant_prepare(db(),
             "SELECT j.id, j.agent_id, j.job_type, j.status, j.created_at, j.finished_at,
                     a.hostname, a.display_name, a.rustdesk_id, a.last_seen_at, a.heartbeat_secs,
                     c.name AS client_name
@@ -45,7 +45,8 @@ function work_queue_recent_failed_jobs(int $limit = 40): array
         );
         $st->execute();
         return $st->fetchAll();
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no failed jobs"
+    catch (Throwable $e) { return []; }
 }
 
 /** PURE: relative priority of a work item (higher = more urgent). Deterministic; no I/O. */

@@ -17,6 +17,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/tenancy.php';        // Phase 7 / T-1: the scoping seam (tool_actions is scoped)
 require_once __DIR__ . '/realtime.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/job_dispatch.php';
@@ -53,14 +54,16 @@ function tool_requires_confirm(array $row): bool
 /** One raw catalog row (server-side only — INCLUDES payload_tmpl; never hand this to the browser). */
 function tool_get(string $id): ?array
 {
-    try { $st = db()->prepare('SELECT * FROM tool_actions WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    try { $st = tenant_prepare(db(), 'SELECT * FROM tool_actions WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such action"
     catch (Throwable $e) { return null; }
 }
 
 /** All catalog rows (admin view — includes disabled). Server-side only. */
 function tool_catalog_all(): array
 {
-    try { return db()->query('SELECT * FROM tool_actions ORDER BY tier, display_name')->fetchAll(); }
+    try { return tenant_query(db(), 'SELECT * FROM tool_actions ORDER BY tier, display_name')->fetchAll(); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // an empty catalog looks exactly like a real one
     catch (Throwable $e) { return []; }
 }
 
@@ -376,6 +379,7 @@ function tool_close_expired_invocations(int $agentId): void
 /** Admin: enable/disable a seeded action. Returns bool ok. */
 function tool_set_enabled(string $id, bool $on): bool
 {
-    try { db()->prepare('UPDATE tool_actions SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); return true; }
+    try { tenant_prepare(db(), 'UPDATE tool_actions SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); return true; }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // else the toggle audits a write that never happened
     catch (Throwable $e) { return false; }
 }

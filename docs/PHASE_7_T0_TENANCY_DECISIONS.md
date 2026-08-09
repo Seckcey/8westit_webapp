@@ -291,6 +291,103 @@ second MSP can reach it, which is the safe order.
 | Role | Name | Date | Decision |
 |---|---|---|---|
 | Founder | Frankie | 2026-08-08 | Tenant definition (§1), the `users` ruling (§2), the table classification (§3), the community-library concept (§4), break-glass (§2.2) — **all approved** |
+| Founder | Frankie | 2026-08-09 | The six T-2 shape rulings in §10 below — **approved**, with one item (isolation) still open |
 
 T-1 is authorised by the rollout plan and unblocked by this document. Every later slice remains its
 own approval.
+
+---
+
+## 10. T-2 shape rulings (Frankie, 2026-08-09)
+
+Six questions were put to the founder before the schema program was written. These are the answers.
+
+### 10.1 How the migration is applied — BUILD IT PROPERLY
+
+> *"I agree, lets take the time to do it right."*
+
+The protected migration mechanism (`tools/deploy/migration_lib.sh`) is a **hardcoded four-entry
+allow-list**, not a runner: each entry pins a SHA-256 and ships its own applier. The last five
+migrations that actually reached production were applied by ad-hoc SSH sessions instead — which
+`CLAUDE.md` does not authorise. **T-2 registers itself in that mechanism** rather than continuing the
+ad-hoc precedent. Generalising it into a real runner with a migration-tracking table is recorded as
+worth doing later; it is deliberately not smuggled into T-2.
+
+### 10.2 The write side — SAFE DEFAULT PLUS AN AUTOMATIC CHECK
+
+> *"I think I agree but lets still make sure we do it right the first time. Even if it takes us longer."*
+
+`tenant_id` lands `NOT NULL DEFAULT 1` so the change is instant and cannot take the portal down. That
+default is **fail-open on writes** — the mirror of §5.3's fail-closed read rule — because none of the
+24 INSERT sites names `tenant_id`, and the seam **cannot stamp one** (`tenant_prepare()` returns
+`$pdo->prepare($sql)` unmodified and never receives the parameter array). The compensating control is
+a **repository guard that fails the build when an INSERT against one of the scoped tables omits
+`tenant_id`** — the same closed-world technique as §5.2, turning a silent cross-tenant write into a
+build failure. The DEFAULT is dropped in a follow-up migration once every site names the column.
+
+### 10.3 Devices with no customer — THE 8 WEST HOUSE CLIENT (new product ruling)
+
+> *"I had atera for many years and when I closed my account, every computer in my MSP on Atera still
+> had the atera agent on all the computers even though it didnt report to any account… if a tenant
+> closes their account or we have to suspend for lack of payment, the computers should be placed into
+> an 8 West IT Milepost Client so we can notify the clients of that tenant that our agent is still on
+> their machines and help them remove it or become a client of 8 West IT."*
+
+This answers "what tenant owns a client-less device" better than the question was asked. **A device
+is never tenant-less.** On tenant suspension or closure its endpoints are **reassigned to a reserved
+8 West house client**, so they stay visible, stay reachable, and can be cleaned up or converted.
+
+Three consequences the schema must carry from the start:
+
+1. **A device's owner must be re-assignable**, so the device→tenant link cannot be a fact derived
+   only from a customer row that may itself be going away.
+2. **The original owner must be remembered.** Notifying those end customers requires knowing *who
+   they were* — the reassignment must preserve the originating tenant and customer name, not
+   overwrite them. A reassignment that forgets is a reassignment that cannot be acted on.
+3. **Tenant lifecycle states** (active / suspended / closed) become part of the `tenants` table, even
+   though the workflow that uses them is T-6.
+
+The Atera behaviour this rejects — agents left installed, reporting to nothing, invisible to
+everyone — is the outcome to design against.
+
+### 10.4 Governed host isolation — OPEN, pending cost
+
+> *"I love the isolate feature… I REALLY want that to be a part of the multi-tenant platform. Tell me
+> what it will take to do so and I'll make a decision based on that."*
+
+**Not yet decided.** Recorded here so the question is not lost. See §10.7 for the correction that the
+original framing of this question rested on.
+
+### 10.5 Clear the already-unblocked ledger files first — YES
+
+> *"I trust you on this one and will do as you recommend."*
+
+Done 2026-08-09 (T-1 stage 2 batch 4): ten libraries, 20 raw calls, ledger 26/96 → 16/76, no schema.
+
+### 10.6 The activity log gets a tenant stamp — YES
+
+> *"This is an obvious YES, I agree. Stamp the audit events with the tenant tag."*
+
+`audit_log` gains its own `tenant_id`, stamped at write time in `audit()`. This is **not** a
+redundant copy of a parent's value — see §10.7.
+
+---
+
+### 10.7 Corrections to this document, found by audit on 2026-08-09
+
+Three claims above are wrong and are corrected here rather than quietly edited, because other work
+was planned on top of them.
+
+- **§3.1 lists `audit_log` as inheriting tenancy via `agent_id`. It does not.** Both `user_id` and
+  `agent_id` are nullable with no foreign key on either, and 14 of 111 `audit()` call sites pass
+  **both as null** — failed logins, SSO denials, enrollment rejections, installer downloads. Those
+  rows have no path to a tenant at all. This is load-bearing: §2.2 makes `audit_log` the store for
+  every break-glass grant and every access made under one, so the approved safety mechanism rested on
+  a table that could not be scoped. Hence the §10.6 ruling.
+- **The same nullable-parent problem generalises.** `agents.client_id` is nullable with
+  `ON DELETE SET NULL`, and `agents` gets no `tenant_id` under §3.1 — so a client-less device
+  de-scopes **all fifteen** "via `agent_id`" tables, not just the audit log. `tenant_of_agent()`
+  already refuses in pool mode and names this a T-2 decision. The §10.3 ruling resolves it.
+- **"Four of the six `api/svc/*` endpoints" undercounts — it is five.** `job_requeue.php` also takes
+  `agent_id` from the request. Separately, `PHASE_7_T1_TENANT_BINDING_DESIGN.md` §4 records
+  `verify_agent.php` as having bound on 2026-08-08; it did not.
