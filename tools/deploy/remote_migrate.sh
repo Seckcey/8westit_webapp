@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Milepost deploy — SERVER-SIDE protected migration runner (Phase 4A.4 / 4A.8 / 6.1c).
+# Milepost deploy — SERVER-SIDE protected migration runner (Phase 4A.4 / 4A.8 / 6.1c / 7 T-2).
 #
 #   remote_migrate.sh <audit|apply> <migration-archive.tar.gz>
 #
 # Invoked ONLY by the restricted receiver (receiver.sh) for the `milepost-migrate-audit` / `milepost-migrate`
 # commands. It applies EXACTLY ONE pinned, checksum-verified migration per package — the additive 4A.4
 # `automation_approval_decisions` table, the 4A.8 ENUM widen adding the 'assistant' subject kind to it,
-# the 6.1c governed-host-isolation ALTER (agents.isolated) + disabled quick-action seed, or the 6.1c
-# jobs.job_type ENUM widen admitting the two isolation job types to the dispatch table (the package's
-# payload basename selects the pinned id via the fixed reverse mapping in migration_lib.sh).
+# the 6.1c governed-host-isolation ALTER (agents.isolated) + disabled quick-action seed, the 6.1c
+# jobs.job_type ENUM widen admitting the two isolation job types to the dispatch table, or the Phase 7 T-2
+# tenancy schema (the tenants anchor table + the additive tenant_id columns, foreign keys and composite
+# uniques across the scoped tables) — the package's payload basename selects the pinned id via the fixed
+# reverse mapping in migration_lib.sh.
 # There is no arbitrary path/SQL/command/database input: the payload is verified against compiled-in pins
 # (migration_lib.sh) and the DDL is executed by the per-id PHP applier, which re-verifies the pin and
 # connects using the portal's own config.php (credentials never reach a command line, log, or receipt).
@@ -52,9 +54,12 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
 
 # The applier is selected per pinned migration id AFTER the package's payload basename identifies it
 # (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php /
-# apply_phase6_1c_jobs_enum_migration.php); all live beside this script.
+# apply_phase6_1c_jobs_enum_migration.php / apply_phase7_t2_tenancy_migration.php); all live beside this
+# script. NOTE for the first T-2 run: the new applier must be installed beside this script on the server
+# BEFORE any migration runs, or this existence gate hard-fails every id, including the existing four.
 [[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
-   && -f "$HERE/apply_phase6_1c_migration.php" && -f "$HERE/apply_phase6_1c_jobs_enum_migration.php" ]] \
+   && -f "$HERE/apply_phase6_1c_migration.php" && -f "$HERE/apply_phase6_1c_jobs_enum_migration.php" \
+   && -f "$HERE/apply_phase7_t2_tenancy_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -99,6 +104,7 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE4A8") APPLIER="$HERE/apply_phase4a8_migration.php" ;;
   "$MPM_ID_PHASE6_1C") APPLIER="$HERE/apply_phase6_1c_migration.php" ;;
   "$MPM_ID_PHASE6_1C_JE") APPLIER="$HERE/apply_phase6_1c_jobs_enum_migration.php" ;;
+  "$MPM_ID_PHASE7_T2") APPLIER="$HERE/apply_phase7_t2_tenancy_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -125,6 +131,9 @@ if [[ "$MODE" == "audit" ]]; then
     mp_log "  action       : would ALTER $TABLE to add the additive isolated column (skipped when the column is already exact), widen tool_actions.job_type to admit the dedicated job types, and seed tool_actions rows host_isolate/host_isolate_lift DISABLED (requires the existing agents + tool_actions tables; preserves all rows and any founder enable/disable toggle) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C_JE" ]]; then
     mp_log "  action       : would ALTER $TABLE to widen job_type with 'host_isolate' + 'host_isolate_lift' (requires the existing jobs table; inserts no rows and preserves all job history) after a verified backup"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
+    mp_log "  action       : would CREATE the $TABLE anchor table and insert exactly one row (the reserved 8 West house tenant, id 1); then additively ALTER the scoped tables to add tenant_id NOT NULL DEFAULT 1 (nullable beside the tool_actions slug PK and on audit_log), add the fk_<table>_tenant foreign keys, and convert uq_clients_name / uq_users_username / uq_scripts_name to composite (tenant_id, ...). uniq_users_email, uq_users_suite_subject and uq_agents_uid stay globally unique and are NOT touched. Requires the portal base schema; preserves every existing row in every altered table. Runs after a verified backup"
+    mp_log "  scope        : the full multi-table post-state is verified by the applier (schema_ok); $TABLE is the pinned anchor only"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -144,6 +153,9 @@ PRE_SCHEMA_OK="$(pre_field schema_ok)"
 PRE_ROWS="$(pre_field row_count)"
 PRE_COLUMN="$(pre_field column_exists)"
 PRE_COLUMN_OK="$(pre_field column_ok)"
+# Phase 7 T-2 only: the applier separates "not applied yet" from "present in a shape that is not the pin".
+# The other four appliers do not emit this key; pre_field then yields "" and the guard below never fires.
+PRE_DRIFT="$(pre_field drift)"
 
 # Find a prior receipt for THIS migration + pinned checksum whose verification passed. Values are passed as
 # arguments to PHP (never interpolated into the code string).
@@ -205,6 +217,28 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C_JE" ]]; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE.job_type already has the exact post-widen ENUM and a matching receipt exists."
     mp_log "  receipt: $(basename "$RECEIPT")"
     exit 0
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
+  # T-2 CREATEs the tenants anchor table and additively ALTERs sixteen EXISTING tables. A fresh apply
+  # legitimately starts with tenants ABSENT, so absence is the EXPECTED pre-state, never a refusal. Every
+  # altered table keeps its rows and tenants gains exactly one (the house tenant), so row counts are NOT an
+  # acceptance criterion here — the applier's schema_ok is.
+  #
+  # Idempotent retry ONLY when the FULL post-state is exact AND a matching receipt exists.
+  if [[ "$PRE_SCHEMA_OK" == "true" ]] && RECEIPT="$(find_matching_receipt)"; then
+    mp_log "MIGRATION ALREADY APPLIED: $TABLE, the house tenant row, every pinned tenant_id column, foreign key and composite unique are exact; a matching receipt exists."
+    mp_log "  receipt: $(basename "$RECEIPT")"
+    exit 0
+  fi
+  # DDL auto-commits, so a fifty-statement migration can be interrupted midway. The applier reports the
+  # difference between "this object is not there yet" (resumable) and "this object is there in a shape that
+  # is NOT the pin" (drift). Drift is never guessed at: a human reviews it. Anything else resumes, and the
+  # applier skips each statement whose live effect is already exact.
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing tenancy object does not match the pinned shape — manual review required"
+  fi
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    mp_log "NOTE: $TABLE already exists but the full post-migration state is not yet exact — resuming the pinned migration (already-exact statements are skipped)."
   fi
 elif [[ "$PRE_EXISTS" == "true" ]]; then
   # 4A.4: idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.
@@ -281,6 +315,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE.isolated added and tool_actions seeded disabled (schema verified exact; all existing rows preserved)."
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C_JE" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE.job_type widened with 'host_isolate' + 'host_isolate_lift' (ENUM verified exact; ${apply_rows:-0} existing jobs preserved)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE created with the reserved house tenant, and every pinned tenant_id column, foreign key and composite unique verified exact across the scoped tables (all existing rows preserved)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

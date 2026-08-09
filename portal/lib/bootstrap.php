@@ -88,8 +88,51 @@ function security_headers(): void
     if ($https) header('Strict-Transport-Security: max-age=31536000');
 }
 
+/**
+ * Does audit_log carry the Phase 7 T-2 tenant_id column yet? Probed once per process and cached,
+ * exactly like suite_sso_has_subject_column() in auth.php — the probe is what makes the stamping code
+ * below correct whichever side of the T-2 migration this code is deployed on. Never cache a failure
+ * as truth the other way: an unreachable DB reads as "no column", and the fallback INSERT then fails
+ * loudly on its own terms.
+ */
+function mp_audit_has_tenant_column(): bool
+{
+    static $has = null;
+    if ($has === null) {
+        try {
+            $has = db()->query("SHOW COLUMNS FROM audit_log LIKE 'tenant_id'")->fetch() !== false;
+        } catch (Throwable $e) {
+            $has = false;
+        }
+    }
+    return $has;
+}
+
+/**
+ * Every audited action in the product writes through here — it is audit_log's single exclusive write
+ * path, which is why one edit implements founder ruling R6 (2026-08-09): audit rows are stamped with
+ * the acting tenant AT WRITE TIME. Measured on production the same day, 8,048 of 9,904 rows carry
+ * neither user_id nor agent_id, so tenancy can never be reconstructed through a join afterwards — the
+ * stamp is the only reliable attribution, and it is what break-glass disclosure (T-0 §2.2) rides on.
+ *
+ * NULL means platform-level: a cron sweep, a failed login with no user, an enrollment rejection.
+ * Stamping those "8 West" would be a lie. tenant_effective() is consulted only when tenancy.php is
+ * loaded — cron entry points do not load it, and their rows are exactly the ones that must record
+ * NULL. A tenant-resolution failure must never break auditing, hence the swallow-to-NULL.
+ */
 function audit(?int $userId, ?int $agentId, string $action, string $detail = ''): void
 {
+    $tenantId = null;
+    if (function_exists('tenant_effective')) {
+        try { $tenantId = tenant_effective(); } catch (Throwable $e) { $tenantId = null; }
+    }
+    if (mp_audit_has_tenant_column()) {
+        $stmt = db()->prepare(
+            'INSERT INTO audit_log (tenant_id, user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?,?)'
+        );
+        $stmt->execute([$tenantId, $userId, $agentId, $action, mb_substr($detail, 0, 512), client_ip()]);
+        return;
+    }
     $stmt = db()->prepare(
         'INSERT INTO audit_log (user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?)'
     );

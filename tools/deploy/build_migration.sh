@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Milepost deploy — build the PROTECTED MIGRATION PACKAGE (Phase 4A.4).
+# Milepost deploy — build the PROTECTED MIGRATION PACKAGE (Phase 4A.4 / 4A.8 / 6.1c / 7 T-2).
 #
 #   build_migration.sh <target_sha> <migration_id> <outdir>
 #
 # Packages EXACTLY ONE migration — the pinned migration named by <migration_id> — taken verbatim from the
-# git tree at <target_sha> (never the working tree). The only selectable id is the fixed catalog entry in
+# git tree at <target_sha> (never the working tree). The only selectable ids are the fixed catalog entries in
 # migration_lib.sh; there is no arbitrary path/SQL/command input. The packaged file is verified against its
 # pinned full-file and executable-section SHA-256 and its git blob mode before it is archived. Produces a
 # deterministic tar.gz (migration/ + manifests/) plus a detached .sha256 sidecar. No secrets are touched.

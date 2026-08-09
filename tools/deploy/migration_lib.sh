@@ -2,9 +2,11 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently four entries: the 4A.4 approval table, the 4A.8 ENUM widen that
-# adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, and the
-# 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types).
+# FIXED, hardcoded allow-list (currently five entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
+# 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, and the
+# Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
+# and composite uniques across the scoped tables).
 # There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
 # database-name, or URL input anywhere: a caller may only name a pinned identifier, and every pinned value
 # (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap, target table)
@@ -16,11 +18,17 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifiers are the three pinned below. ──────────────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the five pinned below. ───────────────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
-# `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the single table
-# the migration creates and the acceptance check verifies.
+# `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the migration's
+# ANCHOR table: the one object whose existence the runner's generic pre-state guard tests, whose name the
+# audit plan and the receipt carry. It is NOT a claim that the migration touches only that table — 6.1c
+# already ALTERs agents while also widening tool_actions and seeding two rows, and Phase 7 T-2 ALTERs
+# sixteen. The FULL acceptance verdict for every entry is the per-id PHP applier's `schema_ok`, which the
+# runner treats as the sole pass/fail criterion after apply. Widening the catalog contract to a table LIST
+# would create a second, weaker source of truth about what a migration touches; the applier's compiled-in
+# pins (drift-tested in tests/repo/deploy_migration.test.js) remain the authority.
 MPM_ID_PHASE4A4="phase4a4_approval_table"
 MPM_REPO_PATH_PHASE4A4="portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql"
 MPM_FULL_SHA256_PHASE4A4="9508a1c2c2b818dca02e46443fbebdf5f407de25aa4dd6eb6c3adcecb4413f3c"
@@ -70,9 +78,30 @@ MPM_MODE_PHASE6_1C_JE="100644"
 MPM_MAX_BYTES_PHASE6_1C_JE="65536"
 MPM_TABLE_PHASE6_1C_JE="jobs"
 
+# Phase 7 T-2: the multi-tenancy SCHEMA program (founder rulings R1-R6, 2026-08-09). CREATEs the `tenants`
+# anchor table with the reserved 8 West house tenant (id 1) and lifecycle states, then ALTERs the scoped
+# tables additively: tenant_id INT UNSIGNED NOT NULL DEFAULT 1 (R2 — the DEFAULT makes every ALTER instant
+# and keeps every existing session resolving to tenant 1, so portal/lib/tenancy.php tenant_resolve() cannot
+# start throwing TenantScopeMissing the moment users.tenant_id appears), one NULLABLE tenant_id beside
+# tool_actions' untouched VARCHAR(64) slug PK (R4 — NULL = ships with the product), audit_log's own
+# write-time-stamped tenant_id (R6 — 8,048 of 9,904 production rows carry neither user_id nor agent_id, so
+# tenancy cannot be inherited through a join), and the conversion of exactly three single-column uniques
+# (uq_clients_name, uq_users_username, uq_scripts_name) to composite — production is duplicate-free on all
+# three, so no data reconciliation is required. uniq_users_email, uq_users_suite_subject and uq_agents_uid
+# stay GLOBALLY unique and are not touched. Requires the portal base schema to exist; CREATEs one table,
+# preserves every row in every altered table, and inserts exactly one row (the house tenant). TABLE pins
+# the anchor table; the full sixteen-table verdict is the applier's schema_ok.
+MPM_ID_PHASE7_T2="phase7_t2_tenancy"
+MPM_REPO_PATH_PHASE7_T2="portal/db/migrations/2026-08-10_phase7_t2_tenancy.sql"
+MPM_FULL_SHA256_PHASE7_T2="6cefe8f8cf0583a04fd99b10a374de594235f90fde9c832adf6f753129f14272"
+MPM_EXEC_SHA256_PHASE7_T2="b88998726a23bd4824f5e64415f8bc7b4b2325226d1663e12c6e9b4f4cd48e1c"
+MPM_MODE_PHASE7_T2="100644"
+MPM_MAX_BYTES_PHASE7_T2="65536"
+MPM_TABLE_PHASE7_T2="tenants"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -90,9 +119,18 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_PHASE6_1C" ]]; then
     path="$MPM_REPO_PATH_PHASE6_1C"; full="$MPM_FULL_SHA256_PHASE6_1C"; esha="$MPM_EXEC_SHA256_PHASE6_1C"
     mode="$MPM_MODE_PHASE6_1C"; cap="$MPM_MAX_BYTES_PHASE6_1C"; table="$MPM_TABLE_PHASE6_1C"
-  else
+  elif [[ "$id" == "$MPM_ID_PHASE6_1C_JE" ]]; then
     path="$MPM_REPO_PATH_PHASE6_1C_JE"; full="$MPM_FULL_SHA256_PHASE6_1C_JE"; esha="$MPM_EXEC_SHA256_PHASE6_1C_JE"
     mode="$MPM_MODE_PHASE6_1C_JE"; cap="$MPM_MAX_BYTES_PHASE6_1C_JE"; table="$MPM_TABLE_PHASE6_1C_JE"
+  elif [[ "$id" == "$MPM_ID_PHASE7_T2" ]]; then
+    path="$MPM_REPO_PATH_PHASE7_T2"; full="$MPM_FULL_SHA256_PHASE7_T2"; esha="$MPM_EXEC_SHA256_PHASE7_T2"
+    mode="$MPM_MODE_PHASE7_T2"; cap="$MPM_MAX_BYTES_PHASE7_T2"; table="$MPM_TABLE_PHASE7_T2"
+  else
+    # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
+    # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
+    # silently returned a DIFFERENT migration's path + checksums — a package built and verified under the
+    # wrong label. Fail closed instead.
+    mp_die "migration id has no pinned fields: refused"
   fi
   case "$field" in
     path)         printf '%s\n' "$path" ;;
@@ -113,11 +151,12 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
   base61cje="$(basename "$MPM_REPO_PATH_PHASE6_1C_JE")"
+  base7t2="$(basename "$MPM_REPO_PATH_PHASE7_T2")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -129,7 +168,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -142,6 +181,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE4A8")" ]]; then printf '%s\n' "$MPM_ID_PHASE4A8"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE6_1C")" ]]; then printf '%s\n' "$MPM_ID_PHASE6_1C"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE6_1C_JE")" ]]; then printf '%s\n' "$MPM_ID_PHASE6_1C_JE"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_T2")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_T2"; return 0; fi
   return 1
 }
 
