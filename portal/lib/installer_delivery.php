@@ -352,18 +352,24 @@ function id_artifact_evidence_candidates(string $appRoot): array
     return [$appRoot . '/installers/immutable-artifact-evidence.json'];
 }
 
+/** True only when the release evidence envelope has the same strict shape the live manifest accepts. */
+function id_validate_artifact_evidence($evidence): bool
+{
+    return is_array($evidence)
+        && ($evidence['kind'] ?? '') === ID_EVIDENCE_KIND
+        && is_string($evidence['schemaVersion'] ?? null)
+        && ($evidence['schemaVersion'] ?? '') !== ''
+        && isset($evidence['artifacts'])
+        && is_array($evidence['artifacts']);
+}
+
 /** Read the release evidence file. Returns the parsed structure only if it is well-formed; else null. */
 function id_read_artifact_evidence(array $candidates): ?array
 {
     foreach ($candidates as $p) {
         if (is_string($p) && is_file($p)) {
             $j = json_decode((string)file_get_contents($p), true);
-            if (is_array($j)
-                && ($j['kind'] ?? '') === ID_EVIDENCE_KIND
-                && is_string($j['schemaVersion'] ?? null) && ($j['schemaVersion'] ?? '') !== ''
-                && isset($j['artifacts']) && is_array($j['artifacts'])) {
-                return $j;
-            }
+            if (id_validate_artifact_evidence($j)) return $j;
             return null; // present but malformed → fail closed (do not fall through to a weaker source)
         }
     }
@@ -424,11 +430,13 @@ function id_evidence_record_for_variant(array $evidence, string $variant): ?arra
 function id_drift_findings(array $evidence, array $pins, array $actual): array
 {
     $findings = [];
-    $records = (isset($evidence['artifacts']) && is_array($evidence['artifacts'])) ? $evidence['artifacts'] : null;
-    if ($records === null) {
+    // Use the exact same envelope validation as installer_manifest.php. A file that the live installer
+    // refuses must never be described as healthy by the drift monitor.
+    if (!id_validate_artifact_evidence($evidence)) {
         return [['variant' => '*', 'kind' => 'evidence_unreadable',
-                 'detail' => 'the artifact evidence file is missing or has no artifacts list']];
+                 'detail' => 'the artifact evidence file is missing or its envelope is malformed']];
     }
+    $records = $evidence['artifacts'];
 
     foreach (['full', 'lite'] as $variant) {
         // Collect ALL records for the variant. Taking the first silently blesses whichever happens to
@@ -449,6 +457,14 @@ function id_drift_findings(array $evidence, array $pins, array $actual): array
         if ($rec === null) {
             $findings[] = ['variant' => $variant, 'kind' => 'evidence_missing',
                            'detail' => 'no evidence record describes this variant'];
+            continue;
+        }
+        // installer_manifest.php accepts a record only through this strict validator (exact filename,
+        // integer positive size, lowercase SHA-256, and complete signature evidence). Reuse it here so
+        // a type-coerced or signature-less record cannot match the bytes and produce a false healthy.
+        if (!id_validate_evidence_record($rec)) {
+            $findings[] = ['variant' => $variant, 'kind' => 'evidence_malformed',
+                'detail' => 'the evidence record is malformed and would be refused by installer_manifest'];
             continue;
         }
         if (!is_array($act)) {
