@@ -150,6 +150,23 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
+> `9ad2561844d2f346a11e42b0b8decee78f106c46` (PR #294 — the Phase 7 T-5 tail release: query-aware
+> service signing restored end-to-end, and the two caller-less svc endpoints `job_create.php` /
+> `agent_policy.php` retired by founder decision) advanced production on 2026-08-09. Read-only
+> audit `31340512195` returned `AUDIT OK` from exact baseline `463aee10…`; protected deploy
+> `31340553098` returned `DEPLOY OK` with receiver backup
+> `milepost-backup-20260809T225436Z-…iOimj9` and `deploy-receipt.json`. `migration=none`;
+> `config.php` untouched; no rollback. Verified by execution: `deploy-state/current.sha` reads the
+> new SHA, the retired endpoints answer 404 (a live sibling answers 405), and `/healthz` through
+> the new signer returns `ok`. Interim, measured: the RT box still verifies path-only (its
+> earlier five-file update omitted `serviceSign.js`/`portalClient.js`), so query-carrying presence
+> GETs degrade to the MySQL-snapshot fallback until the founder's full-`src/` container rebuild —
+> the open operator step, recorded in the roadmap's Phase 1E row.
+> **Next `expected_current_sha=9ad2561844d2f346a11e42b0b8decee78f106c46`.**
+>
+> Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
+> `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in
+> the roadmap's Phase 1E row; the T-2 record below is preserved as written):
 > `d902a4b1842cb2d54ffb9f25f8ed9641c71f7d36` (PRs #282 + #283 — the Phase 7 T-2 tenancy release)
 > advanced production on 2026-08-09. Read-only audit `31322244229` returned `AUDIT OK` from exact
 > baseline `85f9b274…`; protected deploy `31322321050` applied the pinned `phase7_t2_tenancy`
@@ -164,7 +181,6 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > every install SHA-256-verified byte-identical to the repository). `config.php` untouched; no
 > rollback. Verified by execution: `/login.php` HTTP 200 on the new schema (the request path that
 > reads the new `users.tenant_id` through `tenant_resolve()`), zero fatals in the application log.
-> **Next `expected_current_sha=d902a4b1842cb2d54ffb9f25f8ed9641c71f7d36`.**
 >
 > Superseded: `85f9b274c612b55411147372a730d0988c77a556` (PR #280) advanced production on 2026-08-09 with the
 > audited installer-evidence and Wake-on-LAN verdict paths made fail closed. Installer drift now uses
