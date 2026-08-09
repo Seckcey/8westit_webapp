@@ -303,5 +303,24 @@ t('a bind outranks the session (break-glass must be a scope, not a bypass)', ten
 tenant_unbind();
 t('after unbind the session tenant is used again', tenant_effective() === 9);
 
+/* ── Email is the login identity (founder ruling 2026-08-08) ───────────────────
+ * A login lookup by email is a RESOLVER: it finds who you are before any tenant is known. Two rows
+ * for one address must be a hard error, never "take the first" — taking the first is how one MSP's
+ * technician signs in as another's. */
+
+t('a normal address is accepted', mp_login_identity('frank@8westventures.com') === 'frank@8westventures.com');
+t('it is lower-cased so case cannot create a second identity', mp_login_identity('Frank@8WestVentures.COM') === 'frank@8westventures.com');
+t('surrounding spaces are trimmed', mp_login_identity('  frank@8westventures.com  ') === 'frank@8westventures.com');
+t('a blank identity is refused', mp_login_identity('   ') === null);
+t('a non-address is refused', mp_login_identity('seckcey') === null);
+t('an address with no domain is refused', mp_login_identity('frank@') === null);
+t('an overlong address is refused', mp_login_identity(str_repeat('a', 185) . '@x.com') === null);
+
+t('exactly one match resolves', mp_resolve_login_row([['id' => 1]]) === ['id' => 1]);
+t('no match resolves to nothing', mp_resolve_login_row([]) === null);
+$threwDupe = false;
+try { mp_resolve_login_row([['id' => 1], ['id' => 2]]); } catch (RuntimeException $e) { $threwDupe = true; }
+t('TWO matches is a hard error, never "take the first"', $threwDupe === true);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

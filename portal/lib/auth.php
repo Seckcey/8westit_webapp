@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/tenancy.php';   // mp_login_identity() / mp_resolve_login_row()
 require_once __DIR__ . '/client_dashboard.php';
 
 /** Suite-wide MFA event contract shared by every 8 West IT 365 consumer. */
@@ -463,11 +464,30 @@ function set_password(int $userId, string $plain): void
     db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $userId]);
 }
 
+/**
+ * Password login by EMAIL (founder ruling, 2026-08-08).
+ *
+ * Email is the login identity because it is already unique across every MSP, 8 West ID already
+ * authenticates by it, and usernames cannot stay unique once a second MSP exists — two MSPs will
+ * both have an "admin". Usernames survive as display names only.
+ *
+ * This lookup is a RESOLVER: it finds who you are before any tenant is known, so it is the one read
+ * that cannot be tenant-scoped. It therefore must match at most ONE row — mp_resolve_login_row()
+ * treats two matches as a hard error rather than taking the first, because taking the first is how
+ * one MSP's technician would sign in as another's.
+ *
+ * The parameter keeps its name for every existing caller; what changes is what it means.
+ */
 function login_attempt(string $username, string $password): ?array
 {
-    $stmt = db()->prepare('SELECT * FROM users WHERE username = ? AND is_active = 1');
-    $stmt->execute([$username]);
-    $u = $stmt->fetch();
+    $email = mp_login_identity($username);
+    if ($email === null) {
+        audit(null, null, 'login', 'failed (not an email address)');
+        return null;
+    }
+    $stmt = db()->prepare('SELECT * FROM users WHERE email = ? AND is_active = 1');
+    $stmt->execute([$email]);
+    $u = mp_resolve_login_row($stmt->fetchAll());
     if ($u && password_verify($password, $u['password_hash'])) {
         session_start_secure();
         session_regenerate_id(true);
@@ -476,7 +496,7 @@ function login_attempt(string $username, string $password): ?array
         audit((int)$u['id'], null, 'login', 'success');
         return $u;
     }
-    audit(null, null, 'login', 'failed user=' . mb_substr($username, 0, 64));
+    audit(null, null, 'login', 'failed user=' . mb_substr($email, 0, 64));
     return null;
 }
 
