@@ -83,10 +83,11 @@ test('safeEqual handles unequal lengths without throwing', () => {
   assert.strictEqual(safeEqual('abc', 'abc'), true);
 });
 
-// ── Query-aware signed path (portal↔backend transition) ─────────────────────
+// ── Query-aware signed path ─────────────────────────────────────────────────
 // The signed path is `pathname` for an empty query and `pathname + '?' +
-// rawQuery` otherwise. Signers use the new rule immediately; verify() accepts
-// the legacy path-only base as a fallback so either side can deploy first.
+// rawQuery` otherwise. verify() accepts ONLY this base — the transitional
+// path-only fallback was removed 2026-08-09 (T-5 tail) once both the portal
+// signer and this verifier ran the query-aware rule.
 
 function verifyPresence({ rawQuery, sign, ts, nonce, store }) {
   return verify({
@@ -126,22 +127,23 @@ test('a query-carrying request verifies against the new query-aware base', () =>
   assert.strictEqual(res.ok, true);
 });
 
-test('transition: a legacy path-only signature is still accepted', () => {
-  // Covers the either-order deploy window; remove together with the fallback
-  // in verify() once both sides run the query-aware rule.
+test('a retired path-only signature over a query-carrying request is REJECTED', () => {
+  // The transitional fallback is gone: a signature that ignores the query can
+  // no longer authenticate a request that carries one, so agent_ids/tenant_id
+  // gain real integrity protection (the whole point of the T-5 tail).
   const ts = String(Math.floor(Date.now() / 1000));
   const nonce = crypto.randomUUID();
   const legacySign = computeSign(SECRET, 'GET', '/internal/presence', ts, nonce, '');
   const res = verifyPresence({ rawQuery: 'agent_ids=42,43', sign: legacySign, ts, nonce });
-  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(res.code, 'bad_signature');
 });
 
 test('a signature over the WRONG query is rejected (agent_ids tampered)', () => {
   const ts = String(Math.floor(Date.now() / 1000));
   const nonce = crypto.randomUUID();
-  // Signed for agent_ids=42,43 but the request carries 42,44: the new base
-  // mismatches, and the legacy path-only fallback cannot match either because
-  // the signature was computed over a query-carrying base.
+  // Signed for agent_ids=42,43 but the request carries 42,44: the query-aware
+  // base mismatches, and there is no fallback to fall through to.
   const sign = computeSign(SECRET, 'GET', '/internal/presence?agent_ids=42,43', ts, nonce, '');
   const res = verifyPresence({ rawQuery: 'agent_ids=42,44', sign, ts, nonce });
   assert.strictEqual(res.ok, false);

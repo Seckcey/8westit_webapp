@@ -56,19 +56,23 @@ function rt_call(string $method, string $path, array $body = [], string $query =
     $payload = $method === 'POST' ? json_encode($body, JSON_UNESCAPED_SLASHES) : '';
     if ($payload === false) $payload = '';
 
-    // The HMAC covers METHOD\nSIGNED_PATH\nTS\nNONCE\nsha256(body). SIGNED_PATH is the BARE path
-    // (the legacy path-only base) even for GETs that carry a query: the RT container running in
-    // production predates the query-aware verifier in realtime/backend/src/serviceSign.js and only
-    // accepts the legacy base — signing path+'?'+query made every portal->backend GET with a query
-    // (notably /internal/presence, which the destructive-action offline guard depends on) fail with
-    // 401 and silently disable the whole RT channel. The current backend verifier accepts BOTH bases
-    // (transitional fallback), so legacy signing is compatible with old AND new backends. Re-enable
-    // query-aware signing only after the production RT container is redeployed from current source
-    // AND the transitional fallback in serviceSign.js is removed.
+    // The HMAC covers METHOD\nSIGNED_PATH\nTS\nNONCE\nsha256(body). SIGNED_PATH is the path plus
+    // '?' + the raw query when one is present (the query-aware base — signedPath() in
+    // realtime/backend/src/serviceSign.js is the mirror), so a GET's parameters — notably
+    // /internal/presence's agent_ids AND tenant_id — ride inside the signature and cannot be
+    // substituted in flight. An empty query contributes nothing (never a bare '?'), so query-less
+    // requests sign byte-identically under this rule and the retired path-only rule.
+    //
+    // History: between T-5 and the 2026-08-09 RT container redeploy this signer had to use the
+    // legacy path-only base — the production container predated the query-aware verifier, and
+    // signing path?query made every query-carrying GET 401 and silently disabled the RT channel.
+    // The T-5 container (deployment record §0.6) verifies query-aware first, so query-aware
+    // signing is back on; the backend's transitional path-only fallback was removed in the same
+    // slice, closing the T-5 doc §8 tail.
     $ts    = (string) time();
     $nonce = rt_uuidv4();
     $bodyHash = hash('sha256', $payload);
-    $signedPath = $path;
+    $signedPath = ($method === 'GET' && $query !== '') ? $path . '?' . $query : $path;
     $signBase = $method . "\n" . $signedPath . "\n" . $ts . "\n" . $nonce . "\n" . $bodyHash;
     $sign  = hash_hmac('sha256', $signBase, $secret);
 

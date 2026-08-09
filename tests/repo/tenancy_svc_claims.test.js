@@ -2,7 +2,7 @@
 /**
  * Phase 7 / T-5 — SERVICE-CHANNEL TENANT CLAIM GUARD (test-only).
  *
- * WHAT THIS PROTECTS. The five api/svc/* endpoints that take agent_id from the request were the
+ * WHAT THIS PROTECTS. The api/svc/* endpoints that take agent_id from the request were the
  * last machine door with no tenant discipline (blocker 3): require_service() proves possession of
  * ONE global secret, so binding tenant-of(request agent_id) would authenticate existence, not
  * entitlement. T-5's answer, pinned here:
@@ -29,14 +29,32 @@ const { REPO_ROOT } = require('./_helpers');
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const stripPhpComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
 
-/** The five request-supplied-agent_id endpoints, each of which must gate then bind/scope. */
+/** The request-supplied-agent_id endpoints, each of which must gate then bind/scope. */
 const GATED = [
   'portal/public/api/svc/job_result.php',
   'portal/public/api/svc/job_requeue.php',
-  'portal/public/api/svc/job_create.php',
-  'portal/public/api/svc/agent_policy.php',
   'portal/public/api/svc/metrics_snapshot.php',
 ];
+
+/**
+ * RETIRED 2026-08-09 (founder decision, T-5 doc §8 Q1): both were caller-less — measured in T-5,
+ * nothing in this repository or the RT backend ever called them — so they were removed outright
+ * rather than carried as gated-but-dead surface (job minting lives in lib/job_dispatch.php;
+ * policy directives reach agents via api/heartbeat.php).
+ */
+const RETIRED = [
+  'portal/public/api/svc/job_create.php',
+  'portal/public/api/svc/agent_policy.php',
+];
+
+test('the retired caller-less svc endpoints stay retired', () => {
+  for (const rel of RETIRED) {
+    assert.ok(!fs.existsSync(path.join(REPO_ROOT, rel)),
+      `${rel} was retired 2026-08-09 (caller-less; founder decision). Reintroducing a `
+      + 'machine-channel endpoint is a NEW surface: it needs its own review, the svc tenant '
+      + 'gate, and a row in docs/contracts/CONTROL_PLANE_API_V1.md — not a resurrection.');
+  }
+});
 
 test('every gated svc endpoint derives via its own agents row + mp_svc_tenant_gate, then binds', () => {
   for (const rel of GATED) {

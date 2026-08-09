@@ -201,7 +201,9 @@ out of T-5 scope), and pretending otherwise would repeat the batch-4 wrong-premi
   one principal. Recorded as future hardening (§7), not attempted here.
 - **`rt_call()` keeps signing the legacy path-only base** for query-carrying GETs — the production
   container constraint is unchanged until the RT redeploy; the new presence parameter rides in the
-  query and verifies under both bases.
+  query and verifies under both bases. *(Update 2026-08-09, post-redeploy: the tail landed —
+  `rt_call()` signs the query-aware base again and `serviceSign.js` dropped the path-only
+  fallback; see §8 Q2.)*
 - **No Mission Control involvement anywhere in this slice.**
 
 ## 7. `service_secret` — the standing rotation plan (planning only)
@@ -235,6 +237,10 @@ pool-flip hardening):
 
 1. **Retire `job_create.php` / `agent_policy.php`?** Both are caller-less (measured). Keeping
    them costs little; removing them shrinks the machine-channel surface. Founder call.
+   **→ DECIDED 2026-08-09 (Frankie): retire both.** Executed the same day — both endpoints
+   deleted, every guard/spec that named them updated, and
+   `tests/repo/tenancy_svc_claims.test.js` now pins their absence (resurrection guard). The four
+   live endpoints kept their gates byte-identical.
 2. **Pool-flip preconditions gain one entry:** the production RT container must be redeployed with
    the T-5 code before `tenancy.mode = 'pool'` (claim-less svc traffic is refused in pool mode).
    **And the redeploy has a two-step tail already promised by the query-signing transition:**
@@ -244,6 +250,11 @@ pool-flip hardening):
    posture, TLS-protected, fail-closed filter — but the "defense in depth" only gains integrity
    protection when that tail completes, so it is tracked in NEXT.md rather than left as a code
    comment.
+   **→ TAIL COMPLETED 2026-08-09** (post-redeploy slice): `rt_call()` signs `path?query` again
+   and `serviceSign.js` verifies ONLY the query-aware base, so `agent_ids` and `tenant_id` ride
+   inside the HMAC end-to-end. (`svc_auth.php`'s mirror-image path-only tolerance on the portal
+   side is retained but inert — with `agent_policy.php` retired there is no query-carrying
+   backend→portal request at all; removing it is a separate one-line slice.)
 3. **Per-tenant channel credentials** (per-tenant secrets or asymmetric signing) — the honest
    next step if the RT host's trust level ever needs to drop. Not needed while the backend is
    8 West-operated infrastructure.

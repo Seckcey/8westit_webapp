@@ -111,12 +111,16 @@ new endpoint file that is not added here — or that matches no known auth class
 
 | Endpoint | Class | Purpose |
 |---|---|---|
-| `api/svc/agent_policy.php` | service | Agent policy for the RT backend (server-only keys stripped). |
-| `api/svc/job_create.php` | service | Canonical job mint for RT dispatch (realtime/poll). |
 | `api/svc/job_requeue.php` | service | RT→poll demotion after failed WS delivery (`agent_id`-bound). |
 | `api/svc/job_result.php` | service | Job result persistence from the RT channel. |
 | `api/svc/metrics_snapshot.php` | service | Throttled, batched live-metrics persistence — the RT backend's only write path. |
 | `api/svc/verify_agent.php` | service | Agent credential verification for RT connects. |
+
+> **Retired 2026-08-09 (founder decision, T-5 doc §8):** `api/svc/agent_policy.php` and
+> `api/svc/job_create.php` were removed — both were caller-less (measured in T-5; the RT backend
+> never called either). Job minting lives in `portal/lib/job_dispatch.php`/`lib/jobs.php`; policy
+> directives reach agents via `api/heartbeat.php`. `tests/repo/tenancy_svc_claims.test.js` pins
+> their absence.
 
 ### Public / special (closed list)
 

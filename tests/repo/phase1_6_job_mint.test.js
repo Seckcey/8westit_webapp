@@ -99,7 +99,8 @@ const ROUTED = {
   'portal/public/terminal_action.php':  { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 0, dispatches: 0 },
   'portal/public/patches_action.php':   { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
   'portal/cron/patch_rollout.php':      { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, dispatches: 0 },
-  'portal/public/api/svc/job_create.php': { requires: "require_once __DIR__ . '/../../../lib/jobs.php'", mints: 2, dispatches: 0 },
+  // api/svc/job_create.php left this table when it was RETIRED 2026-08-09 (caller-less, measured
+  // in T-5; founder decision) — tenancy_svc_claims.test.js pins its absence.
   'portal/lib/job_dispatch.php':        { requires: "require_once __DIR__ . '/jobs.php'",        mints: 2, dispatches: 0 },
 };
 
@@ -127,13 +128,9 @@ test('every routed file mints only via the helpers, in the expected counts', () 
 
 test('the RT-first mint stays born-claimed (running + realtime) where minting still happens', () => {
   const dispatcher = readN('portal/lib/job_dispatch.php');
-  const svc = readN('portal/public/api/svc/job_create.php');
   assert.match(dispatcher, /'status' => 'running', 'delivered_via' => 'realtime'/,
     'the dispatcher must mint pre-claimed for RT (status=running, delivered_via=realtime)');
   assert.match(dispatcher, /'path' => 'rt_fallback'/, 'the guarded demotion path must survive');
-  assert.match(svc, /mp_job_insert\([^;]*'status' => 'running', 'delivered_via' => 'realtime'/s,
-    'job_create.php must keep the pre-claimed RT mint');
-  assert.match(svc, /'status' => 'queued', 'delivered_via' => 'poll'/, 'job_create.php poll mint must stay queued-explicit');
 });
 
 /* ── 4. Repo-wide sweep: the ONLY raw INSERT INTO jobs sites left are the reviewed allowlist. ────── */

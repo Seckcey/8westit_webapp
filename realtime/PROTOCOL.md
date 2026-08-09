@@ -319,10 +319,13 @@ X-Milepost-Sign:      <hex HMAC-SHA256( secret,
 |---|---|
 | `POST /api/svc/verify_agent.php` | Resolve a raw bearer token → `{agent_id, client_id, site_id, …, policy_etag}`. `200` even on unknown token (`ok:false`). |
 | `POST /api/svc/job_result.php` | Persist a terminal result, idempotent by `job_id`. `delivered_via='realtime'`. Already-terminal → `{ok:true, already:true}`. |
-| `POST /api/svc/job_create.php` | Mint a `jobs` row; `dispatch:"realtime"` returns it already `running` (poller can't grab it); `dispatch:"poll"` returns `queued`. |
 | `POST /api/svc/job_requeue.php` | Drop an RT-claimed `running` job back to `queued`/`poll` when WS delivery failed. |
 | `POST /api/svc/metrics_snapshot.php` | Batched presence + latest-metrics upsert (throttled to ≤ 1/agent/60 s). |
-| `GET  /api/svc/agent_policy.php?agent_id=42` | Resolved effective policy + tool grants; backend refetches on `policy_etag` change. |
+
+> **Retired 2026-08-09:** `POST /api/svc/job_create.php` and `GET /api/svc/agent_policy.php` were
+> removed (caller-less in production — the backend never called either; founder decision, T-5 doc
+> §8). The portal mints jobs in-process via `portal/lib/job_dispatch.php`, and policy directives
+> reach agents through `/api/heartbeat.php`.
 
 ### 6.2 Backend routes (backend side, called by the portal)
 
@@ -375,7 +378,8 @@ Same shared secret + header scheme, reverse direction.
   arrives via both WS `command` and a poll claim, it runs **once**. If a redelivered command's
   result was already produced, the agent re-sends `cmd_result` (cheap) rather than re-executing.
 - **No double execution.** A `command` is only ever sent for a row the portal already marked
-  `running` (minted `queued`, then flipped to `running` via `job_create.php dispatch:"realtime"`).
+  `running` (minted pre-claimed — `status='running'`, `delivered_via='realtime'` — by
+  `portal/lib/job_dispatch.php`; the `job_create.php` HTTP hop was retired 2026-08-09).
   The polling GET only claims `status='queued'`, so it cannot grab an RT-claimed job.
 - **No lost results (two-phase ownership).**
   - Backend keeps a `command` in its per-agent outbox until `cmd_result` arrives.
@@ -409,6 +413,10 @@ Agent                                   Backend                         Portal
 ```
 
 ### 9.2 Command round-trip (happy path)
+
+> Historical diagram: the `job_create.php` hop shown below was an in-portal HTTP call that was
+> retired 2026-08-09 — the mint now happens in-process via `portal/lib/job_dispatch.php`, then the
+> portal POSTs `/internal/dispatch` exactly as drawn.
 
 ```
 Operator UI         Portal              Backend             Agent

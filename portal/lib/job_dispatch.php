@@ -20,9 +20,9 @@
  * lib/realtime.php) and are INJECTABLE, so the hermetic suite proves the whole decision tree with
  * fakes and no bootstrap.
  *
- * NOT routed through here (unchanged, each with its own unconditional guard):
- *   - lib/terminal_panel.php mp_terminal_enqueue() — live_terminal.test.js pins its inline copy;
- *   - api/svc/job_create.php — the RT BACKEND is the dispatcher there; the endpoint only mints.
+ * NOT routed through here (unchanged, with its own unconditional guard):
+ *   - lib/terminal_panel.php mp_terminal_enqueue() — live_terminal.test.js pins its inline copy.
+ * (api/svc/job_create.php formerly sat outside too; it was retired 2026-08-09 — caller-less.)
  */
 declare(strict_types=1);
 require_once __DIR__ . '/jobs.php';

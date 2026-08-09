@@ -5,9 +5,11 @@
  * Locks the load-bearing properties of the shared policy-inheritance mechanism:
  *   1. the hermetic PHP behavioural suite passes (and cleans up after itself);
  *   2. the PURE resolver core exists and effective_policy_for_agent() routes through it;
- *   3. server-only keys (`thresholds`, `patch_settings`) stay excluded from BOTH the agent
- *      payload (api/svc/agent_policy.php) and the policy etag (lib/policy.php) — this contract
- *      previously had NO test protection at all;
+ *   3. server-only keys (`thresholds`, `patch_settings`, `alert_dependency`) stay excluded from
+ *      the agent-facing policy etag (lib/policy.php, policy_agent_etag() — the single seam).
+ *      The former agent-payload strip endpoint api/svc/agent_policy.php was RETIRED 2026-08-09
+ *      (caller-less; tenancy_svc_claims.test.js pins its absence) — no machine channel serves
+ *      the full effective doc anymore, so the etag seam is where this contract now lives;
  *   4. the scope chain is built ONLY from the device's own row (cross-client inheritance is
  *      structurally impossible);
  *   5. the admin effective-policy preview is admin-only, GET-only, and READ-ONLY: no form, no
@@ -26,7 +28,6 @@ function read(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'); 
 function readN(rel) { return read(rel).replace(/\r\n/g, '\n'); }
 
 const POLICY = readN('portal/lib/policy.php');
-const SVC = readN('portal/public/api/svc/agent_policy.php');
 const PREVIEW = readN('portal/public/policy_preview.php');
 
 const PHP_TEST_REL = 'portal/tests/policy_test.php';
@@ -88,19 +89,14 @@ test('deny stays a fail-closed union in the merge', () => {
     'policy_merge must UNION deny (an inherited deny can never be removed by a descendant)');
 });
 
-/* ── 3. Server-only exclusion — agent payload AND etag ──────────────────────────────────── */
-
-test('agent payload strips the server-only keys', () => {
-  // alert_dependency joined the server-only set in Phase 2.3 slice 3 (notification suppression):
-  // the agent evaluates nothing from it, and keeping it out of payload + etag means authoring a
-  // gateway mapping never forces a fleet-wide policy refetch.
-  assert.match(SVC, /unset\(\$effective\['thresholds'\], \$effective\['patch_settings'\], \$effective\['alert_dependency'\]\);/,
-    'api/svc/agent_policy.php must strip thresholds + patch_settings + alert_dependency from the agent payload');
-  assert.match(SVC, /require_service\(\);/, 'the endpoint must stay service-signed');
-  assert.match(SVC, /!== 'GET'\) json_err\('GET required', 405\)/, 'the endpoint must stay GET-only');
-});
+/* ── 3. Server-only exclusion — the etag seam ───────────────────────────────────────────── */
 
 test('the policy etag excludes the server-only keys (no fleet refetch on alert/patch edits)', () => {
+  // alert_dependency joined the server-only set in Phase 2.3 slice 3 (notification suppression):
+  // the agent evaluates nothing from it, and keeping it out of the etag means authoring a
+  // gateway mapping never forces a fleet-wide policy refetch. (The agent-PAYLOAD strip died with
+  // api/svc/agent_policy.php's 2026-08-09 retirement — heartbeat.php hands agents only specific
+  // sanitized directive keys, never the full effective doc.)
   // The strip must live INSIDE policy_agent_etag — the single seam the wrapper, the preview,
   // and the hermetic tests all execute (a grep-only pin was shown to be forgeable).
   const fnStart = POLICY.indexOf('function policy_agent_etag(');

@@ -11,10 +11,11 @@
  * SIGNED_PATH is the request path plus "?" + the raw query string when the
  * query is non-empty (see signedPath()). An empty query contributes nothing —
  * never a bare "?" — so query-less requests sign byte-identically under this
- * rule and the legacy path-only rule. That overlap is what lets the portal and
- * this backend deploy in either order: signers use the new rule immediately,
- * verifiers (verify() below, and the portal equivalent) accept the legacy
- * path-only base as a fallback until both sides are deployed.
+ * rule and the retired path-only rule. verify() accepts ONLY the query-aware
+ * base: the transitional path-only fallback (which let the portal and this
+ * backend deploy in either order) was removed 2026-08-09 once both sides ran
+ * the query-aware rule, so a query-carrying request whose parameters were
+ * tampered with can never fall back to a signature that ignores them.
  */
 
 const crypto = require('crypto');
@@ -97,20 +98,12 @@ function verify(args) {
     return { ok: false, code: 'bad_nonce', msg: 'bad nonce' };
   }
 
-  // New query-aware base first: this is the only base current signers produce.
+  // Query-aware base ONLY (the path-only fallback was removed 2026-08-09): a
+  // query-carrying request must verify against the exact parameters on the wire.
   const signed = signedPath(path, rawQuery);
   const want = computeSign(secret, method, signed, String(ts), String(nonce), body);
   if (!safeEqual(want, sign)) {
-    // TRANSITIONAL FALLBACK — remove after the portal AND this backend are both
-    // deployed with the query-aware rule: the legacy base signed the path only
-    // (no query). Accepting it lets either side deploy first without breaking
-    // the channel. When the query is empty the two bases are identical, so the
-    // second compare only runs for query-carrying requests.
-    if (signed === path) return { ok: false, code: 'bad_signature', msg: 'bad signature' };
-    const wantLegacy = computeSign(secret, method, path, String(ts), String(nonce), body);
-    if (!safeEqual(wantLegacy, sign)) {
-      return { ok: false, code: 'bad_signature', msg: 'bad signature' };
-    }
+    return { ok: false, code: 'bad_signature', msg: 'bad signature' };
   }
 
   if (nonceStore.has(nonce)) return { ok: false, code: 'replay', msg: 'nonce reused' };
