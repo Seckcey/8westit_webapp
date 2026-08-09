@@ -6,11 +6,15 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
+require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 
 $agent = require_agent();
+// The tenant derives from the AUTHENTICATED device — never from anything in the request body.
+// Placed before any early return so every scoped read below this line is in scope.
+tenant_bind(tenant_of_agent($agent));
 $raw = file_get_contents('php://input') ?: '';
 if (strlen($raw) > 1_500_000) json_err('Payload too large', 413);
 

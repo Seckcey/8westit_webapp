@@ -60,6 +60,39 @@ Three rules make this a scope rather than a hole:
 
 ## 3. Kind A — cron
 
+> ### ⛔ CORRECTED 2026-08-08 — THE LOOP BELOW IS WRONG, AND IS STRUCK FROM T-1
+>
+> A read-only recon pass measured what the loop would actually do, and it **creates** the disclosure
+> it is meant to prevent. Three findings, all verified against the code:
+>
+> 1. **Binding narrows nothing in cron.** The reads that DRIVE every pass are against deliberately
+>    unscoped tables — `alerts.php:520` selects the whole fleet (`FROM agents WHERE is_archived=0`),
+>    and `automation_run.php`, `script_dispatch.php`, `isolation_watch.php` are the same shape. Under
+>    `foreach (tenant_all_ids() …)` each pass still sees EVERY agent, while every scoped **write** —
+>    `alert_deliveries` via `alert_enqueue()`, `svc_outbox` via `svc_notify_alert_event()` — gets
+>    stamped with the *bound* tenant regardless of which tenant owns the device. That is a
+>    cross-tenant write, manufactured by the fix.
+> 2. **Alert recipients come from global config**, snapshotted at enqueue time (`alerts.php:344`,
+>    `:353-366`). Every tenant's alert email would go to 8 West's `alerts.email_to` and 8 West's
+>    webhooks. No bind can fix that; it is a config-shape problem and it independently blocks the loop.
+> 3. **Statics would serve one tenant's answer to the next.** `alerts.php:109,380,751` and
+>    `patch.php:194` cache values derived from scoped tables keyed by AGENT ID ONLY, so the answer
+>    computed while bound to tenant A is returned for every later tenant in the same run.
+>    `alerts.php:751` additionally ignores its `$nowTs`, freezing the maintenance answer for the run.
+>
+> Also mechanical, and enough on its own to break the loop as drafted: `isolation_watch.php:54` and
+> `metrics_rollup.php:113` call `exit()` inside the proposed span (ending the run after tenant 1), and
+> `alerts_dispatch.php:240` plus `patch_rollout.php:46,248,260,271` declare FUNCTIONS after the
+> executing body — wrapping those in a `foreach` is a fatal redeclare on the second iteration.
+>
+> **Decision: the cron loop moves to T-2.** With one tenant it is a loop of length one, so it buys
+> nothing today and would bake in a shape that is wrong the moment it matters. It may only land
+> together with tenant-filtered driving selectors, per-tenant alert recipients, and the statics
+> cleared or keyed by tenant.
+
+### The original design (retained for T-2, not for T-1)
+
+
 Today every cron job processes the whole fleet in one pass. Under tenancy the shape becomes:
 
 ```php
@@ -85,6 +118,24 @@ safe to land before T-2.
 ---
 
 ## 4. Kind B — service endpoints
+
+> ### ⚠️ CORRECTED 2026-08-08 — this category is NOT uniformly safe
+>
+> The claim below that "the tenant comes from something already proven by cryptography" holds for the
+> **bearer-token** endpoints (`heartbeat`, `jobs`, `inventory`, `patch_report`, `winget_report`,
+> `lan_report`) and for `svc/verify_agent.php`. Those bound on 2026-08-08.
+>
+> It is **false for four of the six `api/svc/*` endpoints**: `agent_policy.php` takes
+> `$_GET['agent_id']`, `metrics_snapshot.php` takes a per-item `agent_id` from the batch body,
+> `job_create.php` and `job_result.php` likewise. `require_service()` proves possession of one GLOBAL
+> `service_secret` and carries **no tenant claim in the signed material**, so a bind there would
+> authenticate *existence*, not entitlement — the appearance of scoping without the substance. That
+> `service_secret` is additionally a known-compromised, unrotated credential (CLAUDE.md).
+>
+> **Those four are deliberately NOT bound.** Papering over it would make the real problem harder to
+> see later.
+
+
 
 These already authenticate a **device** (bearer token or HMAC signature). The device knows its
 client, and the client will know its tenant. So the binding is derived, not assumed:

@@ -6,12 +6,16 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';     // require_agent() lives here
+require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../../lib/winget.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 
 $agent = require_agent();
+// The tenant derives from the AUTHENTICATED device — never from anything in the request body.
+// Placed before any early return so every scoped read below this line is in scope.
+tenant_bind(tenant_of_agent($agent));
 
 // When the feature is off, accept but ignore (so an agent that scans anyway doesn't error-loop);
 // the agent is told via the heartbeat whether to scan at all.
