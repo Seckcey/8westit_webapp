@@ -101,12 +101,15 @@ test('the service endpoints are covered by the T-5 svc-claim guard, not this one
   // Blocker 3 closed with T-5: the svc endpoints bind via mp_svc_tenant_gate() (lineage +
   // cross-checked claim), a deliberately different shape from the clients-join pinned here. Their
   // guard must exist and cover them — this test only proves the hand-off is real, so neither
-  // guard can silently believe the other one has them.
-  for (const rel of ['portal/public/api/svc/agent_policy.php', 'portal/public/api/svc/job_create.php']) {
-    assert.ok(!SURFACES.some(([s]) => s === rel), `${rel} is deliberately outside this guard`);
-  }
+  // guard can silently believe the other one has them. (The two caller-less endpoints,
+  // agent_policy.php and job_create.php, were RETIRED outright 2026-08-09; the svc guard now
+  // pins their ABSENCE instead of their gates.)
   const svcGuard = readN('tests/repo/tenancy_svc_claims.test.js');
-  for (const name of ['agent_policy.php', 'job_create.php', 'job_result.php', 'job_requeue.php', 'metrics_snapshot.php']) {
+  for (const name of ['job_result.php', 'job_requeue.php', 'metrics_snapshot.php']) {
     assert.ok(svcGuard.includes(name), `tenancy_svc_claims.test.js must cover ${name}`);
+  }
+  for (const name of ['agent_policy.php', 'job_create.php']) {
+    assert.ok(svcGuard.includes(name),
+      `tenancy_svc_claims.test.js must pin retired ${name} as absent (resurrection guard)`);
   }
 });

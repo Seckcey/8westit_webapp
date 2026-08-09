@@ -98,9 +98,8 @@ test('alert_dependency is authorable-but-server-only, with strict validation', (
     'the authorable-key list must include alert_dependency (and the 6.1a/6.1b/6.2b sensor keys appended after it)');
   assert.match(ADMIN, /case 'alert_dependency':/, 'policy_validate_doc must own an alert_dependency case');
   assert.match(ADMIN, /only gateway_device/, 'unknown subkeys must be refused');
-  // The server-only strips are pinned in phase1f1_policy_core.test.js (payload + etag lockstep);
-  // here we only assert the key never reaches the agent payload builder unstripped.
-  const SVC = readN('portal/public/api/svc/agent_policy.php');
-  assert.match(SVC, /unset\(\$effective\['thresholds'\], \$effective\['patch_settings'\], \$effective\['alert_dependency'\]\);/,
-    'agent_policy.php must strip alert_dependency from the agent payload');
+  // The server-only etag exclusion is pinned in phase1f1_policy_core.test.js. The former agent
+  // payload endpoint (api/svc/agent_policy.php) was retired 2026-08-09, so alert_dependency
+  // structurally cannot reach an agent: heartbeat.php hands out only specific sanitized
+  // directive keys, never the full effective doc.
 });

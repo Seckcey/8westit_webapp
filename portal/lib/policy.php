@@ -13,7 +13,7 @@ require_once __DIR__ . '/bootstrap.php';
 
 /**
  * Built-in defaults — the floor every device inherits before any assignment applies.
- * Mirrors the shape returned by /api/svc/agent_policy.php (`effective`).
+ * This is the canonical shape of an `effective` policy doc.
  */
 function policy_defaults(): array
 {
@@ -92,8 +92,9 @@ function policy_is_assoc(array $a): bool
  *                The canonicalization is deliberately UNCHANGED in 1F.1: altering it would
  *                rotate every stored agents.policy_etag and force a fleet-wide refetch.
  *   server-only  `thresholds` (alerting), `patch_settings` (patch rings), and `alert_dependency`
- *                (notification suppression) never reach the agent payload (stripped in
- *                api/svc/agent_policy.php) and never affect the etag (policy_agent_etag() is the
+ *                (notification suppression) never reach an agent (heartbeat.php hands out only
+ *                specific sanitized directive keys; the full-doc endpoint api/svc/agent_policy.php
+ *                was retired 2026-08-09) and never affect the etag (policy_agent_etag() is the
  *                single seam for that exclusion).
  *   provenance   is VALUE provenance (diff-based, so it can never disagree with the resolved
  *                result): a scope that explicitly sets a key to the value it already inherits
@@ -389,7 +390,8 @@ function mp_sensor_usb_storage_sanitize($value): array
  * suppression, Phase 2.3 slice 3) are SERVER-SIDE concerns the agent never acts on — excluding
  * them means editing an alert threshold, patch ring, or gateway mapping never forces the fleet to
  * re-pull policy. This is the SINGLE seam for that exclusion (wrapper + preview + tests all route
- * through it); the strip list must stay in lockstep with api/svc/agent_policy.php's payload strip.
+ * through it). Since api/svc/agent_policy.php's retirement (2026-08-09) no channel serves the full
+ * effective doc to a machine, so this etag strip is the whole server-only contract.
  */
 function policy_agent_etag(array $effective): string
 {

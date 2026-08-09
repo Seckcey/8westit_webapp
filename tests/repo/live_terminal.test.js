@@ -257,7 +257,6 @@ test('the job transport is byte-identical to main (no schema/agent/realtime-back
     'portal/public/api/jobs.php',
     'portal/public/agent_jobs.php',
     'portal/public/job_status.php',
-    'portal/public/api/svc/job_create.php',
     'portal/public/api/svc/job_result.php',
     'portal/public/api/svc/job_requeue.php',
     'portal/lib/realtime.php',

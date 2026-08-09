@@ -234,8 +234,11 @@ and `agent-template-lite.msi`.
   together; don't hardcode a version string anywhere else.
 - Front-end is vanilla JS (no build step); build DOM from server data with `textContent`/`createElement`
   (never inject server strings into `innerHTML`). UI follows the Milepost design language.
-- **Server-only policy keys** (`thresholds`, `patch_settings`) are stripped from the agent payload in
-  `api/svc/agent_policy.php` and excluded from the policy etag in `lib/policy.php`. Keep both.
+- **Server-only policy keys** (`thresholds`, `patch_settings`, `alert_dependency`) are excluded from
+  the agent-facing policy etag in `lib/policy.php` (`policy_agent_etag()` is the single seam). Keep it.
+  (The former agent-payload endpoint `api/svc/agent_policy.php` was retired 2026-08-09 — caller-less;
+  no channel serves the full effective doc to a machine, and `heartbeat.php` hands agents only
+  specific sanitized directive keys.)
 
 ## Build / test / run
 

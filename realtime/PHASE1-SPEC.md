@@ -438,6 +438,12 @@ bytes (existing rule). 0 rows affected (already terminal) → `{ "ok":true, "alr
 200, so the backend safely acks). Then `audit(null, $agentId, 'job_result_rt', "job=$jobId status=$status exit=$exit")`.
 
 ### 3.3 `POST /api/svc/job_create.php`
+
+> **RETIRED 2026-08-09** (founder decision, T-5 doc §8): caller-less in production — the backend
+> never called it, and the portal mints in-process via `portal/lib/job_dispatch.php`/`lib/jobs.php`
+> (which preserve this section's pre-claimed-mint invariant). Section kept as the original design
+> record.
+
 Mints a `jobs` row and (when `dispatch:"realtime"`) returns it already claimed for RT delivery, so
 the poller cannot also grab it. Called by the **portal UI** ("Run now") or by the backend when it
 needs the canonical `job_id` before pushing `command`.
@@ -499,6 +505,12 @@ ON DUPLICATE KEY UPDATE cpu=VALUES(cpu),mem=VALUES(mem),disk_c=VALUES(disk_c),
 `online:false` items set `agents.presence='offline'` and do **not** bump `last_seen_at`.
 
 ### 3.6 `GET /api/svc/agent_policy.php?agent_id=42`
+
+> **RETIRED 2026-08-09** (founder decision, T-5 doc §8): caller-less in production — the backend
+> never fetched policy. Policy directives reach agents through `/api/heartbeat.php` (specific
+> sanitized keys only), and the server-only etag exclusion lives in `portal/lib/policy.php`
+> (`policy_agent_etag()`). Section kept as the original design record.
+
 Returns the resolved effective policy + tool grants for an agent (backend caches; refreshes on
 `policy_etag` change).
 ```jsonc
@@ -935,10 +947,10 @@ web_app/
 │  └─ public/api/svc/
 │     ├─ verify_agent.php
 │     ├─ job_result.php
-│     ├─ job_create.php
+│     ├─ job_create.php                    # retired 2026-08-09
 │     ├─ job_requeue.php
 │     ├─ metrics_snapshot.php
-│     └─ agent_policy.php
+│     └─ agent_policy.php                  # retired 2026-08-09
 └─ agent/EightWestAgent/
    ├─ RealtimeClient.cs                    # NEW
    ├─ MetricsCollector.cs                  # NEW

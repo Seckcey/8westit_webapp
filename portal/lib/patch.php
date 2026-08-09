@@ -175,8 +175,9 @@ function patch_compliance_report(): array
 
 /* ── Patch policy (patch_settings) — Phase 3 increment 2b ───────────────────────────────────────
    Rides the policy engine under a `patch_settings` doc key (inherited Client→Site→Group→Device,
-   like `thresholds`). SERVER-ONLY: agent_policy.php strips it and policy.php excludes it from the
-   policy etag, so patch-policy edits never churn agent policy refetch. */
+   like `thresholds`). SERVER-ONLY: policy.php excludes it from the agent-facing policy etag
+   (policy_agent_etag()), and no channel serves the full effective doc to a machine (the
+   agent_policy.php endpoint was retired 2026-08-09), so patch-policy edits never churn agents. */
 
 /** Built-in floor — applied where a policy doc omits a key, so rings work with zero configuration. */
 function patch_default_settings(): array
