@@ -24,108 +24,39 @@ who logs in (technicians belong to one MSP; 8 West maintenance is break-glass, n
 classification of all 35 tables, the community script library design, the enforcement design T-1 must
 implement, and a ten-item threat model. **T-1 is unblocked.**
 
-### T-1 — The query scoping seam, with one tenant — **STAGE 1 DONE 2026-08-08**
+### Where multi-tenancy actually stands (2026-08-09)
 
-**Stage 1 shipped:** the seam (`portal/lib/tenancy.php`), tenant resolution for both single and pool
-mode, fail-closed refusal, 62 hermetic tests, and a closed-world repository guard with a **migration
-ledger**. New violations are blocked from today; the existing debt is frozen and burns down in later
-stages.
+**Done:** T-0 (all four decisions), T-1 (the scoping seam), 26 session-authed pages migrated onto it,
+`tenant_bind()`/`tenant_scope()`, six agent endpoints binding from the authenticated device, and
+email as the login identity (migration applied to production 2026-08-09, unique index live).
 
-**The real size, measured rather than estimated:** **30 files, 80 raw SQL references** to
-tenant-scoped tables — not the "410 statements across 79 files" the rollout plan estimated (that
-figure counted *all* SQL, including tables that inherit tenancy through `agent_id`/`client_id` and
-need no change). Twenty of the thirty files hold one or two references each.
+**Not done — this is the larger half.** The rollout plan has eight slices; two are finished.
 
-**Stage 2 in progress.** Batches 1-3 have landed: **26 session-authed pages** moved onto the seam.
-**Ledger: 47 files / 156 calls -> 22 / 80.** Every remaining entry is a cron job, service endpoint,
-unauthenticated page, or a library shared by those. The guard fails the build if the ledger and reality
-disagree in either direction, so it cannot rot into a permanent allowlist.
+| Slice | State |
+|---|---|
+| T-0 decisions | done |
+| T-1 scoping seam | done |
+| **T-2 schema** | **not started** — `tenants` table, `tenant_id` on 12 tables, backfill to tenant 1 |
+| T-3 auth + claims | not started |
+| T-4 enrollment/installer scoping | not started |
+| T-5 real-time routing | not started |
+| T-6 tenant lifecycle + billing | not started |
+| T-SR security review + leak drills | not started, blocks any second real MSP |
 
-**What is left is the harder half, and it is now designed.**
-[`docs/PHASE_7_T1_TENANT_BINDING_DESIGN.md`](docs/PHASE_7_T1_TENANT_BINDING_DESIGN.md) covers the 22
-remaining files: cron, service endpoints, unauthenticated pages, and login. None has a session, so
-the seam correctly refuses them today. The mechanism is `tenant_bind()` — an explicit, local,
-never-widening scope the seam accepts.
+**26 files are still on the migration ledger** (`tests/repo/tenancy_seam.test.js`): cron, service
+endpoints, unauthenticated pages, and the libraries they share. None can move until T-2 exists.
 
-**Steps 1 and 2 are DONE (2026-08-08):** `tenant_bind()` / `tenant_unbind()` / `tenant_scope()` exist,
-and the six bearer-token agent endpoints bind from the authenticated device.
-
-**Step 3 (cron) is STRUCK from T-1 and moved to T-2** — recon proved the loop as designed *creates*
-a cross-tenant write rather than preventing one: cron's driving reads are deliberately unscoped, so
-binding narrows nothing while stamping every scoped write with the bound tenant. Alert recipients
-also come from global config, and four cached statics would serve one tenant's answer to the next.
-
-**Four of the six `api/svc/*` endpoints are deliberately NOT bound** — they take `agent_id` from the
-request, and `service_secret` carries no tenant claim, so a bind there would be the appearance of
-scoping without the substance.
-
-Remaining: (4) the resolver reads that must find a tenant before one is known, (5) login.
-
-**The login-identity question is RULED (Frankie, 2026-08-08): email is the login identity** — it is
-already globally unique, it matches how 8 West ID authenticates, and it is what technicians expect
-from other RMMs. That obliges T-2 to make `users.email` required and UNIQUE and to resolve the rows
-that lack one. `lib/auth.php` stays on the ledger until then.
-
-#### Original T-1 scope, for reference
-**Code. The largest piece of this phase, and the one worth doing first.** Authorised alongside T-0.
-
-There are roughly **410 SQL statements across 79 files**. One missing `WHERE tenant_id = ?` is a
-cross-tenant data leak: one MSP sees another's endpoints, the page renders normally, the numbers are
-just wrong, and nothing warns you. That is not recoverable by a rollback — once data has been shown
-to the wrong tenant, it has been shown.
-
-So the queries do not get hand-scoped. Instead:
-
-- **One seam.** Every read and write against a tenant-scoped table goes through a single helper that
-  injects the scope. No page writes raw SQL against those tables.
-- **A guard that fails the build** when a tenant-scoped table name appears in SQL outside the seam —
-  the same closed-world technique already protecting the ransomware sensor and host isolation, which
-  has caught real violations twice.
-- **Fail closed.** No resolved tenant means *no rows*, never "all rows". A forgotten scope produces
-  an empty screen (loud and obvious) instead of everyone's data (silent and catastrophic).
-
-**Why now, while there is still exactly one tenant:** a mistake today has zero blast radius, because
-there is no second tenant's data to leak. That condition will never be true again, and the cost of
-building the seam only grows as more queries are written against unscoped tables.
-
-**No schema change in T-1.** The `tenants` table and the `tenant_id` columns are T-2, which is
-deliberately NOT approved yet — Phases 2–5 still have unfinished scope that will add tables, and
-tables that do not exist yet cannot be ruled on. Stop after T-1 and re-decide.
-
----
-
-## Small fixes — DONE 2026-08-08
-
-All six shipped together. Kept here briefly as a record of what changed and, in one case, what turned
-out not to be broken at all.
-
-| # | Fix | Outcome |
-|---|---|---|
-| 1 | **Node-to-agent matching by inventory MAC** | Done. A discovered node now links to a managed agent by the agent's own inventory MAC when `agents.local_ip` is blank — which it is on most of the fleet. A MAC claimed by two agents matches neither. |
-| 2 | **Wake verification with an honest verdict** | Done. The device page now says *woke* (with how long it took), *waiting*, or *no response* — and the no-response text names the three real suspects: BIOS wake-on-LAN, the NIC magic-packet setting, and Windows Fast Startup. |
-| 3 | **Pre-flight installer drift check** | Done. `portal/cron/installer_drift_check.php` compares installers against both their evidence record and the `agent_update` release pin. Read-only by construction. **The cron line is a server-side change and still has to be added.** |
-| 4 | **Global schedules queueing PowerShell at Macs** | Done. The scope resolver excludes devices with no execution surface. The 32 jobs already queued at the Mac are untouched — clearing them is a data decision. |
-| 5 | **The dead `Low disk → clear temp` automation** | Made visible rather than silently toggled: it targets device 1, which is **archived**, so the page now says "On but reaches no computer". Turning it off is one click and is recommended — that way it gets a proper audit trail. |
-| 6 | **"Broken path in the reboot-check script"** | **Not a defect.** Traced job 361: it was an ad-hoc command a human ran on 2026-08-01, not a script and not a schedule. Its backslashes were already missing when it was submitted. 857 of 1,050 job payloads contain backslashes, so nothing in the portal eats them. Nothing to fix. |
-
-### Pre-flight installer drift check — what it is
-
-A check that runs on a schedule and asks one question: **do the installer files on the server still
-match the evidence file that describes them?**
-
-That question is the entire RPM incident. The installer MSIs were replaced on 6 August and the
-evidence file that vouches for them was not regenerated, so the server refused **every** agent
-installation for about 37 hours. Nobody found out until an install failed in front of a client, and
-the error said only `unauthorized`, which reads like a broken PC.
-
-Nothing was watching, because the installers directory sits outside the deployment workflow — the
-deploy ships application code only, so those files are placed by hand and can drift apart silently.
-
-The fix is small: compare the two on a timer, and raise an ordinary Milepost alert when they
-disagree. It changes nothing about how installs work. It only makes the breakage loud instead of
-silent, and turns 37 hours into minutes.
-
----
+**Three specific things must happen before those libraries migrate**, all found by audit rather than
+by planning:
+1. `policy.php`, `patch.php`, `alerts.php`, `svc_notify.php` and `script_signal.php` wrap their reads
+   in `catch (Throwable) { return <default>; }`. Those would swallow the seam's refusal into a
+   wrong-but-plausible default — `policy.php` would hand back DEFAULT POLICY FOR EVERY DEVICE with no
+   error and no empty screen. Each must re-throw `TenantScopeMissing` first.
+2. The cron per-tenant loop cannot land as designed: cron's driving reads are unscoped, so binding
+   narrows nothing while stamping every scoped write with the bound tenant. Alert recipients also
+   come from global config, and four cached statics would serve one tenant's answer to the next.
+3. Four of six `api/svc/*` endpoints take `agent_id` from the request and cannot be bound until the
+   service channel carries a tenant claim.
 
 ### Community script library — after T-2
 Atera-style sharing: a tenant's script stays private unless published, and published scripts are
