@@ -949,16 +949,20 @@ function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $exis
  *
  * Returns ['ok'=>bool, 'created'=>int, 'updated'=>int, 'skipped'=>array, 'error'=>?string]. Any SQL
  * failure aborts with a GENERIC error — never a driver message.
+ *
+ * $tenantId stamps created rows (R2): an imported catalog script becomes the importing tenant's own
+ * private library row — the same copy-on-import rule the community library will use. Passed in by the
+ * caller (which computes tenant_require()) so this file keeps its no-require, no-database property.
  */
-function mp_catalog_import(PDO $pdo, array $plan, int $uid): array
+function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): array
 {
     $created = 0; $updated = 0;
     try {
-        $ins = tenant_prepare($pdo, "INSERT INTO scripts (name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,0,'none',?,?)");
+        $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?)");
         $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=?");
         foreach ($plan['create'] ?? [] as $e) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $ins->execute([$e['name'], $e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, $uid]);
+            $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, $uid]);
             $created++;
         }
         foreach ($plan['update'] ?? [] as [$e, $rowId]) {

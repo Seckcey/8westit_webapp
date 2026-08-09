@@ -42,22 +42,21 @@ const EXEMPT = new Set([SEAM_FILE]);
 
 /**
  * MIGRATION LEDGER — files whose RAW driver calls still reach a tenant-scoped table (see
- * rawScopedCalls). 16 files / 76 calls after stage 2 batch 4
- * (47/156 -> 37/146 -> 31/129 -> 22/80 -> 26/96 -> 16/76; the rise to 26/96 was a SCOPE EXTENSION
- * that discovered pre-existing debt when portal/cron entered SCAN_ROOTS on 2026-08-08, not new debt).
+ * rawScopedCalls). 13 files / 60 calls after T-3
+ * (47/156 -> 37/146 -> 31/129 -> 22/80 -> 26/96 -> 16/76 -> 13/60; the rise to 26/96 was a SCOPE
+ * EXTENSION that discovered pre-existing debt when portal/cron entered SCAN_ROOTS on 2026-08-08,
+ * not new debt).
  *
- * BATCH 4 (2026-08-09) corrected a wrong premise. The ledger used to claim "none has a session, so
- * none can move until the tenant-binding slice lands". That was false for ten of the twenty-six:
- * ai.php, automation_rollup.php, client_dashboard.php, compliance.php, policy_admin.php,
- * script_catalog.php, software.php, tools.php, westy.php and work_queue.php are reached ONLY from
- * require_login()/require_admin()/current_user()-gated pages, so their twenty calls needed no schema
- * and no binding — only the seam, plus a re-throw in each tolerant catch that would otherwise have
- * swallowed the refusal into a plausible default.
+ * T-3 (2026-08-09) paid off the "login is how a user is found" class: auth.php, password_reset.php
+ * and setup.php now reach `users` only through the ENUMERATED RESOLVERS in lib/tenancy.php
+ * (tenant_resolve_by — pinned by tests/repo/tenancy_resolvers.test.js) plus the seam for every
+ * tenant-known read/write, and setup.php binds the bootstrap tenant explicitly.
  *
- * What remains is genuinely blocked: cron (no session, and its driving reads are unscoped), the
- * service endpoints (the channel carries no tenant claim), the unauthenticated pages (they must read
- * a scoped table to discover the tenant), and auth.php (login is how a user is found).
- * Remove an entry in the same PR that routes that file through the seam. Do not add entries.
+ * What remains is genuinely blocked: cron (no session, and its driving reads are unscoped — the
+ * per-tenant loop is parked until its driving selectors are tenant-filtered), the service
+ * endpoints (the channel carries no tenant claim), and download.php / mac-install.php (enrollment
+ * credential resolution is T-4 work). Remove an entry in the same PR that routes that file through
+ * the seam. Do not add entries.
  */
 const LEDGER = [
   'portal/cron/alerts_dispatch.php',
@@ -65,7 +64,6 @@ const LEDGER = [
   'portal/cron/patch_rollout.php',
   'portal/cron/script_dispatch.php',
   'portal/lib/alerts.php',
-  'portal/lib/auth.php',
   'portal/lib/automation.php',
   'portal/lib/automation_approval.php',
   'portal/lib/patch.php',
@@ -74,12 +72,10 @@ const LEDGER = [
   'portal/lib/svc_notify.php',
   'portal/public/download.php',
   'portal/public/mac-install.php',
-  'portal/public/password_reset.php',
-  'portal/public/setup.php',
 ];
 
 /** Total raw scoped driver calls across the ledger. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 76;
+const LEDGER_TOTAL_REFERENCES = 60;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

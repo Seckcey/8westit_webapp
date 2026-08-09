@@ -733,8 +733,8 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
         }
         $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a secret)
 
-        tenant_prepare($pdo, 'INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
-            ->execute(['assistant', MP_ASSISTANT_SUBJECT_ID, $fp, $decision, $noteVal, $uid]);
+        tenant_prepare($pdo, 'INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?,?)')
+            ->execute([tenant_require(), 'assistant', MP_ASSISTANT_SUBJECT_ID, $fp, $decision, $noteVal, $uid]);
         $newId = (int)$pdo->lastInsertId();
 
         // Read the inserted row back and confirm every field.

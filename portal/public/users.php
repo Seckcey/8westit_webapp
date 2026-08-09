@@ -31,19 +31,25 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 header('Location: users.php');
                 exit;
             }
+            if (!$hasEmail) {
+                // Pre-email DBs are also pre-T-2 DBs, so there is no honest way to stamp the row's
+                // tenant there — refuse, exactly as set_email already does for that schema.
+                $_SESSION['mp_flash'] = ['err', 'Creating users needs the 2026-07-22 user-email migration first.'];
+                header('Location: users.php');
+                exit;
+            }
             try {
                 $hash = password_hash($pass, PASSWORD_DEFAULT);
-                if ($hasEmail) {
-                    tenant_prepare(db(), 'INSERT INTO users (username, password_hash, full_name, email, role) VALUES (?,?,?,?,?)')
-                        ->execute([$username, $hash, $fullname, $email, $role]);
-                } else {
-                    tenant_prepare(db(), 'INSERT INTO users (username, password_hash, full_name, role) VALUES (?,?,?,?)')
-                        ->execute([$username, $hash, $fullname, $role]);
-                }
+                // Stamped (R2): the new technician belongs to the CREATING admin's MSP — this INSERT
+                // is what decides which tenant a person is staff of (founder ruling T-0 §2.1).
+                tenant_prepare(db(), 'INSERT INTO users (tenant_id, username, password_hash, full_name, email, role) VALUES (?,?,?,?,?,?)')
+                    ->execute([tenant_require(), $username, $hash, $fullname, $email, $role]);
                 audit((int)$user['id'], null, 'user_add', "username=$username role=$role");
                 $_SESSION['mp_flash'] = ['ok', "User '$username' created."];
             } catch (PDOException $e) {
-                $_SESSION['mp_flash'] = ['err', 'That username already exists.'];
+                // 1062 can be uq_users_tenant_username OR uniq_users_email — name both, not just one
+                // (the old message blamed the username even when the duplicate was the email).
+                $_SESSION['mp_flash'] = ['err', 'That username or email is already in use.'];
             }
         }
     } elseif ($action === 'toggle') {

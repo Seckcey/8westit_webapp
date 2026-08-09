@@ -60,49 +60,43 @@ const EXEMPT = new Set([SEAM_FILE]);
 
 /**
  * MIGRATION LEDGER — files holding an INSERT against a tenant-scoped table that does not name
- * `tenant_id`. 16 files / 24 INSERTs, frozen 2026-08-09 alongside the T-2 schema.
+ * `tenant_id`. Frozen at 16 files / 24 INSERTs on 2026-08-09 alongside the T-2 schema; T-3 cleared
+ * 21 of the 24 the same day (session-derivable sites via tenant_require(), setup.php from the
+ * explicit bootstrap constant, SSO provisioning from the resolved `8west:tenant` claim, and two
+ * dead pre-migration INSERT variants removed outright).
  *
- * NOT THE SAME SIXTEEN as tenancy_seam.test.js's ledger, despite the coincidence of size. That one
- * lists files whose SQL bypasses the seam (reads included, cron-heavy); this one lists files whose
- * WRITES are unstamped. Seven appear on both, and paying off one does not pay off the other: routing
- * an INSERT through tenant_query() clears the seam ledger and changes NOTHING here.
+ * NOT THE SAME LIST as tenancy_seam.test.js's ledger. That one lists files whose SQL bypasses the
+ * seam (reads included, cron-heavy); this one lists files whose WRITES are unstamped. Paying off
+ * one does not pay off the other: routing an INSERT through tenant_query() clears the seam ledger
+ * and changes NOTHING here.
  *
- * TWO OF THESE HAVE NO SESSION TO READ A TENANT FROM, and will need an explicit, deliberate tenant
- * source rather than tenant_resolve():
- *   - portal/public/setup.php — creates the FIRST admin, before any session can exist;
- *   - portal/public/api/enroll.php — unauthenticated agent enrollment; its tenant has to come from the
- *     enrollment key's client. It is absent below ONLY because `agents` is not in the seam's scoped
- *     world today; it enters this guard's reach automatically the moment tenant_scoped_tables() gains
- *     it, which is the point of reading that list rather than copying it.
- *
- * ONE OF THESE WOULD FAIL SILENTLY IF IT FAILED AT ALL: portal/lib/svc_notify.php wraps its svc_outbox
- * INSERT in `catch (Throwable)` → error_log. That is a second argument for R2's DEFAULT — NOT NULL
- * with no default would turn a missed stamp there into a swallowed exception rather than a visible
- * error, and the alerting outbox would simply stop delivering.
+ * THE THREE THAT REMAIN are each blocked by something REAL, not by neglect:
+ *   - portal/lib/alerts.php — the alert_enqueue() INSERT into alert_deliveries, and
+ *   - portal/lib/svc_notify.php — the svc_outbox INSERT (whose catch(Throwable) → error_log now
+ *     re-throws tenancy refusals, so a missed stamp can no longer fail silently):
+ *     both are reached from cron and the svc ingest channel with no session and no bound tenant,
+ *     so their tenant must be derived from DATA LINEAGE (alert → agent → client → tenant), which
+ *     lands with the cron per-tenant loop / service-channel tenant claim — NOT by guessing here;
+ *   - portal/lib/scripts.php — script_save()'s INSERT is session-derivable and WAS stamped during
+ *     T-3, then reverted: script_save is inside the Phase 4A.2 ENGINE_FROZEN hash pin, and the
+ *     Phase 4A.4 meta-guard (phase4a4_automation_approval.test.js §10) pins ENGINE_FROZEN itself
+ *     byte-identical to origin/main — so ANY re-pin structurally fails PR CI. Resolving that
+ *     guard collision is a founder decision (recorded in NEXT.md), not something a tenancy batch
+ *     may decide by editing a safety meta-guard.
+ * (portal/public/api/enroll.php stays outside this guard's reach only because `agents` is not in
+ * the seam's scoped world today; it enters automatically the moment tenant_scoped_tables() gains
+ * it, which is the point of reading that list rather than copying it.)
  *
  * Remove an entry in the same PR that stamps its INSERTs. Do not add entries.
  */
 const LEDGER = [
-  'portal/lib/ai.php',
   'portal/lib/alerts.php',
-  'portal/lib/auth.php',
-  'portal/lib/automation.php',
-  'portal/lib/automation_approval.php',
-  'portal/lib/policy_admin.php',
-  'portal/lib/script_catalog.php',
   'portal/lib/scripts.php',
   'portal/lib/svc_notify.php',
-  'portal/public/alerts_action.php',
-  'portal/public/clients.php',
-  'portal/public/deploy.php',
-  'portal/public/patches_action.php',
-  'portal/public/setup.php',
-  'portal/public/software.php',
-  'portal/public/users.php',
 ];
 
 /** Total unstamped scoped INSERTs across the ledger. It must never rise. */
-const LEDGER_TOTAL_UNSTAMPED = 24;
+const LEDGER_TOTAL_UNSTAMPED = 3;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

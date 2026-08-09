@@ -90,7 +90,7 @@ function security_headers(): void
 
 /**
  * Does audit_log carry the Phase 7 T-2 tenant_id column yet? Probed once per process and cached,
- * exactly like suite_sso_has_subject_column() in auth.php — the probe is what makes the stamping code
+ * exactly like mp_tenant_registry_exists() in tenancy.php — the probe is what makes the stamping code
  * below correct whichever side of the T-2 migration this code is deployed on. Never cache a failure
  * as truth the other way: an unreachable DB reads as "no column", and the fallback INSERT then fails
  * loudly on its own terms.

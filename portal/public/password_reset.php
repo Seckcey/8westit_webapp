@@ -16,7 +16,11 @@
  *     stops mail-bombing; when the cap is hit the response is STILL the generic one.
  *   - CSRF-protected POSTs (same session-backed token the login page uses); HTTPS enforced;
  *     audited (outcome only — never a token, password, or email body).
- *   - Single-tenant: resets 8 West staff accounts only (there are no customer logins in Milepost).
+ *   - TENANCY (Phase 7 / T-3): both user lookups go through the registered resolvers in
+ *     lib/tenancy.php (tenant_resolve_by — at most one row, pinned SQL), because a reset must read
+ *     `users` before any tenant is known. The password write is tenant-scoped through the seam with
+ *     the tenant read off the resolved row. Staff accounts only — there are no customer logins in
+ *     Milepost.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
@@ -43,14 +47,12 @@ function mp_pwreset_parse(string $t): ?array
     return [(int)$uid, (int)$exp, $sig];
 }
 
-/** Active user row for reset, or null. Tolerates a pre-migration DB (no email column) => null. */
+/** Active user row for reset, or null. Tolerates a pre-migration DB => null (same generic notice). */
 function mp_pwreset_user(int $uid): ?array
 {
     try {
-        $q = db()->prepare('SELECT id, username, email, password_hash, is_active FROM users WHERE id = ?');
-        $q->execute([$uid]);
-        $u = $q->fetch();
-        return ($u && (int)$u['is_active'] === 1) ? $u : null;
+        // The registered 'user_id' resolver (is_active enforced in its pinned SQL).
+        return tenant_resolve_by('user_id', $uid);
     } catch (Throwable $e) {
         return null;
     }
@@ -93,12 +95,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $u = null;
             if (!$capped) {
                 try {
-                    $q = db()->prepare(
-                        'SELECT id, username, email, password_hash FROM users
-                          WHERE email = ? AND email <> \'\' AND is_active = 1 LIMIT 1'
-                    );
-                    $q->execute([$email]);
-                    $u = $q->fetch() ?: null;
+                    // The registered 'login_email' resolver: at most ONE row — an ambiguous email
+                    // is a hard error upstream, caught here into the same generic response rather
+                    // than resetting whichever account sorts first.
+                    $u = tenant_resolve_by('login_email', $email);
                 } catch (Throwable $e) { $u = null; }   // pre-migration DB => inert, same response
             }
 
@@ -134,7 +134,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $notice = ['err', 'The two passwords do not match.'];
                 $mode = 'perform';
             } else {
-                set_password((int)$u['id'], $p1);   // invalidates this and every other outstanding token
+                // Tenant comes off the RESOLVED row — the token proved control of this account,
+                // so its tenant is the authenticated fact the seam scopes the write to.
+                set_password((int)$u['id'], $p1, tenant_resolve($u, tenant_mode()));
+                // ^ invalidates this and every other outstanding token for the account
                 audit((int)$u['id'], null, 'pw_reset_complete', 'self-service');
                 header('Location: login.php');      // fresh sign-in with the new password
                 exit;

@@ -53,7 +53,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Select at least one script to import.'];
         } else {
             $plan = mp_catalog_import_plan($catalog, $keys, $loadExistingByName());
-            $r = mp_catalog_import(db(), $plan, (int)$user['id']);
+            $r = mp_catalog_import(db(), $plan, (int)$user['id'], tenant_require());
             if ($r['ok']) {
                 $skippedAi = count(array_filter($r['skipped'], static fn($s) => $s[1] === 'conflict_ai'));
                 $skippedUp = count(array_filter($r['skipped'], static fn($s) => $s[1] === 'up_to_date'));

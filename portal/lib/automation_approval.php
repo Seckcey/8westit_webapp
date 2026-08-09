@@ -712,8 +712,11 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         }
         $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a body); reached only when the DB is available
 
-        $pdo->prepare('INSERT INTO automation_approval_decisions (subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?)')
-            ->execute([$kind, $id, $fp, $decision, $noteVal, $uid]);
+        // Stamped (R2): decisions are recorded only from session-authed admin pages, so the acting
+        // operator's tenant owns the row. Computed here, inside the transaction, so the hermetic
+        // fixture (which fails closed at db()) never reaches it.
+        $pdo->prepare('INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?,?)')
+            ->execute([tenant_require(), $kind, $id, $fp, $decision, $noteVal, $uid]);
         $newId = (int)$pdo->lastInsertId();
 
         // Read the inserted row back and confirm every field.

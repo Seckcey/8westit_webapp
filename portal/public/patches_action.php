@@ -46,9 +46,9 @@ if ($action === 'rollout_create') {
     if (!$rings) $rings = ['canary', 'broad'];
     $advance = max(0, (int)($_POST['advance_after_min'] ?? 1440));
     $maxfail = max(0.0, min(100.0, (float)($_POST['max_failure_pct'] ?? 20)));
-    tenant_prepare($pdo, "INSERT INTO patch_rollouts (name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
-         VALUES (?,?,?,?,?,'','draft',?,?,?)"
-    )->execute([$name, $scopeType, $scopeId, $windowId, json_encode($rings), $advance, $maxfail, $uid]);
+    tenant_prepare($pdo, "INSERT INTO patch_rollouts (tenant_id,name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
+         VALUES (?,?,?,?,?,?,'','draft',?,?,?)"
+    )->execute([tenant_require(), $name, $scopeType, $scopeId, $windowId, json_encode($rings), $advance, $maxfail, $uid]);
     $rid = (int)$pdo->lastInsertId();
     audit($uid, null, 'patch_rollout_create', "rollout#$rid $scopeType" . ($scopeId ? ":$scopeId" : ''));
     json_out(['ok' => true, 'id' => $rid]);
@@ -144,12 +144,13 @@ if ($action === 'prule_save') {
         tenant_prepare($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=?')->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId]);
         tenant_prepare($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
     } else {
-        tenant_prepare($pdo, 'INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
-            ->execute([$name, 'Patch settings', json_encode(['patch_settings' => $ps], JSON_UNESCAPED_SLASHES), $uid]);
+        $tenantId = tenant_require();
+        tenant_prepare($pdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
+            ->execute([$tenantId, $name, 'Patch settings', json_encode(['patch_settings' => $ps], JSON_UNESCAPED_SLASHES), $uid]);
         $policyId = (int)$pdo->lastInsertId();
         try {
-            tenant_prepare($pdo, 'INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,100,?)')
-                ->execute([$policyId, $scopeType, $scopeId, $isEnabled]);
+            tenant_prepare($pdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,100,?)')
+                ->execute([$tenantId, $policyId, $scopeType, $scopeId, $isEnabled]);
         } catch (PDOException $e) { /* uq_assign collision */ }
     }
     audit($uid, null, 'patch_rule_save', "policy#$policyId $scopeType" . ($scopeId ? ":$scopeId" : ''));

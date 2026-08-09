@@ -6,7 +6,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
-require_once __DIR__ . '/tenancy.php';   // mp_login_identity() / mp_resolve_login_row()
+require_once __DIR__ . '/tenancy.php';   // the seam + the T-3 resolvers (tenant_resolve_by)
 require_once __DIR__ . '/client_dashboard.php';
 
 /** Suite-wide MFA event contract shared by every 8 West IT 365 consumer. */
@@ -127,29 +127,6 @@ function suite_sso_refuse(string $reason, ?string $subject = null): bool
     return false;
 }
 
-/**
- * True (once per request) when users.suite_subject exists. All SSO code
- * TOLERATES the column being absent — pre-migration DBs fall back to the
- * previous email/local-part behavior (same tolerance pattern as the
- * 2026-07-22 users.email migration). The fallback exists to survive the
- * deploy window, NOT to run in: while it is active, the email-change
- * split-account protection is off, and every SSO login is logged as
- * 'sso_degraded' until the migration lands (it must land with the deploy).
- */
-function suite_sso_has_subject_column(): bool
-{
-    static $has = null;
-    if ($has === null) {
-        try {
-            db()->query('SELECT suite_subject FROM users LIMIT 0');
-            $has = true;
-        } catch (PDOException) {
-            $has = false;
-        }
-    }
-    return $has;
-}
-
 function session_start_secure(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) return;
@@ -171,9 +148,11 @@ function current_user(): ?array
     if (empty($_SESSION['uid'])) return null;
     static $user = null;
     if ($user === null) {
-        $stmt = db()->prepare('SELECT * FROM users WHERE id = ? AND is_active = 1');
-        $stmt->execute([$_SESSION['uid']]);
-        $user = $stmt->fetch() ?: null;
+        // Session rehydrate is a RESOLVER (T-3): the row it returns carries tenant_id, which is
+        // where tenant_current() learns the acting tenant — the session itself stores only the uid,
+        // so the tenant can never go stale in a cookie. It must NOT go through tenant_query():
+        // tenant_prepare() resolves the tenant via this very function, and the loop would never end.
+        $user = tenant_resolve_by('user_id', (int)$_SESSION['uid']);
     }
     if ($user) suite_sso_refresh_claims();
     return $user;
@@ -272,6 +251,18 @@ function require_login(?string $returnTo = null): array
  * master user list). A changed address syncs onto the matched account
  * instead of splitting one human into two.
  *
+ * Tenant (Phase 7 / T-3): the token's `8west:tenant` claim — the tenant
+ * SLUG, the ratified join key (CLAIMS_CONTRACT_V1 §2) — is resolved against
+ * Milepost's `tenants` registry BEFORE any user is looked up. An unknown
+ * slug, a non-active tenant, and a user row belonging to a different tenant
+ * each refuse with their own audited reason. Ids are never matched: Milepost
+ * and 8 West ID number their tenants independently, and the slug is the
+ * contract. A token carrying no tenant claim resolves to the single tenant
+ * while tenancy.mode is 'single' and is refused outright in pool mode.
+ * Provisioned users are stamped with the resolved tenant at creation, and
+ * the account-claim lookups are scoped to that tenant, so a claim can never
+ * bind the subject to another MSP's account.
+ *
  * Audience (contract §4.3): Milepost is internal/operator-facing — staff
  * roles only, and only the ones this app can honour. Customer roles are
  * denied outright (role_not_admitted); so is the staff `readonly` role,
@@ -341,35 +332,74 @@ function suite_sso_attempt(): bool
     $local = strstr($email, '@', true);
     if ($local === false || $local === '') return suite_sso_refuse('missing_claims', $subject);
 
-    $hasSubject = suite_sso_has_subject_column();
+    // ── Tenant resolution (Phase 7 / T-3) — BEFORE any user is looked up. ──
+    // The claim is the tenant SLUG, verbatim (CLAIMS_CONTRACT_V1 §2); ids are
+    // never matched. Every refusal below is fail-closed: nobody is ever
+    // admitted to tenant 1 because their claim did not resolve.
+    $slugClaim = $claims['8west:tenant'] ?? null;
+    if ($slugClaim !== null && (!is_string($slugClaim) || !mp_tenant_slug_valid($slugClaim))) {
+        return suite_sso_refuse('tenant_claim_invalid', $subject);
+    }
+    // Registry presence doubles as the T-2 schema marker: the tenants table
+    // and the users.tenant_id columns were applied together (2026-08-09).
+    $t2 = mp_tenant_registry_exists();
+    if (!$t2) {
+        // Pre-T-2 database (development only — production has the schema).
+        // Single mode keeps working as the one tenant; pool mode without the
+        // registry would have to guess, so it refuses.
+        if (tenant_mode() !== 'single') return suite_sso_refuse('tenant_registry_missing', $subject);
+        $tenantId = MP_SINGLE_TENANT_ID;
+    } elseif ($slugClaim === null) {
+        // Contract §2 says the claim is always present; tolerate its absence
+        // only while there is exactly one tenant to be.
+        if (tenant_mode() !== 'single') return suite_sso_refuse('tenant_claim_missing', $subject);
+        $tenantId = MP_SINGLE_TENANT_ID;
+    } else {
+        $tenantRow = tenant_registry_lookup($slugClaim);
+        if ($tenantRow === null) return suite_sso_refuse('tenant_unknown', $subject);
+        if ((string)($tenantRow['status'] ?? '') !== 'active') {
+            // Suspended/closed tenants keep their data; their technicians do
+            // not keep their sessions. Lifecycle workflow is T-6 — this is
+            // only the fail-closed door.
+            return suite_sso_refuse('tenant_not_active', $subject);
+        }
+        $tenantId = (int)$tenantRow['id'];
+    }
 
     // Map by the immutable subject first: it never changes, so an email
-    // change cannot strand or split the account.
-    $user = null;
-    if ($hasSubject) {
-        $stmt = db()->prepare('SELECT * FROM users WHERE suite_subject = ?');
-        $stmt->execute([$subject]);
-        $user = $stmt->fetch() ?: null;
+    // change cannot strand or split the account. A RESOLVER — the subject is
+    // globally unique, and the row it finds carries the tenant to check.
+    $user = tenant_resolve_by('suite_subject', $subject);
+    if ($user !== null && array_key_exists('tenant_id', $user) && (int)$user['tenant_id'] !== $tenantId) {
+        // The token says one MSP, the account belongs to another. Refusing
+        // here — before the backfill/sync writes below — is what keeps a
+        // mis-issued token from operating another tenant's account.
+        return suite_sso_refuse('tenant_mismatch', $subject);
     }
 
     if (!$user) {
         // One-time claim for accounts that predate suite entry: the existing
         // email / local-part mapping, restricted to rows with no subject yet,
         // then backfilled so every later sign-in goes through the subject.
+        // Both lookups are scoped to the RESOLVED tenant — an email match in
+        // another MSP must stay invisible here, or the claim would bind this
+        // subject to a foreign account.
         $byEmail = null;
         if ($email !== '') {
             // Canonical first: users.email (never match the '' default of unmigrated rows).
-            $sql = "SELECT * FROM users WHERE email <> '' AND email = ?";
-            if ($hasSubject) $sql .= ' AND suite_subject IS NULL';
-            $stmt = db()->prepare($sql);
-            $stmt->execute([$email]);
+            $sql = "SELECT * FROM users WHERE email <> '' AND email = ? AND suite_subject IS NULL";
+            $params = [$email];
+            if ($t2) { $sql .= ' AND tenant_id = ?'; $params[] = $tenantId; }
+            $stmt = tenant_prepare(db(), $sql, $tenantId);
+            $stmt->execute($params);
             $byEmail = $stmt->fetch() ?: null;
         }
         // Fallback: username == email local-part (suite convention).
-        $sql = 'SELECT * FROM users WHERE username = ?';
-        if ($hasSubject) $sql .= ' AND suite_subject IS NULL';
-        $stmt = db()->prepare($sql);
-        $stmt->execute([mb_substr($local, 0, 64)]);
+        $sql = 'SELECT * FROM users WHERE username = ? AND suite_subject IS NULL';
+        $params = [mb_substr($local, 0, 64)];
+        if ($t2) { $sql .= ' AND tenant_id = ?'; $params[] = $tenantId; }
+        $stmt = tenant_prepare(db(), $sql, $tenantId);
+        $stmt->execute($params);
         $byLocal = $stmt->fetch() ?: null;
 
         $user = suite_sso_pick_user($byEmail, $byLocal);
@@ -385,9 +415,9 @@ function suite_sso_attempt(): bool
                 . ' localpart_row=' . (int)$byLocal['id'] . ' claimed=email_row');
         }
 
-        if ($user && $hasSubject) {
-            db()->prepare('UPDATE users SET suite_subject = ? WHERE id = ?')
-                ->execute([$subject, (int)$user['id']]);
+        if ($user) {
+            tenant_query(db(), 'UPDATE users SET suite_subject = ? WHERE id = ?',
+                [$subject, (int)$user['id']], $tenantId);
         }
     }
 
@@ -396,19 +426,30 @@ function suite_sso_attempt(): bool
         // master user list. Matching happens on the subject, so a changed
         // email updates this record rather than minting a second account.
         if ($email !== '' && mb_strtolower((string)($user['email'] ?? '')) !== $email) {
-            db()->prepare('UPDATE users SET email = ? WHERE id = ?')->execute([$email, (int)$user['id']]);
+            tenant_query(db(), 'UPDATE users SET email = ? WHERE id = ?', [$email, (int)$user['id']], $tenantId);
         }
     } else {
-        // Auto-provision from the master user list at id.8westit.com.
+        // Auto-provision from the master user list at id.8westit.com. The row
+        // is stamped with the RESOLVED tenant — this INSERT decides which MSP
+        // the new technician belongs to, and leaving it to the column DEFAULT
+        // would file every future MSP's first technician under 8 West.
+        if (!$t2) {
+            // Pre-T-2 database: there is no tenant_id column to stamp, and an
+            // unstampable provision would be exactly the fail-open write the
+            // R2 guard exists to prevent. Existing users can still sign in.
+            return suite_sso_refuse('tenant_schema_missing', $subject);
+        }
         $role = in_array($suiteRole, ['owner', 'admin'], true) ? 'admin' : 'tech';
         $name = trim((string)($claims['name'] ?? $local));
         $username = mb_substr($local, 0, 64);
-        // Keep the derived username unique if it collides with an unrelated account.
+        // Keep the derived username unique WITHIN THE TENANT if it collides
+        // with an unrelated account (uq_users_tenant_username is per-tenant
+        // since T-2 — two MSPs may both have a "jsmith").
         $suffix = 2;
         $candidate = $username;
         while (true) {
-            $chk = db()->prepare('SELECT 1 FROM users WHERE username = ?');
-            $chk->execute([$candidate]);
+            $chk = tenant_prepare(db(), 'SELECT 1 FROM users WHERE username = ? AND tenant_id = ?', $tenantId);
+            $chk->execute([$candidate, $tenantId]);
             if (!$chk->fetch()) break;
             $candidate = mb_substr($username, 0, 60) . $suffix;
             $suffix++;
@@ -417,31 +458,20 @@ function suite_sso_attempt(): bool
         // sign-in to backfill. If the address changed in between, an
         // email-only match would miss and mint a second account: the exact
         // split this change exists to prevent.
-        if ($hasSubject) {
-            $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?)');
-            $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject]);
-        } else {
-            $stmt = db()->prepare('INSERT INTO users (username, password_hash, full_name, role, email) VALUES (?, ?, ?, ?, ?)');
-            $stmt->execute([$candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email]);
-        }
-        $user = ['id' => (int)db()->lastInsertId(), 'is_active' => 1];
+        tenant_query(db(),
+            'INSERT INTO users (tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [$tenantId, $candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject],
+            $tenantId);
+        $user = ['id' => (int)db()->lastInsertId(), 'is_active' => 1, 'tenant_id' => $tenantId];
     }
 
     if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);
-
-    if (!$hasSubject) {
-        // Degraded mode (migration not yet applied): SSO works via
-        // email/local-part, but the split-account protection is OFF. One
-        // audit row per degraded login keeps the state visible until the
-        // migration lands — it must land with the deploy, not someday.
-        audit((int)$user['id'], null, 'sso_degraded', 'suite_subject column missing; email/local-part mapping in use');
-    }
 
     session_start_secure();
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$user['id'];
     $_SESSION['suite_mfa_policy'] = $policy['compliant'] ? 'compliant' : $policy['reason'];
-    db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([(int)$user['id']]);
+    tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ?', [(int)$user['id']], $tenantId);
     audit((int)$user['id'], null, 'login', 'sso');
     return true;
 }
@@ -457,11 +487,17 @@ function require_admin(): array
     return $u;
 }
 
-/** Hash and store a new password for a user. */
-function set_password(int $userId, string $plain): void
+/**
+ * Hash and store a new password for a user.
+ *
+ * $tenantId is for sessionless callers (password_reset.php passes the tenant
+ * read off the resolved user row); session callers (users.php) pass nothing
+ * and the seam resolves the admin's own tenant.
+ */
+function set_password(int $userId, string $plain, ?int $tenantId = null): void
 {
     $hash = password_hash($plain, PASSWORD_DEFAULT);
-    db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $userId]);
+    tenant_query(db(), 'UPDATE users SET password_hash = ? WHERE id = ?', [$hash, $userId], $tenantId);
 }
 
 /**
@@ -485,14 +521,16 @@ function login_attempt(string $username, string $password): ?array
         audit(null, null, 'login', 'failed (not an email address)');
         return null;
     }
-    $stmt = db()->prepare('SELECT * FROM users WHERE email = ? AND is_active = 1');
-    $stmt->execute([$email]);
-    $u = mp_resolve_login_row($stmt->fetchAll());
+    // The registered 'login_email' resolver (T-3): one pinned statement, at
+    // most one row, matched globally because the tenant is what this lookup
+    // DISCOVERS — it rides back on the row's tenant_id.
+    $u = tenant_resolve_by('login_email', $email);
     if ($u && password_verify($password, $u['password_hash'])) {
         session_start_secure();
         session_regenerate_id(true);
         $_SESSION['uid'] = (int)$u['id'];
-        db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([$u['id']]);
+        tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ?',
+            [(int)$u['id']], tenant_resolve($u, tenant_mode()));
         audit((int)$u['id'], null, 'login', 'success');
         return $u;
     }

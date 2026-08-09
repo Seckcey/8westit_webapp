@@ -17,7 +17,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Client name is required.'];
         } else {
             try {
-                tenant_query(db(), 'INSERT INTO clients (name, notes) VALUES (?,?)', [$name, $notes]);
+                tenant_query(db(), 'INSERT INTO clients (tenant_id, name, notes) VALUES (?,?,?)', [tenant_require(), $name, $notes]);
                 $_SESSION['mp_flash'] = ['ok', 'Client added.'];
             } catch (PDOException $e) { $_SESSION['mp_flash'] = ['err', 'A client with that name already exists.']; }
         }

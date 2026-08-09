@@ -258,7 +258,8 @@ function policy_agent_chain(int $agentId): ?array
     try {
         $stmt = db()->prepare('SELECT id, client_id, site_id, group_id FROM agents WHERE id = ?');
         $stmt->execute([$agentId]);
-    } catch (Throwable $e) {
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal is not a missing column
+    catch (Throwable $e) {
         // Pre-migration DB without site_id/group_id columns.
         $stmt = db()->prepare('SELECT id, client_id FROM agents WHERE id = ?');
         $stmt->execute([$agentId]);
@@ -414,6 +415,11 @@ function policy_load_assignments(): ?array
               ORDER BY pa.id'
         );
         $rows = $stmt->fetchAll();
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        // A refusal must never read as "no assignments": callers fall back to policy_defaults(),
+        // which would hand back DEFAULT POLICY FOR EVERY DEVICE with no error and no empty screen —
+        // the exact swallow tenancy.php's refusal log warns about.
+        throw $e;
     } catch (Throwable $e) {
         return null;
     }
@@ -454,6 +460,7 @@ function refresh_agent_policy_etag(int $agentId): string
     $etag = $res['etag'];
     try {
         db()->prepare('UPDATE agents SET policy_etag = ? WHERE id = ?')->execute([$etag, $agentId]);
-    } catch (Throwable $e) { /* column not present yet */ }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal is not a missing column
+    catch (Throwable $e) { /* column not present yet */ }
     return $etag;
 }

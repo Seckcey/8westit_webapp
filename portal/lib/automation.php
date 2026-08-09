@@ -244,12 +244,13 @@ function automation_save(array $in, ?int $uid): array
             db()->prepare('UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=?')
                 ->execute([$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $id]);
         } else {
-            db()->prepare('INSERT INTO automations (name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, (int)$newEnabled, $uid]);
+            db()->prepare('INSERT INTO automations (tenant_id,name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([tenant_require(), $name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, (int)$newEnabled, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
-    } catch (Throwable $e) { return ['ok' => false, 'error' => 'Save failed.']; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a generic save failure
+    catch (Throwable $e) { return ['ok' => false, 'error' => 'Save failed.']; }
 }
 
 function automation_delete(int $id): void

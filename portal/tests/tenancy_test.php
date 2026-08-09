@@ -322,5 +322,67 @@ $threwDupe = false;
 try { mp_resolve_login_row([['id' => 1], ['id' => 2]]); } catch (RuntimeException $e) { $threwDupe = true; }
 t('TWO matches is a hard error, never "take the first"', $threwDupe === true);
 
+/* ── Phase 7 / T-3: the resolver registry (tenant_resolve_by) ─────────────────
+ * The enumerated pre-tenant reads. The repo guard (tests/repo/tenancy_resolvers.test.js) pins the
+ * registry text and the call sites; these tests prove the RUNTIME behaviour: one credential in, at
+ * most one row out, unknown names refused before the driver is touched. */
+
+class TenancyResolverStubStatement extends PDOStatement
+{
+    public $rows; public $bound = [];
+    public function __construct(array $rows = []) { $this->rows = $rows; }
+    public function execute($params = null): bool { $this->bound = $params; return true; }
+    public function fetchAll(...$args): array { return $this->rows; }
+    public function fetch(...$args): mixed { return $this->rows[0] ?? false; }
+}
+class TenancyResolverStubPdo extends PDO
+{
+    public $lastSql = null; public $stmt;
+    public function __construct(array $rows = []) { $this->stmt = new TenancyResolverStubStatement($rows); }
+    public function prepare($query, $options = []): PDOStatement|false { $this->lastSql = $query; return $this->stmt; }
+}
+
+$reg = tenant_resolvers();
+t('the registry holds exactly the three designed resolvers',
+    array_keys($reg) === ['login_email', 'user_id', 'suite_subject']);
+$oneEach = true;
+foreach ($reg as $sql) { if (substr_count($sql, '?') !== 1) $oneEach = false; }
+t('every resolver takes exactly one credential placeholder', $oneEach === true);
+
+$rpdo = new TenancyResolverStubPdo([['id' => 3, 'email' => 'a@b.c', 'tenant_id' => 4]]);
+$row = tenant_resolve_by('login_email', 'a@b.c', $rpdo);
+t('a resolver returns the single matching row', is_array($row) && (int)$row['tenant_id'] === 4);
+t('the pinned registry SQL is what actually ran', $rpdo->lastSql === $reg['login_email']);
+t('the credential is bound as the single parameter', $rpdo->stmt->bound === ['a@b.c']);
+
+t('no match resolves to null', tenant_resolve_by('user_id', 99, new TenancyResolverStubPdo([])) === null);
+
+$threwMulti = false;
+try { tenant_resolve_by('login_email', 'dup@b.c', new TenancyResolverStubPdo([['id' => 1], ['id' => 2]])); }
+catch (RuntimeException $e) { $threwMulti = true; }
+t('two rows through a resolver is a hard error', $threwMulti === true);
+
+$threwUnknown = false;
+try { tenant_resolve_by('by_favourite_colour', 'blue', new TenancyExplodingPdo()); }
+catch (TenantResolverInvalid $e) { $threwUnknown = true; }
+t('an unregistered resolver is refused BEFORE the driver is touched', $threwUnknown === true);
+
+/* ── Phase 7 / T-3: the tenant registry reader ──────────────────────────────── */
+
+t('a plausible slug is accepted', mp_tenant_slug_valid('8west') === true);
+t('hyphenated slugs are accepted', mp_tenant_slug_valid('mc-pilot') === true);
+t('the empty slug is refused', mp_tenant_slug_valid('') === false);
+t('upper case is refused (slugs are pinned lowercase by the producer contract)', mp_tenant_slug_valid('8West') === false);
+t('whitespace is refused', mp_tenant_slug_valid('8 west') === false);
+t('a leading hyphen is refused', mp_tenant_slug_valid('-8west') === false);
+t('an overlong slug is refused', mp_tenant_slug_valid(str_repeat('a', 65)) === false);
+
+$tpdo = new TenancyResolverStubPdo([['id' => 2, 'slug' => 'mc-pilot', 'name' => 'MC Pilot', 'status' => 'active']]);
+$trow = tenant_registry_lookup('mc-pilot', $tpdo);
+t('a known slug resolves to its registry row', is_array($trow) && (int)$trow['id'] === 2 && $trow['status'] === 'active');
+t('the lookup matches on the slug, never the id', str_contains((string)$tpdo->lastSql, 'WHERE slug = ?'));
+t('an unknown slug resolves to null — the caller refuses, never defaults',
+    tenant_registry_lookup('nope', new TenancyResolverStubPdo([])) === null);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

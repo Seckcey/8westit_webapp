@@ -162,7 +162,8 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 } else {
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdo->exec('CREATE TABLE scripts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, description TEXT, language TEXT,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER DEFAULT 1, name TEXT UNIQUE,
+        description TEXT, language TEXT,
         platform TEXT, body TEXT, risk_level TEXT, generated_by_ai INTEGER DEFAULT 0,
         ai_review_status TEXT DEFAULT \'none\', review_required INTEGER DEFAULT 0,
         version INTEGER DEFAULT 1, run_count INTEGER DEFAULT 0, created_by INTEGER)');
@@ -172,7 +173,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $eLow = $mk('imp_low', 'Maintenance — Low one', 'low');
     $eMed = $mk('imp_med', 'Maintenance — Med one', 'medium');
 
-    $r = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow, $eMed], ['imp_low', 'imp_med'], []), 42);
+    $r = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow, $eMed], ['imp_low', 'imp_med'], []), 42, 7);
     t('import creates both rows', $r['ok'] && $r['created'] === 2 && $r['updated'] === 0);
 
     $rows = $pdo->query('SELECT * FROM scripts ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
@@ -188,16 +189,20 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     t('medium-risk row has review_required=1', (int)$byName['Maintenance — Med one']['review_required'] === 1);
     t('created_by is recorded', (int)$byName['Maintenance — Low one']['created_by'] === 42);
     t('platform mirrors language', $byName['Maintenance — Low one']['platform'] === 'powershell');
+    // R2 (T-3): the importing tenant is stamped onto created rows — a copied catalog script belongs
+    // to the tenant that imported it, never to the column default.
+    t('created rows are stamped with the importing tenant', (int)$byName['Maintenance — Low one']['tenant_id'] === 7
+        && (int)$byName['Maintenance — Med one']['tenant_id'] === 7);
 
     // Re-import with no changes: everything up to date, zero writes.
     $existingNow = [];
     foreach ($byName as $n => $rr) $existingNow[$n] = $rr;
-    $r2 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow, $eMed], ['imp_low', 'imp_med'], $existingNow), 42);
+    $r2 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow, $eMed], ['imp_low', 'imp_med'], $existingNow), 42, 7);
     t('idempotent re-import writes nothing', $r2['ok'] && $r2['created'] === 0 && $r2['updated'] === 0 && count($r2['skipped']) === 2);
 
     // Catalog body changes → update path: version bumps, body replaced, provenance re-asserted.
     $eLow2 = ['body' => 'Write-Output 2'] + $eLow;
-    $r3 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow2], ['imp_low'], $existingNow), 43);
+    $r3 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow2], ['imp_low'], $existingNow), 43, 7);
     $row3 = $pdo->query('SELECT * FROM scripts WHERE name=\'Maintenance — Low one\'')->fetch(PDO::FETCH_ASSOC);
     t('update path bumps version and replaces the body', $r3['ok'] && $r3['updated'] === 1
         && (int)$row3['version'] === 2 && $row3['body'] === 'Write-Output 2');
@@ -207,7 +212,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('UPDATE scripts SET body=\'hand edit\' WHERE name=\'Maintenance — Low one\'');
     $existsEdited = [];
     foreach ($pdo->query('SELECT id, name, language, body, generated_by_ai FROM scripts') as $rr) $existsEdited[$rr['name']] = $rr;
-    $r4 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow2], ['imp_low'], $existsEdited), 43);
+    $r4 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow2], ['imp_low'], $existsEdited), 43, 7);
     $row4 = $pdo->query('SELECT body, version FROM scripts WHERE name=\'Maintenance — Low one\'')->fetch(PDO::FETCH_ASSOC);
     t('a drifted row is overwritten with the catalog version', $r4['ok'] && $r4['updated'] === 1 && $row4['body'] === 'Write-Output 2');
 
@@ -216,7 +221,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $eAi = $mk('imp_ai', 'Maintenance — AI made', 'low');
     $existsAi = [];
     foreach ($pdo->query('SELECT id, name, language, body, generated_by_ai FROM scripts') as $rr) $existsAi[$rr['name']] = $rr;
-    $r5 = mp_catalog_import($pdo, mp_catalog_import_plan([$eAi], ['imp_ai'], $existsAi), 43);
+    $r5 = mp_catalog_import($pdo, mp_catalog_import_plan([$eAi], ['imp_ai'], $existsAi), 43, 7);
     $rowAi = $pdo->query('SELECT body, generated_by_ai, ai_review_status FROM scripts WHERE name=\'Maintenance — AI made\'')->fetch(PDO::FETCH_ASSOC);
     t('an AI-generated same-name row is refused and untouched', $r5['ok'] && $r5['created'] === 0 && $r5['updated'] === 0
         && $rowAi['body'] === 'ai body' && (int)$rowAi['generated_by_ai'] === 1 && $rowAi['ai_review_status'] === 'pending');
@@ -228,14 +233,14 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdoOld = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdoOld->exec('CREATE TABLE scripts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
         description TEXT, language TEXT, body TEXT, version INTEGER DEFAULT 1, created_by INTEGER)');
-    $rOld = mp_catalog_import($pdoOld, mp_catalog_import_plan([$eLow], ['imp_low'], []), 42);
+    $rOld = mp_catalog_import($pdoOld, mp_catalog_import_plan([$eLow], ['imp_low'], []), 42, 7);
     $nOld = (int)$pdoOld->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
     t('a pre-migration schema fails closed (ok=false, honest error, no partial row)',
         $rOld['ok'] === false && is_string($rOld['error']) && $rOld['error'] !== '' && $nOld === 0);
 
     // The full real catalog imports cleanly end-to-end.
     $pdo->exec('DELETE FROM scripts');
-    $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1);
+    $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1, 7);
     $n6 = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
     t('the full 40-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 40 && $n6 === 40);
     $enabledCols = $pdo->query('SELECT COUNT(*) FROM pragma_table_info(\'scripts\') WHERE name=\'is_enabled\'')->fetchColumn();

@@ -32,8 +32,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 tenant_prepare(db(), 'UPDATE software_licenses SET product=?,vendor=?,match_name=?,seats=?,license_key=?,expires_at=?,notes=? WHERE id=?')
                     ->execute([$product, $vendor, $match, $seats, $key, $exp, $notes, $lid]);
             } else {
-                tenant_prepare(db(), 'INSERT INTO software_licenses (product,vendor,match_name,seats,license_key,expires_at,notes,created_by) VALUES (?,?,?,?,?,?,?,?)')
-                    ->execute([$product, $vendor, $match, $seats, $key, $exp, $notes, (int)$user['id']]);
+                tenant_prepare(db(), 'INSERT INTO software_licenses (tenant_id,product,vendor,match_name,seats,license_key,expires_at,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?)')
+                    ->execute([tenant_require(), $product, $vendor, $match, $seats, $key, $exp, $notes, (int)$user['id']]);
                 $lid = (int)db()->lastInsertId();
             }
             audit((int)$user['id'], null, 'license_save', "license#$lid $product");
