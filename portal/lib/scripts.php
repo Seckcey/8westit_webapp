@@ -228,8 +228,8 @@ function script_save(int $id, string $name, string $desc, string $language, stri
                     ->execute([$name, $desc, $language, $body, $id]);
             }
         } else {
-            db()->prepare('INSERT INTO scripts (name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$name, $desc, $language, $platform, $body, $risk, $byAi, $review, $reviewReq, $uid]);
+            db()->prepare('INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([tenant_require(), $name, $desc, $language, $platform, $body, $risk, $byAi, $review, $reviewReq, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
@@ -393,12 +393,13 @@ function schedule_save(array $in, ?int $uid): array
             db()->prepare('UPDATE script_schedules SET script_id=?,name=?,scope_type=?,scope_id=?,recurrence=?,at_time=?,dow=?,interval_min=? WHERE id=?')
                 ->execute([$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $id]);
         } else {
-            db()->prepare('INSERT INTO script_schedules (script_id,name,scope_type,scope_id,recurrence,at_time,dow,interval_min,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, (int)$newEnabled, $uid]);
+            db()->prepare('INSERT INTO script_schedules (tenant_id,script_id,name,scope_type,scope_id,recurrence,at_time,dow,interval_min,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([tenant_require(), $scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, (int)$newEnabled, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
-    } catch (Throwable $e) { return ['ok' => false, 'error' => 'Save failed.']; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a generic save failure
+    catch (Throwable $e) { return ['ok' => false, 'error' => 'Save failed.']; }
 }
 
 function schedule_delete(int $id): void

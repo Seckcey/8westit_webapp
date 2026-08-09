@@ -77,6 +77,7 @@ function script_signal_handle_completion(PDO $pdo, int $jobId, int $agentId, str
         // (the dependency library itself fails closed TOWARD delivery).
         $dep = null;
         try { $dep = function_exists('alert_dependency_reason') ? alert_dependency_reason($pdo, $agentId) : null; }
+        catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal is not "no suppression reason"
         catch (Throwable $e) { $dep = null; }
         if ($finding !== null) {
             if ($openId > 0) {
@@ -98,6 +99,10 @@ function script_signal_handle_completion(PDO $pdo, int $jobId, int $agentId, str
             alert_enqueue($pdo, $openId, 'resolve', [], $dep);
             if (function_exists('svc_notify_alert_event')) svc_notify_alert_event($pdo, $openId, 'resolved');
         }
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        // The ONE exception to never-throws (svc_notify precedent): a tenancy refusal means the
+        // caller is mis-scoped, and a swallowed refusal here would silently drop alert writes.
+        throw $e;
     } catch (Throwable $e) {
         // A broken signal path must never take the job-result write down with it (svc_notify precedent).
         error_log('script_signal_handle_completion failed (job ' . $jobId . '): ' . $e->getMessage());

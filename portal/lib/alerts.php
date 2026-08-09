@@ -28,6 +28,13 @@ require_once __DIR__ . '/policy.php';
 if (is_file(__DIR__ . '/svc_notify.php')) {
     require_once __DIR__ . '/svc_notify.php';
 }
+/* Phase 7 / T-3: tenant_require() stamps the alert_rule_save INSERTs (R2). Tolerant for the same
+   reason as svc_notify above — hermetic fixtures copy a subset of lib/. A fixture that actually
+   calls alert_rule_save without tenancy.php fails LOUDLY on the undefined function, which is the
+   correct direction: there is deliberately no "assume tenant 1" fallback. */
+if (is_file(__DIR__ . '/tenancy.php')) {
+    require_once __DIR__ . '/tenancy.php';
+}
 if (!function_exists('svc_notify_alert_event')) {
     function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
     {
@@ -112,7 +119,8 @@ function alert_thresholds_for_agent(int $agentId): array
     try {
         $eff = effective_policy_for_agent($agentId)['effective'];
         if (isset($eff['thresholds']) && is_array($eff['thresholds'])) $t = $eff['thresholds'];
-    } catch (Throwable $e) { $t = []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default thresholds"
+    catch (Throwable $e) { $t = []; }
     return $cache[$agentId] = $t;
 }
 
@@ -413,6 +421,11 @@ function alert_dependency_suppression(PDO $pdo, int $agentId): array
             }
         }
         return $cache[$agentId] = mp_alert_dependency_decide($agentId, $agentClient, $gwId, $gw, $gwOffline);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        // The ONE exception to fail-toward-delivery: a tenancy refusal means the CALLER is
+        // mis-scoped, and "deliver anyway" would deliver under the wrong tenant. The fix is binding
+        // the caller, not suppressing the refusal.
+        throw $e;
     } catch (Throwable $e) {
         return $cache[$agentId] = $no;   // fail toward delivery — never toward silence
     }
@@ -658,13 +671,16 @@ function alert_rule_save(array $in, int $uid): array
         $pdo->prepare('UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')
             ->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
     } else {
+        // Stamped (R2): alert_rule_save is reached only from session-authed admin paths, so the
+        // acting operator's tenant is the tenant these rows belong to.
+        $tenantId = tenant_require();
         $doc = json_encode(['thresholds' => $clean], JSON_UNESCAPED_SLASHES);
-        $pdo->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
-            ->execute([$name, 'Alert thresholds', $doc, $uid]);
+        $pdo->prepare('INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
+            ->execute([$tenantId, $name, 'Alert thresholds', $doc, $uid]);
         $policyId = (int)$pdo->lastInsertId();
         try {
-            $pdo->prepare('INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?)')
-                ->execute([$policyId, $scopeType, $scopeId, 100, $isEnabled]);
+            $pdo->prepare('INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,?)')
+                ->execute([$tenantId, $policyId, $scopeType, $scopeId, 100, $isEnabled]);
         } catch (PDOException $e) { /* uq_assign collision — assignment already exists */ }
     }
     return ['ok' => true, 'policy_id' => $policyId, 'error' => null, 'code' => 200,
@@ -677,6 +693,7 @@ function alert_rule_save(array $in, int $uid): array
 function alerts_open_count(): int
 {
     try { return (int)db()->query("SELECT COUNT(*) FROM alerts WHERE status='open'")->fetchColumn(); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "0 open alerts"
     catch (Throwable $e) { return 0; }
 }
 
@@ -773,6 +790,8 @@ function maintenance_active_for_agent(int $agentId, int $nowTs): bool
         foreach ($st as $w) {
             if (mw_is_active_now($w, $nowTs)) return $cache[$agentId] = true;
         }
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;   // a refusal must never read as "not in maintenance" — alerts would page during a real window
     } catch (Throwable $e) {
         return $cache[$agentId] = false;   // table not present yet
     }
@@ -818,5 +837,6 @@ function maintenance_windows_list(): array
             'SELECT id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled
                FROM maintenance_windows ORDER BY is_enabled DESC, starts_at DESC'
         )->fetchAll();
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no windows"
+    catch (Throwable $e) { return []; }
 }

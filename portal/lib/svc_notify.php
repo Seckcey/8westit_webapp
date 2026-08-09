@@ -29,8 +29,11 @@ function svc_enabled(): bool
 }
 
 /**
- * Enqueue one frozen payload for an alert lifecycle transition. NEVER throws:
- * a broken emission path must never take the alert engine down with it.
+ * Enqueue one frozen payload for an alert lifecycle transition. NEVER throws —
+ * a broken emission path must never take the alert engine down with it — with
+ * ONE deliberate exception: a tenancy-seam refusal (TenantScopeMissing /
+ * TenantNotScoped) re-throws, because it means the caller is mis-scoped and a
+ * swallowed refusal would silently stop the outbox instead of naming the bug.
  */
 function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
 {
@@ -51,6 +54,11 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
             SVC_MAX_ATTEMPTS_DEFAULT,
             gmdate('Y-m-d H:i:s'),
         ]);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        // The ONE exception to never-throws: a tenancy refusal means the caller is mis-scoped, and
+        // swallowing it here is exactly how the outbox would silently stop delivering (the failure
+        // the R2 write guard's ledger singles this file out for). Loud beats wrong-tenant.
+        throw $e;
     } catch (Throwable $e) {
         error_log('svc_notify enqueue failed (alert ' . $alertId . ' ' . $event . '): ' . $e->getMessage());
     }

@@ -365,3 +365,122 @@ function mp_resolve_login_row(array $rows): ?array
     }
     return $rows[0];
 }
+
+/* ══ Phase 7 / T-3: resolvers — the enumerated pre-tenant reads ═══════════════════════════════════
+ *
+ * Design: docs/PHASE_7_T1_TENANT_BINDING_DESIGN.md §5. Login, session rehydrate and password reset
+ * must read the scoped `users` table in order to DISCOVER the tenant — they cannot go through
+ * tenant_query(), because tenant resolution is the very thing they are computing. That would be a
+ * hole in the closed world, so it is fenced three ways instead of left open:
+ *
+ *   - the reads are ENUMERATED: tenant_resolvers() below is the complete list, each a single named
+ *     narrow statement with exactly one credential placeholder. tests/repo/tenancy_resolvers.test.js
+ *     pins the registry verbatim and fails the build if it grows, changes, or is called from a file
+ *     not on its allowlist — a resolver that can expand casually becomes the bypass everyone uses;
+ *   - a resolver returns AT MOST ONE row (mp_resolve_login_row — two matches is a hard error, never
+ *     "take the first");
+ *   - every resolver call site sits inside a flow whose OUTCOME is already audited (login success /
+ *     failure, sso_deny, pw_reset_request / complete). The T-1 design proposed auditing each read
+ *     individually; that is deliberately NOT done, because the rehydrate resolver runs on every
+ *     authenticated request — one audit row per page load would bury the log (the 7,933-row
+ *     sso_deny pile is the cautionary tale), and audit() itself resolves the tenant through
+ *     current_user(), so a per-read audit inside the rehydrate path would recurse.
+ */
+
+/** Raised when a resolver name is not in the registry. Never catch-and-default this. */
+class TenantResolverInvalid extends LogicException {}
+
+/**
+ * The RESOLVER REGISTRY — the complete set of pre-tenant reads, name => SQL.
+ *
+ * Growing this list is a deliberate, reviewed act: the repo guard pins it exactly. Every statement
+ * must resolve a single presented credential to at most one `users` row; anything broader belongs
+ * behind the seam, with a tenant.
+ *
+ *   login_email   — the typed login identity (founder ruling 2026-08-08: email IS the identity) and
+ *                   the password-reset request address. Globally unique (uniq_users_email).
+ *   user_id       — session rehydrate ($_SESSION['uid']) and the uid embedded in a signed
+ *                   password-reset token. Primary key.
+ *   suite_subject — 8 West ID SSO's immutable subject (`sub`). Globally unique
+ *                   (uq_users_suite_subject).
+ */
+function tenant_resolvers(): array
+{
+    return [
+        'login_email'   => "SELECT * FROM users WHERE email = ? AND email <> '' AND is_active = 1",
+        'user_id'       => 'SELECT * FROM users WHERE id = ? AND is_active = 1',
+        'suite_subject' => 'SELECT * FROM users WHERE suite_subject = ?',
+    ];
+}
+
+/**
+ * Turn a presented credential into at most one `users` row, through a registered resolver.
+ *
+ * The returned row carries `tenant_id` (post-T-2), which is how the caller learns the tenant — the
+ * whole point of a resolver. $pdo exists for the hermetic tests; production callers pass nothing.
+ */
+function tenant_resolve_by(string $resolver, string|int $credential, ?PDO $pdo = null): ?array
+{
+    $registry = tenant_resolvers();
+    if (!array_key_exists($resolver, $registry)) {
+        throw new TenantResolverInvalid('tenant_resolve_by: unknown resolver "' . $resolver . '"');
+    }
+    $st = ($pdo ?? db())->prepare($registry[$resolver]);
+    $st->execute([$credential]);
+    return mp_resolve_login_row($st->fetchAll());
+}
+
+/* ══ Phase 7 / T-3: the tenant registry (the `tenants` table) ═════════════════════════════════════
+ *
+ * `tenants` is deliberately NOT in tenant_scoped_tables(): it is the registry OF tenants, not data
+ * belonging to one, so reading it needs no tenant in scope. It is still read only through the two
+ * narrow functions below — auth code never composes its own SQL against it.
+ */
+
+/**
+ * Is a tenant slug syntactically plausible? PURE.
+ *
+ * The producer contract (CLAIMS_CONTRACT_V1 §5.3) pins slugs as unique, lowercase, stable. This
+ * validates shape only — existence is tenant_registry_lookup()'s job. Anything failing here is
+ * refused before the database is asked, so a garbage claim cannot become a probe.
+ */
+function mp_tenant_slug_valid(string $slug): bool
+{
+    return $slug !== '' && strlen($slug) <= 64 && preg_match('/^[a-z0-9][a-z0-9-]*$/', $slug) === 1;
+}
+
+/**
+ * Does this database carry the T-2 tenancy schema? (Probed once per request, tolerantly — the
+ * column-existence-probe precedent from the earlier migrations.) Production has carried it since
+ * 2026-08-09; this exists for pre-T-2 development databases, where single mode keeps working and
+ * pool mode must refuse loudly rather than resolve anyone to tenant 1.
+ */
+function mp_tenant_registry_exists(?PDO $pdo = null): bool
+{
+    static $exists = null;
+    if ($exists === null) {
+        try {
+            ($pdo ?? db())->query('SELECT 1 FROM tenants LIMIT 0');
+            $exists = true;
+        } catch (Throwable $e) {
+            $exists = false;
+        }
+    }
+    return $exists;
+}
+
+/**
+ * Resolve a tenant SLUG to its registry row (id, slug, name, status), or null.
+ *
+ * THE SLUG IS THE CONTRACT (CLAIMS_CONTRACT_V1 §2: `8west:tenant` = the tenant slug, verbatim).
+ * Never match on ids — Milepost tenants.id and 8 West ID's tenant ids are independent sequences
+ * that happen to agree at 1 today, and matching on them would be a coincidence wearing a join key.
+ * The CALLER decides what a non-active status means; this function only reports it.
+ */
+function tenant_registry_lookup(string $slug, ?PDO $pdo = null): ?array
+{
+    $st = ($pdo ?? db())->prepare('SELECT id, slug, name, status FROM tenants WHERE slug = ?');
+    $st->execute([$slug]);
+    $row = $st->fetch();
+    return $row === false ? null : $row;
+}

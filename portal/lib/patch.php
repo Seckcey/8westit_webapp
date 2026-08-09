@@ -79,7 +79,8 @@ function patch_status(int $agentId): ?array
         );
         $st->execute([$agentId]);
         return $st->fetch() ?: null;
-    } catch (Throwable $e) { return null; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "never scanned"
+    catch (Throwable $e) { return null; }
 }
 
 /**
@@ -110,7 +111,8 @@ function patch_fleet(?int $clientId = null): array
             $map[(int)$r['agent_id']] = $r;
         }
         return $map;
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no fleet data"
+    catch (Throwable $e) { return []; }
 }
 
 /**
@@ -142,7 +144,8 @@ function patch_compliance_report(): array
               GROUP BY a.client_id, client_name, site
               ORDER BY client_name, site"
         )->fetchAll();
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never blank the compliance report
+    catch (Throwable $e) { return []; }
 
     $clients = [];
     foreach ($rows as $r) {
@@ -201,7 +204,8 @@ function patch_settings_for_agent(int $agentId): array
         if (isset($ps['auto_approve']) && is_array($ps['auto_approve'])) $s['auto_approve'] = array_values($ps['auto_approve']);
         if (isset($ps['reboot']) && is_array($ps['reboot']))         $s['reboot']       = array_replace($s['reboot'], $ps['reboot']);
         if (isset($ps['winget']) && is_array($ps['winget']))         $s['winget']       = array_replace($s['winget'], $ps['winget']);
-    } catch (Throwable $e) { /* pre-migration / no policy tables */ }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default rings"
+    catch (Throwable $e) { /* pre-migration / no policy tables */ }
     return $cache[$agentId] = $s;
 }
 
@@ -266,6 +270,7 @@ function winget_auto_upgrade_ids(int $agentId): array
 function patch_rollouts_list(): array
 {
     try { return db()->query('SELECT * FROM patch_rollouts ORDER BY created_at DESC')->fetchAll(); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no rollouts"
     catch (Throwable $e) { return []; }
 }
 
@@ -275,7 +280,8 @@ function patch_rollout_get(int $id): ?array
         $st = db()->prepare('SELECT * FROM patch_rollouts WHERE id=?');
         $st->execute([$id]);
         return $st->fetch() ?: null;
-    } catch (Throwable $e) { return null; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such rollout"
+    catch (Throwable $e) { return null; }
 }
 
 /** Non-archived agent ids in a rollout's scope whose effective patch_settings.ring == $ring. */
@@ -342,5 +348,6 @@ function patch_installed_kbs_for_agent(int $agentId, int $limit = 50): array
             }
         }
         return $out;
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no installed KBs"
+    catch (Throwable $e) { return []; }
 }

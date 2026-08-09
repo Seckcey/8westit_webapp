@@ -106,8 +106,8 @@ if ($action === 'mw_save') {
         tenant_prepare(db(), 'UPDATE maintenance_windows SET name=?, scope_type=?, scope_id=?, starts_at=?, ends_at=?, recurrence=?, is_enabled=? WHERE id=?')
             ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $id]);
     } else {
-        tenant_prepare(db(), 'INSERT INTO maintenance_windows (name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?)')
-            ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid]);
+        tenant_prepare(db(), 'INSERT INTO maintenance_windows (tenant_id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?,?)')
+            ->execute([tenant_require(), $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid]);
         $id = (int)db()->lastInsertId();
     }
     audit($uid, null, 'maint_window_save', 'mw#' . $id . ' ' . $scopeType . ($scopeId ? (':' . $scopeId) : ''));

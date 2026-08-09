@@ -297,8 +297,8 @@ function policy_admin_create(string $name, string $desc, array $validatedDoc, in
 {
     $name = mb_substr(trim($name), 0, 128);
     $desc = mb_substr(trim($desc), 0, 255);
-    tenant_prepare(db(), 'INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
-        ->execute([$name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
+    tenant_prepare(db(), 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
+        ->execute([tenant_require(), $name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
     return (int)db()->lastInsertId();
 }
 
@@ -336,8 +336,8 @@ function policy_admin_assign(int $policyId, string $scopeType, ?int $scopeId, in
             return ['ok' => false, 'error' => 'That scope does not exist.'];
         }
     }
-    tenant_prepare(db(), 'INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,1)')
-        ->execute([$policyId, $scopeType, $scopeId, $priority]);
+    tenant_prepare(db(), 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,1)')
+        ->execute([tenant_require(), $policyId, $scopeType, $scopeId, $priority]);
     policy_refresh_scope_etags($scopeType, $scopeId);
     return ['ok' => true];
 }

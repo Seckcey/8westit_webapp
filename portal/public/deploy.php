@@ -43,7 +43,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $newClient = trim((string)($_POST['new_client'] ?? ''));
         if ($newClient !== '') {
             try {
-                tenant_prepare(db(), 'INSERT INTO clients (name) VALUES (?)')->execute([$newClient]);
+                tenant_prepare(db(), 'INSERT INTO clients (tenant_id, name) VALUES (?,?)')->execute([tenant_require(), $newClient]);
                 $clientId = (int)db()->lastInsertId();
             } catch (PDOException $e) {
                 // Name exists — reuse it.

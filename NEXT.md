@@ -9,7 +9,8 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-09.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-09
+(T-3 auth + claims).
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
@@ -37,14 +38,17 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 | T-0 decisions | done |
 | T-1 scoping seam | done (stage-2 batch 4, 2026-08-09: ledger 26/96 → 16/76) |
 | **T-2 schema** | **done — APPLIED TO PRODUCTION 2026-08-09** by the protected mechanism (founder-authorized "apply T-2"; audit `31322244229`, deploy `31322321050`, verified DB backup first, migration receipt `verification: ok`, sixteen-table `schema_ok`, login verified live on the new schema). The `tenants` registry exists with the 8 West house tenant; every scoped table carries `tenant_id`; all rows resolve to tenant 1. |
-| T-3 auth + claims | not started |
+| T-3 auth + claims | **done — implemented 2026-08-09** (PR pending merge): the `8west:tenant` slug claim resolves against the `tenants` registry with a seven-reason fail-closed deny vocabulary; SSO provisioning stamps the resolved tenant; login/reset/rehydrate run through the pinned resolver registry (`tenant_resolve_by`, guard: `tests/repo/tenancy_resolvers.test.js`, proven non-vacuous); all 18 blocker-1 catches re-throw; ledgers seam 16/76 → 13/60, writes 16/24 → 2/2. Record: [`docs/PHASE_7_T3_AUTH_AND_CLAIMS.md`](docs/PHASE_7_T3_AUTH_AND_CLAIMS.md) |
 | T-4 enrollment/installer scoping | not started |
 | T-5 real-time routing | not started |
 | T-6 tenant lifecycle + billing | not started |
 | T-SR security review + leak drills | not started, blocks any second real MSP |
 
-**16 files are still on the migration ledger** (`tests/repo/tenancy_seam.test.js`): cron, service
-endpoints, unauthenticated pages, and the libraries they share.
+**13 files are still on the migration ledger** (`tests/repo/tenancy_seam.test.js`, 60 raw calls
+after T-3 cleared auth.php, password_reset.php and setup.php): cron, service endpoints, the two
+installer pages (T-4), and the libraries cron shares. The write-guard ledger
+(`tests/repo/tenancy_write_scoping.test.js`) is down to **2 files / 2 INSERTs**, both blocked on
+lineage-derived tenants (below).
 
 > **Device-ownership hardening landed 2026-08-09 (founder-approved).** Ten operator-facing pages
 > decided entitlement on *"does this device exist"* rather than *"is this device mine"*, taking the
@@ -73,19 +77,17 @@ endpoints, unauthenticated pages, and the libraries they share.
 > from logged-in pages. Their 20 calls needed no schema and no binding. Ledger: **26/96 → 16/76**.
 > **T-2 removes none of the remaining 16** — nothing left on it is blocked by a missing column.
 
-**Three specific things must happen before the REMAINING libraries migrate**, all found by audit
-rather than by planning:
-1. `policy.php`, `patch.php`, `alerts.php`, `svc_notify.php` and `script_signal.php` wrap their reads
-   in `catch (Throwable) { return <default>; }`. Those would swallow the seam's refusal into a
-   wrong-but-plausible default — `policy.php` would hand back DEFAULT POLICY FOR EVERY DEVICE with no
-   error and no empty screen. Each must re-throw `TenantScopeMissing` first. *(Batch 4 did exactly
-   this for the ten files it migrated, so the pattern and its wording are now established.)*
-2. The cron per-tenant loop cannot land as designed: cron's driving reads are unscoped, so binding
+**Two specific things must happen before the REMAINING libraries migrate** (the third — the
+blocker-1 re-throws in `policy.php`, `patch.php`, `alerts.php`, `svc_notify.php` and
+`script_signal.php` — was **cleared by T-3 on 2026-08-09**: all 18 tolerant catches now re-throw
+`TenantScopeMissing|TenantNotScoped` first, including the two files with documented never-throw
+contracts, which now name the tenancy refusal as their one deliberate exception):
+1. The cron per-tenant loop cannot land as designed: cron's driving reads are unscoped, so binding
    narrows nothing while stamping every scoped write with the bound tenant. Alert recipients also
    come from global config, and four cached statics would serve one tenant's answer to the next.
    **Worse than recorded:** a `global`-scope automation matches ANY agent, so under the loop one
    tenant's automation would create a real SYSTEM-privilege job on another tenant's device.
-3. **Five** of six `api/svc/*` endpoints take `agent_id` from the request (not four — `job_requeue.php`
+2. **Five** of six `api/svc/*` endpoints take `agent_id` from the request (not four — `job_requeue.php`
    does too) and cannot be bound until the service channel carries a tenant claim. `verify_agent.php`
    was recorded as bound on 2026-08-08; it was not. `job_create.php` and `agent_policy.php` have no
    caller anywhere in this repository.

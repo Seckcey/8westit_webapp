@@ -2,13 +2,18 @@
 /**
  * First-run setup: creates the initial admin account.
  * Self-disables once any user exists. Safe to leave in place, but you may delete it.
+ *
+ * TENANCY (Phase 7 / T-3): this page runs before any user — and therefore any session — can exist,
+ * so it binds the BOOTSTRAP tenant explicitly (MP_SINGLE_TENANT_ID, the 8 West house tenant) per
+ * the T-1 binding design §5. The gate is deliberately a GLOBAL count: a fresh install has no users
+ * in any tenant, and any user anywhere means setup's moment has passed.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 enforce_https();
 security_headers();
 
-$userCount = (int)db()->query('SELECT COUNT(*) FROM users')->fetchColumn();
+$userCount = (int)tenant_query(db(), 'SELECT COUNT(*) FROM users', [], MP_SINGLE_TENANT_ID)->fetchColumn();
 if ($userCount > 0) {
     http_response_code(403);
     exit('Setup is already complete. Delete setup.php if you like.');
@@ -23,8 +28,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $msg = 'Username required and password must be at least 10 characters.';
     } else {
         $hash = password_hash($pass, PASSWORD_DEFAULT);
-        db()->prepare('INSERT INTO users (username, password_hash, full_name, role) VALUES (?,?,?,"admin")')
-            ->execute([$username, $hash, $fullname]);
+        tenant_query(db(),
+            'INSERT INTO users (tenant_id, username, password_hash, full_name, role) VALUES (?,?,?,?,"admin")',
+            [MP_SINGLE_TENANT_ID, $username, $hash, $fullname],
+            MP_SINGLE_TENANT_ID);
         header('Location: login.php'); exit;
     }
 }
