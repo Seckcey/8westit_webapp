@@ -28,10 +28,15 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = 'd902a4b1842cb2d54ffb9f25f8ed9641c71f7d36';
+const CURRENT_PRODUCTION_SHA = '9ad2561844d2f346a11e42b0b8decee78f106c46';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '463aee10784bafb5a473b8c1c6425b2ecb2c02dd',  // PR #291 Phase 7 T-5 realtime + svc scoping (superseded by the T-5 tail release 2026-08-09)
+  '927d3296d89c2c40dd071d5795299c2773f332ff',  // PR #289 Phase 7 T-4 enrollment/installer scoping (2026-08-09)
+  '1ac0920e787d829997b940f6427028c7f4c85b1b',  // PR #287 T-3 follow-up, script_save stamp (2026-08-09)
+  'a87a8384b248201c5ff36ec1b037762b9ec4193c',  // PR #285 Phase 7 T-3 auth + claims (2026-08-09)
+  'd902a4b1842cb2d54ffb9f25f8ed9641c71f7d36',  // PRs #282+#283 Phase 7 T-2 tenancy schema (2026-08-09; constant lagged 4 releases until the T-5 tail record)
   '85f9b274c612b55411147372a730d0988c77a556',  // PR #280 installer-evidence + WoL verdicts (superseded by the T-2 release 2026-08-09)
   'f9ce4cfa1505db9f10e91736cdfcb467f54d35b7',  // email-login schema/order correction (2026-08-09)
   'e6b4a842ba9532982fe8e7daa4ee8b9137b089ca',  // PR #278 first installer/WoL audit slice (run 31289677639)
