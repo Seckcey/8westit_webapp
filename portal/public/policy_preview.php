@@ -41,7 +41,8 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
 // (the convention: 404, not 403, for missing/archived ids).
 $agent = null;
 if ($agentId > 0) {
-    $chk = db()->prepare('SELECT id, display_name, hostname FROM agents WHERE id = ? AND is_archived = 0');
+    // Ownership, not existence — through the seam via `clients`, so T-2 scopes it unedited.
+    $chk = tenant_prepare(db(), 'SELECT a.id, a.display_name, a.hostname FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0');
     $chk->execute([$agentId]);
     $agent = $chk->fetch() ?: null;
     if (!$agent) http_response_code(404);

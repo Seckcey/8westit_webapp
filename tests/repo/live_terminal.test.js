@@ -126,7 +126,14 @@ test('terminal_action.php gates in the correct order and is admin-only server-si
   assert.match(ENDPOINT, /json_err\('POST required', 405\)/, 'non-POST → 405');
   assert.match(ENDPOINT, /!terminal_enabled\(\)\) json_err\([^)]*503\)/, 'kill-switch off → 503');
   assert.match(ENDPOINT, /json_err\('Not found', 404\)/, 'missing/archived agent → 404');
-  assert.match(ENDPOINT, /SELECT id FROM agents WHERE id=\? AND is_archived=0/, 'device boundary: not-archived only');
+  // Device boundary, STRENGTHENED 2026-08-09. This used to pin a bare existence check
+  // (`SELECT id FROM agents WHERE id=? AND is_archived=0`), which answers "does this device exist"
+  // — the wrong question, because $_POST['agent_id'] is attacker-controlled and every other gate in
+  // this endpoint concerns WHAT runs and BY WHICH ROLE, never WHOSE MACHINE. It now pins the
+  // seam-routed ownership form, so the tenant predicate T-2 adds lands here with no further edit.
+  assert.match(ENDPOINT,
+    /tenant_prepare\(db\(\), 'SELECT a\.id FROM agents a JOIN clients c ON c\.id = a\.client_id WHERE a\.id=\? AND a\.is_archived=0'\)/,
+    'device boundary: OWNERSHIP via the tenancy seam (clients join), and not-archived only');
   // current_user(), NOT require_login() (which would redirect a fetch to login.php).
   assert.ok(!/require_login\s*\(/.test(ENDPOINT), 'must use current_user(), not require_login()');
 });

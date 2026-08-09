@@ -391,3 +391,29 @@ was planned on top of them.
 - **"Four of the six `api/svc/*` endpoints" undercounts — it is five.** `job_requeue.php` also takes
   `agent_id` from the request. Separately, `PHASE_7_T1_TENANT_BINDING_DESIGN.md` §4 records
   `verify_agent.php` as having bound on 2026-08-08; it did not.
+
+---
+
+### 10.8 Measured from production, 2026-08-09 (read-only)
+
+Taken so T-2 is sized on facts rather than estimates. Nothing was modified.
+
+| Fact | Value | Why it matters |
+|---|---|---|
+| `tenants` table / any `tenant_id` column | **absent / zero** | T-2 starts from a clean slate; nothing half-applied |
+| Agents with **no client** | **0** of 10 (7 live) | The §10.3 orphan problem is real but **not yet present** — the house-client design is prevention, and an INNER join to `clients` on a device lookup changes no behaviour today |
+| Enrollment keys with no client | 1 | Small, but the one place the orphan case already exists |
+| `users` rows | 6 total, **1 active** | Email-as-identity migration cost is essentially nil |
+| `users.email` NULL | 2 — **both inactive** | **No active account is locked out.** Both are dead rows (`jeremy`, `frankie.archived`), so §6's "fill in or archive" decision is already effectively made |
+| `uniq_users_email` unique index | **live** | The 2026-08-09 migration IS applied; `email` is nullable as designed |
+| Duplicate `clients.name` / `users.username` / `scripts.name` | **0 / 0 / 0** | Converting those three single-column uniques to composite is safe today — no data to reconcile |
+| Largest of the 14 scoped tables | `alert_deliveries` **466 rows**; `svc_outbox` 109; `users` 6; `maintenance_windows` and `software_licenses` **0** | Locking is a non-issue. The instant-ALTER argument was defending a cost that does not exist |
+| `audit_log` | 9,904 rows — **8,048 carry neither a user nor a machine** (7,933 are `sso_deny`) | **81% of the audit trail is unattributable.** §10.7's correction is not marginal; it is most of the table. Confirms §10.6 |
+| Dangling `audit_log` references | 0 agent, 0 user | The rows that DO carry a key are sound, so a backfill has something to work with |
+| `agent_metric_samples` / `agent_metric_rollup` | 445,327 rows / 54.2 MB; 18,798 / 4.0 MB | **Closes T-1 acceptance item 6**, which had never been measured. Both are deliberately outside the 14, so T-2 does not touch them; a denormalised `tenant_id` there stays unnecessary at this size |
+| Isolation | both actions `is_enabled=1`; **0 devices currently isolated**; 20 tool invocations | The ownership fix on the isolate path can land with no live containment in flight |
+| MySQL | 8.0.46-0ubuntu0.24.04.3 | Matches the compatibility rules in `CLAUDE.md` |
+
+**One thing worth a separate look, unrelated to tenancy:** 7,933 `sso_deny` audit events is 80% of the
+entire log. That is either a noisy-but-correct denial path or something retrying in a loop, and it is
+worth understanding on its own terms.

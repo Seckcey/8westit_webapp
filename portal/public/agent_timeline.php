@@ -33,7 +33,8 @@ if (!$u) json_err('Unauthorized', 401);
 if (!in_array($u['role'] ?? '', ['admin', 'tech'], true)) json_err('Forbidden', 403);   // internal only
 
 $id = (int)($_GET['id'] ?? 0);
-$st = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
+// Ownership, not existence — see agent_jobs.php. Through the seam via `clients`, so T-2 scopes it.
+$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
 $st->execute([$id]);
 if (!$st->fetch()) json_err('Not found', 404);   // 404 (not 403) for missing/archived
 

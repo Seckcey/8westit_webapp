@@ -1,13 +1,16 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 $user = require_login();
 
 $id = (int)($_GET['id'] ?? 0);
 // Archived endpoints are 404 (same contract as agent.php): a stored RustDesk ID is not
 // proof the endpoint still exists — never offer a remote session to a retired device.
-$stmt = db()->prepare('SELECT * FROM agents WHERE id = ? AND is_archived = 0');
+// Ownership, not existence. This page hands out a REMOTE SESSION, so "the device exists" is the
+// wrong question — through the seam via `clients`, so T-2's tenant predicate lands here unedited.
+$stmt = tenant_prepare(db(), 'SELECT a.* FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0');
 $stmt->execute([$id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }

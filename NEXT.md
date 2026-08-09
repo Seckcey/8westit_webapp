@@ -46,6 +46,26 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 **16 files are still on the migration ledger** (`tests/repo/tenancy_seam.test.js`): cron, service
 endpoints, unauthenticated pages, and the libraries they share.
 
+> **Device-ownership hardening landed 2026-08-09 (founder-approved).** Ten operator-facing pages
+> decided entitlement on *"does this device exist"* rather than *"is this device mine"*, taking the
+> machine id straight from the request: the isolate/lift action, remote access, the live terminal,
+> job output, the timeline, live status, metric history, policy preview, LAN scan dispatch and group
+> membership. Under one tenant that was harmless; under two, an admin at one MSP could have isolated
+> — or lifted containment on, mid-incident — another MSP's machine, which is more cross-tenant power
+> than the deliberate break-glass grant allows anyone. All ten now resolve the device through the
+> seam via `clients`, so T-2's tenant predicate lands with no further edit. **Zero behaviour change
+> today** — production has no machine without a customer (measured). The two `api/svc/*` endpoints
+> with the same shape are deliberately untouched: they are blocker 3 below.
+>
+> ⚠️ **One operational follow-up this creates.** The join is an INNER join, so a machine with **no
+> customer** now answers 404 on those pages instead of being visible to everyone. That is the correct
+> fail-closed direction and the state the founder ruling says must not exist — but `api/enroll.php`
+> copies the enrollment key's `client_id` straight onto the new agent, so **a key with no customer
+> mints a machine that is invisible.** Production has **one such enrollment key** (of 42) and zero
+> such machines. **Assign that key a customer** and the risk is gone. The durable fix — enrollment
+> refusing a customer-less key outright — belongs with T-4 (enrollment scoping) and is deliberately
+> not smuggled in here.
+>
 > **Batch 4 landed 2026-08-09, and it corrected a wrong premise.** The ledger claimed all 26 files
 > were blocked because "none has a session". That was false for **ten of them** — `ai.php`,
 > `automation_rollup.php`, `client_dashboard.php`, `compliance.php`, `policy_admin.php`,

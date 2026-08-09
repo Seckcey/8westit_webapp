@@ -260,7 +260,20 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     if (tool_requires_confirm($row) && !$confirmed){ tool_audit_denied($uid, $actionId, $agentId, 'needs_confirm');     return ['ok' => false, 'error' => 'This action requires confirmation.', 'code' => 400]; }
 
     // Blast radius is always 1 in Tier A (single device); the endpoint passes a single agent id.
-    $agSt = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
+    //
+    // OWNERSHIP, not merely existence. Every gate above this line asks WHAT is being run and BY WHICH
+    // ROLE — none of them asks WHOSE MACHINE IT IS, and $agentId arrives straight from the request
+    // body. Under one tenant that is harmless. Under two it means an admin at one MSP can change one
+    // number in a form post and isolate — or LIFT containment on, mid-incident — a device belonging to
+    // another, which is more cross-tenant power than the deliberate break-glass grant (T-0 §2.2)
+    // allows anyone, since that grant is read-only and excludes remote action entirely.
+    //
+    // Routed through the seam via `clients`, so T-2's tenant predicate lands here with no further
+    // edit. The INNER join additionally fails closed for a device with no client row — correct for a
+    // destructive action, and consistent with the founder ruling (T-0 §10.3) that a device is never
+    // customer-less. Measured on production 2026-08-09: zero agents have a null client_id, so this
+    // changes no behaviour today.
+    $agSt = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
     $agSt->execute([$agentId]);
     if (!$agSt->fetch())                           { tool_audit_denied($uid, $actionId, $agentId, 'unknown_device'); return ['ok' => false, 'error' => 'Device not found.', 'code' => 404]; }
 
@@ -273,7 +286,9 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     if ($reqCap !== null) {
         $capSet = [];
         try {
-            $cSt = db()->prepare('SELECT capabilities_json FROM agents WHERE id=?');
+            // Second read of the same request-supplied id — scoped like the first, so the two can
+            // never disagree about whose device this is.
+            $cSt = tenant_prepare(db(), 'SELECT a.capabilities_json FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=?');
             $cSt->execute([$agentId]);
             $capSet = mp_capabilities_from_stored($cSt->fetchColumn());
         } catch (Throwable $e) { $capSet = []; }

@@ -1,0 +1,106 @@
+'use strict';
+/**
+ * Phase 7 — DEVICE OWNERSHIP GUARD (test-only).
+ *
+ * WHAT THIS PROTECTS. Ten operator-facing surfaces take a device id straight from the request and
+ * then decide whether the caller may act on it. Until 2026-08-09 every one of them asked
+ * "does this device exist" — `SELECT id FROM agents WHERE id=? AND is_archived=0` — and nothing
+ * anywhere asked "is this device MINE". Under one tenant that is harmless, because every device is
+ * ours. Under two it means an admin at one MSP can change one number in a form post and isolate, or
+ * LIFT CONTAINMENT ON MID-INCIDENT, a machine belonging to another — more cross-tenant power than
+ * the deliberate break-glass grant confers on anyone, since that grant is read-only and explicitly
+ * excludes remote action (docs/PHASE_7_T0_TENANCY_DECISIONS.md §2.2).
+ *
+ * THE FIX THIS PINS. Each of these lookups resolves the device through the tenancy seam by joining
+ * `clients`, which is a tenant-scoped table. That does two things at once: it makes the statement
+ * pass through tenant_prepare() (so T-2's tenant predicate lands with NO further edit to these ten
+ * files), and its INNER join fails closed for a device with no client row — correct for a
+ * destructive action, and consistent with the founder ruling that a device is never customer-less.
+ *
+ * WHY A GUARD RATHER THAN A ONE-TIME EDIT. The original weakness was not a bug anyone introduced;
+ * it was the natural thing to write in a single-tenant product, and it is exactly what the next
+ * person will write again. This is the same closed-world technique already protecting the ransomware
+ * sensor, governed host isolation and the tenancy seam itself.
+ *
+ * DELIBERATELY NOT COVERED: portal/public/api/svc/agent_policy.php and job_create.php have the same
+ * shape and are knowingly excluded — the HMAC service channel carries no tenant claim at all, so
+ * binding them would authenticate existence rather than entitlement. That is tracked as blocker 3
+ * in NEXT.md, and papering over it here would hide it.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REPO_ROOT } = require('./_helpers');
+
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const stripPhpComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+
+/** Every surface that resolves a device from a request-supplied id and then acts on it. */
+const SURFACES = [
+  ['portal/lib/tools.php', 'governed quick actions — isolate / lift isolation'],
+  ['portal/public/remote.php', 'remote desktop session'],
+  ['portal/public/terminal_action.php', 'live terminal job'],
+  ['portal/public/agent_jobs.php', 'stored job output, incl. isolation receipts'],
+  ['portal/public/agent_timeline.php', 'device activity timeline'],
+  ['portal/public/agent_live.php', 'live device status'],
+  ['portal/public/metrics_history.php', 'metric history'],
+  ['portal/public/policy_preview.php', 'effective policy preview'],
+  ['portal/public/network.php', 'LAN scan dispatch'],
+  ['portal/public/policies.php', 'device group membership'],
+];
+
+/** The exact weakness this guard exists to prevent coming back. */
+const EXISTENCE_ONLY = /(?:db\(\)|\$\w+)\s*->\s*(?:query|prepare)\s*\(\s*(['"])[^'"]*\bFROM\s+agents\s+WHERE\s+id\s*=\s*\?/i;
+
+test('every request-id device lookup resolves OWNERSHIP, not mere existence', () => {
+  const offenders = [];
+  for (const [rel, what] of SURFACES) {
+    const code = stripPhpComments(readN(rel));
+    if (EXISTENCE_ONLY.test(code)) offenders.push(`${rel} (${what})`);
+  }
+  assert.deepEqual(offenders, [],
+    'These surfaces resolve a device with a bare existence check against a request-supplied id.\n'
+    + 'Route the lookup through the seam and join `clients`, e.g.\n'
+    + "  tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id "
+    + "WHERE a.id=? AND a.is_archived=0')\n"
+    + 'so the tenant predicate applies and a client-less device fails closed:\n  ' + offenders.join('\n  '));
+});
+
+test('each surface joins clients through the seam, so T-2 scopes it with no further edit', () => {
+  const missing = [];
+  for (const [rel, what] of SURFACES) {
+    const code = stripPhpComments(readN(rel));
+    const seamJoin = /tenant_prepare\s*\(\s*db\(\)\s*,\s*(['"])[^'"]*FROM\s+agents\s+a\s+JOIN\s+clients\s+c\s+ON\s+c\.id\s*=\s*a\.client_id/i;
+    if (!seamJoin.test(code)) missing.push(`${rel} (${what})`);
+  }
+  assert.deepEqual(missing, [],
+    'These surfaces no longer resolve the device through the tenancy seam via a clients join:\n  '
+    + missing.join('\n  '));
+});
+
+test('each surface actually loads the seam it calls', () => {
+  const missing = [];
+  for (const [rel] of SURFACES) {
+    const code = readN(rel);
+    // Either an explicit require, or auth.php/render.php which require tenancy.php themselves.
+    const ok = /require_once __DIR__ \. '\/(?:\.\.\/)?lib\/tenancy\.php'/.test(code)
+      || /require_once __DIR__ \. '\/(?:\.\.\/)?lib\/(?:auth|render)\.php'/.test(code)
+      || /require_once __DIR__ \. '\/tenancy\.php'/.test(code);
+    if (!ok) missing.push(rel);
+  }
+  assert.deepEqual(missing, [],
+    'These call tenant_prepare() without loading portal/lib/tenancy.php — an undefined-function '
+    + 'fatal at runtime that php -l cannot catch:\n  ' + missing.join('\n  '));
+});
+
+test('the two service endpoints are knowingly excluded, not forgotten', () => {
+  // If these ever gain the ownership form, blocker 3 has been solved and this guard should be
+  // widened to cover them. Until then their absence from SURFACES must be a recorded decision.
+  for (const rel of ['portal/public/api/svc/agent_policy.php', 'portal/public/api/svc/job_create.php']) {
+    assert.ok(!SURFACES.some(([s]) => s === rel), `${rel} is deliberately outside this guard`);
+  }
+  const next = readN('NEXT.md');
+  assert.match(next, /api\/svc/,
+    'NEXT.md must keep recording the service-channel blocker while those endpoints stay unscoped');
+});
