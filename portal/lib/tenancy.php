@@ -318,3 +318,40 @@ function tenant_of_agent(array $agent): int
     if (tenant_mode() === 'single') return MP_SINGLE_TENANT_ID;
     throw new TenantScopeMissing('tenant_of_agent: pool-mode device-to-tenant resolution is T-2 work');
 }
+
+/**
+ * Normalise a typed login identity, or null if it is not a usable email address. PURE.
+ *
+ * Email is the login identity (founder ruling, 2026-08-08): it is already unique across every MSP,
+ * 8 West ID already authenticates by it, and usernames cannot be unique once a second MSP exists —
+ * two MSPs will both have an "admin".
+ *
+ * Lower-cased so that Frank@… and frank@… can never become two identities under a UNIQUE index.
+ * Length-capped to the column width, so an overlong value is refused here rather than silently
+ * truncated into a collision with someone else's address.
+ */
+function mp_login_identity(string $typed): ?string
+{
+    $e = strtolower(trim($typed));
+    if ($e === '' || strlen($e) > 190) return null;
+    if (filter_var($e, FILTER_VALIDATE_EMAIL) === false) return null;
+    return $e;
+}
+
+/**
+ * Exactly one row, or nothing. Two rows is a HARD ERROR. PURE.
+ *
+ * A login lookup is a resolver: it finds who you are BEFORE any tenant is known, which makes it the
+ * one read that cannot be tenant-scoped. "Take the first" is how one MSP's technician would sign in
+ * as another's, so an ambiguous result must stop the login rather than pick a winner. The UNIQUE
+ * index should make this impossible; this is the belt to that braces, and it is the layer that still
+ * holds if the index is ever dropped by a future migration.
+ */
+function mp_resolve_login_row(array $rows): ?array
+{
+    if ($rows === []) return null;
+    if (count($rows) > 1) {
+        throw new RuntimeException('login resolver matched ' . count($rows) . ' rows — refusing to choose');
+    }
+    return $rows[0];
+}

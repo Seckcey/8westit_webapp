@@ -16,7 +16,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $u = login_attempt(trim((string)($_POST['username'] ?? '')), (string)($_POST['password'] ?? ''));
     if ($u) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
-    $error = 'Invalid username or password.';
+    $error = 'Invalid email or password.';
 }
 $csrf = csrf_token();
 ?><!doctype html>
@@ -41,7 +41,7 @@ $csrf = csrf_token();
   <form method="post" autocomplete="off">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <?php if ($returnTo !== null): ?><input type="hidden" name="return" value="<?= e($returnTo) ?>"><?php endif; ?>
-    <label>Username<input name="username" required autofocus></label>
+    <label>Email<input name="username" type="email" required autofocus autocomplete="username"></label>
     <label>Password<input name="password" type="password" required></label>
     <button class="btn-primary" type="submit">Sign in</button>
   </form>
