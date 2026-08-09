@@ -81,8 +81,10 @@
 
     NULL DEFAULT NULL    tool_actions (R4) and audit_log (R6), for opposite reasons:
                          - tool_actions: host isolation "stays a product-wide shared catalogue — every
-                           tenant gets it". The two live rows (host_isolate, host_isolate_lift) ARE
-                           product-shipped, so NULL is their correct value and no backfill is wanted.
+                           tenant gets it". Its two live rows (the isolate and lift-isolation actions;
+                           their ids are deliberately not written here — the isolation namespace guard
+                           confines those literals to its whitelisted files) ARE product-shipped, so
+                           NULL is their correct value and no backfill is wanted.
                            There is no PHP INSERT against this table anywhere in portal/ — it is
                            seeded by migration only — so the fail-open default has no runtime path.
                          - audit_log: NULL means platform-level, attributable to no tenant (cron
@@ -532,7 +534,7 @@ ALTER TABLE scripts
   ADD CONSTRAINT fk_scripts_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT;
 
 /* tool_actions: R4 — host isolation stays a product-wide catalogue, so DEFAULT NULL and both existing
-   rows (host_isolate, host_isolate_lift) correctly stay NULL. The VARCHAR(64) slug PRIMARY KEY is NOT
+   rows (the isolate and lift-isolation actions) correctly stay NULL. The VARCHAR(64) slug PRIMARY KEY is NOT
    touched: it is the parent of fk_toolinv_action, so a composite primary key would force
    tool_invocations to be altered too. The per-tenant ENABLE switch R4 wants needs its own table and
    is not in this migration. */

@@ -107,8 +107,8 @@
 // is load-bearing: tests/repo/deploy_migration.test.js matches these lines as literal substrings.
 const MP_MIG_ID               = 'phase7_t2_tenancy';
 const MP_MIG_TABLE            = 'tenants';                   // the ANCHOR table the migration creates
-const MP_MIG_FULL_SHA256      = '22e3f457dc0e1218b4e126acb680efc681b3e688f2f1e439875013594d805a72';
-const MP_MIG_EXEC_SHA256      = '341f797715105a39f7b6d107314a1ad1443a7760f97b01006fe3ef42445b8c80';
+const MP_MIG_FULL_SHA256      = '6cefe8f8cf0583a04fd99b10a374de594235f90fde9c832adf6f753129f14272';
+const MP_MIG_EXEC_SHA256      = 'b88998726a23bd4824f5e64415f8bc7b4b2325226d1663e12c6e9b4f4cd48e1c';
 const MP_MIG_MODE             = '100644';
 const MP_MIG_START_MARKER     = 'SET NAMES utf8mb4;';
 

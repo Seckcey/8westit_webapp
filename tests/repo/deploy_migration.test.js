@@ -41,8 +41,8 @@ const MIGJE_REL = 'portal/db/migrations/2026-08-01_phase6_1c_jobs_enum.sql';
 const PINJE_FULL = '728fa862e4fdceacb27dadaac55dd4c31ddd76d116e471d9483912b9084d69be';
 const PINJE_EXEC = '0ee18e1d6d6c2f5ea12e392c73d3d7e0cc04f4f22a4aa6b38b279558c7ea692e';
 const MIG7T2_REL = 'portal/db/migrations/2026-08-10_phase7_t2_tenancy.sql';
-const PIN7T2_FULL = '22e3f457dc0e1218b4e126acb680efc681b3e688f2f1e439875013594d805a72';
-const PIN7T2_EXEC = '341f797715105a39f7b6d107314a1ad1443a7760f97b01006fe3ef42445b8c80';
+const PIN7T2_FULL = '6cefe8f8cf0583a04fd99b10a374de594235f90fde9c832adf6f753129f14272';
+const PIN7T2_EXEC = 'b88998726a23bd4824f5e64415f8bc7b4b2325226d1663e12c6e9b4f4cd48e1c';
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
