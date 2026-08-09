@@ -16,7 +16,11 @@ enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
 $id = (int)($_GET['id'] ?? 0);
-$st = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
+// Ownership, not existence: the device must be MINE. Routed through the seam via `clients` so T-2's
+// tenant predicate lands here unedited. Without it, this page's entitlement decision is "this device
+// exists", and the full stored output of another tenant's jobs — including isolation receipts — is
+// one id away.
+$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
 $st->execute([$id]);
 if (!$st->fetch()) json_err('Not found', 404);
 

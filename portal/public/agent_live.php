@@ -11,6 +11,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
@@ -18,7 +19,8 @@ if (!current_user()) json_err('Unauthorized', 401);
 $id = (int)($_GET['id'] ?? 0);
 
 // Agent row (only non-archived; 404 otherwise — don't leak existence of archived/missing).
-$st = db()->prepare('SELECT id, last_seen_at, heartbeat_secs, last_user FROM agents WHERE id=? AND is_archived=0');
+// Ownership, not existence — through the seam via `clients`, so T-2 scopes it unedited.
+$st = tenant_prepare(db(), 'SELECT a.id, a.last_seen_at, a.heartbeat_secs, a.last_user FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
 $st->execute([$id]);
 $a = $st->fetch();
 if (!$a) json_err('Not found', 404);

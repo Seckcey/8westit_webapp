@@ -79,6 +79,21 @@ final class ClientDashboardFakePdo extends PDO
 }
 
 /* Pure-template seams used only by this DB-free CLI test. */
+
+/**
+ * Tenancy-seam double. In the portal, lib/auth.php loads the real lib/tenancy.php before it loads
+ * lib/client_dashboard.php, so client_dashboard_find_client() calls the real tenant_prepare() and a
+ * request with no tenant in scope is REFUSED before the driver is touched. This suite is deliberately
+ * DB-free and bootstrap-free — requiring tenancy.php here would pull bootstrap.php in behind it,
+ * which exits 'Configuration missing' wherever config.php is absent (i.e. CI) — so it supplies the
+ * one seam function this file calls. The source assertion further down is what proves the real call
+ * site still routes through the seam; this double only keeps the DB-free contract exercisable.
+ */
+function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatement
+{
+    return $pdo->prepare($sql);
+}
+
 function e(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
@@ -225,6 +240,11 @@ check($agentDatabase->statements[0]->boundParameters === [7], 'agent lookup bind
 
 $source = file_get_contents(__DIR__ . '/../lib/client_dashboard.php') ?: '';
 check(str_contains($source, 'SELECT id, name FROM clients WHERE id = ? LIMIT 1'), 'client lookup binds the exact ID');
+// Pays back the proof the seam double above removes: the stub makes the runtime path pass whatever
+// the call site does, so without this the suite would keep passing if someone reverted the lookup to
+// a raw driver call and quietly reintroduced an unscoped read of a tenant-owned table.
+check(str_contains($source, "tenant_prepare(\$pdo, 'SELECT id, name FROM clients WHERE id = ? LIMIT 1')"),
+    'the tenant-scoped clients read goes through the tenancy seam, not a raw driver call');
 check(str_contains($source, 'WHERE client_id = ? AND is_archived = 0'), 'agent lookup binds client and excludes archived rows');
 check(str_contains($source, '$statement->execute([$clientId])'), 'lookups execute with a bound value');
 foreach (['auth_token_hash', 'rustdesk_pass', 'key_value', 'public_ip', 'local_ip'] as $sensitiveColumn) {

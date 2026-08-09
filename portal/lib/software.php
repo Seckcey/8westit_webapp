@@ -8,6 +8,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-1: the scoping seam
 
 /** Every non-archived agent's decoded software list, read once: [agent_id => [names…]]. */
 function software_device_lists(): array
@@ -58,7 +59,8 @@ function software_fleet_inventory(?string $search = null, int $limit = 1000): ar
 /** Tracked licenses with computed seats_used (devices whose software matches match_name). */
 function licenses_list(): array
 {
-    try { $rows = db()->query('SELECT * FROM software_licenses ORDER BY product')->fetchAll(); }
+    try { $rows = tenant_query(db(), 'SELECT * FROM software_licenses ORDER BY product')->fetchAll(); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no licenses"
     catch (Throwable $e) { return []; }
     if (!$rows) return [];
     // Build one lowercased name-blob per device, then substring-match each license (inventory read once).

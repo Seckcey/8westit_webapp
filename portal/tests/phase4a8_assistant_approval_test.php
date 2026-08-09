@@ -54,7 +54,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exists after the process exits.
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'automation_approval.php', 'ai.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'automation_approval.php', 'ai.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 

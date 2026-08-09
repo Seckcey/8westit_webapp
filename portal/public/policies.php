@@ -85,7 +85,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // Assign one device to a group (or clear with group_id=0). Client must match.
             $agentId = (int)($_POST['agent_id'] ?? 0);
             $groupId = (int)($_POST['group_id'] ?? 0);
-            $ag = db()->prepare('SELECT id, client_id FROM agents WHERE id = ? AND is_archived = 0');
+            // Ownership, not existence — this reassigns a device between groups. Through the seam
+            // via `clients`, so T-2's tenant predicate lands here unedited.
+            $ag = tenant_prepare(db(), 'SELECT a.id, a.client_id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0');
             $ag->execute([$agentId]);
             $agent = $ag->fetch();
             if (!$agent) { $_SESSION['mp_flash'] = ['err', 'Unknown computer.']; pol_redirect('groups'); }

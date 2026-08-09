@@ -13,6 +13,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/policy.php';
+require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-1: the scoping seam
 
 /** Scope types an assignment may use (mirrors the policy_assignments ENUM). */
 function policy_admin_scope_types(): array
@@ -296,7 +297,7 @@ function policy_admin_create(string $name, string $desc, array $validatedDoc, in
 {
     $name = mb_substr(trim($name), 0, 128);
     $desc = mb_substr(trim($desc), 0, 255);
-    db()->prepare('INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
+    tenant_prepare(db(), 'INSERT INTO policies (name, description, doc_json, created_by) VALUES (?,?,?,?)')
         ->execute([$name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
     return (int)db()->lastInsertId();
 }
@@ -314,14 +315,14 @@ function policy_admin_assign(int $policyId, string $scopeType, ?int $scopeId, in
     if (!in_array($scopeType, policy_admin_scope_types(), true)) {
         return ['ok' => false, 'error' => 'Pick a valid scope.'];
     }
-    $pc = db()->prepare('SELECT id FROM policies WHERE id = ?');
+    $pc = tenant_prepare(db(), 'SELECT id FROM policies WHERE id = ?');
     $pc->execute([$policyId]);
     if (!$pc->fetch()) return ['ok' => false, 'error' => 'Unknown policy.'];
     if ($scopeType === 'global') {
         $scopeId = null;
         // MySQL treats each NULL scope_id as distinct, so uq_assign does NOT block duplicate
         // global rows — guard it in the app so a policy can't be assigned globally twice.
-        $dup = db()->prepare("SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global'");
+        $dup = tenant_prepare(db(), "SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global'");
         $dup->execute([$policyId]);
         if ($dup->fetch()) return ['ok' => false, 'error' => 'That policy is already assigned globally.'];
     } else {
@@ -335,7 +336,7 @@ function policy_admin_assign(int $policyId, string $scopeType, ?int $scopeId, in
             return ['ok' => false, 'error' => 'That scope does not exist.'];
         }
     }
-    db()->prepare('INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,1)')
+    tenant_prepare(db(), 'INSERT INTO policy_assignments (policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,1)')
         ->execute([$policyId, $scopeType, $scopeId, $priority]);
     policy_refresh_scope_etags($scopeType, $scopeId);
     return ['ok' => true];

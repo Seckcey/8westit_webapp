@@ -764,12 +764,18 @@ function compliance_gather_signals(PDO $pdo, int $clientId, array $agents, int $
 
         try {
             $ph = implode(',', array_fill(0, count($ids), '?'));
-            $st = $pdo->prepare(
+            $st = tenant_prepare(
+                $pdo,
                 "SELECT ad.status FROM alert_deliveries ad JOIN alerts a ON a.id = ad.alert_id
                   WHERE a.agent_id IN ($ph) AND ad.created_at >= ?"
             );
             $st->execute([...$ids, $fromUtc]);
             if ($st->fetchAll() !== []) $signals['alert_delivery'] = true;
+        } catch (TenantScopeMissing|TenantNotScoped $e) {
+            /* A tenancy refusal is NOT an honest blank. Blanked here it would print the
+               notification-delivery record as "not evidenced" inside a document a human reads AS
+               evidence — wrong, plausible and silent. Surface it instead. */
+            throw $e;
         } catch (Throwable $e) { /* honest blank */ }
     }
 

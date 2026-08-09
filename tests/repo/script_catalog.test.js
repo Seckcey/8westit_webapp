@@ -49,6 +49,21 @@ function stripPhpComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
 }
 
+/**
+ * Every SQL string the import machinery prepares.
+ *
+ * Matches BOTH shapes: a raw `$pdo->prepare('…')` and the Phase 7 tenancy-seam call
+ * `tenant_prepare($pdo, '…')`. `scripts` is a tenant-scoped table, so the import was routed through
+ * the seam on 2026-08-09 — and a pattern that only knew the raw shape would have found ZERO
+ * statements and silently vacated every invariant below it. Broadening what this FINDS never
+ * broadens what the callers ASSERT; each keeps its own `stmts.length >= 2` floor so a future rename
+ * that hides the statements again fails loudly instead of passing on an empty list.
+ */
+function preparedStatements(src) {
+  const re = /(?:->\s*prepare|\btenant_prepare)\s*\(\s*(?:\$\w+\s*,\s*)?(['"])([\s\S]*?)\1/g;
+  return [...src.matchAll(re)].map((x) => x[2]);
+}
+
 /** The lib code BELOW the catalog definition (helpers + import machinery). The PowerShell bodies inside
  *  mp_builtin_script_catalog() legitimately contain words like "jobs"; the boundary invariants apply to
  *  the machinery that touches the database. */
@@ -85,7 +100,7 @@ test('the catalog PHP test passes (CI must exercise the DB import section)', (t)
 
 test('every prepared statement targets ONLY the scripts table', () => {
   const m = machinery();
-  const stmts = [...m.matchAll(/->\s*prepare\s*\(\s*(['"])([\s\S]*?)\1/g)].map((x) => x[2]);
+  const stmts = preparedStatements(m);
   assert.ok(stmts.length >= 2, 'the import machinery must prepare its INSERT and UPDATE');
   for (const sql of stmts) {
     assert.match(sql, /^\s*(INSERT\s+INTO\s+scripts\b|UPDATE\s+scripts\b)/i,
@@ -115,7 +130,8 @@ test('the lib is pure except one parameterized-PDO import function', () => {
 
 test('imported provenance is pinned human-authored in the SQL itself', () => {
   const m = machinery();
-  const stmts = [...m.matchAll(/->\s*prepare\s*\(\s*(['"])([\s\S]*?)\1/g)].map((x) => x[2]);
+  const stmts = preparedStatements(m);
+  assert.ok(stmts.length >= 2, 'the provenance pins are vacuous unless both statements were found');
   for (const sql of stmts.filter((s) => /generated_by_ai/i.test(s))) {
     assert.match(sql, /generated_by_ai\s*(=\s*0|,)/i, 'generated_by_ai must be the literal 0');
     assert.match(sql, /ai_review_status\s*(=\s*\\?'none\\?'|,)/i, "ai_review_status must be the literal 'none'");

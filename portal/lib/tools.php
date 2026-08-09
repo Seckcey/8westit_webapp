@@ -17,6 +17,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/tenancy.php';        // Phase 7 / T-1: the scoping seam (tool_actions is scoped)
 require_once __DIR__ . '/realtime.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/job_dispatch.php';
@@ -53,14 +54,16 @@ function tool_requires_confirm(array $row): bool
 /** One raw catalog row (server-side only — INCLUDES payload_tmpl; never hand this to the browser). */
 function tool_get(string $id): ?array
 {
-    try { $st = db()->prepare('SELECT * FROM tool_actions WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    try { $st = tenant_prepare(db(), 'SELECT * FROM tool_actions WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such action"
     catch (Throwable $e) { return null; }
 }
 
 /** All catalog rows (admin view — includes disabled). Server-side only. */
 function tool_catalog_all(): array
 {
-    try { return db()->query('SELECT * FROM tool_actions ORDER BY tier, display_name')->fetchAll(); }
+    try { return tenant_query(db(), 'SELECT * FROM tool_actions ORDER BY tier, display_name')->fetchAll(); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // an empty catalog looks exactly like a real one
     catch (Throwable $e) { return []; }
 }
 
@@ -257,7 +260,20 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     if (tool_requires_confirm($row) && !$confirmed){ tool_audit_denied($uid, $actionId, $agentId, 'needs_confirm');     return ['ok' => false, 'error' => 'This action requires confirmation.', 'code' => 400]; }
 
     // Blast radius is always 1 in Tier A (single device); the endpoint passes a single agent id.
-    $agSt = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
+    //
+    // OWNERSHIP, not merely existence. Every gate above this line asks WHAT is being run and BY WHICH
+    // ROLE — none of them asks WHOSE MACHINE IT IS, and $agentId arrives straight from the request
+    // body. Under one tenant that is harmless. Under two it means an admin at one MSP can change one
+    // number in a form post and isolate — or LIFT containment on, mid-incident — a device belonging to
+    // another, which is more cross-tenant power than the deliberate break-glass grant (T-0 §2.2)
+    // allows anyone, since that grant is read-only and excludes remote action entirely.
+    //
+    // Routed through the seam via `clients`, so T-2's tenant predicate lands here with no further
+    // edit. The INNER join additionally fails closed for a device with no client row — correct for a
+    // destructive action, and consistent with the founder ruling (T-0 §10.3) that a device is never
+    // customer-less. Measured on production 2026-08-09: zero agents have a null client_id, so this
+    // changes no behaviour today.
+    $agSt = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
     $agSt->execute([$agentId]);
     if (!$agSt->fetch())                           { tool_audit_denied($uid, $actionId, $agentId, 'unknown_device'); return ['ok' => false, 'error' => 'Device not found.', 'code' => 404]; }
 
@@ -270,7 +286,9 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     if ($reqCap !== null) {
         $capSet = [];
         try {
-            $cSt = db()->prepare('SELECT capabilities_json FROM agents WHERE id=?');
+            // Second read of the same request-supplied id — scoped like the first, so the two can
+            // never disagree about whose device this is.
+            $cSt = tenant_prepare(db(), 'SELECT a.capabilities_json FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=?');
             $cSt->execute([$agentId]);
             $capSet = mp_capabilities_from_stored($cSt->fetchColumn());
         } catch (Throwable $e) { $capSet = []; }
@@ -376,6 +394,7 @@ function tool_close_expired_invocations(int $agentId): void
 /** Admin: enable/disable a seeded action. Returns bool ok. */
 function tool_set_enabled(string $id, bool $on): bool
 {
-    try { db()->prepare('UPDATE tool_actions SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); return true; }
+    try { tenant_prepare(db(), 'UPDATE tool_actions SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); return true; }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // else the toggle audits a write that never happened
     catch (Throwable $e) { return false; }
 }

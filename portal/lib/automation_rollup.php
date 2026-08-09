@@ -19,6 +19,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/automation_approval.php';
+require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-1: the scoping seam
 
 /* ── PURE roll-up over injected data (no DB). ──────────────────────────────────────────────────────── */
 
@@ -105,11 +106,16 @@ function automation_rollup_load(): ?array
 {
     try {
         $pdo = db();
-        $scripts    = $pdo->query('SELECT * FROM scripts')->fetchAll();
-        $schedules  = $pdo->query('SELECT * FROM script_schedules')->fetchAll();
-        $automations = $pdo->query('SELECT * FROM automations')->fetchAll();
+        $scripts    = tenant_query($pdo, 'SELECT * FROM scripts')->fetchAll();
+        $schedules  = tenant_query($pdo, 'SELECT * FROM script_schedules')->fetchAll();
+        $automations = tenant_query($pdo, 'SELECT * FROM automations')->fetchAll();
         // Only what the state layer needs — never the operator note.
-        $decRows    = $pdo->query('SELECT id, subject_type, subject_id, fingerprint, decision FROM automation_approval_decisions ORDER BY id')->fetchAll();
+        $decRows    = tenant_query($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision FROM automation_approval_decisions ORDER BY id')->fetchAll();
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        // NOT a data-availability failure. Returning null here renders a plausible "approval coverage
+        // unavailable" panel with zero counts, HTTP 200 and no error — the silent wrong-but-plausible
+        // default the seam exists to prevent. Real driver failures still fail closed below.
+        throw $e;
     } catch (Throwable $e) {
         return null;   // fail closed — never a driver message
     }
