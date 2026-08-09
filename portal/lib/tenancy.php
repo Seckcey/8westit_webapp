@@ -397,20 +397,58 @@ class TenantResolverInvalid extends LogicException {}
  * must resolve a single presented credential to at most one `users` row; anything broader belongs
  * behind the seam, with a tenant.
  *
- *   login_email   — the typed login identity (founder ruling 2026-08-08: email IS the identity) and
- *                   the password-reset request address. Globally unique (uniq_users_email).
- *   user_id       — session rehydrate ($_SESSION['uid']) and the uid embedded in a signed
- *                   password-reset token. Primary key.
- *   suite_subject — 8 West ID SSO's immutable subject (`sub`). Globally unique
- *                   (uq_users_suite_subject).
+ *   login_email       — the typed login identity (founder ruling 2026-08-08: email IS the identity)
+ *                       and the password-reset request address. Globally unique (uniq_users_email).
+ *   user_id           — session rehydrate ($_SESSION['uid']) and the uid embedded in a signed
+ *                       password-reset token. Primary key.
+ *   suite_subject     — 8 West ID SSO's immutable subject (`sub`). Globally unique
+ *                       (uq_users_suite_subject).
+ *   enrollment_key    — T-4: a presented agent-enrollment key (globally unique, uq_enroll_key),
+ *                       active keys only. Resolves key → client → tenant in ONE statement, so an
+ *                       enrolling device's tenant derives from the key's customer, never from the
+ *                       request. Also serves the legacy installer download (same active-only match).
+ *   enrollment_key_id — T-4: the key row named by an ALREADY-VERIFIED share token / install ticket
+ *                       (Phase 1D immutable delivery). Primary key; is_active/expiry stay checked
+ *                       by id_row_is_valid() after the fetch, exactly as before T-4.
  */
 function tenant_resolvers(): array
 {
     return [
-        'login_email'   => "SELECT * FROM users WHERE email = ? AND email <> '' AND is_active = 1",
-        'user_id'       => 'SELECT * FROM users WHERE id = ? AND is_active = 1',
-        'suite_subject' => 'SELECT * FROM users WHERE suite_subject = ?',
+        'login_email'       => "SELECT * FROM users WHERE email = ? AND email <> '' AND is_active = 1",
+        'user_id'           => 'SELECT * FROM users WHERE id = ? AND is_active = 1',
+        'suite_subject'     => 'SELECT * FROM users WHERE suite_subject = ?',
+        'enrollment_key'    => 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.key_value = ? AND k.is_active = 1',
+        'enrollment_key_id' => 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.id = ?',
     ];
+}
+
+/**
+ * Decide whether a resolved enrollment credential admits a device, and to WHICH tenant. PURE.
+ *
+ * Founder ruling (2026-08-09, T-4): a device is never tenant-less, so an enrollment key with no
+ * customer must refuse — under T-2's DEFAULT it would silently mint a machine in tenant 1 that the
+ * fail-closed device pages cannot even display (the exact orphan the 2026-08-09 device-ownership
+ * note warned about). A non-active tenant refuses too, mirroring T-3's login door: suspended
+ * tenants keep their data, not their ability to grow their fleet.
+ *
+ * Returns ['ok'=>bool, 'reason'=>'ok'|'bad_key'|'key_without_client'|'tenant_unresolved'|
+ * 'tenant_not_active', 'tenant_id'=>?int]. The reason is for the AUDIT LOG; the outward response
+ * stays generic — an unauthenticated installer learns only "not accepted", never tenant state.
+ */
+function mp_enroll_tenant_gate(?array $row): array
+{
+    if ($row === null) return ['ok' => false, 'reason' => 'bad_key', 'tenant_id' => null];
+    if (!isset($row['client_id']) || $row['client_id'] === null || (int)$row['client_id'] <= 0) {
+        return ['ok' => false, 'reason' => 'key_without_client', 'tenant_id' => null];
+    }
+    $tid = $row['client_tenant_id'] ?? null;
+    if (!is_int($tid) && !(is_string($tid) && preg_match('/^\d+$/', $tid))) {
+        return ['ok' => false, 'reason' => 'tenant_unresolved', 'tenant_id' => null];
+    }
+    if ((string)($row['tenant_status'] ?? '') !== 'active') {
+        return ['ok' => false, 'reason' => 'tenant_not_active', 'tenant_id' => null];
+    }
+    return ['ok' => true, 'reason' => 'ok', 'tenant_id' => (int)$tid];
 }
 
 /**

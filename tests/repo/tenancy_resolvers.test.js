@@ -44,17 +44,39 @@ const SCAN_ROOTS = ['portal/lib', 'portal/public', 'portal/cron'];
  * THE PINNED REGISTRY. This is the complete set of pre-tenant reads the codebase is allowed to
  * hold. Changing tenancy.php's tenant_resolvers() without changing this constant — in the same
  * reviewed diff, with the reasoning in the PR — is a build failure, in both directions.
+ *
+ * T-4 (2026-08-09, founder-approved) added the two enrollment resolvers: the credential an
+ * installer presents (key value, or the key id recovered from a Phase 1D verified token) resolves
+ * key -> client -> tenant in one pinned statement, so an enrolling device's tenant derives from
+ * the key's customer and never from the request.
  */
 const EXPECTED_RESOLVERS = {
   login_email: "SELECT * FROM users WHERE email = ? AND email <> '' AND is_active = 1",
   user_id: 'SELECT * FROM users WHERE id = ? AND is_active = 1',
   suite_subject: 'SELECT * FROM users WHERE suite_subject = ?',
+  enrollment_key: 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.key_value = ? AND k.is_active = 1',
+  enrollment_key_id: 'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id, t.status AS tenant_status FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN tenants t ON t.id = c.tenant_id WHERE k.id = ?',
+};
+
+/**
+ * The complete table world each resolver may touch. A resolver that reaches any OTHER table —
+ * or a registry edit that widens one — fails the build until this map is deliberately updated.
+ */
+const EXPECTED_TABLES = {
+  login_email: ['users'],
+  user_id: ['users'],
+  suite_subject: ['users'],
+  enrollment_key: ['clients', 'enrollment_keys', 'tenants'],
+  enrollment_key_id: ['clients', 'enrollment_keys', 'tenants'],
 };
 
 /** Files allowed to CALL tenant_resolve_by(). The definition site is separate and always allowed. */
 const RESOLVER_CALLERS = new Set([
   'portal/lib/auth.php',
   'portal/public/password_reset.php',
+  'portal/public/api/enroll.php',
+  'portal/public/download.php',
+  'portal/public/mac-install.php',
 ]);
 
 /** Files allowed to call tenant_registry_lookup() (the tenants-table reader). */
@@ -114,15 +136,18 @@ test('the resolver registry is pinned verbatim — names and SQL', () => {
     + 'reviewed act — update EXPECTED_RESOLVERS in the same diff and say why in the PR.');
 });
 
-test('every registered statement is a single-credential read of users, with no take-first', () => {
-  for (const [name, sql] of Object.entries(resolversFromSeam())) {
+test('every registered statement is a single-credential read of exactly its pinned tables, with no take-first', () => {
+  const registry = resolversFromSeam();
+  assert.deepEqual(Object.keys(EXPECTED_TABLES).sort(), Object.keys(registry).sort(),
+    'every resolver must have a pinned table world in EXPECTED_TABLES — no unlisted resolver');
+  for (const [name, sql] of Object.entries(registry)) {
     assert.equal((sql.match(/\?/g) || []).length, 1,
       `resolver '${name}' must take exactly ONE credential placeholder — a second parameter is how `
       + 'a narrow lookup becomes a general query');
-    const tables = [...sql.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+`?([A-Za-z_][A-Za-z0-9_]*)`?/gi)]
-      .map((m) => m[1].toLowerCase());
-    assert.deepEqual(tables, ['users'],
-      `resolver '${name}' must read the users table and nothing else (found: ${tables.join(', ') || 'none'})`);
+    const tables = [...new Set([...sql.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+`?([A-Za-z_][A-Za-z0-9_]*)`?/gi)]
+      .map((m) => m[1].toLowerCase()))].sort();
+    assert.deepEqual(tables, EXPECTED_TABLES[name],
+      `resolver '${name}' must touch exactly its pinned tables (found: ${tables.join(', ') || 'none'})`);
     assert.ok(/^SELECT\b/i.test(sql), `resolver '${name}' must be a SELECT — resolvers never write`);
     assert.ok(!/\bLIMIT\b/i.test(sql),
       `resolver '${name}' must not carry a LIMIT: two matches is a HARD ERROR (mp_resolve_login_row), `
@@ -239,4 +264,55 @@ test('the SSO provisioning INSERT stamps the resolved tenant', () => {
     + 'explicitly, never lean on the column DEFAULT (which files everyone under 8 West)');
   assert.ok(cols.includes('suite_subject'),
     'the provisioning INSERT must still write the immutable subject at creation');
+});
+
+/* ── 4) T-4: enrollment derives, gates, and stamps the tenant. ─────────────────────────────────── */
+
+const ENROLL_CODE = stripComments(readN('portal/public/api/enroll.php'));
+const KEYS_PAGE = stripComments(readN('portal/public/enroll-keys.php'));
+
+test('enroll.php resolves the key, runs the tenant gate, and refuses before any write', () => {
+  assert.ok(ENROLL_CODE.includes("tenant_resolve_by('enrollment_key'"),
+    'enrollment must resolve the presented key through the registered resolver');
+  const gateIdx = ENROLL_CODE.indexOf('mp_enroll_tenant_gate(');
+  assert.ok(gateIdx >= 0, 'enrollment must run the pure tenant gate — a key with no customer, an '
+    + 'unresolvable tenant, or a non-active tenant refuses (a device is never tenant-less)');
+  const mismatchIdx = ENROLL_CODE.indexOf('tenant_mismatch');
+  const firstWrite = ENROLL_CODE.search(/UPDATE agents SET auth_token_hash|INSERT INTO agents/);
+  assert.ok(mismatchIdx >= 0, 'the cross-tenant re-enroll refusal (tenant_mismatch) must exist — '
+    + 'a key must never re-attach another tenant\'s device');
+  assert.ok(firstWrite >= 0 && gateIdx < firstWrite && mismatchIdx < firstWrite,
+    'both refusals must run BEFORE the first agents write — refusing after the write is not refusing');
+});
+
+test('the enrolling device is stamped and the writes run under the resolved tenant', () => {
+  const m = /INSERT INTO agents \(([^)]*)\)/.exec(ENROLL_CODE);
+  assert.ok(m, 'enroll.php must hold the agents INSERT');
+  const cols = m[1].split(',').map((c) => c.trim());
+  assert.ok(cols.includes('tenant_id') && cols.includes('client_id'),
+    'the agents INSERT decides which MSP owns the machine — tenant_id must be named explicitly '
+    + '(never the column DEFAULT), beside the key\'s client_id');
+  assert.ok(/tenant_scope\s*\(\s*\$tenantId/.test(ENROLL_CODE),
+    'the enrollment writes must run inside tenant_scope($tenantId, …), so audit() stamps the rows '
+    + 'and the unbind is structural');
+});
+
+test('the tenant gate exists in the seam with its full refusal vocabulary', () => {
+  const i = SEAM.indexOf('function mp_enroll_tenant_gate');
+  assert.ok(i >= 0, `${SEAM_FILE} must define mp_enroll_tenant_gate()`);
+  const next = SEAM.indexOf('\nfunction ', i + 1);
+  const fn = stripComments(next < 0 ? SEAM.slice(i) : SEAM.slice(i, next));
+  for (const reason of ['bad_key', 'key_without_client', 'tenant_unresolved', 'tenant_not_active']) {
+    assert.ok(fn.includes(`'${reason}'`),
+      `the gate must keep the '${reason}' refusal — each names a distinct failure in the audit log`);
+  }
+  assert.match(fn, /!== 'active'/, 'only an ACTIVE tenant may enroll new devices (the T-3 door, applied to the fleet)');
+});
+
+test('enrollment keys can no longer be minted without a client', () => {
+  assert.ok(KEYS_PAGE.includes('every enrollment key must belong to one'),
+    'enroll-keys.php must refuse creating a client-less key — the key\'s client is where an '
+    + 'enrolling device gets its owner and tenant');
+  assert.ok(!KEYS_PAGE.includes('Any / unassigned'),
+    'the "Any / unassigned" option must stay gone — offering it recreates the orphan-key path');
 });

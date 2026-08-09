@@ -19,6 +19,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // T-4: the enrollment-key resolvers
 enforce_https();
 
 /** 64-char placeholder — MUST match $placeholder in agent/build-templates.ps1 and
@@ -62,13 +63,9 @@ if ($deliveryCfg['mode'] === 'immutable') {
     $rowId  = id_verify_share_token($subkey, (string)($_GET['t'] ?? ''));
     if ($rowId === null) { $genericFail(); }
 
-    $stmt = db()->prepare(
-        'SELECT k.*, c.name AS client_name FROM enrollment_keys k
-           LEFT JOIN clients c ON c.id = k.client_id
-          WHERE k.id = ?'
-    );
-    $stmt->execute([$rowId]);
-    $dep = $stmt->fetch() ?: null;
+    // T-4: the registered resolver (key row named by the VERIFIED token). is_active/expiry stay
+    // checked by id_row_is_valid() after the fetch, exactly as before.
+    $dep = tenant_resolve_by('enrollment_key_id', $rowId);
     if (!id_row_is_valid($dep, time())) { $genericFail(); }
 
     // Issue a fresh short-lived install ticket ONLY after all deployment checks pass.
@@ -101,13 +98,8 @@ if (!preg_match('/^[a-f0-9]{64}$/', $key)) {
     exit('Invalid or missing download key.');
 }
 
-$stmt = db()->prepare(
-    'SELECT k.*, c.name AS client_name FROM enrollment_keys k
-       LEFT JOIN clients c ON c.id = k.client_id
-      WHERE k.key_value = ? AND k.is_active = 1'
-);
-$stmt->execute([$key]);
-$dep = $stmt->fetch();
+// T-4: the registered resolver (active keys only, same match as always).
+$dep = tenant_resolve_by('enrollment_key', $key);
 
 if (!$dep) { http_response_code(404); exit('This download link is not valid or has been disabled.'); }
 if (!empty($dep['expires_at']) && strtotime($dep['expires_at'] . ' UTC') < time()) {

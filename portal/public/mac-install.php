@@ -24,6 +24,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // T-4: the enrollment-key resolvers
 enforce_https();
 
 /** Generic, existence-hiding failure. Identical text for disabled/unknown/expired — never leaks state. */
@@ -55,13 +56,9 @@ if ($wantBin || $wantKey) {
     $rowId = id_verify_install_ticket($subkey, $ticket, time());
     if ($rowId === null) { mac_fail(404); }
 
-    $stmt = db()->prepare(
-        'SELECT k.*, c.name AS client_name FROM enrollment_keys k
-           LEFT JOIN clients c ON c.id = k.client_id
-          WHERE k.id = ?'
-    );
-    $stmt->execute([$rowId]);
-    $dep = $stmt->fetch() ?: null;
+    // T-4: the registered resolver (key row named by the VERIFIED ticket). is_active/expiry stay
+    // checked by id_row_is_valid() after the fetch, exactly as before.
+    $dep = tenant_resolve_by('enrollment_key_id', $rowId);
     if (!id_row_is_valid($dep, time())) { mac_fail(404); }
 
     if ($wantBin) {
@@ -97,13 +94,8 @@ if ($wantBin || $wantKey) {
 $rowId = id_verify_share_token($subkey, (string)($_GET['t'] ?? ''));
 if ($rowId === null) { mac_fail(404); }
 
-$stmt = db()->prepare(
-    'SELECT k.*, c.name AS client_name FROM enrollment_keys k
-       LEFT JOIN clients c ON c.id = k.client_id
-      WHERE k.id = ?'
-);
-$stmt->execute([$rowId]);
-$dep = $stmt->fetch() ?: null;
+// T-4: the registered resolver (share-token row id; validity checked after the fetch, as before).
+$dep = tenant_resolve_by('enrollment_key_id', $rowId);
 if (!id_row_is_valid($dep, time())) { mac_fail(404); }
 
 $ticket = id_make_install_ticket($subkey, (int)$dep['id'], $deliveryCfg['install_ticket_ttl_seconds'], time());
