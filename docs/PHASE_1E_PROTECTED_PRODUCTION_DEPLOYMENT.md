@@ -150,7 +150,23 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `85f9b274c612b55411147372a730d0988c77a556` (PR #280) advanced production on 2026-08-09 with the
+> `d902a4b1842cb2d54ffb9f25f8ed9641c71f7d36` (PRs #282 + #283 — the Phase 7 T-2 tenancy release)
+> advanced production on 2026-08-09. Read-only audit `31322244229` returned `AUDIT OK` from exact
+> baseline `85f9b274…`; protected deploy `31322321050` applied the pinned `phase7_t2_tenancy`
+> migration — the FIFTH catalog entry, and the first migration since 4A.8 to ship through the pinned
+> path rather than a founder SSH session — after a verified logical DB backup
+> (`milepost-dbbackup-20260809T155358Z-…sql`, 29,932,682 bytes, SHA-256 `e9176664…`), reported
+> `MIGRATION APPLIED` with the applier's full sixteen-table `schema_ok` acceptance (receipt
+> `milepost-migration-receipt-20260809T155358Z-…json`, `verification: ok`, checksum equal to the
+> repository-pinned executable-section digest), then `DEPLOY OK` with receiver backup
+> `milepost-backup-20260809T155406Z-…b9DGQM`. Server-side tooling was founder-installed to
+> `/srv/8west/apps/milepost/deploy/` immediately before the runs (replaced files in `.bak-20260809`,
+> every install SHA-256-verified byte-identical to the repository). `config.php` untouched; no
+> rollback. Verified by execution: `/login.php` HTTP 200 on the new schema (the request path that
+> reads the new `users.tenant_id` through `tenant_resolve()`), zero fatals in the application log.
+> **Next `expected_current_sha=d902a4b1842cb2d54ffb9f25f8ed9641c71f7d36`.**
+>
+> Superseded: `85f9b274c612b55411147372a730d0988c77a556` (PR #280) advanced production on 2026-08-09 with the
 > audited installer-evidence and Wake-on-LAN verdict paths made fail closed. Installer drift now uses
 > the same strict envelope and record validation as `installer_manifest`; malformed or duplicate
 > evidence cannot report healthy. A Wake is reported sent only when its job has status `done`, exit
@@ -163,9 +179,9 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `8698033975afc06553e9c989af988d700844c966201ff33c79b98484c5039cb9`; no rollback. Post-deploy
 > audit `31291093047` returned `AUDIT OK`: exact production state `85f9b274…`, zero changed/deleted
 > deployable files, and the same config hash. Public `/login.php` returned HTTP 200; `/logout.php`
-> followed two redirects and finished HTTP 200 at `https://id.8westit.com/login.php`. **The next
-> production deployment must therefore use
-> `expected_current_sha=85f9b274c612b55411147372a730d0988c77a556`.**
+> followed two redirects and finished HTTP 200 at `https://id.8westit.com/login.php`. (That "next
+> deployment" was the T-2 release above, which dispatched with exactly that expected_current value
+> and superseded it.)
 >
 > **Superseded — email-login identity and migration-order correction.**
 > `f9ce4cfa1505db9f10e91736cdfcb467f54d35b7` advanced production in protected deploy
