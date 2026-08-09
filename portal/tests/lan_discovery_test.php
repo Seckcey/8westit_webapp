@@ -286,25 +286,25 @@ $NOW = 1000000;
 t('no wake sent => no verdict', lan_wake_verdict(null, null, $NOW, 300)['state'] === 'none');
 
 // Came online AFTER the packet: that is the wake working.
-$woke = lan_wake_verdict($NOW - 120, $NOW - 60, $NOW, 300);
+$woke = lan_wake_verdict($NOW - 120, $NOW - 60, $NOW, 300, 'done', 0);
 t('checked in after the packet => woke', $woke['state'] === 'woke');
 t('woke reports how long it took', $woke['seconds'] === 60);
 
 // Still within the grace window and nothing yet: honest "waiting", not a failure.
-t('inside the grace window => waiting', lan_wake_verdict($NOW - 60, $NOW - 600, $NOW, 300)['state'] === 'waiting');
-t('never seen at all, inside grace => waiting', lan_wake_verdict($NOW - 60, null, $NOW, 300)['state'] === 'waiting');
+t('inside the grace window => waiting', lan_wake_verdict($NOW - 60, $NOW - 600, $NOW, 300, 'done', 0)['state'] === 'waiting');
+t('never seen at all, inside grace => waiting', lan_wake_verdict($NOW - 60, null, $NOW, 300, 'done', 0)['state'] === 'waiting');
 
 // Past the grace window with no check-in: say so, and say what to look at.
-$dead = lan_wake_verdict($NOW - 900, $NOW - 5000, $NOW, 300);
+$dead = lan_wake_verdict($NOW - 900, $NOW - 5000, $NOW, 300, 'done', 0);
 t('past the grace window => no response', $dead['state'] === 'no_response');
-t('never seen at all, past grace => no response', lan_wake_verdict($NOW - 900, null, $NOW, 300)['state'] === 'no_response');
+t('never seen at all, past grace => no response', lan_wake_verdict($NOW - 900, null, $NOW, 300, 'done', 0)['state'] === 'no_response');
 
 // A check-in from BEFORE the packet proves nothing — it is the stale timestamp that was already there.
 t('a check-in older than the packet is not a wake',
-    lan_wake_verdict($NOW - 120, $NOW - 300, $NOW, 300)['state'] === 'waiting');
+    lan_wake_verdict($NOW - 120, $NOW - 300, $NOW, 300, 'done', 0)['state'] === 'waiting');
 // Exactly at the boundary counts as woke (>= sent), not as a coincidence to discard.
 t('a check-in at the same second counts as woke',
-    lan_wake_verdict($NOW - 120, $NOW - 120, $NOW, 300)['state'] === 'woke');
+    lan_wake_verdict($NOW - 120, $NOW - 120, $NOW, 300, 'done', 0)['state'] === 'woke');
 
 /* ── A wake that was never SENT must never be reported as unanswered ────────────
  * The verdict was measured from the job's finished_at, falling back to the audit row's created_at
@@ -314,22 +314,30 @@ t('a check-in at the same second counts as woke',
  * remove, reintroduced one layer down. The job's STATUS decides whether a packet exists at all. */
 
 t('a queued job is not a sent packet',
-    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'queued')['state'] === 'not_sent');
+    lan_wake_verdict(null, null, $NOW, 300, 'queued', null)['state'] === 'not_sent');
 t('an errored job is not a sent packet',
-    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'error')['state'] === 'not_sent');
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'error', 1)['state'] === 'not_sent');
 t('an expired job is not a sent packet',
-    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'expired')['state'] === 'not_sent');
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'expired', null)['state'] === 'not_sent');
 t('a running job is not a sent packet yet',
-    lan_wake_verdict($NOW - 60, null, $NOW, 300, 'running')['state'] === 'not_sent');
-t('a done job IS a sent packet', lan_wake_verdict($NOW - 600, null, $NOW, 300, 'done')['state'] === 'no_response');
+    lan_wake_verdict(null, null, $NOW, 300, 'running', null)['state'] === 'not_sent');
+t('done plus exit zero plus a finish time IS a confirmed sent packet',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'done', 0)['state'] === 'no_response');
+t('done without a finish time is not a confirmed sent packet',
+    lan_wake_verdict(null, null, $NOW, 300, 'done', 0)['state'] === 'not_sent');
+t('done with a nonzero exit is not a confirmed sent packet',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'done', 1)['state'] === 'not_sent');
+t('done without a recorded exit is not a confirmed sent packet',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'done', null)['state'] === 'not_sent');
 t('not_sent wins even if the device happens to be online',
-    lan_wake_verdict($NOW - 600, $NOW - 10, $NOW, 300, 'queued')['state'] === 'not_sent');
-t('an omitted status keeps the old behaviour (callers that already know it was sent)',
-    lan_wake_verdict($NOW - 600, null, $NOW, 300)['state'] === 'no_response');
-t('no wake at all still reports nothing', lan_wake_verdict(null, null, $NOW, 300, 'queued')['state'] === 'none');
-$nsText = lan_wake_verdict_text(lan_wake_verdict($NOW - 600, null, $NOW, 300, 'queued'));
+    lan_wake_verdict($NOW - 600, $NOW - 10, $NOW, 300, 'queued', null)['state'] === 'not_sent');
+t('an omitted status fails closed instead of preserving the old false-sent behaviour',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300)['state'] === 'not_sent');
+t('a known queued wake with no finish time is not treated as no wake',
+    lan_wake_verdict(null, null, $NOW, 300, 'queued', null)['state'] === 'not_sent');
+$nsText = lan_wake_verdict_text(lan_wake_verdict(null, null, $NOW, 300, 'queued', null));
 t('the not_sent text does not claim a packet was sent', stripos($nsText, 'no response') === false);
-t('the not_sent text says the wake never left', stripos($nsText, 'never sent') !== false);
+t('the not_sent text says the send is unconfirmed', stripos($nsText, 'cannot confirm') !== false);
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

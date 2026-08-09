@@ -389,19 +389,25 @@ function lan_agent_mac(array $agentRow, $inventory): string
  * A check-in from BEFORE the packet proves nothing — it is the stale timestamp that was already
  * there — so only a check-in at or after the send counts.
  *
- * @param ?int $sentTs     unix ts the wake packet was sent, or null if none was
+ * @param ?int $sentTs     unix ts from the job's successful finished_at, or null if unconfirmed
  * @param ?int $lastSeenTs unix ts of the target's last check-in, or null if it has never checked in
  */
-function lan_wake_verdict(?int $sentTs, ?int $lastSeenTs, int $nowTs, int $graceSec, ?string $jobStatus = null): array
+function lan_wake_verdict(?int $sentTs, ?int $lastSeenTs, int $nowTs, int $graceSec,
+                          ?string $jobStatus = null, ?int $jobExitCode = null): array
 {
-    if ($sentTs === null) return ['state' => 'none', 'seconds' => null];
+    // No audit/job evidence at all means no wake to assess. Once a job is known, however, only a
+    // successful terminal result with exit code zero AND a valid finish time proves a packet was sent.
+    if ($sentTs === null && $jobStatus === null && $jobExitCode === null) {
+        return ['state' => 'none', 'seconds' => null];
+    }
 
-    // A packet only exists if the sending agent actually RAN the job. finished_at is NULL precisely
-    // when the job is still queued (the sender never claimed it) or errored, and the caller then
-    // falls back to the queue time — which described a packet that was never transmitted as
-    // "no response". Status decides whether there is anything to be unanswered.
-    if ($jobStatus !== null && $jobStatus !== 'done') {
-        return ['state' => 'not_sent', 'seconds' => $nowTs - $sentTs, 'job_status' => $jobStatus];
+    if ($jobStatus !== 'done' || $jobExitCode !== 0 || $sentTs === null) {
+        return [
+            'state' => 'not_sent',
+            'seconds' => null,
+            'job_status' => $jobStatus ?? 'unknown',
+            'exit_code' => $jobExitCode,
+        ];
     }
     if ($lastSeenTs !== null && $lastSeenTs >= $sentTs) {
         return ['state' => 'woke', 'seconds' => $lastSeenTs - $sentTs];
@@ -416,10 +422,13 @@ function lan_wake_verdict_text(array $verdict): string
     switch ($verdict['state']) {
         case 'not_sent':
             $st = (string)($verdict['job_status'] ?? '');
-            return 'The wake was never sent — it was queued ' . (int)round($verdict['seconds'] / 60)
-                 . ' minutes ago and the sending computer has not run it'
-                 . ($st !== '' && $st !== 'queued' ? ' (job ' . $st . ')' : '')
-                 . '. Nothing reached this computer, so its own wake settings are not the problem yet.';
+            $exit = $verdict['exit_code'] ?? null;
+            return 'Milepost cannot confirm that the wake was sent — the sending job did not finish '
+                 . 'successfully with a recorded finish time'
+                 . ($st !== '' ? ' (status ' . $st : '')
+                 . ($exit !== null ? ', exit ' . (int)$exit : '')
+                 . ($st !== '' ? ')' : '')
+                 . '. Do not troubleshoot this computer\'s wake settings until a successful send is recorded.';
         case 'woke':
             return 'Woke — this computer checked in ' . (int)$verdict['seconds'] . 's after the wake packet.';
         case 'waiting':

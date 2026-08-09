@@ -107,6 +107,30 @@ test('the page-head Wake button resolves the same way the handler does', () => {
     + `found ${uses} call site(s)`);
 });
 
+test('a Wake verdict requires a confirmed successful job finish', () => {
+  const i = LAN_CODE.indexOf('function lan_wake_verdict');
+  assert.ok(i > 0, 'lan_wake_verdict() must exist');
+  const body = LAN_CODE.slice(i, LAN_CODE.indexOf('\n}', i));
+  assert.match(body, /\$jobStatus\s*!==\s*'done'/,
+    'anything other than a done job must fail closed instead of describing a packet as sent');
+  assert.match(body, /\$jobExitCode\s*!==\s*0/,
+    'a nonzero or absent exit code must fail closed');
+  assert.match(body, /\$sentTs\s*===\s*null/,
+    'a missing or invalid finished_at timestamp must fail closed');
+
+  const verdictStart = AGENT_PAGE.indexOf("$wolVerdict = ['state' => 'none'");
+  assert.ok(verdictStart > 0, 'the device-page Wake verdict block must exist');
+  const verdictScope = AGENT_PAGE.slice(verdictStart);
+  assert.match(verdictScope, /SELECT status, exit_code, finished_at FROM jobs/,
+    'the device page must read all three pieces of successful-finish evidence');
+  assert.match(verdictScope, /\$sentTs\s*=\s*null/,
+    'the send time must start unconfirmed, never at the audit row queue time');
+  assert.ok(!/\$sentAt\s*=\s*\(string\)\$waRow\['created_at'\]/.test(verdictScope),
+    'the audit created_at queue time must never be reused as a packet send time');
+  assert.match(verdictScope, /lan_wake_verdict\([\s\S]*\$jobStatus,[\s\S]*\$jobExitCode/,
+    'the page must pass the successful-finish evidence into the verdict');
+});
+
 test('CI actually executes both LAN suites (not orphans)', () => {
   assert.match(CI, /php\s+portal\/tests\/lan_discovery_test\.php/,
     'ci.yml must run portal/tests/lan_discovery_test.php — a suite CI never invokes cannot fail');

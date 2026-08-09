@@ -191,13 +191,18 @@ $mkRecord = static function (string $variant, int $size, string $sha) {
 };
 $liteRec = $mkRecord('lite', 25, $goodSha);
 $fullRec = $mkRecord('full', 99, hash('sha256', 'full'));
+$evidenceOk = ['kind' => 'milepost-immutable-artifact-evidence', 'schemaVersion' => '1.0.0', 'artifacts' => [$liteRec, $fullRec]];
+t('a well-formed evidence envelope validates', id_validate_artifact_evidence($evidenceOk));
+t('an evidence envelope with the wrong kind is invalid',
+    !id_validate_artifact_evidence(array_merge($evidenceOk, ['kind' => 'wrong'])));
+t('an evidence envelope without a schema version is invalid',
+    !id_validate_artifact_evidence(['kind' => 'milepost-immutable-artifact-evidence', 'artifacts' => [$liteRec, $fullRec]]));
 t('a well-formed evidence record validates', id_validate_evidence_record($liteRec));
 t('record with wrong filename is invalid', !id_validate_evidence_record(array_merge($liteRec, ['filename' => 'evil.msi'])));
 t('record with zero size is invalid', !id_validate_evidence_record(array_merge($liteRec, ['sizeBytes' => 0])));
 t('record with non-int size is invalid', !id_validate_evidence_record(array_merge($liteRec, ['sizeBytes' => '25'])));
 t('record with uppercase sha is invalid', !id_validate_evidence_record(array_merge($liteRec, ['sha256' => strtoupper($goodSha)])));
 t('record missing signature is invalid', !id_validate_evidence_record(['variant' => 'lite', 'filename' => 'agent-template-lite.msi', 'sizeBytes' => 25, 'sha256' => $goodSha]));
-$evidenceOk = ['kind' => 'milepost-immutable-artifact-evidence', 'schemaVersion' => '1.0.0', 'artifacts' => [$liteRec, $fullRec]];
 t('lite record is selected', id_evidence_record_for_variant($evidenceOk, 'lite')['sizeBytes'] === 25);
 t('full record is selected', id_evidence_record_for_variant($evidenceOk, 'full')['sizeBytes'] === 99);
 t('duplicate variant records are rejected', id_evidence_record_for_variant(['artifacts' => [$liteRec, $liteRec]], 'lite') === null);
@@ -256,9 +261,9 @@ t('legacy 64-char placeholder length is preserved', strlen('8WESTIT-ENROLLKEY-PL
  * because the installers directory sits outside the deploy workflow — those files are placed by hand
  * and can drift apart silently. This is the comparison that would have caught it in minutes. */
 
-$EV = ['artifacts' => [
-    ['variant' => 'full', 'filename' => 'agent-template-full.msi', 'sizeBytes' => 100, 'sha256' => str_repeat('a', 64)],
-    ['variant' => 'lite', 'filename' => 'agent-template-lite.msi', 'sizeBytes' => 50,  'sha256' => str_repeat('b', 64)],
+$EV = ['kind' => 'milepost-immutable-artifact-evidence', 'schemaVersion' => '1.0.0', 'artifacts' => [
+    $mkRecord('full', 100, str_repeat('a', 64)),
+    $mkRecord('lite', 50, str_repeat('b', 64)),
 ]];
 $PINS   = ['full' => str_repeat('a', 64), 'lite' => str_repeat('b', 64)];
 $ACTUAL = [
@@ -286,9 +291,11 @@ t('only the disagreeing variant is reported', count($f2) === 1 && $f2[0]['varian
 t('a missing artifact is reported', in_array('artifact_missing',
     array_column(id_drift_findings($EV, $PINS, ['lite' => $ACTUAL['lite']]), 'kind'), true));
 t('a missing evidence record is reported', in_array('evidence_missing',
-    array_column(id_drift_findings(['artifacts' => []], $PINS, $ACTUAL), 'kind'), true));
+    array_column(id_drift_findings(array_merge($EV, ['artifacts' => []]), $PINS, $ACTUAL), 'kind'), true));
 t('an unreadable evidence file is reported, not skipped',
     count(id_drift_findings([], $PINS, $ACTUAL)) > 0);
+t('an envelope installer_manifest would reject cannot report healthy',
+    id_drift_findings(array_merge($EV, ['kind' => 'wrong']), $PINS, $ACTUAL) !== []);
 // A missing pin is NOT drift: agent_update may legitimately not pin a variant.
 t('an absent config pin is not drift', id_drift_findings($EV, [], $ACTUAL) === []);
 
@@ -306,22 +313,38 @@ t('only the blank one is reported',
 
 // (2) Two records for one variant is an ambiguous evidence file. Taking the first silently blesses
 //     whichever happens to be first; the honest answer is to refuse to interpret it.
-$dupeEv = ['artifacts' => array_merge($EV['artifacts'],
-    [['variant' => 'full', 'filename' => 'x.msi', 'sizeBytes' => 1, 'sha256' => str_repeat('f', 64)]])];
+$dupeEv = array_merge($EV, ['artifacts' => array_merge($EV['artifacts'],
+    [$mkRecord('full', 1, str_repeat('f', 64))])]);
 t('a duplicate evidence record for one variant is drift',
     in_array('evidence_ambiguous', array_column(id_drift_findings($dupeEv, $PINS, $ACTUAL), 'kind'), true));
 
-// (3) A malformed record must not emit a PHP warning into the log while it reports.
-$malformed = ['artifacts' => [
+// (3) A malformed record must not emit a PHP warning into the log while it reports, and even a
+//     record whose filename/size/SHA happen to match must fail the same strict validation as the
+//     live manifest endpoint (signature evidence, integer size, lowercase SHA).
+$malformed = array_merge($EV, ['artifacts' => [
     ['variant' => 'full', 'filename' => 'agent-template-full.msi', 'sizeBytes' => 100],   // no sha256
     $EV['artifacts'][1],
-]];
+]]);
 $warned = false;
 set_error_handler(function () use (&$warned) { $warned = true; return true; });
 $mf = id_drift_findings($malformed, $PINS, $ACTUAL);
 restore_error_handler();
 t('a record missing sha256 is reported', $mf !== []);
 t('and it does so without raising a PHP warning', $warned === false);
+$missingSignature = array_merge($EV, ['artifacts' => [
+    ['variant' => 'full', 'filename' => 'agent-template-full.msi', 'sizeBytes' => 100, 'sha256' => str_repeat('a', 64)],
+    $EV['artifacts'][1],
+]]);
+t('matching filename/size/sha without signature evidence cannot report healthy',
+    in_array('evidence_malformed', array_column(id_drift_findings($missingSignature, $PINS, $ACTUAL), 'kind'), true));
+$stringSize = $EV;
+$stringSize['artifacts'][0]['sizeBytes'] = '100';
+t('a type-coerced size that installer_manifest refuses cannot report healthy',
+    in_array('evidence_malformed', array_column(id_drift_findings($stringSize, $PINS, $ACTUAL), 'kind'), true));
+$uppercaseSha = $EV;
+$uppercaseSha['artifacts'][0]['sha256'] = strtoupper($uppercaseSha['artifacts'][0]['sha256']);
+t('an uppercase SHA that installer_manifest refuses cannot report healthy',
+    in_array('evidence_malformed', array_column(id_drift_findings($uppercaseSha, $PINS, $ACTUAL), 'kind'), true));
 t('size disagreement alone is drift', in_array('evidence_mismatch', array_column(
     id_drift_findings($EV, $PINS, array_merge($ACTUAL, ['lite' => ['filename' => 'agent-template-lite.msi', 'bytes' => 51, 'sha256' => str_repeat('b', 64)]])),
     'kind'), true));

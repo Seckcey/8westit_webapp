@@ -450,26 +450,31 @@ if (lan_enabled()) {
     $wa->execute(['%for_agent#' . $id . ' %']);
     $waRow = $wa->fetch();
     if ($waRow) {
-        $sentAt = (string)$waRow['created_at'];   // when it was QUEUED — not when it was sent
-        $jobStatus = null;
+        // An audit row proves only that a wake was QUEUED. A packet is considered sent only when the
+        // linked job has a successful result, exit code zero, and a parseable finished_at.
+        $sentTs = null;
+        $jobStatus = 'unknown';
+        $jobExitCode = null;
         if (preg_match('/job#(\d+)/', (string)$waRow['detail'], $jm)) {
-            $jf = db()->prepare('SELECT status, finished_at FROM jobs WHERE id = ?');
+            $jf = db()->prepare('SELECT status, exit_code, finished_at FROM jobs WHERE id = ?');
             $jf->execute([(int)$jm[1]]);
             $jrow = $jf->fetch();
             if ($jrow) {
                 $jobStatus = (string)$jrow['status'];
-                // finished_at is NULL exactly when the job is still queued or errored, so without the
-                // status this fell back to the QUEUE time and reported "no response" for a packet that
-                // was never transmitted.
-                if (!empty($jrow['finished_at'])) $sentAt = (string)$jrow['finished_at'];
+                $jobExitCode = $jrow['exit_code'] !== null ? (int)$jrow['exit_code'] : null;
+                if (!empty($jrow['finished_at'])) {
+                    $parsed = strtotime((string)$jrow['finished_at'] . ' UTC');
+                    if ($parsed !== false) $sentTs = $parsed;
+                }
             }
         }
         $wolVerdict = lan_wake_verdict(
-            strtotime($sentAt . ' UTC') ?: null,
+            $sentTs,
             !empty($agent['last_seen_at']) ? (strtotime($agent['last_seen_at'] . ' UTC') ?: null) : null,
             time(),
             300,
-            $jobStatus
+            $jobStatus,
+            $jobExitCode
         );
     }
 }

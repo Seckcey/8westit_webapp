@@ -171,6 +171,17 @@ test('immutable delivery consumes the RELEASE evidence record (not the policy-on
   assert.ok(/readfile\(/.test(read(ARTIFACT_EP)), 'the artifact endpoint must stream verbatim via readfile');
 });
 
+test('the drift monitor accepts only evidence the live manifest would accept', () => {
+  const lib = read(LIB);
+  const i = lib.indexOf('function id_drift_findings');
+  assert.ok(i > 0, 'id_drift_findings() must exist');
+  const body = lib.slice(i, lib.indexOf('\n}', i));
+  assert.match(body, /id_validate_artifact_evidence\s*\(/,
+    'the drift monitor must reuse the live manifest envelope validator');
+  assert.match(body, /id_validate_evidence_record\s*\(/,
+    'the drift monitor must reuse the live manifest record validator so type-invalid or signature-less evidence cannot look healthy');
+});
+
 test('the CMD renderer is NON-cumulative (independent chunks, exit-code propagation)', () => {
   const lib = read(LIB);
   const i = lib.indexOf('function id_render_bootstrap_cmd');
