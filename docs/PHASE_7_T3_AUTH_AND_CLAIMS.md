@@ -196,7 +196,19 @@ tenant claim), and download.php / mac-install.php (enrollment credential resolut
 
 The claims contract records `8west:tenant` as a **production FACT** (§2, verified 2026-07-31;
 re-verified "always-present" 2026-08-01), and the T-2 migration verified the `'8west'` staff slug
-against the ewid source on 2026-08-10. What remains is an **operational eyeball of the live
-issuer** — the confirmation prompt for the id.8westit.com side is in the PR/handover notes. If the
-live token ever carries a different staff slug, T-3 fails closed (`tenant_unknown`) and the repair
-is a one-row UPDATE to Milepost's `tenants.slug`, exactly as the migration header planned.
+against the ewid source on 2026-08-10. The remaining operational eyeball of the live issuer was
+**CONFIRMED 2026-08-09 by the id.8westit.com side (no changes made)**: a fresh production-signed
+JWT decodes with `8west:tenant` present as the string `8west` (signature verified, TTL 28800,
+token fingerprint prefix `211eed8b58443af5`); the live issuer has one JWT issuance path and always
+supplies the claim; Milepost's registry row is `slug=8west, name=8 West IT, status=active` — an
+exact match, no whitespace or case difference; and the producer rules hold on the live producer
+(zero slug-format violations, DB-enforced uniqueness, customer creation lowercases slugs and
+rejects `8west`/`internal`, no deployed path renames or recycles slugs). If a future token ever
+carries a different staff slug, T-3 fails closed (`tenant_unknown`) and the repair is a one-row
+UPDATE to Milepost's `tenants.slug`, exactly as the migration header planned.
+
+**Deployed 2026-08-09** as production SHA `a87a8384b248201c5ff36ec1b037762b9ec4193c` (merge of PR
+#285): audit `31329626163` `AUDIT OK`, protected deploy `31329849825` `DEPLOY OK`, verified by
+execution (login + reset pages 200; a deliberate failed login exercised the `login_email` resolver
+against the production database with a clean refusal and zero fatals). Evidence detail lives in
+the roadmap's Phase 1E row.
