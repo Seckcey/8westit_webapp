@@ -38,7 +38,7 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 | T-0 decisions | done |
 | T-1 scoping seam | done (stage-2 batch 4, 2026-08-09: ledger 26/96 → 16/76) |
 | **T-2 schema** | **done — APPLIED TO PRODUCTION 2026-08-09** by the protected mechanism (founder-authorized "apply T-2"; audit `31322244229`, deploy `31322321050`, verified DB backup first, migration receipt `verification: ok`, sixteen-table `schema_ok`, login verified live on the new schema). The `tenants` registry exists with the 8 West house tenant; every scoped table carries `tenant_id`; all rows resolve to tenant 1. |
-| T-3 auth + claims | **done — implemented 2026-08-09** (PR pending merge): the `8west:tenant` slug claim resolves against the `tenants` registry with a seven-reason fail-closed deny vocabulary; SSO provisioning stamps the resolved tenant; login/reset/rehydrate run through the pinned resolver registry (`tenant_resolve_by`, guard: `tests/repo/tenancy_resolvers.test.js`, proven non-vacuous); all 18 blocker-1 catches re-throw; ledgers seam 16/76 → 13/60, writes 16/24 → 2/2. Record: [`docs/PHASE_7_T3_AUTH_AND_CLAIMS.md`](docs/PHASE_7_T3_AUTH_AND_CLAIMS.md) |
+| T-3 auth + claims | **done — implemented 2026-08-09** (PR #285 pending merge): the `8west:tenant` slug claim resolves against the `tenants` registry with a seven-reason fail-closed deny vocabulary; SSO provisioning stamps the resolved tenant; login/reset/rehydrate run through the pinned resolver registry (`tenant_resolve_by`, guard: `tests/repo/tenancy_resolvers.test.js`, proven non-vacuous); all 18 blocker-1 catches re-throw; ledgers seam 16/76 → 13/60, writes 16/24 → 3/3 (the third survivor is the script_save guard collision below). Record: [`docs/PHASE_7_T3_AUTH_AND_CLAIMS.md`](docs/PHASE_7_T3_AUTH_AND_CLAIMS.md) |
 | T-4 enrollment/installer scoping | not started |
 | T-5 real-time routing | not started |
 | T-6 tenant lifecycle + billing | not started |
@@ -149,6 +149,13 @@ Nothing below is blocked on engineering.
   client-dashboard files on the premise that they exist only on a branch. They were merged long ago,
   so the guard now permanently blocks editing live production code — the exact failure it was written
   to prevent. Retire it or re-scope it; deliberately left rather than decided unilaterally.
+- **A second guard collision, found by T-3 (2026-08-09).** `script_save()`'s INSERT must carry
+  `tenant_id` under ruling R2, but the function sits inside Phase 4A.2's `ENGINE_FROZEN` hash pin,
+  and the Phase 4A.4 meta-guard pins `ENGINE_FROZEN` itself byte-identical to origin/main — so ANY
+  re-pin structurally fails PR CI, making the R2 stamp impossible to land through the normal path.
+  T-3 stamped it, hit the meta-guard, and deliberately reverted rather than edit a safety guard
+  unilaterally; the site stays honestly on the write ledger (3/3). Needs a ruling on how
+  `ENGINE_FROZEN` may ever be amended (the same shape as the stale-guard item above).
 - **`users.suite_subject` has no migration receipt.** The column exists in production and no record
   of how or when it was applied was found. Needs confirming and backfilling into the record.
 - **Two agent kill-switches** were turned on during Phase 6 (`vuln`, `compliance`) and remain the only

@@ -114,31 +114,41 @@ alert delivery would silently stop. (`alerts.php:668`'s `catch (PDOException)` n
 tenancy exception is not a PDOException.) Save-path catches that would newly swallow a
 `tenant_require()` refusal (`automation_save`, `schedule_save`) got the same re-throw.
 
-### 1.6 The write-guard ledger: 16 files / 24 unstamped INSERTs → 2 / 2
+### 1.6 The write-guard ledger: 16 files / 24 unstamped INSERTs → 3 / 3
 
-22 of the 24 ledgered debts are cleared: **20 INSERT sites now name `tenant_id`**, and **2 were
+21 of the 24 ledgered debts are cleared: **19 INSERT sites now name `tenant_id`**, and **2 were
 dead tolerance-fork variants that no longer exist** (auth.php's pre-`suite_subject` provisioning
 INSERT, collapsed with that fork's removal, and users.php's pre-email add-user INSERT, which now
 refuses with the migration-needed message instead of writing an unstampable row).
 
-The 20 stamped sites:
+The 19 stamped sites:
 
-- **18 session-derivable sites** stamp the acting operator's tenant via `tenant_require()`:
+- **17 session-derivable sites** stamp the acting operator's tenant via `tenant_require()`:
   ai.php (1), alerts.php (`alert_rule_save` ×2), automation.php (1), automation_approval.php (1),
-  policy_admin.php (×2), scripts.php (×2), script_catalog.php (1), alerts_action.php (1),
-  clients.php (1), deploy.php (1), patches_action.php (×3), software.php (1), users.php (1).
-  `mp_catalog_import()` takes the tenant as an explicit parameter (the page passes
-  `tenant_require()`), preserving that file's no-require hermetic design; an imported catalog
-  script is stamped as the importing tenant's own row — the same copy-on-import rule the community
-  library will use.
+  policy_admin.php (×2), scripts.php (`schedule_save`, 1), script_catalog.php (1),
+  alerts_action.php (1), clients.php (1), deploy.php (1), patches_action.php (×3), software.php
+  (1), users.php (1). `mp_catalog_import()` takes the tenant as an explicit parameter (the page
+  passes `tenant_require()`), preserving that file's no-require hermetic design; an imported
+  catalog script is stamped as the importing tenant's own row — the same copy-on-import rule the
+  community library will use.
 - **setup.php** (1) stamps the explicit bootstrap constant.
 - **SSO provisioning** (1) stamps the claim-resolved tenant (§1.1).
 
-The two that remain are honestly blocked, not forgotten: `alerts.php` (`alert_enqueue`'s
-`alert_deliveries` INSERT) and `svc_notify.php` (the `svc_outbox` INSERT) are reached from cron and
-the svc ingest channel with no session and no bound tenant — their value must be **derived from
-data lineage** (alert → agent → client → tenant), which belongs with the cron per-tenant loop
-(blocker 2) / the service-channel tenant claim (blocker 3).
+The three that remain are honestly blocked, not forgotten:
+
+- `alerts.php` (`alert_enqueue`'s `alert_deliveries` INSERT) and `svc_notify.php` (the
+  `svc_outbox` INSERT) are reached from cron and the svc ingest channel with no session and no
+  bound tenant — their value must be **derived from data lineage** (alert → agent → client →
+  tenant), which belongs with the cron per-tenant loop (blocker 2) / the service-channel tenant
+  claim (blocker 3).
+- `scripts.php` (`script_save`'s `scripts` INSERT) is session-derivable and **was stamped during
+  this sprint, then deliberately reverted**: `script_save` sits inside the Phase 4A.2
+  `ENGINE_FROZEN` hash pin, and the Phase 4A.4 meta-guard
+  (`phase4a4_automation_approval.test.js` §10) pins `ENGINE_FROZEN` itself **byte-identical to
+  origin/main** — so any re-pin, however reviewed, structurally fails PR CI. Two founder-approved
+  rules collide there (R2's stamp-every-INSERT vs the 4A.4 freeze-of-the-freeze), and resolving a
+  guard collision is a founder decision, not something a tenancy batch may settle by editing a
+  safety meta-guard. Recorded in NEXT.md's founder-decision list.
 
 Two small user-facing corrections rode along, both named as T-3 debt by the T-2 migration header:
 users.php's duplicate-key message now says "That username or email is already in use" (it blamed
@@ -162,7 +172,7 @@ tenant claim), and download.php / mac-install.php (enrollment credential resolut
   through stub PDOs — single row, none, two-is-error, unknown-name refusal before the driver —
   slug validation, registry lookup).
 - `node --test tests/repo/tenancy_seam.test.js tenancy_write_scoping.test.js
-  tenancy_resolvers.test.js` — **32 pass**, ledgers re-pinned at 13/60 and 2/2.
+  tenancy_resolvers.test.js` — **32 pass**, ledgers re-pinned at 13/60 and 3/3.
 - The resolver guard's non-vacuity drill: three mutations, three failures, restored green (§1.3).
 - Every CI-listed hermetic PHP suite run locally: all pass (script_signal_test's local
   "Configuration missing" exit reproduces identically on unmodified `main` — a local-environment
