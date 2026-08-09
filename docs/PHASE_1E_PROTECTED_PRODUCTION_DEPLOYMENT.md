@@ -149,17 +149,41 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The tenancy
-> binding slice `c555093cdd36137f8ef9d17b262b0d83553422e8` (PR #277 — `tenant_bind()`/`tenant_scope()`,
-> the six bearer-token agent endpoints binding from the authenticated device, and two holes closed in
-> the tenancy guard itself: `portal/cron` had never been scanned at all, and the fail-closed
-> assertions were reading a different function than the one that enforces them) advanced production on
-> 2026-08-09 at 00:11Z: read-only audit `AUDIT OK`, then protected deployment `DEPLOY OK`, receiver
-> backup `20260809T001105Z`, `migration=none`, `config.php` untouched, no rollback. **Verified by
-> EXECUTION**, per the standing lesson: all four online agents checked in within seconds of the deploy
-> through the now-binding heartbeat path — the highest-volume route in the product — with zero PHP
-> fatals and zero logged tenancy refusals. **The next production deployment must therefore use
-> `expected_current_sha=c555093cdd36137f8ef9d17b262b0d83553422e8`.**
+> **Current accepted production (verified by the protected workflow's own gates).**
+> `85f9b274c612b55411147372a730d0988c77a556` (PR #280) advanced production on 2026-08-09 with the
+> audited installer-evidence and Wake-on-LAN verdict paths made fail closed. Installer drift now uses
+> the same strict envelope and record validation as `installer_manifest`; malformed or duplicate
+> evidence cannot report healthy. A Wake is reported sent only when its job has status `done`, exit
+> code 0, and a valid `finished_at`, so queued, failed, and unclaimed jobs cannot become “packet sent,
+> no response.” Read-only audit `31291016741` returned `AUDIT OK` from exact baseline
+> `f9ce4cfa1505db9f10e91736cdfcb467f54d35b7`; protected deploy `31291052428` returned `DEPLOY OK`
+> with exactly three deployable files changed. Receiver backup:
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260809T024728Z-85f9b274c612b55411147372a730d0988c77a556.sWD3Rm`.
+> This deploy used `migration=none`; `config.php` remained untouched at SHA-256
+> `8698033975afc06553e9c989af988d700844c966201ff33c79b98484c5039cb9`; no rollback. Post-deploy
+> audit `31291093047` returned `AUDIT OK`: exact production state `85f9b274…`, zero changed/deleted
+> deployable files, and the same config hash. Public `/login.php` returned HTTP 200; `/logout.php`
+> followed two redirects and finished HTTP 200 at `https://id.8westit.com/login.php`. **The next
+> production deployment must therefore use
+> `expected_current_sha=85f9b274c612b55411147372a730d0988c77a556`.**
+>
+> **Superseded — email-login identity and migration-order correction.**
+> `f9ce4cfa1505db9f10e91736cdfcb467f54d35b7` advanced production in protected deploy
+> `31290372685`, after the email-login schema migration had been applied in corrected order following
+> a users-table backup (6 rows unchanged, 2 blank emails became `NULL`, unique index present). The
+> protected deploy itself used `migration=none`.
+>
+> **Superseded — first installer/WoL audit slice.**
+> `e6b4a842ba9532982fe8e7daa4ee8b9137b089ca` (PR #278) reached production in protected deploy
+> `31289677639` before adversarial review found that strict evidence validation was not shared
+> consistently and that a Wake verdict still lacked confirmed-success requirements. PR #280 closed
+> those two gaps.
+>
+> **Superseded — tenancy binding slice.**
+> `c555093cdd36137f8ef9d17b262b0d83553422e8` (PR #277) advanced production on 2026-08-09 at 00:11Z:
+> read-only audit `AUDIT OK`, then protected deployment `DEPLOY OK`, receiver backup
+> `20260809T001105Z`, `migration=none`, `config.php` untouched, no rollback. All four online agents
+> checked in through the binding heartbeat path with zero PHP fatals and zero logged tenancy refusals.
 >
 > **SIX deployments on 2026-08-08 went unrecorded here while they happened** — PRs #268, #270, #271,
 > #272, #274 and #276. `CURRENT_PRODUCTION_SHA` sat at `4d56a594…` while production moved five times
