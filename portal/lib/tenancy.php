@@ -64,6 +64,16 @@ final class MpTenantBinding
  *     the join. A second `tenant_id` on those would be a copy of the parent's value that can
  *     disagree with it — two sources of truth, which is the bug, not the fix.
  *
+ *     TWO EXCEPTIONS TO THAT ARGUMENT carry a tenant_id COLUMN since T-2 (founder rulings R3/R6,
+ *     2026-08-09) while staying OUT of this list: `agents`, because a device's owner must be
+ *     re-assignable and must survive the client row it would otherwise inherit through
+ *     (fk_agents_client is ON DELETE SET NULL — the parent can vanish), and `audit_log`, because it
+ *     demonstrably cannot inherit at all (measured: 8,048 of 9,904 production rows carry neither
+ *     user_id nor agent_id; audit() stamps the value at write time instead). They stay out of this
+ *     list for now because listing a table here extends the closed world to every raw read of it in
+ *     the tree — that re-baselining belongs to the slice that migrates those READ paths, not to the
+ *     schema change that added the columns.
+ *
  * `scripts` and `tool_actions` are shared catalogues with tenant-owned rows (T-0 §3.4): a NULL
  * tenant means "ships with the product", a value means "owned by that tenant". They are listed here
  * because reading them still requires knowing who is asking.

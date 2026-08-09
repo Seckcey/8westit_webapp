@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Milepost deploy — MIGRATION confirmation-phrase gate (Phase 4A.4 / 4A.8). The migration apply mode
+# Milepost deploy — MIGRATION confirmation-phrase gate (Phase 4A.4 / 4A.8 / 6.1c / 7 T-2). The migration apply mode
 # requires an exact phrase that is DISTINCT from the code-deployment phrase AND distinct per pinned
 # migration, so a deploy confirmation can never trigger a migration and one migration's phrase can never
 # confirm another. Migration audit (plan-only) needs no phrase. Both values arrive via the environment and
@@ -23,6 +23,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     phase6_1c_jobs_enum)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION'"; exit 1; }
+      ;;
+    phase7_t2_tenancy)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

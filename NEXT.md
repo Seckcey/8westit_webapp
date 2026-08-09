@@ -36,7 +36,7 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 |---|---|
 | T-0 decisions | done |
 | T-1 scoping seam | done (stage-2 batch 4, 2026-08-09: ledger 26/96 → 16/76) |
-| **T-2 schema** | **not started** — `tenants` table, `tenant_id` on 12 tables, backfill to tenant 1 |
+| **T-2 schema** | **built 2026-08-10, awaiting the founder-dispatched apply** — the migration (`tenants` table + `tenant_id` on 16 tables + backfill to tenant 1), its protected-catalog fifth entry, its bespoke applier, the R2 write guard, and audit stamping are all on the T-2 branch with green guards. **Applying it to the live database is a separate, founder-dispatched protected run** (workflow: `deploy` + migration `phase7_t2_tenancy` + its exact confirmation phrase) — the artifact existing is not authorization to apply it. First run must install the new applier beside the runner on the server. |
 | T-3 auth + claims | not started |
 | T-4 enrollment/installer scoping | not started |
 | T-5 real-time routing | not started |
