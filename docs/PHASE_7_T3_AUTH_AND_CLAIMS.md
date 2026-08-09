@@ -212,3 +212,18 @@ UPDATE to Milepost's `tenants.slug`, exactly as the migration header planned.
 execution (login + reset pages 200; a deliberate failed login exercised the `login_email` resolver
 against the production database with a clean refusal and zero fatals). Evidence detail lives in
 the roadmap's Phase 1E row.
+
+## 5. Follow-up (2026-08-09, founder-ruled): the guard collision is resolved
+
+The founder ruled on the §1.6 `script_save` collision the same day ("do what you think is best…
+It sounds like we can remove one of the guards"). What was removed is **one assertion, not a
+guard**: the Phase 4A.4 meta-check that byte-pinned the entire `ENGINE_FROZEN` table against
+origin/main — a one-time fact about the 4A.4 sprint stated as a permanent rule, which made every
+future *reviewed* re-pin structurally impossible through a PR (the same sprint-relative-fact
+pathology that test had already corrected in itself once before, per its own comments). Everything
+with teeth survives: the 4A.2 per-function hash freeze still fails the build on any engine-code
+change until it is deliberately re-pinned with a written justification in the same diff — which is
+the review process, working. With the path unblocked, `script_save`'s INSERT was re-stamped
+(`tenant_id` via `tenant_require()`; the function's activation/dispatch semantics byte-identical),
+its hash re-pinned with the justification recorded at the pin, and the write ledger closed to its
+true floor: **2 files / 2 INSERTs**, both lineage-blocked (alerts.php / svc_notify.php).

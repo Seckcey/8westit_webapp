@@ -462,7 +462,14 @@ const ENGINE_FROZEN = {
     schedule_is_due: '9e65b8e4237ece35c63b267506fcb575a05cae938dbc0e887e3cd2b701e8159d',
     schedule_scope_agents: 'cd889b0c5f3c80538a3fa1abfd5339a6b680bddc2a978ae5b5af68070c9d1c09',
     script_run_on_agent: 'dc8d957a384da349b6bf2c7d2402adb09f9d2c8377ac305682fd3877736e6df5',
-    script_save: '86d17fdb2e225d7d9121ba77415bf3fb6ec28149636b5493445b6a25538ef902',
+    // Re-pinned 2026-08-09 (Phase 7 / T-3 follow-up, founder-approved): the create-branch INSERT
+    // now names tenant_id and binds tenant_require() (founder ruling R2 — an unstamped INSERT is a
+    // silent cross-tenant write once a second MSP exists). That is the WHOLE diff to this function;
+    // reviewed against the containment contract before re-pinning: the AI-metadata defaults, the
+    // update-path column set, the PDOException mapping, and every matching/dispatch semantic are
+    // byte-identical. (The 4A.4 meta-guard that once byte-pinned this whole table against main was
+    // retired by the same founder ruling — see phase4a4_automation_approval.test.js §10.)
+    script_save: '1b9a5b396fdac3bdfb1bab09d81db1f206c6a1c71e53d4ced28f229212d4c843',
     schedules_list: 'cefba64af826ff896040324f45723c13e62480f635ac8b517342f91f91bff00f',
     schedule_delete: 'f172721f60351309b41ebf0f42fe772183e9c3a086a2af30d6abcc017e8c2a70',
   },

@@ -60,29 +60,24 @@ const EXEMPT = new Set([SEAM_FILE]);
 
 /**
  * MIGRATION LEDGER — files holding an INSERT against a tenant-scoped table that does not name
- * `tenant_id`. Frozen at 16 files / 24 INSERTs on 2026-08-09 alongside the T-2 schema; T-3 cleared
- * 21 of the 24 the same day (session-derivable sites via tenant_require(), setup.php from the
- * explicit bootstrap constant, SSO provisioning from the resolved `8west:tenant` claim, and two
- * dead pre-migration INSERT variants removed outright).
+ * `tenant_id`. Frozen at 16 files / 24 INSERTs on 2026-08-09 alongside the T-2 schema; T-3 and its
+ * follow-up cleared 22 of the 24 the same day (session-derivable sites via tenant_require() —
+ * script_save's landing once the founder retired the 4A.4 freeze-of-the-freeze that had blocked
+ * its re-pin — setup.php from the explicit bootstrap constant, SSO provisioning from the resolved
+ * `8west:tenant` claim, and two dead pre-migration INSERT variants removed outright).
  *
  * NOT THE SAME LIST as tenancy_seam.test.js's ledger. That one lists files whose SQL bypasses the
  * seam (reads included, cron-heavy); this one lists files whose WRITES are unstamped. Paying off
  * one does not pay off the other: routing an INSERT through tenant_query() clears the seam ledger
  * and changes NOTHING here.
  *
- * THE THREE THAT REMAIN are each blocked by something REAL, not by neglect:
- *   - portal/lib/alerts.php — the alert_enqueue() INSERT into alert_deliveries, and
+ * THE TWO THAT REMAIN have no session and no bound tenant on some of their call paths (cron and
+ * the svc ingest channel), so their tenant must be derived from DATA LINEAGE (alert → agent →
+ * client → tenant), which lands with the cron per-tenant loop / service-channel tenant claim —
+ * NOT by guessing here:
+ *   - portal/lib/alerts.php — the alert_enqueue() INSERT into alert_deliveries;
  *   - portal/lib/svc_notify.php — the svc_outbox INSERT (whose catch(Throwable) → error_log now
- *     re-throws tenancy refusals, so a missed stamp can no longer fail silently):
- *     both are reached from cron and the svc ingest channel with no session and no bound tenant,
- *     so their tenant must be derived from DATA LINEAGE (alert → agent → client → tenant), which
- *     lands with the cron per-tenant loop / service-channel tenant claim — NOT by guessing here;
- *   - portal/lib/scripts.php — script_save()'s INSERT is session-derivable and WAS stamped during
- *     T-3, then reverted: script_save is inside the Phase 4A.2 ENGINE_FROZEN hash pin, and the
- *     Phase 4A.4 meta-guard (phase4a4_automation_approval.test.js §10) pins ENGINE_FROZEN itself
- *     byte-identical to origin/main — so ANY re-pin structurally fails PR CI. Resolving that
- *     guard collision is a founder decision (recorded in NEXT.md), not something a tenancy batch
- *     may decide by editing a safety meta-guard.
+ *     re-throws tenancy refusals, so a missed stamp can no longer fail silently).
  * (portal/public/api/enroll.php stays outside this guard's reach only because `agents` is not in
  * the seam's scoped world today; it enters automatically the moment tenant_scoped_tables() gains
  * it, which is the point of reading that list rather than copying it.)
@@ -91,12 +86,11 @@ const EXEMPT = new Set([SEAM_FILE]);
  */
 const LEDGER = [
   'portal/lib/alerts.php',
-  'portal/lib/scripts.php',
   'portal/lib/svc_notify.php',
 ];
 
 /** Total unstamped scoped INSERTs across the ledger. It must never rise. */
-const LEDGER_TOTAL_UNSTAMPED = 3;
+const LEDGER_TOTAL_UNSTAMPED = 2;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

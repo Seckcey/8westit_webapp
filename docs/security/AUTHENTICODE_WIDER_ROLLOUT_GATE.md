@@ -156,6 +156,17 @@ narrow, and it **ends at the first non-8-West endpoint.**
 
 ## 4. Open questions — the founder (Frankie) must decide before wider rollout
 
+> **FOUNDER RULING (Frankie, 2026-08-09): the gate REMAINS CLOSED, with its opening condition now
+> decided.** The gate opens only after the Phase 7 **T-SR adversarial leak drills pass**, and then
+> expands **client-by-client, each expansion founder-approved** — never a fleet-wide unlock. The
+> existing dogfood/canary endpoints (which include managed client machines enrolled under the
+> pre-gate canary base, e.g. RPM) remain the only permitted install base until then. D8 (signing
+> the PowerShell scripts the agent executes) is **deferred**, flagged for revisit. Context note:
+> most of the D1–D7 procurement questions below were overtaken by events — production signing has
+> been LIVE since 2026-07-19 via Azure Trusted Signing (HSM-held key, `CN=8 West Ventures, LLC`)
+> per the Phase 1D/1E records — so this ruling is the decision the section still genuinely needed:
+> who may receive the agent, and when. The rows below are preserved as written for history.
+
 *(Post-v1.0 governance, 2026-07-21: these decisions are Frankie's alone; Mary is no longer a required
 approver. The section originally required both founders — preserved in the history above.)*
 
