@@ -781,7 +781,18 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live (current production: `927d3296d89c2c40dd071d5795299c2773f332ff`, the Phase 7 T-4
+are live (current production: `463aee10784bafb5a473b8c1c6425b2ecb2c02dd`, the Phase 7 T-5
+real-time + service-channel scoping release (PR #291), deployed 2026-08-09 after audit
+`31337747385` `AUDIT OK`, protected deploy `31337804458` `DEPLOY OK`, backup `20260809T214924Z`
+(receipt beside it); `migration=none`, `config.php` untouched, no rollback; verified by EXECUTION —
+`deploy-state/current.sha` reads the new SHA on the host, presence flowed through the NEW
+claim-gated `metrics_snapshot` from the still-old RT container within seconds (4 agents online,
+`last_seen_at` 8 s fresh, `agent_metric_samples` 0 s behind), the edited `agent_live.php` and two
+svc endpoints answered clean 401 refusals (no 500s), and the Apache error log carried zero
+`MP_SVC_TENANT_DENY`/`MP_TENANCY_REFUSED` lines and zero fatals. ⚠️ Standing operator follow-up:
+the production RT container still runs pre-T-5 code — redeploy it (portal-first order is already
+satisfied) before any pool flip; see NEXT.md and the T-5 doc §3/§8. The prior accepted production
+`927d3296d89c2c40dd071d5795299c2773f332ff`, the Phase 7 T-4
 enrollment-scoping release (PR #289), deployed 2026-08-09 after audit `31333094533` `AUDIT OK`,
 protected deploy `31333124959` `DEPLOY OK`, backup `20260809T200046Z`; the prior accepted
 production `1ac0920e787d829997b940f6427028c7f4c85b1b`, the T-3 follow-up
