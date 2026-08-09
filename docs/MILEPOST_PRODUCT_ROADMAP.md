@@ -789,9 +789,10 @@ real-time + service-channel scoping release (PR #291), deployed 2026-08-09 after
 claim-gated `metrics_snapshot` from the still-old RT container within seconds (4 agents online,
 `last_seen_at` 8 s fresh, `agent_metric_samples` 0 s behind), the edited `agent_live.php` and two
 svc endpoints answered clean 401 refusals (no 500s), and the Apache error log carried zero
-`MP_SVC_TENANT_DENY`/`MP_TENANCY_REFUSED` lines and zero fatals. ⚠️ Standing operator follow-up:
-the production RT container still runs pre-T-5 code — redeploy it (portal-first order is already
-satisfied) before any pool flip; see NEXT.md and the T-5 doc §3/§8. The prior accepted production
+`MP_SVC_TENANT_DENY`/`MP_TENANCY_REFUSED` lines and zero fatals. The RT container was redeployed
+with the T-5 backend the same evening (~22:07Z, founder-executed, portal-first order held) and
+proven live by the wrong-tenant presence probe reading offline — RT deployment record §0.6; the
+remaining query-signing tail is tracked in NEXT.md. The prior accepted production
 `927d3296d89c2c40dd071d5795299c2773f332ff`, the Phase 7 T-4
 enrollment-scoping release (PR #289), deployed 2026-08-09 after audit `31333094533` `AUDIT OK`,
 protected deploy `31333124959` `DEPLOY OK`, backup `20260809T200046Z`; the prior accepted
