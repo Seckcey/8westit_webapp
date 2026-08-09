@@ -392,9 +392,17 @@ function lan_agent_mac(array $agentRow, $inventory): string
  * @param ?int $sentTs     unix ts the wake packet was sent, or null if none was
  * @param ?int $lastSeenTs unix ts of the target's last check-in, or null if it has never checked in
  */
-function lan_wake_verdict(?int $sentTs, ?int $lastSeenTs, int $nowTs, int $graceSec): array
+function lan_wake_verdict(?int $sentTs, ?int $lastSeenTs, int $nowTs, int $graceSec, ?string $jobStatus = null): array
 {
     if ($sentTs === null) return ['state' => 'none', 'seconds' => null];
+
+    // A packet only exists if the sending agent actually RAN the job. finished_at is NULL precisely
+    // when the job is still queued (the sender never claimed it) or errored, and the caller then
+    // falls back to the queue time — which described a packet that was never transmitted as
+    // "no response". Status decides whether there is anything to be unanswered.
+    if ($jobStatus !== null && $jobStatus !== 'done') {
+        return ['state' => 'not_sent', 'seconds' => $nowTs - $sentTs, 'job_status' => $jobStatus];
+    }
     if ($lastSeenTs !== null && $lastSeenTs >= $sentTs) {
         return ['state' => 'woke', 'seconds' => $lastSeenTs - $sentTs];
     }
@@ -406,6 +414,12 @@ function lan_wake_verdict(?int $sentTs, ?int $lastSeenTs, int $nowTs, int $grace
 function lan_wake_verdict_text(array $verdict): string
 {
     switch ($verdict['state']) {
+        case 'not_sent':
+            $st = (string)($verdict['job_status'] ?? '');
+            return 'The wake was never sent — it was queued ' . (int)round($verdict['seconds'] / 60)
+                 . ' minutes ago and the sending computer has not run it'
+                 . ($st !== '' && $st !== 'queued' ? ' (job ' . $st . ')' : '')
+                 . '. Nothing reached this computer, so its own wake settings are not the problem yet.';
         case 'woke':
             return 'Woke — this computer checked in ' . (int)$verdict['seconds'] . 's after the wake packet.';
         case 'waiting':

@@ -149,7 +149,27 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).** The central-ID logout
+> **Current accepted production (verified by the protected workflow's own gates).** The tenancy
+> binding slice `c555093cdd36137f8ef9d17b262b0d83553422e8` (PR #277 — `tenant_bind()`/`tenant_scope()`,
+> the six bearer-token agent endpoints binding from the authenticated device, and two holes closed in
+> the tenancy guard itself: `portal/cron` had never been scanned at all, and the fail-closed
+> assertions were reading a different function than the one that enforces them) advanced production on
+> 2026-08-09 at 00:11Z: read-only audit `AUDIT OK`, then protected deployment `DEPLOY OK`, receiver
+> backup `20260809T001105Z`, `migration=none`, `config.php` untouched, no rollback. **Verified by
+> EXECUTION**, per the standing lesson: all four online agents checked in within seconds of the deploy
+> through the now-binding heartbeat path — the highest-volume route in the product — with zero PHP
+> fatals and zero logged tenancy refusals. **The next production deployment must therefore use
+> `expected_current_sha=c555093cdd36137f8ef9d17b262b0d83553422e8`.**
+>
+> **SIX deployments on 2026-08-08 went unrecorded here while they happened** — PRs #268, #270, #271,
+> #272, #274 and #276. `CURRENT_PRODUCTION_SHA` sat at `4d56a594…` while production moved five times
+> past it. **This is the second time in one day that the recorded SHA fell behind the running server**,
+> the first having been corrected that morning; it recurred because every deploy was validated against
+> the HOST (`deploy-state/current.sha`) rather than against this document, so nothing ever failed. The
+> guard cannot catch it — it checks that the documents agree with the repo constant, not that either
+> agrees with production. Each of those six is preserved below and in the roadmap's Phase 1E row.
+>
+> **Superseded — the central-ID logout
 > release `4d56a5944b0ea78e71914ce6e80aff0c425b907b` (PR #268) advanced production on 2026-08-08 at
 > 20:13Z: read-only audit `31276310455` reported `AUDIT OK: live deployable tree matches expected_current
 > baseline`, then protected deployment run `31276354147` reported `DEPLOY OK`. Receiver backup
@@ -159,9 +179,8 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > unauthenticated request to `/logout.php` followed two redirects to `https://id.8westit.com/login.php`
 > and finished HTTP 200. **Repository `main` has since advanced to
 > `feb72a1df330d0200757f85b5a75911a30d1a3c7` through PRs #270–#273; those tenancy and Westy changes
-> are merged but were not part of this production deployment and must not be described as live. The next production
-> deployment must therefore use
-> `expected_current_sha=4d56a5944b0ea78e71914ce6e80aff0c425b907b`.**
+> are merged but were not part of THAT production deployment. (They have since been deployed — see the
+> current entry above.)**
 >
 > **Superseded — the Wake-on-LAN resolution fix** `1cc9ced618aaf5db1f867c3173250ffdbed1a4d3`
 > (PR #264) advanced production on 2026-08-08 at 14:57Z: read-only audit `31263172477` `AUDIT OK`,

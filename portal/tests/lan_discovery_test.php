@@ -306,5 +306,30 @@ t('a check-in older than the packet is not a wake',
 t('a check-in at the same second counts as woke',
     lan_wake_verdict($NOW - 120, $NOW - 120, $NOW, 300)['state'] === 'woke');
 
+/* ── A wake that was never SENT must never be reported as unanswered ────────────
+ * The verdict was measured from the job's finished_at, falling back to the audit row's created_at
+ * when that was NULL. But finished_at is NULL precisely when the job is still QUEUED (the sending
+ * agent never claimed it) or ERRORED — so a packet that was never transmitted was described as
+ * "No response N minutes after the wake packet". That is the same dishonesty this feature exists to
+ * remove, reintroduced one layer down. The job's STATUS decides whether a packet exists at all. */
+
+t('a queued job is not a sent packet',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'queued')['state'] === 'not_sent');
+t('an errored job is not a sent packet',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'error')['state'] === 'not_sent');
+t('an expired job is not a sent packet',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300, 'expired')['state'] === 'not_sent');
+t('a running job is not a sent packet yet',
+    lan_wake_verdict($NOW - 60, null, $NOW, 300, 'running')['state'] === 'not_sent');
+t('a done job IS a sent packet', lan_wake_verdict($NOW - 600, null, $NOW, 300, 'done')['state'] === 'no_response');
+t('not_sent wins even if the device happens to be online',
+    lan_wake_verdict($NOW - 600, $NOW - 10, $NOW, 300, 'queued')['state'] === 'not_sent');
+t('an omitted status keeps the old behaviour (callers that already know it was sent)',
+    lan_wake_verdict($NOW - 600, null, $NOW, 300)['state'] === 'no_response');
+t('no wake at all still reports nothing', lan_wake_verdict(null, null, $NOW, 300, 'queued')['state'] === 'none');
+$nsText = lan_wake_verdict_text(lan_wake_verdict($NOW - 600, null, $NOW, 300, 'queued'));
+t('the not_sent text does not claim a packet was sent', stripos($nsText, 'no response') === false);
+t('the not_sent text says the wake never left', stripos($nsText, 'never sent') !== false);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

@@ -291,6 +291,37 @@ t('an unreadable evidence file is reported, not skipped',
     count(id_drift_findings([], $PINS, $ACTUAL)) > 0);
 // A missing pin is NOT drift: agent_update may legitimately not pin a variant.
 t('an absent config pin is not drift', id_drift_findings($EV, [], $ACTUAL) === []);
+
+/* Three ways this reported HEALTHY when it should not have, found by running adversarial inputs
+ * through it after another reviewer flagged that "evidence can falsely report healthy". */
+
+// (1) A pin that EXISTS but is blank is a BROKEN pin, not "no pin". A half-edited config during a
+//     release is exactly when this check should be loudest — self-update is failing hash checks.
+t('a present-but-blank pin is drift, not "no pin"',
+    in_array('pin_blank', array_column(id_drift_findings($EV, ['full' => '', 'lite' => $PINS['lite']], $ACTUAL), 'kind'), true));
+t('a whitespace-only pin is drift too',
+    in_array('pin_blank', array_column(id_drift_findings($EV, ['full' => "  \t ", 'lite' => $PINS['lite']], $ACTUAL), 'kind'), true));
+t('only the blank one is reported',
+    count(id_drift_findings($EV, ['full' => '', 'lite' => $PINS['lite']], $ACTUAL)) === 1);
+
+// (2) Two records for one variant is an ambiguous evidence file. Taking the first silently blesses
+//     whichever happens to be first; the honest answer is to refuse to interpret it.
+$dupeEv = ['artifacts' => array_merge($EV['artifacts'],
+    [['variant' => 'full', 'filename' => 'x.msi', 'sizeBytes' => 1, 'sha256' => str_repeat('f', 64)]])];
+t('a duplicate evidence record for one variant is drift',
+    in_array('evidence_ambiguous', array_column(id_drift_findings($dupeEv, $PINS, $ACTUAL), 'kind'), true));
+
+// (3) A malformed record must not emit a PHP warning into the log while it reports.
+$malformed = ['artifacts' => [
+    ['variant' => 'full', 'filename' => 'agent-template-full.msi', 'sizeBytes' => 100],   // no sha256
+    $EV['artifacts'][1],
+]];
+$warned = false;
+set_error_handler(function () use (&$warned) { $warned = true; return true; });
+$mf = id_drift_findings($malformed, $PINS, $ACTUAL);
+restore_error_handler();
+t('a record missing sha256 is reported', $mf !== []);
+t('and it does so without raising a PHP warning', $warned === false);
 t('size disagreement alone is drift', in_array('evidence_mismatch', array_column(
     id_drift_findings($EV, $PINS, array_merge($ACTUAL, ['lite' => ['filename' => 'agent-template-lite.msi', 'bytes' => 51, 'sha256' => str_repeat('b', 64)]])),
     'kind'), true));

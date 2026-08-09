@@ -28,10 +28,16 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '4d56a5944b0ea78e71914ce6e80aff0c425b907b';
+const CURRENT_PRODUCTION_SHA = 'c555093cdd36137f8ef9d17b262b0d83553422e8';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '43f20abb89f82dad0aca3d75d6262669419df8f3',  // PR #276 LAN fixes + installer drift check + automation findings (2026-08-08)
+  'ae9a5c78c7d6b4b5b21fd7b5aff712130e1953f0',  // PR #274 stale slice guards retired + tenancy batch 3 (2026-08-08)
+  '66d42c6bf6c4a5d88cab4196d8fbcc54109c4aca',  // PR #272 tenant_prepare + tenancy batch 2 (2026-08-08)
+  'd7d564c4e33e931adaffac8e55ee2d3b9e1ec0f2',  // PR #271 tenancy guard blind spots + batch 1 (2026-08-08)
+  '4d56a5944b0ea78e71914ce6e80aff0c425b907b',  // PR #268 central-ID logout (2026-08-08)
+  '99f317f3096e2fff061b897c5a403f09d564ffae',  // PR #270 tenancy seam, T-1 stage 1 (2026-08-08)
   '1cc9ced618aaf5db1f867c3173250ffdbed1a4d3',  // PR #264 Wake-on-LAN resolution fix + repaired LAN test coverage (deployed 2026-08-08, audit 31263172477, deploy 31263231821)
   '41fef3aee45d3ef5943f327757f8f2d5ab2281f0',  // PR #263 suite-wide MFA authentication evidence (deployed 2026-08-08, runs 31253849934/31253876204 — recorded retroactively 2026-08-08: this deploy was live but never written down, so the repo constant sat two deploys behind reality)
   '587e14e97d33eae4796d51c4df54917a9e3a9c43',  // PR #258 device-page scroll + Westy chat persistence (deployed 2026-08-08, run 31248590067)
