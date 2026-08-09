@@ -31,7 +31,7 @@ if ($client === null) render_client_unavailable($user);
 
 $groups = client_dashboard_group_agents(client_dashboard_find_agents(db(), $clientId), $clientId);
 $agentIds = client_dashboard_agent_ids($groups);
-$live = rt_enabled() ? rt_presence($agentIds) : [];
+$live = rt_enabled() ? rt_presence($agentIds, tenant_effective()) : [];
 $patchFleet = patch_fleet($clientId);
 $patchActive = !empty($patchFleet);
 

@@ -13,7 +13,7 @@ $rows = db()->query('SELECT id, last_seen_at, heartbeat_secs, last_user, public_
 // real-time backend is disabled / unreachable / times out, and we fall back to agent_is_online.
 // (Per-machine cpu/mem live on the agent detail page; the list intentionally stays lean.)
 $allIds = array_map(static fn($r) => (int)$r['id'], $rows);
-$live = rt_enabled() ? rt_presence($allIds) : [];
+$live = rt_enabled() ? rt_presence($allIds, tenant_effective()) : [];
 
 $out = [];
 foreach ($rows as $r) {

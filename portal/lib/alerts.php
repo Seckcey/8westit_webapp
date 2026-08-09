@@ -353,16 +353,34 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
     $now = gmdate('Y-m-d H:i:s');
     $status = $suppressReason !== null ? 'skipped' : 'pending';
     $err    = $suppressReason !== null ? mb_substr($suppressReason, 0, 255) : '';
-    $ins = $pdo->prepare(
-        "INSERT INTO alert_deliveries (alert_id, event, channel, target, status, last_error, next_try_at)
-         VALUES (?,?,?,?,?,?,?)"
+
+    // Phase 7 / T-5: the delivery row's tenant is DERIVED FROM DATA LINEAGE — the alert's device's
+    // owner (alert → agents.tenant_id, the R3 authoritative column) — never from the bound/session
+    // tenant: this function runs from cron (no session; under the future per-tenant loop the bound
+    // tenant is whoever the loop is visiting, the exact cross-tenant stamp T-1's correction named)
+    // and from the svc ingest path alike, and lineage is correct from all of them. One indexed read
+    // inside the function covers every caller uniformly and cannot be fooled by a wrong
+    // caller-supplied value. No lineage (alert vanished mid-flight) refuses as a tenancy error,
+    // which every caller's blocker-1 carve-out re-throws rather than swallows.
+    $tq = $pdo->prepare('SELECT ag.tenant_id FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?');
+    $tq->execute([$alertId]);
+    $tenantId = $tq->fetchColumn();
+    if ($tenantId === false || (int)$tenantId <= 0) {
+        throw new TenantScopeMissing('alert_enqueue: no device lineage for alert ' . $alertId);
+    }
+    $tenantId = (int)$tenantId;
+
+    $ins = tenant_prepare($pdo,
+        "INSERT INTO alert_deliveries (tenant_id, alert_id, event, channel, target, status, last_error, next_try_at)
+         VALUES (?,?,?,?,?,?,?,?)",
+        $tenantId
     );
     // Email — one row addressed to all recipients (empty list => in-app only, no email row).
     $to = (isset($a['email_to']) && is_array($a['email_to']))
         ? array_values(array_filter(array_map('trim', $a['email_to']), 'strlen')) : [];
     $to = array_values(array_unique(array_merge($to, array_filter(array_map('trim', $extraEmailTo), 'strlen'))));
     if ($to) {
-        $ins->execute([$alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $status, $err, $now]);
+        $ins->execute([$tenantId, $alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $status, $err, $now]);
     }
     // Webhooks — one row per configured target (Slack/Discord/Telegram/generic).
     $webhooks = (isset($a['webhooks']) && is_array($a['webhooks'])) ? $a['webhooks'] : [];
@@ -370,7 +388,7 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
         if (!is_array($w)) continue;
         $target = webhook_target_string($w);
         if ($target === '') continue;
-        $ins->execute([$alertId, $event, 'webhook', mb_substr($target, 0, 255), $status, $err, $now]);
+        $ins->execute([$tenantId, $alertId, $event, 'webhook', mb_substr($target, 0, 255), $status, $err, $now]);
     }
 }
 

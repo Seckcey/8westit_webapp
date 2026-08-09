@@ -16,6 +16,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/jobs.php';
+require_once __DIR__ . '/../../../lib/tenancy.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -38,10 +39,18 @@ if (!in_array($jobType, ['powershell', 'cmd', 'restart', 'message'], true)) {
 }
 if ($jobType === 'restart') $payload = '';
 
-// Validate the agent exists and is active (the backend trusts us as source of truth).
-$chk = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
+// Validate the agent exists and is active (the backend trusts us as source of truth), then
+// T-5: derive its tenant from OUR row, cross-check the channel's claim, bind before minting.
+$chk = db()->prepare('SELECT id, tenant_id FROM agents WHERE id=? AND is_archived=0');
 $chk->execute([$agentId]);
-if (!$chk->fetch()) json_err('Unknown agent', 404);
+$agRow = $chk->fetch() ?: null;
+if (!$agRow) json_err('Unknown agent', 404);
+$gate = mp_svc_tenant_gate($agRow, $in['tenant_id'] ?? null, tenant_mode());
+if (!$gate['ok']) {
+    audit(null, $agentId, 'svc_tenant_deny', 'endpoint=job_create reason=' . $gate['reason']);
+    json_err('Not accepted', 403);
+}
+tenant_bind($gate['tenant_id']);
 
 if ($dispatch === 'realtime') {
     $status = 'running';

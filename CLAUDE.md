@@ -291,11 +291,15 @@ auto-rollback) is the ONLY production deploy path; no schema, agent, or installe
 activation are approved by this gate; a deploy still needs founder approval (Frankie — post-v1.0
 governance; the two-prompt routine applies).
 
-Two compromised secrets remain **unresolved — do not mark either resolved without evidence:** `service_secret`
-(blocked on identifying/authorizing the realtime host) and the production database credential (deliberately
-**not** rotated on the retired HostGator host — it was `localhost`-only and is **replaced by a newly created
-credential at EC2 cutover, never copied**; any DB-credential change must be coordinated with Mission Control).
-Scope, blockers and evidence:
+Both incident secrets are **RESOLVED with evidence (2026-07-20, founder-authorized)** — the paragraph that
+previously stood here predated the resolution and was corrected 2026-08-09. `service_secret` was rotated for
+real: the RT host was identified (Linode `173.255.206.232`, distinct from Mission Control), a portal-first
+hard cutover to a fresh secret executed, both sides fingerprint-verified, no post-cutover 401s, live
+telemetry resumed ([`docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md`](docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md)
+§6-outcome — that runbook remains the standing procedure for any future rotation, which still needs
+founder authorization). The production database credential was **replaced by a newly created credential at
+EC2 cutover, never copied** (the retired HostGator value was `localhost`-only and died with that host; any
+DB-credential change must be coordinated with Mission Control). Scope, history and evidence:
 [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md),
 [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md),
 [`docs/deployment/EC2_MIGRATION_INVENTORY.md`](docs/deployment/EC2_MIGRATION_INVENTORY.md),

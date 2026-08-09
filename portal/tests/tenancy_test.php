@@ -286,6 +286,51 @@ $setCfg('tenancy', ['mode' => 'pool']);
 $threwPool = false;
 try { tenant_of_agent(['id' => 4, 'client_id' => 2]); } catch (TenantScopeMissing $e) { $threwPool = true; }
 t('pool mode: device->tenant refuses rather than guessing', $threwPool === true);
+
+/* Phase 7 / T-5: the pool branch is now REAL — it reads the row's own tenant_id (ruling R3), and
+ * still refuses when the row cannot prove its owner. Single mode stays byte-identical above. */
+t('pool mode: a row with a valid tenant_id resolves to it', tenant_of_agent(['id' => 4, 'tenant_id' => 7]) === 7);
+t('pool mode: a string-numeric tenant_id resolves (PDO strings)', tenant_of_agent(['id' => 4, 'tenant_id' => '7']) === 7);
+$threwZero = false;
+try { tenant_of_agent(['id' => 4, 'tenant_id' => 0]); } catch (TenantScopeMissing $e) { $threwZero = true; }
+t('pool mode: tenant_id=0 refuses', $threwZero === true);
+$threwJunk = false;
+try { tenant_of_agent(['id' => 4, 'tenant_id' => 'x']); } catch (TenantScopeMissing $e) { $threwJunk = true; }
+t('pool mode: a junk tenant_id refuses', $threwJunk === true);
+$setCfg('tenancy', null);
+
+/* T-5: mp_agent_row_tenant — the ONE device-to-tenant derivation (pure). */
+t('row-tenant single: always the one tenant', mp_agent_row_tenant(['tenant_id' => 9], 'single') === MP_SINGLE_TENANT_ID);
+t('row-tenant pool: the row value', mp_agent_row_tenant(['tenant_id' => 9], 'pool') === 9);
+t('row-tenant pool: missing column is null', mp_agent_row_tenant(['id' => 4], 'pool') === null);
+t('row-tenant pool: negative is null', mp_agent_row_tenant(['tenant_id' => -3], 'pool') === null);
+t('row-tenant unknown mode: null (refuse everything)', mp_agent_row_tenant(['tenant_id' => 9], 'weird') === null);
+
+/* T-5: mp_svc_tenant_gate — the service-channel claim gate (pure truth table).
+ * The derived tenant always comes from OUR row; the claim only cross-checks. */
+$svcRow = ['id' => 42, 'tenant_id' => 3];
+$g = mp_svc_tenant_gate(null, null, 'single');
+t('svc gate: no agents row refuses agent_unknown', $g['ok'] === false && $g['reason'] === 'agent_unknown');
+$g = mp_svc_tenant_gate($svcRow, null, 'single');
+t('svc gate single: a claim-less request tolerates and derives', $g['ok'] === true && $g['tenant_id'] === MP_SINGLE_TENANT_ID);
+$g = mp_svc_tenant_gate($svcRow, 1, 'single');
+t('svc gate single: a matching claim admits', $g['ok'] === true && $g['tenant_id'] === 1);
+$g = mp_svc_tenant_gate($svcRow, '1', 'single');
+t('svc gate: a string-numeric claim matches (query params arrive as strings)', $g['ok'] === true);
+$g = mp_svc_tenant_gate($svcRow, 2, 'single');
+t('svc gate: a mismatched claim refuses tenant_mismatch', $g['ok'] === false && $g['reason'] === 'tenant_mismatch');
+$g = mp_svc_tenant_gate($svcRow, 'abc', 'single');
+t('svc gate: a junk claim refuses claim_invalid', $g['ok'] === false && $g['reason'] === 'claim_invalid');
+$g = mp_svc_tenant_gate($svcRow, 0, 'single');
+t('svc gate: claim 0 refuses claim_invalid', $g['ok'] === false && $g['reason'] === 'claim_invalid');
+$g = mp_svc_tenant_gate($svcRow, null, 'pool');
+t('svc gate pool: a claim-less request refuses claim_missing', $g['ok'] === false && $g['reason'] === 'claim_missing');
+$g = mp_svc_tenant_gate($svcRow, 3, 'pool');
+t('svc gate pool: claim matching the row tenant admits under IT', $g['ok'] === true && $g['tenant_id'] === 3);
+$g = mp_svc_tenant_gate($svcRow, 1, 'pool');
+t('svc gate pool: claiming another tenant refuses tenant_mismatch', $g['ok'] === false && $g['reason'] === 'tenant_mismatch');
+$g = mp_svc_tenant_gate(['id' => 42], 5, 'pool');
+t('svc gate pool: a row without an owner refuses tenant_unresolved', $g['ok'] === false && $g['reason'] === 'tenant_unresolved');
 $setCfg('tenancy', null);
 
 /* THE GAP THIS CLOSES. The suite never defined current_user(), so tenant_current() always returned

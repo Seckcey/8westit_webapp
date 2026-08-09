@@ -130,10 +130,16 @@ function rt_call(string $method, string $path, array $body = [], string $query =
  * job to the polling path (status='queued') so the 60s poller picks it up.
  */
 function rt_dispatch_command(int $agentId, int $jobId, string $jobType, string $payload,
-                             int $timeoutSecs = 300, ?string $toolActionId = null): array
+                             int $timeoutSecs = 300, ?string $toolActionId = null,
+                             ?int $tenantId = null): array
 {
+    // T-5 routing discipline: when the caller supplies the device's LINEAGE tenant
+    // (mp_agent_tenant_lineage — never the session), the backend refuses delivery to a connection
+    // whose verified identity carries a different tenant. Optional end-to-end: an old backend
+    // ignores the field, an absent value means today's behaviour, and an undelivered push always
+    // falls back to the polling floor, which re-authenticates the device by its own token.
     $notAfter = time() + max(1, $timeoutSecs);
-    $res = rt_call('POST', '/internal/dispatch', [
+    $body = [
         'agent_id'       => $agentId,
         'job_id'         => $jobId,
         'job_type'       => $jobType,
@@ -141,7 +147,9 @@ function rt_dispatch_command(int $agentId, int $jobId, string $jobType, string $
         'timeout_secs'   => $timeoutSecs,
         'not_after'      => $notAfter,
         'tool_action_id' => $toolActionId,
-    ]);
+    ];
+    if ($tenantId !== null && $tenantId > 0) $body['tenant_id'] = $tenantId;
+    $res = rt_call('POST', '/internal/dispatch', $body);
     if ($res === null) return ['ok' => false, 'delivered' => false];
     return [
         'ok'        => !empty($res['ok']),
@@ -154,11 +162,16 @@ function rt_dispatch_command(int $agentId, int $jobId, string $jobType, string $
  * Returns a map agentId(int) => info array, or [] on any failure (caller falls back to
  * agent_metrics_latest in MySQL and shows "live metrics unavailable").
  */
-function rt_presence(array $agentIds): array
+function rt_presence(array $agentIds, ?int $tenantId = null): array
 {
     $ids = array_values(array_filter(array_map('intval', $agentIds), static fn($i) => $i > 0));
     if (!$ids) return [];
-    $res = rt_call('GET', '/internal/presence', [], 'agent_ids=' . implode(',', $ids));
+    // T-5: an optional tenant filter (defense in depth — the ids are already tenant-scoped by the
+    // caller's seam query). When present, the backend reports only agents whose verified identity
+    // matches; unknown/mismatched read as offline, and the MySQL snapshot fallback still renders.
+    $query = 'agent_ids=' . implode(',', $ids);
+    if ($tenantId !== null && $tenantId > 0) $query .= '&tenant_id=' . $tenantId;
+    $res = rt_call('GET', '/internal/presence', [], $query);
     if ($res === null || empty($res['ok']) || !isset($res['agents']) || !is_array($res['agents'])) {
         return [];
     }
@@ -170,16 +183,16 @@ function rt_presence(array $agentIds): array
 }
 
 /** Convenience: live presence for a single agent, or null when unavailable. */
-function rt_presence_one(int $agentId): ?array
+function rt_presence_one(int $agentId, ?int $tenantId = null): ?array
 {
-    $map = rt_presence([$agentId]);
+    $map = rt_presence([$agentId], $tenantId);
     return $map[$agentId] ?? null;
 }
 
 /** Is the agent currently connected to the backend? Conservative: false when unknown. */
-function rt_agent_online(int $agentId): bool
+function rt_agent_online(int $agentId, ?int $tenantId = null): bool
 {
-    $p = rt_presence_one($agentId);
+    $p = rt_presence_one($agentId, $tenantId);
     return $p !== null && !empty($p['online']);
 }
 

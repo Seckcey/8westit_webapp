@@ -56,10 +56,15 @@ const EXEMPT = new Set([SEAM_FILE]);
  * presented credential (key value / verified-token key id) through the registered enrollment
  * resolvers, so their only scoped-table contact now lives in the pinned registry.
  *
- * What remains is genuinely blocked: cron (no session, and its driving reads are unscoped — the
- * per-tenant loop is parked until its driving selectors are tenant-filtered) and the service
- * endpoints (the channel carries no tenant claim). Remove an entry in the same PR that routes
- * that file through the seam. Do not add entries.
+ * T-5 (2026-08-09) landed the service-channel tenant claim (the svc endpoints now derive + bind
+ * via mp_svc_tenant_gate — pinned by tests/repo/tenancy_svc_claims.test.js) and routed both
+ * outbox INSERTs through the seam with their LINEAGE tenant (11 files / 56 calls → 11 / 54; no
+ * file leaves, because every remaining raw call in these libraries also runs under cron).
+ *
+ * What remains is genuinely blocked on cron (no session, and its driving reads are unscoped — the
+ * per-tenant loop is parked until its driving selectors are tenant-filtered, recipients are
+ * per-tenant, and the cross-call statics are keyed by tenant). Remove an entry in the same PR
+ * that routes that file through the seam. Do not add entries.
  */
 const LEDGER = [
   'portal/cron/alerts_dispatch.php',
@@ -76,7 +81,7 @@ const LEDGER = [
 ];
 
 /** Total raw scoped driver calls across the ledger. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 56;
+const LEDGER_TOTAL_REFERENCES = 54;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

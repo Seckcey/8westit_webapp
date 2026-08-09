@@ -8,13 +8,20 @@
  * Per online item: bump agents.last_seen_at + presence='online', upsert agent_metrics_latest.
  * Per offline item: set presence='offline' WITHOUT bumping last_seen_at.
  *
- * Request:  { ts, items:[ { agent_id, online, local_ip?, last_user?, cpu?, mem?, disk_c?,
- *             uptime_secs? }, ... ] }
+ * Request:  { ts, items:[ { agent_id, online, tenant_id?, local_ip?, last_user?, cpu?, mem?,
+ *             disk_c?, uptime_secs? }, ... ] }
  * Response: { ok:true, updated:<count> }
+ *
+ * Phase 7 / T-5 (blocker 3): one batch spans many agents — in pool mode, many tenants — so there
+ * is deliberately NO process-wide bind here. Each item's tenant is derived from the portal's own
+ * agents row and cross-checked against the item's claim (mp_svc_tenant_gate); a refused item is
+ * skipped (counted, denials audited once per batch) while the rest of the batch proceeds. Alert
+ * evaluation then runs per agent inside tenant_scope() of THAT device's tenant.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/alerts.php';
+require_once __DIR__ . '/../../../lib/tenancy.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -24,6 +31,8 @@ $in    = read_json_body();
 $items = isset($in['items']) && is_array($in['items']) ? $in['items'] : [];
 
 $pdo = db();
+$agFetch = $pdo->prepare('SELECT id, tenant_id FROM agents WHERE id = ?');
+$svcMode = tenant_mode();
 $updOnline  = $pdo->prepare(
     'UPDATE agents SET last_seen_at=NOW(), local_ip=?, last_user=?, presence=\'online\' WHERE id=?'
 );
@@ -37,6 +46,8 @@ $upsert = $pdo->prepare(
 
 $updated = 0;
 $skipped = 0;
+$denied  = [];            // reason => count, audited once per batch (never one row per item)
+$tenantByAgent = [];      // gated-ok items only; feeds the per-agent alert scope below
 // Time-series rows accumulated during the loop (NO DB I/O here) and written best-effort AFTER
 // the presence/latest commit, so a history failure can never roll back the critical path.
 $histRows  = [];
@@ -47,6 +58,17 @@ foreach ($items as $it) {
     $aid = (int)($it['agent_id'] ?? 0);
     if ($aid <= 0) continue;
     $online = !empty($it['online']);
+
+    // T-5 gate: derive this item's tenant from OUR agents row, cross-check the item's claim.
+    $agFetch->execute([$aid]);
+    $agRow = $agFetch->fetch() ?: null;
+    $gate  = mp_svc_tenant_gate($agRow, $it['tenant_id'] ?? null, $svcMode);
+    if (!$gate['ok']) {
+        $denied[$gate['reason']] = ($denied[$gate['reason']] ?? 0) + 1;
+        $skipped++;
+        continue;
+    }
+    $tenantByAgent[$aid] = $gate['tenant_id'];
 
     // Per-item guard: a single stale/deleted agent_id (FK violation on the metrics
     // upsert) must NOT roll back the whole batch and 500 — it would discard every
@@ -99,6 +121,15 @@ foreach ($items as $it) {
         $skipped++;
     }
 }
+// Batch-level audit of tenant-gate denials: one row per request, never one per item — a
+// persistently mis-claiming backend must be visible without burying audit_log (the 7,933-row
+// sso_deny pile is the standing cautionary tale).
+if ($denied) {
+    $parts = [];
+    foreach ($denied as $reason => $n) $parts[] = "$reason=$n";
+    audit(null, null, 'svc_tenant_deny', 'endpoint=metrics_snapshot ' . implode(' ', $parts));
+    error_log('[milepost] MP_SVC_TENANT_DENY metrics_snapshot ' . implode(' ', $parts));
+}
 try {
     $pdo->commit();
 } catch (Throwable $e) {
@@ -141,7 +172,11 @@ if (alerts_enabled() && $histRows) {
         $byAgent = [];
         foreach ($histRows as $r) { $byAgent[$r[0]][] = [$r[1], $r[2], $r[3]]; }
         foreach ($byAgent as $aid => $vals) {
-            alerts_evaluate($pdo, (int)$aid, $vals, $sampledAt);
+            // T-5: evaluate under THIS device's tenant (every $histRows agent passed the gate, so
+            // the map always has it). The scope is per agent because one batch may span tenants.
+            tenant_scope($tenantByAgent[(int)$aid], function () use ($pdo, $aid, $vals, $sampledAt) {
+                alerts_evaluate($pdo, (int)$aid, $vals, $sampledAt);
+            });
         }
     } catch (Throwable $e) {
         error_log('metrics_snapshot: alert evaluation failed after commit: ' . $e->getMessage());

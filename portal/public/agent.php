@@ -355,7 +355,7 @@ try {
 $ms = db()->prepare('SELECT cpu, mem, disk_c, uptime_secs, logged_user, sampled_at FROM agent_metrics_latest WHERE agent_id=?');
 $ms->execute([$id]);
 $snap = $ms->fetch();
-$live = rt_enabled() ? rt_presence_one($id) : null;
+$live = rt_enabled() ? rt_presence_one($id, tenant_effective()) : null;
 
 if ($live && !empty($live['online'])) {
     $liveSrc    = 'realtime';

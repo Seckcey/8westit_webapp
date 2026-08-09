@@ -87,6 +87,8 @@ class AgentAuthenticator {
         display_name: resp.display_name,
         is_archived: resp.is_archived === true,
         policy_etag: resp.policy_etag || null,
+        // T-5: the device's tenant, asserted by the portal. null on pre-T-5 portal responses.
+        tenant_id: Number.isInteger(resp.tenant_id) && resp.tenant_id > 0 ? resp.tenant_id : null,
       };
       const result = { ok: true, identity };
       this._cacheSet(hash, result);

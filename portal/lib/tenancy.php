@@ -311,22 +311,102 @@ function tenant_effective(): ?int
 }
 
 /**
- * The tenant that owns a device.
+ * The tenant an agents row resolves to, or null (PURE). The ONE device-to-tenant derivation —
+ * tenant_of_agent() and the T-5 service-channel gate both call this, so they can never disagree.
  *
- * SINGLE MODE: every device belongs to the one tenant, whatever its client_id — including NULL,
- * which is a real state (agents.client_id is nullable, FK ON DELETE SET NULL). That is the literal
- * truth today rather than an assumption, so binding it changes no behaviour.
+ * SINGLE MODE: every device belongs to the one tenant, whatever the row says — including a NULL
+ * client_id, which is a real state (fk_agents_client is ON DELETE SET NULL).
  *
- * POOL MODE: unimplemented ON PURPOSE, and it REFUSES. Resolving client -> tenant means reading the
- * scoped `clients` table before a tenant is known (a resolver, per the binding design §5), and a
- * client-less device would have no tenant at all. Both are T-2 decisions. Refusing here means that
- * flipping tenancy.mode to 'pool' before T-2 breaks loudly on the first heartbeat, instead of
- * silently binding somebody to tenant 1.
+ * POOL MODE: the row's own `tenant_id` column (founder ruling R3, T-0 §10.3: agents carries the
+ * authoritative, re-assignable owner precisely BECAUSE the client parent can vanish — never derive
+ * through `clients` here). A missing/invalid value returns null, which every caller must treat as
+ * a refusal, never as tenant 1.
+ */
+function mp_agent_row_tenant(array $agent, string $mode): ?int
+{
+    if ($mode === 'single') return MP_SINGLE_TENANT_ID;
+    if ($mode !== 'pool') return null;   // unknown mode: refuse everything
+    $raw = $agent['tenant_id'] ?? null;
+    if (!is_int($raw) && !(is_string($raw) && preg_match('/^\d+$/', $raw))) return null;
+    $id = (int)$raw;
+    return $id > 0 ? $id : null;
+}
+
+/**
+ * The tenant that owns a device, or refuse.
+ *
+ * SINGLE MODE: the one tenant — the literal truth today rather than an assumption, so binding it
+ * changes no behaviour.
+ *
+ * POOL MODE (implemented in T-5, completing the T-2 IOU this branch used to throw for): the row's
+ * `tenant_id` per ruling R3. A row without a resolvable owner REFUSES — flipping tenancy.mode to
+ * 'pool' against data that cannot prove its owner breaks loudly on the first heartbeat, instead of
+ * silently binding somebody to tenant 1. Callers must therefore pass a row that includes
+ * `tenant_id` (require_agent()'s SELECT * does).
  */
 function tenant_of_agent(array $agent): int
 {
-    if (tenant_mode() === 'single') return MP_SINGLE_TENANT_ID;
-    throw new TenantScopeMissing('tenant_of_agent: pool-mode device-to-tenant resolution is T-2 work');
+    $tid = mp_agent_row_tenant($agent, tenant_mode());
+    if ($tid === null) {
+        throw new TenantScopeMissing('tenant_of_agent: device carries no resolvable tenant');
+    }
+    return $tid;
+}
+
+/**
+ * Decide whether a service-channel request may act as an agent, and under WHICH tenant. PURE.
+ *
+ * Phase 7 / T-5 (blocker 3). The svc channel authenticates ONE principal — the RT backend, via the
+ * global service_secret — so a tenant field in its requests is an assertion by trusted
+ * infrastructure, not proof. The rule (T-1 §4): the portal DERIVES the binding tenant from its own
+ * agents row; the request's claim is a cross-check that must match, never the source. The claim is
+ * an echo of what the portal itself asserted at hello time (verify_agent now returns tenant_id),
+ * so a mismatch means stale identity (a device reassigned mid-connection) or a routing bug — both
+ * refuse, audited.
+ *
+ * A claim-less request is tolerated in 'single' mode (the production RT container predates the
+ * claim and the portal must deploy first — the same tolerance T-3 gave claim-less tokens) and
+ * REFUSED in pool mode, where the channel must prove it knows who it is acting for.
+ *
+ * Returns ['ok'=>bool, 'reason'=>'ok'|'agent_unknown'|'tenant_unresolved'|'claim_missing'|
+ * 'claim_invalid'|'tenant_mismatch', 'tenant_id'=>?int]. The reason is for the AUDIT LOG; the
+ * outward response stays generic.
+ */
+function mp_svc_tenant_gate(?array $agentRow, mixed $claim, string $mode): array
+{
+    if ($agentRow === null) return ['ok' => false, 'reason' => 'agent_unknown', 'tenant_id' => null];
+    $derived = mp_agent_row_tenant($agentRow, $mode);
+    if ($derived === null) return ['ok' => false, 'reason' => 'tenant_unresolved', 'tenant_id' => null];
+    if ($claim === null) {
+        if ($mode === 'pool') return ['ok' => false, 'reason' => 'claim_missing', 'tenant_id' => null];
+        return ['ok' => true, 'reason' => 'ok', 'tenant_id' => $derived];
+    }
+    if (!is_int($claim) && !(is_string($claim) && preg_match('/^\d+$/', $claim))) {
+        return ['ok' => false, 'reason' => 'claim_invalid', 'tenant_id' => null];
+    }
+    if ((int)$claim <= 0) return ['ok' => false, 'reason' => 'claim_invalid', 'tenant_id' => null];
+    if ((int)$claim !== $derived) return ['ok' => false, 'reason' => 'tenant_mismatch', 'tenant_id' => null];
+    return ['ok' => true, 'reason' => 'ok', 'tenant_id' => $derived];
+}
+
+/**
+ * Device lineage for portal → RT-backend calls (T-5 routing discipline), or null.
+ *
+ * The tenant the portal passes to /internal/dispatch and /internal/presence comes from the DEVICE
+ * (agents.tenant_id via the one derivation above), never from the session — cron callers have no
+ * session, and under the future per-tenant cron loop the bound tenant is whoever the loop is
+ * visiting, which is exactly the wrong stamp for another tenant's device. Null (unknown agent, or
+ * a pool-mode row without an owner) means the caller omits the parameter — the backend then
+ * behaves as today, and the portal-side gate remains the enforcement.
+ */
+function mp_agent_tenant_lineage(PDO $pdo, int $agentId): ?int
+{
+    if ($agentId <= 0) return null;
+    $st = $pdo->prepare('SELECT id, tenant_id FROM agents WHERE id = ?');
+    $st->execute([$agentId]);
+    $row = $st->fetch();
+    if ($row === false) return null;
+    return mp_agent_row_tenant($row, tenant_mode());
 }
 
 /**

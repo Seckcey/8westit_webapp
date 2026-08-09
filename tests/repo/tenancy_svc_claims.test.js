@@ -1,0 +1,139 @@
+'use strict';
+/**
+ * Phase 7 / T-5 — SERVICE-CHANNEL TENANT CLAIM GUARD (test-only).
+ *
+ * WHAT THIS PROTECTS. The five api/svc/* endpoints that take agent_id from the request were the
+ * last machine door with no tenant discipline (blocker 3): require_service() proves possession of
+ * ONE global secret, so binding tenant-of(request agent_id) would authenticate existence, not
+ * entitlement. T-5's answer, pinned here:
+ *
+ *   1. the portal DERIVES the tenant from its own agents row and cross-checks the request's claim
+ *      via the pure gate mp_svc_tenant_gate() — the claim is never the source of the bind;
+ *   2. every gated endpoint binds (or per-item scopes) BEFORE its writes;
+ *   3. verify_agent.php carries tenant_id in its response — the claim's origin: the backend only
+ *      ever echoes what the portal itself asserted at hello time;
+ *   4. the two outbox INSERTs stamp their LINEAGE tenant (alert → agents.tenant_id, ruling R3 —
+ *      never clients, whose FK is nullable; never the bound tenant, which cron lacks or the
+ *      future per-tenant loop would set to the wrong device's visitor).
+ *
+ * WHY A GUARD. The natural next edit to one of these files is exactly the pre-T-5 shape (trust
+ * agent_id, skip the gate) — same closed-world technique as the seam, resolver, and ownership
+ * guards.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REPO_ROOT } = require('./_helpers');
+
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const stripPhpComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+
+/** The five request-supplied-agent_id endpoints, each of which must gate then bind/scope. */
+const GATED = [
+  'portal/public/api/svc/job_result.php',
+  'portal/public/api/svc/job_requeue.php',
+  'portal/public/api/svc/job_create.php',
+  'portal/public/api/svc/agent_policy.php',
+  'portal/public/api/svc/metrics_snapshot.php',
+];
+
+test('every gated svc endpoint derives via its own agents row + mp_svc_tenant_gate, then binds', () => {
+  for (const rel of GATED) {
+    const code = stripPhpComments(readN(rel));
+    assert.match(code, /require_once __DIR__ \. '\/\.\.\/\.\.\/\.\.\/lib\/tenancy\.php'/,
+      `${rel} must load the seam (undefined-function fatal otherwise, invisible to php -l)`);
+    assert.match(code, /SELECT id, tenant_id FROM agents WHERE id\s*=\s*\?/,
+      `${rel} must fetch ITS OWN agents row (id + tenant_id) for the derivation`);
+    assert.match(code, /mp_svc_tenant_gate\(/, `${rel} must run the claim gate`);
+    // The REFUSAL EXIT itself is pinned — a gate that audits but proceeds is the failure mode
+    // this guard exists to prevent (in metrics_snapshot a dropped `continue` would even fail
+    // quietly: the per-item writes commit and the later scope TypeError is swallowed).
+    assert.match(code, /if \(!\$gate\['ok'\]\)/, `${rel} must branch on the gate verdict`);
+    if (rel.endsWith('metrics_snapshot.php')) {
+      // A batch spans tenants: per-item scope for the alert evaluation, never a process bind.
+      assert.match(code, /if \(!\$gate\['ok'\]\) \{[^}]*continue;/s,
+        `${rel} must SKIP a refused item before its writes`);
+      assert.match(code, /tenant_scope\(\$tenantByAgent/, `${rel} must per-item scope the alert evaluation`);
+      assert.ok(!/tenant_bind\(/.test(code), `${rel} must NOT process-bind — one batch, many tenants`);
+    } else {
+      assert.match(code, /if \(!\$gate\['ok'\]\) \{[\s\S]{0,220}?json_err\('Not accepted'/,
+        `${rel} must refuse outward (generic message) on a failed gate`);
+      assert.match(code, /tenant_bind\(\$gate\['tenant_id'\]\)/,
+        `${rel} must bind the GATE'S derived tenant (never a request field)`);
+    }
+    // The bind/scope source is the gate result; the raw claim must never reach tenant_bind.
+    assert.ok(!/tenant_bind\(\s*(?:\(int\))?\s*\$(?:_GET|_POST|in)\b/.test(code),
+      `${rel} must never bind a request-supplied value`);
+  }
+});
+
+test('refusals are audited with the reason vocabulary, and the gate itself keeps it', () => {
+  for (const rel of GATED) {
+    const code = stripPhpComments(readN(rel));
+    assert.match(code, /svc_tenant_deny/, `${rel} must audit gate refusals as svc_tenant_deny`);
+  }
+  const seam = stripPhpComments(readN('portal/lib/tenancy.php'));
+  // Slice ends at the next function so the pin cannot be satisfied by mp_enroll_tenant_gate's
+  // identical 'tenant_unresolved' string further down the file.
+  const gate = seam.slice(seam.indexOf('function mp_svc_tenant_gate'), seam.indexOf('function mp_agent_tenant_lineage'));
+  for (const reason of ['agent_unknown', 'tenant_unresolved', 'claim_missing', 'claim_invalid', 'tenant_mismatch']) {
+    assert.ok(gate.includes(`'${reason}'`), `mp_svc_tenant_gate must keep the '${reason}' refusal`);
+  }
+  // Pool mode must refuse a claim-less request; single mode's tolerance is the deploy-ordering
+  // bridge (old RT container), not a permanent hole.
+  assert.match(gate, /'pool'\)\s*return \['ok' => false, 'reason' => 'claim_missing'/,
+    'pool mode must refuse claim-less svc requests');
+});
+
+test('verify_agent asserts the tenant the backend will echo, from the token-authenticated row', () => {
+  const code = stripPhpComments(readN('portal/public/api/svc/verify_agent.php'));
+  assert.match(code, /tenant_of_agent\(\$a\)/, 'the tenant must derive from the token-matched row');
+  assert.match(code, /'tenant_id'\s*=>\s*\$tenantId/, 'the response must carry tenant_id');
+  assert.match(code, /tenant_bind\(\$tenantId\)/, 'verify_agent must bind its derived tenant');
+});
+
+test('the ONE device-to-tenant derivation is shared — the gate cannot diverge from tenant_of_agent', () => {
+  const seam = stripPhpComments(readN('portal/lib/tenancy.php'));
+  const toa = seam.slice(seam.indexOf('function tenant_of_agent'), seam.indexOf('function mp_svc_tenant_gate'));
+  assert.match(toa, /mp_agent_row_tenant\(\$agent, tenant_mode\(\)\)/,
+    'tenant_of_agent must resolve through mp_agent_row_tenant');
+  const gate = seam.slice(seam.indexOf('function mp_svc_tenant_gate'));
+  assert.match(gate, /mp_agent_row_tenant\(\$agentRow, \$mode\)/,
+    'mp_svc_tenant_gate must resolve through mp_agent_row_tenant');
+  // R3: the row derivation reads the agents row's own column, never a clients join.
+  const mart = seam.slice(seam.indexOf('function mp_agent_row_tenant'), seam.indexOf('function tenant_of_agent'));
+  assert.ok(!/clients/i.test(mart), 'the device derivation must not reach through clients (nullable FK)');
+});
+
+test('both outbox stamps are LINEAGE-derived and refuse on missing lineage', () => {
+  const alerts = stripPhpComments(readN('portal/lib/alerts.php'));
+  const enq = alerts.slice(alerts.indexOf('function alert_enqueue'), alerts.indexOf('function alert_dependency_suppression'));
+  assert.match(enq, /SELECT ag\.tenant_id FROM alerts a JOIN agents ag ON ag\.id = a\.agent_id WHERE a\.id = \?/,
+    'alert_enqueue must derive from the alert\'s device (agents.tenant_id)');
+  assert.match(enq, /throw new TenantScopeMissing/, 'no lineage must refuse, not default');
+  assert.match(enq, /tenant_prepare\(\$pdo,\s*\n?\s*"INSERT INTO alert_deliveries \(tenant_id,/,
+    'the delivery INSERT must go through the seam, stamped first');
+  assert.ok(!/tenant_require\(\)/.test(enq),
+    'alert_enqueue must NOT use the bound/session tenant — cron paths make that the wrong device\'s visitor');
+
+  const svc = stripPhpComments(readN('portal/lib/svc_notify.php'));
+  assert.match(svc, /ag\.tenant_id/, 'svc_alert_join_row must project the device owner');
+  const notify = svc.slice(svc.indexOf('function svc_notify_alert_event'), svc.indexOf('function svc_alert_join_row'));
+  assert.match(notify, /throw new TenantScopeMissing/, 'no lineage must refuse, not default');
+  assert.match(notify, /tenant_query\(\$pdo,\s*\n?\s*'INSERT INTO svc_outbox \(tenant_id,/,
+    'the outbox INSERT must go through the seam, stamped first');
+  assert.ok(!/tenant_require\(\)/.test(notify), 'svc_notify must NOT use the bound/session tenant');
+});
+
+test('the portal passes DEVICE lineage (never the session) to the RT backend', () => {
+  const seam = stripPhpComments(readN('portal/lib/tenancy.php'));
+  const lin = seam.slice(seam.indexOf('function mp_agent_tenant_lineage'));
+  assert.match(lin, /SELECT id, tenant_id FROM agents WHERE id = \?/,
+    'the lineage helper must read the agents row');
+  const jd = stripPhpComments(readN('portal/lib/job_dispatch.php'));
+  assert.match(jd, /mp_agent_tenant_lineage\(\$pdo, \$agentId\)/,
+    'the dispatcher must forward the device\'s lineage tenant');
+  assert.ok(!/tenant_require\(\)|tenant_effective\(\)/.test(jd),
+    'the dispatcher must never forward a session tenant — cron dispatches too');
+});

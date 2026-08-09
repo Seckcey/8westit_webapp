@@ -63,6 +63,9 @@ class Dispatcher {
         command: job,
         commandId: env.id,
         sentAt: Date.now(),
+        // T-5: remembered so a later requeue (disconnect/stale sweep, when the connection is
+        // gone) still carries the tenant claim for this agent.
+        tenantId: conn.tenantId ?? null,
       });
       this.log.info('command delivered', {
         agent_id: conn.agentId,
@@ -78,8 +81,9 @@ class Dispatcher {
     const jobId = d.job_id;
     if (d.accepted === false) {
       this.log.info('command refused by agent', { agent_id: agentId, job_id: jobId, reason: d.reason });
+      const entry = this._agentOutbox(agentId).get(jobId);
       this._agentOutbox(agentId).delete(jobId);
-      await this._requeue(agentId, jobId);
+      await this._requeue(agentId, jobId, entry ? entry.tenantId : null);
     }
   }
 
@@ -115,6 +119,8 @@ class Dispatcher {
           status,
           exit_code: d.exit_code ?? null,
           output: d.output ?? '',
+          // T-5: echo the portal-verified tenant for this connection; omitted when unknown.
+          ...(conn.tenantId != null ? { tenant_id: conn.tenantId } : {}),
         },
         { priority: true } // durable data: never dropped by the rate bucket
       );
@@ -147,9 +153,14 @@ class Dispatcher {
   }
 
   /** Requeue an undeliverable/refused RT job back to the polling path. */
-  async _requeue(agentId, jobId) {
+  async _requeue(agentId, jobId, tenantId = null) {
     try {
-      await this.portal.post('job_requeue', { agent_id: agentId, job_id: jobId }, { priority: true });
+      await this.portal.post('job_requeue', {
+        agent_id: agentId,
+        job_id: jobId,
+        // T-5: the tenant recorded at delivery time; omitted when unknown.
+        ...(tenantId != null ? { tenant_id: tenantId } : {}),
+      }, { priority: true });
       this.log.info('job requeued to poll', { agent_id: agentId, job_id: jobId });
     } catch (e) {
       this.log.warn('job_requeue failed', { agent_id: agentId, job_id: jobId, code: e.code });
@@ -164,10 +175,10 @@ class Dispatcher {
   async onDisconnect(agentId) {
     const m = this.outbox.get(agentId);
     if (!m || m.size === 0) return;
-    const jobs = [...m.keys()];
+    const jobs = [...m.entries()];
     this.outbox.delete(agentId);
-    for (const jobId of jobs) {
-      await this._requeue(agentId, jobId);
+    for (const [jobId, entry] of jobs) {
+      await this._requeue(agentId, jobId, entry.tenantId ?? null);
     }
   }
 
@@ -203,7 +214,7 @@ class Dispatcher {
             job_id: jobId,
             age_ms: now - entry.sentAt,
           });
-          await this._requeue(agentId, jobId);
+          await this._requeue(agentId, jobId, entry.tenantId ?? null);
         }
       }
       if (m.size === 0) this.outbox.delete(agentId);
