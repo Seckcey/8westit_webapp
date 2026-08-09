@@ -95,11 +95,12 @@ class LiveStore {
     }
   }
 
-  /** Mark an agent online (on welcome). */
-  setOnline(agentId) {
+  /** Mark an agent online (on welcome). tenantId (T-5) is the portal-verified tenant, or null. */
+  setOnline(agentId, tenantId = null) {
     const ent = this.presence.get(agentId) || {};
     ent.online = true;
     ent.last_snapshot_at = ent.last_snapshot_at || 0;
+    if (Number.isInteger(tenantId) && tenantId > 0) ent.tenant_id = tenantId;
     this.presence.set(agentId, ent);
   }
 
@@ -120,9 +121,10 @@ class LiveStore {
    * @param {number} agentId
    * @param {object} m metrics payload from a `metrics` frame
    */
-  recordMetrics(agentId, m) {
+  recordMetrics(agentId, m, tenantId = null) {
     const ent = this.presence.get(agentId) || { online: true };
     ent.online = true;
+    if (Number.isInteger(tenantId) && tenantId > 0) ent.tenant_id = tenantId;
     ent.last_metrics_ts = Math.floor(this.now() / 1000);
     if (m.cpu !== undefined) ent.cpu = m.cpu;
     if (m.mem !== undefined) ent.mem = m.mem;
@@ -169,12 +171,19 @@ class LiveStore {
     }
   }
 
-  /** Read presence for a set of agent ids (for /internal/presence). */
-  getPresence(agentIds) {
+  /**
+   * Read presence for a set of agent ids (for /internal/presence).
+   *
+   * T-5: when tenantId is given, only agents whose recorded (portal-verified) tenant MATCHES are
+   * reported live; a mismatched or unknown tenant reads as offline — fail closed, and the caller's
+   * MySQL-snapshot fallback still renders. No filter = today's behaviour.
+   */
+  getPresence(agentIds, tenantId = null) {
+    const filter = Number.isInteger(tenantId) && tenantId > 0 ? tenantId : null;
     const out = {};
     for (const id of agentIds) {
       const ent = this.presence.get(id);
-      if (!ent || !ent.online) {
+      if (!ent || !ent.online || (filter !== null && ent.tenant_id !== filter)) {
         out[id] = { online: false };
       } else {
         out[id] = {
@@ -203,10 +212,16 @@ class LiveStore {
       const due = nowSec - (ent.last_snapshot_at || 0) >= throttle;
       if (!due) continue;
       // Only snapshot agents that are online OR transitioning to offline.
+      // T-5: every item carries the tenant claim (the portal-verified tenant recorded at hello)
+      // when known, so the portal's per-item gate has something to cross-check. Omitted when
+      // unknown (pre-T-5 portal identity) — the portal tolerates that while tenancy is 'single'.
+      const claim = Number.isInteger(ent.tenant_id) && ent.tenant_id > 0
+        ? { tenant_id: ent.tenant_id } : {};
       if (ent.online) {
         items.push({
           agent_id: agentId,
           online: true,
+          ...claim,
           local_ip: ent.local_ip || '',
           last_user: ent.last_user || '',
           cpu: ent.cpu ?? null,
@@ -219,7 +234,7 @@ class LiveStore {
         });
         ent.last_snapshot_at = nowSec;
       } else if (ent.pendingOffline) {
-        items.push({ agent_id: agentId, online: false });
+        items.push({ agent_id: agentId, online: false, ...claim });
         ent.last_snapshot_at = nowSec;
         ent.pendingOffline = false;
       }

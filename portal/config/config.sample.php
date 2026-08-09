@@ -457,9 +457,11 @@ return [
     // 'single' (the default, and what an ABSENT block also means): one MSP — 8 West — owns every
     // row, and a user/device without an explicit tenant resolves to tenant 1. 'pool' arms the
     // multi-MSP row-level pool: anything that cannot prove its tenant is REFUSED instead of
-    // defaulted, so flipping this before the remaining Phase 7 slices (T-4 enrollment scoping,
-    // T-5 realtime routing, T-SR leak drills) land will break sessionless paths LOUDLY on
-    // purpose. Flipping it in production is a release: founder approval first.
+    // defaulted — including claim-less service-channel requests (T-5), so the production RT
+    // container MUST be redeployed with the T-5 backend before this flips, or telemetry drops to
+    // the polling floor on purpose. Remaining pre-flip slices: T-6 lifecycle/billing and the T-SR
+    // leak drills (which gate any second real MSP). Flipping it in production is a release:
+    // founder approval first.
     'tenancy' => [
         'mode' => 'single',
     ],

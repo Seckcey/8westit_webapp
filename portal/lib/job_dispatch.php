@@ -54,9 +54,17 @@ function mp_job_dispatch_rt(
     $tool    = $opts['tool_action_id'] ?? null;
     $timeout = $opts['timeout_secs'] ?? null;
 
+    // T-5: the tenant forwarded to the RT backend is the DEVICE'S lineage (agents.tenant_id),
+    // never the session — cron dispatchers have no session, and the backend cross-checks it
+    // against the connection's verified identity. function_exists keeps this file
+    // standalone-loadable (the hermetic suite injects both probes, so this never runs there).
+    $rtTenant = ($rtOnline === null || $rtDispatch === null) && function_exists('mp_agent_tenant_lineage')
+        ? mp_agent_tenant_lineage($pdo, $agentId)
+        : null;
+
     $online = $rtOnline !== null
         ? (bool)$rtOnline($agentId)
-        : (rt_enabled() && rt_agent_online($agentId));
+        : (rt_enabled() && rt_agent_online($agentId, $rtTenant));
 
     if ($online) {
         $mintOpts = ['status' => 'running', 'delivered_via' => 'realtime'];
@@ -65,9 +73,7 @@ function mp_job_dispatch_rt(
 
         $res = $rtDispatch !== null
             ? $rtDispatch($agentId, $jobId, $type, $payload, $timeout, $tool)
-            : ($timeout !== null || $tool !== null
-                ? rt_dispatch_command($agentId, $jobId, $type, $payload, $timeout ?? 300, $tool)
-                : rt_dispatch_command($agentId, $jobId, $type, $payload));
+            : rt_dispatch_command($agentId, $jobId, $type, $payload, $timeout ?? 300, $tool, $rtTenant);
 
         if (!empty($res['delivered'])) {
             return ['job_id' => $jobId, 'via' => 'realtime', 'path' => 'realtime'];

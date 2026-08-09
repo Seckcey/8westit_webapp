@@ -159,6 +159,20 @@ function createServer(overrides = {}) {
         // Agent not connected -> portal leaves the job queued for polling.
         return sendJson(res, 200, { ok: true, delivered: false });
       }
+      // T-5 routing discipline: when the portal names the device's tenant AND this connection's
+      // portal-verified identity carries one, they must agree — a mismatch means the connection's
+      // identity is stale (device reassigned) or routing is wrong, and the command is NOT
+      // delivered over it. delivered:false sends the job to the polling floor, where the device
+      // re-authenticates with its own token. Either side unknown = no check (mixed-version
+      // tolerance while tenancy is 'single'; pool mode requires both sides current).
+      const reqTenant = Number.isInteger(job.tenant_id) && job.tenant_id > 0 ? job.tenant_id : null;
+      if (reqTenant !== null && conn.tenantId != null && conn.tenantId !== reqTenant) {
+        log.warn('dispatch refused: tenant mismatch', {
+          agent_id: job.agent_id, job_id: job.job_id,
+          conn_tenant: conn.tenantId, req_tenant: reqTenant,
+        });
+        return sendJson(res, 200, { ok: true, delivered: false });
+      }
       if (conn.isSaturated()) {
         log.warn('dispatch refused: backpressure', { agent_id: job.agent_id });
         return sendJson(res, 200, { ok: true, delivered: false });
@@ -181,7 +195,11 @@ function createServer(overrides = {}) {
         .split(',')
         .map((s) => parseInt(s.trim(), 10))
         .filter((n) => Number.isFinite(n));
-      const presence = store.getPresence(ids);
+      // T-5: optional tenant filter — only agents whose portal-verified tenant matches are
+      // reported live; mismatched/unknown read as offline. Absent = today's behaviour.
+      const tidParam = url.searchParams.get('tenant_id');
+      const tenantId = tidParam !== null && /^\d+$/.test(tidParam) ? parseInt(tidParam, 10) : null;
+      const presence = store.getPresence(ids, tenantId);
       // Re-key as strings to match the spec's JSON ("42": {...}).
       const agents = {};
       for (const [k, v] of Object.entries(presence)) agents[String(k)] = v;

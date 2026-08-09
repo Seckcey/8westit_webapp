@@ -50,6 +50,7 @@ class AgentConnection {
     this.state = STATE.CONNECTING;
     this.agentId = null;
     this.clientId = null;
+    this.tenantId = null; // T-5: from the portal-verified identity; null on pre-T-5 portals
     this.sessionId = null;
     this.agentUid = null;
     this.metricsInterval = this.cfg.DEFAULT_METRICS_INTERVAL_SECS;
@@ -180,6 +181,9 @@ class AgentConnection {
     const id = verified.identity;
     this.agentId = id.agent_id;
     this.clientId = id.client_id;
+    // T-5: the tenant the PORTAL asserted for this device at verify time. Echoed as the tenant
+    // claim on every later portal call for this agent, and checked by /internal/dispatch.
+    this.tenantId = Number.isInteger(id.tenant_id) && id.tenant_id > 0 ? id.tenant_id : null;
     this.agentUid = d.agent_uid || null;
     this.sessionId = 's-' + uuid();
     this.state = STATE.ONLINE;
@@ -188,7 +192,7 @@ class AgentConnection {
 
     // Register with the hub; an older socket for the same agent is closed 4409.
     this.hub.register(this);
-    this.store.setOnline(this.agentId);
+    this.store.setOnline(this.agentId, this.tenantId);
 
     this.send(
       makeEnvelope(
@@ -215,7 +219,7 @@ class AgentConnection {
 
   _onMetrics(env) {
     if (this.state !== STATE.ONLINE) return;
-    this.store.recordMetrics(this.agentId, env.d || {});
+    this.store.recordMetrics(this.agentId, env.d || {}, this.tenantId);
   }
 
   _onEvent(env) {

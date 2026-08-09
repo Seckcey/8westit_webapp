@@ -31,7 +31,7 @@ $ms->execute([$id]);
 $snap = $ms->fetch();
 
 // Live presence (self-guards; returns null when rt disabled / backend down / timeout).
-$live = rt_enabled() ? rt_presence_one($id) : null;
+$live = rt_enabled() ? rt_presence_one($id, tenant_effective()) : null;
 
 if ($live && !empty($live['online'])) {
     $source     = 'realtime';

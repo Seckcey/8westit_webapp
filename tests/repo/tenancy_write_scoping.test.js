@@ -71,26 +71,24 @@ const EXEMPT = new Set([SEAM_FILE]);
  * one does not pay off the other: routing an INSERT through tenant_query() clears the seam ledger
  * and changes NOTHING here.
  *
- * THE TWO THAT REMAIN have no session and no bound tenant on some of their call paths (cron and
- * the svc ingest channel), so their tenant must be derived from DATA LINEAGE (alert → agent →
- * client → tenant), which lands with the cron per-tenant loop / service-channel tenant claim —
- * NOT by guessing here:
- *   - portal/lib/alerts.php — the alert_enqueue() INSERT into alert_deliveries;
- *   - portal/lib/svc_notify.php — the svc_outbox INSERT (whose catch(Throwable) → error_log now
- *     re-throws tenancy refusals, so a missed stamp can no longer fail silently).
+ * THE LEDGER IS EMPTY — T-5 (2026-08-09) stamped the last two entries from DATA LINEAGE (the
+ * alert's device's owner, alert → agents.tenant_id, ruling R3 — never the bound/session tenant,
+ * which cron and the svc ingest channel do not have, and which the future per-tenant cron loop
+ * would set to the WRONG tenant for another tenant's device):
+ *   - portal/lib/alerts.php — alert_enqueue() derives inside the function with one indexed read,
+ *     covering all twelve call sites uniformly, and refuses (TenantScopeMissing) on no lineage;
+ *   - portal/lib/svc_notify.php — svc_alert_join_row() already joined agents for the exact alert,
+ *     so ag.tenant_id rode the existing SELECT at zero cost.
  * (portal/public/api/enroll.php stays outside this guard's reach only because `agents` is not in
  * the seam's scoped world today; it enters automatically the moment tenant_scoped_tables() gains
  * it, which is the point of reading that list rather than copying it.)
  *
- * Remove an entry in the same PR that stamps its INSERTs. Do not add entries.
+ * Do not add entries — an unstamped scoped INSERT anywhere now fails the build outright.
  */
-const LEDGER = [
-  'portal/lib/alerts.php',
-  'portal/lib/svc_notify.php',
-];
+const LEDGER = [];
 
 /** Total unstamped scoped INSERTs across the ledger. It must never rise. */
-const LEDGER_TOTAL_UNSTAMPED = 2;
+const LEDGER_TOTAL_UNSTAMPED = 0;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

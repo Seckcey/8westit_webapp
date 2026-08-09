@@ -12,6 +12,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/policy.php';
+require_once __DIR__ . '/../../../lib/tenancy.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') json_err('GET required', 405);
@@ -20,9 +21,17 @@ require_service();
 $agentId = (int)($_GET['agent_id'] ?? 0);
 if ($agentId <= 0) json_err('agent_id required', 400);
 
-$chk = db()->prepare('SELECT id FROM agents WHERE id=? AND is_archived=0');
+// T-5: the claim rides the (signed) query string on this GET; derivation + gate as everywhere.
+$chk = db()->prepare('SELECT id, tenant_id FROM agents WHERE id=? AND is_archived=0');
 $chk->execute([$agentId]);
-if (!$chk->fetch()) json_err('Unknown agent', 404);
+$agRow = $chk->fetch() ?: null;
+if (!$agRow) json_err('Unknown agent', 404);
+$gate = mp_svc_tenant_gate($agRow, $_GET['tenant_id'] ?? null, tenant_mode());
+if (!$gate['ok']) {
+    audit(null, $agentId, 'svc_tenant_deny', 'endpoint=agent_policy reason=' . $gate['reason']);
+    json_err('Not accepted', 403);
+}
+tenant_bind($gate['tenant_id']);
 
 $res = effective_policy_for_agent($agentId);
 

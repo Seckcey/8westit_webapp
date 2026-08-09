@@ -307,7 +307,7 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     // Phase 6.1c: the decision (including the founder-ruled host_isolate_lift carve-out — a queued
     // lift only ever RESTORES connectivity, so it may queue with the audible note) lives in the pure
     // mp_isolation_offline_decision() so the hermetic suite pins the whole table (spec §2.3).
-    $online = rt_enabled() && rt_agent_online($agentId);
+    $online = rt_enabled() && rt_agent_online($agentId, tenant_effective());
     $od = mp_isolation_offline_decision($actionId, $tier, $online);
     if ($od['deny']) {
         tool_audit_denied($uid, $actionId, $agentId, $od['reason']);

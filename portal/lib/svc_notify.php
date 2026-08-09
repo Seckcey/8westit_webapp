@@ -18,6 +18,12 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+/* Phase 7 / T-5: the outbox INSERT routes through the seam with its lineage-derived tenant.
+   Tolerant for the same hermetic-fixture reason as alerts.php — a fixture that actually reaches
+   the INSERT without tenancy.php fails LOUDLY on the undefined function, the correct direction. */
+if (is_file(__DIR__ . '/tenancy.php')) {
+    require_once __DIR__ . '/tenancy.php';
+}
 
 const SVC_BACKOFF_MINUTES     = [1, 5, 15];   /* then 15 until max_attempts (dead-letter) */
 const SVC_MAX_ATTEMPTS_DEFAULT = 10;
@@ -44,16 +50,27 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
         if (!$row) return;
         $payload = svc_build_payload($row, $event);
         if ($payload === null) return;
-        $pdo->prepare(
-            'INSERT INTO svc_outbox (alert_id, event, payload_json, max_attempts, next_attempt_at)
-             VALUES (?,?,?,?,?)'
-        )->execute([
-            $alertId,
-            $event,
-            json_encode($payload, JSON_UNESCAPED_SLASHES),
-            SVC_MAX_ATTEMPTS_DEFAULT,
-            gmdate('Y-m-d H:i:s'),
-        ]);
+        // Phase 7 / T-5: the outbox row's tenant comes from DATA LINEAGE — svc_alert_join_row()
+        // already joined alerts → agents for this exact alert, so ag.tenant_id (the R3 owner) is in
+        // hand at zero extra cost. Never the bound/session tenant: this runs from cron and the svc
+        // ingest path, where the bound tenant is absent or someone else's.
+        $tenantId = (int)($row['tenant_id'] ?? 0);
+        if ($tenantId <= 0) {
+            throw new TenantScopeMissing('svc_notify: no device lineage for alert ' . $alertId);
+        }
+        tenant_query($pdo,
+            'INSERT INTO svc_outbox (tenant_id, alert_id, event, payload_json, max_attempts, next_attempt_at)
+             VALUES (?,?,?,?,?,?)',
+            [
+                $tenantId,
+                $alertId,
+                $event,
+                json_encode($payload, JSON_UNESCAPED_SLASHES),
+                SVC_MAX_ATTEMPTS_DEFAULT,
+                gmdate('Y-m-d H:i:s'),
+            ],
+            $tenantId
+        );
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         // The ONE exception to never-throws: a tenancy refusal means the caller is mis-scoped, and
         // swallowing it here is exactly how the outbox would silently stop delivering (the failure
@@ -64,13 +81,14 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
     }
 }
 
-/** Alert + endpoint + client, exactly as stored — no re-derivation. */
+/** Alert + endpoint + client, exactly as stored — no re-derivation. ag.tenant_id rides along so
+ *  the T-5 outbox stamp derives from lineage already in hand (alert → device owner, ruling R3). */
 function svc_alert_join_row(PDO $pdo, int $alertId): ?array
 {
     $q = $pdo->prepare(
         'SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.message,
                 a.opened_at, a.resolved_at,
-                ag.hostname, ag.display_name, c.name AS client_name
+                ag.hostname, ag.display_name, ag.tenant_id, c.name AS client_name
            FROM alerts a
            JOIN agents  ag ON ag.id = a.agent_id
            JOIN clients c  ON c.id  = ag.client_id

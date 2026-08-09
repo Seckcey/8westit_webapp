@@ -17,7 +17,7 @@ $rows = tenant_query(db(),
 // One batched presence read so the initial paint reflects real-time online status
 // (self-guards; [] when rt disabled / backend down — then we fall back to the heuristic).
 $allIds = array_map(static fn($r) => (int)$r['id'], $rows);
-$live = rt_enabled() ? rt_presence($allIds) : [];
+$live = rt_enabled() ? rt_presence($allIds, tenant_effective()) : [];
 
 /** Online if the agent holds a live real-time connection OR was seen recently (polling).
  *  Real-time presence only ADDS online-ness — it must never demote a polling-online agent:

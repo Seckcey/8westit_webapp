@@ -6,11 +6,17 @@
  * trusts agent_id from the verified backend. Mirrors the existing /api/jobs.php POST rules
  * (status normalized to done|error, output capped at 1,000,000 bytes).
  *
- * Request:  { agent_id, job_id, status, exit_code, output }
+ * Request:  { agent_id, job_id, status, exit_code, output, tenant_id? }
  * Response: { ok:true, already:false }   // already:true when the row was already terminal
+ *
+ * Phase 7 / T-5 (blocker 3): the tenant is DERIVED from the agents row the portal fetches itself;
+ * the request's tenant_id claim (echoed by the backend from verify_agent) must match or the write
+ * refuses, audited. A refused result is NOT lost: the backend withholds its ack, and the agent's
+ * on-disk outbox falls back to the bearer-token REST path, which binds correctly.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/svc_auth.php';
+require_once __DIR__ . '/../../../lib/tenancy.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -25,6 +31,17 @@ $output  = (string)($in['output'] ?? '');
 if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
 if ($agentId <= 0 || $jobId <= 0) json_err('agent_id and job_id required', 400);
+
+// T-5: derive the tenant from OUR row for this agent, cross-check the channel's claim, bind.
+$agSt = db()->prepare('SELECT id, tenant_id FROM agents WHERE id = ?');
+$agSt->execute([$agentId]);
+$agRow = $agSt->fetch() ?: null;
+$gate  = mp_svc_tenant_gate($agRow, $in['tenant_id'] ?? null, tenant_mode());
+if (!$gate['ok']) {
+    audit(null, $agentId, 'svc_tenant_deny', 'endpoint=job_result reason=' . $gate['reason'] . " job=$jobId");
+    json_err('Not accepted', $gate['reason'] === 'agent_unknown' ? 404 : 403);
+}
+tenant_bind($gate['tenant_id']);
 
 $stmt = db()->prepare(
     'UPDATE jobs

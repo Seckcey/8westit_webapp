@@ -37,7 +37,7 @@ try {
 } catch (Throwable $e) { $agents = []; }
 
 $ids  = array_map(static fn ($r) => (int)$r['id'], $agents);
-$live = rt_enabled() ? rt_presence($ids) : [];
+$live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
 foreach ($agents as $i => $r) {
     $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
 }

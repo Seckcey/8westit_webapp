@@ -22,10 +22,13 @@
  * person will write again. This is the same closed-world technique already protecting the ransomware
  * sensor, governed host isolation and the tenancy seam itself.
  *
- * DELIBERATELY NOT COVERED: portal/public/api/svc/agent_policy.php and job_create.php have the same
- * shape and are knowingly excluded — the HMAC service channel carries no tenant claim at all, so
- * binding them would authenticate existence rather than entitlement. That is tracked as blocker 3
- * in NEXT.md, and papering over it here would hide it.
+ * DELIBERATELY NOT COVERED: the portal/public/api/svc/* endpoints. Their binding landed with T-5
+ * (2026-08-09, blocker 3 closed) but takes a DIFFERENT, deliberate shape: the tenant derives from
+ * agents.tenant_id (the R3 authoritative device owner) cross-checked against the channel's claim
+ * via mp_svc_tenant_gate(), NOT from a clients join — agents.client_id is nullable, and a result
+ * write for a client-less device must still land. Their pins live in
+ * tests/repo/tenancy_svc_claims.test.js; adding them to SURFACES here would demand the wrong
+ * (clients-join) shape of them.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -94,13 +97,16 @@ test('each surface actually loads the seam it calls', () => {
     + 'fatal at runtime that php -l cannot catch:\n  ' + missing.join('\n  '));
 });
 
-test('the two service endpoints are knowingly excluded, not forgotten', () => {
-  // If these ever gain the ownership form, blocker 3 has been solved and this guard should be
-  // widened to cover them. Until then their absence from SURFACES must be a recorded decision.
+test('the service endpoints are covered by the T-5 svc-claim guard, not this one', () => {
+  // Blocker 3 closed with T-5: the svc endpoints bind via mp_svc_tenant_gate() (lineage +
+  // cross-checked claim), a deliberately different shape from the clients-join pinned here. Their
+  // guard must exist and cover them — this test only proves the hand-off is real, so neither
+  // guard can silently believe the other one has them.
   for (const rel of ['portal/public/api/svc/agent_policy.php', 'portal/public/api/svc/job_create.php']) {
     assert.ok(!SURFACES.some(([s]) => s === rel), `${rel} is deliberately outside this guard`);
   }
-  const next = readN('NEXT.md');
-  assert.match(next, /api\/svc/,
-    'NEXT.md must keep recording the service-channel blocker while those endpoints stay unscoped');
+  const svcGuard = readN('tests/repo/tenancy_svc_claims.test.js');
+  for (const name of ['agent_policy.php', 'job_create.php', 'job_result.php', 'job_requeue.php', 'metrics_snapshot.php']) {
+    assert.ok(svcGuard.includes(name), `tenancy_svc_claims.test.js must cover ${name}`);
+  }
 });

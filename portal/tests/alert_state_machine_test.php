@@ -66,7 +66,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'alert_dependency.php'] as $f) {
+foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'alert_dependency.php', 'tenancy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $php = "<?php\nreturn " . var_export([
@@ -107,7 +107,8 @@ final class MpTestPdo extends PDO
 $pdo = new MpTestPdo('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $pdo->exec("CREATE TABLE agents (id INTEGER PRIMARY KEY, hostname TEXT, display_name TEXT,
-            client_id INT, is_archived INT DEFAULT 0, last_seen_at TEXT)");
+            client_id INT, is_archived INT DEFAULT 0, last_seen_at TEXT,
+            tenant_id INT NOT NULL DEFAULT 1)");
 $pdo->exec("CREATE TABLE alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id INT, rule_key TEXT,
             metric_key TEXT, instance TEXT, severity TEXT, status TEXT, compare_op TEXT,
             threshold REAL, trigger_value REAL, last_val REAL, message TEXT,
@@ -115,8 +116,9 @@ $pdo->exec("CREATE TABLE alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id 
 $pdo->exec("CREATE TABLE alert_state (agent_id INT, rule_key TEXT, breach_level TEXT,
             breach_since TEXT, clear_since TEXT, last_val REAL, last_eval_at TEXT,
             PRIMARY KEY (agent_id, rule_key))");
-$pdo->exec("CREATE TABLE alert_deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id INT,
-            event TEXT, channel TEXT, target TEXT, status TEXT, last_error TEXT, next_try_at TEXT)");
+$pdo->exec("CREATE TABLE alert_deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INT,
+            alert_id INT, event TEXT, channel TEXT, target TEXT, status TEXT, last_error TEXT,
+            next_try_at TEXT)");
 $pdo->exec("INSERT INTO agents (id, hostname) VALUES (1, 'TEST-PC')");
 
 function mp_t(string $base, int $plusMin): string { return gmdate('Y-m-d H:i:s', strtotime($base . ' UTC') + $plusMin * 60); }

@@ -358,6 +358,34 @@ everyone — is the outcome to design against.
 **Not yet decided.** Recorded here so the question is not lost. See §10.7 for the correction that the
 original framing of this question rested on.
 
+**COST ANSWER (appended 2026-08-09, with T-5 — measured from the code, not estimated):**
+
+The dangerous part is already paid for. The 2026-08-09 device-ownership hardening made the
+isolate/lift action resolve *"is this device mine"* through the tenancy seam (lib/tools.php), so
+T-2's tenant predicate lands there with no further edit; enrollment now refuses ownerless devices
+(T-4); the audit trail is tenant-stamped (§10.6); auto-isolation does not exist by construction
+(the sensing-only canary + the no-autonomy guard); and T-5 closed the service-channel hole beside
+it. What remains falls in two buckets:
+
+1. **Isolation-specific — SMALL (one short slice, days).** (a) A per-tenant enable for the two
+   isolation actions: today `tool_actions.is_enabled` is one global row, so one MSP's admin
+   switching isolation off would switch it off for every MSP — this is the R4 per-tenant enable
+   table, designed in T-2's header and deliberately not yet built. (b) The break-glass carve-out:
+   §2.2 rules 8 West's cross-tenant access read-only, but mechanically a break-glass bind would
+   pass the isolate path's ownership gate today — `tool_invoke` needs an explicit "acting under
+   break-glass ⇒ destructive actions refuse" check when the break-glass mechanism is built (T-6).
+2. **Shared infrastructure isolation merely rides on — the real cost, and every feature splits
+   it.** Per-tenant alert recipients (isolation's self-lift/silent-device alerts currently deliver
+   to 8 West's global email/webhooks — the config-shape problem that independently blocks the cron
+   loop), the per-tenant cron loop itself (`isolation_watch` is one of the affected crons), and
+   the read-path re-baseline that brings `agents`/`tool_invocations`/`alerts` reads into the
+   scoped world. None of this is isolation-specific; isolation adds no unique burden to it.
+
+One named constraint, not a cost: an isolated host's management-plane allowlist is 8 West's
+platform infrastructure (portal, RT, relay hostnames), shared by all tenants under the ruled
+row-level pool — that stays correct unless white-label hostnames are ever sold, which would be its
+own project.
+
 ### 10.5 Clear the already-unblocked ledger files first — YES
 
 > *"I trust you on this one and will do as you recommend."*
