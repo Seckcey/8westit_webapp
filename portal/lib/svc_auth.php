@@ -10,9 +10,11 @@
  *
  * SIGNED_PATH = the request path when the query string is empty, or path + '?' + raw query
  * (exact bytes after the first '?', never decoded/re-encoded/rebuilt from $_GET). The query is
- * signed so a MitM cannot substitute parameters (e.g. agent_policy.php?agent_id=N) inside the
- * nonce window. During the transition, verifiers on BOTH sides also accept the legacy
- * path-only base — rollout order between portal and backend does not matter.
+ * signed so a MitM cannot substitute request parameters inside the nonce window. The RT
+ * backend's verifier accepts ONLY this base (its transitional path-only fallback was removed
+ * 2026-08-09, the T-5 doc §8 tail); the path-only tolerance below survives on this side, but
+ * every current backend→portal call is a query-less POST, where the two bases are
+ * byte-identical — so it is inert in practice.
  *
  * Both the static header AND the HMAC+timestamp+nonce must validate (defense in depth:
  * HostGator sometimes strips Authorization-style headers, and a stolen static header alone
@@ -59,8 +61,10 @@ function require_service(): void
         (string)$sign
     );
     if (!$ok && $query !== '') {
-        // TRANSITION: accept the legacy path-only base until the realtime backend runs
-        // query-signing code — then remove this fallback (mirrors the backend's verifier).
+        // Path-only tolerance for an older container's signer. Unreachable in practice since
+        // 2026-08-09: the T-5 backend signs query-aware, and every backend→portal call is a
+        // query-less POST anyway (the only query-carrying svc GET, agent_policy.php, was
+        // retired). Kept as rollback tolerance; removing it is a separate one-line slice.
         $ok = hash_equals(
             hash_hmac('sha256', $method . "\n" . $path . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body), $secret),
             (string)$sign
