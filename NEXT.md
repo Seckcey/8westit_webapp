@@ -93,6 +93,16 @@ decided — **retire both** — and executed the same day: both caller-less endp
 `tests/repo/tenancy_svc_claims.test.js` pins their absence, and the four live endpoints kept their
 gates byte-identical.)
 
+### Remove `svc_auth.php`'s path-only signature tolerance — tiny, approved 2026-08-09
+One-line-ish code slice, queued by Frank at the end of the T-5 tail session. The portal-side
+verifier still tolerates the retired path-only HMAC base for query-carrying requests
+(`portal/lib/svc_auth.php`, the `if (!$ok && $query !== '')` branch). It is unreachable dead code
+today — the RT backend signs query-aware and every backend→portal call is a query-less POST since
+`agent_policy.php` was retired — but removing it makes the portal verifier as strict as the
+backend's. **Precondition:** the RT box full-`src/` rebuild is verified first (the M18 step), so
+no old-signer container can ever come back behind it. Do it at the start of the next coding
+session (alongside the deferred LAN fixes: MAC-based node matching + the honest wake verdict).
+
 ### Community script library — after T-2
 Atera-style sharing: a tenant's script stays private unless published, and published scripts are
 visible to every tenant to import. Designed in
