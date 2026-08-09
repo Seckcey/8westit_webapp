@@ -687,7 +687,7 @@ test('no execution-engine bypass and no unrelated automation library changed', (
 
 /* ── 10. The authorized inherited Phase 4A.2 guard correction. ─────────────────────────────────────── */
 
-test('the inherited Phase 4A.2 engine-file freeze is corrected: marker-gated, still forbids automation_run.php within a 4A.2 diff, ENGINE_FROZEN untouched', () => {
+test('the inherited Phase 4A.2 engine-file freeze is corrected: marker-gated, still forbids automation_run.php within a 4A.2 diff, ENGINE_FROZEN present', () => {
   const src = readN('tests/repo/phase4a2_containment.test.js');
   const i = src.indexOf('the cooldown / daily-cap / reservation engine file is not modified at all');
   assert.ok(i >= 0, 'the inherited engine-file freeze test must still exist');
@@ -712,22 +712,23 @@ test('the inherited Phase 4A.2 engine-file freeze is corrected: marker-gated, st
   assert.match(src, /const ENGINE_FROZEN\s*=\s*\{/, 'ENGINE_FROZEN must remain');
   assert.match(src, /the event engine \(matching, cooldown, cap, reservation, dispatch\) is byte-identical/, 'the engine-hash byte-identical test must remain');
 
-  // (7) The correction changed ONLY the narrow marker gating — no function hash was re-pinned or removed, and
-  // no other assertion was relaxed. Prove the ENGINE_FROZEN table and the freeze assertion are unchanged vs main.
-  let base = null;
-  try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
-  if (base) {
-    let mainSrc;
-    try { mainSrc = execFileSync('git', ['show', `${base}:tests/repo/phase4a2_containment.test.js`], { cwd: REPO_ROOT, encoding: 'utf8' }).replace(/\r\n/g, '\n'); } catch { return; }
-    const grabEngine = (s) => { const a = s.indexOf('const ENGINE_FROZEN'); const b = s.indexOf('};', a); return a >= 0 && b >= 0 ? s.slice(a, b + 2) : null; };
-    assert.equal(grabEngine(src), grabEngine(mainSrc), 'ENGINE_FROZEN must be byte-identical to main (no re-pinned/removed hashes)');
-    assert.equal(mainSrc.includes(freeze), src.includes(freeze), 'the automation_run.php freeze assertion must be preserved');
-    // A former "sanity" assertion here required origin/main NOT to already contain the marker gate — a
-    // pre-merge-only fact about a moving branch relationship. Once this guard is on main it inverts and
-    // false-fails (PR-green, then push-to-main-red). It is intentionally removed. This test now enforces the
-    // PERMANENT merged invariant — marker gate present exactly once, self-skip once, freeze preserved, and
-    // ENGINE_FROZEN byte-identical to main — never whether origin/main predates the correction.
-  }
+  // (7) RETIRED 2026-08-09 (founder ruling, Frankie — Phase 7 T-3 follow-up): a further assertion here
+  // required the ENGINE_FROZEN table to be BYTE-IDENTICAL to origin/main. That was written to prove the
+  // one-time 4A.4 correction re-pinned nothing — a fact about THAT sprint — but stated as a permanent
+  // invariant it forbade every FUTURE reviewed re-pin: the 4A.2 guard's own contract ("a failure here
+  // means behaviour changed — re-review, do not simply re-pin") presumes re-pinning after review is the
+  // process, and the freeze-of-the-freeze made that process structurally impossible through a PR (first
+  // hit: stamping script_save's INSERT with tenant_id under founder ruling R2). It was the same
+  // pathology as the removed "sanity" assertion described below: a sprint-relative fact promoted to a
+  // permanent rule. What endures instead: ENGINE_FROZEN must exist, the engine-hash test must run, the
+  // marker gate and freeze must be present (asserted above) — and any hash change still fails the 4A.2
+  // guard until deliberately re-pinned WITH its justification in the diff, which is the review working.
+  //
+  // A former "sanity" assertion here required origin/main NOT to already contain the marker gate — a
+  // pre-merge-only fact about a moving branch relationship. Once this guard is on main it inverts and
+  // false-fails (PR-green, then push-to-main-red). It is intentionally removed. This test now enforces
+  // the PERMANENT merged invariants only — marker gate present exactly once, self-skip once, freeze
+  // assertion present, ENGINE_FROZEN present — never a byte-pin against a moving branch.
 });
 
 test('the inherited Phase 1D branch-scope freeze is corrected: marker-gated, predicates + deepEqual intact, not globally skipped', () => {

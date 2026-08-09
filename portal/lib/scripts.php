@@ -228,8 +228,8 @@ function script_save(int $id, string $name, string $desc, string $language, stri
                     ->execute([$name, $desc, $language, $body, $id]);
             }
         } else {
-            db()->prepare('INSERT INTO scripts (name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$name, $desc, $language, $platform, $body, $risk, $byAi, $review, $reviewReq, $uid]);
+            db()->prepare('INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([tenant_require(), $name, $desc, $language, $platform, $body, $risk, $byAi, $review, $reviewReq, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
