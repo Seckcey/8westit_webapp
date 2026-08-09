@@ -28,10 +28,13 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = 'c555093cdd36137f8ef9d17b262b0d83553422e8';
+const CURRENT_PRODUCTION_SHA = '85f9b274c612b55411147372a730d0988c77a556';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  'f9ce4cfa1505db9f10e91736cdfcb467f54d35b7',  // email-login schema/order correction (2026-08-09)
+  'e6b4a842ba9532982fe8e7daa4ee8b9137b089ca',  // PR #278 first installer/WoL audit slice (run 31289677639)
+  'c555093cdd36137f8ef9d17b262b0d83553422e8',  // PR #277 tenancy binding slice (2026-08-09)
   '43f20abb89f82dad0aca3d75d6262669419df8f3',  // PR #276 LAN fixes + installer drift check + automation findings (2026-08-08)
   'ae9a5c78c7d6b4b5b21fd7b5aff712130e1953f0',  // PR #274 stale slice guards retired + tenancy batch 3 (2026-08-08)
   '66d42c6bf6c4a5d88cab4196d8fbcc54109c4aca',  // PR #272 tenant_prepare + tenancy batch 2 (2026-08-08)
