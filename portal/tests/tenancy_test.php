@@ -343,8 +343,8 @@ class TenancyResolverStubPdo extends PDO
 }
 
 $reg = tenant_resolvers();
-t('the registry holds exactly the three designed resolvers',
-    array_keys($reg) === ['login_email', 'user_id', 'suite_subject']);
+t('the registry holds exactly the five designed resolvers',
+    array_keys($reg) === ['login_email', 'user_id', 'suite_subject', 'enrollment_key', 'enrollment_key_id']);
 $oneEach = true;
 foreach ($reg as $sql) { if (substr_count($sql, '?') !== 1) $oneEach = false; }
 t('every resolver takes exactly one credential placeholder', $oneEach === true);
@@ -383,6 +383,38 @@ t('a known slug resolves to its registry row', is_array($trow) && (int)$trow['id
 t('the lookup matches on the slug, never the id', str_contains((string)$tpdo->lastSql, 'WHERE slug = ?'));
 t('an unknown slug resolves to null — the caller refuses, never defaults',
     tenant_registry_lookup('nope', new TenancyResolverStubPdo([])) === null);
+
+/* ── Phase 7 / T-4: the enrollment tenant gate (PURE truth table) ─────────────
+ * A device is never tenant-less: no row, a client-less key, an unresolvable tenant, and a
+ * non-active tenant each refuse with their own audit reason; only a fully-resolved ACTIVE tenant
+ * admits, and then the gate is the ONLY place the tenant id comes from. */
+
+$goodRow = ['id' => 7, 'client_id' => 3, 'client_tenant_id' => 2, 'tenant_status' => 'active'];
+$g = mp_enroll_tenant_gate($goodRow);
+t('gate: a fully-resolved active tenant admits', $g['ok'] === true && $g['reason'] === 'ok' && $g['tenant_id'] === 2);
+t('gate: string-numeric tenant ids admit (PDO string mode)',
+    mp_enroll_tenant_gate(['client_id' => '3', 'client_tenant_id' => '2', 'tenant_status' => 'active'])['tenant_id'] === 2);
+t('gate: no row is bad_key', mp_enroll_tenant_gate(null)['reason'] === 'bad_key');
+$noClient = mp_enroll_tenant_gate(['id' => 7, 'client_id' => null, 'client_tenant_id' => null, 'tenant_status' => null]);
+t('gate: a client-less key refuses (key_without_client), admitting nobody',
+    $noClient['ok'] === false && $noClient['reason'] === 'key_without_client' && $noClient['tenant_id'] === null);
+t('gate: an unresolvable tenant refuses, never defaults to 1',
+    mp_enroll_tenant_gate(['client_id' => 3, 'client_tenant_id' => null, 'tenant_status' => null])['reason'] === 'tenant_unresolved');
+t('gate: a suspended tenant does not grow its fleet',
+    mp_enroll_tenant_gate(['client_id' => 3, 'client_tenant_id' => 2, 'tenant_status' => 'suspended'])['reason'] === 'tenant_not_active');
+t('gate: a closed tenant does not grow its fleet',
+    mp_enroll_tenant_gate(['client_id' => 3, 'client_tenant_id' => 2, 'tenant_status' => 'closed'])['reason'] === 'tenant_not_active');
+t('gate: a missing status refuses (absent join row ≙ no registry row)',
+    mp_enroll_tenant_gate(['client_id' => 3, 'client_tenant_id' => 2])['reason'] === 'tenant_not_active');
+
+/* The enrollment resolver behaves like every other resolver through the stub. */
+$erow = ['id' => 7, 'key_value' => str_repeat('a', 64), 'client_id' => 3, 'client_name' => 'RPM',
+         'client_tenant_id' => 1, 'tenant_status' => 'active', 'is_active' => 1];
+$epdo = new TenancyResolverStubPdo([$erow]);
+$er = tenant_resolve_by('enrollment_key', str_repeat('a', 64), $epdo);
+t('the enrollment resolver returns the joined row', is_array($er) && $er['client_name'] === 'RPM');
+t('its pinned SQL is what actually ran', $epdo->lastSql === $reg['enrollment_key']);
+t('gate over the resolved row admits to the joined tenant', mp_enroll_tenant_gate($er)['tenant_id'] === 1);
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

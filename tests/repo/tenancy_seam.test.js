@@ -52,11 +52,14 @@ const EXEMPT = new Set([SEAM_FILE]);
  * (tenant_resolve_by — pinned by tests/repo/tenancy_resolvers.test.js) plus the seam for every
  * tenant-known read/write, and setup.php binds the bootstrap tenant explicitly.
  *
+ * T-4 (2026-08-09) paid off the installer pages: download.php and mac-install.php resolve their
+ * presented credential (key value / verified-token key id) through the registered enrollment
+ * resolvers, so their only scoped-table contact now lives in the pinned registry.
+ *
  * What remains is genuinely blocked: cron (no session, and its driving reads are unscoped — the
- * per-tenant loop is parked until its driving selectors are tenant-filtered), the service
- * endpoints (the channel carries no tenant claim), and download.php / mac-install.php (enrollment
- * credential resolution is T-4 work). Remove an entry in the same PR that routes that file through
- * the seam. Do not add entries.
+ * per-tenant loop is parked until its driving selectors are tenant-filtered) and the service
+ * endpoints (the channel carries no tenant claim). Remove an entry in the same PR that routes
+ * that file through the seam. Do not add entries.
  */
 const LEDGER = [
   'portal/cron/alerts_dispatch.php',
@@ -70,12 +73,10 @@ const LEDGER = [
   'portal/lib/policy.php',
   'portal/lib/scripts.php',
   'portal/lib/svc_notify.php',
-  'portal/public/download.php',
-  'portal/public/mac-install.php',
 ];
 
 /** Total raw scoped driver calls across the ledger. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 60;
+const LEDGER_TOTAL_REFERENCES = 56;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

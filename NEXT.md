@@ -39,7 +39,7 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 | T-1 scoping seam | done (stage-2 batch 4, 2026-08-09: ledger 26/96 → 16/76) |
 | **T-2 schema** | **done — APPLIED TO PRODUCTION 2026-08-09** by the protected mechanism (founder-authorized "apply T-2"; audit `31322244229`, deploy `31322321050`, verified DB backup first, migration receipt `verification: ok`, sixteen-table `schema_ok`, login verified live on the new schema). The `tenants` registry exists with the 8 West house tenant; every scoped table carries `tenant_id`; all rows resolve to tenant 1. |
 | T-3 auth + claims | **done — DEPLOYED TO PRODUCTION 2026-08-09** (PR #285 merged as `a87a838`; audit `31329626163` `AUDIT OK`, deploy `31329849825` `DEPLOY OK`, verified by executing the new login resolver live; the live ewid issuer confirmed `8west:tenant` = `8west` the same day): the `8west:tenant` slug claim resolves against the `tenants` registry with a seven-reason fail-closed deny vocabulary; SSO provisioning stamps the resolved tenant; login/reset/rehydrate run through the pinned resolver registry (`tenant_resolve_by`, guard: `tests/repo/tenancy_resolvers.test.js`, proven non-vacuous); all 18 blocker-1 catches re-throw; ledgers seam 16/76 → 13/60, writes 16/24 → 2/2 (the script_save guard collision was founder-ruled and resolved the same day — doc §5). Record: [`docs/PHASE_7_T3_AUTH_AND_CLAIMS.md`](docs/PHASE_7_T3_AUTH_AND_CLAIMS.md) |
-| T-4 enrollment/installer scoping | not started |
+| T-4 enrollment/installer scoping | **done — implemented 2026-08-09** (PR pending merge): an enrolling device's tenant derives key → client → tenant through two new pinned resolvers; enrollment refuses client-less keys, unresolvable/non-active tenants, and cross-tenant re-enrolls (audited reasons; generic outward response); the agents INSERT is stamped and every enrollment write runs bound; key creation requires a client; both installer pages join the closed world (seam ledger 13/60 → 11/56). Record: [`docs/PHASE_7_T4_ENROLLMENT_SCOPING.md`](docs/PHASE_7_T4_ENROLLMENT_SCOPING.md) |
 | T-5 real-time routing | not started |
 | T-6 tenant lifecycle + billing | not started |
 | T-SR security review + leak drills | not started, blocks any second real MSP |
@@ -63,12 +63,12 @@ lineage-derived tenants (below).
 >
 > ⚠️ **One operational follow-up this creates.** The join is an INNER join, so a machine with **no
 > customer** now answers 404 on those pages instead of being visible to everyone. That is the correct
-> fail-closed direction and the state the founder ruling says must not exist — but `api/enroll.php`
-> copies the enrollment key's `client_id` straight onto the new agent, so **a key with no customer
-> mints a machine that is invisible.** Production has **one such enrollment key** (of 42) and zero
-> such machines. **Assign that key a customer** and the risk is gone. The durable fix — enrollment
-> refusing a customer-less key outright — belongs with T-4 (enrollment scoping) and is deliberately
-> not smuggled in here.
+> fail-closed direction and the state the founder ruling says must not exist. **The durable fix
+> LANDED with T-4 (2026-08-09): enrollment now refuses a customer-less key outright, and new keys
+> cannot be created without a client.** What remains is the operator step: production still holds
+> **one client-less enrollment key** (of 42, zero machines ever minted from it) — after the T-4
+> deploy it is refused at enrollment until Frank assigns it a client (or retires it) on the
+> Enrollment Keys page, where it now shows "no client — enrollment refused".
 >
 > **Batch 4 landed 2026-08-09, and it corrected a wrong premise.** The ledger claimed all 26 files
 > were blocked because "none has a session". That was false for **ten of them** — `ai.php`,

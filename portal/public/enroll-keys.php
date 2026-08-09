@@ -13,10 +13,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if ($action === 'create') {
         $label = mb_substr(trim((string)($_POST['label'] ?? '')), 0, 128);
         $cid   = ($_POST['client_id'] ?? '') !== '' ? (int)$_POST['client_id'] : null;
-        $key   = bin2hex(random_bytes(32));
-        db()->prepare('INSERT INTO enrollment_keys (client_id, label, key_value) VALUES (?,?,?)')
-            ->execute([$cid, $label, $key]);
-        $_SESSION['mp_flash'] = ['ok', 'Key created.'];
+        // T-4 (founder ruling 2026-08-09): every enrollment key must belong to a client — the
+        // key's client is where an enrolling device gets its OWNER (and, under tenancy, its
+        // tenant). A client-less key would mint machines the fail-closed device pages cannot
+        // even show, and enrollment now refuses such keys outright; stop making them here too.
+        $c = $cid !== null
+            ? tenant_query(db(), 'SELECT id FROM clients WHERE id = ?', [$cid])->fetch()
+            : false;
+        if (!$c) {
+            $_SESSION['mp_flash'] = ['err', 'Pick a client — every enrollment key must belong to one, because the key decides which customer (and tenant) an enrolling computer belongs to.'];
+        } else {
+            $key = bin2hex(random_bytes(32));
+            db()->prepare('INSERT INTO enrollment_keys (client_id, label, key_value) VALUES (?,?,?)')
+                ->execute([$cid, $label, $key]);
+            $_SESSION['mp_flash'] = ['ok', 'Key created.'];
+        }
     } elseif ($action === 'toggle') {
         // Absolute target value (idempotent), not a flip — a refresh/Back can't re-toggle
         // (same fix deploy.php carries for its own toggles).
@@ -46,7 +57,7 @@ layout_header('Agents & Keys', $user);
 <section class="card">
   <h3>How enrollment works</h3>
   <ol class="steps">
-    <li>Create an enrollment key (optionally tied to a client).</li>
+    <li>Create an enrollment key tied to a client (the key decides which customer a new computer belongs to).</li>
     <li>Install the agent on the computer using that key — the guided flow on
         <a href="deploy.php">Add Computers</a> handles this for you.</li>
     <li>The computer appears on the Dashboard within about a minute.</li>
@@ -66,8 +77,8 @@ layout_header('Agents & Keys', $user);
     <input type="hidden" name="action" value="create">
     <label>Label<input name="label" placeholder="Acme front desk"></label>
     <label>Client
-      <select name="client_id">
-        <option value="">— Any / unassigned —</option>
+      <select name="client_id" required>
+        <option value="">— pick a client —</option>
         <?php foreach ($clients as $c): ?>
           <option value="<?= (int)$c['id'] ?>"><?= e($c['name']) ?></option>
         <?php endforeach; ?>
@@ -84,7 +95,7 @@ layout_header('Agents & Keys', $user);
     <?php foreach ($keys as $k): ?>
       <tr>
         <td><?= e($k['label'] ?: '—') ?></td>
-        <td><?= e($k['client_name'] ?? 'Any') ?></td>
+        <td><?php if ($k['client_name'] !== null): ?><?= e($k['client_name']) ?><?php else: ?><span class="tag">no client — enrollment refused</span><?php endif; ?></td>
         <td><span class="mp-secret" data-hidden="1"><code class="key" id="k<?= (int)$k['id'] ?>" data-secret="<?= e($k['key_value']) ?>">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</code>
               <button type="button" class="btn-sm btn-ghost" data-reveal="k<?= (int)$k['id'] ?>">Reveal</button></span>
             <span id="kv<?= (int)$k['id'] ?>" hidden><?= e($k['key_value']) ?></span>

@@ -48,10 +48,10 @@ try {
     }
 } catch (PDOException $e) { /* fail-open: an audit-read hiccup must never block enrollment */ }
 
-// Validate the enrollment key.
-$stmt = db()->prepare('SELECT * FROM enrollment_keys WHERE key_value = ? AND is_active = 1');
-$stmt->execute([strtolower($key)]);
-$ek = $stmt->fetch();
+// Validate the enrollment key through the registered T-4 resolver: ONE pinned statement that
+// resolves key -> client -> tenant, so the device's tenant derives from the key's customer and
+// never from anything the request asserts.
+$ek = tenant_resolve_by('enrollment_key', strtolower($key));
 if (!$ek) {
     audit(null, null, 'enroll', 'rejected bad key host=' . $hostname);
     json_err('Enrollment key not recognized', 403);
@@ -60,6 +60,16 @@ if (!empty($ek['expires_at']) && strtotime($ek['expires_at'] . ' UTC') < time())
     audit(null, null, 'enroll', 'rejected expired key host=' . $hostname);
     json_err('Enrollment key has expired', 403);
 }
+
+// T-4 tenant gate (founder ruling 2026-08-09): a key with no customer, an unresolvable tenant, or
+// a non-active tenant refuses — a device is never tenant-less, and a suspended MSP does not grow
+// its fleet. The audit row names the real reason; the installer is told only "not accepted".
+$gate = mp_enroll_tenant_gate($ek);
+if (!$gate['ok']) {
+    audit(null, null, 'enroll', 'rejected ' . $gate['reason'] . ' key#' . (int)$ek['id'] . ' host=' . $hostname);
+    json_err('Enrollment key not accepted', 403);
+}
+$tenantId = (int)$gate['tenant_id'];
 
 // Deployment options carried by the key (columns may be absent on very old DBs).
 $kSite   = (string)($ek['site'] ?? '');
@@ -73,44 +83,60 @@ $tokenHash = hash('sha256', $token);
 $pdo = db();
 
 // Re-enroll if this GUID already exists, else create.
-$stmt = $pdo->prepare('SELECT id FROM agents WHERE agent_uid = ?');
+$stmt = $pdo->prepare('SELECT id, tenant_id FROM agents WHERE agent_uid = ?');
 $stmt->execute([$uid]);
 $existing = $stmt->fetch();
 
-if ($existing) {
-    // Re-enroll: keep existing client/site/tags if already set, else apply the key's.
-    $stmt = $pdo->prepare(
-        'UPDATE agents SET auth_token_hash=?, hostname=?, os_name=?, os_version=?,
-            agent_version=?, client_id=COALESCE(client_id, ?),
-            site = CASE WHEN site = \'\' THEN ? ELSE site END,
-            tags = CASE WHEN tags = \'\' THEN ? ELSE tags END,
-            is_archived=0
-         WHERE id=?'
-    );
-    $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $ek['client_id'],
-                    $kSite, $kTags, $existing['id']]);
-    $agentId = (int)$existing['id'];
-    // Re-attaches count against the key too — they were previously uncounted, which made a
-    // quiet token takeover invisible. (A re-enroll overwrites auth_token_hash for a known
-    // agent_uid without any proof of the old token; counting + a distinct audit action below
-    // is the detection surface for that.)
-    $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ?')
-        ->execute([$ek['id']]);
-} else {
-    $stmt = $pdo->prepare(
-        'INSERT INTO agents (client_id, site, tags, agent_uid, auth_token_hash, hostname, display_name,
-            os_name, os_version, agent_version, last_seen_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,NOW())'
-    );
-    $stmt->execute([$ek['client_id'], $kSite, $kTags, $uid, $tokenHash, $hostname, $displayName,
-                    $osName, $osVer, $ver]);
-    $agentId = (int)$pdo->lastInsertId();
-    // Count installs against the deployment key.
-    $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ?')
-        ->execute([$ek['id']]);
+// T-4: a re-enroll must not MOVE a device between tenants. The key proves membership of ITS
+// tenant only; re-attaching another tenant's agent_uid with it would be a cross-tenant device
+// capture (and a token takeover of that device). Single-tenant today both sides are 1, so this
+// refuses nothing yet — it exists for the first day that stops being true. (Reassignment stays a
+// deliberate future operator action — the R3 reclaim design — never a side effect of enrolling.)
+if ($existing && (int)$existing['tenant_id'] !== $tenantId) {
+    audit(null, (int)$existing['id'], 'enroll', 'rejected tenant_mismatch key#' . (int)$ek['id'] . ' host=' . $hostname);
+    json_err('Enrollment key not accepted', 403);
 }
 
-audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
+// Every write below runs under the key's resolved tenant, so audit() stamps the rows correctly.
+$agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid) {
+    if ($existing) {
+        // Re-enroll: keep existing client/site/tags if already set, else apply the key's.
+        $stmt = $pdo->prepare(
+            'UPDATE agents SET auth_token_hash=?, hostname=?, os_name=?, os_version=?,
+                agent_version=?, client_id=COALESCE(client_id, ?),
+                site = CASE WHEN site = \'\' THEN ? ELSE site END,
+                tags = CASE WHEN tags = \'\' THEN ? ELSE tags END,
+                is_archived=0
+             WHERE id=?'
+        );
+        $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $ek['client_id'],
+                        $kSite, $kTags, $existing['id']]);
+        $agentId = (int)$existing['id'];
+        // Re-attaches count against the key too — they were previously uncounted, which made a
+        // quiet token takeover invisible. (A re-enroll overwrites auth_token_hash for a known
+        // agent_uid without any proof of the old token; counting + a distinct audit action below
+        // is the detection surface for that.)
+        $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ?')
+            ->execute([$ek['id']]);
+    } else {
+        // Stamped (R2/T-4): the new device belongs to the key's customer's tenant — explicitly,
+        // never via the column DEFAULT.
+        $stmt = $pdo->prepare(
+            'INSERT INTO agents (tenant_id, client_id, site, tags, agent_uid, auth_token_hash, hostname, display_name,
+                os_name, os_version, agent_version, last_seen_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())'
+        );
+        $stmt->execute([$tenantId, $ek['client_id'], $kSite, $kTags, $uid, $tokenHash, $hostname, $displayName,
+                        $osName, $osVer, $ver]);
+        $agentId = (int)$pdo->lastInsertId();
+        // Count installs against the deployment key.
+        $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ?')
+            ->execute([$ek['id']]);
+    }
+
+    audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
+    return $agentId;
+});
 
 $rd = cfg('rustdesk', []);
 $resp = [
