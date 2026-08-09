@@ -431,10 +431,19 @@ function id_drift_findings(array $evidence, array $pins, array $actual): array
     }
 
     foreach (['full', 'lite'] as $variant) {
-        $rec = null;
+        // Collect ALL records for the variant. Taking the first silently blesses whichever happens to
+        // be first in an ambiguous evidence file; refusing to interpret it is the honest answer.
+        $matches = [];
         foreach ($records as $r) {
-            if (is_array($r) && (string)($r['variant'] ?? '') === $variant) { $rec = $r; break; }
+            if (is_array($r) && (string)($r['variant'] ?? '') === $variant) $matches[] = $r;
         }
+        if (count($matches) > 1) {
+            $findings[] = ['variant' => $variant, 'kind' => 'evidence_ambiguous',
+                'detail' => 'the evidence file describes this variant ' . count($matches) . ' times — '
+                    . 'refusing to choose between them'];
+            continue;
+        }
+        $rec = $matches[0] ?? null;
         $act = $actual[$variant] ?? null;
 
         if ($rec === null) {
@@ -451,12 +460,21 @@ function id_drift_findings(array $evidence, array $pins, array $actual): array
         if (!id_evidence_matches_actual($rec, (string)$act['filename'], (int)$act['bytes'], (string)$act['sha256'])) {
             $findings[] = ['variant' => $variant, 'kind' => 'evidence_mismatch',
                 'detail' => 'installer on disk does not match its evidence record — expected '
-                    . (int)($rec['sizeBytes'] ?? 0) . ' bytes / ' . substr((string)($rec['sha256'] ?? ''), 0, 16)
+                    . (int)($rec['sizeBytes'] ?? 0) . ' bytes / ' . substr((string)($rec['sha256'] ?? '(none)'), 0, 16)
                     . '…, found ' . (int)$act['bytes'] . ' bytes / ' . substr((string)$act['sha256'], 0, 16) . '…'];
             continue;   // one finding per variant: the pin comparison below would just restate it
         }
 
-        // A variant with no pin is not drift — agent_update need not pin every variant.
+        // A variant with NO pin is not drift — agent_update need not pin every variant. But a pin that
+        // EXISTS and is blank is a BROKEN pin, and silently skipping it is how this reported healthy
+        // while self-update failed its hash check on every opt-in. A half-edited config during a
+        // release is exactly when the check should be loudest.
+        if (array_key_exists($variant, $pins) && trim((string)$pins[$variant]) === '') {
+            $findings[] = ['variant' => $variant, 'kind' => 'pin_blank',
+                'detail' => 'agent_update.expected_sha256 exists for this variant but is empty — '
+                    . 'self-update cannot verify the artifact it downloads'];
+            continue;
+        }
         $pin = isset($pins[$variant]) ? strtolower(trim((string)$pins[$variant])) : '';
         if ($pin !== '' && $pin !== strtolower((string)$act['sha256'])) {
             $findings[] = ['variant' => $variant, 'kind' => 'pin_mismatch',
@@ -469,9 +487,13 @@ function id_drift_findings(array $evidence, array $pins, array $actual): array
 
 function id_evidence_matches_actual(array $record, string $actualFilename, int $actualBytes, string $actualSha): bool
 {
-    if ($record['filename'] !== $actualFilename) return false;
-    if ((int)$record['sizeBytes'] !== $actualBytes) return false;
-    return hash_equals(strtolower((string)$record['sha256']), strtolower($actualSha));
+    // Null-coalesced on purpose: a MALFORMED evidence record (a missing filename/size/sha) used to
+    // raise PHP warnings from here, and this function is on the live enrollment path, so those
+    // warnings would land in the production log during a real install. Every default is the
+    // fail-closed one — an absent field can never match, so the verdict is unchanged.
+    if (($record['filename'] ?? null) !== $actualFilename) return false;
+    if ((int)($record['sizeBytes'] ?? 0) !== $actualBytes) return false;
+    return hash_equals(strtolower((string)($record['sha256'] ?? '')), strtolower($actualSha));
 }
 
 /* ── Manifest response assembly (pure, fully validated) ───────────────────────────────────────── */

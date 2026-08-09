@@ -450,18 +450,26 @@ if (lan_enabled()) {
     $wa->execute(['%for_agent#' . $id . ' %']);
     $waRow = $wa->fetch();
     if ($waRow) {
-        $sentAt = (string)$waRow['created_at'];
+        $sentAt = (string)$waRow['created_at'];   // when it was QUEUED — not when it was sent
+        $jobStatus = null;
         if (preg_match('/job#(\d+)/', (string)$waRow['detail'], $jm)) {
-            $jf = db()->prepare('SELECT finished_at FROM jobs WHERE id = ?');
+            $jf = db()->prepare('SELECT status, finished_at FROM jobs WHERE id = ?');
             $jf->execute([(int)$jm[1]]);
-            $fin = $jf->fetchColumn();
-            if (is_string($fin) && $fin !== '') $sentAt = $fin;   // the packet's real send time
+            $jrow = $jf->fetch();
+            if ($jrow) {
+                $jobStatus = (string)$jrow['status'];
+                // finished_at is NULL exactly when the job is still queued or errored, so without the
+                // status this fell back to the QUEUE time and reported "no response" for a packet that
+                // was never transmitted.
+                if (!empty($jrow['finished_at'])) $sentAt = (string)$jrow['finished_at'];
+            }
         }
         $wolVerdict = lan_wake_verdict(
             strtotime($sentAt . ' UTC') ?: null,
             !empty($agent['last_seen_at']) ? (strtotime($agent['last_seen_at'] . ' UTC') ?: null) : null,
             time(),
-            300
+            300,
+            $jobStatus
         );
     }
 }
