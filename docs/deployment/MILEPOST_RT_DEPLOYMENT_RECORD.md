@@ -121,6 +121,27 @@ compose file, the next recreate will break telemetry again.
 
 ---
 
+## 0.6. T-5 CONTAINER REDEPLOY + HOST CORRECTIONS — added 2026-08-09 (founder-driven; host-verified)
+
+**The T-5 backend (tenant-aware routing) went live on this host on 2026-08-09 (~22:07Z),** rebuilt by
+the founder following the copy-update procedure below, portal-first order satisfied (the portal had
+deployed `463aee1` at 21:49Z). Evidence: both Docker networks re-attached after the rebuild
+(`8westbio-lots_default` + `realtime_default` — the M15 check), all 4 agents reconnected within
+2 seconds of listen, `/healthz` `{ok:true, connections:4, portal_reachable:true}`, no `401`s, and an
+**execution proof of the new code from the portal side**: `rt_presence([2], 1)` reports the device
+online while `rt_presence([2], 2)` (a wrong-tenant filter) reports it offline — an asymmetry that
+exists only in the T-5 backend. Portal logs carried zero `MP_SVC_TENANT_DENY`/`MP_TENANCY_REFUSED`
+lines after the cutover, so the echoed tenant claims are flowing and validating.
+
+**Two corrections to earlier sections, measured on the host 2026-08-09:**
+
+| # | Field | Host-verified value |
+|---|---|---|
+| M16 | **There is NO git checkout on this box.** `/opt/milepost` is a **plain copied tree** (no `.git` anywhere under `/opt` belongs to Milepost). §2's documented `git fetch / git checkout origin/main -- …` procedure is therefore **invalid on the current host** — it was inherited from pre-Phase-1A claims and had never been executed. **The working update procedure (executed today):** from a current `main` checkout on the operator's machine, `scp` the changed `realtime/backend/src/*.js` files into `/opt/milepost/realtime/backend/src/` (never touching `backend/.env` or `backend/data/`), take a `cp -a` backup of `src/` first, then `cd /opt/milepost/realtime && docker compose -f docker-compose.app-relay.yml up -d --build milepost-rt`, then the M15 network check + logs + `/healthz` + a portal device page. |
+| M17 | **A `/opt/mission-control/app/.git` checkout EXISTS on this box**, observed (not inspected) during the M16 discovery. This qualifies M9's "nothing MC runs on the RT box": no MC *service* was observed running, but a checkout is present. Recorded as an observation for the founder; the MC boundary rules mean it was not opened from the Milepost side. |
+
+---
+
 ## 1. Field record
 
 | # | Field | Value | Evidence (file:line) | Status |
