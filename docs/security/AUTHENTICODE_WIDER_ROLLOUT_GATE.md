@@ -156,6 +156,20 @@ narrow, and it **ends at the first non-8-West endpoint.**
 
 ## 4. Open questions — the founder (Frankie) must decide before wider rollout
 
+> **UPDATE (2026-08-10) — the T-SR PRECONDITION IS NOW SATISFIED; THE GATE ITSELF STAYS CLOSED.**
+> The Phase 7 T-SR two-tenant leak drill returned **GO** on 2026-08-10 and the remediation is
+> deployed to production (`90af18f…`, PR #308). Getting there took two rounds and **nine** fixed
+> cross-tenant defects: the drill's first run found two, and an adversarial sweep found seven more
+> *after* the re-run had passed the checklist clean. Evidence: 70 live probes as a second tenant,
+> 49/49 public pages clean, executed two-tenant DB suite 60/60 with five red-green proofs, guards
+> 66/66 — [`docs/PHASE_7_TSR_DRILL_PLAN.md`](../PHASE_7_TSR_DRILL_PLAN.md) §11.
+>
+> **This satisfies the ruling's opening CONDITION. It does not open the gate.** The same ruling
+> requires expansion to proceed **client-by-client with per-client founder approval**, so wider
+> rollout still needs a separate, explicit decision from Frankie — nothing here authorises widening
+> the install base. Two items are also still outstanding from the drill: founder acknowledgement of
+> the §8 residual architectural risks, and the `enroll-keys.php` access question (§11.4).
+>
 > **FOUNDER RULING (Frankie, 2026-08-09): the gate REMAINS CLOSED, with its opening condition now
 > decided.** The gate opens only after the Phase 7 **T-SR adversarial leak drills pass**, and then
 > expands **client-by-client, each expansion founder-approved** — never a fleet-wide unlock. The

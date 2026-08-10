@@ -198,6 +198,23 @@ Named and accepted when Phase 6 closed on 2026-08-06 — open, not forgotten.
 
 Nothing below is blocked on engineering.
 
+- **The T-SR §8 residual architectural risks need an explicit acknowledgement** before a second real
+  MSP is onboarded. They are **not leaks** — they are blast-radius and semantics decisions, and the
+  drill's GO is recorded as conditional on your reading them: shared built-in `tool_actions` (one
+  tenant's admin toggling a built-in changes it for all), NULL-tenant script-import semantics
+  (reports "updated" while changing nothing), the untenanted RT SQLite cache (a compromised RT box
+  could read cached metrics/job output for every tenant), and the single Safeharbor endpoint/secret.
+  Listed in [`docs/PHASE_7_TSR_DRILL_PLAN.md`](docs/PHASE_7_TSR_DRILL_PLAN.md) §8.
+- **`enroll-keys.php`: `require_login()` or `require_admin()`?** The page manages enrollment keys but
+  gates on login only, so a **tech** can view it. This is a *within-tenant* access question, not a
+  cross-tenant leak (the cross-tenant part — orphan keys exposing `key_value` to every tenant — is
+  fixed), and tightening it would remove access 8 West techs have in production today. Deliberately
+  not bundled into the tenancy slice. Context: drill plan §11.4.
+- **Extend the T-SR §5 drill checklist** before the next run. Both drill rounds passed the existing
+  checklist while seven real defects sat outside it; the F1–F7 shapes should become permanent probes.
+  Engineering can do this unprompted — it is listed here only because it is a judgement about how
+  much drill machinery is worth maintaining. Rationale: drill plan §11.7.
+
 - **Wider agent rollout** stays gated CLOSED — **founder-ruled 2026-08-09**: the gate opens only
   after the T-SR leak drills pass, and then expands client-by-client with per-client founder
   approval; script signing (gate doc §4 D8) is deferred. Until then, only the existing

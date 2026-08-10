@@ -28,10 +28,17 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '1e070757b4e4919c084bbd7ec7f160469f0bd6c2';
+const CURRENT_PRODUCTION_SHA = '90af18f0083855728099b482da1bf34a4d679f93';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  'dfa18d81a9ecadeeb2e160b4e4c3aa901b6e2458',  // PR #305 Phase 7 T-7 predicate injection (audit 31360238989, deploy 31360347768, 2026-08-10; superseded by the T-SR remediation release the same day)
+  // CONSTANT-LAG CORRECTION (2026-08-10). This constant read '1e07075…' until now — the T-7
+  // deploy-record commit (ccb5525) updated the roadmap and MISSED this file, which is precisely
+  // the drift the constant exists to prevent, and no guard caught it. Established by EVIDENCE, not
+  // by document: the read-only production audit 31375061332 reported "state matches
+  // expected_current (dfa18d81…)", so dfa18d8 was live and 1e07075 had already been superseded.
+  '1e070757b4e4919c084bbd7ec7f160469f0bd6c2',  // PR #302 Phase 7 endgame Slice C: T-6 tenant lifecycle + tenant_settings migration (2026-08-10; superseded by the T-7 release)
   '76eaaac5ebf496c712711fe0a088570ee5e6c291',  // PR #301 Slice B require-chain hotfix (superseded by the T-6 Slice C release 2026-08-10)
   '761ec64fc40d8726285197bc83c08410fbd8cc30',  // PR #300 Phase 7 endgame Slice B: the cron per-tenant loop (superseded ~11 min later by its own hotfix #301, 2026-08-10)
   '1d0e63ed76a1561996080f58d28ed7045463e334',  // PR #299 Phase 7 endgame Slice A: svc_auth query-aware-only verifier (2026-08-10)
