@@ -140,6 +140,7 @@ function mp_nav_icon(string $name): string
         'noc'       => '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
         'baseline'  => '<path d="M3 17c3-6 6-6 9 0s6 6 9 0"/><path d="M3 8h18" stroke-dasharray="2.5 2.5"/>',
         'audit'     => '<path d="M7 3.5h8.5a2 2 0 0 1 2 2V20.5H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M8.5 8h6M8.5 11.5h6M8.5 15h3.5"/>',
+        'tenants'   => '<path d="M3.5 20.5V6a1.5 1.5 0 0 1 1.5-1.5h5A1.5 1.5 0 0 1 11.5 6v14.5"/><path d="M11.5 20.5V11a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 20.5 11v9.5"/><path d="M6 8h2.5M6 11.5h2.5M6 15h2.5M14.5 13h3.5M14.5 16.5h3.5"/>',
     ];
     $d = $paths[$name] ?? '';
     return '<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
@@ -288,6 +289,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
       <span class="nav-sec">Admin</span>
       <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
+      <?php mp_nav_link('tenants.php', 'tenants', 'Tenants', $mpActive); ?>
       <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
       <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
     <?php endif; ?>

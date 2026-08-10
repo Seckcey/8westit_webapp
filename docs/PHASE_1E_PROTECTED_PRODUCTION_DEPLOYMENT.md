@@ -150,21 +150,21 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `1d0e63ed76a1561996080f58d28ed7045463e334` (PR #299 — the Phase 7 endgame Slice A release: the
-> portal's `require_service()` verifier no longer tolerates the retired path-only HMAC base for
-> query-carrying requests, matching the RT backend's M18-verified strictness) advanced production
-> on 2026-08-10. Read-only audit `31346253677` returned `AUDIT OK` from exact baseline
-> `9ad2561…`; protected deploy `31346302057` returned `DEPLOY OK` with receiver backup
-> `milepost-backup-20260810T010859Z-…sAqSXT` and `deploy-receipt.json`. `migration=none`;
-> `config.php` untouched; no rollback. (A first audit dispatch `31346112264` was correctly REFUSED
-> by the exact-SHA gate — a hand-typed SHA tail did not match the real main tip; nothing touched.)
-> Verified by execution: `deploy-state/current.sha` reads the new SHA; a server-side signed probe
-> showed a query-carrying svc POST signed over the retired path-only base answers `401 Bad
-> signature` while the query-aware base passes the signature and replay layers; the log sweep
-> found zero live-traffic signature failures, tenancy refusals, or fatals; `/login.php` HTTP 200.
-> The T-5-tail interim (the RT box verifying path-only) was CLOSED 2026-08-09 ~23:51Z by the
-> founder-authorized full-`src/` rebuild, before this release shipped.
-> **Next `expected_current_sha=1d0e63ed76a1561996080f58d28ed7045463e334`.**
+> `76eaaac5ebf496c712711fe0a088570ee5e6c291` (PR #301 — the Slice B hotfix: two tolerant
+> tenancy.php requires for the two cron drivers whose require chains never load the seam) advanced
+> production on 2026-08-10 (audit `31347681854` `AUDIT OK`; deploy `31347713629` `DEPLOY OK`;
+> backup `milepost-backup-20260810T014058Z-…VjSnC4`). It follows the same-hour Slice B release
+> `761ec64…` (PR #300 — the cron per-tenant loop; seam ledger CLOSED 0/0; audit `31347177216`,
+> deploy `31347216260`, backup `…nsYUuC`) and the Slice A release `1d0e63e…` (PR #299 — the
+> query-aware-only svc verifier; audit `31346253677`, deploy `31346302057`, backup `…sAqSXT`; a
+> first audit dispatch `31346112264` was correctly REFUSED by the exact-SHA gate on a hand-typed
+> SHA). All three: `migration=none`, `config.php` untouched, no rollback. Verified by execution
+> per release — the Slice A signed probes (path-only 401 / query-aware passes), and post-hotfix
+> all six cron drivers clean against production data with `script_dispatch` firing a real
+> catch-up schedule through the per-tenant loop (job 1164 → agent 4, device_tenant=1, `done`).
+> The ≈11-minute automation_run/script_dispatch fail-closed window between #300 and #301 is
+> recorded honestly in the roadmap's Phase 1E row.
+> **Next `expected_current_sha=76eaaac5ebf496c712711fe0a088570ee5e6c291`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

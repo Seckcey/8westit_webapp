@@ -31,7 +31,7 @@ $in    = read_json_body();
 $items = isset($in['items']) && is_array($in['items']) ? $in['items'] : [];
 
 $pdo = db();
-$agFetch = $pdo->prepare('SELECT id, tenant_id FROM agents WHERE id = ?');
+$agFetch = $pdo->prepare('SELECT a.id, a.tenant_id, t.status AS tenant_status FROM agents a LEFT JOIN tenants t ON t.id = a.tenant_id WHERE a.id = ?');
 $svcMode = tenant_mode();
 $updOnline  = $pdo->prepare(
     'UPDATE agents SET last_seen_at=NOW(), local_ip=?, last_user=?, presence=\'online\' WHERE id=?'
@@ -62,7 +62,7 @@ foreach ($items as $it) {
     // T-5 gate: derive this item's tenant from OUR agents row, cross-check the item's claim.
     $agFetch->execute([$aid]);
     $agRow = $agFetch->fetch() ?: null;
-    $gate  = mp_svc_tenant_gate($agRow, $it['tenant_id'] ?? null, $svcMode);
+    $gate  = mp_svc_tenant_gate($agRow, $it['tenant_id'] ?? null, $svcMode, $agRow['tenant_status'] ?? null);
     if (!$gate['ok']) {
         $denied[$gate['reason']] = ($denied[$gate['reason']] ?? 0) + 1;
         $skipped++;

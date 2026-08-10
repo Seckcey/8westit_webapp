@@ -47,9 +47,10 @@ on:
           - phase6_1c_isolation
           - phase6_1c_jobs_enum
           - phase7_t2_tenancy
+          - phase7_t6_tenant_settings
         default: none
       migration_confirmation:
-        description: "deploy + phase4a4 → APPLY MILEPOST PHASE4A4 MIGRATION; deploy + phase4a8 → APPLY MILEPOST PHASE4A8 MIGRATION; deploy + phase6_1c → APPLY MILEPOST PHASE6_1C MIGRATION; deploy + phase6_1c_jobs_enum → APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION; deploy + phase7_t2_tenancy → APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION"
+        description: "deploy + phase4a4 → APPLY MILEPOST PHASE4A4 MIGRATION; deploy + phase4a8 → APPLY MILEPOST PHASE4A8 MIGRATION; deploy + phase6_1c → APPLY MILEPOST PHASE6_1C MIGRATION; deploy + phase6_1c_jobs_enum → APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION; deploy + phase7_t2_tenancy → APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION; deploy + phase7_t6_tenant_settings → APPLY MILEPOST PHASE7 T6 TENANT SETTINGS MIGRATION"
         required: false
         type: string
       # ONE-SHOT, INCIDENT-BOUND recovery. Not a generic adoption path: the only non-'none' option resolves

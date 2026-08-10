@@ -54,12 +54,14 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
 
 # The applier is selected per pinned migration id AFTER the package's payload basename identifies it
 # (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php /
-# apply_phase6_1c_jobs_enum_migration.php / apply_phase7_t2_tenancy_migration.php); all live beside this
-# script. NOTE for the first T-2 run: the new applier must be installed beside this script on the server
-# BEFORE any migration runs, or this existence gate hard-fails every id, including the existing four.
+# apply_phase6_1c_jobs_enum_migration.php / apply_phase7_t2_tenancy_migration.php /
+# apply_phase7_t6_tenant_settings_migration.php); all live beside this script. NOTE for the first
+# run after a catalog addition: the new applier must be installed beside this script on the server
+# BEFORE any migration runs, or this existence gate hard-fails every id, including the existing ones.
 [[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
    && -f "$HERE/apply_phase6_1c_migration.php" && -f "$HERE/apply_phase6_1c_jobs_enum_migration.php" \
-   && -f "$HERE/apply_phase7_t2_tenancy_migration.php" ]] \
+   && -f "$HERE/apply_phase7_t2_tenancy_migration.php" \
+   && -f "$HERE/apply_phase7_t6_tenant_settings_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -105,6 +107,7 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE6_1C") APPLIER="$HERE/apply_phase6_1c_migration.php" ;;
   "$MPM_ID_PHASE6_1C_JE") APPLIER="$HERE/apply_phase6_1c_jobs_enum_migration.php" ;;
   "$MPM_ID_PHASE7_T2") APPLIER="$HERE/apply_phase7_t2_tenancy_migration.php" ;;
+  "$MPM_ID_PHASE7_T6") APPLIER="$HERE/apply_phase7_t6_tenant_settings_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 

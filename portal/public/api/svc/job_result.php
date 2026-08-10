@@ -33,10 +33,10 @@ if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n..
 if ($agentId <= 0 || $jobId <= 0) json_err('agent_id and job_id required', 400);
 
 // T-5: derive the tenant from OUR row for this agent, cross-check the channel's claim, bind.
-$agSt = db()->prepare('SELECT id, tenant_id FROM agents WHERE id = ?');
+$agSt = db()->prepare('SELECT a.id, a.tenant_id, t.status AS tenant_status FROM agents a LEFT JOIN tenants t ON t.id = a.tenant_id WHERE a.id = ?');
 $agSt->execute([$agentId]);
 $agRow = $agSt->fetch() ?: null;
-$gate  = mp_svc_tenant_gate($agRow, $in['tenant_id'] ?? null, tenant_mode());
+$gate  = mp_svc_tenant_gate($agRow, $in['tenant_id'] ?? null, tenant_mode(), $agRow['tenant_status'] ?? null);
 if (!$gate['ok']) {
     audit(null, $agentId, 'svc_tenant_deny', 'endpoint=job_result reason=' . $gate['reason'] . " job=$jobId");
     json_err('Not accepted', $gate['reason'] === 'agent_unknown' ? 404 : 403);

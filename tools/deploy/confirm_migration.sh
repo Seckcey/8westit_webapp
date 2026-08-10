@@ -28,6 +28,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION'"; exit 1; }
       ;;
+    phase7_t6_tenant_settings)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7 T6 TENANT SETTINGS MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7 T6 TENANT SETTINGS MIGRATION'"; exit 1; }
+      ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;
   esac

@@ -374,15 +374,25 @@ function tenant_of_agent(array $agent): int
  * claim and the portal must deploy first — the same tolerance T-3 gave claim-less tokens) and
  * REFUSED in pool mode, where the channel must prove it knows who it is acting for.
  *
- * Returns ['ok'=>bool, 'reason'=>'ok'|'agent_unknown'|'tenant_unresolved'|'claim_missing'|
- * 'claim_invalid'|'tenant_mismatch', 'tenant_id'=>?int]. The reason is for the AUDIT LOG; the
- * outward response stays generic.
+ * SUSPENSION (Phase 7 / T-6, the decided lean: refuse-in-pool / tolerate-in-single): in POOL mode
+ * the caller passes the device tenant's lifecycle status (joined from `tenants` in the same row
+ * fetch) and a non-'active' tenant refuses — a suspended MSP's fleet stops landing telemetry and
+ * results the moment the mode is pool. In SINGLE mode the status is ignored entirely, so today's
+ * behaviour is byte-identical and a suspended house tenant cannot cut off its own channel. A pool
+ * caller that passes no status refuses too (fail closed — status is then part of the proof).
+ *
+ * Returns ['ok'=>bool, 'reason'=>'ok'|'agent_unknown'|'tenant_unresolved'|'tenant_not_active'|
+ * 'claim_missing'|'claim_invalid'|'tenant_mismatch', 'tenant_id'=>?int]. The reason is for the
+ * AUDIT LOG; the outward response stays generic.
  */
-function mp_svc_tenant_gate(?array $agentRow, mixed $claim, string $mode): array
+function mp_svc_tenant_gate(?array $agentRow, mixed $claim, string $mode, ?string $tenantStatus = null): array
 {
     if ($agentRow === null) return ['ok' => false, 'reason' => 'agent_unknown', 'tenant_id' => null];
     $derived = mp_agent_row_tenant($agentRow, $mode);
     if ($derived === null) return ['ok' => false, 'reason' => 'tenant_unresolved', 'tenant_id' => null];
+    if ($mode === 'pool' && $tenantStatus !== 'active') {
+        return ['ok' => false, 'reason' => 'tenant_not_active', 'tenant_id' => null];
+    }
     if ($claim === null) {
         if ($mode === 'pool') return ['ok' => false, 'reason' => 'claim_missing', 'tenant_id' => null];
         return ['ok' => true, 'reason' => 'ok', 'tenant_id' => $derived];
