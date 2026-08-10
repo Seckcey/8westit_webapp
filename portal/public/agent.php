@@ -20,9 +20,10 @@ $toolsOn = tools_enabled();                      // Governed Quick Actions maste
 
 $id = (int)($_GET['id'] ?? 0);
 $stmt = tenant_prepare(db(), 'SELECT a.*, c.name AS client_name FROM agents a
-       LEFT JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0'
+       LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+      WHERE a.id = ? AND a.is_archived = 0 AND a.tenant_id = ?'
 );
-$stmt->execute([$id]);
+$stmt->execute([tenant_require(), $id, tenant_require()]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
@@ -312,7 +313,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
-$clients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
+$clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
 
 $inv = db()->prepare('SELECT data_json, updated_at FROM inventory WHERE agent_id=?');
 $inv->execute([$id]);

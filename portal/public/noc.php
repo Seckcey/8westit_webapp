@@ -30,11 +30,13 @@ $agents = [];
 try {
     $agents = tenant_query(db(),
         'SELECT a.id, a.hostname, a.display_name, a.client_id, a.site, a.last_seen_at, a.heartbeat_secs, a.agent_version, c.name AS client_name
-           FROM agents a LEFT JOIN clients c ON c.id = a.client_id
-          WHERE a.is_archived = 0
-          ORDER BY c.name IS NULL, c.name, a.hostname'
+           FROM agents a LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+          WHERE a.is_archived = 0 AND a.tenant_id = ?
+          ORDER BY c.name IS NULL, c.name, a.hostname',
+        [tenant_require(), tenant_require()]
     )->fetchAll();
-} catch (Throwable $e) { $agents = []; }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no devices"
+catch (Throwable $e) { $agents = []; }
 
 $ids  = array_map(static fn ($r) => (int)$r['id'], $agents);
 $live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];

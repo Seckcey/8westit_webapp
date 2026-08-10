@@ -34,8 +34,8 @@ if (!in_array($u['role'] ?? '', ['admin', 'tech'], true)) json_err('Forbidden', 
 
 $id = (int)($_GET['id'] ?? 0);
 // Ownership, not existence — see agent_jobs.php. Through the seam via `clients`, so T-2 scopes it.
-$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
-$st->execute([$id]);
+$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
+$st->execute([tenant_require(), $id]);
 if (!$st->fetch()) json_err('Not found', 404);   // 404 (not 403) for missing/archived
 
 $limit = (int)($_GET['limit'] ?? 30);
@@ -65,12 +65,12 @@ try {
     $q = tenant_prepare(db(), "SELECT j.id, j.job_type, j.status, j.exit_code, j.created_at, j.created_by,
                 j.tool_action_id, t.display_name AS action_name, u.username AS au, u.full_name AS an
            FROM jobs j
-           LEFT JOIN tool_actions t ON t.id = j.tool_action_id
-           LEFT JOIN users u ON u.id = j.created_by
+           LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
+           LEFT JOIN users u ON u.id = j.created_by AND u.tenant_id = ?
           WHERE j.agent_id = ?$bw
           ORDER BY j.created_at DESC, j.id DESC LIMIT $fetch"
     );
-    $q->execute(array_merge([$id], $bp));
+    $q->execute(array_merge([tenant_require(), tenant_require(), $id], $bp));
     foreach ($q->fetchAll() as $r) $events[] = mp_event_from_job($r);
 } catch (Throwable $e) { /* pre-migration tolerance — skip source */ }
 
@@ -90,11 +90,11 @@ try {
 try {
     [$bw, $bp] = tl_boundary('ar.created_at', 'ar.id', $cursor, MP_EVENT_RANK['automation']);
     $q = tenant_prepare(db(), "SELECT ar.id, ar.alert_id, ar.job_id, ar.created_at, am.name AS aname
-           FROM automation_runs ar LEFT JOIN automations am ON am.id = ar.automation_id
+           FROM automation_runs ar LEFT JOIN automations am ON am.id = ar.automation_id AND am.tenant_id = ?
           WHERE ar.agent_id = ?$bw
           ORDER BY ar.created_at DESC, ar.id DESC LIMIT $fetch"
     );
-    $q->execute(array_merge([$id], $bp));
+    $q->execute(array_merge([tenant_require(), $id], $bp));
     foreach ($q->fetchAll() as $r) $events[] = mp_event_from_automation_run($r);
 } catch (Throwable $e) { /* skip */ }
 
@@ -104,11 +104,11 @@ try {
     $in   = implode(',', array_fill(0, count($keep), '?'));
     [$bw, $bp] = tl_boundary('a.created_at', 'a.id', $cursor, MP_EVENT_RANK['audit']);
     $q = tenant_prepare(db(), "SELECT a.id, a.action, a.detail, a.created_at, a.user_id, u.username AS au, u.full_name AS an
-           FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+           FROM audit_log a LEFT JOIN users u ON u.id = a.user_id AND u.tenant_id = ?
           WHERE a.agent_id = ? AND a.action IN ($in)$bw
           ORDER BY a.created_at DESC, a.id DESC LIMIT $fetch"
     );
-    $q->execute(array_merge([$id], $keep, $bp));
+    $q->execute(array_merge([tenant_require(), $id], $keep, $bp));
     foreach ($q->fetchAll() as $r) $events[] = mp_event_from_audit($r);
 } catch (Throwable $e) { /* skip */ }
 

@@ -40,7 +40,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $clientId = (int)($_POST['client_id'] ?? 0);
             $siteId   = (int)($_POST['site_id'] ?? 0);
             $name     = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
-            $chk = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ?'); $chk->execute([$clientId]);
+            $chk = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?'); $chk->execute([$clientId, tenant_require()]);
             if ($name === '' || !$chk->fetch()) {
                 $_SESSION['mp_flash'] = ['err', 'A group needs a name and an existing client.'];
             } else {
@@ -61,7 +61,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $id = (int)($_POST['id'] ?? 0);
             $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
             if ($id > 0 && $name !== '') {
-                db()->prepare('UPDATE device_groups SET name = ? WHERE id = ?')->execute([$name, $id]);
+                // Ownership on the write: a group id from the form must resolve inside the acting
+                // tenant (via its client) or match nothing.
+                tenant_prepare(db(), 'UPDATE device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? SET g.name = ? WHERE g.id = ?')
+                    ->execute([tenant_require(), $name, $id]);
                 audit($uid, null, 'policy_group_rename', 'group=' . $id);
                 $_SESSION['mp_flash'] = ['ok', 'Group renamed.'];
             } else { $_SESSION['mp_flash'] = ['err', 'A group needs a name.']; }
@@ -73,8 +76,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // Members are detached by the FK (group_id SET NULL) and any group-scoped assignments
             // cascade away with nothing to match — refresh every member's etag AFTER the delete.
             $members = policy_agents_for_scope('group', $id);
-            tenant_prepare(db(), 'DELETE FROM policy_assignments WHERE scope_type = \'group\' AND scope_id = ?')->execute([$id]);
-            db()->prepare('DELETE FROM device_groups WHERE id = ?')->execute([$id]);
+            tenant_prepare(db(), 'DELETE FROM policy_assignments WHERE scope_type = \'group\' AND scope_id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
+            tenant_prepare(db(), 'DELETE g FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?')
+                ->execute([tenant_require(), $id]);
             foreach ($members as $aid) refresh_agent_policy_etag($aid);
             audit($uid, null, 'policy_group_delete', 'group=' . $id . ' members=' . count($members));
             $_SESSION['mp_flash'] = ['ok', 'Group deleted. Its computers are now ungrouped.'];
@@ -87,8 +91,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $groupId = (int)($_POST['group_id'] ?? 0);
             // Ownership, not existence — this reassigns a device between groups. Through the seam
             // via `clients`, so T-2's tenant predicate lands here unedited.
-            $ag = tenant_prepare(db(), 'SELECT a.id, a.client_id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0');
-            $ag->execute([$agentId]);
+            $ag = tenant_prepare(db(), 'SELECT a.id, a.client_id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id = ? AND a.is_archived = 0');
+            $ag->execute([tenant_require(), $agentId]);
             $agent = $ag->fetch();
             if (!$agent) { $_SESSION['mp_flash'] = ['err', 'Unknown computer.']; pol_redirect('groups'); }
             if ($groupId > 0) {
@@ -128,19 +132,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 // authorable dimension and preserve every server-only/unknown key already on the
                 // row (mirrors alerts_action.php / patches_action.php). A blind overwrite here
                 // would silently erase fleet-wide alert thresholds or patch rings.
-                $cur = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id = ?');
-                $cur->execute([$id]);
+                $cur = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ?');
+                $cur->execute([$id, tenant_require()]);
                 $existing = $cur->fetchColumn();
                 if ($existing === false) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
                 $curDoc = json_decode((string)$existing, true);
                 if (!is_array($curDoc)) $curDoc = [];
                 foreach (policy_admin_authorable_keys() as $ak) unset($curDoc[$ak]);   // drop the old authorable dimension
                 $merged = array_merge($curDoc, $v['doc']);                              // overlay the validated one; server-only keys survive
-                tenant_prepare(db(), 'UPDATE policies SET name = ?, description = ?, doc_json = ? WHERE id = ?')
-                    ->execute([$name, $desc, json_encode($merged, JSON_UNESCAPED_SLASHES), $id]);
+                tenant_prepare(db(), 'UPDATE policies SET name = ?, description = ?, doc_json = ? WHERE id = ? AND tenant_id = ?')
+                    ->execute([$name, $desc, json_encode($merged, JSON_UNESCAPED_SLASHES), $id, tenant_require()]);
                 // A changed doc affects every scope this policy is assigned to — refresh each agent once.
-                $sc = tenant_prepare(db(), 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1');
-                $sc->execute([$id]);
+                $sc = tenant_prepare(db(), 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1 AND tenant_id = ?');
+                $sc->execute([$id, tenant_require()]);
                 policy_refresh_scope_rows($sc->fetchAll());
                 audit($uid, null, 'policy_save', 'policy=' . $id);
                 $_SESSION['mp_flash'] = ['ok', 'Policy updated.'];
@@ -156,12 +160,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         if ($action === 'policy_delete') {
             $id = (int)($_POST['id'] ?? 0);
-            $cur = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id = ?');
-            $cur->execute([$id]);
+            $cur = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ?');
+            $cur->execute([$id, tenant_require()]);
             $existing = $cur->fetchColumn();
             if ($existing === false) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
-            $sc = tenant_prepare(db(), 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ?');
-            $sc->execute([$id]);
+            $sc = tenant_prepare(db(), 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND tenant_id = ?');
+            $sc->execute([$id, tenant_require()]);
             $scopes = $sc->fetchAll();
             $doc = json_decode((string)$existing, true);
             if (!is_array($doc)) $doc = [];
@@ -169,13 +173,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             foreach (policy_admin_authorable_keys() as $ak) unset($remaining[$ak]);
             if ($remaining === []) {
                 // Pure operational policy — remove the row (assignments cascade).
-                tenant_prepare(db(), 'DELETE FROM policies WHERE id = ?')->execute([$id]);
+                tenant_prepare(db(), 'DELETE FROM policies WHERE id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
                 $msg = 'Policy deleted.';
             } else {
                 // Shared row: strip ONLY the operational keys and keep the row + its assignments so
                 // the Alerts/Updates settings it also carries are never destroyed here.
-                tenant_prepare(db(), 'UPDATE policies SET doc_json = ? WHERE id = ?')
-                    ->execute([json_encode($remaining, JSON_UNESCAPED_SLASHES), $id]);
+                tenant_prepare(db(), 'UPDATE policies SET doc_json = ? WHERE id = ? AND tenant_id = ?')
+                    ->execute([json_encode($remaining, JSON_UNESCAPED_SLASHES), $id, tenant_require()]);
                 $msg = 'Removed this policy\'s operational settings; its alert/update settings were kept (manage those on their own pages).';
             }
             policy_refresh_scope_rows($scopes);
@@ -200,18 +204,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         if ($action === 'assign_toggle' || $action === 'assign_delete') {
             $id = (int)($_POST['id'] ?? 0);
-            $row = tenant_prepare(db(), 'SELECT id, scope_type, scope_id, is_enabled FROM policy_assignments WHERE id = ?');
-            $row->execute([$id]);
+            $row = tenant_prepare(db(), 'SELECT id, scope_type, scope_id, is_enabled FROM policy_assignments WHERE id = ? AND tenant_id = ?');
+            $row->execute([$id, tenant_require()]);
             $a = $row->fetch();
             if (!$a) { $_SESSION['mp_flash'] = ['err', 'Unknown assignment.']; pol_redirect('assignments'); }
             if ($action === 'assign_toggle') {
                 // Absolute target value (idempotent) so a refresh/Back can't re-toggle.
                 $to = ((int)($_POST['is_enabled'] ?? 0) === 1) ? 1 : 0;
-                tenant_prepare(db(), 'UPDATE policy_assignments SET is_enabled = ? WHERE id = ?')->execute([$to, $id]);
+                tenant_prepare(db(), 'UPDATE policy_assignments SET is_enabled = ? WHERE id = ? AND tenant_id = ?')->execute([$to, $id, tenant_require()]);
                 $_SESSION['mp_flash'] = ['ok', $to === 1 ? 'Assignment enabled.' : 'Assignment disabled.'];
                 audit($uid, null, 'policy_assign_toggle', 'assignment=' . $id . ' to=' . $to);
             } else {
-                tenant_prepare(db(), 'DELETE FROM policy_assignments WHERE id = ?')->execute([$id]);
+                tenant_prepare(db(), 'DELETE FROM policy_assignments WHERE id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
                 $_SESSION['mp_flash'] = ['ok', 'Assignment removed.'];
                 audit($uid, null, 'policy_assign_delete', 'assignment=' . $id);
             }
@@ -227,23 +231,30 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 /* ── Read side ──────────────────────────────────────────────────────────────────────────────── */
-$clients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
-$sites   = db()->query('SELECT id, client_id, name FROM sites ORDER BY name')->fetchAll();
+$tid = tenant_require();
+$clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [$tid])->fetchAll();
+$siteSt = tenant_prepare(db(), 'SELECT s.id, s.client_id, s.name FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? ORDER BY s.name');
+$siteSt->execute([$tid]);
+$sites = $siteSt->fetchAll();
 $groups  = tenant_query(db(), 'SELECT g.id, g.client_id, g.site_id, g.name, c.name AS client_name, s.name AS site_name,
             (SELECT COUNT(*) FROM agents a WHERE a.group_id = g.id AND a.is_archived = 0) AS member_count
        FROM device_groups g
-       JOIN clients c ON c.id = g.client_id
+       JOIN clients c ON c.id = g.client_id AND c.tenant_id = ?
        LEFT JOIN sites s ON s.id = g.site_id
-      ORDER BY c.name, g.name'
+      ORDER BY c.name, g.name',
+    [$tid]
 )->fetchAll();
-$policies = tenant_query(db(), 'SELECT id, name, description, doc_json, updated_at FROM policies ORDER BY name')->fetchAll();
+$policies = tenant_query(db(), 'SELECT id, name, description, doc_json, updated_at FROM policies WHERE tenant_id = ? ORDER BY name', [$tid])->fetchAll();
 $assigns  = tenant_query(db(), 'SELECT pa.id, pa.scope_type, pa.scope_id, pa.priority, pa.is_enabled, p.name AS policy_name
-       FROM policy_assignments pa JOIN policies p ON p.id = pa.policy_id
-      ORDER BY p.name, pa.scope_type, pa.priority'
+       FROM policy_assignments pa JOIN policies p ON p.id = pa.policy_id AND p.tenant_id = ?
+      WHERE pa.tenant_id = ?
+      ORDER BY p.name, pa.scope_type, pa.priority',
+    [$tid, $tid]
 )->fetchAll();
 $agents = tenant_query(db(), 'SELECT a.id, a.display_name, a.hostname, a.client_id, a.group_id, c.name AS client_name
-       FROM agents a LEFT JOIN clients c ON c.id = a.client_id
-      WHERE a.is_archived = 0 ORDER BY c.name, a.display_name, a.hostname LIMIT 500'
+       FROM agents a LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+      WHERE a.is_archived = 0 AND a.tenant_id = ? ORDER BY c.name, a.display_name, a.hostname LIMIT 500',
+    [$tid, $tid]
 )->fetchAll();
 
 $scopeName = static function (string $type, ?int $id) use ($clients, $sites, $groups, $agents): string {

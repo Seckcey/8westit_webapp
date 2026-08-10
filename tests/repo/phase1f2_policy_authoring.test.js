@@ -104,9 +104,18 @@ test('the save path routes through the strict validator (server-only keys unauth
 test('membership + assignment integrity checks are server-side', () => {
   assert.match(PAGE, /\(int\)\$group\['client_id'\] !== \(int\)\$agent\['client_id'\]/,
     'member_set must refuse a cross-client group (server-side, not just the filtered select)');
-  assert.match(LIB, /\$tables = \['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'\]/,
-    'the shared assign writer must verify the scope row exists in its real table (moved here in 6.2b)');
-  assert.match(LIB, /WHERE id = \? AND is_archived = 0/, 'device-scope existence still excludes archived agents');
+  // T-7 (2026-08-10): the tenant-blind `$tables` map + interpolated existence probe became four
+  // LITERAL ownership statements — an interpolated table name is invisible to both tenancy
+  // scanners, and existence-only would bind policy to a FOREIGN client/site/group/device id.
+  // Pin each type: the writer must verify the scope row exists AND belongs to the acting tenant.
+  assert.match(LIB, /'SELECT id FROM clients WHERE id = \? AND tenant_id = \?'/,
+    'client scope: ownership, not mere existence');
+  assert.match(LIB, /'SELECT s\.id FROM sites s JOIN clients c ON c\.id = s\.client_id AND c\.tenant_id = \? WHERE s\.id = \?'/,
+    'site scope: ownership through the client row');
+  assert.match(LIB, /'SELECT g\.id FROM device_groups g JOIN clients c ON c\.id = g\.client_id AND c\.tenant_id = \? WHERE g\.id = \?'/,
+    'group scope: ownership through the client row');
+  assert.match(LIB, /'SELECT id FROM agents WHERE id = \? AND tenant_id = \? AND is_archived = 0'/,
+    'device scope: ownership (agents carries its own tenant_id, R3) and still excludes archived agents');
   assert.match(PAGE, /max\(0, min\(10000, \(int\)/, 'priority must be int-clamped');
 });
 

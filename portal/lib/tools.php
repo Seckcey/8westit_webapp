@@ -54,7 +54,7 @@ function tool_requires_confirm(array $row): bool
 /** One raw catalog row (server-side only — INCLUDES payload_tmpl; never hand this to the browser). */
 function tool_get(string $id): ?array
 {
-    try { $st = tenant_prepare(db(), 'SELECT * FROM tool_actions WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    try { $st = tenant_prepare(db(), 'SELECT * FROM tool_actions WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)'); $st->execute([$id, tenant_require()]); return $st->fetch() ?: null; }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such action"
     catch (Throwable $e) { return null; }
 }
@@ -62,7 +62,7 @@ function tool_get(string $id): ?array
 /** All catalog rows (admin view — includes disabled). Server-side only. */
 function tool_catalog_all(): array
 {
-    try { return tenant_query(db(), 'SELECT * FROM tool_actions ORDER BY tier, display_name')->fetchAll(); }
+    try { return tenant_query(db(), 'SELECT * FROM tool_actions WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY tier, display_name', [tenant_require()])->fetchAll(); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // an empty catalog looks exactly like a real one
     catch (Throwable $e) { return []; }
 }
@@ -273,8 +273,8 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     // destructive action, and consistent with the founder ruling (T-0 §10.3) that a device is never
     // customer-less. Measured on production 2026-08-09: zero agents have a null client_id, so this
     // changes no behaviour today.
-    $agSt = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
-    $agSt->execute([$agentId]);
+    $agSt = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
+    $agSt->execute([tenant_require(), $agentId]);
     if (!$agSt->fetch())                           { tool_audit_denied($uid, $actionId, $agentId, 'unknown_device'); return ['ok' => false, 'error' => 'Device not found.', 'code' => 404]; }
 
     // Phase 6.1c — capability-gated dispatch (spec §2.2): a governed action whose job type requires
@@ -288,8 +288,8 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
         try {
             // Second read of the same request-supplied id — scoped like the first, so the two can
             // never disagree about whose device this is.
-            $cSt = tenant_prepare(db(), 'SELECT a.capabilities_json FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=?');
-            $cSt->execute([$agentId]);
+            $cSt = tenant_prepare(db(), 'SELECT a.capabilities_json FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=?');
+            $cSt->execute([tenant_require(), $agentId]);
             $capSet = mp_capabilities_from_stored($cSt->fetchColumn());
         } catch (Throwable $e) { $capSet = []; }
         if (!in_array($reqCap, $capSet, true)) {
@@ -394,7 +394,7 @@ function tool_close_expired_invocations(int $agentId): void
 /** Admin: enable/disable a seeded action. Returns bool ok. */
 function tool_set_enabled(string $id, bool $on): bool
 {
-    try { tenant_prepare(db(), 'UPDATE tool_actions SET is_enabled=? WHERE id=?')->execute([$on ? 1 : 0, $id]); return true; }
+    try { tenant_prepare(db(), 'UPDATE tool_actions SET is_enabled=? WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)')->execute([$on ? 1 : 0, $id, tenant_require()]); return true; }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // else the toggle audits a write that never happened
     catch (Throwable $e) { return false; }
 }

@@ -264,7 +264,22 @@ test('schedule/automation ON toggles apply the version-bound approval gate ATOMI
   assert.ok(guarded.indexOf("mp_lock_row($pdo, 'scripts'") < guarded.indexOf('mp_lock_decisions($pdo, $kind'), 'lock order: script row before subject decisions');
   // The lock helpers use FOR UPDATE on whitelisted tables/ranges only.
   assert.match(phpFunction(LIB, 'mp_lock_row'), /FOR UPDATE/, 'mp_lock_row must SELECT ... FOR UPDATE');
-  assert.match(phpFunction(LIB, 'mp_lock_row'), /in_array\(\$table, \['scripts', 'script_schedules', 'automations'\], true\)/, 'mp_lock_row must whitelist the table');
+  // T-7 (2026-08-10): the in_array whitelist + interpolated "FROM $table" became a CLOSED match()
+  // with three literal branches — an interpolated table name is invisible to both tenancy
+  // scanners — refusing any other table exactly as before, and each lock now carries its
+  // ownership predicate (scripts use the catalogue form: a built-in NULL-tenant script is
+  // lockable by the tenant approving it).
+  assert.match(phpFunction(LIB, 'mp_lock_row'),
+    /'scripts'\s*=>\s*tenant_prepare\(\$pdo, 'SELECT \* FROM scripts WHERE id=\? AND \(tenant_id IS NULL OR tenant_id=\?\) FOR UPDATE'\)/,
+    'scripts lock: literal, catalogue-predicated');
+  assert.match(phpFunction(LIB, 'mp_lock_row'),
+    /'script_schedules'\s*=>\s*tenant_prepare\(\$pdo, 'SELECT \* FROM script_schedules WHERE id=\? AND tenant_id=\? FOR UPDATE'\)/,
+    'schedule lock: literal, strict ownership');
+  assert.match(phpFunction(LIB, 'mp_lock_row'),
+    /'automations'\s*=>\s*tenant_prepare\(\$pdo, 'SELECT \* FROM automations WHERE id=\? AND tenant_id=\? FOR UPDATE'\)/,
+    'automation lock: literal, strict ownership');
+  assert.match(phpFunction(LIB, 'mp_lock_row'), /default\s*=>\s*null/,
+    'any other table refuses — the whitelist stays closed');
   assert.match(phpFunction(LIB, 'mp_lock_decisions'), /ORDER BY id FOR UPDATE/, 'mp_lock_decisions must lock the ordered decision range FOR UPDATE');
   // The approval library never DIRECTLY writes is_enabled (the enable happens only via the injected callback).
   assert.ok(!/UPDATE[^;]*is_enabled/i.test(LIB), 'the approval library must never directly UPDATE is_enabled');

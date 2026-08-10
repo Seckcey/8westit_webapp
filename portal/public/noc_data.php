@@ -12,13 +12,18 @@
  * the same shared pure resolver (telemetry_source_for_range) decides, exactly like the per-device
  * endpoint. No per-device fan-out: one GROUP BY query per family.
  *
- * Single-tenant portal: any logged-in user sees the whole fleet (same model as index.php).
+ * Tenant-bounded (T-7, pre-flight finding #8 class): "the fleet" is the ACTING TENANT's fleet.
+ * A fleet average folding in another tenant's devices is a real disclosure even though no row is
+ * rendered. The metric tables inherit their tenant through the device, so the predicate rides the
+ * `agents` join (`agents` carries its own tenant_id — ruling R3 — but sits outside the closed
+ * world, hence the explicit predicate on a raw prepare, same shape as index.php's read).
  *
  * GET  noc_data.php?range=<6h|24h|7d|30d|90d>
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/telemetry.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -39,13 +44,13 @@ if ($src['source'] === 'rollup') {
                 ROUND(AVG(r.avg_v),1)        AS fleet_avg,
                 ROUND(MAX(r.avg_v),1)        AS busiest
            FROM agent_metric_rollup r
-           JOIN agents a ON a.id = r.agent_id AND a.is_archived = 0
+           JOIN agents a ON a.id = r.agent_id AND a.is_archived = 0 AND a.tenant_id = ?
           WHERE r.bucket = ? AND r.bucket_at >= ? AND r.avg_v IS NOT NULL
             AND r.metric_key IN (?,?)
        GROUP BY r.metric_key, bucket_ts
        ORDER BY r.metric_key, bucket_ts'
     );
-    $stmt->execute([$src['rollup_bucket'], $fromUtc, 'cpu', 'mem']);
+    $stmt->execute([tenant_require(), $src['rollup_bucket'], $fromUtc, 'cpu', 'mem']);
 } else {
     $stmt = db()->prepare(
         'SELECT metric_key, bucket_ts, ROUND(AVG(av),1) AS fleet_avg, ROUND(MAX(av),1) AS busiest
@@ -53,13 +58,13 @@ if ($src['source'] === 'rollup') {
                         FLOOR(UNIX_TIMESTAMP(s.sampled_at)/?)*? AS bucket_ts,
                         AVG(s.value)                            AS av
                    FROM agent_metric_samples s
-                   JOIN agents a ON a.id = s.agent_id AND a.is_archived = 0
+                   JOIN agents a ON a.id = s.agent_id AND a.is_archived = 0 AND a.tenant_id = ?
                   WHERE s.sampled_at >= ? AND s.value IS NOT NULL AND s.metric_key IN (?,?)
                GROUP BY s.metric_key, s.agent_id, bucket_ts) per_agent
        GROUP BY metric_key, bucket_ts
        ORDER BY metric_key, bucket_ts'
     );
-    $stmt->execute([$bucketSecs, $bucketSecs, $fromUtc, 'cpu', 'mem']);
+    $stmt->execute([$bucketSecs, $bucketSecs, tenant_require(), $fromUtc, 'cpu', 'mem']);
 }
 
 $series = [

@@ -18,7 +18,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // tenant). A client-less key would mint machines the fail-closed device pages cannot
         // even show, and enrollment now refuses such keys outright; stop making them here too.
         $c = $cid !== null
-            ? tenant_query(db(), 'SELECT id FROM clients WHERE id = ?', [$cid])->fetch()
+            ? tenant_query(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', [$cid, tenant_require()])->fetch()
             : false;
         if (!$c) {
             $_SESSION['mp_flash'] = ['err', 'Pick a client — every enrollment key must belong to one, because the key decides which customer (and tenant) an enrolling computer belongs to.'];
@@ -30,10 +30,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     } elseif ($action === 'toggle') {
         // Absolute target value (idempotent), not a flip — a refresh/Back can't re-toggle
-        // (same fix deploy.php carries for its own toggles).
-        $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
-        db()->prepare('UPDATE enrollment_keys SET is_active=? WHERE id=?')
-            ->execute([$to, (int)($_POST['id'] ?? 0)]);
+        // (same fix deploy.php carries for its own toggles). Ownership on the write mirrors
+        // deploy.php: activation needs an owned client-bearing key; deactivation is containment
+        // and also covers the client-less orphan key.
+        $to  = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
+        $kid = (int)($_POST['id'] ?? 0);
+        if ($to === 1) {
+            tenant_prepare(db(), 'UPDATE enrollment_keys k JOIN clients c ON c.id = k.client_id AND c.tenant_id = ? SET k.is_active = 1 WHERE k.id = ?')
+                ->execute([tenant_require(), $kid]);
+        } else {
+            tenant_prepare(db(), 'UPDATE enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id SET k.is_active = 0 WHERE k.id = ? AND (c.tenant_id = ? OR k.client_id IS NULL)')
+                ->execute([$kid, tenant_require()]);
+        }
     }
     // Post/Redirect/Get — a refresh/Back can't re-run the action.
     header('Location: enroll-keys.php');
@@ -41,9 +49,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 $keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_keys k
-       LEFT JOIN clients c ON c.id=k.client_id ORDER BY k.created_at DESC'
+       LEFT JOIN clients c ON c.id=k.client_id
+      WHERE (c.tenant_id = ? OR k.client_id IS NULL)
+      ORDER BY k.created_at DESC',
+    [tenant_require()]
 )->fetchAll();
-$clients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
+$clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
 $csrf = csrf_token();
 $baseUrl = cfg('base_url', '');
 layout_header('Agents & Keys', $user);

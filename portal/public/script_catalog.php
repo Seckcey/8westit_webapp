@@ -34,7 +34,7 @@ $problems = mp_catalog_validate($catalog);
 $loadExistingByName = static function (): array {
     $by = [];
     try {
-        foreach (tenant_query(db(), 'SELECT id, name, language, body, generated_by_ai FROM scripts') as $r) {
+        foreach (tenant_query(db(), 'SELECT id, name, language, body, generated_by_ai FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [tenant_require()]) as $r) {
             $by[(string)$r['name']] = $r;
         }
     } catch (Throwable $e) { /* tolerate a pre-migration DB: everything shows as not imported */ }

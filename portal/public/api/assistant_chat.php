@@ -88,10 +88,22 @@ if ($hist) {
 // Phase 6.2c: the REAL script library joins the inventory so schedules can only name real scripts.
 $inv = ['sites' => [], 'groups' => [], 'devices' => [], 'scripts' => []];
 try {
-    $inv['sites']   = db()->query('SELECT id, name FROM sites ORDER BY name LIMIT 150')->fetchAll();
-    $inv['groups']  = db()->query('SELECT id, name FROM device_groups ORDER BY name LIMIT 150')->fetchAll();
-    $inv['devices'] = db()->query("SELECT id, COALESCE(NULLIF(display_name, ''), hostname) AS name FROM agents WHERE is_archived = 0 ORDER BY name LIMIT 150")->fetchAll();
-    $inv['scripts'] = tenant_query(db(), 'SELECT id, name FROM scripts ORDER BY name LIMIT 150')->fetchAll();
+    // T-7 (pre-flight finding #4): the model narrates whatever these reads return, so every one is
+    // tenant-bounded — the assistant must never ground itself in another MSP's site/group/device
+    // names. sites/device_groups reach their tenant through clients; agents carries its own column.
+    $gtid = tenant_require();
+    $siteSt = tenant_prepare(db(), 'SELECT s.id, s.name FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? ORDER BY s.name LIMIT 150');
+    $siteSt->execute([$gtid]);
+    $inv['sites'] = $siteSt->fetchAll();
+    $grpSt = tenant_prepare(db(), 'SELECT g.id, g.name FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name LIMIT 150');
+    $grpSt->execute([$gtid]);
+    $inv['groups'] = $grpSt->fetchAll();
+    $devSt = db()->prepare("SELECT id, COALESCE(NULLIF(display_name, ''), hostname) AS name FROM agents WHERE is_archived = 0 AND tenant_id = ? ORDER BY name LIMIT 150");
+    $devSt->execute([$gtid]);
+    $inv['devices'] = $devSt->fetchAll();
+    $inv['scripts'] = tenant_query(db(), 'SELECT id, name FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name LIMIT 150', [$gtid])->fetchAll();
+} catch (TenantScopeMissing|TenantNotScoped $e) {
+    throw $e;   // a refusal must never degrade to "ground the model in nothing" while answering 200
 } catch (Throwable $e) { $inv = ['sites' => [], 'groups' => [], 'devices' => [], 'scripts' => []]; }
 
 $sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);

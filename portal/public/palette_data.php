@@ -39,10 +39,11 @@ $devices = [];
 try {
     $rows = tenant_query(db(),
         'SELECT a.id, a.hostname, a.display_name, c.name AS client_name
-           FROM agents a LEFT JOIN clients c ON c.id = a.client_id
-          WHERE a.is_archived = 0
+           FROM agents a LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+          WHERE a.is_archived = 0 AND a.tenant_id = ?
           ORDER BY a.hostname
-          LIMIT 500'
+          LIMIT 500',
+        [tenant_require(), tenant_require()]
     )->fetchAll();
     foreach ($rows as $r) {
         $devices[] = [

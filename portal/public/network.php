@@ -121,8 +121,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $aid = (int)($_POST['agent_id'] ?? 0);
         // Ownership, not existence — this dispatches a scan job from the named device. Through the
         // seam via `clients`, so T-2's tenant predicate lands here unedited.
-        $a = tenant_prepare(db(), 'SELECT a.id, a.hostname, a.last_seen_at, a.heartbeat_secs FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0');
-        $a->execute([$aid]);
+        $a = tenant_prepare(db(), 'SELECT a.id, a.hostname, a.last_seen_at, a.heartbeat_secs FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id = ? AND a.is_archived = 0');
+        $a->execute([tenant_require(), $aid]);
         $sender = $a->fetch();
         if (!$sender || !agent_is_online($sender)) {
             $_SESSION['mp_flash'] = ['err', 'No live agent on that network — a scan needs an online sender.'];
@@ -200,7 +200,9 @@ $tree = [];      // clientName => [ "a.b.c" => [nodes...] ]
 if ($lanOn) {
     $rows = tenant_query(db(), 'SELECT n.*, c.name AS client_name FROM lan_nodes n
            LEFT JOIN clients c ON c.id = n.client_id
-          ORDER BY c.name IS NULL, c.name, n.ip'
+          WHERE (c.tenant_id = ? OR n.client_id IS NULL)
+          ORDER BY c.name IS NULL, c.name, n.ip',
+        [tenant_require()]
     )->fetchAll();
     foreach ($rows as $r) {
         $cn = $r['client_name'] ?? '— Unassigned —';
@@ -214,7 +216,7 @@ $depsByClient = [];
 $credsByClient = [];
 $allClients = [];
 if ($isAdmin && $deployOn) {
-    $allClients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
+    $allClients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
     foreach (db()->query(
         'SELECT id, client_id, label, site, bundle_rustdesk, expires_at FROM enrollment_keys
          WHERE is_active = 1 ORDER BY label'

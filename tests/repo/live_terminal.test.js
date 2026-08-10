@@ -129,11 +129,12 @@ test('terminal_action.php gates in the correct order and is admin-only server-si
   // Device boundary, STRENGTHENED 2026-08-09. This used to pin a bare existence check
   // (`SELECT id FROM agents WHERE id=? AND is_archived=0`), which answers "does this device exist"
   // — the wrong question, because $_POST['agent_id'] is attacker-controlled and every other gate in
-  // this endpoint concerns WHAT runs and BY WHICH ROLE, never WHOSE MACHINE. It now pins the
-  // seam-routed ownership form, so the tenant predicate T-2 adds lands here with no further edit.
+  // this endpoint concerns WHAT runs and BY WHICH ROLE, never WHOSE MACHINE. T-7 (2026-08-10)
+  // delivered the tenant predicate the 2026-08-09 strengthening anticipated — explicitly in the
+  // SQL, per the verify-don't-rewrite decision — so the pin now demands the predicated form.
   assert.match(ENDPOINT,
-    /tenant_prepare\(db\(\), 'SELECT a\.id FROM agents a JOIN clients c ON c\.id = a\.client_id WHERE a\.id=\? AND a\.is_archived=0'\)/,
-    'device boundary: OWNERSHIP via the tenancy seam (clients join), and not-archived only');
+    /tenant_prepare\(db\(\), 'SELECT a\.id FROM agents a JOIN clients c ON c\.id = a\.client_id AND c\.tenant_id = \? WHERE a\.id=\? AND a\.is_archived=0'\)/,
+    'device boundary: OWNERSHIP via the tenancy seam, tenant-predicated (T-7), and not-archived only');
   // current_user(), NOT require_login() (which would redirect a fetch to login.php).
   assert.ok(!/require_login\s*\(/.test(ENDPOINT), 'must use current_user(), not require_login()');
 });

@@ -22,7 +22,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             } catch (PDOException $e) { $_SESSION['mp_flash'] = ['err', 'A client with that name already exists.']; }
         }
     } elseif (($_POST['action'] ?? '') === 'delete') {
-        tenant_query(db(), 'DELETE FROM clients WHERE id=?', [(int)($_POST['id'] ?? 0)]);
+        tenant_query(db(), 'DELETE FROM clients WHERE id=? AND tenant_id=?', [(int)($_POST['id'] ?? 0), tenant_require()]);
         $_SESSION['mp_flash'] = ['ok', 'Client removed (its computers are now unassigned).'];
     }
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
@@ -32,7 +32,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
 $clients = tenant_query(db(),
     'SELECT c.*, (SELECT COUNT(*) FROM agents a WHERE a.client_id=c.id AND a.is_archived=0) AS agent_count
-       FROM clients c ORDER BY c.name'
+       FROM clients c WHERE c.tenant_id = ? ORDER BY c.name',
+    [tenant_require()]
 )->fetchAll();
 
 // One read-only aggregate over all non-archived agents (plus a pre-grouped alerts subquery),

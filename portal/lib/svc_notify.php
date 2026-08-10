@@ -91,10 +91,10 @@ function svc_alert_join_row(PDO $pdo, int $alertId): ?array
                 ag.hostname, ag.display_name, ag.tenant_id, c.name AS client_name
            FROM alerts a
            JOIN agents  ag ON ag.id = a.agent_id
-           JOIN clients c  ON c.id  = ag.client_id
+           JOIN clients c  ON c.id  = ag.client_id AND c.tenant_id = ?
           WHERE a.id = ?'
     );
-    $q->execute([$alertId]);
+    $q->execute([tenant_require(), $alertId]);
     return $q->fetch() ?: null;
 }
 
@@ -207,14 +207,14 @@ function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): 
     foreach ($due as $row) {
         $err = null;
         if ($sender((string)$row['payload_json'], $err)) {
-            tenant_query($pdo, 'UPDATE svc_outbox SET delivered_at = ?, last_error = "" WHERE id = ?',
-                [gmdate('Y-m-d H:i:s'), (int)$row['id']]);
+            tenant_query($pdo, 'UPDATE svc_outbox SET delivered_at = ?, last_error = "" WHERE id = ? AND tenant_id = ?',
+                [gmdate('Y-m-d H:i:s'), (int)$row['id'], tenant_require()]);
             $sent++;
         } else {
             $attempts = (int)$row['attempts'] + 1;
             $next     = gmdate('Y-m-d H:i:s', time() + svc_backoff_minutes($attempts) * 60);
-            tenant_query($pdo, 'UPDATE svc_outbox SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE id = ?',
-                [$attempts, mb_substr((string)$err, 0, 255), $next, (int)$row['id']]);
+            tenant_query($pdo, 'UPDATE svc_outbox SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE id = ? AND tenant_id = ?',
+                [$attempts, mb_substr((string)$err, 0, 255), $next, (int)$row['id'], tenant_require()]);
             $failed++;
             if ($attempts >= (int)$row['max_attempts']) {
                 $dead++;

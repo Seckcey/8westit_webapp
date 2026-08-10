@@ -959,7 +959,7 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
     $created = 0; $updated = 0;
     try {
         $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?)");
-        $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=?");
+        $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=? AND tenant_id=?");
         foreach ($plan['create'] ?? [] as $e) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
             $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, $uid]);
@@ -967,7 +967,7 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
         }
         foreach ($plan['update'] ?? [] as [$e, $rowId]) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $upd->execute([$e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, (int)$rowId]);
+            $upd->execute([$e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, (int)$rowId, $tenantId]);
             $updated++;
         }
         return ['ok' => true, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => null];

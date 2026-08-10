@@ -738,8 +738,8 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
         $newId = (int)$pdo->lastInsertId();
 
         // Read the inserted row back and confirm every field.
-        $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
-        $rb->execute([$newId]);
+        $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=? AND tenant_id=?');
+        $rb->execute([$newId, tenant_require()]);
         $row = $rb->fetch();
         if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== 'assistant'
             || (int)$row['subject_id'] !== MP_ASSISTANT_SUBJECT_ID

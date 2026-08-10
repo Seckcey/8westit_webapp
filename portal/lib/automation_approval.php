@@ -370,9 +370,9 @@ function automation_approval_decisions_for(string $subjectType, int $subjectId):
         $st = tenant_prepare(db(),
             'SELECT id, fingerprint, decision, note, decided_by, decided_at
                FROM automation_approval_decisions
-              WHERE subject_type=? AND subject_id=? ORDER BY id DESC'
+              WHERE subject_type=? AND subject_id=? AND tenant_id=? ORDER BY id DESC'
         );
-        $st->execute([$subjectType, $subjectId]);
+        $st->execute([$subjectType, $subjectId, tenant_require()]);
         return $st->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;   // a seam refusal is a mis-scoped caller, never "storage unavailable"
@@ -384,12 +384,24 @@ function automation_approval_decisions_for(string $subjectType, int $subjectId):
 /** Fetch one subject row (script/schedule/automation) by id, or null. Self-contained (no scripts.php). */
 function automation_approval_fetch_subject(string $kind, int $id): ?array
 {
-    $table = ['script' => 'scripts', 'schedule' => 'script_schedules', 'automation' => 'automations'][$kind] ?? null;
-    if ($table === null || $id <= 0) return null;
+    if ($id <= 0) return null;
     try {
-        $st = db()->prepare("SELECT * FROM $table WHERE id=?");   // $table whitelisted above, never caller input
-        $st->execute([$id]);
+        // Three literal statements, not "FROM $table": an interpolated table name is invisible to
+        // BOTH tenancy scanners (the runtime verifier and the repo guard read the literal text
+        // `$table`, which matches no scoped name) — this was a scoped read that slipped every
+        // guard. Scripts read with the catalogue form: a built-in (NULL-tenant) script must stay
+        // approvable by the tenant whose schedule runs it.
+        $st = match ($kind) {
+            'script'     => tenant_prepare(db(), 'SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)'),
+            'schedule'   => tenant_prepare(db(), 'SELECT * FROM script_schedules WHERE id=? AND tenant_id=?'),
+            'automation' => tenant_prepare(db(), 'SELECT * FROM automations WHERE id=? AND tenant_id=?'),
+            default      => null,
+        };
+        if ($st === null) return null;
+        $st->execute([$id, tenant_require()]);
         return $st->fetch() ?: null;
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;   // a seam refusal is a mis-scoped caller, never "subject not found"
     } catch (Throwable $e) {
         return null;
     }
@@ -607,9 +619,18 @@ function automation_approval_guarded(string $kind, int $id, callable $protected)
 /** Lock ONE row FOR UPDATE (whitelisted table). Returns the locked row, or null if absent. Must run in a txn. */
 function mp_lock_row(PDO $pdo, string $table, int $id): ?array
 {
-    if (!in_array($table, ['scripts', 'script_schedules', 'automations'], true) || $id <= 0) return null;
-    $st = $pdo->prepare("SELECT * FROM $table WHERE id=? FOR UPDATE");   // $table whitelisted above, never caller input
-    $st->execute([$id]);
+    if ($id <= 0) return null;
+    // Literal statements, not "FROM $table": an interpolated table name is invisible to both
+    // tenancy scanners, so the whitelist becomes three explicit branches. Scripts lock with the
+    // catalogue form — a built-in (NULL-tenant) script is lockable by the tenant approving it.
+    $st = match ($table) {
+        'scripts'          => tenant_prepare($pdo, 'SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?) FOR UPDATE'),
+        'script_schedules' => tenant_prepare($pdo, 'SELECT * FROM script_schedules WHERE id=? AND tenant_id=? FOR UPDATE'),
+        'automations'      => tenant_prepare($pdo, 'SELECT * FROM automations WHERE id=? AND tenant_id=? FOR UPDATE'),
+        default            => null,
+    };
+    if ($st === null) return null;
+    $st->execute([$id, tenant_require()]);
     return $st->fetch() ?: null;
 }
 
@@ -621,8 +642,8 @@ function mp_lock_row(PDO $pdo, string $table, int $id): ?array
 function mp_lock_decisions(PDO $pdo, string $type, int $id): array
 {
     if (!in_array($type, ['script', 'schedule', 'automation', 'assistant'], true) || $id <= 0) return [];
-    $st = tenant_prepare($pdo, 'SELECT id, fingerprint, decision FROM automation_approval_decisions WHERE subject_type=? AND subject_id=? ORDER BY id FOR UPDATE');
-    $st->execute([$type, $id]);
+    $st = tenant_prepare($pdo, 'SELECT id, fingerprint, decision FROM automation_approval_decisions WHERE subject_type=? AND subject_id=? AND tenant_id=? ORDER BY id FOR UPDATE');
+    $st->execute([$type, $id, tenant_require()]);
     return $st->fetchAll();
 }
 
@@ -705,8 +726,8 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         if ($decision === 'approved') {
             $refEnabled = 0;
             if ($kind === 'script') {
-                $rc = tenant_prepare($pdo, 'SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1)');
-                $rc->execute([$id, $id]);
+                $rc = tenant_prepare($pdo, 'SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1 AND script_schedules.tenant_id=?) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1 AND automations.tenant_id=?)');
+                $rc->execute([$id, tenant_require(), $id, tenant_require()]);
                 $refEnabled = (int)$rc->fetchColumn();
             }
             $block = mp_approval_activation_guard($kind, $decision, (int)($subject['is_enabled'] ?? 0), $refEnabled);
@@ -722,8 +743,8 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         $newId = (int)$pdo->lastInsertId();
 
         // Read the inserted row back and confirm every field.
-        $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
-        $rb->execute([$newId]);
+        $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=? AND tenant_id=?');
+        $rb->execute([$newId, tenant_require()]);
         $row = $rb->fetch();
         if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== $kind || (int)$row['subject_id'] !== $id
             || !hash_equals($fp, (string)$row['fingerprint']) || (string)$row['decision'] !== $decision

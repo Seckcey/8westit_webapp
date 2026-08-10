@@ -16,10 +16,21 @@
  * BUILT WHILE EXACTLY ONE TENANT EXISTS, deliberately. A mistake today has zero blast radius —
  * there is no second tenant's data to leak — and that condition will never be true again.
  *
- * T-1 adds NO schema. There is no `tenant_id` column yet, so the seam cannot inject a predicate; what
- * it enforces today is that a scoped statement cannot run at all without a resolved tenant. T-2 adds
- * the columns and teaches this one function to filter, WITHOUT touching the call sites again — that
- * is the whole point of routing them through here first.
+ * HOW SCOPING ACTUALLY WORKS (decided in T-7, 2026-08-10 — revising the T-1 sketch). T-1 routed
+ * every scoped statement through here while there was no `tenant_id` column; T-2 added the columns;
+ * the T-1 sketch then had this one function rewrite the SQL to inject the predicate. That rewriting
+ * design was REJECTED: a central rewriter that is subtly wrong about OR precedence, aliases, UNION
+ * branches, subqueries or positional-parameter order fails OPEN — every call site looks protected
+ * while queries return other tenants' rows — and being right about all of that for arbitrary SQL is
+ * parser-grade work. Instead the predicate is EXPLICIT in every call site's SQL, reviewed like any
+ * other code, and this seam VERIFIES rather than rewrites: a scoped statement that does not carry a
+ * tenant predicate for every scoped table it touches is refused before the driver is touched
+ * (tenant_sql_predicate_gaps), exactly as a statement with no resolved tenant is. Wrongness in the
+ * verifier fails CLOSED — a refused correct statement, loud — never open. The repository guard
+ * (tests/repo/tenancy_predicates.test.js) enforces the same property at build time, and the
+ * executed two-tenant suite (portal/tests/tenancy_db_test.php) proves the semantics against a real
+ * MySQL with two tenants present. Correctness therefore still does not depend on 79 files being
+ * right forever: a file that is wrong cannot build, and its statement cannot run.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
@@ -35,6 +46,14 @@ class TenantNotScoped extends LogicException {}
 
 /** Raised when a bind is nonsensical, or conflicts with a bind already in force. */
 class TenantBindInvalid extends LogicException {}
+
+/**
+ * Raised when a scoped statement reaches the seam WITHOUT a visible tenant predicate for every
+ * scoped table it touches (T-7). Extends TenantNotScoped DELIBERATELY: the tolerant catch blocks
+ * that T-3 taught to re-throw the seam's refusals name TenantScopeMissing and TenantNotScoped —
+ * a new root class would be swallowed by every one of them into a wrong-but-plausible default.
+ */
+class TenantPredicateMissing extends TenantNotScoped {}
 
 /**
  * Holder for the bound tenant.
@@ -130,6 +149,133 @@ function tenant_sql_scoped_tables(string $sql): array
     }
     sort($hits);
     return $hits;
+}
+
+/* ══ Phase 7 / T-7: the predicate verifier ════════════════════════════════════════════════════════
+ *
+ * The seam VERIFIES that every scoped statement carries its tenant predicate; it never rewrites SQL.
+ * Rationale in the file header. The three functions below are PURE and are mirrored VERBATIM in
+ * tests/repo/tenancy_predicates.test.js — if the semantics here change, change them there in the
+ * same commit, or the build-time and runtime views of "scoped" drift apart.
+ */
+
+/**
+ * Words that can legally follow a table name without being its alias. Without this list,
+ * `FROM clients WHERE …` would read WHERE as an alias and the verifier would demand
+ * `WHERE.tenant_id` — refusing every unaliased statement that has a WHERE clause.
+ */
+const MP_SQL_NOT_AN_ALIAS = [
+    'AS', 'WHERE', 'SET', 'ON', 'JOIN', 'INNER', 'LEFT', 'RIGHT', 'CROSS', 'OUTER',
+    'STRAIGHT_JOIN', 'NATURAL', 'ORDER', 'GROUP', 'HAVING', 'LIMIT', 'UNION', 'VALUES', 'SELECT',
+    'USING', 'FOR', 'LOCK', 'IGNORE', 'PARTITION', 'USE', 'FORCE', 'AND', 'OR', 'NOT', 'WHEN',
+    'THEN', 'ELSE', 'END', 'DUPLICATE', 'KEY', 'RETURNING',
+];
+
+/** Strip single- AND double-quoted literals: predicate tokens inside strings are prose, not scope. */
+function mp_sql_strip_literals(string $sql): string
+{
+    $out = preg_replace("/'(?:[^'\\\\]|\\\\.)*'/", "''", $sql);
+    if ($out === null) $out = $sql;
+    $out2 = preg_replace('/"(?:[^"\\\\]|\\\\.)*"/', '""', $out);
+    return $out2 === null ? $out : $out2;
+}
+
+/**
+ * Scoped-table OCCURRENCES in a statement, each with the alias in force (PURE).
+ *
+ * The unit is the occurrence, not the table: `users u` in the outer query and `users u2` in a
+ * subquery are two scopes, and a UNION reads a table once per branch — each needs its own
+ * predicate, which is why the verifier COUNTS rather than merely detects. Matching is the same
+ * FROM/JOIN/INTO/UPDATE table position as tenant_sql_scoped_tables(); the token after the table
+ * name is its alias unless it is SQL vocabulary (MP_SQL_NOT_AN_ALIAS).
+ *
+ * Returns a list of ['table' => string, 'alias' => ?string, 'kind' => 'insert'|'ref'].
+ */
+function tenant_sql_scoped_occurrences(string $sql): array
+{
+    if ($sql === '') return [];
+    $stripped = mp_sql_strip_literals($sql);
+    $scoped = tenant_scoped_tables();
+    $out = [];
+    if (preg_match_all('/\b(FROM|JOIN|INTO|UPDATE)\s+`?([A-Za-z_][A-Za-z0-9_]*)`?(?:[ \t\r\n]+(?:AS[ \t\r\n]+)?`?([A-Za-z_][A-Za-z0-9_]*)`?)?/i',
+                       $stripped, $m, PREG_SET_ORDER)) {
+        foreach ($m as $hit) {
+            $tbl = strtolower($hit[2]);
+            if (!in_array($tbl, $scoped, true)) continue;
+            $alias = $hit[3] ?? '';
+            if ($alias !== '' && in_array(strtoupper($alias), MP_SQL_NOT_AN_ALIAS, true)) $alias = '';
+            $out[] = [
+                'table' => $tbl,
+                'alias' => $alias === '' ? null : $alias,
+                'kind'  => strtoupper($hit[1]) === 'INTO' ? 'insert' : 'ref',
+            ];
+        }
+    }
+    return $out;
+}
+
+/**
+ * THE T-7 VERIFIER: scoped-table occurrences with NO visible tenant predicate (PURE; [] = pass).
+ *
+ * This is deliberately a CHECKER, not a rewriter — the reasoning is in the file header. What is
+ * verified, per occurrence:
+ *
+ *   - an INSERT must NAME `tenant_id` in its explicit column list (or SET clause). The column is
+ *     NOT NULL DEFAULT 1, so an INSERT that omits it lands in tenant 1 silently — naming it is
+ *     what makes the stamp reviewable, and an INSERT with no column list at all is refused;
+ *   - every other occurrence needs its qualified `<alias-or-table>.tenant_id` token, counted at
+ *     least as many times as that name is opened — a UNION's branches or a subquery re-opening
+ *     the same alias each need their own predicate, and one token cannot serve two scopes;
+ *   - a BARE `tenant_id` token is accepted only when the statement has exactly ONE scoped
+ *     occurrence — with two, a bare token cannot say which table it scopes;
+ *   - old-style comma joins (`FROM a, b`) are refused outright whenever the statement mentions a
+ *     scoped name anywhere: the table after the comma is invisible to this scanner (and to the
+ *     repository guard, which shares its grammar), so the shape cannot be verified — rewrite it
+ *     as an explicit JOIN.
+ *
+ * TEXTUAL, BY DESIGN. This cannot prove the predicate sits in the right clause or is correctly
+ * parenthesised against an OR — the executed two-tenant suite and code review own that. It proves
+ * the cheaper, load-bearing property: ABSENCE IS IMPOSSIBLE. A verifier mistake is a refused
+ * correct statement (loud, fixed by qualifying the predicate), never a silent cross-tenant read.
+ */
+function tenant_sql_predicate_gaps(string $sql): array
+{
+    $occ = tenant_sql_scoped_occurrences($sql);
+    $stripped = mp_sql_strip_literals($sql);
+    $scoped = tenant_scoped_tables();
+
+    $commaJoin = preg_match(
+        '/\bFROM[ \t\r\n]+`?[A-Za-z_][A-Za-z0-9_]*`?(?:[ \t\r\n]+(?:AS[ \t\r\n]+)?`?[A-Za-z_][A-Za-z0-9_]*`?)?[ \t\r\n]*,/i',
+        $stripped) === 1;
+    if ($commaJoin && preg_match('/\b(' . implode('|', $scoped) . ')\b/i', $stripped) === 1) {
+        return ['comma-join (rewrite as explicit JOIN — tables after the comma cannot be verified)'];
+    }
+    if ($occ === []) return [];
+
+    $gaps = [];
+    $total = count($occ);
+    $groups = [];
+    foreach ($occ as $o) {
+        if ($o['kind'] === 'insert') {
+            $t = $o['table'];
+            $named = preg_match('/\bINTO[ \t\r\n]+`?' . $t . '`?[ \t\r\n]*\(([^()]*)\)/i', $stripped, $mm) === 1
+                     && preg_match('/\btenant_id\b/i', $mm[1]) === 1;
+            if (!$named) {
+                $named = preg_match('/\bINTO[ \t\r\n]+`?' . $t . '`?[ \t\r\n]+SET\b.*\btenant_id\b/is', $stripped) === 1;
+            }
+            if (!$named) $gaps[] = $t . ' (INSERT must name tenant_id in its column list)';
+            continue;
+        }
+        $name = $o['alias'] ?? $o['table'];
+        $groups[$name] = ($groups[$name] ?? 0) + 1;
+    }
+    foreach ($groups as $name => $needed) {
+        $have = preg_match_all('/\b' . preg_quote((string)$name, '/') . '\.tenant_id\b/i', $stripped);
+        if ($have >= $needed) continue;
+        if ($total === 1 && preg_match('/(?<![A-Za-z0-9_.])tenant_id\b/i', $stripped) === 1) continue;
+        $gaps[] = (string)$name;
+    }
+    return array_values(array_unique($gaps));
 }
 
 /**
@@ -239,10 +385,23 @@ function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatem
         throw new TenantScopeMissing('refusing to run a scoped statement with no tenant: ' . implode(',', $touches));
     }
 
-    // T-2 INSERTS THE PREDICATE HERE. Today there is no `tenant_id` column to filter on, and the
-    // single tenant owns every row, so preparing the statement unmodified is correct AND identical
-    // to current behaviour. What is already enforced is the part that cannot be retrofitted cheaply:
-    // nothing reaches these tables without a resolved tenant, and every call site is routed here.
+    // T-7: the tenant is resolved — now verify the statement actually USES one. Checked after the
+    // resolution refusal on purpose: "no tenant at all" is the T-1 contract's primary refusal and
+    // stays the reported cause when both conditions hold.
+    $gaps = tenant_sql_predicate_gaps($sql);
+    if ($gaps !== []) {
+        // Same log-before-throw idiom as above, for the same reason: a tolerant catch upstream
+        // must not be able to erase the only evidence this refusal ever happened.
+        error_log('[milepost] MP_TENANCY_PREDICATE_MISSING for: ' . implode(', ', $gaps));
+        throw new TenantPredicateMissing(
+            'refusing a scoped statement with no tenant predicate for: ' . implode(', ', $gaps));
+    }
+
+    // T-7 (2026-08-10): the predicate is EXPLICIT in every call site's SQL — the checks above have
+    // refused any statement that omits one, and any statement with no resolved tenant. Preparing
+    // the statement unmodified is correct because the SQL is already scoped, not because scoping
+    // is pending. (The T-1-era comment that stood here described injection work that was scheduled
+    // for T-2 and superseded by the T-7 verify-don't-rewrite decision — see the file header.)
     return $pdo->prepare($sql);
 }
 

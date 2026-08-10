@@ -29,8 +29,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $exp    = trim((string)($_POST['expires_at'] ?? ''));
             $exp    = preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp) ? $exp : null;
             if ($lid > 0) {
-                tenant_prepare(db(), 'UPDATE software_licenses SET product=?,vendor=?,match_name=?,seats=?,license_key=?,expires_at=?,notes=? WHERE id=?')
-                    ->execute([$product, $vendor, $match, $seats, $key, $exp, $notes, $lid]);
+                tenant_prepare(db(), 'UPDATE software_licenses SET product=?,vendor=?,match_name=?,seats=?,license_key=?,expires_at=?,notes=? WHERE id=? AND tenant_id=?')
+                    ->execute([$product, $vendor, $match, $seats, $key, $exp, $notes, $lid, tenant_require()]);
             } else {
                 tenant_prepare(db(), 'INSERT INTO software_licenses (tenant_id,product,vendor,match_name,seats,license_key,expires_at,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?)')
                     ->execute([tenant_require(), $product, $vendor, $match, $seats, $key, $exp, $notes, (int)$user['id']]);
@@ -42,7 +42,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'license_delete') {
         $lid = (int)($_POST['id'] ?? 0);
         if ($lid > 0) {
-            tenant_prepare(db(), 'DELETE FROM software_licenses WHERE id=?')->execute([$lid]);
+            tenant_prepare(db(), 'DELETE FROM software_licenses WHERE id=? AND tenant_id=?')->execute([$lid, tenant_require()]);
             audit((int)$user['id'], null, 'license_delete', "license#$lid");
             $_SESSION['mp_flash'] = ['ok', 'License deleted.'];
         }

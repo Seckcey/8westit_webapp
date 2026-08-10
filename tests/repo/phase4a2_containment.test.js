@@ -295,8 +295,13 @@ test('mp_set_row_enabled(): whitelists the table, uses an ATOMIC conditional upd
     'the table must be whitelisted, never interpolated from caller input');
   // The mutation is an ATOMIC conditional update — a same-state request matches zero rows, so the
   // affected-row count itself distinguishes a real transition from a confirmed no-op.
-  assert.match(fn, /UPDATE\s+\$table\s+SET\s+is_enabled=\?\s+WHERE\s+id=\?\s+AND\s+is_enabled\s*<>\s*\?/,
-    'it must use a conditional UPDATE (… WHERE id=? AND is_enabled <> ?) to detect a real change');
+  // T-7 (2026-08-10): "UPDATE $table" became TWO literal statements — an interpolated table name
+  // is invisible to both tenancy scanners — and each gained the strict tenant predicate, so only
+  // the owning tenant can flip a row. The conditional shape is unchanged.
+  assert.match(fn, /UPDATE script_schedules SET is_enabled=\? WHERE id=\? AND is_enabled <> \? AND tenant_id=\?/,
+    'schedules: literal conditional UPDATE (real-change detection), tenant-predicated');
+  assert.match(fn, /UPDATE automations SET is_enabled=\? WHERE id=\? AND is_enabled <> \? AND tenant_id=\?/,
+    'automations: literal conditional UPDATE (real-change detection), tenant-predicated');
   assert.match(fn, /->rowCount\s*\(\s*\)/, 'it must read the affected-row count');
   assert.match(fn, /SELECT is_enabled FROM/, 'it must read the row back to confirm the final state');
   // The verdict is delegated to the PURE classifier — the DB function must not re-implement the policy.
@@ -464,12 +469,27 @@ test('the readiness panel reports the scheduled gate, and both operational banne
 // schedule_scope_agents remain byte-identical to the pre-sprint base (Slice B composes its tenant
 // filter at the dispatcher call site — mp_tenant_scope_agents — exactly like the Mac-eligibility
 // filter before it).
+// Seven functions re-pinned 2026-08-10 (Phase 7 / T-7 — explicit tenant predicates; same
+// reviewed-re-pin procedure). The WHOLE diff to each is the ownership/catalogue predicate the
+// T-7 seam verifier now REQUIRES, reviewed one by one against this contract before re-pinning:
+//   - reads gained tenant predicates (automations_list, automation_recent_runs, schedules_list);
+//     run-count bumps use the catalogue form — `tenant_id IS NULL OR tenant_id=?` — so a built-in
+//     NULL-tenant script stays runnable by any tenant;
+//   - writes gained strict ownership predicates (automation_delete, schedule_delete,
+//     script_save's UPDATE branches — a built-in NULL-tenant row is deliberately NOT editable
+//     through that path, per T-0 §4; vacuous today, every production script row is tenant 1);
+//   - script_run_on_agent's job mint and dispatch flow are untouched — only its run-count bump
+//     carries the catalogue predicate.
+// is_enabled remains ABSENT from every edit UPDATE; INSERTs still take the forced-OFF value;
+// turning OFF is still unconditional for the OWNING tenant (refusing a cross-tenant OFF is
+// containment working, not blocked containment). No matching, cooldown, cap, reservation,
+// dispatch, payload, or due-ness semantic changed.
 const ENGINE_FROZEN = {
   'portal/lib/automation.php': {
     automation_matches: '45d6326e0840091528064961114094f1a93d5f0f5a46f233b680e34cac03ae17',
-    automation_recent_runs: '370c7b74a41890c00be4fbaa839e00db154de5ef94f82c9c0d441c5cf8859d7e',
-    automations_list: '06bef99f70af4a674284a5c6d333936a844521921fc1e0aafc8d6e48dc5db385',
-    automation_delete: '9f0d321e4b2bcb302e33157de8a2842f800313654ecd473100b7d5508fd94e9a',
+    automation_recent_runs: '98623fa794b82d1e0161f899c3e8a3bf655245af202294f21e26701c1fb0b119',
+    automations_list: '5159dcd9dc2df789d2113eca79d584f53e217fb8a7da0b6d067d0845d1c2e98f',
+    automation_delete: '66d98ba72818aadf7c264f6f9ee3a87d41ff3985ca989b988a3aac9ae8733dac',
     automation_enabled: 'b64bc13f00d5b065cc715bbdbc40d991d94113bc016939b8f4dbad2f72c6c3e0',
     phase4_gate_is_on: '4535ee8b2ef445cf8ace3b1f6be920fdb984ede8e198b75f7a25297e2ee04e56',
     automation_playbook_templates: '5293dcf9a0b4d17d76ea4efb3bd50977f820e5e2c8ef041362064f893eee9502',
@@ -477,7 +497,7 @@ const ENGINE_FROZEN = {
   'portal/lib/scripts.php': {
     schedule_is_due: '9e65b8e4237ece35c63b267506fcb575a05cae938dbc0e887e3cd2b701e8159d',
     schedule_scope_agents: 'cd889b0c5f3c80538a3fa1abfd5339a6b680bddc2a978ae5b5af68070c9d1c09',
-    script_run_on_agent: '3f04dfe86e15319a5e8953e2ff042f41555d3ff5ae9d242ae85386d171454fdb',
+    script_run_on_agent: 'f27a152463446558f147330ff6ddeafca7862a48a69208e4072de554d975445d',
     // Re-pinned 2026-08-09 (Phase 7 / T-3 follow-up, founder-approved): the create-branch INSERT
     // now names tenant_id and binds tenant_require() (founder ruling R2 — an unstamped INSERT is a
     // silent cross-tenant write once a second MSP exists). Reviewed against the containment
@@ -485,10 +505,11 @@ const ENGINE_FROZEN = {
     // PDOException mapping, and every matching/dispatch semantic are byte-identical. (The 4A.4
     // meta-guard that once byte-pinned this whole table against main was retired by the same
     // founder ruling — see phase4a4_automation_approval.test.js §10.) Re-pinned again in Slice B
-    // per the header note (seam routing only).
-    script_save: 'cc6c9f980d21198c858467d26b58924ff8ebb9948cca5274327adb36b456be9b',
-    schedules_list: '169253f5495264996a1663d1b6868b35dccd3d67beb07a9e4383d4a35bb3a578',
-    schedule_delete: '75a35b0867f6e13c03704271736d61d5c56de9fe5bc3c3a9453e7fb11d56ab55',
+    // per the header note (seam routing only), and in T-7 per the 2026-08-10 header note (strict
+    // ownership predicate on the UPDATE branches).
+    script_save: '8c3b3bda71538a7304a01a2251ef10e176ccea6f38d924a0488d32a4b0c294f5',
+    schedules_list: '01adff7266ef05ee93e47ea557e0d87b510b543d1164e50cd20d2d1e0d248888',
+    schedule_delete: 'b02c2716496762139e86640293ee8730573f1c5449bbd2ce3b0588d4644625aa',
   },
 };
 

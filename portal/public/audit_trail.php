@@ -27,10 +27,11 @@ $fromUtc = gmdate('Y-m-d H:i:s', time() - $f['days'] * 86400);
 // --- Label maps (every query fails soft to [] — the page states ambiguity, never fake health). ---
 $usersById = [];
 try {
-    foreach (tenant_query(db(), 'SELECT id, username FROM users')->fetchAll() as $r) {
+    foreach (tenant_query(db(), 'SELECT id, username FROM users WHERE tenant_id = ?', [tenant_require()])->fetchAll() as $r) {
         $usersById[(int)$r['id']] = (string)$r['username'];
     }
-} catch (Throwable $e) { $usersById = []; }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no labels"
+catch (Throwable $e) { $usersById = []; }
 
 $agentsById = [];
 try {

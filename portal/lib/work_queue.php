@@ -37,13 +37,13 @@ function work_queue_recent_failed_jobs(int $limit = 40): array
                     a.hostname, a.display_name, a.rustdesk_id, a.last_seen_at, a.heartbeat_secs,
                     c.name AS client_name
                FROM jobs j
-               JOIN agents a ON a.id = j.agent_id AND a.is_archived = 0
-          LEFT JOIN clients c ON c.id = a.client_id
+               JOIN agents a ON a.id = j.agent_id AND a.is_archived = 0 AND a.tenant_id = ?
+          LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
               WHERE j.status IN ('error','expired')
            ORDER BY j.id DESC
               LIMIT $limit"
         );
-        $st->execute();
+        $st->execute([tenant_require(), tenant_require()]);
         return $st->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no failed jobs"
     catch (Throwable $e) { return []; }

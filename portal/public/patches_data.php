@@ -9,21 +9,34 @@ enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
 $pdo = db();
-$all = static function (string $sql) use ($pdo): array {
-    try { return $pdo->query($sql)->fetchAll(); } catch (Throwable $e) { return []; }
-};
-$clients = $all('SELECT id, name FROM clients ORDER BY name');
-$sites   = $all('SELECT id, name, client_id FROM sites ORDER BY name');
-$groups  = $all('SELECT id, name, client_id, site_id FROM device_groups ORDER BY name');
-$agents  = $all("SELECT id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
-                   FROM agents WHERE is_archived=0 ORDER BY name");
-$windows = $all('SELECT id, name FROM maintenance_windows ORDER BY name');
+// T-7: each read is inline, seam-routed where it touches a scoped table, and tenant-bounded — the
+// old $all closure took its SQL as a variable (invisible to every static guard, the pre-flight
+// finding #5 hole) and read the scoped `clients` and `maintenance_windows` tables unscoped.
+$clients = []; $sites = []; $groups = []; $agents = []; $windows = []; $enabledWindows = [];
+try {
+    $scTid = tenant_require();
+    $clients = tenant_query($pdo, 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll();
+    $sSt = tenant_prepare($pdo, 'SELECT s.id, s.name, s.client_id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? ORDER BY s.name');
+    $sSt->execute([$scTid]);
+    $sites = $sSt->fetchAll();
+    $gSt = tenant_prepare($pdo, 'SELECT g.id, g.name, g.client_id, g.site_id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name');
+    $gSt->execute([$scTid]);
+    $groups = $gSt->fetchAll();
+    $aSt = $pdo->prepare("SELECT id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
+                            FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
+    $aSt->execute([$scTid]);
+    $agents = $aSt->fetchAll();
+    $windows = tenant_query($pdo, 'SELECT id, name FROM maintenance_windows WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll();
+    $enabledWindows = tenant_query($pdo, 'SELECT id, starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE is_enabled=1 AND tenant_id = ?', [$scTid])->fetchAll();
+} catch (TenantScopeMissing|TenantNotScoped $e) {
+    throw $e;   // a refusal must never render as empty scope pickers on a healthy page
+} catch (Throwable $e) { /* pre-migration tolerance: empty lists */ }
 
 // Enabled maintenance windows + their current activeness, for per-rollout "will it ever run" flags.
 // A rollout only installs inside a window; if none is resolvable it can never start (see patches.php copy).
 $nowTs      = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
 $anyEnabled = false; $anyActive = false; $winActiveById = [];
-foreach ($all('SELECT id, starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE is_enabled=1') as $w) {
+foreach ($enabledWindows as $w) {
     $anyEnabled = true;
     $act = mw_is_active_now($w, $nowTs);
     $winActiveById[(int)$w['id']] = $act;
@@ -82,8 +95,10 @@ foreach (patch_rollouts_list() as $ro) {
 $rules = [];
 try {
     foreach (tenant_query($pdo, "SELECT p.id AS pid, p.name, p.doc_json, pa.scope_type, pa.scope_id, pa.is_enabled
-           FROM policies p JOIN policy_assignments pa ON pa.policy_id = p.id
-          ORDER BY FIELD(pa.scope_type,'global','client','site','group','device'), p.name"
+           FROM policies p JOIN policy_assignments pa ON pa.policy_id = p.id AND pa.tenant_id = ?
+          WHERE p.tenant_id = ?
+          ORDER BY FIELD(pa.scope_type,'global','client','site','group','device'), p.name",
+        [tenant_require(), tenant_require()]
     ) as $p) {
         $doc = json_decode((string)$p['doc_json'], true);
         if (!is_array($doc) || !isset($doc['patch_settings']) || !is_array($doc['patch_settings'])) continue;

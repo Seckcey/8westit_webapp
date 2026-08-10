@@ -387,19 +387,20 @@ function suite_sso_attempt(): bool
         $byEmail = null;
         if ($email !== '') {
             // Canonical first: users.email (never match the '' default of unmigrated rows).
-            $sql = "SELECT * FROM users WHERE email <> '' AND email = ? AND suite_subject IS NULL";
-            $params = [$email];
-            if ($t2) { $sql .= ' AND tenant_id = ?'; $params[] = $tenantId; }
-            $stmt = tenant_prepare(db(), $sql, $tenantId);
-            $stmt->execute($params);
+            // The tenant predicate is UNCONDITIONAL since T-7 (the SQL must be inline and static
+            // for the predicate guard to read it): a pre-T-2 database now errors here rather than
+            // matching unscoped, which is the fail-closed direction — T-7 requires the T-2 schema.
+            $stmt = tenant_prepare(db(),
+                "SELECT * FROM users WHERE email <> '' AND email = ? AND suite_subject IS NULL AND tenant_id = ?",
+                $tenantId);
+            $stmt->execute([$email, $tenantId]);
             $byEmail = $stmt->fetch() ?: null;
         }
         // Fallback: username == email local-part (suite convention).
-        $sql = 'SELECT * FROM users WHERE username = ? AND suite_subject IS NULL';
-        $params = [mb_substr($local, 0, 64)];
-        if ($t2) { $sql .= ' AND tenant_id = ?'; $params[] = $tenantId; }
-        $stmt = tenant_prepare(db(), $sql, $tenantId);
-        $stmt->execute($params);
+        $stmt = tenant_prepare(db(),
+            'SELECT * FROM users WHERE username = ? AND suite_subject IS NULL AND tenant_id = ?',
+            $tenantId);
+        $stmt->execute([mb_substr($local, 0, 64), $tenantId]);
         $byLocal = $stmt->fetch() ?: null;
 
         $user = suite_sso_pick_user($byEmail, $byLocal);
@@ -416,8 +417,8 @@ function suite_sso_attempt(): bool
         }
 
         if ($user) {
-            tenant_query(db(), 'UPDATE users SET suite_subject = ? WHERE id = ?',
-                [$subject, (int)$user['id']], $tenantId);
+            tenant_query(db(), 'UPDATE users SET suite_subject = ? WHERE id = ? AND tenant_id = ?',
+                [$subject, (int)$user['id'], $tenantId], $tenantId);
         }
     }
 
@@ -426,7 +427,8 @@ function suite_sso_attempt(): bool
         // master user list. Matching happens on the subject, so a changed
         // email updates this record rather than minting a second account.
         if ($email !== '' && mb_strtolower((string)($user['email'] ?? '')) !== $email) {
-            tenant_query(db(), 'UPDATE users SET email = ? WHERE id = ?', [$email, (int)$user['id']], $tenantId);
+            tenant_query(db(), 'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?',
+                [$email, (int)$user['id'], $tenantId], $tenantId);
         }
     } else {
         // Auto-provision from the master user list at id.8westit.com. The row
@@ -471,7 +473,8 @@ function suite_sso_attempt(): bool
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$user['id'];
     $_SESSION['suite_mfa_policy'] = $policy['compliant'] ? 'compliant' : $policy['reason'];
-    tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ?', [(int)$user['id']], $tenantId);
+    tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
+        [(int)$user['id'], $tenantId], $tenantId);
     audit((int)$user['id'], null, 'login', 'sso');
     return true;
 }
@@ -497,7 +500,9 @@ function require_admin(): array
 function set_password(int $userId, string $plain, ?int $tenantId = null): void
 {
     $hash = password_hash($plain, PASSWORD_DEFAULT);
-    tenant_query(db(), 'UPDATE users SET password_hash = ? WHERE id = ?', [$hash, $userId], $tenantId);
+    $tid = $tenantId ?? tenant_require();
+    tenant_query(db(), 'UPDATE users SET password_hash = ? WHERE id = ? AND tenant_id = ?',
+        [$hash, $userId, $tid], $tid);
 }
 
 /**
@@ -529,8 +534,9 @@ function login_attempt(string $username, string $password): ?array
         session_start_secure();
         session_regenerate_id(true);
         $_SESSION['uid'] = (int)$u['id'];
-        tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ?',
-            [(int)$u['id']], tenant_resolve($u, tenant_mode()));
+        $tid = tenant_resolve($u, tenant_mode());
+        tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
+            [(int)$u['id'], $tid], $tid);
         audit((int)$u['id'], null, 'login', 'success');
         return $u;
     }

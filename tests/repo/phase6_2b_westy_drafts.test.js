@@ -105,9 +105,15 @@ test('grounding is seeded from the REAL inventory + authorable keys — never im
   assert.match(LIB, /REAL inventory/, 'the grounding block names the real inventory');
   assert.match(LIB, /never invent settings, ids, or names/, 'invention is forbidden in the prompt');
   assert.match(CHAT, /westy_drafts_grounding\(\$inv\)/, 'the endpoint appends the grounding at call time');
-  assert.match(CHAT, /FROM agents WHERE is_archived = 0/, 'devices come from the real, non-archived fleet');
-  assert.match(CHAT, /FROM sites ORDER BY name/, 'sites come from the DB');
-  assert.match(CHAT, /FROM device_groups ORDER BY name/, 'groups come from the DB');
+  // T-7 (pre-flight finding #4): the grounding reads are TENANT-BOUNDED — the model narrates
+  // whatever these return, so an unbounded read here is a leak no page ever renders. The pins
+  // below assert the predicate, not just the table.
+  assert.match(CHAT, /FROM agents WHERE is_archived = 0 AND tenant_id = \?/,
+    'devices come from the real, non-archived, tenant-bounded fleet');
+  assert.match(CHAT, /FROM sites s JOIN clients c ON c\.id = s\.client_id AND c\.tenant_id = \?/,
+    'sites come from the DB, tenant-bounded through their client');
+  assert.match(CHAT, /FROM device_groups g JOIN clients c ON c\.id = g\.client_id AND c\.tenant_id = \?/,
+    'groups come from the DB, tenant-bounded through their client');
 });
 
 test('plan card: plain words prominent, JSON collapsed, explicit buttons, fleet-wide red confirm', () => {

@@ -215,7 +215,7 @@ $prefillAutoMax  = 6;
 $focusRow = (string)($_GET['focus'] ?? '');
 if (preg_match('/^(schedule|automation)-[1-9]\d*$/', $focusRow) !== 1) $focusRow = '';
 $scopes    = [
-    'clients' => tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll(),
+    'clients' => tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll(),
     'sites'   => db()->query('SELECT id, name FROM sites ORDER BY name')->fetchAll(),
     'groups'  => db()->query('SELECT id, name FROM device_groups ORDER BY name')->fetchAll(),
     'agents'  => db()->query("SELECT id, COALESCE(NULLIF(display_name,''), hostname) AS name FROM agents WHERE is_archived=0 ORDER BY name")->fetchAll(),

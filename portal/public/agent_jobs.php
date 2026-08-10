@@ -20,8 +20,8 @@ $id = (int)($_GET['id'] ?? 0);
 // tenant predicate lands here unedited. Without it, this page's entitlement decision is "this device
 // exists", and the full stored output of another tenant's jobs — including isolation receipts — is
 // one id away.
-$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
-$st->execute([$id]);
+$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
+$st->execute([tenant_require(), $id]);
 if (!$st->fetch()) json_err('Not found', 404);
 
 $jobId = (int)($_GET['job'] ?? 0);
@@ -30,10 +30,10 @@ $jobId = (int)($_GET['job'] ?? 0);
 if ($jobId > 0) {
     $j = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
                 j.delivered_via, j.tool_action_id, t.display_name AS action_name
-           FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id
+           FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
           WHERE j.id=? AND j.agent_id=?'
     );
-    $j->execute([$jobId, $id]);
+    $j->execute([tenant_require(), $jobId, $id]);
     $row = $j->fetch();
     if (!$row) json_err('Not found', 404);
     json_out(['ok' => true, 'job' => [
@@ -55,10 +55,10 @@ if ($jobId > 0) {
 // every rendered row — no orphaned/stale rows past the poll window.
 $rows = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
             j.delivered_via, j.tool_action_id, t.display_name AS action_name
-       FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id
+       FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
       WHERE j.agent_id=? ORDER BY j.id DESC LIMIT 20'
 );
-$rows->execute([$id]);
+$rows->execute([tenant_require(), $id]);
 $out = [];
 foreach ($rows->fetchAll() as $row) {
     $preview = (string)($row['output'] ?? '');
