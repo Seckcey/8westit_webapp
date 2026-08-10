@@ -14,7 +14,8 @@
  * cPanel cron (every minute, same cadence as alerts_dispatch):
  *    * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/svc_dispatch.php >/dev/null 2>&1
  * (On the EC2 production tree the equivalent absolute path is
- *  /srv/8west/apps/milepost/current/cron/svc_dispatch.php.)
+ *  /srv/8west/apps/milepost/current/cron/svc_dispatch.php, with stdout/stderr
+ *  retained in /srv/8west/logs/applications/svc-dispatch.log.)
  */
 declare(strict_types=1);
 
@@ -32,22 +33,32 @@ if (!svc_enabled()) { $line('svc emission disabled — nothing to do.'); exit(0)
 
 /* Phase 7 / Slice B: the drain runs once per ACTIVE tenant, bound via tenant_scope() — the due
    read inside svc_dispatch_due() is bounded to the bound tenant, so a suspended tenant's pending
-   rows wait unread until reactivation. One active tenant = today's drain, byte-identical. */
+   rows wait unread until reactivation. The final aggregate is a bounded completion receipt even
+   when every active tenant has zero due rows. */
 try {
     $pdo = db();
+    $total = ['sent' => 0, 'failed' => 0, 'dead' => 0, 'due' => 0];
     foreach (mp_active_tenants($pdo) as $mpTenantId) {
-        tenant_scope($mpTenantId, function () use ($pdo, $line): void {
+        tenant_scope($mpTenantId, function () use ($pdo, $line, &$total): void {
             $r = svc_dispatch_due($pdo, 10);
-            if ($r['due'] > 0) {
-                $line("svc dispatch: sent={$r['sent']} deferred={$r['failed']} dead={$r['dead']} of {$r['due']}");
+            foreach (array_keys($total) as $key) {
+                if (!isset($r[$key]) || !is_int($r[$key]) || $r[$key] < 0) {
+                    throw new UnexpectedValueException('Invalid svc dispatch result.');
+                }
+                $total[$key] += $r[$key];
+            }
+            if ($r['sent'] + $r['failed'] !== $r['due'] || $r['dead'] > $r['failed']) {
+                throw new UnexpectedValueException('Inconsistent svc dispatch result.');
             }
             if ($r['dead'] > 0) {
                 $line("WARNING: {$r['dead']} svc event(s) dead-lettered (attempts exhausted) — inspect svc_outbox.last_error before re-queuing.");
             }
         });
     }
+    $line("svc dispatch: sent={$total['sent']} deferred={$total['failed']} dead={$total['dead']} of {$total['due']}");
 } catch (Throwable $e) {
     $line('svc dispatch FAILED: ' . $e->getMessage());
+    exit(1);
 }
 
 exit(0);

@@ -434,6 +434,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/svc_notify_test.php
+          php portal/tests/svc_dispatch_driver_test.php
 
       - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
         shell: bash
