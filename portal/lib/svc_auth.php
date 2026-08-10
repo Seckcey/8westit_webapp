@@ -10,11 +10,12 @@
  *
  * SIGNED_PATH = the request path when the query string is empty, or path + '?' + raw query
  * (exact bytes after the first '?', never decoded/re-encoded/rebuilt from $_GET). The query is
- * signed so a MitM cannot substitute request parameters inside the nonce window. The RT
- * backend's verifier accepts ONLY this base (its transitional path-only fallback was removed
- * 2026-08-09, the T-5 doc §8 tail); the path-only tolerance below survives on this side, but
- * every current backend→portal call is a query-less POST, where the two bases are
- * byte-identical — so it is inert in practice.
+ * signed so a MitM cannot substitute request parameters inside the nonce window. BOTH verifiers
+ * accept ONLY this base: the RT backend's transitional path-only fallback was removed 2026-08-09
+ * (T-5 doc §8 tail), and this side's path-only tolerance for query-carrying requests was removed
+ * the same day, once the RT box's full-src rebuild was verified (M18) — no old-signer container
+ * can come back behind it. A query-less request signs byte-identically under both rules, so the
+ * every-minute backend→portal POSTs never depended on the tolerance at all.
  *
  * Both the static header AND the HMAC+timestamp+nonce must validate (defense in depth:
  * HostGator sometimes strips Authorization-style headers, and a stolen static header alone
@@ -60,16 +61,6 @@ function require_service(): void
         hash_hmac('sha256', $method . "\n" . $signed . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body), $secret),
         (string)$sign
     );
-    if (!$ok && $query !== '') {
-        // Path-only tolerance for an older container's signer. Unreachable in practice since
-        // 2026-08-09: the T-5 backend signs query-aware, and every backend→portal call is a
-        // query-less POST anyway (the only query-carrying svc GET, agent_policy.php, was
-        // retired). Kept as rollback tolerance; removing it is a separate one-line slice.
-        $ok = hash_equals(
-            hash_hmac('sha256', $method . "\n" . $path . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body), $secret),
-            (string)$sign
-        );
-    }
     if (!$ok) json_err('Bad signature', 401);
 
     // 5) Replay protection: the nonce must be unused within the window.

@@ -10,7 +10,7 @@ Keeping a second status ledger is how the recorded production SHA fell two deplo
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
 **Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-09
-(T-5 tail: query-aware signing restored + the two caller-less svc endpoints retired).
+(Phase 7 endgame Slice A: svc_auth path-only tolerance removed; stale LAN-fix premise corrected).
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
@@ -93,16 +93,16 @@ decided — **retire both** — and executed the same day: both caller-less endp
 `tests/repo/tenancy_svc_claims.test.js` pins their absence, and the four live endpoints kept their
 gates byte-identical.)
 
-### Remove `svc_auth.php`'s path-only signature tolerance — tiny, approved 2026-08-09
-One-line-ish code slice, queued by Frank at the end of the T-5 tail session. The portal-side
-verifier still tolerates the retired path-only HMAC base for query-carrying requests
-(`portal/lib/svc_auth.php`, the `if (!$ok && $query !== '')` branch). It is unreachable dead code
-today — the RT backend signs query-aware and every backend→portal call is a query-less POST since
-`agent_policy.php` was retired — but removing it makes the portal verifier as strict as the
-backend's. **Precondition SATISFIED 2026-08-09 ~23:51Z** — the RT box full-`src/` rebuild is
-verified (M18 resolved), so no old-signer container can come back behind it. Do it at the start
-of the next coding session (alongside the deferred LAN fixes: MAC-based node matching + the
-honest wake verdict).
+### ~~Remove `svc_auth.php`'s path-only signature tolerance~~ — **DONE, Phase 7 endgame Slice A (2026-08-09)**
+Shipped: the portal verifier is now as strict as the backend's (`if (!$ok && $query !== '')`
+fallback removed). Deploy record lives in the roadmap.
+
+> **Stale-premise correction (2026-08-09, endgame session):** this queue and the endgame plan both
+> listed "the two deferred LAN fixes" (MAC-based node matching + the honest wake verdict) as still
+> queued alongside this slice. They were not — both landed 2026-08-08 in `57f94dd` (hardened
+> fail-closed in `d9b6377`) and were deployed the same day. Slice A therefore reduced to the
+> svc_auth strictness change alone. Verify with `git log -- portal/lib/lan.php` before believing
+> any "deferred LAN fix" claim.
 
 ### Community script library — after T-2
 Atera-style sharing: a tenant's script stays private unless published, and published scripts are
