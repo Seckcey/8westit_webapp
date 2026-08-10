@@ -105,7 +105,15 @@ foreach ($isolated as $r) {
         // Silent past the ruled window: ACTIVELY contact the device (RT presence probe over the
         // management plane isolation always leaves open) and open the latched alert with the result.
         $mins = !empty($r['last_seen_at']) ? (int)floor(($nowTs - strtotime($r['last_seen_at'] . ' UTC')) / 60) : 0;
-        $reachable = rt_enabled() && rt_agent_online($aid);
+        // The tenant is REQUIRED here, and it comes from the DEVICE's lineage, never the session —
+        // this is cron, there is no session (the same T-5 routing discipline job_dispatch.php uses).
+        // T-7 hardened the backend so a presence read is answered only when the caller's tenant and
+        // the connection's portal-verified tenant AGREE: omitting it no longer means "no filter",
+        // it means "no match", and every probe would come back unreachable. That would not lose the
+        // alert — the critical isolated_device_silent alert still opens — but it would put "probe:
+        // no answer (agent dark)" on a device that is alive and answering, which is a false
+        // diagnostic on a containment alert at the exact moment an operator is trusting it.
+        $reachable = rt_enabled() && rt_agent_online($aid, mp_agent_tenant_lineage($pdo, $aid));
         $probed++;
         $name = (string)($r['display_name'] ?: $r['hostname']);
         $msg = $r['last_seen_at']

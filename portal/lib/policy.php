@@ -409,12 +409,14 @@ function policy_load_assignments(): ?array
     try {
         // ORDER BY pa.id pins equal-priority ties to creation order — without it, a tie's winner
         // would depend on the query plan's row order (stable usort preserves input order for ties).
+        $tid = tenant_require();
         $stmt = tenant_query(db(),
             'SELECT pa.scope_type, pa.scope_id, pa.priority, p.doc_json
                FROM policy_assignments pa
-               JOIN policies p ON p.id = pa.policy_id
-              WHERE pa.is_enabled = 1
-              ORDER BY pa.id'
+               JOIN policies p ON p.id = pa.policy_id AND p.tenant_id = ?
+              WHERE pa.is_enabled = 1 AND pa.tenant_id = ?
+              ORDER BY pa.id',
+            [$tid, $tid]
         );
         $rows = $stmt->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) {

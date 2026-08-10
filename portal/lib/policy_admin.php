@@ -315,23 +315,38 @@ function policy_admin_assign(int $policyId, string $scopeType, ?int $scopeId, in
     if (!in_array($scopeType, policy_admin_scope_types(), true)) {
         return ['ok' => false, 'error' => 'Pick a valid scope.'];
     }
-    $pc = tenant_prepare(db(), 'SELECT id FROM policies WHERE id = ?');
-    $pc->execute([$policyId]);
+    $tid = tenant_require();
+    $pc = tenant_prepare(db(), 'SELECT id FROM policies WHERE id = ? AND tenant_id = ?');
+    $pc->execute([$policyId, $tid]);
     if (!$pc->fetch()) return ['ok' => false, 'error' => 'Unknown policy.'];
     if ($scopeType === 'global') {
         $scopeId = null;
         // MySQL treats each NULL scope_id as distinct, so uq_assign does NOT block duplicate
         // global rows — guard it in the app so a policy can't be assigned globally twice.
-        $dup = tenant_prepare(db(), "SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global'");
-        $dup->execute([$policyId]);
+        $dup = tenant_prepare(db(), "SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global' AND tenant_id = ?");
+        $dup->execute([$policyId, $tid]);
         if ($dup->fetch()) return ['ok' => false, 'error' => 'That policy is already assigned globally.'];
     } else {
         $scopeId = (int)$scopeId;
-        // device-scope existence excludes archived agents (consistency with member_set).
-        $tables = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'];
-        $where = $scopeType === 'device' ? ' WHERE id = ? AND is_archived = 0' : ' WHERE id = ?';
-        $sc = db()->prepare('SELECT id FROM ' . $tables[$scopeType] . $where);
-        $sc->execute([$scopeId]);
+        // OWNERSHIP, not mere existence: a scope target belonging to ANOTHER tenant must read as
+        // "does not exist" — the tenant-blind check this replaces would let an admin bind policy
+        // to a foreign client/site/group/device id. Literal statements per type (an interpolated
+        // table name is invisible to both tenancy scanners). sites/device_groups reach their
+        // tenant through clients; agents carries its own tenant_id (ruling R3); device-scope
+        // existence still excludes archived agents (consistency with member_set).
+        if ($scopeType === 'client') {
+            $sc = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+            $sc->execute([$scopeId, $tid]);
+        } elseif ($scopeType === 'site') {
+            $sc = tenant_prepare(db(), 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
+            $sc->execute([$tid, $scopeId]);
+        } elseif ($scopeType === 'group') {
+            $sc = tenant_prepare(db(), 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
+            $sc->execute([$tid, $scopeId]);
+        } else {
+            $sc = db()->prepare('SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0');
+            $sc->execute([$scopeId, $tid]);
+        }
         if ($scopeId <= 0 || !$sc->fetch()) {
             return ['ok' => false, 'error' => 'That scope does not exist.'];
         }

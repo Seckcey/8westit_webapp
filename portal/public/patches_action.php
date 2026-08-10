@@ -19,10 +19,25 @@ $pdo    = db();
 
 $validateScope = static function (string $type, ?int $id) use ($pdo): void {
     if ($type === 'global') return;
-    $tbl = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'][$type] ?? null;
-    if ($tbl === null || $id === null || $id <= 0) json_err('scope target required', 400);
-    $chk = $pdo->prepare("SELECT id FROM $tbl WHERE id=?");
-    $chk->execute([$id]);
+    if ($id === null || $id <= 0) json_err('scope target required', 400);
+    // OWNERSHIP, not mere existence (T-7): a scope target in another tenant must read as not
+    // found. Literal statements per type — an interpolated table name is invisible to both
+    // tenancy scanners. sites/device_groups reach their tenant through clients; agents carries
+    // its own tenant_id (ruling R3).
+    $tid = tenant_require();
+    if ($type === 'client') {
+        $chk = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id=? AND tenant_id=?');
+        $chk->execute([$id, $tid]);
+    } elseif ($type === 'site') {
+        $chk = tenant_prepare($pdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id=?');
+        $chk->execute([$tid, $id]);
+    } elseif ($type === 'group') {
+        $chk = tenant_prepare($pdo, 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id=?');
+        $chk->execute([$tid, $id]);
+    } else {
+        $chk = $pdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+        $chk->execute([$id, $tid]);
+    }
     if (!$chk->fetch()) json_err('scope target not found', 404);
 };
 
@@ -34,7 +49,7 @@ if ($action === 'rollout_create') {
     $validateScope($scopeType, $scopeId);
     $windowId = ($_POST['window_id'] ?? '') !== '' ? (int)$_POST['window_id'] : null;
     if ($windowId !== null) {
-        $chk = tenant_prepare($pdo, 'SELECT id FROM maintenance_windows WHERE id=?'); $chk->execute([$windowId]);
+        $chk = tenant_prepare($pdo, 'SELECT id FROM maintenance_windows WHERE id=? AND tenant_id=?'); $chk->execute([$windowId, tenant_require()]);
         if (!$chk->fetch()) $windowId = null;
     }
     $known = ['canary', 'early', 'broad'];
@@ -59,8 +74,8 @@ if ($action === 'rollout_status') {
     $to  = (string)($_POST['to'] ?? '');
     if ($rid <= 0) json_err('id required', 400);
     if (!in_array($to, ['running', 'paused', 'halted'], true)) json_err('bad status', 400);
-    $cs = tenant_prepare($pdo, 'SELECT status FROM patch_rollouts WHERE id=?');
-    $cs->execute([$rid]);
+    $cs = tenant_prepare($pdo, 'SELECT status FROM patch_rollouts WHERE id=? AND tenant_id=?');
+    $cs->execute([$rid, tenant_require()]);
     $from = $cs->fetchColumn();
     if ($from === false) json_err('Not found', 404);
     // Server-side state machine — reject anything that isn't a legal transition (e.g. completed → running).
@@ -70,7 +85,7 @@ if ($action === 'rollout_status') {
         'halted'  => ['running', 'paused'],
     ];
     if (!in_array((string)$from, $allowed[$to], true)) json_err('bad transition', 400);
-    tenant_prepare($pdo, 'UPDATE patch_rollouts SET status=? WHERE id=?')->execute([$to, $rid]);
+    tenant_prepare($pdo, 'UPDATE patch_rollouts SET status=? WHERE id=? AND tenant_id=?')->execute([$to, $rid, tenant_require()]);
     audit($uid, null, 'patch_rollout_status', "rollout#$rid $from -> $to");
     json_out(['ok' => true]);
 }
@@ -78,7 +93,7 @@ if ($action === 'rollout_status') {
 if ($action === 'rollout_delete') {
     $rid = (int)($_POST['id'] ?? 0);
     if ($rid <= 0) json_err('id required', 400);
-    tenant_prepare($pdo, 'DELETE FROM patch_rollouts WHERE id=?')->execute([$rid]);   // cascades targets
+    tenant_prepare($pdo, 'DELETE FROM patch_rollouts WHERE id=? AND tenant_id=?')->execute([$rid, tenant_require()]);   // cascades targets
     audit($uid, null, 'patch_rollout_delete', "rollout#$rid");
     json_out(['ok' => true]);
 }
@@ -136,13 +151,13 @@ if ($action === 'prule_save') {
 
     $policyId = (int)($_POST['policy_id'] ?? 0);
     if ($policyId > 0) {
-        $cur = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=?'); $cur->execute([$policyId]);
+        $cur = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=?'); $cur->execute([$policyId, tenant_require()]);
         $c   = $cur->fetchColumn();
         $doc = ($c !== false) ? json_decode((string)$c, true) : [];
         if (!is_array($doc)) $doc = [];
         $doc['patch_settings'] = $ps;
-        tenant_prepare($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=?')->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId]);
-        tenant_prepare($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
+        tenant_prepare($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=? AND tenant_id=?')->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId, tenant_require()]);
+        tenant_prepare($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=? AND tenant_id=?')->execute([$scopeType, $scopeId, $isEnabled, $policyId, tenant_require()]);
     } else {
         $tenantId = tenant_require();
         tenant_prepare($pdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
@@ -160,14 +175,14 @@ if ($action === 'prule_save') {
 if ($action === 'prule_delete') {
     $pid = (int)($_POST['policy_id'] ?? 0);
     if ($pid <= 0) json_err('policy_id required', 400);
-    $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=?'); $sel->execute([$pid]);
+    $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=?'); $sel->execute([$pid, tenant_require()]);
     $cur = $sel->fetchColumn();
     if ($cur === false) json_err('Not found', 404);
     $doc = json_decode((string)$cur, true);
     if (!is_array($doc) || !isset($doc['patch_settings'])) json_err('Not a patch policy', 400);
     unset($doc['patch_settings']);
-    if ($doc === []) tenant_prepare($pdo, 'DELETE FROM policies WHERE id=?')->execute([$pid]);
-    else tenant_prepare($pdo, 'UPDATE policies SET doc_json=? WHERE id=?')->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid]);
+    if ($doc === []) tenant_prepare($pdo, 'DELETE FROM policies WHERE id=? AND tenant_id=?')->execute([$pid, tenant_require()]);
+    else tenant_prepare($pdo, 'UPDATE policies SET doc_json=? WHERE id=? AND tenant_id=?')->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid, tenant_require()]);
     audit($uid, null, 'patch_rule_delete', "policy#$pid");
     json_out(['ok' => true]);
 }

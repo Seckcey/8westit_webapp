@@ -73,8 +73,8 @@ function client_dashboard_login_location($returnTo): string
 /** Fetch only the requested client with a bound identifier. */
 function client_dashboard_find_client(PDO $pdo, int $clientId): ?array
 {
-    $statement = tenant_prepare($pdo, 'SELECT id, name FROM clients WHERE id = ? LIMIT 1');
-    $statement->execute([$clientId]);
+    $statement = tenant_prepare($pdo, 'SELECT id, name FROM clients WHERE id = ? AND tenant_id = ? LIMIT 1');
+    $statement->execute([$clientId, tenant_require()]);
     return $statement->fetch() ?: null;
 }
 

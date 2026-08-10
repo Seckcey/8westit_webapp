@@ -9,9 +9,10 @@ $user = require_login();
 
 $rows = tenant_query(db(),
     'SELECT a.*, c.name AS client_name
-       FROM agents a LEFT JOIN clients c ON c.id = a.client_id
-      WHERE a.is_archived = 0
-      ORDER BY c.name IS NULL, c.name, a.site, a.hostname'
+       FROM agents a LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+      WHERE a.is_archived = 0 AND a.tenant_id = ?
+      ORDER BY c.name IS NULL, c.name, a.site, a.hostname',
+    [tenant_require(), tenant_require()]
 )->fetchAll();
 
 // One batched presence read so the initial paint reflects real-time online status

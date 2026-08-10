@@ -29,8 +29,8 @@ if (!current_user()) json_err('Unauthorized', 401);
 $id = (int)($_GET['id'] ?? 0);
 
 // Ownership, not existence — through the seam via `clients`, so T-2 scopes it unedited.
-$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
-$st->execute([$id]);
+$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
+$st->execute([tenant_require(), $id]);
 if (!$st->fetch()) json_err('Not found', 404);
 
 // Whitelisted ranges + their storage source (shared pure resolver; unknown → default 24h).

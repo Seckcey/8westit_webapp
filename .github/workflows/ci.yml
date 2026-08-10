@@ -448,6 +448,61 @@ jobs:
           set -euo pipefail
           php portal/tests/lan_deploy_test.php
 
+  # ── Job 3b ────────────────────────────────────────────────────────────────────────────────────────
+  # Phase 7 / T-7: the two-tenant executed isolation suite. This is deliberately the ONLY job with a
+  # database: a DIGEST-PINNED throwaway MySQL matching production's 8.0.46, created and destroyed
+  # inside this job's runner, reachable only on its loopback. It references no repository or
+  # environment secret — the root password below is a public literal for a database that exists for
+  # minutes and holds synthetic fixture rows. No cache, no artifact, no production reference.
+  # WHY THE PHASE-1B "NO DATABASE" LINE MOVED (2026-08-10, T-7): text scanners cannot prove tenant
+  # isolation — five of the six tenancy guards read source and never run a query. Only executed SQL
+  # with TWO tenants present proves the predicates, and a suite CI never runs protects nothing (the
+  # orphan-suite lesson, three times over). tests/repo/ci_workflow.test.js pins this job as the
+  # single permitted service: digest-pinned image, secret-free, nowhere else in the workflow.
+  portal-db-tenancy:
+    name: Two-tenant DB isolation suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: milepost-ci-throwaway
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pmilepost-ci-throwaway"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=24
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify the runner's PHP is 8.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -v
+          php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
+
+      # The suite REFUSES to run against a database whose name lacks "test", drops and recreates
+      # that database, and treats an unreachable server as a FAILURE — never a silent skip.
+      - name: Run the two-tenant executed isolation suite (PHP + MySQL 8.0.46)
+        shell: bash
+        env:
+          MILEPOST_TEST_DB_HOST: 127.0.0.1
+          MILEPOST_TEST_DB_PORT: '3306'
+          MILEPOST_TEST_DB_USER: root
+          MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
+          MILEPOST_TEST_DB_NAME: milepost_t7_test
+        run: |
+          set -euo pipefail
+          php portal/tests/tenancy_db_test.php
+
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
     name: Windows agent build + assertion harness
@@ -614,7 +669,7 @@ jobs:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [repo-guards, shellcheck, realtime-backend, php-lint, agent-windows, authenticode-readiness]
+    needs: [repo-guards, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-windows, authenticode-readiness]
     if: ${{ always() }}
     permissions: {}
     steps:
@@ -628,6 +683,7 @@ jobs:
           R_SHELLCHECK: ${{ needs.shellcheck.result }}
           R_REALTIME: ${{ needs.realtime-backend.result }}
           R_PHP_LINT: ${{ needs.php-lint.result }}
+          R_PORTAL_DB: ${{ needs.portal-db-tenancy.result }}
           R_AGENT: ${{ needs.agent-windows.result }}
           R_AUTHENTICODE: ${{ needs.authenticode-readiness.result }}
         run: |
@@ -638,6 +694,7 @@ jobs:
             "shellcheck:${R_SHELLCHECK:-<did-not-run>}" \
             "realtime-backend:${R_REALTIME:-<did-not-run>}" \
             "php-lint:${R_PHP_LINT:-<did-not-run>}" \
+            "portal-db-tenancy:${R_PORTAL_DB:-<did-not-run>}" \
             "agent-windows:${R_AGENT:-<did-not-run>}" \
             "authenticode-readiness:${R_AUTHENTICODE:-<did-not-run>}"
           do

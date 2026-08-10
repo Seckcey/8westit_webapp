@@ -81,13 +81,13 @@ try {
                           THEN d.created_at END)) AS last_reminder_ts
                FROM alerts a
                JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
-               LEFT JOIN alert_deliveries d ON d.alert_id = a.id
+               LEFT JOIN alert_deliveries d ON d.alert_id = a.id AND d.tenant_id = ?
               WHERE a.status='open' AND a.opened_at <= ?
            GROUP BY a.id, a.agent_id, a.severity, a.opened_at
            ORDER BY a.opened_at
               LIMIT 200"
         );
-        $cand->execute([tenant_require(), gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)]);
+        $cand->execute([tenant_require(), tenant_require(), gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)]);
         $reminded = 0;
         foreach ($cand->fetchAll() as $al) {
             if (!mp_reminder_severity_match((string)$al['severity'], $rcfg)) continue;
@@ -208,10 +208,10 @@ $sel->execute([tenant_require(), $now]);
 $rows = $sel->fetchAll();
 
 $sent = 0; $failed = 0; $retry = 0; $held = 0;
-$markSent   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='sent', sent_at=?, attempts=attempts+1, last_error='' WHERE id=?");
-$markFailed = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='failed', attempts=attempts+1, last_error=? WHERE id=?");
-$markRetry  = tenant_prepare($pdo, "UPDATE alert_deliveries SET attempts=attempts+1, last_error=?, next_try_at=? WHERE id=?");
-$markSkip   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='skipped', last_error=? WHERE id=?");
+$markSent   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='sent', sent_at=?, attempts=attempts+1, last_error='' WHERE id=? AND tenant_id=?");
+$markFailed = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='failed', attempts=attempts+1, last_error=? WHERE id=? AND tenant_id=?");
+$markRetry  = tenant_prepare($pdo, "UPDATE alert_deliveries SET attempts=attempts+1, last_error=?, next_try_at=? WHERE id=? AND tenant_id=?");
+$markSkip   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='skipped', last_error=? WHERE id=? AND tenant_id=?");
 
 foreach ($rows as $r) {
     // Hold (do not send, do not count an attempt) while the device is in a maintenance window —
@@ -227,7 +227,7 @@ foreach ($rows as $r) {
         } else {
             $to = array_values(array_filter(array_map('trim', explode(',', (string)$r['target'])), 'strlen'));
             if (!$to) {                       // recipients cleared after enqueue — nothing to send
-                $markSkip->execute(['no recipients', (int)$r['id']]);
+                $markSkip->execute(['no recipients', (int)$r['id'], tenant_require()]);
                 continue;
             }
             $ok = mailer_send($to, $subject, $body, $err);
@@ -237,17 +237,17 @@ foreach ($rows as $r) {
     }
 
     if ($ok) {
-        $markSent->execute([gmdate('Y-m-d H:i:s'), (int)$r['id']]);
+        $markSent->execute([gmdate('Y-m-d H:i:s'), (int)$r['id'], tenant_require()]);
         $sent++;
     } else {
         $attempts = (int)$r['attempts'] + 1;
         if ($attempts >= $maxTry) {
-            $markFailed->execute([mb_substr((string)$err, 0, 255), (int)$r['id']]);
+            $markFailed->execute([mb_substr((string)$err, 0, 255), (int)$r['id'], tenant_require()]);
             $failed++;
         } else {
             $delay = min(1800, 60 * (2 ** min($attempts, 5)));   // 2,4,8,16,32,60→cap 30m
             $next  = gmdate('Y-m-d H:i:s', time() + $delay);
-            $markRetry->execute([mb_substr((string)$err, 0, 255), $next, (int)$r['id']]);
+            $markRetry->execute([mb_substr((string)$err, 0, 255), $next, (int)$r['id'], tenant_require()]);
             $retry++;
         }
     }

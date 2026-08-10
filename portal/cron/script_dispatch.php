@@ -95,8 +95,8 @@ try {
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);
             $prev = $s['last_run_at'];
-            if ($prev === null) { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL'); $claim->execute([$now, (int)$s['id']]); }
-            else                { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=?');       $claim->execute([$now, (int)$s['id'], $prev]); }
+            if ($prev === null) { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL AND tenant_id=?'); $claim->execute([$now, (int)$s['id'], tenant_require()]); }
+            else                { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=? AND tenant_id=?');       $claim->execute([$now, (int)$s['id'], $prev, tenant_require()]); }
             if ($claim->rowCount() !== 1)     return ['ok' => false, 'reason' => 'skipped'];             // claimed by another tick
             // Dispatch to every target using the LOCKED script snapshot (no refetch), all inside this txn, and
             // COUNT the confirmed successful enqueues. Every enqueue must SUCCEED: a non-runnable locked snapshot

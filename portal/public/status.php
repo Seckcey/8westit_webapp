@@ -3,10 +3,16 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/realtime.php';
+require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
-$rows = db()->query('SELECT id, last_seen_at, heartbeat_secs, last_user, public_ip, rustdesk_id FROM agents WHERE is_archived=0')->fetchAll();
+// T-7: the grid is tenant-bounded. `agents` carries its own tenant_id (ruling R3) but sits outside
+// the closed world, so the predicate is explicit on a raw prepare — the same shape as index.php's
+// read, which this endpoint's rows must mirror exactly (the poller repaints index.php's grid).
+$st = db()->prepare('SELECT id, last_seen_at, heartbeat_secs, last_user, public_ip, rustdesk_id FROM agents WHERE is_archived=0 AND tenant_id=?');
+$st->execute([tenant_require()]);
+$rows = $st->fetchAll();
 
 // ONE batched presence call so the dashboard's online dots reflect the real-time connection
 // state, not just the last_seen heuristic. Self-guards: rt_presence() returns [] when the

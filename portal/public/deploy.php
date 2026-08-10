@@ -46,13 +46,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 tenant_prepare(db(), 'INSERT INTO clients (tenant_id, name) VALUES (?,?)')->execute([tenant_require(), $newClient]);
                 $clientId = (int)db()->lastInsertId();
             } catch (PDOException $e) {
-                // Name exists — reuse it.
-                $s = tenant_prepare(db(), 'SELECT id FROM clients WHERE name = ?');
-                $s->execute([$newClient]);
+                // Name exists — reuse it (within this tenant only; another MSP's identically-named
+                // client must never be resolved here).
+                $s = tenant_prepare(db(), 'SELECT id FROM clients WHERE name = ? AND tenant_id = ?');
+                $s->execute([$newClient, tenant_require()]);
                 $clientId = (int)$s->fetchColumn();
             }
         }
-        if (!$clientId) {
+        // OWNERSHIP, not existence: client_id can arrive straight from the form. A client belonging
+        // to another tenant must read as invalid BEFORE a machine credential is minted against it —
+        // every downstream enrollment gate would faithfully execute that poisoned root (pre-flight
+        // finding #3).
+        $ownOk = false;
+        if ($clientId) {
+            $own = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+            $own->execute([$clientId, tenant_require()]);
+            $ownOk = (bool)$own->fetch();
+        }
+        if (!$ownOk) {
             $_SESSION['mp_flash'] = ['err', 'Pick an existing client or enter a new client name.'];
         } else {
             $site   = mb_substr(trim((string)($_POST['site'] ?? '')), 0, 128);
@@ -79,8 +90,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     } elseif ($action === 'toggle') {
         // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
-        $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
-        db()->prepare('UPDATE enrollment_keys SET is_active=? WHERE id=?')->execute([$to, (int)($_POST['id'] ?? 0)]);
+        // OWNERSHIP on the write (pre-flight finding #3: this was an unscoped update-by-id).
+        // Activation requires a key whose client belongs to the acting tenant; DEACTIVATION is
+        // containment and additionally covers the client-less key (retiring the orphan must never
+        // be blocked — same principle as every other always-permitted OFF).
+        $to  = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
+        $kid = (int)($_POST['id'] ?? 0);
+        if ($to === 1) {
+            tenant_prepare(db(), 'UPDATE enrollment_keys k JOIN clients c ON c.id = k.client_id AND c.tenant_id = ? SET k.is_active = 1 WHERE k.id = ?')
+                ->execute([tenant_require(), $kid]);
+        } else {
+            tenant_prepare(db(), 'UPDATE enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id SET k.is_active = 0 WHERE k.id = ? AND (c.tenant_id = ? OR k.client_id IS NULL)')
+                ->execute([$kid, tenant_require()]);
+        }
         $_SESSION['mp_flash'] = ['ok', 'Updated.'];
     }
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
@@ -107,10 +129,14 @@ if ($newKeyId > 0) {
 }
 $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 
-$clients = tenant_query(db(), 'SELECT id, name FROM clients ORDER BY name')->fetchAll();
+$clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+// Own keys plus client-less keys (the orphan renders "no client — enrollment refused"); another
+// tenant's keys must not appear at all, so the predicate sits in the WHERE, not the join.
 $keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_keys k
        LEFT JOIN clients c ON c.id = k.client_id
-      ORDER BY k.is_active DESC, k.created_at DESC'
+      WHERE (c.tenant_id = ? OR k.client_id IS NULL)
+      ORDER BY k.is_active DESC, k.created_at DESC',
+    [tenant_require()]
 )->fetchAll();
 $csrf = csrf_token();
 layout_header('Add Computers', $user);

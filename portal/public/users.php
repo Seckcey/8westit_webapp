@@ -8,7 +8,7 @@ $user = require_admin();
 // Email support exists only once the 2026-07-22_user_email migration has been applied; the page
 // tolerates a pre-migration DB by hiding the email UI entirely (self-service reset stays inert too).
 $hasEmail = true;
-try { tenant_query(db(), 'SELECT email FROM users LIMIT 1'); } catch (Throwable $e) { $hasEmail = false; }
+try { tenant_query(db(), 'SELECT email FROM users WHERE tenant_id = ? LIMIT 1', [tenant_require()]); } catch (Throwable $e) { $hasEmail = false; }
 
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);   // ['ok'|'err', msg] or null
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
@@ -58,7 +58,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         else {
             // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
             $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
-            tenant_prepare(db(), 'UPDATE users SET is_active=? WHERE id=?')->execute([$to, $id]);
+            tenant_prepare(db(), 'UPDATE users SET is_active=? WHERE id=? AND tenant_id=?')->execute([$to, $id, tenant_require()]);
             $_SESSION['mp_flash'] = ['ok', $to === 1 ? 'User enabled.' : 'User disabled.'];
         }
     } elseif ($action === 'reset') {
@@ -77,7 +77,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (!$hasEmail) { $_SESSION['mp_flash'] = ['err', 'Email support needs the 2026-07-22 user-email migration first.']; }
         elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) { $_SESSION['mp_flash'] = ['err', 'That email address does not look valid.']; }
         else {
-            tenant_prepare(db(), 'UPDATE users SET email=? WHERE id=?')->execute([$email, $id]);
+            tenant_prepare(db(), 'UPDATE users SET email=? WHERE id=? AND tenant_id=?')->execute([$email, $id, tenant_require()]);
             audit((int)$user['id'], null, 'user_set_email', "user_id=$id " . ($email === '' ? 'cleared' : 'set'));
             $_SESSION['mp_flash'] = ['ok', $email === '' ? 'Email cleared — self-service reset disabled for that user.' : 'Email saved.'];
         }
@@ -85,7 +85,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't delete your own account."]; }
         else {
-            tenant_prepare(db(), 'DELETE FROM users WHERE id = ?')->execute([$id]);
+            tenant_prepare(db(), 'DELETE FROM users WHERE id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
             audit((int)$user['id'], null, 'user_delete', "user_id=$id");
             $_SESSION['mp_flash'] = ['ok', 'User deleted.'];
         }
@@ -95,7 +95,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
-$users = tenant_query(db(), 'SELECT * FROM users ORDER BY role, username')->fetchAll();
+$users = tenant_query(db(), 'SELECT * FROM users WHERE tenant_id = ? ORDER BY role, username', [tenant_require()])->fetchAll();
 $csrf = csrf_token();
 layout_header('Users', $user);
 ?>

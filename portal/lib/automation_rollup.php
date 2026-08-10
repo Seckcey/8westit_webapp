@@ -106,11 +106,12 @@ function automation_rollup_load(): ?array
 {
     try {
         $pdo = db();
-        $scripts    = tenant_query($pdo, 'SELECT * FROM scripts')->fetchAll();
-        $schedules  = tenant_query($pdo, 'SELECT * FROM script_schedules')->fetchAll();
-        $automations = tenant_query($pdo, 'SELECT * FROM automations')->fetchAll();
+        $tid = tenant_require();
+        $scripts    = tenant_query($pdo, 'SELECT * FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [$tid])->fetchAll();
+        $schedules  = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE tenant_id = ?', [$tid])->fetchAll();
+        $automations = tenant_query($pdo, 'SELECT * FROM automations WHERE tenant_id = ?', [$tid])->fetchAll();
         // Only what the state layer needs — never the operator note.
-        $decRows    = tenant_query($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision FROM automation_approval_decisions ORDER BY id')->fetchAll();
+        $decRows    = tenant_query($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision FROM automation_approval_decisions WHERE tenant_id = ? ORDER BY id', [$tid])->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         // NOT a data-availability failure. Returning null here renders a plausible "approval coverage
         // unavailable" panel with zero counts, HTTP 200 and no error — the silent wrong-but-plausible

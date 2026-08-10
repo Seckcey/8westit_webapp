@@ -224,6 +224,7 @@ const CI_GATE_RESULTS = Object.freeze([
   ['shellcheck', 'R_SHELLCHECK'],
   ['realtime-backend', 'R_REALTIME'],
   ['php-lint', 'R_PHP_LINT'],
+  ['portal-db-tenancy', 'R_PORTAL_DB'],
   ['agent-windows', 'R_AGENT'],
   ['authenticode-readiness', 'R_AUTHENTICODE'],
 ]);
@@ -600,14 +601,31 @@ test('no production, Mission Control, or 8 West infrastructure reference exists'
   );
 });
 
-test('no database service container is configured', () => {
+test("the only database service is the tenancy job's digest-pinned, secret-free MySQL", () => {
+  // AMENDED 2026-08-10 (Phase 7 / T-7). This test previously banned every database service — the
+  // Phase 1B baseline had no DB-dependent test. T-7 added the two-tenant EXECUTED isolation suite,
+  // which is meaningless without a real MySQL: text scanners cannot prove tenant isolation, and a
+  // suite CI never runs protects nothing. The ban therefore becomes a PIN: exactly one service, in
+  // exactly one job, digest-pinned to production's MySQL 8.0.46, referencing no secret (its root
+  // password is a public literal for a loopback database that lives for minutes and holds only
+  // synthetic fixtures). Everywhere else the Phase 1B rule stands unchanged.
+  const dbJob = jobBlock(CODE, 'portal-db-tenancy');
+  assert.ok(dbJob.length > 0, 'the portal-db-tenancy job must exist — the executed tenancy suite needs its MySQL');
+  assert.match(dbJob, /image:\s*mysql:8\.0\.46@sha256:[0-9a-f]{64}/,
+    "the MySQL image must be digest-pinned at production's 8.0.46 — a floating tag is mutable supply chain");
+  assert.ok(!/\$\{\{\s*secrets/.test(dbJob),
+    'the DB job must reference no secret — its throwaway root password is deliberately a public literal');
+  assert.match(dbJob, /php\s+portal\/tests\/tenancy_db_test\.php/,
+    'the DB job must actually run the two-tenant suite — a service container with no consumer is pure surface');
+
+  const outside = CODE.replace(dbJob, '\n');
   assert.ok(
-    !/^\s*services:\s*$/m.test(CODE),
-    'A `services:` block is configured. Phase 1B runs no database: every DB-dependent test is excluded.'
+    !/^\s*services:\s*$/m.test(outside),
+    'A `services:` block exists outside portal-db-tenancy. Phase 1B still runs no database anywhere else.'
   );
   assert.ok(
-    !/\b(mysql|mariadb|postgres|postgresql|mongo|redis)\b\s*:\s*$/mi.test(CODE),
-    'A database service appears to be configured.'
+    !/\b(mysql|mariadb|postgres|postgresql|mongo|redis)\b\s*:\s*$/mi.test(outside),
+    'A database service appears to be configured outside the tenancy job.'
   );
 });
 
@@ -649,8 +667,8 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the six substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'shellcheck', 'realtime-backend', 'php-lint', 'agent-windows', 'authenticode-readiness']) {
+test('the seven substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-windows', 'authenticode-readiness']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
 });
@@ -665,8 +683,8 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-windows', 'authenticode-readiness', 'php-lint', 'realtime-backend', 'repo-guards', 'shellcheck'],
-    'ci-gate must depend on ALL six substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-windows', 'authenticode-readiness', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
+    'ci-gate must depend on ALL seven substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.

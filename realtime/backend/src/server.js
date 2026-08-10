@@ -159,17 +159,19 @@ function createServer(overrides = {}) {
         // Agent not connected -> portal leaves the job queued for polling.
         return sendJson(res, 200, { ok: true, delivered: false });
       }
-      // T-5 routing discipline: when the portal names the device's tenant AND this connection's
-      // portal-verified identity carries one, they must agree — a mismatch means the connection's
-      // identity is stale (device reassigned) or routing is wrong, and the command is NOT
-      // delivered over it. delivered:false sends the job to the polling floor, where the device
-      // re-authenticates with its own token. Either side unknown = no check (mixed-version
-      // tolerance while tenancy is 'single'; pool mode requires both sides current).
+      // T-5 routing discipline, hardened in T-7 (pre-flight finding #7): the device tenant the
+      // portal names and this connection's portal-verified tenant must AGREE. "Either side
+      // unknown = no check" was the T-5 tolerance, and it made the check bypassable BY OMISSION —
+      // so a one-sided pair now refuses exactly like a mismatch. delivered:false sends the job to
+      // the polling floor, where the device re-authenticates with its own token; nothing is lost.
+      // The ONLY tolerated pair is both-absent — a pre-T-5 portal talking to a pre-T-5 connection
+      // identity — which is byte-identical to the pre-tenancy wire.
       const reqTenant = Number.isInteger(job.tenant_id) && job.tenant_id > 0 ? job.tenant_id : null;
-      if (reqTenant !== null && conn.tenantId != null && conn.tenantId !== reqTenant) {
-        log.warn('dispatch refused: tenant mismatch', {
+      const connTenant = Number.isInteger(conn.tenantId) && conn.tenantId > 0 ? conn.tenantId : null;
+      if (reqTenant !== connTenant) {
+        log.warn('dispatch refused: tenant mismatch or one-sided claim', {
           agent_id: job.agent_id, job_id: job.job_id,
-          conn_tenant: conn.tenantId, req_tenant: reqTenant,
+          conn_tenant: connTenant, req_tenant: reqTenant,
         });
         return sendJson(res, 200, { ok: true, delivered: false });
       }
@@ -195,8 +197,10 @@ function createServer(overrides = {}) {
         .split(',')
         .map((s) => parseInt(s.trim(), 10))
         .filter((n) => Number.isFinite(n));
-      // T-5: optional tenant filter — only agents whose portal-verified tenant matches are
-      // reported live; mismatched/unknown read as offline. Absent = today's behaviour.
+      // T-5 tenant filter, hardened in T-7 (pre-flight finding #7): only agents whose
+      // portal-verified tenant AGREES with the filter are reported live; a mismatched OR
+      // one-sided pair reads as offline, so omitting the filter can never widen what a caller
+      // sees. Both-absent (pre-T-5 caller and identity) stays byte-identical to today.
       const tidParam = url.searchParams.get('tenant_id');
       const tenantId = tidParam !== null && /^\d+$/.test(tidParam) ? parseInt(tidParam, 10) : null;
       const presence = store.getPresence(ids, tenantId);

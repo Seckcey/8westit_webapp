@@ -41,15 +41,27 @@ foreach (alerts_list($status, 300) as $r) {
     ];
 }
 
-// ── Scope options (single-tenant, small lists) ─────────────────────────────────────────────────
-$loadAll = static function (string $sql): array {
-    try { return db()->query($sql)->fetchAll(); } catch (Throwable $e) { return []; }
-};
-$clients = $loadAll('SELECT id, name FROM clients ORDER BY name');
-$sites   = $loadAll('SELECT id, name, client_id FROM sites ORDER BY name');
-$groups  = $loadAll('SELECT id, name, client_id, site_id FROM device_groups ORDER BY name');
-$agents  = $loadAll("SELECT id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
-                       FROM agents WHERE is_archived=0 ORDER BY name");
+// ── Scope options (tenant-bounded; small lists) ────────────────────────────────────────────────
+// T-7: each read is inline, seam-routed where it touches a scoped table, and tenant-bounded —
+// the old $loadAll closure took its SQL as a variable, which is invisible to every static guard
+// (the exact hole pre-flight finding #5 names), and it read the scoped `clients` table unscoped.
+$clients = []; $sites = []; $groups = []; $agents = [];
+try {
+    $scTid = tenant_require();
+    $clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll();
+    $sSt = tenant_prepare(db(), 'SELECT s.id, s.name, s.client_id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? ORDER BY s.name');
+    $sSt->execute([$scTid]);
+    $sites = $sSt->fetchAll();
+    $gSt = tenant_prepare(db(), 'SELECT g.id, g.name, g.client_id, g.site_id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name');
+    $gSt->execute([$scTid]);
+    $groups = $gSt->fetchAll();
+    $aSt = db()->prepare("SELECT id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
+                            FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
+    $aSt->execute([$scTid]);
+    $agents = $aSt->fetchAll();
+} catch (TenantScopeMissing|TenantNotScoped $e) {
+    throw $e;   // a refusal must never render as empty scope pickers on a healthy page
+} catch (Throwable $e) { /* pre-migration tolerance: empty lists */ }
 
 $cmap = []; foreach ($clients as $c) $cmap[(int)$c['id']] = $c['name'];
 $smap = []; foreach ($sites   as $s) $smap[(int)$s['id']] = $s['name'];
@@ -61,8 +73,10 @@ $rules = [];
 try {
     $prows = tenant_query(db(), "SELECT p.id AS policy_id, p.name, p.doc_json,
                 pa.id AS assignment_id, pa.scope_type, pa.scope_id, pa.is_enabled, pa.priority
-           FROM policies p JOIN policy_assignments pa ON pa.policy_id = p.id
-          ORDER BY FIELD(pa.scope_type,'global','client','site','group','device'), p.name"
+           FROM policies p JOIN policy_assignments pa ON pa.policy_id = p.id AND pa.tenant_id = ?
+          WHERE p.tenant_id = ?
+          ORDER BY FIELD(pa.scope_type,'global','client','site','group','device'), p.name",
+        [tenant_require(), tenant_require()]
     )->fetchAll();
     foreach ($prows as $p) {
         $doc = json_decode((string)$p['doc_json'], true);
@@ -85,6 +99,7 @@ try {
             'thresholds'    => $doc['thresholds'],
         ];
     }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no threshold rules"
 } catch (Throwable $e) { $rules = []; }
 
 // ── Maintenance windows (with a computed "active now" flag) ─────────────────────────────────────

@@ -188,9 +188,9 @@ class TenancyStubPdo extends PDO
     public function prepare($query, $options = []): PDOStatement|false { $this->lastSql = $query; return $this->stmt; }
 }
 $stub = new TenancyStubPdo();
-$st = tenant_query($stub, 'SELECT * FROM clients WHERE id = ?', [5], 1);
-t('with a tenant, the statement is prepared', $stub->lastSql === 'SELECT * FROM clients WHERE id = ?');
-t('with a tenant, the params are passed through', $st instanceof TenancyStubStatement && $st->bound === [5]);
+$st = tenant_query($stub, 'SELECT * FROM clients WHERE tenant_id = ? AND id = ?', [1, 5], 1);
+t('with a tenant, the statement is prepared', $stub->lastSql === 'SELECT * FROM clients WHERE tenant_id = ? AND id = ?');
+t('with a tenant, the params are passed through', $st instanceof TenancyStubStatement && $st->bound === [1, 5]);
 
 /* ── tenant_prepare: the same gate, without executing ──────────────────────────
  * Most call sites are `$st = db()->prepare($sql); $st->execute($p);` — two statements, often far
@@ -210,8 +210,8 @@ catch (LogicException $e) { $threw5 = false; }
 t('prepare: refuses a statement touching no scoped table', $threw5 === true);
 
 $stub2 = new TenancyStubPdo();
-$ps = tenant_prepare($stub2, 'UPDATE users SET is_active=? WHERE id=?', 1);
-t('prepare: with a tenant, the statement is prepared', $stub2->lastSql === 'UPDATE users SET is_active=? WHERE id=?');
+$ps = tenant_prepare($stub2, 'UPDATE users SET is_active=? WHERE id=? AND tenant_id=?', 1);
+t('prepare: with a tenant, the statement is prepared', $stub2->lastSql === 'UPDATE users SET is_active=? WHERE id=? AND tenant_id=?');
 t('prepare: returns the statement UNEXECUTED (the caller still owns execute)',
     $ps instanceof TenancyStubStatement && $ps->bound === []);
 
@@ -225,7 +225,7 @@ t('nothing is bound to begin with', tenant_bound() === null);
 
 tenant_bind(7);
 t('bind sets the bound tenant', tenant_bound() === 7);
-t('the seam uses the bound tenant', (function () use ($stub) { tenant_query($stub, 'SELECT * FROM clients'); return true; })());
+t('the seam uses the bound tenant', (function () use ($stub) { tenant_query($stub, 'SELECT * FROM clients WHERE tenant_id = ?', [7]); return true; })());
 
 tenant_unbind();
 t('unbind clears it', tenant_bound() === null);
@@ -240,7 +240,7 @@ t('unbind is idempotent — unbinding nothing is not an error', tenant_bound() =
 tenant_bind(7);
 $seen = null;
 $capture = new TenancyStubPdo();
-tenant_query($capture, 'SELECT * FROM clients', [], 3);
+tenant_query($capture, 'SELECT * FROM clients WHERE tenant_id = ?', [3], 3);
 t('an explicit argument still beats the bind', tenant_bound() === 7);
 tenant_unbind();
 
@@ -534,6 +534,98 @@ t('missing storage (pre-T-6) means in-app only for a non-house tenant — never 
     $none['email_to'] === [] && $none['webhooks'] === []);
 t('a nonsense tenant id resolves to in-app only', mp_alert_recipients(new TenancyExplodingPdo(), 0)['email_to'] === []);
 $setCfg('alerts', null);
+
+/* ── Phase 7 / T-7: the predicate verifier (PURE) ──────────────────────────────
+ * The seam VERIFIES that every scoped statement carries its tenant predicate; it never rewrites
+ * SQL. These tests pin the verifier's grammar — the same grammar the repository guard mirrors —
+ * and every case is one of the §4 failure modes from the T-SR pre-flight findings. */
+
+$occ = static fn(string $sql): array => tenant_sql_scoped_occurrences($sql);
+$gaps = static fn(string $sql): array => tenant_sql_predicate_gaps($sql);
+
+/* Occurrences: table + alias extraction. */
+t('occ: plain FROM, no alias', $occ('SELECT * FROM clients') === [['table' => 'clients', 'alias' => null, 'kind' => 'ref']]);
+t('occ: alias captured', $occ('SELECT * FROM clients c') === [['table' => 'clients', 'alias' => 'c', 'kind' => 'ref']]);
+t('occ: AS alias captured', $occ('SELECT * FROM clients AS c') === [['table' => 'clients', 'alias' => 'c', 'kind' => 'ref']]);
+t('occ: WHERE is not an alias', $occ('SELECT * FROM clients WHERE id=1')[0]['alias'] === null);
+t('occ: ORDER is not an alias', $occ('SELECT * FROM clients ORDER BY id')[0]['alias'] === null);
+t('occ: SET is not an alias (unaliased UPDATE)', $occ('UPDATE users SET x=1')[0]['alias'] === null);
+t('occ: INSERT kind is insert', $occ('INSERT INTO scripts (a) VALUES (1)')[0]['kind'] === 'insert');
+t('occ: UNION reads count once per branch',
+    count($occ('SELECT id FROM clients WHERE tenant_id=? UNION SELECT id FROM clients WHERE tenant_id=?')) === 2);
+t('occ: subquery occurrence is separate',
+    count($occ('SELECT * FROM users u WHERE u.id IN (SELECT created_by FROM scripts s)')) === 2);
+t('occ: unscoped tables produce nothing', $occ('SELECT * FROM agents JOIN jobs ON 1=1') === []);
+t('occ: string literals are not occurrences', $occ("SELECT * FROM agents WHERE note='from clients x'") === []);
+
+/* Gaps: the pass cases — the shapes the migrated call sites actually use. */
+t('gap: bare tenant_id passes a single-table read', $gaps('SELECT * FROM clients WHERE tenant_id = ? AND archived=0') === []);
+t('gap: qualified alias token passes', $gaps('SELECT * FROM clients c WHERE c.tenant_id = ? OR c.id=0') === []);
+t('gap: table-qualified token passes unaliased', $gaps('SELECT * FROM clients WHERE clients.tenant_id = ?') === []);
+t('gap: catalogue NULL-or-mine form passes',
+    $gaps('SELECT * FROM scripts s WHERE (s.tenant_id IS NULL OR s.tenant_id = ?)') === []);
+t('gap: predicate inside LEFT JOIN ON passes',
+    $gaps('SELECT a.id FROM alerts a LEFT JOIN users u ON u.id=a.ack_by AND u.tenant_id = ?') === []);
+t('gap: INSERT naming tenant_id passes', $gaps('INSERT INTO clients (name, tenant_id) VALUES (?, ?)') === []);
+t('gap: INSERT ... SET naming tenant_id passes', $gaps('INSERT INTO clients SET name=?, tenant_id=?') === []);
+t('gap: two scoped tables, both qualified, passes',
+    $gaps('SELECT * FROM scripts s JOIN script_schedules ss ON ss.script_id=s.id AND ss.tenant_id=? WHERE s.tenant_id=?') === []);
+t('gap: UPDATE with predicate passes', $gaps('UPDATE policies SET name=? WHERE id=? AND tenant_id=?') === []);
+t('gap: DELETE with predicate passes', $gaps('DELETE FROM automations WHERE id=? AND tenant_id=?') === []);
+t('gap: UNION with a token per branch passes',
+    $gaps('SELECT id FROM clients c WHERE c.tenant_id=? UNION SELECT id FROM clients c WHERE c.tenant_id=?') === []);
+
+/* Gaps: the refusal cases — each is a live example from the pre-flight findings §1. */
+t('gap: an unpredicated read is refused', $gaps('SELECT doc_json FROM policies WHERE id=?') === ['policies']);
+t('gap: an unpredicated UPDATE is refused', $gaps('UPDATE policies SET name=?, doc_json=? WHERE id=?') === ['policies']);
+t('gap: an unpredicated DELETE is refused', $gaps('DELETE FROM automations WHERE id=?') === ['automations']);
+t('gap: password reset by id alone is refused', $gaps('UPDATE users SET password_hash = ? WHERE id = ?') === ['users']);
+t('gap: alias must be honoured — bare token cannot scope a second table',
+    $gaps('SELECT * FROM clients c JOIN users u ON u.id=c.owner WHERE tenant_id=?') === ['c', 'u']);
+t('gap: only one of two scoped tables predicated — the other is named',
+    $gaps('SELECT * FROM scripts s JOIN script_schedules ss ON ss.script_id=s.id WHERE s.tenant_id=?') === ['ss']);
+t('gap: UNION with one token for two branches is refused',
+    $gaps('SELECT id FROM clients c WHERE c.tenant_id=? UNION SELECT id FROM clients c WHERE c.archived=0') === ['c']);
+t('gap: a subquery re-opening a table needs its own predicate',
+    $gaps('SELECT * FROM users u WHERE u.tenant_id=? AND u.id IN (SELECT created_by FROM scripts s)') === ['s']);
+t('gap: INSERT omitting tenant_id is refused (NOT NULL DEFAULT 1 is fail-open by construction)',
+    $gaps('INSERT INTO clients (name) VALUES (?)') === ['clients (INSERT must name tenant_id in its column list)']);
+t('gap: INSERT with no column list at all is refused',
+    $gaps('INSERT INTO clients VALUES (1, ?, ?)') !== []);
+t('gap: a tenant_id inside a string literal does not satisfy',
+    $gaps("SELECT * FROM clients WHERE note = 'tenant_id = 1'") === ['clients']);
+t('gap: a column merely CONTAINING tenant_id does not satisfy',
+    $gaps('SELECT * FROM clients WHERE client_tenant_id = ?') === ['clients']);
+t('gap: comma joins are refused outright when a scoped name appears',
+    $gaps('SELECT * FROM users u, clients c WHERE u.tenant_id=? AND c.tenant_id=?') !== []);
+t('gap: comma join hiding the scoped table after the comma is still refused',
+    $gaps('SELECT * FROM agents a, users u WHERE a.id=u.agent_id') !== []);
+t('gap: unscoped SQL yields no gaps (TenantNotScoped owns that refusal)', $gaps('SELECT * FROM agents') === []);
+
+/* INSERT ... SELECT across two scoped tables: the column list covers the INSERT, the SELECT side
+ * still needs its own qualified token. */
+t('gap: INSERT..SELECT with both sides covered passes',
+    $gaps('INSERT INTO alert_deliveries (alert_id, tenant_id) SELECT o.alert_id, o.tenant_id FROM svc_outbox o WHERE o.tenant_id=?') === []);
+t('gap: INSERT..SELECT with an uncovered SELECT side is refused',
+    $gaps('INSERT INTO alert_deliveries (alert_id, tenant_id) SELECT o.alert_id, 1 FROM svc_outbox o') === ['o']);
+
+/* The runtime wiring: with a tenant RESOLVED, an unpredicated scoped statement is refused BEFORE
+ * the driver is touched, and the refusal is catchable as TenantNotScoped — the class the T-3
+ * re-throw blocks already name. A new root class would be swallowed into tolerant defaults. */
+$threwPred = false;
+try { tenant_prepare($boom, 'SELECT doc_json FROM policies WHERE id=?', 1); }
+catch (TenantPredicateMissing $e) { $threwPred = true; }
+catch (LogicException $e) { $threwPred = false; }
+t('runtime: an unpredicated statement refuses before the database', $threwPred === true);
+t('runtime: TenantPredicateMissing IS a TenantNotScoped (T-3 re-throw filters pass it)',
+    is_subclass_of('TenantPredicateMissing', 'TenantNotScoped'));
+$threwPredQ = false;
+try { tenant_query($boom, 'UPDATE policies SET name=? WHERE id=?', ['x', 1], 1); }
+catch (TenantNotScoped $e) { $threwPredQ = true; }
+t('runtime: tenant_query refuses through the same gate, catchable as TenantNotScoped', $threwPredQ === true);
+/* (Ordering when BOTH conditions hold — no tenant and no predicate — is proven by the T-1 tests
+ * above: they feed unpredicated scoped SQL with no tenant and still catch TenantScopeMissing,
+ * which could not happen if the predicate check ran first.) */
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

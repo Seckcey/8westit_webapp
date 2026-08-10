@@ -698,23 +698,24 @@ function alert_rule_save(array $in, int $uid): array
 
     $pdo      = db();
     $policyId = (int)($in['policy_id'] ?? 0);
+    // Stamped (R2): alert_rule_save is reached only from session-authed admin paths, so the
+    // acting operator's tenant is the tenant these rows belong to — and scope every read/write.
+    $tenantId = tenant_require();
     if ($policyId > 0) {
         // Read-modify-write: set ONLY the thresholds key, preserving any operational keys the policy
         // already carries (this policy row is shared with agent-facing policy resolution).
-        $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=?');
-        $sel->execute([$policyId]);
+        $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=?');
+        $sel->execute([$policyId, $tenantId]);
         $cur     = $sel->fetchColumn();
         $decoded = ($cur !== false) ? json_decode((string)$cur, true) : [];
         if (!is_array($decoded)) $decoded = [];
         $decoded['thresholds'] = $clean;
         $doc = json_encode($decoded, JSON_UNESCAPED_SLASHES);
-        tenant_query($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=?', [$name, $doc, $policyId]);
-        tenant_query($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?',
-            [$scopeType, $scopeId, $isEnabled, $policyId]);
+        tenant_query($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=? AND tenant_id=?',
+            [$name, $doc, $policyId, $tenantId]);
+        tenant_query($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=? AND tenant_id=?',
+            [$scopeType, $scopeId, $isEnabled, $policyId, $tenantId]);
     } else {
-        // Stamped (R2): alert_rule_save is reached only from session-authed admin paths, so the
-        // acting operator's tenant is the tenant these rows belong to.
-        $tenantId = tenant_require();
         $doc = json_encode(['thresholds' => $clean], JSON_UNESCAPED_SLASHES);
         tenant_query($pdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)',
             [$tenantId, $name, 'Alert thresholds', $doc, $uid], $tenantId);
@@ -730,34 +731,45 @@ function alert_rule_save(array $in, int $uid): array
 
 /* ── Read + action helpers (Alerts UI) ──────────────────────────────────────────────────────── */
 
-/** Count of currently-open (un-acked) alerts, for the nav badge. Tolerant of a pre-migration DB. */
+/** Count of currently-open (un-acked) alerts, for the nav badge. Tolerant of a pre-migration DB.
+ *  Tenant-bounded via the alert's device lineage (T-7, pre-flight finding #8): a count that
+ *  includes another tenant's rows is a real disclosure even though no row is rendered. */
 function alerts_open_count(): int
 {
-    try { return (int)db()->query("SELECT COUNT(*) FROM alerts WHERE status='open'")->fetchColumn(); }
+    try {
+        $st = db()->prepare("SELECT COUNT(*) FROM alerts al JOIN agents ag ON ag.id = al.agent_id AND ag.tenant_id = ? WHERE al.status='open'");
+        $st->execute([tenant_require()]);
+        return (int)$st->fetchColumn();
+    }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "0 open alerts"
     catch (Throwable $e) { return 0; }
 }
 
-/** List alerts for the UI, joined to agent names. $status: 'active' (open+acked) | 'resolved' | 'all'. */
+/** List alerts for the UI, joined to agent names. $status: 'active' (open+acked) | 'resolved' | 'all'.
+ *  SQL is INLINE in the seam call (T-7, pre-flight finding #5: assembled-into-a-variable SQL is
+ *  invisible to every static guard, and this query joins the scoped `users` table). $where comes
+ *  from the closed vocabulary below and $limit is int-clamped — the predicate tokens are static. */
 function alerts_list(string $status = 'active', int $limit = 200): array
 {
     $limit = max(1, min(500, $limit));
     $where = "a.status IN('open','acked')";
     if ($status === 'resolved') $where = "a.status='resolved'";
     elseif ($status === 'all')  $where = '1=1';
-    $sql = "SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.status,
+    $st = tenant_prepare(db(),
+           "SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.status,
                    a.threshold, a.trigger_value, a.last_val, a.message,
                    a.opened_at, a.acked_at, a.resolved_at,
                    ag.hostname, ag.display_name, u.username AS acked_by_name
               FROM alerts a
-              JOIN agents ag ON ag.id = a.agent_id
-              LEFT JOIN users u ON u.id = a.acked_by
-             WHERE $where
+              JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
+              LEFT JOIN users u ON u.id = a.acked_by AND u.tenant_id = ?
+             WHERE ($where)
              ORDER BY (a.status='open') DESC,
                       FIELD(a.severity,'critical','warning','info'),
                       a.opened_at DESC
-             LIMIT $limit";
-    return db()->query($sql)->fetchAll();
+             LIMIT $limit");
+    $st->execute([tenant_require(), tenant_require()]);
+    return $st->fetchAll();
 }
 
 /** Ack an open alert (records who + when for MTTA). Returns true if it transitioned. */
@@ -824,11 +836,13 @@ function maintenance_active_for_agent(int $agentId, int $nowTs): bool
             $args[]  = $type;
             if ($sid !== null) $args[] = $sid;
         }
+        // The scope conditions form an OR chain — parenthesised, so the tenant predicate ANDs onto
+        // the whole disjunction, never just its last branch (the §4 precedence trap).
         $st = tenant_prepare(db(),
             'SELECT starts_at, ends_at, recurrence FROM maintenance_windows
-              WHERE is_enabled=1 AND (' . implode(' OR ', $conds) . ')'
+              WHERE tenant_id=? AND is_enabled=1 AND (' . implode(' OR ', $conds) . ')'
         );
-        $st->execute($args);
+        $st->execute(array_merge([tenant_require()], $args));
         foreach ($st as $w) {
             if (mw_is_active_now($w, $nowTs)) return $cache[$ck] = true;
         }
@@ -877,7 +891,8 @@ function maintenance_windows_list(): array
     try {
         return tenant_query(db(),
             'SELECT id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled
-               FROM maintenance_windows ORDER BY is_enabled DESC, starts_at DESC'
+               FROM maintenance_windows WHERE tenant_id = ? ORDER BY is_enabled DESC, starts_at DESC',
+            [tenant_require()]
         )->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no windows"
     catch (Throwable $e) { return []; }

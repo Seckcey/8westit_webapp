@@ -63,7 +63,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $ring = (string)$ro['current_ring'];
     if ($ring === '' || !in_array($ring, $rings, true)) {
         $ring = (string)$rings[0];
-        tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=?', [$ring, $now, $roId]);
+        tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=?', [$ring, $now, $roId, tenant_require()]);
         $ro['ring_started_at'] = $now;
     }
 
@@ -97,7 +97,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $failPct = $total > 0 ? ($by['failed'] / $total * 100) : 0.0;
 
     if ($total > 0 && $failPct >= (float)$ro['max_failure_pct']) {
-        tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=?", [$roId]);
+        tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=? AND tenant_id=?", [$roId, tenant_require()]);
         $line("rollout $roId ring '$ring' HALTED: failures {$failPct}% >= {$ro['max_failure_pct']}%");
         return;
     }
@@ -125,10 +125,10 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
                 }
             }
             $next = (string)$rings[$idx + 1];
-            tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=?', [$next, $now, $roId]);
+            tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=?', [$next, $now, $roId, tenant_require()]);
             $line("rollout $roId: ring '$ring' done ({$by['verified']} ok / {$by['failed']} failed) → advance to '$next'");
         } else {
-            tenant_query($pdo, "UPDATE patch_rollouts SET status='completed' WHERE id=?", [$roId]);
+            tenant_query($pdo, "UPDATE patch_rollouts SET status='completed' WHERE id=? AND tenant_id=?", [$roId, tenant_require()]);
             $line("rollout $roId COMPLETED (last ring '$ring')");
         }
     }
@@ -282,8 +282,8 @@ function rollout_in_window(PDO $pdo, array $ro, int $agentId, int $nowTs): bool
 {
     $wid = $ro['window_id'] !== null ? (int)$ro['window_id'] : 0;
     if ($wid > 0) {
-        $w = tenant_prepare($pdo, 'SELECT starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE id=?');
-        $w->execute([$wid]);
+        $w = tenant_prepare($pdo, 'SELECT starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE id=? AND tenant_id=?');
+        $w->execute([$wid, tenant_require()]);
         $win = $w->fetch();
         return $win && (int)$win['is_enabled'] === 1 && mw_is_active_now($win, $nowTs);
     }

@@ -162,13 +162,15 @@ if ($dsn === null) {
         // The lifted DDL predates T-2; production gained svc_outbox.tenant_id there (NOT NULL
         // DEFAULT 1), and T-5's enqueue names it. Mirror the live shape.
         $pdo->exec('ALTER TABLE svc_outbox ADD COLUMN tenant_id INT NOT NULL DEFAULT 1');
-        $pdo->exec('CREATE TABLE clients (id INT PRIMARY KEY, name VARCHAR(128)) ENGINE=InnoDB');
+        // clients.tenant_id mirrors the live T-2 shape too (NOT NULL DEFAULT 1): T-7 predicates the
+        // enqueue join on it, and a fixture without the column fails the join, not the contract.
+        $pdo->exec('CREATE TABLE clients (id INT PRIMARY KEY, name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB');
         $pdo->exec('CREATE TABLE agents (id INT PRIMARY KEY, client_id INT, hostname VARCHAR(128), display_name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB');
         $pdo->exec("CREATE TABLE alerts (id BIGINT PRIMARY KEY, agent_id INT, rule_key VARCHAR(80), metric_key VARCHAR(40),
                         `instance` VARCHAR(64), severity VARCHAR(16), message VARCHAR(255),
                         opened_at DATETIME NULL, resolved_at DATETIME NULL) ENGINE=InnoDB");
     } else {
-        $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT)');
+        $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1)');
         $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, client_id INTEGER, hostname TEXT, display_name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1)');
         $pdo->exec("CREATE TABLE alerts (id INTEGER PRIMARY KEY, agent_id INTEGER, rule_key TEXT, metric_key TEXT,
                         instance TEXT, severity TEXT, message TEXT, opened_at TEXT, resolved_at TEXT)");

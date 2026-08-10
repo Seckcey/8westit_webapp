@@ -34,8 +34,8 @@ if (!terminal_enabled()) json_err('The live terminal is turned off for this Mile
 $agentId = (int)($_POST['agent_id'] ?? 0);
 // Ownership, not existence — this mints a live-terminal job on the named device. Through the seam
 // via `clients`, so T-2's tenant predicate lands here unedited.
-$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id=? AND a.is_archived=0');
-$st->execute([$agentId]);
+$st = tenant_prepare(db(), 'SELECT a.id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
+$st->execute([tenant_require(), $agentId]);
 if (!$st->fetch()) json_err('Not found', 404);
 
 $type    = (string)($_POST['job_type'] ?? '');

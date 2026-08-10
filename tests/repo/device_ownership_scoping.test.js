@@ -45,6 +45,11 @@ const SURFACES = [
   ['portal/public/remote.php', 'remote desktop session'],
   ['portal/public/terminal_action.php', 'live terminal job'],
   ['portal/public/agent_jobs.php', 'stored job output, incl. isolation receipts'],
+  // Added by T-7 (2026-08-10). The 2026-08-09 pass hardened ten surfaces and MISSED this one — it
+  // serves the same stored job output as agent_jobs.php to the same console, and went on deciding
+  // entitlement by existence alone (T-SR pre-flight finding #6). A surface list that omits a
+  // surface protects nothing, so the fix and the pin land together.
+  ['portal/public/job_status.php', 'stored job output (live console poll)'],
   ['portal/public/agent_timeline.php', 'device activity timeline'],
   ['portal/public/agent_live.php', 'live device status'],
   ['portal/public/metrics_history.php', 'metric history'],

@@ -174,16 +174,20 @@ class LiveStore {
   /**
    * Read presence for a set of agent ids (for /internal/presence).
    *
-   * T-5: when tenantId is given, only agents whose recorded (portal-verified) tenant MATCHES are
-   * reported live; a mismatched or unknown tenant reads as offline — fail closed, and the caller's
-   * MySQL-snapshot fallback still renders. No filter = today's behaviour.
+   * T-5, hardened in T-7 (pre-flight finding #7): the caller's filter and the recorded
+   * portal-verified tenant must AGREE for an agent to read as live. A mismatched OR one-sided
+   * pair reads as offline — the T-5 "no filter = today's behaviour" tolerance made the check
+   * bypassable by omission. The only tolerated pair is both-absent (a pre-T-5 caller asking
+   * about a pre-T-5 identity), which is byte-identical to the pre-tenancy wire. Fail closed:
+   * the caller's MySQL-snapshot fallback still renders.
    */
   getPresence(agentIds, tenantId = null) {
     const filter = Number.isInteger(tenantId) && tenantId > 0 ? tenantId : null;
     const out = {};
     for (const id of agentIds) {
       const ent = this.presence.get(id);
-      if (!ent || !ent.online || (filter !== null && ent.tenant_id !== filter)) {
+      const entTenant = ent && Number.isInteger(ent.tenant_id) && ent.tenant_id > 0 ? ent.tenant_id : null;
+      if (!ent || !ent.online || entTenant !== filter) {
         out[id] = { online: false };
       } else {
         out[id] = {

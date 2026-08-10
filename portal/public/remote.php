@@ -10,8 +10,8 @@ $id = (int)($_GET['id'] ?? 0);
 // proof the endpoint still exists — never offer a remote session to a retired device.
 // Ownership, not existence. This page hands out a REMOTE SESSION, so "the device exists" is the
 // wrong question — through the seam via `clients`, so T-2's tenant predicate lands here unedited.
-$stmt = tenant_prepare(db(), 'SELECT a.* FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0');
-$stmt->execute([$id]);
+$stmt = tenant_prepare(db(), 'SELECT a.* FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id = ? AND a.is_archived = 0');
+$stmt->execute([tenant_require(), $id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 

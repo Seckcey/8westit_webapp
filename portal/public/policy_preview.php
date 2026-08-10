@@ -42,8 +42,8 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
 $agent = null;
 if ($agentId > 0) {
     // Ownership, not existence — through the seam via `clients`, so T-2 scopes it unedited.
-    $chk = tenant_prepare(db(), 'SELECT a.id, a.display_name, a.hostname FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = ? AND a.is_archived = 0');
-    $chk->execute([$agentId]);
+    $chk = tenant_prepare(db(), 'SELECT a.id, a.display_name, a.hostname FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id = ? AND a.is_archived = 0');
+    $chk->execute([tenant_require(), $agentId]);
     $agent = $chk->fetch() ?: null;
     if (!$agent) http_response_code(404);
 }
@@ -55,10 +55,12 @@ if ($agentId <= 0) {
     $rows = [];
     try {
         $rows = tenant_query(db(), 'SELECT a.id, a.display_name, a.hostname, c.name AS client_name
-               FROM agents a LEFT JOIN clients c ON c.id = a.client_id
-              WHERE a.is_archived = 0 ORDER BY c.name, a.display_name, a.hostname LIMIT 500'
+               FROM agents a LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+              WHERE a.is_archived = 0 AND a.tenant_id = ? ORDER BY c.name, a.display_name, a.hostname LIMIT 500',
+            [tenant_require(), tenant_require()]
         )->fetchAll();
-    } catch (Throwable $e) { $rows = []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no devices"
+    catch (Throwable $e) { $rows = []; }
     ?>
     <div class="page-head"><h2>Effective policy</h2></div>
     <p class="page-sub">Read-only: what policy each computer actually gets, and which level of your Client &rsaquo; Site &rsaquo; Group &rsaquo; Device hierarchy decided each value.</p>
@@ -99,7 +101,7 @@ $etag      = policy_agent_etag($effective);   // the one seam for the server-onl
 $names = ['client' => [], 'site' => [], 'group' => []];
 try {
     if (!empty($chain['client_id'])) {
-        $q = tenant_prepare(db(), 'SELECT name FROM clients WHERE id = ?'); $q->execute([(int)$chain['client_id']]);
+        $q = tenant_prepare(db(), 'SELECT name FROM clients WHERE id = ? AND tenant_id = ?'); $q->execute([(int)$chain['client_id'], tenant_require()]);
         if ($n = $q->fetchColumn()) $names['client'][(int)$chain['client_id']] = (string)$n;
     }
     if (!empty($chain['site_id'])) {

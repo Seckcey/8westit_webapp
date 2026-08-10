@@ -47,7 +47,8 @@ test('grounding is seeded from the REAL script library — never imagination', (
   assert.match(LIB, /REAL script library/, 'the prompt names the real library');
   assert.match(LIB, /SAVES TURNED OFF/, 'the prompt speaks the born-OFF truth');
   assert.match(LIB, /EXACTLY ONE entry/, 'the prompt pins the single-scope rule');
-  assert.match(CHAT, /FROM scripts ORDER BY name/, 'the library comes from the DB, capped and read-only');
+  assert.match(CHAT, /FROM scripts WHERE tenant_id IS NULL OR tenant_id = \? ORDER BY name/,
+    'the library comes from the DB, capped, read-only, and tenant-bounded (T-7 catalogue read: NULL = ships with the product)');
 });
 
 test('the schedule normalizer mirrors schedule_save() input rules exactly', () => {

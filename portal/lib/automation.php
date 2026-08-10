@@ -217,7 +217,11 @@ function phase4_computed_readiness(array $evidence): array
 function automations_list(): array
 {
     try {
-        return tenant_query(db(), 'SELECT a.*, s.name AS script_name FROM automations a JOIN scripts s ON s.id = a.script_id ORDER BY a.name, a.id')->fetchAll();
+        $tid = tenant_require();
+        return tenant_query(db(),
+            'SELECT a.*, s.name AS script_name FROM automations a JOIN scripts s ON s.id = a.script_id
+              WHERE a.tenant_id = ? AND (s.tenant_id IS NULL OR s.tenant_id = ?) ORDER BY a.name, a.id',
+            [$tid, $tid])->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no automations"
     catch (Throwable $e) { return []; }
 }
@@ -242,8 +246,8 @@ function automation_save(array $in, ?int $uid): array
         if ($id > 0) {
             // is_enabled is deliberately ABSENT from this UPDATE, so editing a rule cannot enable or disable
             // it. Its on/off state changes only through automation_set_enabled() (a gated toggle).
-            tenant_query(db(), 'UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=?',
-                [$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $id]);
+            tenant_query(db(), 'UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=? AND tenant_id=?',
+                [$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $id, tenant_require()]);
         } else {
             tenant_query(db(), 'INSERT INTO automations (tenant_id,name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 [tenant_require(), $name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, (int)$newEnabled, $uid]);
@@ -256,7 +260,7 @@ function automation_save(array $in, ?int $uid): array
 
 function automation_delete(int $id): void
 {
-    try { tenant_query(db(), 'DELETE FROM automations WHERE id=?', [$id]); }
+    try { tenant_query(db(), 'DELETE FROM automations WHERE id=? AND tenant_id=?', [$id, tenant_require()]); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
     catch (Throwable $e) {}
 }
@@ -300,13 +304,13 @@ function automation_recent_runs(int $limit = 30): array
                     al.rule_key, al.severity,
                     j.status AS job_status
                FROM automation_runs ar
-               JOIN automations a  ON a.id  = ar.automation_id
+               JOIN automations a  ON a.id  = ar.automation_id AND a.tenant_id = ?
                LEFT JOIN agents  ag ON ag.id = ar.agent_id
                LEFT JOIN alerts  al ON al.id = ar.alert_id
                LEFT JOIN jobs    j  ON j.id  = ar.job_id
               ORDER BY ar.id DESC LIMIT $limit"
         );
-        $st->execute();
+        $st->execute([tenant_require()]);
         return $st->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no runs"
     catch (Throwable $e) { return []; }

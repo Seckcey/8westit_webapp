@@ -33,6 +33,18 @@ require_once __DIR__ . '/../lib/tenancy.php';
 enforce_https();
 $user = require_admin();
 
+// T-7 (pre-flight finding #2): the tenant registry is the CONTROL PLANE — creating, suspending,
+// closing, and redirecting the alert email of every MSP on the platform. require_admin() alone
+// answers "is this person an admin somewhere", which at tenant 2 would let another MSP's admin
+// operate this page. Only the HOUSE tenant's admins may. Inert today (every operator IS tenant 1);
+// under any future break-glass this still holds, because a bind is a scope the seam accepts and
+// the house operator binds their own tenant here, never a customer's.
+if (tenant_require() !== MP_SINGLE_TENANT_ID) {
+    audit((int)$user['id'], null, 'tenants_page_denied', 'tenant=' . tenant_require());
+    http_response_code(403);
+    exit('The tenant registry is operated by the platform owner only.');
+}
+
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 
 function tn_redirect(): void

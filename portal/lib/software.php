@@ -59,7 +59,7 @@ function software_fleet_inventory(?string $search = null, int $limit = 1000): ar
 /** Tracked licenses with computed seats_used (devices whose software matches match_name). */
 function licenses_list(): array
 {
-    try { $rows = tenant_query(db(), 'SELECT * FROM software_licenses ORDER BY product')->fetchAll(); }
+    try { $rows = tenant_query(db(), 'SELECT * FROM software_licenses WHERE tenant_id = ? ORDER BY product', [tenant_require()])->fetchAll(); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no licenses"
     catch (Throwable $e) { return []; }
     if (!$rows) return [];

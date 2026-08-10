@@ -110,18 +110,26 @@ function mp_set_row_enabled(string $table, int $id, bool $on): array
     if ($id <= 0 || !in_array($table, ['script_schedules', 'automations'], true)) return $fail;
     $want = $on ? 1 : 0;
     try {
+        $tid = tenant_require();
+        // Literal statements, not "UPDATE $table": an interpolated table name is invisible to both
+        // tenancy scanners. Strict tenant predicate — only the owning tenant may flip a row.
         // Only a row NOT already in the requested state matches, so rowCount() is 1 for a real transition
         // and 0 for a same-state no-op — never an ambiguous "matched-but-unchanged" count.
-        $upd = db()->prepare("UPDATE $table SET is_enabled=? WHERE id=? AND is_enabled <> ?");
-        $upd->execute([$want, $id, $want]);
+        $upd = $table === 'script_schedules'
+            ? tenant_prepare(db(), 'UPDATE script_schedules SET is_enabled=? WHERE id=? AND is_enabled <> ? AND tenant_id=?')
+            : tenant_prepare(db(), 'UPDATE automations SET is_enabled=? WHERE id=? AND is_enabled <> ? AND tenant_id=?');
+        $upd->execute([$want, $id, $want, $tid]);
         $affected = $upd->rowCount();
         // Confirm the final state rather than assume it: a missing row must never report success.
-        $chk = db()->prepare("SELECT is_enabled FROM $table WHERE id=?");
-        $chk->execute([$id]);
+        $chk = $table === 'script_schedules'
+            ? tenant_prepare(db(), 'SELECT is_enabled FROM script_schedules WHERE id=? AND tenant_id=?')
+            : tenant_prepare(db(), 'SELECT is_enabled FROM automations WHERE id=? AND tenant_id=?');
+        $chk->execute([$id, $tid]);
         $row = $chk->fetch();
         $found = !empty($row);
         return mp_classify_toggle($affected, $found, $found ? (int)$row['is_enabled'] : null, $want);
-    } catch (Throwable $e) { return $fail; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "Update failed."
+    catch (Throwable $e) { return $fail; }
 }
 
 /**
@@ -165,8 +173,10 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
         $ins->execute([$agentId, null, (string)$script['language'], (string)($script['body'] ?? '')]);
         $jid = (int)$pdo->lastInsertId();
         if ($jid <= 0) return ['ok' => false, 'reason' => 'internal_error'];             // require a positive job id
-        $upd = tenant_prepare($pdo, 'UPDATE scripts SET run_count=run_count+1 WHERE id=?');
-        $upd->execute([(int)$script['id']]);
+        // Catalogue form ON PURPOSE: a built-in (NULL-tenant) script is runnable by any tenant, and a
+        // strict predicate here would roll the whole autonomous enqueue back on its run-count bump.
+        $upd = tenant_prepare($pdo, 'UPDATE scripts SET run_count=run_count+1 WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)');
+        $upd->execute([(int)$script['id'], tenant_require()]);
         if ($upd->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error']; // run-count update must hit the locked row
         return ['ok' => true, 'job_id' => $jid];
     } catch (Throwable $e) {
@@ -177,11 +187,11 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
 function scripts_list(): array
 {
     try {
-        return tenant_query(db(), 'SELECT id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll();
+        return tenant_query(db(), 'SELECT id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no scripts"
     catch (Throwable $e) {
         // Tolerate a pre-AI-migration DB (the platform/risk columns may not exist yet).
-        try { return tenant_query(db(), 'SELECT id, name, description, language, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll(); }
+        try { return tenant_query(db(), 'SELECT id, name, description, language, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll(); }
         catch (TenantScopeMissing|TenantNotScoped $e2) { throw $e2; }
         catch (Throwable $e2) { return []; }
     }
@@ -189,7 +199,7 @@ function scripts_list(): array
 
 function script_get(int $id): ?array
 {
-    try { $st = tenant_prepare(db(), 'SELECT * FROM scripts WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    try { $st = tenant_prepare(db(), 'SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)'); $st->execute([$id, tenant_require()]); return $st->fetch() ?: null; }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such script"
     catch (Throwable $e) { return null; }
 }
@@ -223,12 +233,15 @@ function script_save(int $id, string $name, string $desc, string $language, stri
             // otherwise PRESERVE the existing platform, so a hand-edit of an AI-saved NON-runnable script
             // (e.g. terraform) doesn't get silently reset to the runnable language. AI review columns are
             // left untouched either way (AI saves always create, never update).
+            // STRICT tenant predicate on edits: a tenant edits only its OWN scripts. (Built-in
+            // NULL-tenant rows are deliberately not editable through this path — T-0 §4: only
+            // 8 West changes built-ins, and that flow is the community-library slice.)
             if ($hasPlatform) {
-                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, version=version+1 WHERE id=?',
-                    [$name, $desc, $language, $platform, $body, $id]);
+                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, version=version+1 WHERE id=? AND tenant_id=?',
+                    [$name, $desc, $language, $platform, $body, $id, tenant_require()]);
             } else {
-                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, body=?, version=version+1 WHERE id=?',
-                    [$name, $desc, $language, $body, $id]);
+                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, body=?, version=version+1 WHERE id=? AND tenant_id=?',
+                    [$name, $desc, $language, $body, $id, tenant_require()]);
             }
         } else {
             tenant_query(db(), 'INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
@@ -244,7 +257,7 @@ function script_save(int $id, string $name, string $desc, string $language, stri
 
 function script_delete(int $id): void
 {
-    try { tenant_query(db(), 'DELETE FROM scripts WHERE id=?', [$id]); }
+    try { tenant_query(db(), 'DELETE FROM scripts WHERE id=? AND tenant_id=?', [$id, tenant_require()]); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
     catch (Throwable $e) {}
 }
@@ -267,7 +280,8 @@ function script_run_on_agent(int $scriptId, int $agentId, ?int $uid): int
     db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)')
         ->execute([$agentId, $uid, $s['language'], $s['body']]);
     $jid = (int)db()->lastInsertId();
-    tenant_query(db(), 'UPDATE scripts SET run_count=run_count+1 WHERE id=?', [$scriptId]);
+    tenant_query(db(), 'UPDATE scripts SET run_count=run_count+1 WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)',
+        [$scriptId, tenant_require()]);
     return $jid;
 }
 
@@ -278,10 +292,13 @@ function script_run_on_agent(int $scriptId, int $agentId, ?int $uid): int
 function schedules_list(): array
 {
     try {
+        $tid = tenant_require();
         return tenant_query(db(),
             'SELECT ss.*, s.name AS script_name, s.language
                FROM script_schedules ss JOIN scripts s ON s.id = ss.script_id
-              ORDER BY ss.name, ss.id'
+              WHERE ss.tenant_id = ? AND (s.tenant_id IS NULL OR s.tenant_id = ?)
+              ORDER BY ss.name, ss.id',
+            [$tid, $tid]
         )->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no schedules"
     catch (Throwable $e) { return []; }
@@ -417,8 +434,8 @@ function schedule_save(array $in, ?int $uid): array
         if ($id > 0) {
             // is_enabled is deliberately ABSENT from this UPDATE, so editing a schedule cannot enable or
             // disable it. Its on/off state changes only through schedule_set_enabled() (a gated toggle).
-            tenant_query(db(), 'UPDATE script_schedules SET script_id=?,name=?,scope_type=?,scope_id=?,recurrence=?,at_time=?,dow=?,interval_min=? WHERE id=?',
-                [$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $id]);
+            tenant_query(db(), 'UPDATE script_schedules SET script_id=?,name=?,scope_type=?,scope_id=?,recurrence=?,at_time=?,dow=?,interval_min=? WHERE id=? AND tenant_id=?',
+                [$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $id, tenant_require()]);
         } else {
             tenant_query(db(), 'INSERT INTO script_schedules (tenant_id,script_id,name,scope_type,scope_id,recurrence,at_time,dow,interval_min,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 [tenant_require(), $scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, (int)$newEnabled, $uid]);
@@ -431,7 +448,7 @@ function schedule_save(array $in, ?int $uid): array
 
 function schedule_delete(int $id): void
 {
-    try { tenant_query(db(), 'DELETE FROM script_schedules WHERE id=?', [$id]); }
+    try { tenant_query(db(), 'DELETE FROM script_schedules WHERE id=? AND tenant_id=?', [$id, tenant_require()]); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
     catch (Throwable $e) {}
 }

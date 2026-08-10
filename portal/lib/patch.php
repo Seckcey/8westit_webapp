@@ -137,12 +137,13 @@ function patch_compliance_report(): array
                     SUM(COALESCE(aau.update_count, 0))               AS app_updates,
                     SUM(CASE WHEN aps.agent_id IS NOT NULL AND COALESCE(aps.pending_count, 0) = 0 THEN 1 ELSE 0 END) AS compliant
                FROM agents a
-               LEFT JOIN clients c            ON c.id = a.client_id
+               LEFT JOIN clients c            ON c.id = a.client_id AND c.tenant_id = ?
                LEFT JOIN agent_patch_status aps ON aps.agent_id = a.id
                LEFT JOIN agent_app_updates aau  ON aau.agent_id = a.id
-              WHERE a.is_archived = 0
+              WHERE a.tenant_id = ? AND a.is_archived = 0
               GROUP BY a.client_id, client_name, site
-              ORDER BY client_name, site"
+              ORDER BY client_name, site",
+            [tenant_require(), tenant_require()]
         )->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never blank the compliance report
     catch (Throwable $e) { return []; }
@@ -275,7 +276,7 @@ function winget_auto_upgrade_ids(int $agentId): array
 
 function patch_rollouts_list(): array
 {
-    try { return tenant_query(db(), 'SELECT * FROM patch_rollouts ORDER BY created_at DESC')->fetchAll(); }
+    try { return tenant_query(db(), 'SELECT * FROM patch_rollouts WHERE tenant_id = ? ORDER BY created_at DESC', [tenant_require()])->fetchAll(); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no rollouts"
     catch (Throwable $e) { return []; }
 }
@@ -283,8 +284,8 @@ function patch_rollouts_list(): array
 function patch_rollout_get(int $id): ?array
 {
     try {
-        $st = tenant_prepare(db(), 'SELECT * FROM patch_rollouts WHERE id=?');
-        $st->execute([$id]);
+        $st = tenant_prepare(db(), 'SELECT * FROM patch_rollouts WHERE id=? AND tenant_id=?');
+        $st->execute([$id, tenant_require()]);
         return $st->fetch() ?: null;
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such rollout"
     catch (Throwable $e) { return null; }

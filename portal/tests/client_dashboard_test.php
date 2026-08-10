@@ -94,6 +94,19 @@ function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatem
     return $pdo->prepare($sql);
 }
 
+/**
+ * The second half of that double (T-7, 2026-08-10). The call site now BINDS the tenant as well as
+ * routing through the seam — `... AND tenant_id = ?` with tenant_require() supplying the value — so
+ * a double for tenant_prepare() alone leaves the file fataling on an undefined tenant_require().
+ * Returns the one tenant that exists (tenancy.php's MP_SINGLE_TENANT_ID, inlined because loading
+ * tenancy.php is exactly what the header above rules out). The source assertions further down pin
+ * the real SQL and the real bind, which is what pays back the proof these doubles remove.
+ */
+function tenant_require(): int
+{
+    return 1;
+}
+
 function e(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
@@ -226,8 +239,8 @@ $selectedClient = client_dashboard_find_client($clientDatabase, 7);
 $missingClient = client_dashboard_find_client($clientDatabase, 999);
 check($selectedClient === ['id' => 7, 'name' => 'Selected Client'], 'valid client lookup returns controlled fields');
 check($missingClient === null, 'unknown or deleted client lookup returns null');
-check($clientDatabase->statements[0]->boundParameters === [7], 'valid client ID is bound as a parameter');
-check($clientDatabase->statements[1]->boundParameters === [999], 'missing client ID is bound as a parameter');
+check($clientDatabase->statements[0]->boundParameters === [7, 1], 'valid client ID is bound, with the tenant in the second slot');
+check($clientDatabase->statements[1]->boundParameters === [999, 1], 'missing client ID is bound, with the tenant in the second slot');
 
 $agentDatabase = new ClientDashboardFakePdo([[
     ['id' => 11, 'client_id' => 7, 'site' => 'HQ', 'hostname' => 'A', 'display_name' => 'A',
@@ -239,14 +252,16 @@ check(count($selectedAgents) === 1 && (int)$selectedAgents[0]['id'] === 11, 'val
 check($agentDatabase->statements[0]->boundParameters === [7], 'agent lookup binds the selected client ID');
 
 $source = file_get_contents(__DIR__ . '/../lib/client_dashboard.php') ?: '';
-check(str_contains($source, 'SELECT id, name FROM clients WHERE id = ? LIMIT 1'), 'client lookup binds the exact ID');
-// Pays back the proof the seam double above removes: the stub makes the runtime path pass whatever
+check(str_contains($source, 'SELECT id, name FROM clients WHERE id = ? AND tenant_id = ? LIMIT 1'), 'client lookup binds the exact ID and the tenant');
+// Pays back the proof the seam doubles above remove: the stubs make the runtime path pass whatever
 // the call site does, so without this the suite would keep passing if someone reverted the lookup to
-// a raw driver call and quietly reintroduced an unscoped read of a tenant-owned table.
-check(str_contains($source, "tenant_prepare(\$pdo, 'SELECT id, name FROM clients WHERE id = ? LIMIT 1')"),
-    'the tenant-scoped clients read goes through the tenancy seam, not a raw driver call');
+// a raw driver call and quietly reintroduced an unscoped read of a tenant-owned table. T-7 upgraded
+// the pin from "routes through the seam" to "routes AND carries its tenant predicate" — routing
+// alone filters nothing, which was the whole finding of the T-SR pre-flight.
+check(str_contains($source, "tenant_prepare(\$pdo, 'SELECT id, name FROM clients WHERE id = ? AND tenant_id = ? LIMIT 1')"),
+    'the tenant-scoped clients read goes through the seam AND carries its tenant predicate');
 check(str_contains($source, 'WHERE client_id = ? AND is_archived = 0'), 'agent lookup binds client and excludes archived rows');
-check(str_contains($source, '$statement->execute([$clientId])'), 'lookups execute with a bound value');
+check(str_contains($source, '$statement->execute([$clientId, tenant_require()])'), 'the clients lookup binds the acting tenant, not just the id');
 foreach (['auth_token_hash', 'rustdesk_pass', 'key_value', 'public_ip', 'local_ip'] as $sensitiveColumn) {
     check(!preg_match('/SELECT[^;]*\b' . preg_quote($sensitiveColumn, '/') . '\b/is', $source),
         $sensitiveColumn . ' is absent from selected route fields');

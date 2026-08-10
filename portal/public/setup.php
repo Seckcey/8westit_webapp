@@ -13,7 +13,7 @@ require_once __DIR__ . '/../lib/auth.php';
 enforce_https();
 security_headers();
 
-$userCount = (int)tenant_query(db(), 'SELECT COUNT(*) FROM users', [], MP_SINGLE_TENANT_ID)->fetchColumn();
+$userCount = (int)tenant_query(db(), 'SELECT COUNT(*) FROM users WHERE tenant_id = ?', [MP_SINGLE_TENANT_ID], MP_SINGLE_TENANT_ID)->fetchColumn();
 if ($userCount > 0) {
     http_response_code(403);
     exit('Setup is already complete. Delete setup.php if you like.');

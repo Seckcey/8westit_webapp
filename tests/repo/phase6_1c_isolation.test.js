@@ -115,7 +115,15 @@ test('registry, badges, and the probe cron are honest and measured', () => {
   assert.match(DASHBOARD, /\$r\['isolated'\] \?\? 0/, 'the dashboard tag must tolerate the pre-migration column');
   assert.match(CRON, /PHP_SAPI !== 'cli'/, 'the probe cron must be CLI-only');
   assert.match(CRON, /42S22/, 'the probe cron must tolerate the pre-migration column');
-  assert.match(CRON, /rt_agent_online\(\$aid\)/, 'the probe must actively contact the device (D5)');
+  // D5, re-pinned 2026-08-10 (T-7) — now STRONGER, not merely adjusted. The probe must still
+  // actively contact the device, and it must NAME THE TENANT while doing so: T-7 hardened the RT
+  // backend to answer a presence read only when the caller's tenant and the connection's
+  // portal-verified tenant AGREE, so the old unfiltered `rt_agent_online($aid)` would read OFFLINE
+  // for every agent — the probe could never report ANSWERED and every latched critical alert would
+  // carry "no answer (agent dark)" for a live device. The tenant is the DEVICE's lineage, never the
+  // bound one (tenancy.php pins that rule for exactly this per-tenant-cron case).
+  assert.match(CRON, /rt_agent_online\(\$aid, mp_agent_tenant_lineage\(\$pdo, \$aid\)\)/,
+    'the probe must actively contact the device (D5) AND name its tenant, or it always reads offline');
   assert.match(CRON, /'isolated_device_silent'/, 'the probe alert rule key must exist');
   assert.match(CRON, /maintenance_active_for_agent/, 'maintenance windows must suppress the probe');
   assert.match(CRON, /\*\/5 \* \* \* \*/, 'the cron docblock must carry the every-5-minutes schedule');

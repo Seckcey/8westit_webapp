@@ -157,3 +157,52 @@ test('the portal passes DEVICE lineage (never the session) to the RT backend', (
   assert.ok(!/tenant_require\(\)|tenant_effective\(\)/.test(jd),
     'the dispatcher must never forward a session tenant — cron dispatches too');
 });
+
+/**
+ * T-7 (2026-08-10): NO PRESENCE READ MAY OMIT ITS TENANT.
+ *
+ * T-5 made the backend's tenant filter optional-and-additive, so "no filter" meant "today's
+ * behaviour". T-7 hardened it to strict agreement — a one-sided pair now reads OFFLINE, because a
+ * check you can skip by omission is not a check. That inverted the cost of forgetting the argument:
+ * an unfiltered caller used to get the right answer and now deterministically gets "offline".
+ *
+ * It cost us one real defect before this guard existed. portal/cron/isolation_watch.php probed
+ * `rt_agent_online($aid)` with no tenant; had it shipped, the Phase 6.1c isolation probe could never
+ * report ANSWERED, and every latched critical `isolated_device_silent` alert would have carried
+ * "no answer (agent dark or management plane down)" for a device that was alive and reachable — a
+ * false diagnostic on a containment alert, at the exact moment an operator is trusting it. No alert
+ * was lost; the DIAGNOSIS was. php -l cannot see this, no unit test covered it, and with one tenant
+ * every other gate stays green. So it is pinned here.
+ */
+test('every presence read passes a tenant — omission is not a bypass, it is a wrong answer', () => {
+  const CALLERS = /\b(rt_agent_online|rt_presence_one|rt_presence)\s*\(\s*([^;]*?)\)\s*[;,)]/g;
+  const offenders = [];
+  for (const rel of ['portal/lib', 'portal/public', 'portal/cron'].flatMap((dir) => {
+    const out = [];
+    const walk = (d) => {
+      for (const e of fs.readdirSync(path.join(REPO_ROOT, d), { withFileTypes: true })) {
+        const next = `${d}/${e.name}`;
+        if (e.isDirectory()) walk(next);
+        else if (e.name.endsWith('.php')) out.push(next);
+      }
+    };
+    walk(dir);
+    return out;
+  })) {
+    const code = stripPhpComments(readN(rel));
+    for (const m of code.matchAll(CALLERS)) {
+      // The definitions themselves live in realtime.php and legitimately declare the parameter.
+      if (rel === 'portal/lib/realtime.php' && /function\s+$/.test(code.slice(0, m.index))) continue;
+      const args = m[2];
+      if (!args.includes(',')) {
+        offenders.push(`${rel}: ${m[1]}(${args.trim().slice(0, 40)}) — no tenant argument`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [],
+    'These presence reads omit the tenant. Since T-7 the backend answers a read only when the\n'
+    + "caller's tenant and the connection's portal-verified tenant AGREE, so an omitted tenant reads\n"
+    + 'OFFLINE for every agent — silently wrong, not merely unfiltered. Pass the DEVICE lineage\n'
+    + '(mp_agent_tenant_lineage) from cron//machine paths and tenant_effective() from session pages:\n  '
+    + offenders.join('\n  '));
+});

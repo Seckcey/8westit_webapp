@@ -1,18 +1,20 @@
 'use strict';
 
 /**
- * Phase 7 / T-5 — tenant-aware routing (routing discipline only; the backend still has no DB).
+ * Phase 7 / T-5 — tenant-aware routing, hardened in T-7 (the backend still has no DB).
  *
  * What is proven here:
  *  1. The tenant asserted by the portal's verify_agent response rides the connection identity and
  *     is echoed on every later portal call for that agent (metrics_snapshot items, job_result,
  *     job_requeue).
- *  2. /internal/dispatch refuses delivery (delivered:false → polling floor) when the request's
- *     tenant and the connection's verified tenant disagree, and delivers when they agree.
- *  3. /internal/presence with a tenant filter reports only matching agents as live; a mismatched
- *     or UNKNOWN tenant reads as offline (fail closed).
- *  4. Old-wire compatibility: with no tenant anywhere (pre-T-5 portal identity, claim-less
- *     requests) behaviour is byte-identical to today — additive, never load-bearing.
+ *  2. /internal/dispatch delivers only when the request's tenant and the connection's verified
+ *     tenant AGREE. T-7 (pre-flight finding #7): a one-sided pair refuses exactly like a
+ *     mismatch — the T-5 "either side unknown = no check" tolerance made the check bypassable by
+ *     omission. delivered:false → polling floor; nothing is lost.
+ *  3. /internal/presence reports an agent live only when the filter and the recorded verified
+ *     tenant AGREE; mismatched, unknown, and one-sided pairs all read as offline (fail closed).
+ *  4. Old-wire compatibility is the BOTH-ABSENT pair only: a pre-T-5 portal identity AND a
+ *     claim-less request behave byte-identically to today — additive, never load-bearing.
  */
 
 const { test } = require('node:test');
@@ -52,9 +54,10 @@ test('the verified tenant is echoed on metrics_snapshot items and job_result', a
     const agent = await connectAgent(ctx);
     agent.send('metrics', { cpu: 10 }, { id: null });
 
-    // Deliver a command and return its result, so job_result fires.
+    // Deliver a command and return its result, so job_result fires. The claim is REQUIRED here:
+    // post-T-5 portals always name the device's lineage tenant, and T-7 refuses one-sided pairs.
     const disp = await signedRequest(ctx.httpBase, 'POST', '/internal/dispatch',
-      { agent_id: 42, job_id: 9001, job_type: 'powershell', payload: 'echo hi' });
+      { agent_id: 42, job_id: 9001, job_type: 'powershell', payload: 'echo hi', tenant_id: 1 });
     assert.strictEqual(disp.json.delivered, true);
     const cmd = await agent.waitFor('command');
     agent.send('cmd_result', { job_id: cmd.d.job_id, status: 'done', exit_code: 0, output: 'hi' });
@@ -97,7 +100,8 @@ test('dispatch refuses on tenant mismatch and delivers on match', async () => {
 
     const none = await signedRequest(ctx.httpBase, 'POST', '/internal/dispatch',
       { agent_id: 42, job_id: 3, job_type: 'powershell', payload: 'x' });
-    assert.strictEqual(none.json.delivered, true, 'an absent tenant must behave as today');
+    assert.strictEqual(none.json.delivered, false,
+      'T-7: omitting the claim against a verified connection is REFUSED — omission is not a bypass');
     agent.close();
   } finally {
     await ctx.close();
@@ -119,7 +123,8 @@ test('presence honours the tenant filter, failing closed on mismatch', async () 
     assert.strictEqual(other.json.agents['42'].cpu, undefined, 'no metrics leak on a filtered read');
 
     const nofilter = await signedRequest(ctx.httpBase, 'GET', '/internal/presence?agent_ids=42', undefined);
-    assert.strictEqual(nofilter.json.agents['42'].online, true, 'no filter = today\'s behaviour');
+    assert.strictEqual(nofilter.json.agents['42'].online, false,
+      'T-7: omitting the filter against a verified identity reads OFFLINE — omission is not a bypass');
     agent.close();
   } finally {
     await ctx.close();
@@ -166,11 +171,21 @@ test('old wire: no tenant anywhere behaves exactly as today', async () => {
     agent.send('metrics', { cpu: 7 }, { id: null });
     await new Promise((r) => setTimeout(r, 100));
 
-    // Dispatch WITH a tenant param against a legacy (tenant-less) connection identity: the check
-    // needs both sides, so it must deliver (mixed-version tolerance while tenancy is 'single').
+    // Dispatch WITH a tenant param against a legacy (tenant-less) connection identity: T-7 made
+    // one-sided pairs refuse (the connection cannot prove it matches), so the job falls to the
+    // polling floor, where the device re-authenticates with its own token.
     const disp = await signedRequest(ctx.httpBase, 'POST', '/internal/dispatch',
       { agent_id: 42, job_id: 5, job_type: 'powershell', payload: 'x', tenant_id: 1 });
-    assert.strictEqual(disp.json.delivered, true);
+    assert.strictEqual(disp.json.delivered, false,
+      'T-7: a one-sided claim (portal names a tenant, connection has none) refuses');
+
+    // The TRUE old wire — no tenant on either side — is the tolerated pair and must deliver,
+    // byte-identical to the pre-tenancy protocol.
+    const oldWire = await signedRequest(ctx.httpBase, 'POST', '/internal/dispatch',
+      { agent_id: 42, job_id: 6, job_type: 'powershell', payload: 'x' });
+    assert.strictEqual(oldWire.json.delivered, true, 'both-absent = the pre-T-5 wire, unchanged');
+    const cmd = await agent.waitFor('command');
+    assert.strictEqual(cmd.d.job_id, 6, 'the delivered command is the both-absent dispatch');
 
     // Presence with a filter against an unknown-tenant connection: fail closed (offline)...
     const filtered = await signedRequest(ctx.httpBase, 'GET', '/internal/presence?agent_ids=42&tenant_id=1', undefined);
