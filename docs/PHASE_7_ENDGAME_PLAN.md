@@ -19,10 +19,9 @@ are reviewed. Two doors, not one (T-0 §8). Nothing in this plan flips `tenancy.
 1. **`svc_auth.php` path-only tolerance removal** — precondition SATISFIED (M18 verified
    2026-08-09 ~23:51Z). Remove the `if (!$ok && $query !== '')` fallback branch and update the
    header comment. Portal verifier becomes as strict as the backend's.
-2. **The two deferred LAN fixes** (queued since 2026-08-07): MAC-based node matching in the LAN
-   discovery merge, and the honest wake verdict (the portal currently implies success when the
-   machine's BIOS never had WoL enabled — say "packet sent, wake unconfirmed" unless presence
-   actually returns).
+2. ~~**The two deferred LAN fixes**~~ — **STALE PREMISE, corrected in-session 2026-08-09:** both
+   fixes (MAC-based node matching, honest wake verdict) had already landed 2026-08-08 in `57f94dd`
+   (+ fail-closed hardening `d9b6377`) and were deployed the same day. Slice A reduces to item 1.
 
 Small, independent of everything below, deployable in the same PR.
 
