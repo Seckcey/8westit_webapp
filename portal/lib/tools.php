@@ -391,7 +391,21 @@ function tool_close_expired_invocations(int $agentId): void
     } catch (Throwable $e) { /* tool tables optional / not migrated — never break the poll */ }
 }
 
-/** Admin: enable/disable a seeded action. Returns bool ok. */
+/**
+ * Admin: enable/disable a seeded action. Returns bool ok.
+ *
+ * THE CATALOGUE FORM IS DELIBERATE ON THIS WRITE, and it is a KNOWN TENANT-2 LIMITATION, recorded
+ * rather than silently accepted (T-7, 2026-08-10). Every `tool_actions` row in production carries
+ * tenant_id NULL — they are built-ins that ship with the product (measured 2026-08-10: 2 of 2) — so
+ * a STRICT `tenant_id = ?` predicate here would match nothing and make Governed Quick Actions
+ * permanently un-toggleable: a live feature break, today, for the sake of a boundary no second
+ * tenant is yet behind. The catalogue form preserves today's behaviour exactly.
+ *
+ * What it costs: once a second MSP exists, either tenant's admin toggling a shared built-in changes
+ * it for BOTH. Making that safe needs PER-TENANT enablement (an override row keyed by tenant, the
+ * `tenant_settings` shape), which is a schema and UX decision, not a predicate — so it belongs to
+ * the slice that builds it, not to this one. Until then: shared catalogue rows are shared state.
+ */
 function tool_set_enabled(string $id, bool $on): bool
 {
     try { tenant_prepare(db(), 'UPDATE tool_actions SET is_enabled=? WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)')->execute([$on ? 1 : 0, $id, tenant_require()]); return true; }
