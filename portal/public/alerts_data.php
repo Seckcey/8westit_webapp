@@ -99,6 +99,7 @@ try {
             'thresholds'    => $doc['thresholds'],
         ];
     }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no threshold rules"
 } catch (Throwable $e) { $rules = []; }
 
 // ── Maintenance windows (with a computed "active now" flag) ─────────────────────────────────────

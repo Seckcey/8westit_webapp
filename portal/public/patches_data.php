@@ -113,6 +113,7 @@ try {
             'patch_settings' => $doc['patch_settings'],
         ];
     }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no patch policies"
 } catch (Throwable $e) { $rules = []; }
 
 json_out([

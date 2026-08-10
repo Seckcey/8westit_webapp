@@ -52,6 +52,7 @@ try {
             'client' => (string)($r['client_name'] ?? ''),
         ];
     }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no devices"
 } catch (Throwable $e) { $devices = []; }
 
 json_out(['ok' => true, 'pages' => $pages, 'devices' => $devices]);
