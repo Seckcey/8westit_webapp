@@ -454,15 +454,23 @@ return [
     ],
 
     // ── Multi-tenancy model (Phase 7). READ BY lib/tenancy.php tenant_mode(). ──────────────────
-    // 'single' (the default, and what an ABSENT block also means): one MSP — 8 West — owns every
-    // row, and a user/device without an explicit tenant resolves to tenant 1. 'pool' arms the
-    // multi-MSP row-level pool: anything that cannot prove its tenant is REFUSED instead of
-    // defaulted — including claim-less service-channel requests (T-5), so the production RT
-    // container MUST be redeployed with the T-5 backend before this flips, or telemetry drops to
-    // the polling floor on purpose. Remaining pre-flip slices: T-6 lifecycle/billing and the T-SR
-    // leak drills (which gate any second real MSP). Flipping it in production is a release:
-    // founder approval first.
+    // The schema, tenant-aware auth/enrollment/service/RT paths, explicit SQL predicates and the
+    // two-tenant leak drill are implemented. Production nevertheless stays 'single' until the
+    // separately approved activation runbook is executed; first-client onboarding remains NO-GO
+    // pending the lifecycle ruling recorded there. The only accepted values are the EXACT strings
+    // 'single' and 'pool'; a typo refuses loudly, and 'single' also refuses once the registry contains
+    // anything beyond the active 8 West house row. In pool mode, missing tenant proof and claim-less
+    // service traffic refuse. This sample is intentionally NOT an activation mechanism. See
+    // docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the owner-run preflight, flip and rollback gates.
     'tenancy' => [
         'mode' => 'single',
+        // Independent one-shot Stage-B gate. Keep false/empty throughout Stage A. A separately
+        // approved first-client release sets literal true plus that ONE exact lowercase slug, then
+        // disables it and reloads PHP immediately after the transaction commits. Pool mode alone
+        // never authorizes tenant creation.
+        'admission' => [
+            'enabled' => false,
+            'approved_slug' => '',
+        ],
     ],
 ];

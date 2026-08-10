@@ -146,6 +146,17 @@ function current_user(): ?array
 {
     session_start_secure();
     if (empty($_SESSION['uid'])) return null;
+
+    // An existing cookie is not authority to run under a malformed mode or an incompatible live
+    // registry. Destroy the authenticated state before surfacing the fixed refusal so even an error
+    // handler or a second auth check in this request cannot keep treating the uid as signed in.
+    try {
+        tenant_mode();
+    } catch (TenantModeInvalid $e) {
+        logout();
+        throw $e;
+    }
+
     static $user = null;
     if ($user === null) {
         // Session rehydrate is a RESOLVER (T-3): the row it returns carries tenant_id, which is
@@ -298,6 +309,11 @@ function suite_sso_attempt(): bool
 
     $subject = trim((string)$claims['sub']);
 
+    // Validate the configured mode against the live registry before this path can provision a user
+    // or mutate an authenticated session. Reuse the result below; ordinary mode validation is cached
+    // for the rest of this request, but keeping the value explicit makes the admission decision clear.
+    $runtimeMode = tenant_mode();
+
     $policyMode = suite_mfa_policy_mode($sso['mfa_policy_mode'] ?? 'report');
     $policy = $policyMode === 'off'
         ? ['compliant' => true, 'reason' => 'off']
@@ -347,12 +363,12 @@ function suite_sso_attempt(): bool
         // Pre-T-2 database (development only — production has the schema).
         // Single mode keeps working as the one tenant; pool mode without the
         // registry would have to guess, so it refuses.
-        if (tenant_mode() !== 'single') return suite_sso_refuse('tenant_registry_missing', $subject);
+        if ($runtimeMode !== 'single') return suite_sso_refuse('tenant_registry_missing', $subject);
         $tenantId = MP_SINGLE_TENANT_ID;
     } elseif ($slugClaim === null) {
         // Contract §2 says the claim is always present; tolerate its absence
         // only while there is exactly one tenant to be.
-        if (tenant_mode() !== 'single') return suite_sso_refuse('tenant_claim_missing', $subject);
+        if ($runtimeMode !== 'single') return suite_sso_refuse('tenant_claim_missing', $subject);
         $tenantId = MP_SINGLE_TENANT_ID;
     } else {
         $tenantRow = tenant_registry_lookup($slugClaim);
@@ -531,10 +547,15 @@ function login_attempt(string $username, string $password): ?array
     // DISCOVERS — it rides back on the row's tenant_id.
     $u = tenant_resolve_by('login_email', $email);
     if ($u && password_verify($password, $u['password_hash'])) {
+        // Resolve and validate before the session id or uid changes. A bad config/schema therefore
+        // leaves this request unauthenticated instead of creating a half-admitted local session.
+        $runtimeMode = tenant_mode();
+        $tid = tenant_resolve($u, $runtimeMode);
+        if ($tid === null) throw new TenantScopeMissing('authenticated user has no tenant');
+
         session_start_secure();
         session_regenerate_id(true);
         $_SESSION['uid'] = (int)$u['id'];
-        $tid = tenant_resolve($u, tenant_mode());
         tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
             [(int)$u['id'], $tid], $tid);
         audit((int)$u['id'], null, 'login', 'success');

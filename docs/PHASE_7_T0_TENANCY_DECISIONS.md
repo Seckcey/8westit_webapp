@@ -350,6 +350,12 @@ Three consequences the schema must carry from the start:
 The Atera behaviour this rejects — agents left installed, reporting to nothing, invisible to
 everyone — is the outcome to design against.
 
+> **Implementation status correction (2026-08-10): this ruling is still authoritative but is not
+> implemented.** T-2 added the four provenance columns, while T-6 shipped close-with-RESTRICT and no
+> reserved house client/reclaim workflow. First-client onboarding is NO-GO until Frankie either
+> approves implementing this outcome or explicitly supersedes it with RESTRICT. Tracking/runbook:
+> [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md) §2.
+
 ### 10.4 Governed host isolation — OPEN, pending cost
 
 > *"I love the isolate feature… I REALLY want that to be a part of the multi-tenant platform. Tell me

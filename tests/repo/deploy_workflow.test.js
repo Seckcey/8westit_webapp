@@ -304,6 +304,25 @@ test('deployment never edits config.php, runs SQL/migrations, or uploads install
   const applyCode = stripComments(read(APPLY));
   // config.php is only hashed, never written.
   assert.ok(/CONFIG_SHA_BEFORE/.test(applyCode), 'apply must snapshot config.php sha');
+  assert.match(applyCode, /snapshot_config_under_lock\(\)[\s\S]*?LOCK_HELD[\s\S]*?CONFIG_SHA_BEFORE="\$\(mp_sha256 "\$CONFIG_PHP"\)"/,
+    'config snapshot helper must require lock ownership before hashing config.php');
+  assert.equal((applyCode.match(/^\s*snapshot_config_under_lock\s*$/gm) || []).length, 3,
+    'audit, adopt, and deploy must each take exactly one config snapshot under lock');
+  const auditStart = applyCode.indexOf('if [[ "$MODE" == "audit" ]]');
+  const adoptStart = applyCode.indexOf('if [[ "$MODE" == "adopt" ]]');
+  const deployStart = applyCode.indexOf('DEPLOY target=');
+  assert.ok(auditStart >= 0 && adoptStart > auditStart && deployStart > adoptStart,
+    'audit, adopt, and deploy blocks must remain distinct and ordered');
+  for (const [name, block] of [
+    ['audit', applyCode.slice(auditStart, adoptStart)],
+    ['adopt', applyCode.slice(adoptStart, deployStart)],
+    ['deploy', applyCode.slice(deployStart)],
+  ]) {
+    const acquire = block.indexOf('acquire_lock');
+    const snapshot = block.indexOf('snapshot_config_under_lock');
+    assert.ok(acquire >= 0 && snapshot > acquire,
+      `${name} must acquire the shared lock before it snapshots config.php`);
+  }
   assert.ok(!/>\s*"\$CONFIG_PHP"|>>\s*"\$CONFIG_PHP"|tee[^\n]*CONFIG_PHP/.test(applyCode), 'apply must never write config.php');
   assert.ok(/byte-identical/.test(read(APPLY)), 'apply must assert config.php stays byte-identical');
   // The PORTAL deploy path (remote_apply.sh) NEVER runs SQL or a migration — that invariant is unchanged.

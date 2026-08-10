@@ -68,7 +68,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
     try {
         if ($action === 'tenant_create') {
-            $slug = strtolower(trim((string)($_POST['slug'] ?? '')));
+            // The approval is for the exact posted lowercase slug, not a normalized approximation.
+            // Case, whitespace, arrays, and every other non-canonical shape must be refused.
+            $postedSlug = $_POST['slug'] ?? null;
+            $slug = is_string($postedSlug) ? $postedSlug : '';
             $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
             if (!mp_tenant_slug_valid($slug)) {
                 $_SESSION['mp_flash'] = ['err', 'The slug must be 1-64 characters: lowercase letters, digits, hyphens, starting with a letter or digit.'];
@@ -76,17 +79,37 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $_SESSION['mp_flash'] = ['err', 'That slug is reserved by the claims contract and can never be customer-assigned.'];
             } elseif ($name === '') {
                 $_SESSION['mp_flash'] = ['err', 'A display name is required.'];
+            } elseif (tenant_mode() !== 'pool' || !mp_tenant_admission_allows($slug)) {
+                // Pool is necessary but deliberately insufficient: Stage A runs in pool mode while
+                // tenant creation remains forbidden. The independent, exact-slug gate opens for one
+                // separately approved Stage-B client only.
+                $_SESSION['mp_flash'] = ['err', 'Tenant admission is not approved for that slug.'];
             } else {
+                $pdo = db();
                 try {
-                    db()->prepare("INSERT INTO tenants (slug, name, status) VALUES (?,?, 'active')")
-                        ->execute([$slug, $name]);
-                    $newId = (int)db()->lastInsertId();
-                    audit($uid, null, 'tenant_create', 'id=' . $newId . ' slug=' . $slug . ' name=' . $name);
+                    // This never-pruned ledger row is the permanent pool->single rollback barrier.
+                    // Keep it in the SAME transaction as the registry insert: neither may survive
+                    // without the other.
+                    $newId = mp_tenant_create_atomic(
+                        $pdo,
+                        $slug,
+                        $name,
+                        static function (int $tenantId, PDO $transactionPdo) use ($uid, $slug, $name): void {
+                            // audit() uses db()'s request-static PDO. Refuse if that ever stops being
+                            // the transaction connection; a marker on another connection is not atomic.
+                            if (db() !== $transactionPdo) {
+                                throw new RuntimeException('tenant admission audit connection mismatch');
+                            }
+                            audit($uid, null, 'tenant_create', 'id=' . $tenantId . ' slug=' . $slug . ' name=' . $name);
+                        }
+                    );
                     $_SESSION['mp_flash'] = ['ok', 'Tenant created. Remember: sign-in for its technicians also needs the matching 8 West ID tenant (slug "' . $slug . '").'];
-                } catch (PDOException $e) {
-                    $_SESSION['mp_flash'] = ['err', ($e->getCode() === '23000')
-                        ? 'A tenant with that slug already exists (slugs are never recycled).'
-                        : 'Create failed.'];
+                } catch (Throwable $e) {
+                    if ($e instanceof PDOException && $e->getCode() === '23000') {
+                        $_SESSION['mp_flash'] = ['err', 'A tenant with that slug already exists (slugs are never recycled).'];
+                    } else {
+                        throw $e;
+                    }
                 }
             }
             tn_redirect();

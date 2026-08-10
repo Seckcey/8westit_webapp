@@ -137,10 +137,160 @@ t('a non-numeric tenant_id is refused', tenant_resolve(['id' => 3, 'tenant_id' =
 t('an unknown mode refuses everything (fail closed)', tenant_resolve(['id' => 3, 'tenant_id' => 7], 'nonsense') === null);
 
 /* ── The mode gate itself ──────────────────────────────────────────────────── */
-$setCfg('tenancy', null);                    t('absent config => single mode', tenant_mode() === 'single');
-$setCfg('tenancy', 'garbage');               t('malformed config => single mode', tenant_mode() === 'single');
+$modeRefuses = static function ($value) use ($setCfg): bool {
+    $setCfg('tenancy', $value);
+    try { tenant_mode(); }
+    catch (TenantModeInvalid) { return true; }
+    return false;
+};
+$setCfg('tenancy', null);                    t('absent config => single mode (legacy compatibility)', tenant_mode() === 'single');
+$setCfg('tenancy', []);                      t('an omitted mode key => single mode (legacy compatibility)', tenant_mode() === 'single');
+$setCfg('tenancy', ['mode' => 'single']);    t('explicit single mode is honoured', tenant_mode() === 'single');
 $setCfg('tenancy', ['mode' => 'pool']);      t('pool mode is honoured', tenant_mode() === 'pool');
-$setCfg('tenancy', ['mode' => 'sideways']);  t('an unknown mode falls back to single', tenant_mode() === 'single');
+t('a malformed explicit tenancy block refuses instead of guessing single', $modeRefuses('garbage'));
+t('an unknown explicit mode refuses instead of guessing single', $modeRefuses(['mode' => 'sideways']));
+t('mode matching is exact (whitespace is not normalized)', $modeRefuses(['mode' => ' pool ']));
+t('mode matching is exact (case is not normalized)', $modeRefuses(['mode' => 'POOL']));
+t('a non-string explicit mode refuses', $modeRefuses(['mode' => 1]));
+t('schema mismatch is a mode refusal', is_subclass_of(TenantModeSchemaMismatch::class, TenantModeInvalid::class));
+$setCfg('tenancy', null);
+
+/* The Stage-B admission gate is separate from pool mode and exact in every dimension. */
+t('tenant admission is closed when the tenancy block is absent', mp_tenant_admission_slug() === null);
+$setCfg('tenancy', ['mode' => 'pool']);
+t('pool mode alone does not open tenant admission', mp_tenant_admission_slug() === null);
+$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => 'true', 'approved_slug' => 'acme']]);
+t('truthy text cannot open tenant admission', mp_tenant_admission_slug() === null);
+$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => 1, 'approved_slug' => 'acme']]);
+t('truthy integers cannot open tenant admission', mp_tenant_admission_slug() === null);
+$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => ' Acme ']]);
+t('an uncanonical approved slug fails closed', mp_tenant_admission_slug() === null);
+$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => '8west']]);
+t('the house slug can never become a customer admission target', mp_tenant_admission_slug() === null);
+$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => 'internal']]);
+t('the reserved internal slug can never become an admission target', mp_tenant_admission_slug() === null);
+$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => 'acme-west']]);
+t('literal true plus one valid slug opens only that exact admission',
+    mp_tenant_admission_slug() === 'acme-west'
+    && mp_tenant_admission_allows('acme-west')
+    && !mp_tenant_admission_allows('acme')
+    && !mp_tenant_admission_allows('ACME-WEST'));
+
+class TenantAdmissionStubStatement extends PDOStatement
+{
+    private TenantAdmissionStubPdo $owner;
+    public function __construct(TenantAdmissionStubPdo $owner) { $this->owner = $owner; }
+    public function execute($params = null): bool
+    {
+        if (!$this->owner->executeSucceeds) return false;
+        $this->owner->pending = is_array($params) ? $params : [];
+        return true;
+    }
+}
+class TenantAdmissionStubPdo extends PDO
+{
+    public bool $active = false;
+    public bool $beginSucceeds = true;
+    public bool $executeSucceeds = true;
+    public bool $commitSucceeds = true;
+    public ?array $pending = null;
+    public array $committed = [];
+    public int $commits = 0;
+    public int $rollbacks = 0;
+    public function __construct() {}
+    public function inTransaction(): bool { return $this->active; }
+    public function beginTransaction(): bool
+    {
+        if (!$this->beginSucceeds) return false;
+        $this->active = true; return true;
+    }
+    public function commit(): bool
+    {
+        if (!$this->commitSucceeds) return false;
+        if ($this->pending !== null) $this->committed[] = $this->pending;
+        $this->pending = null; $this->active = false; $this->commits++; return true;
+    }
+    public function rollBack(): bool
+    {
+        $this->pending = null; $this->active = false; $this->rollbacks++; return true;
+    }
+    public function prepare($query, $options = []): PDOStatement|false
+    {
+        if ($query !== "INSERT INTO tenants (slug, name, status) VALUES (?,?, 'active')") {
+            throw new LogicException('unexpected tenant-admission SQL');
+        }
+        return new TenantAdmissionStubStatement($this);
+    }
+    public function lastInsertId($name = null): string|false { return '2'; }
+}
+
+$atomicPdo = new TenantAdmissionStubPdo();
+$markerSawOpenTransaction = false;
+$atomicId = mp_tenant_create_atomic(
+    $atomicPdo,
+    'acme-west',
+    'Acme West',
+    static function (int $id, PDO $markerPdo) use ($atomicPdo, &$markerSawOpenTransaction): void {
+        $markerSawOpenTransaction = $id === 2 && $markerPdo === $atomicPdo && $markerPdo->inTransaction();
+    }
+);
+t('tenant admission commits the row only after its marker runs on the same open transaction',
+    $atomicId === 2 && $markerSawOpenTransaction && $atomicPdo->commits === 1
+    && $atomicPdo->rollbacks === 0 && $atomicPdo->committed === [['acme-west', 'Acme West']]);
+
+$failedAtomicPdo = new TenantAdmissionStubPdo();
+$markerFailureRethrown = false;
+try {
+    mp_tenant_create_atomic(
+        $failedAtomicPdo,
+        'acme-west',
+        'Acme West',
+        static function (): void { throw new RuntimeException('synthetic marker failure'); }
+    );
+} catch (RuntimeException $e) {
+    $markerFailureRethrown = $e->getMessage() === 'synthetic marker failure';
+}
+t('a marker failure rolls the tenant insert back and is rethrown',
+    $markerFailureRethrown && !$failedAtomicPdo->inTransaction()
+    && $failedAtomicPdo->commits === 0 && $failedAtomicPdo->rollbacks === 1
+    && $failedAtomicPdo->pending === null && $failedAtomicPdo->committed === []);
+
+$beginFailurePdo = new TenantAdmissionStubPdo();
+$beginFailurePdo->beginSucceeds = false;
+$beginFailureRefused = false;
+try {
+    mp_tenant_create_atomic($beginFailurePdo, 'acme-west', 'Acme West', static function (): void {});
+} catch (RuntimeException $e) {
+    $beginFailureRefused = $e->getMessage() === 'tenant admission could not start its transaction';
+}
+t('a false transaction-start result refuses before insert',
+    $beginFailureRefused && !$beginFailurePdo->inTransaction()
+    && $beginFailurePdo->pending === null && $beginFailurePdo->committed === []);
+
+$insertFailurePdo = new TenantAdmissionStubPdo();
+$insertFailurePdo->executeSucceeds = false;
+$insertFailureRefused = false;
+try {
+    mp_tenant_create_atomic($insertFailurePdo, 'acme-west', 'Acme West', static function (): void {});
+} catch (RuntimeException $e) {
+    $insertFailureRefused = $e->getMessage() === 'tenant admission insert failed';
+}
+t('a false insert result refuses, rolls back, and never invokes the marker',
+    $insertFailureRefused && !$insertFailurePdo->inTransaction()
+    && $insertFailurePdo->rollbacks === 1 && $insertFailurePdo->pending === null
+    && $insertFailurePdo->committed === []);
+
+$commitFailurePdo = new TenantAdmissionStubPdo();
+$commitFailurePdo->commitSucceeds = false;
+$commitFailureRefused = false;
+try {
+    mp_tenant_create_atomic($commitFailurePdo, 'acme-west', 'Acme West', static function (): void {});
+} catch (RuntimeException $e) {
+    $commitFailureRefused = $e->getMessage() === 'tenant admission could not commit';
+}
+t('a false commit result refuses and rolls the pending row back',
+    $commitFailureRefused && !$commitFailurePdo->inTransaction()
+    && $commitFailurePdo->rollbacks === 1 && $commitFailurePdo->committed === []);
 $setCfg('tenancy', null);
 
 /* ── Fail closed: the seam refuses without a tenant ────────────────────────── */
@@ -152,6 +302,9 @@ class TenancyExplodingPdo extends PDO
     public function query(string $query, ?int $fetchMode = null, ...$fetchArgs): PDOStatement|false { throw new LogicException('the seam reached the database without a tenant'); }
 }
 $boom = new TenancyExplodingPdo();
+$modeDriverRefused = false;
+try { tenant_mode($boom); } catch (TenantModeSchemaMismatch $e) { $modeDriverRefused = true; }
+t('mode/schema gate converts an unexpected driver failure into a fixed refusal', $modeDriverRefused);
 
 $threw = false;
 try { tenant_query($boom, 'SELECT * FROM clients', [], null); }

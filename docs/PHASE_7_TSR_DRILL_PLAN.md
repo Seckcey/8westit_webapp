@@ -136,6 +136,42 @@ As tenant 2, attempt cross-tenant mutations. Expect either 404, refusal, or zero
 - [ ] Queue a `lan_scan`, `wol_send`, or `lan_deploy` action targeting tenant 1's agent/node.
 - [ ] Update tenant 1's user password or role.
 
+#### 5.3.1 Permanent regression set — the nine defects T-SR actually found
+
+The original checklist passed while real defects remained outside it. These nine named shapes are
+therefore permanent probes, not historical prose. Each refusal must be paired with a same-tenant
+feature-intact control; a 404/zero-row result without its positive control is vacuous and does not
+pass.
+
+The two `ROUND1`/`ROUND2` scripts are preserved as the exact historical evidence. Do not silently
+rewrite them: the historical round-2 section labelled F5 actually probes credential deletion, not
+the push-deploy posted-client defect. `PHASE_7_TSR_DRILL_PROBES_CURRENT.sh` is the living whole-portal
+runner with the corrected nine IDs and controls. CI connects the production source seams to executed
+two-tenant red/green evidence through `tests/repo/tsr_inheriting_regressions.test.js` and
+`portal/tests/tenancy_db_test.php`; neither source text nor copied SQL is accepted alone as proof.
+
+- [ ] **T-SR-R1-01 — alert lineage mutation:** tenant 2 cannot ack or resolve tenant 1's alert;
+      tenant 2 can still ack and resolve its own alert.
+- [ ] **T-SR-R1-02 — automation scope-picker disclosure:** tenant 2's site/group/device picker
+      contains only tenant 2 rows while its own scope tree remains populated.
+- [ ] **T-SR-R2-F1 — global policy fan-out:** assigning tenant 2's ordinary global policy cannot
+      select or rewrite `policy_etag` on tenant 1 agents; tenant 2 agents still refresh.
+- [ ] **T-SR-R2-F2 — foreign group deletion:** tenant 2 cannot read/refresh or delete tenant 1's
+      device group; deleting a disposable tenant 2 group still succeeds.
+- [ ] **T-SR-R2-F3 — alert-rule scope oracle:** tenant 1 client/site/group/device ids resolve as
+      absent when tenant 2 authors an alert rule; each tenant 2 scope type still resolves.
+- [ ] **T-SR-R2-F4 — deploy-credential foreign client:** `ld_cred_add()` cannot create a credential
+      under tenant 1's client; creation under tenant 2's own client still succeeds.
+- [ ] **T-SR-R2-F5 — push-deploy posted client:** a forged tenant 1 `client_id` stops at the root
+      ownership gate before the LAN-node, enrollment-key, deploy-credential or sender reads; tenant
+      2's own client advances to the next validation stage without queuing a malformed job.
+- [ ] **T-SR-R2-F6 — device/client split ownership:** tenant 2 cannot reassign either tenant's
+      device into tenant 1's client, and every surviving `agents.tenant_id` agrees with its client's
+      tenant; an allowed same-tenant edit still succeeds.
+- [ ] **T-SR-R2-F7 — orphan enrollment-key disclosure:** a non-house tenant sees neither the
+      client-less key row nor its `key_value`; the house tenant can still see and deactivate the
+      orphan for containment.
+
 ### 5.4 Aggregate and side-channel probes
 
 - [ ] Verify `alerts_open_count()` (nav badge) for tenant 2 equals only tenant 2's open alerts.
@@ -448,7 +484,7 @@ production today.
 | No tenant 1 sentinel in any tenant 2 response body | **met** (49/49 pages, 32 sentinels) |
 | No tenant 1 rows mutated by tenant 2 actions | **met** (verified in the DB after every probe) |
 | `tenancy_*.test.js` and `tenancy_db_test.php` pass | **met** (66/66 and **60/60**) |
-| Findings recorded with residual risks accepted by the founder | recorded here and in §8; **founder acceptance of §8 is still outstanding** |
+| Findings recorded with residual risks accepted by the founder | recorded here and in §8; **accepted by Frankie on 2026-08-10 as four known design debts, not fixed** |
 
 **GO — and as of 2026-08-10 the two outstanding conditions are both CLOSED:**
 

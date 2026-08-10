@@ -47,6 +47,12 @@ class TenantNotScoped extends LogicException {}
 /** Raised when a bind is nonsensical, or conflicts with a bind already in force. */
 class TenantBindInvalid extends LogicException {}
 
+/** Raised when an explicitly configured tenancy mode is malformed or unknown. */
+class TenantModeInvalid extends RuntimeException {}
+
+/** Raised when the configured mode cannot safely represent the live tenant registry. */
+class TenantModeSchemaMismatch extends TenantModeInvalid {}
+
 /**
  * Raised when a scoped statement reaches the seam WITHOUT a visible tenant predicate for every
  * scoped table it touches (T-7). Extends TenantNotScoped DELIBERATELY: the tolerant catch blocks
@@ -279,19 +285,104 @@ function tenant_sql_predicate_gaps(string $sql): array
 }
 
 /**
- * Which tenancy model is in force: 'single' (today) or 'pool' (after T-2). Malformed, absent or
- * unknown config means 'single', matching the fail-closed idiom used by every other gate here.
+ * Which tenancy model is in force: 'single' (today) or 'pool' (after the separately approved
+ * activation release). An ABSENT tenancy block or an array with no `mode` key remains `single` for
+ * backward compatibility with pre-Phase-7 configs. Once an operator explicitly supplies `mode`,
+ * however, it must be the exact string `single` or `pool`: malformed/unknown values REFUSE instead
+ * of silently becoming `single`.
  *
- * T-2 OBLIGATION: once the `tenants` table exists, deploying pool schema while this still reads
- * 'single' would let the single-tenant fallback in tenant_resolve() answer "tenant 1" for a user who
- * has no tenant — handing 8 West's data to whoever asked. T-2 must add a startup assertion that the
- * mode matches the schema, and that assertion must fail closed.
+ * Why the distinction is load-bearing: after a second tenant exists, a typo that silently selects
+ * single mode can re-enable the tenant-1 fallback and the claim-less service-channel tolerance.
+ * Refusing an explicit typo is an outage that announces itself; guessing `single` is a quiet routing
+ * change. The live registry assertion below also makes a deliberate pool -> single rollback refuse
+ * after a second tenant row exists. The operator-facing preflight/rollback gates live in
+ * docs/PHASE_7_POOL_ACTIVATION_READINESS.md.
+ *
+ * The optional PDO exists for executed tests and read-only preflight code. Normal callers omit it.
+ * A hermetic fixture with no DB config exercises only the config parser; every real portal config
+ * carries the DB block and therefore receives the live registry assertion.
  */
-function tenant_mode(): string
+function tenant_mode(?PDO $pdo = null): string
 {
-    $t = cfg('tenancy', []);
-    $mode = is_array($t) ? (string)($t['mode'] ?? 'single') : 'single';
-    return $mode === 'pool' ? 'pool' : 'single';
+    /** @var array<string, true> $validatedRuntimeModes */
+    static $validatedRuntimeModes = [];
+
+    $t = cfg('tenancy', null);
+    if ($t === null || (is_array($t) && !array_key_exists('mode', $t))) {
+        $mode = 'single';
+    } else {
+        $mode = is_array($t) ? ($t['mode'] ?? null) : null;
+        if (!is_string($mode) || ($mode !== 'single' && $mode !== 'pool')) {
+            // Never include the supplied value: config is a secret-bearing file, and even a nominally
+            // harmless value has no place in an application log. The fixed reason is enough to diagnose.
+            error_log('[milepost] MP_TENANCY_MODE_INVALID refusing explicit tenancy mode');
+            throw new TenantModeInvalid('explicit tenancy.mode must be exactly single or pool');
+        }
+    }
+
+    // DB-free fixtures deliberately test the parser in isolation. A production config always has a
+    // DB block; skipping here cannot make a real request usable because db() itself also requires it.
+    //
+    // Ordinary request-time callers share one validated result. tenant_mode($pdo), however, is the
+    // explicit read-through used by preflight and executed tests while they change registry state;
+    // it intentionally NEVER consults or fills this cache.
+    if ($pdo !== null || is_array(cfg('db', null))) {
+        try {
+            $modePdo = $pdo ?? db();
+        } catch (Throwable $e) {
+            error_log('[milepost] MP_TENANCY_MODE_SCHEMA_MISMATCH refusing runtime tenancy mode');
+            throw new TenantModeSchemaMismatch('tenancy mode is incompatible with the tenant registry');
+        }
+
+        $runtimeCacheKey = null;
+        if ($pdo === null) {
+            $runtimeCacheKey = spl_object_id($modePdo) . ':' . $mode;
+            if (isset($validatedRuntimeModes[$runtimeCacheKey])) return $mode;
+        }
+
+        mp_assert_tenancy_mode_schema($mode, $modePdo);
+        if ($runtimeCacheKey !== null) $validatedRuntimeModes[$runtimeCacheKey] = true;
+    }
+    return $mode;
+}
+
+/**
+ * Runtime mode/schema invariant.
+ *
+ * - Before T-2, an absent `tenants` table is compatible only with legacy `single` mode.
+ * - With T-2 present, the house row must always be id=1 / slug=8west / active.
+ * - `single` is safe only while that house row is the registry's ONLY row. Any second row — even a
+ *   suspended or closed one — means tenant-stamped data may exist, so collapsing resolution back to
+ *   tenant 1 is forbidden.
+ * - `pool` requires the registry and the valid house anchor.
+ *
+ * No supplied config, DB error text, slug, or customer value is logged. Operators get a fixed marker;
+ * the exception remains deliberately generic at the HTTP boundary.
+ */
+function mp_assert_tenancy_mode_schema(string $mode, PDO $pdo): void
+{
+    try {
+        $rows = $pdo->query('SELECT id, slug, status FROM tenants ORDER BY id LIMIT 2')->fetchAll();
+    } catch (Throwable $e) {
+        $driverCode = $e instanceof PDOException && is_array($e->errorInfo ?? null)
+            ? (int)($e->errorInfo[1] ?? 0) : 0;
+        $missingRegistry = $e instanceof PDOException
+            && ($e->getCode() === '42S02' || $driverCode === 1146);
+        if ($missingRegistry && $mode === 'single') return;
+
+        error_log('[milepost] MP_TENANCY_MODE_SCHEMA_MISMATCH refusing runtime tenancy mode');
+        throw new TenantModeSchemaMismatch('tenancy mode is incompatible with the tenant registry');
+    }
+
+    $houseOk = count($rows) >= 1
+        && (int)($rows[0]['id'] ?? 0) === MP_SINGLE_TENANT_ID
+        && (string)($rows[0]['slug'] ?? '') === '8west'
+        && (string)($rows[0]['status'] ?? '') === 'active';
+    $singleOk = $houseOk && count($rows) === 1;
+    if (!$houseOk || ($mode === 'single' && !$singleOk)) {
+        error_log('[milepost] MP_TENANCY_MODE_SCHEMA_MISMATCH refusing runtime tenancy mode');
+        throw new TenantModeSchemaMismatch('tenancy mode is incompatible with the tenant registry');
+    }
 }
 
 /**
@@ -740,6 +831,132 @@ function tenant_resolve_by(string $resolver, string|int $credential, ?PDO $pdo =
 function mp_tenant_slug_valid(string $slug): bool
 {
     return $slug !== '' && strlen($slug) <= 64 && preg_match('/^[a-z0-9][a-z0-9-]*$/', $slug) === 1;
+}
+
+/**
+ * The one-shot Stage-B tenant-admission window, or null while admission is closed. PURE.
+ *
+ * Pool mode by itself never authorizes a registry write: Stage A deliberately runs in pool mode
+ * while the registry must remain house-only. Admission therefore needs a second, default-off config
+ * gate tied to the exact founder-approved slug. Only literal boolean true opens it; missing,
+ * malformed, string/integer truthy, invalid, and reserved values all fail closed.
+ */
+function mp_tenant_admission_slug(): ?string
+{
+    $tenancy = cfg('tenancy', null);
+    $admission = is_array($tenancy) ? ($tenancy['admission'] ?? null) : null;
+    if (!is_array($admission) || ($admission['enabled'] ?? null) !== true) return null;
+
+    $slug = $admission['approved_slug'] ?? null;
+    if (!is_string($slug) || !mp_tenant_slug_valid($slug)) return null;
+    if (in_array($slug, ['8west', 'internal'], true)) return null;
+    return $slug;
+}
+
+/** Exact, timing-safe comparison against the currently approved one-shot admission slug. PURE. */
+function mp_tenant_admission_allows(string $slug): bool
+{
+    $approved = mp_tenant_admission_slug();
+    return $approved !== null && hash_equals($approved, $slug);
+}
+
+/**
+ * Atomically create one registry row and its durable admission marker.
+ *
+ * The caller owns validation and the independent admission gate. This helper owns the irreversible
+ * database boundary: the supplied marker writer runs on the same PDO while its transaction is open;
+ * an insert, marker, or commit failure rolls everything back and is rethrown.
+ *
+ * @param callable(int, PDO):void $writeAdmissionMarker
+ */
+function mp_tenant_create_atomic(
+    PDO $pdo,
+    string $slug,
+    string $name,
+    callable $writeAdmissionMarker
+): int {
+    if ($pdo->inTransaction()) {
+        throw new RuntimeException('tenant admission requires a standalone transaction');
+    }
+
+    if (!$pdo->beginTransaction() || !$pdo->inTransaction()) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw new RuntimeException('tenant admission could not start its transaction');
+    }
+    try {
+        $insert = $pdo->prepare("INSERT INTO tenants (slug, name, status) VALUES (?,?, 'active')");
+        if (!$insert instanceof PDOStatement || $insert->execute([$slug, $name]) !== true) {
+            throw new RuntimeException('tenant admission insert failed');
+        }
+        $newId = (int)$pdo->lastInsertId();
+        if ($newId <= 0) throw new RuntimeException('tenant admission did not produce an id');
+
+        $writeAdmissionMarker($newId, $pdo);
+        if (!$pdo->commit()) throw new RuntimeException('tenant admission could not commit');
+        return $newId;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * Closed owner-table vocabulary for the CLI-only activation safety audit.
+ *
+ * These are directly tenant-stamped tables, including agents and audit_log (which deliberately
+ * inherit rather than participate in tenant_query()). No caller can add a table name at runtime.
+ */
+function mp_tenant_preflight_owner_tables(): array
+{
+    return array_merge(tenant_scoped_tables(), ['agents', 'audit_log']);
+}
+
+/**
+ * The one sanctioned cross-tenant aggregate read: a CLI-only, closed, read-only activation audit.
+ *
+ * Normal product code must never ask for “all tenants” and must use tenant_query(). Stage-A safety
+ * is different: it must prove that NO foreign owner exists before pool activation or single-mode
+ * rollback. Keeping the SQL inside the seam makes that exception explicit and source-pinnable.
+ */
+function mp_tenant_preflight_global_counts(PDO $pdo): array
+{
+    if (PHP_SAPI !== 'cli') {
+        throw new LogicException('tenant preflight global audit is CLI-only');
+    }
+
+    $ownerTables = mp_tenant_preflight_owner_tables();
+    $foreignOwnerRows = 0;
+    foreach ($ownerTables as $table) {
+        // $table comes only from the closed constant-returning function above.
+        $foreignOwnerRows += (int)$pdo->query(
+            "SELECT COUNT(*) FROM $table WHERE tenant_id IS NOT NULL AND tenant_id <> 1"
+        )->fetchColumn();
+    }
+
+    return [
+        'owner_tables_checked' => count($ownerTables),
+        'foreign_owner_rows' => $foreignOwnerRows,
+        'agent_client_mismatches' => (int)$pdo->query(
+            'SELECT COUNT(*) FROM agents a LEFT JOIN clients c ON c.id = a.client_id
+              WHERE a.client_id IS NOT NULL AND (c.id IS NULL OR a.tenant_id <> c.tenant_id)'
+        )->fetchColumn(),
+        'clientless_active_agents' => (int)$pdo->query(
+            'SELECT COUNT(*) FROM agents WHERE is_archived = 0 AND client_id IS NULL'
+        )->fetchColumn(),
+        'reclaimed_nonhouse_agents' => (int)$pdo->query(
+            'SELECT COUNT(*) FROM agents
+              WHERE (origin_tenant_id IS NOT NULL AND origin_tenant_id <> 1)
+                 OR reclaimed_at IS NOT NULL'
+        )->fetchColumn(),
+        'bad_active_enrollment_keys' => (int)$pdo->query(
+            "SELECT COUNT(*) FROM enrollment_keys k
+               LEFT JOIN clients c ON c.id = k.client_id
+               LEFT JOIN tenants t ON t.id = c.tenant_id
+              WHERE k.is_active = 1
+                AND (k.client_id IS NULL OR c.id IS NULL OR c.tenant_id <> 1
+                     OR t.id IS NULL OR t.status <> 'active')"
+        )->fetchColumn(),
+    ];
 }
 
 /**

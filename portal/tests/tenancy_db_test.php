@@ -9,9 +9,10 @@
  *
  * Connection comes from env (all optional): MILEPOST_TEST_DB_HOST (127.0.0.1),
  * MILEPOST_TEST_DB_PORT (3306), MILEPOST_TEST_DB_USER (root), MILEPOST_TEST_DB_PASS (''),
- * MILEPOST_TEST_DB_NAME (milepost_t7_test). CI provides a digest-pinned mysql:8.0.46 service;
- * locally, point it at any scratch server (never the live one — the suite REFUSES a database
- * whose name does not contain "test", and it DROPS AND RECREATES that database).
+ * MILEPOST_TEST_DB_NAME (milepost_t7_test), and the mandatory destructive-test opt-in
+ * MILEPOST_TEST_DB_ALLOW_DROP=YES. CI provides a digest-pinned mysql:8.0.46 service; locally, point
+ * it only at a scratch server. The suite requires both the exact opt-in and a strict
+ * `milepost_*test*` identifier before it DROPS AND RECREATES that database.
  *
  * AN UNREACHABLE DATABASE IS A FAILURE (exit 2), never a skip: a suite that silently doesn't run
  * protects nothing — the orphan-suite lesson this repository has now paid for three times.
@@ -36,9 +37,10 @@ $dbUser = getenv('MILEPOST_TEST_DB_USER') ?: 'root';
 $dbPass = getenv('MILEPOST_TEST_DB_PASS');
 $dbPass = $dbPass === false ? '' : $dbPass;
 $dbName = getenv('MILEPOST_TEST_DB_NAME') ?: 'milepost_t7_test';
+$dropOptIn = getenv('MILEPOST_TEST_DB_ALLOW_DROP');
 
-if (stripos($dbName, 'test') === false) {
-    fwrite(STDERR, "REFUSING: database name '$dbName' does not contain 'test' — this suite DROPS and recreates its database.\n");
+if (preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/', $dbName) !== 1 || $dropOptIn !== 'YES') {
+    fwrite(STDERR, "REFUSING: destructive DB suite requires a safe milepost_*test* name and MILEPOST_TEST_DB_ALLOW_DROP=YES.\n");
     exit(2);
 }
 
@@ -75,7 +77,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
     fwrite(STDERR, "could not create the private fixture tree\n"); exit(2);
 }
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'tenancy_readiness.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $cfg = "<?php\nreturn ['db' => ['host' => " . var_export($dbHost, true) . ", 'port' => " . var_export($dbPort, true)
@@ -103,7 +105,7 @@ try {
     exit(2);
 }
 
-require_once $root . '/portal/lib/tenancy.php';
+require_once $root . '/portal/lib/tenancy_readiness.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -114,6 +116,19 @@ function t(string $name, bool $cond): void
 }
 
 $pdo = db();
+$comSelect = static function (PDO $connection): int {
+    $row = $connection->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch(PDO::FETCH_NUM);
+    if (!is_array($row) || !array_key_exists(1, $row)) throw new RuntimeException('Com_select unavailable');
+    return (int)$row[1];
+};
+
+/* ── Runtime mode/schema invariant before T-2 exists. ──────────────────────────────────────────── */
+t('mode/schema gate: legacy single is accepted before the tenant registry exists', tenant_mode($pdo) === 'single');
+$CONFIG['tenancy'] = ['mode' => 'pool'];
+$poolWithoutRegistryRefused = false;
+try { tenant_mode($pdo); } catch (TenantModeSchemaMismatch $e) { $poolWithoutRegistryRefused = true; }
+t('mode/schema gate: pool refuses before the tenant registry exists', $poolWithoutRegistryRefused);
+$CONFIG['tenancy'] = ['mode' => 'single'];
 
 /* ── Scratch schema: the scoped tables the shapes exercise + the inheriting parents. Minimal
       columns; tenant_id is NOT NULL DEFAULT 1 exactly like production (T-2 §10.2) so the
@@ -133,6 +148,8 @@ $ddl = [
         last_run_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE automations (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         name VARCHAR(160) NOT NULL, script_id INT NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+    "CREATE TABLE automation_approval_decisions (id INT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE maintenance_windows (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         name VARCHAR(128) NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE policies (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
@@ -148,8 +165,14 @@ $ddl = [
         display_name VARCHAR(128) NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE software_licenses (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         product VARCHAR(128) NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE patch_rollouts (id INT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE audit_log (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
+        action VARCHAR(64) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE agents (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
+        origin_tenant_id INT UNSIGNED NULL, origin_client_id INT UNSIGNED NULL,
+        origin_client_name VARCHAR(128) NOT NULL DEFAULT '', reclaimed_at DATETIME NULL,
         client_id INT NULL, hostname VARCHAR(128) NOT NULL, display_name VARCHAR(128) NULL,
         site_id INT NULL, group_id INT NULL, policy_etag VARCHAR(64) NULL,
         is_archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
@@ -157,7 +180,8 @@ $ddl = [
         status VARCHAR(16) NOT NULL DEFAULT 'open',
         acked_at DATETIME NULL, acked_by INT NULL, resolved_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE enrollment_keys (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NULL,
-        label VARCHAR(128) NOT NULL DEFAULT '', is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+        label VARCHAR(128) NOT NULL DEFAULT '', key_value VARCHAR(64) NOT NULL,
+        is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE device_groups (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NOT NULL,
         name VARCHAR(128) NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE agent_patch_status (agent_id INT PRIMARY KEY, pending_count INT NOT NULL DEFAULT 0,
@@ -173,7 +197,46 @@ $ddl = [
 foreach ($ddl as $stmt) $pdo->exec($stmt);
 
 /* ── Seed: tenant 1 (house) and tenant 2 (drill), with DISTINGUISHABLE sentinel rows. ─────────── */
-$pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (1,'8west','8 West','active'), (2,'drill','Drill MSP','active')");
+$pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (1,'8west','8 West','active')");
+$houseSnapshot = mp_pool_preflight_snapshot($pdo);
+t('pool preflight SQL: an empty house-only schema is GO before activation',
+    mp_pool_preflight_decide($houseSnapshot, 'single')['ok'] === true);
+$CONFIG['tenancy'] = ['mode' => 'definitely-invalid'];
+$malformedModeRefused = false;
+try { tenant_mode($pdo); } catch (TenantModeInvalid $e) { $malformedModeRefused = true; }
+t('rollback recovery: normal runtime resolution refuses a malformed explicit mode', $malformedModeRefused);
+$rollbackSnapshot = mp_pool_house_snapshot($pdo);
+$rollbackDecision = mp_pool_house_decide($rollbackSnapshot);
+t('rollback recovery: mode-independent house proof is safe GO and closes its transaction',
+    $rollbackDecision['ok'] === true
+    && !array_key_exists('runtime_mode', $rollbackSnapshot)
+    && $rollbackSnapshot['safety_recheck_stable'] === true
+    && !$pdo->inTransaction());
+$CONFIG['tenancy'] = ['mode' => 'single'];
+$pdo->exec("INSERT INTO agents (id, tenant_id, client_id, hostname, origin_tenant_id, origin_client_id, origin_client_name, reclaimed_at, is_archived)
+    VALUES (99, 1, NULL, 'RECLAIMED-HISTORY', 2, 21, 'Former tenant client', NOW(), 1)");
+$reclaimedSnapshot = mp_pool_house_snapshot($pdo);
+$reclaimedDecision = mp_pool_house_decide($reclaimedSnapshot);
+t('rollback recovery: a house-stamped device with non-house reclaim history is NO-GO',
+    $reclaimedDecision['ok'] === false
+    && $reclaimedSnapshot['reclaimed_nonhouse_agents'] === 1
+    && array_keys(array_filter($reclaimedDecision['checks'], static fn($ok): bool => $ok === false))
+        === ['no_reclaimed_tenant_history']
+    && !$pdo->inTransaction());
+$pdo->exec('DELETE FROM agents WHERE id=99');
+$pdo->exec("INSERT INTO audit_log (id, tenant_id, action) VALUES (99, 1, 'tenant_create')");
+$admissionSnapshot = mp_pool_house_snapshot($pdo);
+$admissionDecision = mp_pool_house_decide($admissionSnapshot);
+t('rollback recovery: historical tenant admission remains NO-GO after current rows are house-only',
+    $admissionDecision['ok'] === false
+    && $admissionSnapshot['tenant_count'] === 1
+    && $admissionSnapshot['foreign_owner_rows'] === 0
+    && $admissionSnapshot['tenant_admission_events'] === 1
+    && array_keys(array_filter($admissionDecision['checks'], static fn($ok): bool => $ok === false))
+        === ['no_prior_tenant_admission']
+    && !$pdo->inTransaction());
+$pdo->exec("DELETE FROM audit_log WHERE id=99 AND tenant_id=1 AND action='tenant_create'");
+$pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (2,'drill','Drill MSP','active')");
 $pdo->exec("INSERT INTO clients (id, tenant_id, name, archived) VALUES
     (11, 1, 'Zed Corp T1', 0), (12, 1, 'alpha T1', 1),
     (21, 2, 'Bravo T2', 0),   (22, 2, 'atlas T2', 1)");
@@ -182,11 +245,12 @@ $pdo->exec("INSERT INTO scripts (id, tenant_id, name, created_by) VALUES
     (1, NULL, 'builtin-audit', NULL), (2, 1, 'one-fix', 1), (3, 2, 'two-fix', 2)");
 $pdo->exec("INSERT INTO script_schedules (id, tenant_id, script_id, name, is_enabled) VALUES
     (1, 1, 2, 'sched-one', 1), (2, 2, 3, 'sched-two', 1), (3, 2, 1, 'sched-two-builtin', 1)");
-$pdo->exec("INSERT INTO agents (id, tenant_id, client_id, hostname) VALUES
-    (101, 1, 11, 'PC-ONE'), (201, 2, 21, 'PC-TWO')");
+$pdo->exec("INSERT INTO agents (id, tenant_id, client_id, hostname, site_id, group_id) VALUES
+    (101, 1, 11, 'PC-ONE', 1, 1), (201, 2, 21, 'PC-TWO', 2, 2)");
 $pdo->exec("INSERT INTO alerts (id, agent_id, status) VALUES (1, 101, 'open'), (2, 201, 'open'), (3, 201, 'open')");
-$pdo->exec("INSERT INTO enrollment_keys (id, client_id, label, is_active) VALUES
-    (1, 11, 'key-one', 1), (2, 21, 'key-two', 1), (3, NULL, 'orphan', 1)");
+$pdo->exec("INSERT INTO enrollment_keys (id, client_id, label, key_value, is_active) VALUES
+    (1, 11, 'key-one', REPEAT('1',64), 1), (2, 21, 'key-two', REPEAT('2',64), 1),
+    (3, NULL, 'orphan', REPEAT('9',64), 1)");
 $pdo->exec("INSERT INTO device_groups (id, client_id, name) VALUES (1, 11, 'grp-one'), (2, 21, 'grp-two')");
 $pdo->exec("INSERT INTO agent_patch_status (agent_id, pending_count, critical_count) VALUES (101, 3, 1), (201, 99, 9)");
 $pdo->exec("INSERT INTO inventory (agent_id, data_json) VALUES (101, '{\"software\":[{\"name\":\"T1-App\"}]}'), (201, '{\"software\":[{\"name\":\"T2-App\"}]}')");
@@ -197,6 +261,40 @@ $pdo->exec("INSERT INTO lan_deploy_creds (id, client_id, label, username) VALUES
 $pdo->exec("INSERT INTO sites (id, client_id, name) VALUES (1, 11, 'site-one'), (2, 21, 'site-two')");
 $pdo->exec("INSERT INTO svc_outbox (id, tenant_id, alert_id) VALUES (1, 1, 1), (2, 2, 2)");
 $pdo->exec("INSERT INTO tenant_settings (tenant_id, alert_email_to) VALUES (2, '[\"drill@t2.example\"]')");
+
+/* ── Runtime mode/schema invariant after two tenants exist. ────────────────────────────────────── */
+$singleWithTwoRefused = false;
+try { tenant_mode($pdo); } catch (TenantModeSchemaMismatch $e) { $singleWithTwoRefused = true; }
+t('mode/schema gate: single refuses once a second tenant exists (unsafe rollback is blocked)', $singleWithTwoRefused);
+$CONFIG['tenancy'] = ['mode' => 'pool'];
+t('mode/schema gate: pool accepts the valid two-tenant registry', tenant_mode($pdo) === 'pool');
+$cachedBefore = $comSelect($pdo);
+tenant_mode();
+tenant_mode();
+$cachedAfter = $comSelect($pdo);
+t('mode/schema gate: repeated normal resolution performs one registry assertion per request',
+    $cachedAfter - $cachedBefore === 1);
+$explicitBefore = $comSelect($pdo);
+tenant_mode($pdo);
+tenant_mode($pdo);
+$explicitAfter = $comSelect($pdo);
+t('mode/schema gate: explicit-PDO preflight/test calls deliberately bypass the request cache',
+    $explicitAfter - $explicitBefore === 2);
+$twoTenantSnapshot = mp_pool_preflight_snapshot($pdo);
+t('pool preflight SQL: a populated two-tenant schema is NO-GO for the house-only stage',
+    mp_pool_preflight_decide($twoTenantSnapshot, 'pool')['ok'] === false
+    && $twoTenantSnapshot['tenant_count'] === 2
+    && $twoTenantSnapshot['foreign_owner_rows'] > 0);
+$pdo->exec('DELETE FROM tenants WHERE id = 2');
+$CONFIG['tenancy'] = ['mode' => 'single'];
+t('mode/schema gate: single accepts exactly the active 8 West house row', tenant_mode($pdo) === 'single');
+$pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (2,'drill','Drill MSP','active')");
+$pdo->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+$houseInactiveRefused = false;
+try { tenant_mode($pdo); } catch (TenantModeSchemaMismatch $e) { $houseInactiveRefused = true; }
+t('mode/schema gate: an inactive house anchor refuses even in single mode', $houseInactiveRefused);
+$pdo->exec("UPDATE tenants SET status='active' WHERE id=1");
+$CONFIG['tenancy'] = ['mode' => 'pool'];
 
 echo "tenancy T-7: executed two-tenant isolation against " . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n";
 
@@ -479,9 +577,10 @@ t('T-SR remediation: the owning tenant\'s resolve lands unchanged',
 $pdo->exec("UPDATE alerts SET status='open', resolved_at=NULL WHERE id=1");
 
 // Leak #2 (cross-tenant READ): the automation.php scope-picker tree disclosed every tenant's
-// sites/groups/agents. The fixed shapes are the exact production SQL. NOTE the state above: case 9
-// deleted tenant 1's group, so groups holds only tenant 2's row here — the sites read is the
-// discriminating one.
+// sites/groups/agents. The fixed shapes are the exact production SQL. Case 9 deliberately deleted
+// tenant 1's group to exercise DELETE...JOIN; restore it before this proof so ALL THREE selector
+// branches have a foreign row that an omitted predicate would reveal.
+$pdo->exec("INSERT INTO device_groups (id, client_id, name) VALUES (1, 11, 'grp-one-restored')");
 $treeSites = tenant_prepare($pdo, 'SELECT s.id, s.name FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? ORDER BY s.name', 2);
 $treeSites->execute([2]);
 $treeGroups = tenant_prepare($pdo, 'SELECT g.id, g.name FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name', 2);
@@ -493,10 +592,14 @@ t('T-SR remediation: the scope-picker tree is tenant-bounded (sites/groups/agent
     && array_column($treeGroups->fetchAll(), 'name') === ['grp-two']
     && array_column($treeAgents->fetchAll(), 'name') === ['PC-TWO']);
 
-// Non-vacuous: the pre-fix raw read disclosed both tenants' sites in one page body.
-$treeNaive = array_column($pdo->query('SELECT name FROM sites ORDER BY name')->fetchAll(), 'name');
-t('T-SR remediation: EXECUTED PROOF the pre-fix picker read leaked every tenant\'s sites',
-    $treeNaive === ['site-one', 'site-two']);
+// Non-vacuous: every pre-fix raw branch disclosed both tenants in one page body.
+$treeNaiveSites = array_column($pdo->query('SELECT name FROM sites ORDER BY name')->fetchAll(), 'name');
+$treeNaiveGroups = array_column($pdo->query('SELECT name FROM device_groups ORDER BY name')->fetchAll(), 'name');
+$treeNaiveAgents = array_column($pdo->query("SELECT COALESCE(NULLIF(display_name,''), hostname) AS name FROM agents WHERE is_archived=0 ORDER BY name")->fetchAll(), 'name');
+t('T-SR remediation: EXECUTED PROOF the pre-fix picker read leaked every tenant\'s sites/groups/agents',
+    $treeNaiveSites === ['site-one', 'site-two']
+    && $treeNaiveGroups === ['grp-one-restored', 'grp-two']
+    && $treeNaiveAgents === ['PC-ONE', 'PC-TWO']);
 
 // §10.4 leads, same class: the mw_save scope-existence checks and the member_set group read now
 // answer OWNERSHIP — a foreign id reads as absent, killing the existence oracle.
@@ -525,6 +628,24 @@ $globalNaive = $pdo->query('SELECT id FROM agents WHERE is_archived = 0')->fetch
 t('T-SR r2: EXECUTED PROOF the pre-fix global fan-out reached every tenant\'s devices',
     array_map('intval', array_column($globalNaive, 'id')) === [101, 201]);
 
+foreach ([
+    'client' => ['client_id', 21, 11],
+    'site'   => ['site_id', 2, 1],
+    'group'  => ['group_id', 2, 1],
+    'device' => ['id', 201, 101],
+] as $scope => [$column, $ownScopeId, $foreignScopeId]) {
+    $ownScope = db()->prepare("SELECT id FROM agents WHERE is_archived = 0 AND $column = ? AND tenant_id = ?");
+    $ownScope->execute([$ownScopeId, 2]);
+    $foreignScope = db()->prepare("SELECT id FROM agents WHERE is_archived = 0 AND $column = ? AND tenant_id = ?");
+    $foreignScope->execute([$foreignScopeId, 2]);
+    $naiveScope = db()->prepare("SELECT id FROM agents WHERE is_archived = 0 AND $column = ?");
+    $naiveScope->execute([$foreignScopeId]);
+    t("T-SR r2 F1: the $scope fan-out keeps own scope working and rejects a real foreign scope",
+        array_map('intval', array_column($ownScope->fetchAll(), 'id')) === [201]
+        && $foreignScope->fetchAll() === []
+        && array_map('intval', array_column($naiveScope->fetchAll(), 'id')) === [101]);
+}
+
 // The write it feeds must also refuse a foreign device, even if a bad id reaches it.
 $etagW = db()->prepare('UPDATE agents SET policy_etag = ? WHERE id = ? AND tenant_id = ?');
 $etagW->execute(['tenant2-etag', 101, 2]);   // tenant 2 tries to stamp tenant 1's device
@@ -534,31 +655,96 @@ t('T-SR r2: the policy_etag write cannot touch another tenant\'s device',
 $etagW->execute(['own-etag', 201, 2]);
 t('T-SR r2: the owning tenant\'s policy_etag write lands (feature intact)', $etagW->rowCount() === 1);
 
-// 20b — alert_rule_save()'s scope check: the SIBLING of the mw_save oracle fixed in round 1.
-$rsSite = tenant_prepare($pdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?', 2);
-$rsSite->execute([2, 1]);                                    // tenant 2 names tenant 1's site
-$rsDev  = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
-$rsDev->execute([101, 2]);                                   // tenant 2 names tenant 1's device
-$rsOwn  = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
-$rsOwn->execute([201, 2]);                                   // its own device still resolves
-t('T-SR r2: an alert rule cannot name another tenant\'s site or device (own still resolves)',
-    $rsSite->fetch() === false && $rsDev->fetch() === false && (int)$rsOwn->fetchColumn() === 201);
+// 20b — historical F2: group_delete. A foreign group must yield no members and neither delete nor
+// etag-refresh anything; a disposable owned group still deletes (feature-intact control).
+$groupNaive = $pdo->query('SELECT id FROM agents WHERE group_id = 1 AND is_archived = 0')->fetchAll();
+t('T-SR r2 F2: EXECUTED PROOF the pre-fix foreign group lookup reached tenant 1 agent 101',
+    array_map('intval', array_column($groupNaive, 'id')) === [101]);
+$foreignMembers = db()->prepare('SELECT id FROM agents WHERE group_id = ? AND is_archived = 0 AND tenant_id = ?');
+$foreignMembers->execute([1, 2]);
+$foreignGroupDelete = tenant_prepare($pdo,
+    'DELETE g FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?', 2);
+$foreignGroupDelete->execute([2, 1]);
+t('T-SR r2 F2: foreign group resolves no members and survives tenant 2 deletion',
+    $foreignMembers->fetchAll() === [] && $foreignGroupDelete->rowCount() === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM device_groups WHERE id=1')->fetchColumn() === 1);
+$pdo->exec("INSERT INTO device_groups (id, client_id, name) VALUES (3, 21, 'disposable-two')");
+$ownGroupDelete = tenant_prepare($pdo,
+    'DELETE g FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?', 2);
+$ownGroupDelete->execute([2, 3]);
+t('T-SR r2 F2: an owned disposable group still deletes (feature intact)', $ownGroupDelete->rowCount() === 1);
 
-// 20c — ld_cred_add(): the posted client_id was never proven owned, so a tenant could plant a
+// 20c — historical F3: alert_rule_save() scope ownership, all four non-global shapes.
+$scopeChecks = [
+    'client' => ['SELECT id FROM clients WHERE id=? AND tenant_id=?', [11, 2], [21, 2]],
+    'site'   => ['SELECT s.id FROM sites s JOIN clients c ON c.id=s.client_id AND c.tenant_id=? WHERE s.id=?', [2, 1], [2, 2]],
+    'group'  => ['SELECT g.id FROM device_groups g JOIN clients c ON c.id=g.client_id AND c.tenant_id=? WHERE g.id=?', [2, 1], [2, 2]],
+    'device' => ['SELECT id FROM agents WHERE id=? AND tenant_id=?', [101, 2], [201, 2]],
+];
+$allForeignAbsent = true; $allOwnPresent = true;
+foreach ($scopeChecks as $shape => [$sql, $foreignParams, $ownParams]) {
+    $foreign = $pdo->prepare($sql); $foreign->execute($foreignParams);
+    $own = $pdo->prepare($sql); $own->execute($ownParams);
+    $allForeignAbsent = $allForeignAbsent && $foreign->fetch() === false;
+    $allOwnPresent = $allOwnPresent && $own->fetch() !== false;
+}
+t('T-SR r2 F3: every foreign client/site/group/device scope is absent', $allForeignAbsent);
+t('T-SR r2 F3: every owned client/site/group/device scope still resolves', $allOwnPresent);
+$naiveScopeHits = 0;
+foreach ([['clients', 11], ['sites', 1], ['device_groups', 1], ['agents', 101]] as [$table, $id]) {
+    $st = $pdo->prepare("SELECT id FROM $table WHERE id=?"); $st->execute([$id]);
+    if ($st->fetch()) $naiveScopeHits++;
+}
+t('T-SR r2 F3: EXECUTED PROOF all four pre-fix existence-only lookups reveal foreign ids', $naiveScopeHits === 4);
+
+// 20d — historical F4: ld_cred_add(). The posted client_id was never proven owned, so a tenant could plant a
 // deploy credential under another tenant's client, where the owner would see it as their own.
 $credOwn = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', 2);
 $credOwn->execute([11, 2]);                                  // tenant 2 targets tenant 1's client
 $credOwn2 = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', 2);
 $credOwn2->execute([21, 2]);                                 // its own client
-t('T-SR r2: a deploy credential cannot be created under another tenant\'s client',
+t('T-SR r2 F4: a deploy credential cannot be created under another tenant\'s client',
     $credOwn->fetch() === false && (int)$credOwn2->fetchColumn() === 21);
+$pdo->exec("INSERT INTO lan_deploy_creds (client_id,label,username) VALUES (11,'pre-fix-plant','evil')");
+t('T-SR r2 F4: EXECUTED PROOF the pre-fix raw INSERT plants under a foreign client',
+    (int)$pdo->query("SELECT COUNT(*) FROM lan_deploy_creds WHERE client_id=11 AND label='pre-fix-plant'")->fetchColumn() === 1);
+$pdo->exec("DELETE FROM lan_deploy_creds WHERE label='pre-fix-plant'");
+$pdo->exec("INSERT INTO lan_deploy_creds (client_id,label,username) VALUES (21,'owned-add','admin2')");
+t('T-SR r2 F4: an owned client still accepts a deploy credential (feature intact)',
+    (int)$pdo->query("SELECT COUNT(*) FROM lan_deploy_creds WHERE client_id=21 AND label='owned-add'")->fetchColumn() === 1);
 
-// 20d — agent.php update_agent: reassigning a device to a FOREIGN client would leave
+// 20e — historical F5: lan_deploy_queue() must reject the posted foreign client at the root,
+// before it can feed the node, enrollment-key, credential, or sender reads.
+$deployForeign = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', 2);
+$deployForeign->execute([11, 2]);
+$deployOwn = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', 2);
+$deployOwn->execute([21, 2]);
+$deployNaive = $pdo->prepare('SELECT id FROM clients WHERE id = ?');
+$deployNaive->execute([11]);
+t('T-SR r2 F5: a foreign posted client refuses while the own client advances',
+    $deployForeign->fetch() === false && (int)$deployOwn->fetchColumn() === 21);
+t('T-SR r2 F5: EXECUTED PROOF the pre-fix id-only client lookup accepts the foreign client',
+    (int)$deployNaive->fetchColumn() === 11);
+
+// 20f — historical F6: agent.php update_agent. A raw reassignment to a FOREIGN client leaves
 // agents.tenant_id and agents.client_id disagreeing (the two-sources-of-truth split).
-$reassign = db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=? AND tenant_id=?');
-$reassign->execute(['pwned', 11, 201, 2]);   // the guard above it refuses first; this is the backstop
-t('T-SR r2: the device write is tenant-predicated (backstop behind the client-ownership check)',
-    (int)$pdo->query('SELECT tenant_id FROM agents WHERE id = 201')->fetchColumn() === 2);
+$reassignNaive = db()->prepare('UPDATE agents SET client_id=? WHERE id=? AND tenant_id=?');
+$reassignNaive->execute([11, 201, 2]);
+t('T-SR r2 F6: EXECUTED PROOF the old tenant-predicated write still creates split lineage',
+    (int)$pdo->query('SELECT COUNT(*) FROM agents a JOIN clients c ON c.id=a.client_id WHERE a.tenant_id<>c.tenant_id')->fetchColumn() === 1);
+$pdo->exec("UPDATE agents SET client_id=21 WHERE id=201");
+$clientGuard = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', 2);
+$clientGuard->execute([11, 2]);
+if ($clientGuard->fetch()) {
+    db()->prepare('UPDATE agents SET client_id=? WHERE id=? AND tenant_id=?')->execute([11, 201, 2]);
+}
+t('T-SR r2 F6: the guarded foreign reassignment leaves client lineage intact',
+    (int)$pdo->query('SELECT client_id FROM agents WHERE id=201')->fetchColumn() === 21
+    && (int)$pdo->query('SELECT COUNT(*) FROM agents a JOIN clients c ON c.id=a.client_id WHERE a.tenant_id<>c.tenant_id')->fetchColumn() === 0);
+$ownEdit = db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=? AND tenant_id=?');
+$ownEdit->execute(['own-edit', 21, 201, 2]);
+t('T-SR r2 F6: an owned same-client edit still succeeds',
+    $ownEdit->rowCount() === 1 && $pdo->query('SELECT display_name FROM agents WHERE id=201')->fetchColumn() === 'own-edit');
 $pdo->exec("UPDATE agents SET display_name=NULL, client_id=21, policy_etag=NULL WHERE id=201");
 
 $foreignDev = db()->prepare('UPDATE agents SET display_name=? WHERE id=? AND tenant_id=?');
@@ -567,21 +753,34 @@ t('T-SR r2: a device write cannot rename another tenant\'s device',
     $foreignDev->rowCount() === 0
     && $pdo->query('SELECT display_name FROM agents WHERE id = 101')->fetchColumn() === null);
 
-// 20e — enrollment-key ORPHAN visibility is house-tenant-only. `SELECT k.*` carries key_value,
+// 20g — historical F7: enrollment-key ORPHAN visibility is house-tenant-only. `SELECT k.*` carries key_value,
 // so showing every tenant every client-less key disclosed an enrollment secret. Key 3 is the orphan.
 $orphT2 = tenant_prepare($pdo,
-    'SELECT k.id FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
+    'SELECT k.id, k.key_value FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
       WHERE (c.tenant_id = ? OR (k.client_id IS NULL AND ? = ?)) ORDER BY k.id', 2);
 $orphT2->execute([2, 2, MP_SINGLE_TENANT_ID]);
-t('T-SR r2: a non-house tenant sees its OWN keys only — never the client-less orphan',
-    array_map('intval', array_column($orphT2->fetchAll(), 'id')) === [2]);
+$orphT2Rows = $orphT2->fetchAll();
+t('T-SR r2 F7: a non-house tenant sees its OWN key only — never the orphan secret',
+    array_map('intval', array_column($orphT2Rows, 'id')) === [2]
+    && !in_array(str_repeat('9', 64), array_column($orphT2Rows, 'key_value'), true));
 
 $orphT1 = tenant_prepare($pdo,
-    'SELECT k.id FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
+    'SELECT k.id, k.key_value FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
       WHERE (c.tenant_id = ? OR (k.client_id IS NULL AND ? = ?)) ORDER BY k.id', 1);
 $orphT1->execute([1, 1, MP_SINGLE_TENANT_ID]);
-t('T-SR r2: the HOUSE tenant still sees the orphan (the operator can still retire it)',
-    array_map('intval', array_column($orphT1->fetchAll(), 'id')) === [1, 3]);
+$orphT1Rows = $orphT1->fetchAll();
+t('T-SR r2 F7: the HOUSE tenant still sees the orphan secret for containment',
+    array_map('intval', array_column($orphT1Rows, 'id')) === [1, 3]
+    && in_array(str_repeat('9', 64), array_column($orphT1Rows, 'key_value'), true));
+
+$orphanDeactivate = tenant_prepare($pdo,
+    'UPDATE enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
+        SET k.is_active = 0 WHERE k.id = ? AND (c.tenant_id = ? OR k.client_id IS NULL)', 1);
+$orphanDeactivate->execute([3, 1]);
+t('T-SR r2 F7: the HOUSE tenant can deactivate the orphan for containment',
+    $orphanDeactivate->rowCount() === 1
+    && (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=3')->fetchColumn() === 0);
+$pdo->exec('UPDATE enrollment_keys SET is_active=1 WHERE id=3');
 
 $orphNaive = $pdo->query('SELECT k.id FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
       WHERE (c.tenant_id = 2 OR k.client_id IS NULL) ORDER BY k.id')->fetchAll();

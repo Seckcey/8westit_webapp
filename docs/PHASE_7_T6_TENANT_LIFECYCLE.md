@@ -3,12 +3,21 @@
 **Implemented 2026-08-09/10 (endgame plan Slice C, founder-approved continuous run). Status and
 the deploy/migration record live in [`MILEPOST_PRODUCT_ROADMAP.md`](MILEPOST_PRODUCT_ROADMAP.md).**
 
+> **Scope correction recorded 2026-08-10:** this slice implemented the bounded lifecycle UI below,
+> but it did **not** implement the founder-approved T-0 §10.3 endpoint-reclaim outcome. T-0 says a
+> suspended/closed tenant's endpoints move to a reserved 8 West house client while preserving
+> origin. T-2 created the `origin_*`/`reclaimed_at` columns for that future path; no house client or
+> reclaim workflow exists, and this slice instead closes with RESTRICT while live devices/users
+> remain. First-client pool onboarding is therefore NO-GO until Frankie either approves building
+> reclaim or explicitly supersedes that ruling with RESTRICT. See
+> [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md) §2.
+
 Already in place before this slice (not rebuilt): the `tenants` registry with its
 `active/suspended/closed` lifecycle (T-2), slug-claim login resolution refusing non-active
 tenants (T-3), enrollment refusing non-active tenants (T-4), svc-channel derivation (T-5), and
 the per-tenant cron loop whose fan-out list skips non-active tenants (Slice B).
 
-## 1. What T-6 adds
+## 1. What the implemented T-6 slice adds
 
 1. **`tenants.php`** (admin-only, follows `policies.php` patterns; in the Admin nav): list with
    per-tenant ownership counts; create (slug immutable, lowercase, validated by
