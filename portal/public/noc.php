@@ -66,11 +66,12 @@ $caps = null;
 try {
     // T-SR: capability coverage must read only this tenant's agents.
     // agents is an inheriting table (R3), not in the closed world, so the predicate is explicit.
-    $capRows = db()->prepare(
+    $capStmt = db()->prepare(
         'SELECT id, os_name, agent_version, capabilities_json FROM agents WHERE is_archived = 0 AND tenant_id = ?'
     );
-    $capRows->execute([tenant_require()]);
-    $caps = noc_capability_snapshot($capRows->fetchAll());
+    $capStmt->execute([tenant_require()]);
+    $capRows = $capStmt->fetchAll();
+    $caps = noc_capability_snapshot($capRows);
 } catch (Throwable $e) { $caps = null; }
 
 // Busiest devices right now: newest CPU/Memory sample per device in the last 15 minutes.
