@@ -661,6 +661,9 @@ suppression, both DEFAULT-OFF and still unconfigured in production), round-7 (PR
 **immutable installer delivery going LIVE** (Mary + Frankie approved; verified by a fresh dogfood
 enrollment — see the 1D row). The wider-rollout gate stays CLOSED — its prerequisites (signing,
 immutable delivery) are now met, but widening rollout remains its own founder decision.
+*(Historical, true as written on 2026-07-19. That founder decision was made on **2026-08-10**: the
+gate is now **OPEN, client-by-client with per-client approval** — see the Authenticode section below
+and [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md) §4.)*
 
 ---
 
@@ -1147,6 +1150,14 @@ timestamped, `SIGN RELEASE OK`, receipts + evidence in the workflow artifact). *
 templates via the Phase 1D immutable path with `require_authenticode=true`,** verified by a fresh
 dogfood enrollment (installed service binary `Valid / CN=8 West Ventures, LLC`, real key, device
 online — see the 1D row). Signing and immutable delivery are necessary, not sufficient: the
-wider-rollout gate stays **CLOSED** pending the §4 founder decisions. See
+wider-rollout gate stays **CLOSED** pending the §4 founder decisions.
+
+> **SUPERSEDED as of 2026-08-10 — the sentence above is preserved as written, and was true when
+> written (2026-07-19).** The gate is now **OPEN**: the Phase 7 T-SR leak drill returned GO, its
+> remediation is deployed, and Frankie opened the gate on 2026-08-10 — **client-by-client, each
+> client separately approved, NOT a blanket unlock.** Signing remains mandatory and still not
+> sufficient. Ruling: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md) §4.
+
+See
 `docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`, `docs/PHASE_SIGNING_SPRINT_PLAN.md`,
 `docs/PHASE_1C_AUTHENTICODE_READINESS.md`, and `docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`.

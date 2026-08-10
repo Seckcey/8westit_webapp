@@ -206,7 +206,12 @@ php portal/tests/tenancy_db_test.php
 
 ---
 
-## 8. Residual accepted risks (to be reviewed by founder)
+## 8. Residual accepted risks — **ACKNOWLEDGED by the founder (Frankie, 2026-08-10)**
+
+> **Status: acknowledged and accepted as known risks.** The founder read these on 2026-08-10 and
+> accepted them, which satisfies the last open condition on the §11 **GO**. They are **accepted, not
+> fixed** — each remains a live design debt to revisit before scaling, and the fixes named below are
+> still the intended fixes. Nothing here was closed by the acknowledgement.
 
 These are not leaks today but are architectural decisions that should be revisited before scaling:
 
@@ -405,10 +410,16 @@ deactivating a client-less key is **containment**, which CLAUDE.md requires to a
 and an orphan key belongs to no tenant — so the *deactivate* path keeps its disjunct while the
 *read* path does not.
 
-**One finding was deliberately scoped OUT.** `enroll-keys.php` gates on `require_login()`, not
-`require_admin()`, so a *tech* can view the page. That is a **within-tenant** hardening question, not
-a cross-tenant leak, and changing it would remove access 8 West techs have in production today.
-Recorded as a founder decision rather than bundled into a tenancy slice.
+**One finding was deliberately scoped OUT, and has since been RULED ON.** `enroll-keys.php` gates on
+`require_login()`, not `require_admin()`, so a *tech* can view the page. That is a **within-tenant**
+hardening question, not a cross-tenant leak, and changing it would remove access 8 West techs have in
+production today.
+
+> **FOUNDER RULING (Frankie, 2026-08-10): `enroll-keys.php` KEEPS `require_login()`.** No change. A
+> technician retaining access to the enrollment-key page is the intended behaviour, not an oversight
+> — record it as a reviewed decision so a future sweep does not "fix" it. The cross-tenant half of
+> this finding (orphan keys exposing `key_value` to every tenant) **was** fixed and is deployed; only
+> the within-tenant access level was in question, and it stands.
 
 ### 11.5 Results — round 2
 
@@ -439,12 +450,18 @@ Recorded as a founder decision rather than bundled into a tenancy slice.
 | `tenancy_*.test.js` and `tenancy_db_test.php` pass | **met** (66/66 and **60/60**) |
 | Findings recorded with residual risks accepted by the founder | recorded here and in §8; **founder acceptance of §8 is still outstanding** |
 
-**GO**, with two things the founder should read before onboarding a second MSP:
+**GO — and as of 2026-08-10 the two outstanding conditions are both CLOSED:**
 
-1. **The §8 residual architectural risks are unchanged** and still want an explicit acknowledgement.
-   They are not leaks; they are blast-radius and semantics decisions.
-2. **The `enroll-keys.php` `require_login()` question** (§11.4) is open — a within-tenant access
-   decision, deliberately not bundled here.
+1. ~~The §8 residual architectural risks want an explicit acknowledgement.~~ **ACKNOWLEDGED** by
+   Frankie, 2026-08-10 (§8). Accepted as known risks, not fixed.
+2. ~~The `enroll-keys.php` `require_login()` question (§11.4) is open.~~ **RULED**: it keeps
+   `require_login()`. No change (§11.4).
+
+**The GO is therefore unconditional**, and on the same date the founder **opened the wider-rollout
+gate** on the strength of it — client-by-client, each client separately approved
+([`security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md) §4).
+What the GO means is bounded by §11.8 below: it says no tenant could read, mutate or enumerate
+another's data across 70 executed probes — it does not say the surfaces §11.8 lists were exercised.
 
 ### 11.7 The honest lesson from this drill
 

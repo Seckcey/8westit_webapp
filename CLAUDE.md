@@ -359,16 +359,27 @@ DB-credential change must be coordinated with Mission Control). Scope, history a
   destination, a missing rollback for a risky runtime deployment, Mission Control boundary risk, endpoint
   fleet expansion, or another genuinely high-impact action.
 
-## The Authenticode wider-rollout gate (blocking)
+## The Authenticode wider-rollout gate — OPEN as of 2026-08-10, client-by-client
 
 **Production signing is LIVE (2026-07-19): the served installer templates and the agent service binary are
 Authenticode-signed** under `CN=8 West Ventures, LLC` (Azure Trusted Signing, HSM-held key), delivered via
-the Phase 1D immutable path — verified end-to-end by a founder dogfood enrollment. **The wider-rollout gate
-nevertheless REMAINS CLOSED: signing is necessary, not sufficient.** Authenticode signing is MANDATORY for
-any wider agent rollout, and the §4 founder decisions in the gate doc are still open. Existing dogfood/canary
-endpoints are the only permitted install base. Requirements, definitions, and the open decisions are in
+the Phase 1D immutable path — verified end-to-end by a founder dogfood enrollment.
+
+**FOUNDER RULING (Frankie, 2026-08-10): the gate is now OPEN — but expansion is CLIENT-BY-CLIENT, and
+each client needs its own explicit approval.** The opening condition (the Phase 7 T-SR adversarial leak
+drills passing) was met: the drill returned GO and its remediation is deployed. **This is not a blanket
+unlock.** Rolling the agent out to a client that Frankie has not specifically approved is still forbidden —
+ask for that client by name; never infer permission from a previous approval, and never read the absence of
+a refusal as an approval. Authenticode signing stays MANDATORY for every release (§3): **signing is
+necessary and still not sufficient.** D8 (signing the PowerShell scripts the agent executes) remains
+deferred. Requirements, the ruling in full, and what it does *not* authorize:
 [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
-Do not widen rollout without a separate, explicit founder (Frankie) decision.
+
+> **Do not "fix" the signing pipeline to match this.** `agent/signing/signing-manifest.json`
+> (`signingPolicy.gateStatus`), `.github/workflows/sign-release.yml` and their guards still assert the gate
+> CLOSED **on purpose**. That is a safety interlock — the guard is named *"no code claims the wider-rollout
+> gate is open"* — keeping the signing machinery from ever being read as rollout authorization. Authorization
+> lives in the gate doc and here; signing only ever certifies that something was signed.
 
 - **Phase 1C shipped signing READINESS, not production signing.** `agent/signing/` implements a fail-closed
   Authenticode pipeline that CI proves with a **disposable self-signed** certificate — no production

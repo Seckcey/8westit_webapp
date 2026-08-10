@@ -198,29 +198,33 @@ Named and accepted when Phase 6 closed on 2026-08-06 — open, not forgotten.
 
 Nothing below is blocked on engineering.
 
-- **The T-SR §8 residual architectural risks need an explicit acknowledgement** before a second real
-  MSP is onboarded. They are **not leaks** — they are blast-radius and semantics decisions, and the
-  drill's GO is recorded as conditional on your reading them: shared built-in `tool_actions` (one
-  tenant's admin toggling a built-in changes it for all), NULL-tenant script-import semantics
-  (reports "updated" while changing nothing), the untenanted RT SQLite cache (a compromised RT box
-  could read cached metrics/job output for every tenant), and the single Safeharbor endpoint/secret.
-  Listed in [`docs/PHASE_7_TSR_DRILL_PLAN.md`](docs/PHASE_7_TSR_DRILL_PLAN.md) §8.
-- **`enroll-keys.php`: `require_login()` or `require_admin()`?** The page manages enrollment keys but
-  gates on login only, so a **tech** can view it. This is a *within-tenant* access question, not a
-  cross-tenant leak (the cross-tenant part — orphan keys exposing `key_value` to every tenant — is
-  fixed), and tightening it would remove access 8 West techs have in production today. Deliberately
-  not bundled into the tenancy slice. Context: drill plan §11.4.
+- **Name the first client for agent rollout.** The gate is now OPEN (below), but expansion is
+  client-by-client: pick the client, and that expansion is approved for that client only.
+- **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads
+  `CLOSED`, which now looks stale — but it was left untouched **on purpose**: the guard around it is
+  named *"no code claims the wider-rollout gate is open"* and is a safety interlock stopping the
+  signing pipeline from ever being read as rollout authorization. The fix is a **rename** to
+  something unambiguous (e.g. `signingIsNotRolloutAuthorization: true`), never a weakening of the
+  negative assertion. Touches `agent/signing/signing-manifest.json`,
+  `.github/workflows/sign-release.yml` and two guards.
 - **Extend the T-SR §5 drill checklist** before the next run. Both drill rounds passed the existing
   checklist while seven real defects sat outside it; the F1–F7 shapes should become permanent probes.
   Engineering can do this unprompted — it is listed here only because it is a judgement about how
   much drill machinery is worth maintaining. Rationale: drill plan §11.7.
 
-- **Wider agent rollout** stays gated CLOSED — **founder-ruled 2026-08-09**: the gate opens only
-  after the T-SR leak drills pass, and then expands client-by-client with per-client founder
-  approval; script signing (gate doc §4 D8) is deferred. Until then, only the existing
-  dogfood/canary endpoints may run the agent — which independently limits multi-tenancy: a second
-  MSP's machines cannot be enrolled regardless. Ruling recorded in
+**Decided 2026-08-10 (Frankie) and cleared from this list:**
+- **Wider agent rollout — THE GATE IS OPEN**, on the strength of the T-SR GO. **Expansion is
+  client-by-client, each client separately approved — this is NOT a blanket unlock.** Authenticode
+  signing stays mandatory for every release, and D8 (script signing) stays deferred. The ruling and
+  an explicit list of what it does *not* authorize:
   [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md) §4.
+- **The T-SR §8 residual architectural risks — ACKNOWLEDGED**, accepted as known risks (not fixed):
+  shared built-in `tool_actions`, NULL-tenant script-import semantics, the untenanted RT SQLite
+  cache, and the single Safeharbor endpoint/secret. Drill plan §8.
+- **`enroll-keys.php` keeps `require_login()`** — no change. A tech retaining access to the page is
+  intended behaviour, recorded so a future sweep does not "fix" it. The cross-tenant half (orphan
+  keys exposing `key_value` to every tenant) was fixed and is deployed. Drill plan §11.4.
+
 
 Decided 2026-08-09 (Frankie) and cleared from this list:
 - The `ENGINE_FROZEN` freeze-of-the-freeze collision — resolved (T-3 record doc §5).
