@@ -150,21 +150,22 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `76eaaac5ebf496c712711fe0a088570ee5e6c291` (PR #301 — the Slice B hotfix: two tolerant
-> tenancy.php requires for the two cron drivers whose require chains never load the seam) advanced
-> production on 2026-08-10 (audit `31347681854` `AUDIT OK`; deploy `31347713629` `DEPLOY OK`;
-> backup `milepost-backup-20260810T014058Z-…VjSnC4`). It follows the same-hour Slice B release
-> `761ec64…` (PR #300 — the cron per-tenant loop; seam ledger CLOSED 0/0; audit `31347177216`,
-> deploy `31347216260`, backup `…nsYUuC`) and the Slice A release `1d0e63e…` (PR #299 — the
-> query-aware-only svc verifier; audit `31346253677`, deploy `31346302057`, backup `…sAqSXT`; a
-> first audit dispatch `31346112264` was correctly REFUSED by the exact-SHA gate on a hand-typed
-> SHA). All three: `migration=none`, `config.php` untouched, no rollback. Verified by execution
-> per release — the Slice A signed probes (path-only 401 / query-aware passes), and post-hotfix
-> all six cron drivers clean against production data with `script_dispatch` firing a real
-> catch-up schedule through the per-tenant loop (job 1164 → agent 4, device_tenant=1, `done`).
-> The ≈11-minute automation_run/script_dispatch fail-closed window between #300 and #301 is
-> recorded honestly in the roadmap's Phase 1E row.
-> **Next `expected_current_sha=76eaaac5ebf496c712711fe0a088570ee5e6c291`.**
+> `1e070757b4e4919c084bbd7ec7f160469f0bd6c2` (PR #302 — the Phase 7 endgame Slice C / T-6
+> tenant-lifecycle release) advanced production on 2026-08-10T02:02Z **with the pinned
+> `phase7_t6_tenant_settings` migration applied by the protected mechanism** (its SIXTH catalog
+> entry): audit `31348605753` `AUDIT OK` (plan-only migration audit included); deploy
+> `31348652834` `DEPLOY OK`; verified logical DB backup
+> `milepost-dbbackup-20260810T020159Z-…sql` (31,419,225 B, SHA-256 `f9a4ff95…`); `MIGRATION
+> APPLIED`, receipt `verification: ok`; receiver backup `…e4oijd`; server-side tooling incl. the
+> new T-6 applier installed beforehand, `.bak-20260810`, byte-identical to the repo. Verified by
+> execution: `tenant_settings` live with the house seed; `mp_alert_recipients()` run against the
+> production DB (tenant 1 config-sourced, tenant 2 in-app-only from the NEW table); `tenants.php`
+> live behind the admin gate; drivers clean; zero refusals/fatals. It follows the same-night
+> Slice B hotfix `76eaaac…` (PR #301), the Slice B release `761ec64…` (PR #300 — seam ledger
+> CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
+> `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
+> REFUSED by the exact-SHA gate on a hand-typed SHA).
+> **Next `expected_current_sha=1e070757b4e4919c084bbd7ec7f160469f0bd6c2`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in
