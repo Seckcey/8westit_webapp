@@ -1,8 +1,11 @@
 # Milepost agent — Authenticode signing (Phase 1C readiness)
 
-This directory is the signing pipeline. **Phase 1C is readiness only: no production certificate exists, no
-production artifact is signed, and the wider-rollout gate stays CLOSED.** A self-signed test certificate
-creates **no public trust** and is **not** production signing.
+This directory is the signing pipeline. **Historical scope:** Phase 1C originally delivered readiness only.
+**Current posture:** production signing has been live since 2026-07-19 through the protected manual
+Artifact Signing workflow, while ordinary CI still uses only a disposable self-signed certificate. CI test
+signing creates **no public trust** and is not production signing. The wider-rollout gate is **OPEN
+client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
+client, and a successful signing run never authorizes rollout.
 
 ## Files
 
@@ -23,7 +26,8 @@ creates **no public trust** and is **not** production signing.
 - **Truthful receipts (M4).** `Production` requires `-ReceiptPath`; the receipt's timestamp is the **actual parsed TSA time** from verification (never `Get-Date`), and a required-but-unparseable timestamp **fails closed**.
 
 Full design: [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../../docs/PHASE_1C_AUTHENTICODE_READINESS.md).
-Requirements and the closed gate: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](../../docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
+Requirements and the current client-by-client ruling:
+[`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](../../docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
 
 ## Modes (`Invoke-MilepostAuthenticode.ps1`)
 
@@ -39,10 +43,11 @@ Requirements and the closed gate: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GAT
 - **CertificateStore** — a cert in the Windows store, selected by **exact thumbprint** (includes a
   hardware-token cert). Requires Code Signing EKU + private key + in-date; unambiguous. **No PFX path, no
   password, no key export.**
-- **ArtifactSigning** — Microsoft Artifact Signing (formerly *Trusted Signing*). Phase 1C builds the
-  SignTool `/dlib /dmdf` **argument plan only** — no Azure resource, no auth, no OIDC. Its metadata JSON
-  holds only `Endpoint` / `CodeSigningAccountName` / `CertificateProfileName` / `CorrelationId` and **must
-  contain no credentials.** Production `ArtifactSigning` is refused in Phase 1C.
+- **ArtifactSigning** — Microsoft Artifact Signing (formerly *Trusted Signing*). Historical Phase 1C
+  built the SignTool `/dlib /dmdf` argument plan only; the approved 2026-07-19 signing sprint added the
+  fail-closed Production execution used by the protected workflow. Its metadata JSON holds only
+  `Endpoint` / `CodeSigningAccountName` / `CertificateProfileName` / `CorrelationId` and **must contain
+  no credentials**; authentication stays outside the repository.
 
 ## Phase 1D — policy manifest vs release evidence
 
@@ -53,7 +58,8 @@ only to *authorize* a variant's filename as a first-party installer. The runtime
 signing/release process) that carries per-variant filename + byte size + SHA-256 + signature evidence; the
 delivery endpoints verify the actual installer against that record and stream it **byte-for-byte unchanged**.
 `Test-AuthenticodeReadiness.ps1` emits + validates that evidence record's exact schema in CI. Production
-still delivers in **legacy** mode, no production certificate exists, and the wider-rollout gate stays CLOSED.
+delivers through the **immutable** mode with signed artifacts; `legacy` remains the code-default rollback.
+The wider-rollout gate is open client-by-client, but signing/evidence never grants a client approval.
 See [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](../../docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
 
 ## Immutable-MSI rule (non-negotiable)

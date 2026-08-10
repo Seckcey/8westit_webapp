@@ -48,6 +48,16 @@ function t(string $name, bool $cond): void
     else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
+// Exercise the authenticated-session boundary before any test output is emitted (session headers are
+// still available). A malformed explicit mode must destroy the uid before the refusal escapes.
+session_start_secure();
+$_SESSION['uid'] = 777;
+$CONFIG['tenancy'] = ['mode' => 'sideways'];
+$rehydrateModeRefused = false;
+try { current_user(); } catch (TenantModeInvalid $e) { $rehydrateModeRefused = true; }
+$rehydrateUidCleared = !isset($_SESSION['uid']);
+unset($CONFIG['tenancy']);
+
 /* ── A. Canonical mapping: users.email beats the local-part username row. ───────────────────── */
 $seckcey = ['id' => 1, 'username' => 'seckcey', 'email' => 'frankie@8westit.com', 'is_active' => 1];
 $frankie = ['id' => 5, 'username' => 'frankie', 'email' => '',                      'is_active' => 1];
@@ -62,6 +72,8 @@ t('A4: same row on both paths passes through unchanged',
     suite_sso_pick_user($seckcey, $seckcey) === $seckcey);
 t('A5: email match survives even when the local-part row is a stranger',
     suite_sso_pick_user($seckcey, ['id' => 99, 'username' => 'frankie', 'is_active' => 0]) === $seckcey);
+t('A6: malformed mode destroys an existing authenticated uid before session rehydrate',
+    $rehydrateModeRefused && $rehydrateUidCleared);
 
 /* ── B. suite_jwt_verify: HS256 round-trip + every rejection path. ──────────────────────────── */
 $secret = 'EXAMPLE_SSO_SIGNING_KEY';
@@ -100,6 +112,24 @@ t('B7: missing email rejected',
     suite_jwt_verify($makeToken(['iss' => $iss, 'sub' => '1', 'exp' => time() + 60], $secret), $secret, $iss) === null);
 t('B8: garbage rejected', suite_jwt_verify('not-a-jwt', $secret, $iss) === null);
 t('B9: two-part token rejected', suite_jwt_verify('aaa.bbb', $secret, $iss) === null);
+
+// A verified suite token reaches the same mode/schema assertion before any resolver, provision, or
+// session mutation. Keep a sentinel in the session to make the no-mutation assertion discriminating.
+$CONFIG['tenancy'] = ['mode' => 'sideways'];
+$CONFIG['suite_sso'] = [
+    'enabled' => true,
+    'cookie_name' => 'ewid_test',
+    'sso_secret' => $secret,
+    'issuer' => $iss,
+    'mfa_policy_mode' => 'off',
+];
+$_COOKIE['ewid_test'] = $makeToken($goodClaims, $secret);
+$_SESSION = ['sentinel' => 'unchanged'];
+$ssoModeRefused = false;
+try { suite_sso_attempt(); } catch (TenantModeInvalid $e) { $ssoModeRefused = true; }
+t('B10: malformed mode refuses valid-claim SSO before authenticated session mutation',
+    $ssoModeRefused && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid']));
+unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
 
 /* ── C. b64url helper. ──────────────────────────────────────────────────────────────────────── */
 t('C1: b64url decode round-trips URL-safe alphabet', suite_jwt_b64url_decode($b64('hello?/+/world')) === 'hello?/+/world');

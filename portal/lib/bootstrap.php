@@ -11,11 +11,39 @@ mb_internal_encoding('UTF-8');
 define('APP_ROOT', dirname(__DIR__));
 
 $configPath = APP_ROOT . '/config/config.php';
+$preflightBootstrap = defined('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG')
+    && MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG === true;
 if (!is_file($configPath)) {
     http_response_code(500);
+    // Owner-run preflights need a catchable, non-zero failure if the config disappears between their
+    // readability check and this include. Browser behavior stays byte-for-byte unchanged.
+    if ($preflightBootstrap) {
+        throw new RuntimeException('configuration unavailable');
+    }
     exit('Configuration missing. Copy config/config.sample.php to config/config.php.');
 }
-$CONFIG = require $configPath;
+if ($preflightBootstrap) {
+    // Close the remaining check/include race without leaking an absolute path or parser detail. A
+    // concurrent disappearance, unreadable file, parse error, or non-array config becomes the same
+    // fixed catchable refusal. Buffering also prevents a partially replaced/plaintext file from
+    // echoing its contents before it is rejected. Normal browser bootstrap keeps its old behavior.
+    $bufferLevel = ob_get_level();
+    ob_start();
+    try {
+        $loadedConfig = @include $configPath;
+        $configOutput = (string)ob_get_contents();
+    } catch (Throwable $e) {
+        while (ob_get_level() > $bufferLevel) @ob_end_clean();
+        throw new RuntimeException('configuration unavailable');
+    }
+    while (ob_get_level() > $bufferLevel) @ob_end_clean();
+    if (!is_array($loadedConfig) || $configOutput !== '') {
+        throw new RuntimeException('configuration unavailable');
+    }
+    $CONFIG = $loadedConfig;
+} else {
+    $CONFIG = require $configPath;
+}
 
 /** Open a shared PDO connection. */
 function db(): PDO

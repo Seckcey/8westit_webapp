@@ -617,6 +617,10 @@ test("the only database service is the tenancy job's digest-pinned, secret-free 
     'the DB job must reference no secret — its throwaway root password is deliberately a public literal');
   assert.match(dbJob, /php\s+portal\/tests\/tenancy_db_test\.php/,
     'the DB job must actually run the two-tenant suite — a service container with no consumer is pure surface');
+  assert.match(dbJob, /MILEPOST_TEST_DB_ALLOW_DROP:\s*['"]YES['"]/,
+    'the destructive scratch-DB suite must receive its explicit drop opt-in');
+  assert.match(CODE, /php\s+portal\/tests\/tenancy_pool_preflight_test\.php/,
+    'CI must run the pool preflight decision suite — an owner-run gate without tested decisions is not a gate');
 
   const outside = CODE.replace(dbJob, '\n');
   assert.ok(

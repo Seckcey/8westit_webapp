@@ -112,20 +112,27 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 
 ### D. Build & deploy the agent (this Windows machine)
 
-> ⚠️ **The wider-rollout gate is CLOSED even though production signing is live.** Since 2026-07-19 the
-> served installer templates and the agent service binary are Authenticode-signed (`CN=8 West Ventures,
-> LLC`) and delivered via the immutable path — but **signing is necessary, not sufficient**: any wider
-> 8 West rollout or additional client-endpoint onboarding still requires the founders' separate
-> go-decision. Existing, explicitly controlled internal **dogfood / canary** endpoints remain the only
-> permitted install base.
+> ⚠️ **The wider-rollout gate is OPEN client-by-client, not fleet-wide.** Since 2026-07-19 the served
+> installer templates and agent service binary have been Authenticode-signed
+> (`CN=8 West Ventures, LLC`) and delivered through the immutable path. Since Frankie's 2026-08-10
+> ruling, expansion is permitted only for a client Frankie names and explicitly approves. Approval for
+> one client grants nothing for another; signing remains necessary and never authorizes distribution.
 >
 > This gate applies **even though the agent SHA-256-verifies its downloads.** Hash pinning proves a file was
 > not altered in transit; **Authenticode proves who published it.** They are not substitutes, and passing one
 > does not satisfy the other.
 >
-> The steps below are **build documentation, not authorization to distribute.** Requirements, definitions,
-> and the open decisions: [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
-> Widening rollout needs Mary + Frankie approval **and** signing.
+> The steps below are **build documentation, not authorization to distribute.** Requirements and the
+> client-by-client ruling:
+> [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
+> Each named client needs Frankie's approval **and** a compliant signed release.
+>
+> **Multi-tenancy is a separate gate.** The Phase 7 code and T-SR remediation are deployed, but
+> production remains one tenant in `tenancy.mode = 'single'`. Stage A is a separately approved
+> house-only pool activation. Stage B is the first client and remains NO-GO pending the T-0
+> reclaim-versus-T-6 RESTRICT decision and per-tenant cron failure isolation. Its default-off
+> admission gate authorizes one exact slug; once opened, reverting to `single` is forbidden. See
+> [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 1. Install the **.NET SDK** and **WiX Toolset v3** (see top of `agent/build-agent.ps1`).
 2. In the portal: **Agents & Keys → Generate** an enrollment key.
@@ -168,11 +175,11 @@ certificate, nothing published), proves that byte-patching a signed MSI breaks i
 Pester tests for the immutable installer bootstrap. A final `ci-gate` job fails unless every one of them
 succeeded.
 
-**Immutable enrollment delivery (Phase 1D)** adds an optional installation path that delivers the agent MSI
-**byte-for-byte unmodified** (signed-artifact compatible): a deployment-share token → a short-lived install
-ticket → a verbatim artifact stream → `msiexec ENROLLKEY=<key> PORTAL=<url>`. It ships **default-off**;
-production stays in the legacy byte-patch mode, no production certificate exists, and the Authenticode
-wider-rollout gate remains closed. Details:
+**Immutable enrollment delivery (Phase 1D)** supplies the production installation path that delivers the
+agent MSI **byte-for-byte unmodified**: a deployment-share token → a short-lived install ticket → a
+verbatim artifact stream → `msiexec ENROLLKEY=<key> PORTAL=<url>`. The code default remains `legacy` as
+the documented rollback, but production flipped to `immutable` with a real certificate and signed
+artifacts on 2026-07-19. The Authenticode gate is now open client-by-client under the ruling above. Details:
 **[`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md)**.
 
 **CI is test-only.** It references no repository or environment secret, runs only on GitHub-hosted runners

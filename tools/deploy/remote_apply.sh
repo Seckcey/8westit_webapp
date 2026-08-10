@@ -112,11 +112,6 @@ META_OUT="$("$MP_PHP" "$HERE/validate_release_metadata.php" "$META" "$CHANGED_N"
 TGT_SHA="${META_OUT%% *}"; CUR_SHA="${META_OUT##* }"
 mp_require_sha "$TGT_SHA"; mp_require_sha "$CUR_SHA"
 
-# config.php must exist but is never read/printed — only its sha256 is observed.
-[[ -f "$CONFIG_PHP" ]] || mp_die "production config.php not found (expected at $CONFIG_PHP)"
-[[ -L "$CONFIG_PHP" ]] && mp_die "config.php is a symlink; refusing"
-CONFIG_SHA_BEFORE="$(mp_sha256 "$CONFIG_PHP")"
-
 # --- C13: compare the deployable live tree against the baseline manifest, enumerating symlinks/special --
 # Sets MP_DISC (count) and returns 0 — the count is NEVER encoded in an exit status (>255 would wrap).
 compare_baseline_to_live() {
@@ -156,11 +151,24 @@ compare_baseline_to_live() {
 acquire_lock() { LOCK_TOKEN="$(mp_lock_acquire "$MP_LOCK_FILE")"; LOCK_HELD=1; }
 release_lock() { [[ "${LOCK_HELD:-0}" == "1" ]] && mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"; LOCK_HELD=0; return 0; }
 
+# config.php is never read or printed — only its sha256 is observed. The snapshot MUST happen while
+# this process owns the same server-side lock used by every approved config release. Taking it before
+# the lock leaves a race where a config flip can land between the snapshot and deploy, after which a
+# failed code deploy can restore the tree but cannot restore config.php.
+CONFIG_SHA_BEFORE=""
+snapshot_config_under_lock() {
+  [[ "${LOCK_HELD:-0}" == "1" ]] || mp_die "internal error: config snapshot requires the deployment lock"
+  [[ -f "$CONFIG_PHP" ]] || mp_die "production config.php not found (expected at $CONFIG_PHP)"
+  [[ -L "$CONFIG_PHP" ]] && mp_die "config.php is a symlink; refusing"
+  CONFIG_SHA_BEFORE="$(mp_sha256 "$CONFIG_PHP")"
+}
+
 # =========================== AUDIT (read-only) ====================================================
 if [[ "$MODE" == "audit" ]]; then
   mp_log "AUDIT target=$TGT_SHA expected_current=$CUR_SHA portal=$MP_PORTAL_ROOT"
   for t in tar "$MP_PHP"; do command -v "$t" >/dev/null 2>&1 || mp_die "required tool missing: $t"; done
   acquire_lock
+  snapshot_config_under_lock
   compare_baseline_to_live
   DISC=$MP_DISC
   mp_log "config.php present; sha256=$CONFIG_SHA_BEFORE; untouched=true"
@@ -189,6 +197,7 @@ if [[ "$MODE" == "adopt" ]]; then
   [[ "$TGT_SHA" == "$CUR_SHA" ]] \
     || mp_die "adopt refused: target ($TGT_SHA) != expected_current ($CUR_SHA). Adoption is state-only — build a no-op release where target == expected_current."
   acquire_lock
+  snapshot_config_under_lock
   if [[ -e "$MP_STATE_FILE" || -L "$MP_STATE_FILE" ]]; then
     EXISTING_STATE="$(mp_read_state_file "$MP_STATE_FILE" 2>/dev/null || echo '<unreadable>')"
     release_lock
@@ -249,6 +258,7 @@ done < "$CHANGED"
 
 # C3 step 2: acquire the exclusive lock BEFORE the state/baseline gate (race-free).
 acquire_lock
+snapshot_config_under_lock
 
 # rollback / abort machinery (defined before the trap; used only once DEPLOY_STARTED=1) --------------
 BACKUP_DIR=""; CREATED_LIST=""; STATE_EXISTED=0

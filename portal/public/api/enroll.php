@@ -23,6 +23,15 @@ const ENROLL_FAIL_MAX = 10;
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 
+// Enrollment rotates or creates an agent credential. Refuse before even the throttle/audit lookup
+// if the configured mode cannot safely represent the live registry, so no token or fleet row can be
+// mutated under an ambiguous tenant model.
+try {
+    tenant_mode();
+} catch (TenantModeInvalid $e) {
+    json_err('Enrollment unavailable', 503);
+}
+
 $in = read_json_body();
 $key      = trim((string)($in['enrollment_key'] ?? ''));
 $uid      = trim((string)($in['agent_uid'] ?? ''));

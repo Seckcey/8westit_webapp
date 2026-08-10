@@ -509,6 +509,14 @@ case "$SCEN" in
     [ "$csum_before" = "$csum_after" ] || fail "config.php was modified"
     pass ;;
 
+  config_missing_releases_lock)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    rm -f "$LIVE/config/config.php"
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" && fail "audit accepted a missing config"
+    echo "$out" | grep -qi "config.php.*not found" || fail "missing-config refusal was not reported: $out"
+    [ ! -e "$BACKUP/.mp-deploy.lock" ] || fail "missing-config refusal left the deployment lock behind"
+    pass ;;
+
   rollback_on_failure)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
     printf '%s\n' "$C0" > "$STATE"

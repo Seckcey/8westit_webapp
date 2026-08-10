@@ -422,6 +422,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/tenancy_test.php
+          php portal/tests/tenancy_pool_preflight_test.php
 
       # Phase 8.1 svc emission: payload contract, signing, backoff, and the outbox enqueue/drain
       # against in-memory SQLite. WIRED 2026-08-09 (Phase 7 Slice B) because this suite was an
@@ -499,6 +500,7 @@ jobs:
           MILEPOST_TEST_DB_USER: root
           MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
           MILEPOST_TEST_DB_NAME: milepost_t7_test
+          MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
         run: |
           set -euo pipefail
           php portal/tests/tenancy_db_test.php

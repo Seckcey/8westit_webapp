@@ -202,16 +202,20 @@ and `agent-template-lite.msi`.
   identifiers against the MySQL 8.0 reserved-word list (window-function words especially — `last_value` bit us).
   Name an FK-child migration so it **sorts after** its parent table's migration.
   Write migrations with block `/* */` comments so a phpMyAdmin paste can't break on lost newlines.
-- **Single-tenant portal:** every logged-in user is 8 West staff (`admin` or `tech`) and may view any
-  non-archived agent. There is intentionally **no per-client scoping** on agent views — don't add it.
-- **Tenancy-readiness rule (founder ruling T3, 2026-08-05 — see
-  [`docs/STAGE_B_TENANCY_DECISION_BRIEF.md`](docs/STAGE_B_TENANCY_DECISION_BRIEF.md)):** Milepost
-  stays single-tenant today (the rule above is unchanged), but multi-MSP tenancy (row-level pool)
-  is the ruled Stage B destination. Every **new** table, feature, or config surface must be
-  designed so a later `tenant_id` is **additive, never restructuring**: no new global singletons,
-  no cross-client aggregation without a scoping seam, no new assumption baked in that exactly one
-  tenant exists. This adds a design-review question to new work; it does **not** authorize building
-  tenancy now (that waits for the T2 trigger recorded in the brief).
+- **Tenancy boundary:** `single` is the legacy house-only mode: every logged-in user is 8 West staff
+  (`admin` or `tech`) and may view any non-archived house agent, with no client acting as a security
+  boundary inside tenant 1. `pool` is the implemented multi-MSP mode: each technician belongs to one
+  tenant and every read/write must carry that tenant boundary; Milepost still has no customer login.
+  Never add client-only filtering as a substitute for tenant isolation.
+- **Pool activation is a separate release, not a code-deploy side effect.** Stage A activates `pool`
+  with house data only; Stage B admits the first specifically approved client only after its two NO-GO
+  blockers close through the default-off, exact-slug `tenancy.admission` gate. Once that gate is opened,
+  reverting to `single` is forbidden even if no new row is yet visible. Follow
+  [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md); never infer
+  activation authority from green CI, deployed tenancy code, the Authenticode gate, or a prior client.
+- **Every new table, feature, or config surface must remain tenant-safe:** no new global singleton for
+  tenant-owned state, no cross-tenant aggregation without an explicit scoped seam, and no assumption
+  that exactly one tenant exists. Shared catalogue/platform rows must be deliberate and documented.
 - **The RT backend has no database.** Live data reaches MySQL only through the throttled, batched,
   HMAC-signed `POST /api/svc/metrics_snapshot.php`. Keep that pattern.
 - **The portal + MySQL are the single source of truth.** `jobs.id` is the canonical, portal-minted
@@ -381,24 +385,42 @@ deferred. Requirements, the ruling in full, and what it does *not* authorize:
 > gate is open"* — keeping the signing machinery from ever being read as rollout authorization. Authorization
 > lives in the gate doc and here; signing only ever certifies that something was signed.
 
-- **Phase 1C shipped signing READINESS, not production signing.** `agent/signing/` implements a fail-closed
-  Authenticode pipeline that CI proves with a **disposable self-signed** certificate — no production
-  certificate, no secrets, nothing published. See
-  [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](docs/PHASE_1C_AUTHENTICODE_READINESS.md). **The gate is still
-  CLOSED.** A signed MSI is **immutable** — `download.php`'s `ENROLLKEY` byte-patch would break the
-  signature, so signed installers must deliver the key via the existing `msiexec ENROLLKEY=<key>` property.
-  A third-party binary (RustDesk) is **never** re-signed by 8 West IT. **CI test signing is not production
-  signing**, and a self-signed test cert creates no public trust. Two things still block wider rollout:
-  procuring a real certificate (Artifact Signing recommended) and the **enrollment-delivery migration** off
-  the byte-patched path — each its own approval-gated sprint.
+- **Phase 1C's original slice was signing READINESS; that is historical scope, not current posture.**
+  `agent/signing/` implements the fail-closed Authenticode pipeline, and ordinary CI still proves it only
+  with a **disposable self-signed** certificate — no production credential, secret or published artifact is
+  exposed to CI. Production signing subsequently went LIVE through the separate protected signing workflow
+  on 2026-07-19 under `CN=8 West Ventures, LLC`. A signed MSI is **immutable** — `download.php`'s
+  `ENROLLKEY` byte-patch would break the signature, so signed installers deliver the key through
+  `msiexec ENROLLKEY=<key>`. RustDesk is third-party and is **never** re-signed by 8 West. See
+  [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](docs/PHASE_1C_AUTHENTICODE_READINESS.md).
 
-- **Phase 1D implemented the enrollment-delivery migration behind a DEFAULT-OFF switch.** The immutable
-  path (`installer_delivery.mode = 'immutable'`) delivers a **byte-for-byte unmodified** MSI via a signed
+- **Phase 1D's original DEFAULT-OFF implementation is now active in production.** The immutable path
+  (`installer_delivery.mode = 'immutable'`) delivers a **byte-for-byte unmodified** MSI via a signed
   deployment-share token → short-lived install ticket → verbatim artifact stream →
-  `msiexec ENROLLKEY=<key> PORTAL=<url>`; the raw enrollment key never appears in a URL, the generated
-  `.cmd`, HTML/JS, logs, or audit details. `legacy` remains the CODE default and the documented rollback
-  path; **production was flipped to `immutable` on 2026-07-19 with Mary + Frankie approval** (signed
-  templates + evidence placed in the trusted installers directory; verified by a fresh dogfood enrollment —
-  status and evidence live in the roadmap). **The wider-rollout gate remains CLOSED.** Token logic lives only
-  in `portal/lib/installer_delivery.php`. See
+  `msiexec ENROLLKEY=<key> PORTAL=<url>`; the raw enrollment key never appears in a URL, generated `.cmd`,
+  HTML/JS, logs or audit details. Production flipped to `immutable` on 2026-07-19 and a fresh dogfood
+  enrollment proved the signed installed binary. `legacy` remains the CODE default and documented rollback
+  path, not the current production mode. The wider-rollout gate is **OPEN client-by-client only** under the
+  ruling above. Token logic lives only in `portal/lib/installer_delivery.php`. See
   [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
+
+## Phase 7 pool activation — engineering-ready, not live
+
+Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, lifecycle surface, explicit SQL
+predicates and T-SR remediation are deployed, and the disposable two-tenant drill is GO. **Production still
+runs one tenant in `tenancy.mode = 'single'`.** No code deploy, green CI run or open Authenticode gate flips
+that setting. Pool activation is a separately approved production config release governed by
+[`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
+
+- **Stage A is house-only activation.** Flip and accept pool mode while no non-house data exists. A config
+  rollback to `single` is permitted only while tenant admission has never opened, the live invariant
+  remains exactly one tenant, and every tenant-owned row/device resolves to tenant 1.
+- **Stage B is the first named client. It is NO-GO until two gaps close.** Frankie must decide whether the
+  T-0 house-client reclaim ruling is implemented or explicitly superseded by T-6's current
+  close-with-RESTRICT behavior; and per-tenant cron failure isolation must prevent one tenant-local fault
+  from starving later tenants. The Authenticode gate independently requires Frankie to approve that exact
+  client. Approval for one client grants nothing for another.
+- **After any non-house tenant data exists, reverting to `single` is forbidden.** Single mode deliberately
+  treats every device as tenant 1 for legacy compatibility, tolerates claim-less service traffic and ignores
+  tenant suspension on that channel. Recovery must keep `pool` and fail closed or restore known pool-safe
+  application code; it must never collapse ownership by changing the mode back to `single`.
