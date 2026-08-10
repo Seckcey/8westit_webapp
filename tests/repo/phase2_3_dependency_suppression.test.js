@@ -61,7 +61,9 @@ test('the DB glue fails toward DELIVERY on every error', () => {
   const start = ALERTS.indexOf('function alert_dependency_suppression(');
   assert.ok(start >= 0, 'alert_dependency_suppression() must exist in lib/alerts.php');
   const body = ALERTS.slice(start, ALERTS.indexOf('function ', start + 10));
-  assert.match(body, /catch \(Throwable \$e\) \{\s*\n\s*return \$cache\[\$agentId\] = \$no;/,
+  // The memo key is (effective tenant, agent) since Phase 7 Slice B — $ck, not $agentId. The
+  // property pinned here is unchanged: any Throwable resolves to NO suppression.
+  assert.match(body, /catch \(Throwable \$e\) \{\s*\n\s*return \$cache\[\$ck\] = \$no;/,
     'any Throwable must resolve to NO suppression (fail toward delivery, never toward silence)');
   assert.match(body, /mp_alert_dependency_decide\(/, 'the glue must route through the pure decision');
   assert.match(body, /rule_key='offline' AND status IN\('open','acked'\)/,

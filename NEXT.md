@@ -44,12 +44,15 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 | T-6 tenant lifecycle + billing | not started — planned in [`docs/PHASE_7_ENDGAME_PLAN.md`](docs/PHASE_7_ENDGAME_PLAN.md) (Slice C; billing deliberately deferred) |
 | T-SR security review + leak drills | not started, blocks any second real MSP — planned as the endgame plan's Slice D (ultracode session after A–C deploy) |
 
-**11 files remain on the migration ledger** (`tests/repo/tenancy_seam.test.js`, 54 raw calls after
-T-5 routed the two outbox INSERTs through the seam): the four cron drivers and the seven libraries
-cron shares — every remaining entry is blocked on the cron per-tenant loop (blocker 2 below), and
-nothing else. The write-guard ledger (`tests/repo/tenancy_write_scoping.test.js`) is **CLOSED at
-0 files / 0 INSERTs** — every INSERT against a tenant-scoped table names its tenant, and a new
-unstamped one fails the build outright.
+**BOTH tenancy ledgers are CLOSED.** The seam ledger (`tests/repo/tenancy_seam.test.js`) reached
+**0 files / 0 raw calls** with the endgame Slice B (2026-08-09): the cron per-tenant loop landed —
+six drivers iterate `mp_active_tenants()` inside `tenant_scope()`, driving reads are
+tenant-bounded, the five per-request caches are keyed by (tenant, agent), and recipients resolve
+per tenant (house tenant = config, byte-identical; others = `tenant_settings`, in-app-only until
+T-6 stores addresses). Suspension semantics pinned: a non-active tenant gets NO cron work. Record:
+[`docs/PHASE_7_SLICE_B_CRON_TENANT_LOOP.md`](docs/PHASE_7_SLICE_B_CRON_TENANT_LOOP.md). The
+write-guard ledger (`tests/repo/tenancy_write_scoping.test.js`) has been **CLOSED at 0 files /
+0 INSERTs** since T-5. A new raw scoped call or unstamped scoped INSERT anywhere fails the build.
 
 > **Device-ownership hardening landed 2026-08-09 (founder-approved).** Ten operator-facing pages
 > decided entitlement on *"does this device exist"* rather than *"is this device mine"*, taking the
@@ -78,15 +81,11 @@ unstamped one fails the build outright.
 > from logged-in pages. Their 20 calls needed no schema and no binding. Ledger: **26/96 → 16/76**.
 > **T-2 removes none of the remaining 16** — nothing left on it is blocked by a missing column.
 
-**One specific thing must happen before the REMAINING libraries migrate** (blocker 1 — the
-re-throws — was cleared by T-3; blocker 3 — the service-channel tenant claim — was **cleared by
-T-5 on 2026-08-09**, whose stamps deliberately do NOT depend on the loop below: they derive from
-data lineage, which is correct from every caller):
-1. The cron per-tenant loop cannot land as designed: cron's driving reads are unscoped, so binding
-   narrows nothing while stamping every scoped write with the bound tenant. Alert recipients also
-   come from global config, and four cached statics would serve one tenant's answer to the next.
-   **Worse than recorded:** a `global`-scope automation matches ANY agent, so under the loop one
-   tenant's automation would create a real SYSTEM-privilege job on another tenant's device.
+**All three blockers are cleared** (blocker 1 — the re-throws — by T-3; blocker 3 — the
+service-channel tenant claim — by T-5; blocker 2 — the cron per-tenant loop — by the endgame
+Slice B on 2026-08-09, which closed the `global`-scope hazard structurally: matching runs inside
+the per-tenant scope over tenant-bounded reads, so one tenant's automation can never see another
+tenant's alert or device. The T-SR drill still proves it adversarially before any second MSP).
 
 (Resolved 2026-08-09: the T-5 §8 founder question on `job_create.php` / `agent_policy.php` was
 decided — **retire both** — and executed the same day: both caller-less endpoints are deleted,

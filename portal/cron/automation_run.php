@@ -38,15 +38,25 @@ $hadError = false;
 try {
     $pdo   = db();
     $nowTs = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
-    $autos = $pdo->query('SELECT * FROM automations WHERE is_enabled=1')->fetchAll();
+    // Phase 7 / Slice B: the engine runs once per ACTIVE tenant, bound via tenant_scope(). BOTH
+    // driving reads are bounded to that tenant — the automations list by its own tenant_id, the
+    // alert candidates by the device owner (agents.tenant_id, ruling R3) — so a `global`-scope
+    // automation matches all of ITS tenant's agents and can never see another tenant's alert (the
+    // worse-than-recorded hazard the endgame plan names: a cross-tenant match here would mint a
+    // real SYSTEM-privilege job on another tenant's device). One active tenant = today's rows.
+    foreach (mp_active_tenants($pdo) as $mpTenantId) {
+    tenant_scope($mpTenantId, function () use ($pdo, $nowTs, $bump): void {
+    $autos = tenant_query($pdo, 'SELECT * FROM automations WHERE is_enabled=1 AND tenant_id = ?', [tenant_require()])->fetchAll();
     // ALL currently-open alerts on NON-archived agents — no age window; uq_autorun prevents re-firing, and a
     // chronically-open alert must still trigger. Archived devices are excluded so a decommissioned endpoint
     // never gets a self-heal job. (Cheap candidate list; the automation is re-fetched and LOCKED per fire.)
-    $alerts = $pdo->query(
+    $alertsSt = $pdo->prepare(
         "SELECT a.id, a.agent_id, a.rule_key, a.severity
            FROM alerts a JOIN agents ag ON ag.id = a.agent_id
-          WHERE a.status='open' AND ag.is_archived=0"
-    )->fetchAll();
+          WHERE a.status='open' AND ag.is_archived=0 AND ag.tenant_id = ?"
+    );
+    $alertsSt->execute([tenant_require()]);
+    $alerts = $alertsSt->fetchAll();
 
     foreach ($autos as $listAuto) {
         $aid          = (int)$listAuto['id'];
@@ -74,8 +84,10 @@ try {
                 // open, and its agent still non-archived, then match + target the CURRENT row. A plain
                 // (non-locking) read — alerts sit OUTSIDE the deterministic subject/script lock order, so
                 // locking them here would risk a deadlock; the uq_autorun reservation still guarantees fire-once.
-                $alSt = $pdo->prepare("SELECT a.id, a.agent_id, a.rule_key, a.severity FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id=? AND a.status='open' AND ag.is_archived=0");
-                $alSt->execute([(int)$al['id']]);
+                // Slice B: the re-read also re-asserts the device owner, so a device reassigned to another
+                // tenant between list and fire can no longer be targeted.
+                $alSt = $pdo->prepare("SELECT a.id, a.agent_id, a.rule_key, a.severity FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id=? AND a.status='open' AND ag.is_archived=0 AND ag.tenant_id=?");
+                $alSt->execute([(int)$al['id'], tenant_require()]);
                 $al = $alSt->fetch();
                 if (!$al)                          return ['ok' => false, 'reason' => 'skipped'];             // closed/gone alert or archived agent
                 if (!automation_matches($a, $al))  return ['ok' => false, 'reason' => 'skipped'];             // no longer matches (edited)
@@ -115,6 +127,8 @@ try {
             $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
         }
     }
+    });   // end tenant_scope
+    }     // end per-tenant loop
 } catch (Throwable $e) {
     $bump('internal_error');   // safe aggregate only — no driver/PDO message or stack trace is ever printed
     $hadError = true;

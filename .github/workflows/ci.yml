@@ -423,6 +423,17 @@ jobs:
           set -euo pipefail
           php portal/tests/tenancy_test.php
 
+      # Phase 8.1 svc emission: payload contract, signing, backoff, and the outbox enqueue/drain
+      # against in-memory SQLite. WIRED 2026-08-09 (Phase 7 Slice B) because this suite was an
+      # ORPHAN — never named in ci.yml — and T-5's tenant-stamped enqueue had already silently
+      # broken its fixtures, which nothing noticed: the same lesson as the LAN suites above. The
+      # slice that bounded the drain per tenant repaired the fixtures and wired it in.
+      - name: Run svc emission tests (PHP, SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/svc_notify_test.php
+
       - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
         shell: bash
         run: |

@@ -49,6 +49,12 @@ if (!function_exists('mb_strtolower')) { function mb_strtolower($s, $enc = null)
 
 require_once __DIR__ . '/../lib/svc_notify.php';
 
+/* Phase 7 / Slice B: the enqueue join and the outbox drain run through the tenancy seam, and the
+   drain's driving read is bounded to the bound tenant — this suite therefore binds tenant 1,
+   exactly as every production caller does (the svc ingest path binds the device's tenant; the
+   cron loop binds the tenant it is visiting). */
+tenant_bind(MP_SINGLE_TENANT_ID);
+
 $PASS = 0; $FAIL = 0; $SKIP = 0;
 function t(string $name, bool $cond): void
 {
@@ -153,18 +159,22 @@ if ($dsn === null) {
             exit(1);
         }
         $pdo->exec($m[0]);
+        // The lifted DDL predates T-2; production gained svc_outbox.tenant_id there (NOT NULL
+        // DEFAULT 1), and T-5's enqueue names it. Mirror the live shape.
+        $pdo->exec('ALTER TABLE svc_outbox ADD COLUMN tenant_id INT NOT NULL DEFAULT 1');
         $pdo->exec('CREATE TABLE clients (id INT PRIMARY KEY, name VARCHAR(128)) ENGINE=InnoDB');
-        $pdo->exec('CREATE TABLE agents (id INT PRIMARY KEY, client_id INT, hostname VARCHAR(128), display_name VARCHAR(128)) ENGINE=InnoDB');
+        $pdo->exec('CREATE TABLE agents (id INT PRIMARY KEY, client_id INT, hostname VARCHAR(128), display_name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB');
         $pdo->exec("CREATE TABLE alerts (id BIGINT PRIMARY KEY, agent_id INT, rule_key VARCHAR(80), metric_key VARCHAR(40),
                         `instance` VARCHAR(64), severity VARCHAR(16), message VARCHAR(255),
                         opened_at DATETIME NULL, resolved_at DATETIME NULL) ENGINE=InnoDB");
     } else {
         $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT)');
-        $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, client_id INTEGER, hostname TEXT, display_name TEXT)');
+        $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, client_id INTEGER, hostname TEXT, display_name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1)');
         $pdo->exec("CREATE TABLE alerts (id INTEGER PRIMARY KEY, agent_id INTEGER, rule_key TEXT, metric_key TEXT,
                         instance TEXT, severity TEXT, message TEXT, opened_at TEXT, resolved_at TEXT)");
         $pdo->exec("CREATE TABLE svc_outbox (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        tenant_id INTEGER NOT NULL DEFAULT 1,
                         alert_id INTEGER NOT NULL,
                         event TEXT NOT NULL,
                         payload_json TEXT NOT NULL,

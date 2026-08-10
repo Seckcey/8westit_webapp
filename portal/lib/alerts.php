@@ -110,18 +110,24 @@ function alert_default_thresholds(): array
     ];
 }
 
-/** Effective `thresholds` doc for one agent (merged policy; empty array if none). Per-request cached. */
+/**
+ * Effective `thresholds` doc for one agent (merged policy; empty array if none). Per-request cached.
+ * The cache key is (effective tenant, agent) — Slice B: an agent belongs to one tenant so the ids
+ * never collide, but under the per-tenant cron loop a wrong-bind bug must produce a wrong-tenant
+ * MISS (recomputed, correct) instead of a poisoned HIT (another tenant's cached answer).
+ */
 function alert_thresholds_for_agent(int $agentId): array
 {
     static $cache = [];
-    if (array_key_exists($agentId, $cache)) return $cache[$agentId];
+    $ck = tenant_effective() . ':' . $agentId;
+    if (array_key_exists($ck, $cache)) return $cache[$ck];
     $t = [];
     try {
         $eff = effective_policy_for_agent($agentId)['effective'];
         if (isset($eff['thresholds']) && is_array($eff['thresholds'])) $t = $eff['thresholds'];
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default thresholds"
     catch (Throwable $e) { $t = []; }
-    return $cache[$agentId] = $t;
+    return $cache[$ck] = $t;
 }
 
 /**
@@ -349,7 +355,6 @@ function alert_resolve(PDO $pdo, int $alertId, ?float $val, string $now): void
 function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailTo = [],
                        ?string $suppressReason = null): void
 {
-    $a   = cfg('alerts', []);
     $now = gmdate('Y-m-d H:i:s');
     $status = $suppressReason !== null ? 'skipped' : 'pending';
     $err    = $suppressReason !== null ? mb_substr($suppressReason, 0, 255) : '';
@@ -375,16 +380,18 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
          VALUES (?,?,?,?,?,?,?,?)",
         $tenantId
     );
+    // Recipients resolve PER TENANT through the seam helper (Slice B): the house tenant reads
+    // cfg('alerts') exactly as before — byte-identical — and any other tenant reads its own stored
+    // recipients (in-app-only until T-6 stores some). Resolved for the LINEAGE tenant above, never
+    // the bound/session tenant, for the same reason the row's stamp is.
+    $rcp = mp_alert_recipients($pdo, $tenantId);
     // Email — one row addressed to all recipients (empty list => in-app only, no email row).
-    $to = (isset($a['email_to']) && is_array($a['email_to']))
-        ? array_values(array_filter(array_map('trim', $a['email_to']), 'strlen')) : [];
-    $to = array_values(array_unique(array_merge($to, array_filter(array_map('trim', $extraEmailTo), 'strlen'))));
+    $to = array_values(array_unique(array_merge($rcp['email_to'], array_filter(array_map('trim', $extraEmailTo), 'strlen'))));
     if ($to) {
         $ins->execute([$tenantId, $alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $status, $err, $now]);
     }
     // Webhooks — one row per configured target (Slack/Discord/Telegram/generic).
-    $webhooks = (isset($a['webhooks']) && is_array($a['webhooks'])) ? $a['webhooks'] : [];
-    foreach ($webhooks as $w) {
+    foreach ($rcp['webhooks'] as $w) {
         if (!is_array($w)) continue;
         $target = webhook_target_string($w);
         if ($target === '') continue;
@@ -404,7 +411,8 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
 function alert_dependency_suppression(PDO $pdo, int $agentId): array
 {
     static $cache = [];
-    if (isset($cache[$agentId])) return $cache[$agentId];
+    $ck = tenant_effective() . ':' . $agentId;   // Slice B: wrong-bind = miss, never a poisoned hit
+    if (isset($cache[$ck])) return $cache[$ck];
     $no = ['suppress' => false, 'reason' => ''];
     try {
         // Lazy on purpose: the pure decision lib is only needed on notification paths, so
@@ -412,7 +420,7 @@ function alert_dependency_suppression(PDO $pdo, int $agentId): array
         require_once __DIR__ . '/alert_dependency.php';
         $eff  = effective_policy_for_agent($agentId)['effective'];
         $gwId = mp_alert_dependency_gateway(is_array($eff) ? $eff : []);
-        if ($gwId === null || $gwId === $agentId) return $cache[$agentId] = $no;
+        if ($gwId === null || $gwId === $agentId) return $cache[$ck] = $no;
 
         $chain       = policy_agent_chain($agentId);
         $agentClient = ($chain && $chain['client_id'] !== null) ? (int)$chain['client_id'] : null;
@@ -438,14 +446,14 @@ function alert_dependency_suppression(PDO $pdo, int $agentId): array
                 $gwOffline = ($seen !== false) && ((time() - $seen) >= $rule['for_min'] * 60);
             }
         }
-        return $cache[$agentId] = mp_alert_dependency_decide($agentId, $agentClient, $gwId, $gw, $gwOffline);
+        return $cache[$ck] = mp_alert_dependency_decide($agentId, $agentClient, $gwId, $gw, $gwOffline);
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         // The ONE exception to fail-toward-delivery: a tenancy refusal means the CALLER is
         // mis-scoped, and "deliver anyway" would deliver under the wrong tenant. The fix is binding
         // the caller, not suppressing the refusal.
         throw $e;
     } catch (Throwable $e) {
-        return $cache[$agentId] = $no;   // fail toward delivery — never toward silence
+        return $cache[$ck] = $no;   // fail toward delivery — never toward silence
     }
 }
 
@@ -526,29 +534,44 @@ function alert_message(string $mk, string $inst, float $val, ?float $thr, string
 /**
  * Open an 'offline' alert for any non-archived agent unseen for >= offline_after_min, and resolve
  * it once the agent checks back in. Returns ['opened'=>n,'resolved'=>n].
+ *
+ * Slice B: the sweep is PER-TENANT — every read is bounded to the tenant in scope
+ * (agents.tenant_id, the R3 owner column), so under the cron loop each active tenant's devices are
+ * swept in that tenant's pass and a suspended tenant's devices are swept by nobody. With exactly
+ * one active tenant every predicate matches every row — today's sweep, byte-identical.
  */
 function alerts_sweep_offline(PDO $pdo, string $now): array
 {
     $nowTs  = strtotime($now . ' UTC');
     $opened = 0; $resolved = 0;
+    $tid    = tenant_require();
 
     // Housekeeping: an archived (decommissioned) device should carry no live alerts. Resolve any of its
     // still open/acked alerts so they stop showing in the UI and stop being eligible for automation.
     // Quiet by design — no resolve notification is enqueued for a device that has been retired.
-    $arch = $pdo->query(
+    $archSt = $pdo->prepare(
         "SELECT a.id FROM alerts a JOIN agents ag ON ag.id = a.agent_id
-          WHERE a.status IN ('open','acked') AND ag.is_archived=1"
-    )->fetchAll(PDO::FETCH_COLUMN);
+          WHERE a.status IN ('open','acked') AND ag.is_archived=1 AND ag.tenant_id = ?"
+    );
+    $archSt->execute([$tid]);
+    $arch = $archSt->fetchAll(PDO::FETCH_COLUMN);
     foreach ($arch as $archAlertId) {
         alert_resolve($pdo, (int)$archAlertId, null, $now);
         $resolved++;
     }
 
     $activeByAgent = [];
-    foreach ($pdo->query("SELECT agent_id, id FROM alerts WHERE rule_key='offline' AND status IN('open','acked')") as $r) {
+    $actSt = $pdo->prepare(
+        "SELECT a.agent_id, a.id FROM alerts a JOIN agents ag ON ag.id = a.agent_id
+          WHERE a.rule_key='offline' AND a.status IN('open','acked') AND ag.tenant_id = ?"
+    );
+    $actSt->execute([$tid]);
+    foreach ($actSt as $r) {
         $activeByAgent[(int)$r['agent_id']] = (int)$r['id'];
     }
-    $rows = $pdo->query('SELECT id, hostname, display_name, last_seen_at FROM agents WHERE is_archived=0')->fetchAll();
+    $rowsSt = $pdo->prepare('SELECT id, hostname, display_name, last_seen_at FROM agents WHERE is_archived=0 AND tenant_id = ?');
+    $rowsSt->execute([$tid]);
+    $rows = $rowsSt->fetchAll();
     foreach ($rows as $r) {
         $aid = (int)$r['id'];
         if (maintenance_active_for_agent($aid, $nowTs)) continue;   // planned reboot -> no offline alert
@@ -678,27 +701,27 @@ function alert_rule_save(array $in, int $uid): array
     if ($policyId > 0) {
         // Read-modify-write: set ONLY the thresholds key, preserving any operational keys the policy
         // already carries (this policy row is shared with agent-facing policy resolution).
-        $sel = $pdo->prepare('SELECT doc_json FROM policies WHERE id=?');
+        $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=?');
         $sel->execute([$policyId]);
         $cur     = $sel->fetchColumn();
         $decoded = ($cur !== false) ? json_decode((string)$cur, true) : [];
         if (!is_array($decoded)) $decoded = [];
         $decoded['thresholds'] = $clean;
         $doc = json_encode($decoded, JSON_UNESCAPED_SLASHES);
-        $pdo->prepare('UPDATE policies SET name=?, doc_json=? WHERE id=?')->execute([$name, $doc, $policyId]);
-        $pdo->prepare('UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?')
-            ->execute([$scopeType, $scopeId, $isEnabled, $policyId]);
+        tenant_query($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=?', [$name, $doc, $policyId]);
+        tenant_query($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=?',
+            [$scopeType, $scopeId, $isEnabled, $policyId]);
     } else {
         // Stamped (R2): alert_rule_save is reached only from session-authed admin paths, so the
         // acting operator's tenant is the tenant these rows belong to.
         $tenantId = tenant_require();
         $doc = json_encode(['thresholds' => $clean], JSON_UNESCAPED_SLASHES);
-        $pdo->prepare('INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
-            ->execute([$tenantId, $name, 'Alert thresholds', $doc, $uid]);
+        tenant_query($pdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)',
+            [$tenantId, $name, 'Alert thresholds', $doc, $uid], $tenantId);
         $policyId = (int)$pdo->lastInsertId();
         try {
-            $pdo->prepare('INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,?)')
-                ->execute([$tenantId, $policyId, $scopeType, $scopeId, 100, $isEnabled]);
+            tenant_query($pdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,?)',
+                [$tenantId, $policyId, $scopeType, $scopeId, 100, $isEnabled], $tenantId);
         } catch (PDOException $e) { /* uq_assign collision — assignment already exists */ }
     }
     return ['ok' => true, 'policy_id' => $policyId, 'error' => null, 'code' => 200,
@@ -784,7 +807,8 @@ function alert_manual_resolve(int $alertId, ?PDO $pdo = null): bool
 function maintenance_active_for_agent(int $agentId, int $nowTs): bool
 {
     static $cache = [];
-    if (array_key_exists($agentId, $cache)) return $cache[$agentId];
+    $ck = tenant_effective() . ':' . $agentId;   // Slice B: wrong-bind = miss, never a poisoned hit
+    if (array_key_exists($ck, $cache)) return $cache[$ck];
     try {
         $chain  = policy_agent_chain($agentId);
         $scopes = [['global', null]];
@@ -800,20 +824,20 @@ function maintenance_active_for_agent(int $agentId, int $nowTs): bool
             $args[]  = $type;
             if ($sid !== null) $args[] = $sid;
         }
-        $st = db()->prepare(
+        $st = tenant_prepare(db(),
             'SELECT starts_at, ends_at, recurrence FROM maintenance_windows
               WHERE is_enabled=1 AND (' . implode(' OR ', $conds) . ')'
         );
         $st->execute($args);
         foreach ($st as $w) {
-            if (mw_is_active_now($w, $nowTs)) return $cache[$agentId] = true;
+            if (mw_is_active_now($w, $nowTs)) return $cache[$ck] = true;
         }
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;   // a refusal must never read as "not in maintenance" — alerts would page during a real window
     } catch (Throwable $e) {
-        return $cache[$agentId] = false;   // table not present yet
+        return $cache[$ck] = false;   // table not present yet
     }
-    return $cache[$agentId] = false;
+    return $cache[$ck] = false;
 }
 
 /** Is a single window row active at $nowTs? Handles one-off + daily/weekly recurrence (all UTC). */
@@ -851,7 +875,7 @@ function mw_is_active_now(array $w, int $nowTs): bool
 function maintenance_windows_list(): array
 {
     try {
-        return db()->query(
+        return tenant_query(db(),
             'SELECT id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled
                FROM maintenance_windows ORDER BY is_enabled DESC, starts_at DESC'
         )->fetchAll();

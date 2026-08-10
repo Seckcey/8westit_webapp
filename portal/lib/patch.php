@@ -124,7 +124,7 @@ function patch_fleet(?int $clientId = null): array
 function patch_compliance_report(): array
 {
     try {
-        $rows = db()->query(
+        $rows = tenant_query(db(),
             "SELECT a.client_id,
                     COALESCE(c.name, '(unassigned)') AS client_name,
                     CASE WHEN a.site = '' THEN '(no site)' ELSE a.site END AS site,
@@ -192,11 +192,16 @@ function patch_default_settings(): array
     ];
 }
 
-/** Effective patch_settings for one agent (inherited policy over the floor). Per-request cached. */
+/**
+ * Effective patch_settings for one agent (inherited policy over the floor). Per-request cached;
+ * the key is (effective tenant, agent) — Slice B: a wrong-bind bug under the per-tenant cron loop
+ * must produce a wrong-tenant MISS, never a poisoned cross-tenant HIT.
+ */
 function patch_settings_for_agent(int $agentId): array
 {
     static $cache = [];
-    if (array_key_exists($agentId, $cache)) return $cache[$agentId];
+    $ck = tenant_effective() . ':' . $agentId;
+    if (array_key_exists($ck, $cache)) return $cache[$ck];
     $s = patch_default_settings();
     try {
         $eff = effective_policy_for_agent($agentId)['effective'];
@@ -207,7 +212,7 @@ function patch_settings_for_agent(int $agentId): array
         if (isset($ps['winget']) && is_array($ps['winget']))         $s['winget']       = array_replace($s['winget'], $ps['winget']);
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default rings"
     catch (Throwable $e) { /* pre-migration / no policy tables */ }
-    return $cache[$agentId] = $s;
+    return $cache[$ck] = $s;
 }
 
 /**
@@ -270,7 +275,7 @@ function winget_auto_upgrade_ids(int $agentId): array
 
 function patch_rollouts_list(): array
 {
-    try { return db()->query('SELECT * FROM patch_rollouts ORDER BY created_at DESC')->fetchAll(); }
+    try { return tenant_query(db(), 'SELECT * FROM patch_rollouts ORDER BY created_at DESC')->fetchAll(); }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no rollouts"
     catch (Throwable $e) { return []; }
 }
@@ -278,25 +283,34 @@ function patch_rollouts_list(): array
 function patch_rollout_get(int $id): ?array
 {
     try {
-        $st = db()->prepare('SELECT * FROM patch_rollouts WHERE id=?');
+        $st = tenant_prepare(db(), 'SELECT * FROM patch_rollouts WHERE id=?');
         $st->execute([$id]);
         return $st->fetch() ?: null;
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such rollout"
     catch (Throwable $e) { return null; }
 }
 
-/** Non-archived agent ids in a rollout's scope whose effective patch_settings.ring == $ring. */
+/**
+ * Non-archived agent ids in a rollout's scope whose effective patch_settings.ring == $ring.
+ * Slice B: bounded to the tenant in scope (agents.tenant_id, ruling R3) — under the per-tenant
+ * cron loop a `global` rollout means "all of THIS tenant's devices", never "any device". One
+ * tenant's rollout installing patches (or rebooting machines) on another tenant's fleet is the
+ * exact hazard the loop exists to close. With one active tenant the predicate matches every row.
+ */
 function patch_ring_agents(array $rollout, string $ring): array
 {
     $type = (string)$rollout['scope_type'];
     $sid  = $rollout['scope_id'] !== null ? (int)$rollout['scope_id'] : null;
+    $tid  = tenant_require();
     if ($type === 'global') {
-        $rows = db()->query('SELECT id FROM agents WHERE is_archived=0')->fetchAll();
+        $st = db()->prepare('SELECT id FROM agents WHERE is_archived=0 AND tenant_id = ?');
+        $st->execute([$tid]);
+        $rows = $st->fetchAll();
     } else {
         $col = ['client' => 'client_id', 'site' => 'site_id', 'group' => 'group_id', 'device' => 'id'][$type] ?? null;
         if ($col === null || $sid === null) return [];
-        $st = db()->prepare("SELECT id FROM agents WHERE is_archived=0 AND $col = ?");
-        $st->execute([$sid]);
+        $st = db()->prepare("SELECT id FROM agents WHERE is_archived=0 AND tenant_id = ? AND $col = ?");
+        $st->execute([$tid, $sid]);
         $rows = $st->fetchAll();
     }
     $out = [];
