@@ -11,7 +11,8 @@ running server on 2026-08-08 — so this file deliberately does not repeat statu
 
 **Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-10
 (Phase 7 endgame: Slice A deployed; Slice B deployed — seam ledger CLOSED 0/0, cron per-tenant
-loop live, plus its require-chain hotfix; Slice C — T-6 lifecycle + the sixth pinned migration).
+loop live, plus its require-chain hotfix; Slice C — T-6 lifecycle + the sixth pinned migration;
+**T-7 deployed — the seam now FILTERS, proven byte-identical on live production data**).
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
@@ -43,8 +44,50 @@ email as the login identity (migration applied to production 2026-08-09, unique 
 | T-4 enrollment/installer scoping | **done — DEPLOYED TO PRODUCTION 2026-08-09** (PR #289 merged as `927d329`; audit `31333094533` `AUDIT OK`, deploy `31333124959` `DEPLOY OK`, both new refusal paths executed live): an enrolling device's tenant derives key → client → tenant through two new pinned resolvers; enrollment refuses client-less keys, unresolvable/non-active tenants, and cross-tenant re-enrolls (audited reasons; generic outward response); the agents INSERT is stamped and every enrollment write runs bound; key creation requires a client; both installer pages join the closed world (seam ledger 13/60 → 11/56). Record: [`docs/PHASE_7_T4_ENROLLMENT_SCOPING.md`](docs/PHASE_7_T4_ENROLLMENT_SCOPING.md) |
 | T-5 real-time + svc-channel scoping | **done — DEPLOYED TO PRODUCTION 2026-08-09** (PR #291 merged as `463aee1`; audit `31337747385` `AUDIT OK`, deploy `31337804458` `DEPLOY OK`; verified by execution — claim-less telemetry from the old RT container flowed through the new gate within seconds, edited endpoints answered clean refusals, zero tenancy refusals or fatals logged): the service channel carries a cross-checked tenant claim (blocker 3 CLOSED — all six `api/svc/*` endpoints derive from the portal's own agents row via `mp_svc_tenant_gate` and bind/scope before writes; `verify_agent` asserts the tenant the backend echoes); the RT backend routes tenant-aware (dispatch refuses a mismatched connection, presence honours a tenant filter, snapshots/results/requeues carry the claim — all optional-field compatible with the old container, claim-less traffic tolerated while mode is `'single'` and refused in pool); both lineage-blocked outbox INSERTs are stamped from **alert → agents.tenant_id** (write ledger **0/0 — closed**); `tenant_of_agent()`'s pool branch is real (row-owner per R3). Guard: `tests/repo/tenancy_svc_claims.test.js`. Record: [`docs/PHASE_7_T5_REALTIME_AND_SVC_SCOPING.md`](docs/PHASE_7_T5_REALTIME_AND_SVC_SCOPING.md). ✅ **RT container redeployed 2026-08-09 (~22:07Z, founder-executed, portal-first order held)** — verified by execution: both networks re-attached, 4 agents back in 2 s, and the wrong-tenant presence probe reads offline while the right tenant reads online (only the T-5 code does that); record §0.6 of the deployment record, which also corrects the box's update procedure (no git checkout there — updates go by scp + compose rebuild). **The query-signing tail landed 2026-08-09** (PR #294, deployed): `rt_call()` signs the query-aware base again and `serviceSign.js` verifies ONLY that base. The follow-up full-`src/` container rebuild (record §0.6 M18 — the earlier five-file update had left the box verifying path-only) ran and was **verified 2026-08-09 ~23:51Z**: query-aware 200 / path-only 401 / tampered-query 401, tenant asymmetry intact, both networks attached, zero errors. The presence tenant filter and `agent_ids` are HMAC-protected end-to-end. |
 | T-6 tenant lifecycle + billing | **lifecycle DONE (endgame Slice C, 2026-08-10)** — `tenants.php` (create/rename/suspend/reactivate/close-with-RESTRICT, house-tenant protections, per-tenant alert recipients), the pinned suspension closed-list (`tests/repo/tenancy_suspension.test.js`; svc + heartbeat refuse in pool / tolerate in single — the plan's flagged decision, decided lean and recorded for Frank in the doc §2), and the `tenant_settings` migration as the SIXTH protected-catalog entry. Record: [`docs/PHASE_7_T6_TENANT_LIFECYCLE.md`](docs/PHASE_7_T6_TENANT_LIFECYCLE.md). **Billing deliberately deferred** (meaningless before a second real MSP). |
-| **T-7 predicate injection (NEW, blocking)** | **not started — the seam routes but does not filter.** `tenant_prepare()` returns `$pdo->prepare($sql)` unmodified; measured, only 36 of 180 seam call sites carry a `tenant_id` predicate of their own. Inert today (one tenant, every row `tenant_id=1`), a total cross-tenant disclosure at tenant 2. Findings + the traps in the obvious fix: [`docs/PHASE_7_TSR_PREFLIGHT_FINDINGS.md`](docs/PHASE_7_TSR_PREFLIGHT_FINDINGS.md). **This now precedes T-SR.** |
-| T-SR security review + leak drills | not started, blocks any second real MSP — the endgame plan's Slice D (ultracode session). **Re-sequenced 2026-08-10 to run AFTER T-7**: drilling before the filter exists would rediscover one finding through 144 doors. |
+| **T-7 predicate injection** | **DONE — DEPLOYED TO PRODUCTION 2026-08-10** (PR #305 merged as `dfa18d8`; audit `31360238989` `AUDIT OK`, deploy `31360347768` `DEPLOY OK`). The seam now FILTERS, and it does so **without rewriting SQL**: a central rewriter subtly wrong about OR precedence/aliases/UNION fails OPEN, so instead the predicate is EXPLICIT at every call site and `tenant_prepare()` REFUSES any scoped statement missing one (`TenantPredicateMissing`), before the driver. Enforced three ways: runtime seam, a build-time mirror parsing its vocabulary out of the seam source ([`tests/repo/tenancy_predicates.test.js`](tests/repo/tenancy_predicates.test.js)), and the first EXECUTED two-tenant suite in this repo's history ([`portal/tests/tenancy_db_test.php`](portal/tests/tenancy_db_test.php)) against a digest-pinned MySQL 8.0.46 in CI — including a live demonstration that the naive `AND tenant_id=?` append leaks. Pre-flight findings #2–#8 all closed. **Byte-identical proven, not assumed:** a differential probe compared every changed read against its pre-T-7 form on live production data at the same instant — 11/11 identical, 0 divergent. Record: [`docs/PHASE_7_T7_PREDICATE_INJECTION.md`](docs/PHASE_7_T7_PREDICATE_INJECTION.md) |
+| T-SR security review + leak drills | not started, blocks any second real MSP — the endgame plan's Slice D (ultracode session). **Now unblocked**: T-7 landed, so the drill's budget goes to what nobody has thought of (summarised/aggregate leaks, the outbound edges, identity doors, enumeration side channels, the Mission Control read-only consumer) instead of rediscovering one finding through 144 doors. |
+
+### Follow-ups T-7 deliberately did NOT bundle (recorded 2026-08-10)
+
+An adversarial five-lens audit of the T-7 slice adjudicated 21 candidate findings — **7 confirmed,
+14 refuted**. **No cross-tenant leak was found**: every surviving defect is fail-closed or
+diagnostic-only. One was a genuine blocker and was fixed before merge (below). The rest are here
+rather than in the slice, on purpose.
+
+- **The blocker, fixed in the slice (do not re-report).** T-5 made the RT tenant filter
+  optional-and-additive; T-7 hardened it to strict agreement, which **inverted the cost of omitting
+  the argument** — an unfiltered presence read now reads OFFLINE rather than unfiltered.
+  `portal/cron/isolation_watch.php` probed `rt_agent_online($aid)` with no tenant, so the Phase 6.1c
+  isolation probe could never have reported ANSWERED: every latched critical
+  `isolated_device_silent` alert would have carried "no answer (agent dark)" for a live device. No
+  alert lost — the *diagnosis* lost, on a containment alert. Fixed with the device's lineage tenant
+  and pinned by a new guard in `tests/repo/tenancy_svc_claims.test.js` that fails the build if any
+  `rt_agent_online`/`rt_presence` caller omits its tenant.
+- **Seam-refusal carve-out sweep, round 2** (~12 sites: `script_catalog.php`, `scripts.php:182`,
+  `automation_approval.php:613/:780`, `tools.php:294`, `policies.php:227`, `users.php:11`,
+  `policy_preview.php:115`, `westy.php:639`, `agent_timeline.php`). Three CONFIRMED ones were fixed
+  in the slice (`alerts_data`, `patches_data`, `palette_data`); the rest are unverified leads. Each
+  is a one-line `catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }` before the tolerant
+  catch. All fail-closed and invisible at one tenant. Own slice, so each is read before it is edited.
+- **Per-tenant cron error isolation** (`script_dispatch.php`, `automation_run.php`, and pre-existing
+  in `svc_dispatch.php`, `alerts_dispatch.php`). The per-tenant loop sits in one outer `try`, so at
+  tenant ≥2 a persistent tenant-local fault starves every later tenant. Byte-identical at one
+  tenant. Deliberately not bundled: two of the four are pre-existing on `main`, so fixing two buys
+  no coherence — do all four together.
+- **NULL-tenant built-in import semantics** (`script_catalog.php`) → **PR-2 re-baseline.** The
+  import name-matches NULL-tenant product rows but its `tenant_id=?` UPDATE can never touch them, so
+  a match would report "updated" and audit it while changing nothing. The right fix is copy-on-import
+  (a CREATE of a tenant-owned copy), which is a design decision, not a predicate. Zero NULL-tenant
+  script rows exist in production, so it is inert.
+- **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
+  NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
+  Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
+  2 either admin toggling a built-in changes it for both. Needs per-tenant enablement (schema), not a
+  predicate.
+- **The inheriting-table re-baseline (PR 2)** still stands: `agents`, `jobs`, `alerts`, `audit_log`,
+  `inventory` and the metric tables remain outside the closed world, scoped by explicit joins at
+  their read sites. It also retires the last two variable-SQL ledger entries (`lib/jobs.php`,
+  `lib/lan.php`).
 
 **BOTH tenancy ledgers are CLOSED.** The seam ledger (`tests/repo/tenancy_seam.test.js`) reached
 **0 files / 0 raw calls** with the endgame Slice B (2026-08-09): the cron per-tenant loop landed —
