@@ -682,21 +682,34 @@ function westy_proposal_resolve_scopes(array $scopes): array
         $t = (string)($s['type'] ?? '');
         if ($t === 'global') { $out[] = ['type' => 'global', 'id' => null, 'label' => 'Every device (global)']; continue; }
         $id = (int)($s['id'] ?? 0);
-        $tables = ['site' => ['sites', 'name'], 'group' => ['device_groups', 'name'], 'device' => ['agents', null]];
-        if (!isset($tables[$t])) return ['ok' => false, 'error' => "Unknown scope type '" . $t . "'."];
-        [$table, $nameCol] = $tables[$t];
+        $tid = tenant_require();
         try {
             if ($t === 'device') {
-                $st = db()->prepare("SELECT display_name, hostname FROM agents WHERE id = ? AND is_archived = 0");
-                $st->execute([$id]);
+                // T-SR: a device scope must belong to this tenant.
+                // agents is an inheriting table (R3), not in the closed world, so the predicate is explicit.
+                $st = db()->prepare('SELECT display_name, hostname FROM agents WHERE id = ? AND is_archived = 0 AND tenant_id = ?');
+                $st->execute([$id, $tid]);
                 $row = $st->fetch();
                 $label = $row ? (trim((string)$row['display_name']) !== '' ? (string)$row['display_name'] : (string)$row['hostname']) : '';
-            } else {
-                $st = db()->prepare("SELECT {$nameCol} AS n FROM {$table} WHERE id = ?");
-                $st->execute([$id]);
+            } elseif ($t === 'site') {
+                // T-SR: sites are scoped; the seam enforces the tenant predicate.
+                $st = tenant_prepare(db(),
+                    'SELECT s.name AS n FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?'
+                );
+                $st->execute([$tid, $id]);
                 $label = (string)($st->fetchColumn() ?: '');
+            } elseif ($t === 'group') {
+                // T-SR: device_groups are scoped; the seam enforces the tenant predicate.
+                $st = tenant_prepare(db(),
+                    'SELECT g.name AS n FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?'
+                );
+                $st->execute([$tid, $id]);
+                $label = (string)($st->fetchColumn() ?: '');
+            } else {
+                return ['ok' => false, 'error' => "Unknown scope type '" . $t . "'."];
             }
-        } catch (Throwable $e) {
+        } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "scope not found"
+        catch (Throwable $e) {
             return ['ok' => false, 'error' => 'The scope check could not run right now.'];
         }
         if ($label === '') {

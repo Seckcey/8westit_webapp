@@ -19,6 +19,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-SR: credential ownership is a tenant boundary
 
 /** Master kill-switch (config lan_deploy.enabled), independent of lan_discovery. */
 function lan_deploy_enabled(): bool
@@ -78,10 +79,16 @@ function ld_creds_for_client(PDO $pdo, int $clientId): array
 /** All credentials, secrets excluded, grouped by client (network.php). */
 function ld_creds_all(PDO $pdo): array
 {
+    // T-SR: credential metadata is tenant-bounded through clients.
     $byClient = [];
-    foreach ($pdo->query(
-        'SELECT id, client_id, label, username, created_at FROM lan_deploy_creds ORDER BY label'
-    )->fetchAll() as $r) {
+    $s = tenant_prepare($pdo,
+        'SELECT cr.id, cr.client_id, cr.label, cr.username, cr.created_at
+           FROM lan_deploy_creds cr
+           JOIN clients c ON c.id = cr.client_id AND c.tenant_id = ?
+          ORDER BY cr.label'
+    );
+    $s->execute([tenant_require()]);
+    foreach ($s->fetchAll() as $r) {
         $byClient[(int)$r['client_id']][] = $r;
     }
     return $byClient;
@@ -104,7 +111,14 @@ function ld_cred_add(PDO $pdo, int $clientId, string $label, string $username, s
 
 function ld_cred_delete(PDO $pdo, int $credId): void
 {
-    $pdo->prepare('DELETE FROM lan_deploy_creds WHERE id = ?')->execute([$credId]);
+    // T-SR: refuse to delete a credential that belongs to another tenant. The caller's render only
+    // shows credentials for this tenant, but the POST could be forged, so verify before DELETE.
+    $s = tenant_prepare($pdo,
+        'DELETE cr FROM lan_deploy_creds cr
+         JOIN clients c ON c.id = cr.client_id AND c.tenant_id = ?
+         WHERE cr.id = ?'
+    );
+    $s->execute([tenant_require(), $credId]);
 }
 
 /**

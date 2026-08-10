@@ -8,6 +8,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-SR: fleet-wide patch reads must be tenant-scoped
 require_once __DIR__ . '/policy.php';   // effective_policy_for_agent() for patch_settings (2b)
 require_once __DIR__ . '/winget.php';   // winget_status() for the rollout's winget track (one-way dep)
 
@@ -93,19 +94,27 @@ function patch_fleet(?int $clientId = null): array
     try {
         $map = [];
         if ($clientId === null) {
-            $rows = db()->query(
-                'SELECT agent_id, last_scan_at, compliance_pct, pending_count, critical_count, reboot_pending
-                   FROM agent_patch_status'
+            // T-SR: a fleet-wide patch map must be this tenant's fleet only.
+            // agents is an inheriting table (R3), not in the closed world, so the predicate is explicit
+            // on a raw prepare rather than through tenant_prepare().
+            $rows = db()->prepare(
+                'SELECT aps.agent_id, aps.last_scan_at, aps.compliance_pct, aps.pending_count,
+                        aps.critical_count, aps.reboot_pending
+                   FROM agent_patch_status aps
+                   JOIN agents a ON a.id = aps.agent_id AND a.tenant_id = ?'
             );
+            $rows->execute([tenant_require()]);
         } else {
+            // T-SR: even when a clientId is supplied, scope to this tenant's client/agents.
+            // agents is an inheriting table (R3), not in the closed world, so the predicate is explicit.
             $rows = db()->prepare(
                 'SELECT aps.agent_id, aps.last_scan_at, aps.compliance_pct, aps.pending_count,
                         aps.critical_count, aps.reboot_pending
                    FROM agent_patch_status aps
                    JOIN agents a ON a.id = aps.agent_id
-                  WHERE a.client_id = ? AND a.is_archived = 0'
+                  WHERE a.client_id = ? AND a.tenant_id = ? AND a.is_archived = 0'
             );
-            $rows->execute([$clientId]);
+            $rows->execute([$clientId, tenant_require()]);
         }
         foreach ($rows as $r) {
             $map[(int)$r['agent_id']] = $r;
