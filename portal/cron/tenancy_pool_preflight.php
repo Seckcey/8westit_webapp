@@ -7,6 +7,9 @@
  *   php cron/tenancy_pool_preflight.php --stage=house-only --expect-mode=pool
  *   php cron/tenancy_pool_preflight.php --stage=rollback-eligibility
  *
+ * Owner-run only; never install this as a scheduled cron entry. On the current EC2 host invoke the
+ * deployed file under /srv/8west/apps/milepost/current/cron with one of the exact argument sets above.
+ *
  * Output is bounded JSON containing booleans and counts only. Exit 0 = GO for that measured stage;
  * exit 1 = NO-GO; exit 2 = invalid invocation. This command never flips config and never mutates DB.
  */
