@@ -102,6 +102,15 @@ function ld_cred_add(PDO $pdo, int $clientId, string $label, string $username, s
     if ($clientId <= 0 || $label === '' || $username === '' || $password === '') {
         throw new InvalidArgumentException('client, label, username, and password are all required');
     }
+    // T-SR remediation round 2 (2026-08-10): the client id arrives straight from the POST body and
+    // was never proven to belong to the acting tenant — so a tenant-2 admin could plant a deploy
+    // credential under a tenant-1 client, where the owner would see it as their own. Proven HERE
+    // rather than at the call site so every future caller inherits it, exactly like ld_cred_delete().
+    $own = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+    $own->execute([$clientId, tenant_require()]);
+    if (!$own->fetch()) {
+        throw new InvalidArgumentException('client, label, username, and password are all required');
+    }
     $pdo->prepare(
         'INSERT INTO lan_deploy_creds (client_id, label, username, secret_enc, created_by)
          VALUES (?,?,?,?,?)'

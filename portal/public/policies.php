@@ -96,8 +96,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $agent = $ag->fetch();
             if (!$agent) { $_SESSION['mp_flash'] = ['err', 'Unknown computer.']; pol_redirect('groups'); }
             if ($groupId > 0) {
-                $gr = db()->prepare('SELECT id, client_id FROM device_groups WHERE id = ?');
-                $gr->execute([$groupId]);
+                // T-SR remediation (2026-08-10, §10.4 lead): the raw read was an existence oracle —
+                // the same-client check below already blocked a cross-tenant ASSIGNMENT, but the
+                // error-message difference disclosed whether a foreign group id exists. Scoped
+                // through clients, a foreign group now reads "Unknown group", same as a missing one.
+                $gr = tenant_prepare(db(), 'SELECT g.id, g.client_id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
+                $gr->execute([tenant_require(), $groupId]);
                 $group = $gr->fetch();
                 if (!$group) { $_SESSION['mp_flash'] = ['err', 'Unknown group.']; pol_redirect('groups'); }
                 if ((int)$group['client_id'] !== (int)$agent['client_id']) {

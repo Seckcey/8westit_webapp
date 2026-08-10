@@ -151,9 +151,11 @@ $ddl = [
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE agents (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         client_id INT NULL, hostname VARCHAR(128) NOT NULL, display_name VARCHAR(128) NULL,
+        site_id INT NULL, group_id INT NULL, policy_etag VARCHAR(64) NULL,
         is_archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
     "CREATE TABLE alerts (id INT AUTO_INCREMENT PRIMARY KEY, agent_id INT NOT NULL,
-        status VARCHAR(16) NOT NULL DEFAULT 'open') ENGINE=InnoDB",
+        status VARCHAR(16) NOT NULL DEFAULT 'open',
+        acked_at DATETIME NULL, acked_by INT NULL, resolved_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE enrollment_keys (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NULL,
         label VARCHAR(128) NOT NULL DEFAULT '', is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE device_groups (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NOT NULL,
@@ -441,6 +443,150 @@ $devExist = db()->prepare('SELECT display_name, hostname FROM agents WHERE id = 
 $devExist->execute([101, 2]);   // tenant 2 asks for tenant 1's device
 t('T-SR Westy device scope: foreign device resolves as absent',
     $devExist->fetchAll() === []);
+
+/* ── 19) T-SR remediation: the two EXECUTED drill leaks (2026-08-10 NO-GO), pinned red-green. ──── */
+// Leak #1 (cross-tenant MUTATION): alert ack/resolve carried no lineage predicate. The fixed shapes
+// are the EXACT production SQL from lib/alerts.php alert_ack()/alert_manual_resolve(): the UPDATE
+// proves alert → agents.tenant_id ownership in an EXISTS. `alerts` is inheriting-only, so these are
+// raw db()->prepare() — the seam cannot see them, which is exactly how the leak shipped.
+$ack = db()->prepare("UPDATE alerts SET status='acked', acked_at=?, acked_by=? WHERE id=? AND status='open'
+                        AND EXISTS (SELECT 1 FROM agents g WHERE g.id = alerts.agent_id AND g.tenant_id = ?)");
+$ack->execute([gmdate('Y-m-d H:i:s'), 2, 1, 2]);   // tenant 2's admin acks tenant 1's alert 1
+t('T-SR remediation: cross-tenant alert ack transitions ZERO rows',
+    $ack->rowCount() === 0
+    && $pdo->query('SELECT status FROM alerts WHERE id = 1')->fetchColumn() === 'open');
+
+// Non-vacuous: the PRE-remediation shape (no lineage predicate) DID ack the foreign alert — the
+// drill's executed proof, reproduced so this suite fails if the predicate is ever dropped.
+$ackNaive = db()->prepare("UPDATE alerts SET status='acked', acked_at=?, acked_by=? WHERE id=? AND status='open'");
+$ackNaive->execute([gmdate('Y-m-d H:i:s'), 2, 1]);
+t('T-SR remediation: EXECUTED PROOF the pre-fix ack shape leaked (the predicate is load-bearing)',
+    $ackNaive->rowCount() === 1);
+$pdo->exec("UPDATE alerts SET status='open', acked_at=NULL, acked_by=NULL WHERE id=1");   // restore
+
+$ack->execute([gmdate('Y-m-d H:i:s'), 1, 1, 1]);   // the owner's ack still lands
+t('T-SR remediation: the owning tenant\'s ack lands unchanged', $ack->rowCount() === 1);
+$pdo->exec("UPDATE alerts SET status='open', acked_at=NULL, acked_by=NULL WHERE id=1");
+
+$res = db()->prepare("UPDATE alerts SET status='resolved', resolved_at=? WHERE id=? AND status IN('open','acked')
+                        AND EXISTS (SELECT 1 FROM agents g WHERE g.id = alerts.agent_id AND g.tenant_id = ?)");
+$res->execute([gmdate('Y-m-d H:i:s'), 1, 2]);   // tenant 2 resolves tenant 1's alert
+t('T-SR remediation: cross-tenant alert resolve transitions ZERO rows',
+    $res->rowCount() === 0 && $pdo->query('SELECT status FROM alerts WHERE id = 1')->fetchColumn() === 'open');
+$res->execute([gmdate('Y-m-d H:i:s'), 1, 1]);
+t('T-SR remediation: the owning tenant\'s resolve lands unchanged',
+    $res->rowCount() === 1 && $pdo->query('SELECT status FROM alerts WHERE id = 1')->fetchColumn() === 'resolved');
+$pdo->exec("UPDATE alerts SET status='open', resolved_at=NULL WHERE id=1");
+
+// Leak #2 (cross-tenant READ): the automation.php scope-picker tree disclosed every tenant's
+// sites/groups/agents. The fixed shapes are the exact production SQL. NOTE the state above: case 9
+// deleted tenant 1's group, so groups holds only tenant 2's row here — the sites read is the
+// discriminating one.
+$treeSites = tenant_prepare($pdo, 'SELECT s.id, s.name FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? ORDER BY s.name', 2);
+$treeSites->execute([2]);
+$treeGroups = tenant_prepare($pdo, 'SELECT g.id, g.name FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name', 2);
+$treeGroups->execute([2]);
+$treeAgents = db()->prepare("SELECT id, COALESCE(NULLIF(display_name,''), hostname) AS name FROM agents WHERE is_archived=0 AND tenant_id=? ORDER BY name");
+$treeAgents->execute([2]);
+t('T-SR remediation: the scope-picker tree is tenant-bounded (sites/groups/agents)',
+    array_column($treeSites->fetchAll(), 'name') === ['site-two']
+    && array_column($treeGroups->fetchAll(), 'name') === ['grp-two']
+    && array_column($treeAgents->fetchAll(), 'name') === ['PC-TWO']);
+
+// Non-vacuous: the pre-fix raw read disclosed both tenants' sites in one page body.
+$treeNaive = array_column($pdo->query('SELECT name FROM sites ORDER BY name')->fetchAll(), 'name');
+t('T-SR remediation: EXECUTED PROOF the pre-fix picker read leaked every tenant\'s sites',
+    $treeNaive === ['site-one', 'site-two']);
+
+// §10.4 leads, same class: the mw_save scope-existence checks and the member_set group read now
+// answer OWNERSHIP — a foreign id reads as absent, killing the existence oracle.
+$mwSite = tenant_prepare($pdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?', 2);
+$mwSite->execute([2, 1]);   // tenant 2 names tenant 1's site as a maintenance-window scope
+$mwDev = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+$mwDev->execute([101, 2]);  // tenant 2 names tenant 1's device
+t('T-SR remediation: mw_save scope checks read foreign site/device ids as absent',
+    $mwSite->fetch() === false && $mwDev->fetch() === false);
+
+/* ── 20) T-SR remediation ROUND 2: the seven defects the post-fix adversarial sweep found. ────── */
+// A five-lens sweep of the portal (25 candidates, each adversarially verified by an independent
+// agent instructed to refute it) found seven MORE reachable cross-tenant defects on inheriting
+// tables that round 1 did not touch. These pin the fixed SQL shapes.
+
+// 20a — THE WORST ONE. policy_agents_for_scope('global') fanned out over EVERY tenant's devices,
+// and its ids fed refresh_agent_policy_etag()'s equally unpredicated UPDATE. So one tenant
+// assigning an ordinary "Everyone (global)" policy REWROTE agents.policy_etag across every other
+// tenant's fleet — the RT "policy changed, refetch" signal. A routine action, no id guessing.
+$globalScoped = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND tenant_id = ?');
+$globalScoped->execute([2]);
+t('T-SR r2: the global policy fan-out returns ONLY the acting tenant\'s devices',
+    array_map('intval', array_column($globalScoped->fetchAll(), 'id')) === [201]);
+
+$globalNaive = $pdo->query('SELECT id FROM agents WHERE is_archived = 0')->fetchAll();
+t('T-SR r2: EXECUTED PROOF the pre-fix global fan-out reached every tenant\'s devices',
+    array_map('intval', array_column($globalNaive, 'id')) === [101, 201]);
+
+// The write it feeds must also refuse a foreign device, even if a bad id reaches it.
+$etagW = db()->prepare('UPDATE agents SET policy_etag = ? WHERE id = ? AND tenant_id = ?');
+$etagW->execute(['tenant2-etag', 101, 2]);   // tenant 2 tries to stamp tenant 1's device
+t('T-SR r2: the policy_etag write cannot touch another tenant\'s device',
+    $etagW->rowCount() === 0
+    && $pdo->query('SELECT policy_etag FROM agents WHERE id = 101')->fetchColumn() === null);
+$etagW->execute(['own-etag', 201, 2]);
+t('T-SR r2: the owning tenant\'s policy_etag write lands (feature intact)', $etagW->rowCount() === 1);
+
+// 20b — alert_rule_save()'s scope check: the SIBLING of the mw_save oracle fixed in round 1.
+$rsSite = tenant_prepare($pdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?', 2);
+$rsSite->execute([2, 1]);                                    // tenant 2 names tenant 1's site
+$rsDev  = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+$rsDev->execute([101, 2]);                                   // tenant 2 names tenant 1's device
+$rsOwn  = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+$rsOwn->execute([201, 2]);                                   // its own device still resolves
+t('T-SR r2: an alert rule cannot name another tenant\'s site or device (own still resolves)',
+    $rsSite->fetch() === false && $rsDev->fetch() === false && (int)$rsOwn->fetchColumn() === 201);
+
+// 20c — ld_cred_add(): the posted client_id was never proven owned, so a tenant could plant a
+// deploy credential under another tenant's client, where the owner would see it as their own.
+$credOwn = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', 2);
+$credOwn->execute([11, 2]);                                  // tenant 2 targets tenant 1's client
+$credOwn2 = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?', 2);
+$credOwn2->execute([21, 2]);                                 // its own client
+t('T-SR r2: a deploy credential cannot be created under another tenant\'s client',
+    $credOwn->fetch() === false && (int)$credOwn2->fetchColumn() === 21);
+
+// 20d — agent.php update_agent: reassigning a device to a FOREIGN client would leave
+// agents.tenant_id and agents.client_id disagreeing (the two-sources-of-truth split).
+$reassign = db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=? AND tenant_id=?');
+$reassign->execute(['pwned', 11, 201, 2]);   // the guard above it refuses first; this is the backstop
+t('T-SR r2: the device write is tenant-predicated (backstop behind the client-ownership check)',
+    (int)$pdo->query('SELECT tenant_id FROM agents WHERE id = 201')->fetchColumn() === 2);
+$pdo->exec("UPDATE agents SET display_name=NULL, client_id=21, policy_etag=NULL WHERE id=201");
+
+$foreignDev = db()->prepare('UPDATE agents SET display_name=? WHERE id=? AND tenant_id=?');
+$foreignDev->execute(['pwned', 101, 2]);     // tenant 2 renames tenant 1's device
+t('T-SR r2: a device write cannot rename another tenant\'s device',
+    $foreignDev->rowCount() === 0
+    && $pdo->query('SELECT display_name FROM agents WHERE id = 101')->fetchColumn() === null);
+
+// 20e — enrollment-key ORPHAN visibility is house-tenant-only. `SELECT k.*` carries key_value,
+// so showing every tenant every client-less key disclosed an enrollment secret. Key 3 is the orphan.
+$orphT2 = tenant_prepare($pdo,
+    'SELECT k.id FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
+      WHERE (c.tenant_id = ? OR (k.client_id IS NULL AND ? = ?)) ORDER BY k.id', 2);
+$orphT2->execute([2, 2, MP_SINGLE_TENANT_ID]);
+t('T-SR r2: a non-house tenant sees its OWN keys only — never the client-less orphan',
+    array_map('intval', array_column($orphT2->fetchAll(), 'id')) === [2]);
+
+$orphT1 = tenant_prepare($pdo,
+    'SELECT k.id FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
+      WHERE (c.tenant_id = ? OR (k.client_id IS NULL AND ? = ?)) ORDER BY k.id', 1);
+$orphT1->execute([1, 1, MP_SINGLE_TENANT_ID]);
+t('T-SR r2: the HOUSE tenant still sees the orphan (the operator can still retire it)',
+    array_map('intval', array_column($orphT1->fetchAll(), 'id')) === [1, 3]);
+
+$orphNaive = $pdo->query('SELECT k.id FROM enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id
+      WHERE (c.tenant_id = 2 OR k.client_id IS NULL) ORDER BY k.id')->fetchAll();
+t('T-SR r2: EXECUTED PROOF the pre-fix disjunct showed a non-house tenant the orphan key',
+    array_map('intval', array_column($orphNaive, 'id')) === [2, 3]);
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

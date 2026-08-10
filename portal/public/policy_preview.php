@@ -104,15 +104,21 @@ try {
         $q = tenant_prepare(db(), 'SELECT name FROM clients WHERE id = ? AND tenant_id = ?'); $q->execute([(int)$chain['client_id'], tenant_require()]);
         if ($n = $q->fetchColumn()) $names['client'][(int)$chain['client_id']] = (string)$n;
     }
+    // T-SR remediation (2026-08-10, §10.4 lead — defense in depth): the chain ids are the OWN
+    // device's, so these raw name reads were not reachable with a foreign id today; scoping them
+    // through clients makes that a property of the statement instead of the caller.
     if (!empty($chain['site_id'])) {
-        $q = db()->prepare('SELECT name FROM sites WHERE id = ?'); $q->execute([(int)$chain['site_id']]);
+        $q = tenant_prepare(db(), 'SELECT s.name FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
+        $q->execute([tenant_require(), (int)$chain['site_id']]);
         if ($n = $q->fetchColumn()) $names['site'][(int)$chain['site_id']] = (string)$n;
     }
     if (!empty($chain['group_id'])) {
-        $q = db()->prepare('SELECT name FROM device_groups WHERE id = ?'); $q->execute([(int)$chain['group_id']]);
+        $q = tenant_prepare(db(), 'SELECT g.name FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
+        $q->execute([tenant_require(), (int)$chain['group_id']]);
         if ($n = $q->fetchColumn()) $names['group'][(int)$chain['group_id']] = (string)$n;
     }
-} catch (Throwable $e) { /* pre-migration DB — ids only */ }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a seam refusal is a caller bug, never "ids only"
+catch (Throwable $e) { /* pre-migration DB — ids only */ }
 
 $SERVER_ONLY = ['thresholds', 'patch_settings'];
 $leaves = policy_flatten_leaves($effective);

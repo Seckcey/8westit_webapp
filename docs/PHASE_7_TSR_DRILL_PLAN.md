@@ -4,6 +4,15 @@
 
 **Status:** the verified cross-tenant read leaks discovered during the pre-flight audit (`docs/PHASE_7_TSR_PREFLIGHT_FINDINGS.md`) have been closed in code. This plan records the remaining attack-surface probes that must be executed against a real two-tenant environment, the exact procedure, and the go/no-go criteria.
 
+> **CURRENT VERDICT: GO (2026-08-10).** Read §10 as the history that found the first two leaks and
+> **§11 as the current state**. The sequence was: drill run 1 → **NO-GO** (2 confirmed leaks) →
+> remediation → drill re-run, clean on 54 probes → **an adversarial sweep then found SEVEN MORE**
+> reachable cross-tenant defects outside the §5 checklist → all seven fixed → 70 live probes,
+> 60 executed DB cases and 66 guards all green → **GO**. Two items remain for the founder before a
+> second MSP: the §8 residual architectural risks, and the `enroll-keys.php` `require_login()`
+> access question (§11.4). **§11.7 is the part worth reading** — both drill rounds passed their own
+> checklist while real defects sat outside it.
+
 ---
 
 ## 1. What T-SR is and is not
@@ -288,3 +297,186 @@ this session and remain byte-identical to their pre-session state.**
   fails if either regresses — the same non-vacuous red-green as §18.
 - Re-run this drill end-to-end; only then is the §7 Go criterion reachable and the wider-rollout
   gate (`AUTHENTICODE_WIDER_ROLLOUT_GATE.md` §4) eligible.
+
+---
+
+## 11. Remediation slice + drill RE-RUN — results and verdict (2026-08-10)
+
+The §10.6 remediation was executed, and this drill was then re-run end-to-end against a **freshly
+built** two-tenant environment. **Verdict: GO.**
+
+### 11.1 What was fixed
+
+| # | Surface | File | Fix |
+|---|---|---|---|
+| Leak 1 | Cross-tenant alert **mutation** | `portal/lib/alerts.php` | `alert_ack()` and `alert_manual_resolve()` now carry an **agent-lineage predicate** — `AND EXISTS (SELECT 1 FROM agents g WHERE g.id = alerts.agent_id AND g.tenant_id = ?)` — so a cross-tenant `id` transitions ZERO rows and reads outward as "not found". |
+| Leak 2 | Cross-tenant **read** (scope picker) | `portal/public/automation.php` | The `sites` / `device_groups` reads route through `clients` (`JOIN clients c … c.tenant_id = ?`) via the seam; the `agents` read carries an explicit `tenant_id = ?` (R3 inheriting table). |
+| Lead | mw_save scope-target **existence oracle** | `portal/public/alerts_action.php` | The interpolated `SELECT id FROM $tbl WHERE id=?` is replaced by four static per-type **ownership** checks. A foreign id now answers the same 404 as a nonexistent one. |
+| Lead | Group-membership existence oracle | `portal/public/policies.php` | The `member_set` `device_groups` read is scoped through `clients`. |
+| Lead | Scope-name disclosure | `portal/public/policy_preview.php` | The `sites` / `device_groups` name reads are scoped through `clients`, and the tolerant catch now re-throws seam refusals. |
+
+**Why an `EXISTS` correlated subquery rather than `UPDATE…JOIN`:** it is portable to the
+state-machine suite's SQLite (matching the precedent already set by the `alert_state` reset in the
+same function), and MySQL forbids a subquery only on the table being updated — `agents` is not
+that table.
+
+**Why this is byte-identical on today's single-tenant production**, structurally rather than by
+measurement: `fk_alerts_agent` is `FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE`,
+so **an alert cannot outlive its agent row** and the `EXISTS` can never fail for a missing parent;
+`agents.tenant_id` is `NOT NULL DEFAULT 1` (T-2), so every agent resolves a tenant; and in single
+mode `tenant_require()` resolves the session user to tenant 1. The predicate is therefore always
+satisfied in production. This is a **schema invariant**, not a point-in-time data check — it cannot
+drift the way a row count can.
+
+### 11.2 Drill environment (rebuilt, not reused)
+
+A fresh portal snapshot was copied from the working tree being merged (so the code under test is the
+code that ships), with a throwaway `config.php`: `tenancy.mode = 'pool'`, and `svc`, `lan_deploy`,
+`alerts`, `patch`, `winget`, `automation`, `automation.scheduled`, `ai`, `tools`, `terminal`,
+`agent_update`, `realtime` **all off** (§4.1). Database: the disposable `milepost_tsr_drill` on
+MySQL 8.0.40 at `127.0.0.1:3307`, seeded per [`PHASE_7_TSR_SEED.sql`](PHASE_7_TSR_SEED.sql). All
+probes ran authenticated as the **tenant 2** admin (`t2-admin@example.com`).
+
+### 11.3 Results — round 1
+
+- **Both confirmed leaks are CLOSED, proven by execution.** Tenant 2's `ack` and `resolve` of tenant
+  1's alert 1 both returned `{"ok":false}` and left the row `open` with `acked_by` NULL. The
+  scope-picker page body contains no tenant-1 site, group or device.
+- **The feature still works** (the control that stops a fix from being "deny everything"): tenant 2's
+  `ack` and `resolve` of its **own** alert 2 both returned `{"ok":true}` and transitioned the row.
+  The picker still lists tenant 2's own scopes.
+- **Every §10.4 lead is closed.** All four `mw_save` scope types (`site`/`group`/`device`/`client`)
+  answer `scope target not found` for a tenant-1 id, and no cross-tenant window row was created.
+  `member_set` could move neither tenant 2's device into tenant 1's group nor tenant 1's device at all.
+- **Full read-surface sweep: 49 of 49 GET-able public pages clean.** Rather than the hand-picked
+  list of §5.2, *every* page in `portal/public/*.php` (excluding login/logout/setup/reset and the
+  POST-only action endpoints) was fetched as tenant 2 and scanned for **32** tenant-1 sentinel
+  strings. Zero leaks.
+- **Cross-tenant deep links: 8 of 8 correct, and NON-VACUOUSLY so.** `client`, `client_report`,
+  `agent`, `agent_timeline`, `agent_live`, `agent_jobs`, `metrics_history`, `policy_preview` each
+  return **404 for the tenant-1 id and 200 for tenant 2's own id**. The paired own-id control is the
+  point: a 404 on both would prove only that the probe was malformed.
+- **Other cross-tenant mutations refused:** tenant 1's user role, enrollment key, and alert-rule
+  policy were all unchanged after tenant 2 attacked them.
+- **Aggregates are bounded:** the nav open-alert badge read 1 (tenant 2's own open alert) with 2 open
+  fleet-wide.
+- **Outbound edge (§5.5) verified by direct execution:** `mp_alert_recipients()` resolves tenant 1 to
+  the house config address and tenant 2 to its own `tenant_settings` address, with **no
+  intersection** — tenant 2's alerts can never route to 8 West's inbox. `mp_agent_tenant_lineage()`
+  resolves agent 101→1 and 201→2, and both `svc_outbox` rows are correctly stamped.
+- **Guards:** `node --test tests/repo/tenancy_*.test.js` → **66/66**. `php -l` clean on all five
+  changed production files.
+- **Executed two-tenant DB suite** (`portal/tests/tenancy_db_test.php`) → **49/49, exit 0**, up from
+  41 — eight new §19 cases pin the remediation. Two of them are **red-green non-vacuity proofs**: the
+  pre-fix ack shape is executed and *does* transition the foreign alert (rowCount 1), and the pre-fix
+  picker read is executed and *does* return both tenants' sites. If either predicate is ever dropped,
+  the suite fails.
+
+Round 1 therefore passed **its own §5 checklist** completely. That turned out not to be the same
+thing as being clean.
+
+---
+
+### 11.4 The post-remediation adversarial sweep — and why round 1's pass was not the answer
+
+Before accepting the round-1 GO, a **five-lens adversarial sweep** was run over the whole portal
+(15 agents; ~2.3M tokens): five independent finders, each with a distinct lens — cross-tenant
+mutations, reads disclosed to the page, aggregate/counter side channels, existence-versus-ownership
+entitlement checks, and cron/service surfaces — followed by an independent verifier **per candidate,
+instructed to refute it and to default to refuted when uncertain**. 25 raw candidates were produced;
+9 were verified in depth.
+
+**It found seven MORE reachable cross-tenant defects, every one of them outside the §5 checklist and
+untouched by either the read-fix sprint or the round-1 remediation.** Each was then re-read and
+confirmed by hand before being fixed — the verifier's verdict was treated as a lead, not a finding.
+
+| # | Surface | File | Defect | Severity |
+|---|---|---|---|---|
+| F1 | Policy etag fan-out | `portal/lib/policy_admin.php` + `portal/lib/policy.php` | **The worst of the seven.** `policy_agents_for_scope('global')` ran `SELECT id FROM agents WHERE is_archived = 0` with **no tenant predicate**, and fed `refresh_agent_policy_etag()`, whose `UPDATE agents SET policy_etag = …` was equally unpredicated. So one tenant assigning an ordinary **"Everyone (global)"** policy rewrote `agents.policy_etag` on **every other tenant's entire fleet** — the RT "policy changed, refetch" signal. A routine UI action, no id guessing, and it could mask another tenant's real policy change. The client/site/group/device branches had the same gap. | high |
+| F2 | Group delete | `portal/public/policies.php` | `policy_agents_for_scope('group', $_POST['id'])` ran before any ownership check — a foreign group's device count reached the audit line and its members were etag-refreshed. (Closed by F1's fix.) | high |
+| F3 | Alert-rule scope | `portal/lib/alerts.php` | The **sibling** of the `mw_save` oracle fixed in round 1, carrying the identical `SELECT id FROM $tbl WHERE id=?` — existence, not ownership. Round 1 fixed one twin and missed the other. | medium |
+| F4 | Deploy credential create | `portal/lib/lan_deploy.php` | `ld_cred_add()` INSERTed with the **posted** `client_id`, never proven owned — a tenant could plant a credential under another tenant's client, where the owner would see it as their own. Not even gated on `lan_deploy.enabled`. | high |
+| F5 | Push-deploy client | `portal/public/network.php` | The posted `client_id` fed three separate unscoped reads (node sweep, enrollment-key lookup, credential match). Fixed once at the root rather than three times. | high |
+| F6 | Device reassignment | `portal/public/agent.php` | The device was ownership-checked; the **posted client was not**. An admin could move their own device into another tenant's client, leaving `agents.tenant_id` and `agents.client_id` disagreeing — the two-sources-of-truth split `tenancy.php` explicitly warns about. | high |
+| F7 | Orphan enrollment key | `portal/public/enroll-keys.php`, `portal/public/deploy.php` | The client-less-key disjunct showed **every** tenant every orphan, and the row set is `SELECT k.*` — which carries `key_value`, the enrollment secret. Now house-tenant-only. | medium |
+
+**Two candidates were refuted and deliberately NOT changed**, and the reasoning is worth keeping:
+deactivating a client-less key is **containment**, which CLAUDE.md requires to always be permitted,
+and an orphan key belongs to no tenant — so the *deactivate* path keeps its disjunct while the
+*read* path does not.
+
+**One finding was deliberately scoped OUT.** `enroll-keys.php` gates on `require_login()`, not
+`require_admin()`, so a *tech* can view the page. That is a **within-tenant** hardening question, not
+a cross-tenant leak, and changing it would remove access 8 West techs have in production today.
+Recorded as a founder decision rather than bundled into a tenancy slice.
+
+### 11.5 Results — round 2
+
+- **All seven fixed**, and probed live: **16/16**, each with a **feature-intact control**. The
+  headline number: after a tenant-2 admin assigns a global policy, **tenant-1 agents restamped = 0,
+  tenant-2 agents restamped = 2** — bounded *and* still working.
+- **The controls earned their keep.** The first round-2 run reported "no leak" on every probe — but
+  its CSRF token had come back empty, so every POST was refused before reaching the code under test.
+  The feature-intact controls failed and exposed it. The script now **aborts** unless it can first
+  prove the token works by completing a legitimate same-tenant mutation. A refusal that happens for
+  the wrong reason is indistinguishable from a boundary holding, and this is the second time in this
+  drill that a probe passed vacuously (the first was `policy_preview.php`, probed with `id` when the
+  page reads `agent_id`).
+- **Round 1 re-run after the round-2 changes: 54/54**, no regression, with the deep-link probes now
+  carrying paired own-id controls.
+- **Executed DB suite → 60/60**, up from 49: eleven new §20 cases, including **three more red-green
+  proofs** (the pre-fix global fan-out reaching both tenants' devices; the pre-fix orphan disjunct
+  exposing the key to a non-house tenant; the pre-fix ack shape from round 1).
+- Guards **66/66**; `php -l` clean on all thirteen changed production files.
+
+### 11.6 Verdict against the §7 criteria
+
+| Go criterion | Result |
+|---|---|
+| Every §5 probe as tenant 2 returned only tenant 2 data or an explicit refusal | **met** (54 round-1 + 16 round-2 = **70 live probes**, 0 failures) |
+| No tenant 1 sentinel in any tenant 2 response body | **met** (49/49 pages, 32 sentinels) |
+| No tenant 1 rows mutated by tenant 2 actions | **met** (verified in the DB after every probe) |
+| `tenancy_*.test.js` and `tenancy_db_test.php` pass | **met** (66/66 and **60/60**) |
+| Findings recorded with residual risks accepted by the founder | recorded here and in §8; **founder acceptance of §8 is still outstanding** |
+
+**GO**, with two things the founder should read before onboarding a second MSP:
+
+1. **The §8 residual architectural risks are unchanged** and still want an explicit acknowledgement.
+   They are not leaks; they are blast-radius and semantics decisions.
+2. **The `enroll-keys.php` `require_login()` question** (§11.4) is open — a within-tenant access
+   decision, deliberately not bundled here.
+
+### 11.7 The honest lesson from this drill
+
+**Both drill rounds passed their own §5 checklist while real defects sat outside it.** Round 1 was
+clean on 54 probes; a sweep then found seven more reachable cross-tenant defects, one of which
+(F1) let any tenant's routine action write to every other tenant's device rows. The checklist was
+not wrong — it was **incomplete**, and a checklist cannot tell you what it is missing.
+
+Three things generalise:
+
+- **A checklist proves what it enumerates.** What actually found F1–F7 was an open-ended sweep
+  organised by *failure mode* (mutation / read / aggregate / entitlement / side channel) rather than
+  by *page*. §5 should be extended with the F1–F7 shapes before the next run, and that is a
+  standing recommendation, not a one-off.
+- **The seam's carve-outs are exactly where the bugs are.** Every one of the nine defects found
+  across both rounds was on an **inheriting table** (`agents`, `alerts`, `sites`, `device_groups`,
+  `lan_deploy_creds`, `enrollment_keys`) — outside `tenant_scoped_tables()`, invisible to the seam
+  and to every build guard. That is a strong argument for the **PR-2 inheriting-table re-baseline**
+  already on the queue: until those tables are inside the closed world, this class of defect is
+  found by review and drills alone, and review missed it twice.
+- **Fixing one twin does not fix the other.** Round 1 fixed the `mw_save` existence oracle and left
+  its identical sibling in `alert_rule_save()` untouched. When a defect is a *shape*, grep the shape.
+
+### 11.8 What this drill still cannot see
+
+Stated plainly so the GO is not read as more than it is:
+
+- `svc`, `realtime` and `lan_deploy` were **off** per §4.1, so §5.6's live RT probes and §5.5's signed
+  outbound payload were exercised at the **function** level (recipients, lineage, outbox stamps), not
+  over a live socket. The T-5 record covers the wire behaviour; this drill does not re-prove it.
+- §5.8 (Mission Control) and §5.9 (the RT box's SQLite cache) are unchanged from §3/§8 — the cache
+  remains untenanted, which is a recorded blast-radius risk, not a portal leak.
+- The sentinel sweep proves no **seeded** tenant-1 string appeared. A leak of a surface with no
+  seeded sentinel would not be caught by it — which is why the executed DB suite and the guards,
+  which reason about SQL shape rather than page text, carry equal weight.

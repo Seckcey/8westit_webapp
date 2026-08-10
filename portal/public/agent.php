@@ -122,8 +122,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $reassignBlocked = ($cid !== $curCid);
             $cid = $curCid;
         }
-        db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=?')
-            ->execute([$name, $cid, $id]);
+        // T-SR remediation round 2 (2026-08-10): the DEVICE is ownership-checked upstream, but the
+        // posted client was not. An admin could move their own device into ANOTHER tenant's client,
+        // leaving agents.tenant_id and agents.client_id disagreeing — the "two sources of truth"
+        // split tenancy.php warns about, and the device would surface in the other tenant's
+        // client-scoped views. Refuse rather than silently keep the old value: a rejected
+        // reassignment the operator believes succeeded is its own bug.
+        if ($cid !== null) {
+            $co = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+            $co->execute([$cid, tenant_require()]);
+            if (!$co->fetch()) {
+                $_SESSION['mp_flash'] = ['err', 'Unknown client.'];
+                header('Location: agent.php?id=' . $id); exit;
+            }
+        }
+        db()->prepare('UPDATE agents SET display_name=?, client_id=? WHERE id=? AND tenant_id=?')
+            ->execute([$name, $cid, $id, tenant_require()]);
         $_SESSION['mp_flash'] = $reassignBlocked
             ? ['ok', 'Saved. (Client reassignment is admin-only — left unchanged.)']
             : ['ok', 'Saved.'];

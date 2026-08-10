@@ -222,30 +222,41 @@ function policy_validate_doc(array $doc): array
 function policy_agents_for_scope(string $scopeType, ?int $scopeId): array
 {
     try {
+        // T-SR remediation round 2 (2026-08-10): EVERY branch is tenant-bounded. `agents` is an
+        // inheriting table (R3) outside the closed world, so the seam cannot see these reads and no
+        // build guard catches them. The `global` branch was the sharp one: it fanned out over EVERY
+        // tenant's devices, and its ids feed refresh_agent_policy_etag(), whose UPDATE was equally
+        // unpredicated — so one tenant assigning an ordinary "Everyone (global)" policy REWROTE
+        // agents.policy_etag on every other tenant's fleet. That column is the RT "policy changed,
+        // refetch" signal, so the damage was a real cross-tenant write, not cosmetic.
+        $tid = tenant_require();
         switch ($scopeType) {
             case 'global':
-                $stmt = db()->query('SELECT id FROM agents WHERE is_archived = 0');
+                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND tenant_id = ?');
+                $stmt->execute([$tid]);
                 break;
             case 'client':
-                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND client_id = ?');
-                $stmt->execute([(int)$scopeId]);
+                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND client_id = ? AND tenant_id = ?');
+                $stmt->execute([(int)$scopeId, $tid]);
                 break;
             case 'site':
-                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND site_id = ?');
-                $stmt->execute([(int)$scopeId]);
+                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND site_id = ? AND tenant_id = ?');
+                $stmt->execute([(int)$scopeId, $tid]);
                 break;
             case 'group':
-                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND group_id = ?');
-                $stmt->execute([(int)$scopeId]);
+                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND group_id = ? AND tenant_id = ?');
+                $stmt->execute([(int)$scopeId, $tid]);
                 break;
             case 'device':
-                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND id = ?');
-                $stmt->execute([(int)$scopeId]);
+                $stmt = db()->prepare('SELECT id FROM agents WHERE is_archived = 0 AND id = ? AND tenant_id = ?');
+                $stmt->execute([(int)$scopeId, $tid]);
                 break;
             default:
                 return [];
         }
         return array_map('intval', array_column($stmt->fetchAll(), 'id'));
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;   // a seam refusal must never read as "this scope touches no devices"
     } catch (Throwable $e) {
         return [];
     }

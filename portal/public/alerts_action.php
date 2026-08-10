@@ -87,9 +87,24 @@ if ($action === 'mw_save') {
     if ($scopeType !== 'global') {
         $scopeId = (int)($_POST['scope_id'] ?? 0);
         if ($scopeId <= 0) json_err('scope target required', 400);
-        $tbl = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'][$scopeType];
-        $chk = db()->prepare("SELECT id FROM $tbl WHERE id=?");
-        $chk->execute([$scopeId]);
+        // T-SR remediation (2026-08-10, §10.4 lead): the old `SELECT id FROM $tbl WHERE id=?` was an
+        // existence oracle AND let a window name another tenant's scope id. Each type now checks
+        // ownership, not existence — a foreign id answers the same 404 as a nonexistent one. Static
+        // per-type SQL (no interpolated table name); sites/groups scope through clients, agents by
+        // its own tenant_id (R3), clients through the seam directly.
+        if ($scopeType === 'client') {
+            $chk = tenant_prepare(db(), 'SELECT id FROM clients WHERE id=? AND tenant_id=?');
+            $chk->execute([$scopeId, tenant_require()]);
+        } elseif ($scopeType === 'site') {
+            $chk = tenant_prepare(db(), 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
+            $chk->execute([tenant_require(), $scopeId]);
+        } elseif ($scopeType === 'group') {
+            $chk = tenant_prepare(db(), 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
+            $chk->execute([tenant_require(), $scopeId]);
+        } else {   // device
+            $chk = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+            $chk->execute([$scopeId, tenant_require()]);
+        }
         if (!$chk->fetch()) json_err('scope target not found', 404);
     }
     $start = mw_normalize_dt((string)($_POST['starts_at'] ?? ''));

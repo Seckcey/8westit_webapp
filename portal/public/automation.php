@@ -214,11 +214,17 @@ $prefillAutoMax  = 6;
    link carries ?focus=<kind>-<id> — the hub rings that row's Turn on button SERVER-SIDE, no JS. */
 $focusRow = (string)($_GET['focus'] ?? '');
 if (preg_match('/^(schedule|automation)-[1-9]\d*$/', $focusRow) !== 1) $focusRow = '';
+// T-SR remediation (2026-08-10, executed leak #2): the scope-picker tree disclosed EVERY tenant's
+// sites, groups and devices. sites/device_groups reach their tenant through clients (client_id is
+// NOT NULL, FK CASCADE — the INNER JOIN drops nothing); agents carries its own tenant_id (R3,
+// inheriting table — explicit predicate, the NOC/westy idiom).
+$agSt = db()->prepare("SELECT id, COALESCE(NULLIF(display_name,''), hostname) AS name FROM agents WHERE is_archived=0 AND tenant_id=? ORDER BY name");
+$agSt->execute([tenant_require()]);
 $scopes    = [
     'clients' => tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll(),
-    'sites'   => db()->query('SELECT id, name FROM sites ORDER BY name')->fetchAll(),
-    'groups'  => db()->query('SELECT id, name FROM device_groups ORDER BY name')->fetchAll(),
-    'agents'  => db()->query("SELECT id, COALESCE(NULLIF(display_name,''), hostname) AS name FROM agents WHERE is_archived=0 ORDER BY name")->fetchAll(),
+    'sites'   => tenant_query(db(), 'SELECT s.id, s.name FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? ORDER BY s.name', [tenant_require()])->fetchAll(),
+    'groups'  => tenant_query(db(), 'SELECT g.id, g.name FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name', [tenant_require()])->fetchAll(),
+    'agents'  => $agSt->fetchAll(),
 ];
 $DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // scope_type => [id => name] for resolving a schedule's scope label

@@ -662,9 +662,25 @@ function alert_rule_save(array $in, int $uid): array
     if ($scopeType !== 'global') {
         $scopeId = (int)($in['scope_id'] ?? 0);
         if ($scopeId <= 0) return $fail('scope target required', 400);
-        $tbl = ['client' => 'clients', 'site' => 'sites', 'group' => 'device_groups', 'device' => 'agents'][$scopeType];
-        $chk = db()->prepare("SELECT id FROM $tbl WHERE id=?");
-        $chk->execute([$scopeId]);
+        // T-SR remediation round 2 (2026-08-10): this is the SIBLING of the alerts_action.php
+        // mw_save check, and it carried the identical defect — `SELECT id FROM $tbl WHERE id=?`
+        // proves the row EXISTS, not that it is MINE. That made it a cross-tenant existence oracle
+        // and let an alert rule name another tenant's scope in its policy_assignments row.
+        // Ownership per type, static SQL, no interpolated table name.
+        $scopeTid = tenant_require();
+        if ($scopeType === 'client') {
+            $chk = tenant_prepare(db(), 'SELECT id FROM clients WHERE id=? AND tenant_id=?');
+            $chk->execute([$scopeId, $scopeTid]);
+        } elseif ($scopeType === 'site') {
+            $chk = tenant_prepare(db(), 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
+            $chk->execute([$scopeTid, $scopeId]);
+        } elseif ($scopeType === 'group') {
+            $chk = tenant_prepare(db(), 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
+            $chk->execute([$scopeTid, $scopeId]);
+        } else {   // device
+            $chk = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+            $chk->execute([$scopeId, $scopeTid]);
+        }
         if (!$chk->fetch()) return $fail('scope target not found', 404);
     }
 
@@ -772,11 +788,18 @@ function alerts_list(string $status = 'active', int $limit = 200): array
     return $st->fetchAll();
 }
 
-/** Ack an open alert (records who + when for MTTA). Returns true if it transitioned. */
+/** Ack an open alert (records who + when for MTTA). Returns true if it transitioned.
+ *  T-SR remediation (2026-08-10, executed leak #1): the UPDATE carries the alert's lineage
+ *  predicate — alert → agents.tenant_id, the same derivation the T-5 outbox stamps trust — so a
+ *  cross-tenant id transitions ZERO rows and reads outward as "not found". `alerts` inherits its
+ *  tenant and is outside the closed world, which is exactly why the seam could not catch this.
+ *  EXISTS-correlated on purpose: portable to the state-machine suite's SQLite (the alert_state
+ *  reset below set the precedent), and MySQL only forbids subqueries on the UPDATEd table itself. */
 function alert_ack(int $alertId, int $userId): bool
 {
-    $st = db()->prepare("UPDATE alerts SET status='acked', acked_at=?, acked_by=? WHERE id=? AND status='open'");
-    $st->execute([gmdate('Y-m-d H:i:s'), $userId, $alertId]);
+    $st = db()->prepare("UPDATE alerts SET status='acked', acked_at=?, acked_by=? WHERE id=? AND status='open'
+                           AND EXISTS (SELECT 1 FROM agents g WHERE g.id = alerts.agent_id AND g.tenant_id = ?)");
+    $st->execute([gmdate('Y-m-d H:i:s'), $userId, $alertId, tenant_require()]);
     return $st->rowCount() > 0;
 }
 
@@ -793,11 +816,15 @@ function alert_ack(int $alertId, int $userId): bool
 function alert_manual_resolve(int $alertId, ?PDO $pdo = null): bool
 {
     $pdo  = $pdo ?? db();
+    // T-SR remediation (2026-08-10, executed leak #1): same lineage predicate as alert_ack() —
+    // a cross-tenant id resolves ZERO rows, so the state reset below never runs for it either.
+    $tid  = tenant_require();
     $mkSt = $pdo->prepare('SELECT metric_key FROM alerts WHERE id=?');
     $mkSt->execute([$alertId]);
     $mk = $mkSt->fetchColumn();
-    $st = $pdo->prepare("UPDATE alerts SET status='resolved', resolved_at=? WHERE id=? AND status IN('open','acked')");
-    $st->execute([gmdate('Y-m-d H:i:s'), $alertId]);
+    $st = $pdo->prepare("UPDATE alerts SET status='resolved', resolved_at=? WHERE id=? AND status IN('open','acked')
+                           AND EXISTS (SELECT 1 FROM agents g WHERE g.id = alerts.agent_id AND g.tenant_id = ?)");
+    $st->execute([gmdate('Y-m-d H:i:s'), $alertId, $tid]);
     if ($st->rowCount() === 0) return false;
     if ($mk !== false && alert_human_resolve_only((string)$mk)) return true;
     // Correlated-subquery form of the old UPDATE..JOIN (same rows; portable to the suite's SQLite).
