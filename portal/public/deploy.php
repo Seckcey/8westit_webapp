@@ -132,11 +132,14 @@ $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 $clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
 // Own keys plus client-less keys (the orphan renders "no client — enrollment refused"); another
 // tenant's keys must not appear at all, so the predicate sits in the WHERE, not the join.
+// T-SR remediation round 2 (2026-08-10): the orphan disjunct is HOUSE-TENANT-ONLY here for the
+// same reason as enroll-keys.php — `SELECT k.*` carries `key_value`. See that file for the full
+// rationale and the durable schema fix. Byte-identical at one tenant.
 $keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_keys k
        LEFT JOIN clients c ON c.id = k.client_id
-      WHERE (c.tenant_id = ? OR k.client_id IS NULL)
+      WHERE (c.tenant_id = ? OR (k.client_id IS NULL AND ? = ?))
       ORDER BY k.is_active DESC, k.created_at DESC',
-    [tenant_require()]
+    [tenant_require(), tenant_require(), MP_SINGLE_TENANT_ID]
 )->fetchAll();
 $csrf = csrf_token();
 layout_header('Add Computers', $user);

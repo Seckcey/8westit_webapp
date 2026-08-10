@@ -120,6 +120,11 @@ $pdo->exec("CREATE TABLE alert_deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT,
             alert_id INT, event TEXT, channel TEXT, target TEXT, status TEXT, last_error TEXT,
             next_try_at TEXT)");
 $pdo->exec("INSERT INTO agents (id, hostname) VALUES (1, 'TEST-PC')");
+// The suite runs with the one tenant bound, exactly like production callers (session or the
+// per-tenant cron loop): the T-SR lineage predicate makes alert_ack()/alert_manual_resolve()
+// require a tenant in scope and prove alert → agents.tenant_id ownership (tenant_id defaults
+// to 1 in this fixture's agents DDL, so the seeded rows are the house tenant's).
+tenant_bind(1);
 
 function mp_t(string $base, int $plusMin): string { return gmdate('Y-m-d H:i:s', strtotime($base . ' UTC') + $plusMin * 60); }
 function mp_alert_row(PDO $pdo, int $agentId, string $ruleKey): ?array {

@@ -463,7 +463,12 @@ function refresh_agent_policy_etag(int $agentId): string
     $res  = effective_policy_for_agent($agentId);
     $etag = $res['etag'];
     try {
-        db()->prepare('UPDATE agents SET policy_etag = ? WHERE id = ?')->execute([$etag, $agentId]);
+        // T-SR remediation round 2: belt to policy_agents_for_scope()'s braces. Even with a scoped
+        // fan-out, this write must not be able to touch a device outside the acting tenant.
+        // `agents` is an inheriting table, so the predicate is explicit. Safe on the service path:
+        // verify_agent.php tenant_bind()s the DEVICE's own tenant before it calls this.
+        db()->prepare('UPDATE agents SET policy_etag = ? WHERE id = ? AND tenant_id = ?')
+            ->execute([$etag, $agentId, tenant_require()]);
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal is not a missing column
     catch (Throwable $e) { /* column not present yet */ }
     return $etag;

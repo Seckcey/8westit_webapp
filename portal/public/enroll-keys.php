@@ -48,11 +48,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
+// T-SR remediation round 2 (2026-08-10): the client-less-orphan disjunct is HOUSE-TENANT-ONLY.
+// The row set is `SELECT k.*`, which includes `key_value` — the enrollment secret — so showing
+// every tenant every orphan handed other MSPs a credential they had no business seeing (dead by
+// T-4's client-less refusal, but a secret is not something to disclose on the strength of it being
+// currently unusable). An orphan belongs to no tenant, and 8 West operates the platform, so the
+// house tenant keeps the visibility it needs to retire the one production orphan — which is the
+// operator step NEXT.md still tracks. Byte-identical at one tenant. The durable fix is a
+// `tenant_id` of its own on enrollment_keys (the R3 argument: the client parent can vanish), which
+// is a schema change and belongs to the inheriting-table re-baseline, not here.
+// DEACTIVATION is deliberately NOT narrowed: turning a key OFF is containment, always permitted.
 $keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_keys k
        LEFT JOIN clients c ON c.id=k.client_id
-      WHERE (c.tenant_id = ? OR k.client_id IS NULL)
+      WHERE (c.tenant_id = ? OR (k.client_id IS NULL AND ? = ?))
       ORDER BY k.created_at DESC',
-    [tenant_require()]
+    [tenant_require(), tenant_require(), MP_SINGLE_TENANT_ID]
 )->fetchAll();
 $clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
 $csrf = csrf_token();

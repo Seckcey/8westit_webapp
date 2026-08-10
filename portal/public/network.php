@@ -39,6 +39,16 @@ $isAdmin = ($user['role'] ?? '') === 'admin';
 function lan_deploy_queue(array $post, array $user): array
 {
     $clientId = (int)($post['client_id'] ?? 0);
+    // T-SR remediation round 2 (2026-08-10): $clientId is untrusted POST input and feeds THREE
+    // reads below (the node sweep, the enrollment-key lookup, and the credential's client match).
+    // Validating it ONCE here is the root-cause fix — otherwise each read has to be defended
+    // separately and the next one added silently is not. A client-less deploy (clientId 0) stays
+    // legal, as it was: the reads then use `<=> NULL` and the seam still bounds them.
+    if ($clientId > 0) {
+        $co = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+        $co->execute([$clientId, tenant_require()]);
+        if (!$co->fetch()) return ['err', 'Pick a valid client.'];
+    }
     $s24 = (string)($post['s24'] ?? '');
     if (!preg_match('/^\d{1,3}\.\d{1,3}\.\d{1,3}$/', $s24)) return ['err', 'Bad network.'];
     $depId  = (int)($post['deployment_id'] ?? 0);
