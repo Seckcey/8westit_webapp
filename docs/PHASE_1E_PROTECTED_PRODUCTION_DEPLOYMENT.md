@@ -150,7 +150,35 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `1e070757b4e4919c084bbd7ec7f160469f0bd6c2` (PR #302 — the Phase 7 endgame Slice C / T-6
+> `90af18f0083855728099b482da1bf34a4d679f93` (PR #308 — the Phase 7 **T-SR remediation** release:
+> nine cross-tenant defects closed across two rounds) advanced production on 2026-08-10T09:40Z.
+> Audit `31375061332` `AUDIT OK` — it reported `state matches expected_current
+> (dfa18d81a9ecadeeb2e160b4e4c3aa901b6e2458)` and `live deployable tree matches expected_current
+> baseline`, with `config.php present; sha256=8698033975afc06553e9c989af988d700844c966201ff33c79b98484c5039cb9; untouched=true`.
+> Deploy `31375633281` `DEPLOY OK`; archive checksum `5087d992…` verified receiver-side; `PHP-runtime
+> bounce OK (sudo -n /usr/bin/systemctl reload apache2)`; receiver backup
+> `milepost-backup-20260810T094006Z-90af18f…L6LKCT` with its `deploy-receipt.json`. **`migration=none`**
+> — no schema change, `config.php` untouched, no rollback, no feature flag flipped.
+> **Verified by EXECUTION, not by `DEPLOY OK`:** every changed page was fetched on the live host and
+> answered its auth gate rather than a fatal — `index`, `alerts`, `automation`, `policies`,
+> `policy_preview`, `network`, `deploy`, `enroll-keys`, `agent`, `noc` all **302** to login,
+> `alerts_action.php` **401** (its JSON contract), `login.php` **200**, and `api/svc/verify_agent.php`
+> **401** (the one session-less path that reaches the changed `refresh_agent_policy_etag()`; it
+> `tenant_bind()`s the device's own tenant first). That rules out the undefined-function/require-chain
+> 500 that `php -l` cannot catch — the failure mode this project has paid for before.
+>
+> ⚠️ **Two-release record correction made in the same commit (2026-08-10).** This block had gone
+> stale by TWO releases: it still named `1e07075…` as current, skipping the **T-7 predicate-injection
+> release `dfa18d81a9ecadeeb2e160b4e4c3aa901b6e2458`** (PR #305; audit `31360238989` `AUDIT OK`,
+> deploy `31360347768` `DEPLOY OK`, 2026-08-10) entirely — and `tests/repo/_helpers.js`
+> `CURRENT_PRODUCTION_SHA` had the same lag. Neither guard caught it, because the roadmap's own
+> narrative still mentioned `1e07075…`. The live value was re-established from **evidence rather than
+> documents**: the read-only audit above reported the host's actual `expected_current`, and the two
+> T-7 run records were read back from the Actions API. This is the second consecutive release where
+> the recorded SHA had drifted from the running server — treat the documents as claims and the
+> receiver's own output as the fact.
+>
+> Superseded by the above: `1e070757b4e4919c084bbd7ec7f160469f0bd6c2` (PR #302 — the Phase 7 endgame Slice C / T-6
 > tenant-lifecycle release) advanced production on 2026-08-10T02:02Z **with the pinned
 > `phase7_t6_tenant_settings` migration applied by the protected mechanism** (its SIXTH catalog
 > entry): audit `31348605753` `AUDIT OK` (plan-only migration audit included); deploy
@@ -165,7 +193,7 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=1e070757b4e4919c084bbd7ec7f160469f0bd6c2`.**
+> **Next `expected_current_sha=90af18f0083855728099b482da1bf34a4d679f93`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in
