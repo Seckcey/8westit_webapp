@@ -367,13 +367,15 @@ function automation_approval_decisions_for(string $subjectType, int $subjectId):
 {
     if (!in_array($subjectType, ['script', 'schedule', 'automation', 'assistant'], true) || $subjectId <= 0) return null;
     try {
-        $st = db()->prepare(
+        $st = tenant_prepare(db(),
             'SELECT id, fingerprint, decision, note, decided_by, decided_at
                FROM automation_approval_decisions
               WHERE subject_type=? AND subject_id=? ORDER BY id DESC'
         );
         $st->execute([$subjectType, $subjectId]);
         return $st->fetchAll();
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;   // a seam refusal is a mis-scoped caller, never "storage unavailable"
     } catch (Throwable $e) {
         return null;   // fail closed — never a driver message
     }
@@ -619,7 +621,7 @@ function mp_lock_row(PDO $pdo, string $table, int $id): ?array
 function mp_lock_decisions(PDO $pdo, string $type, int $id): array
 {
     if (!in_array($type, ['script', 'schedule', 'automation', 'assistant'], true) || $id <= 0) return [];
-    $st = $pdo->prepare('SELECT id, fingerprint, decision FROM automation_approval_decisions WHERE subject_type=? AND subject_id=? ORDER BY id FOR UPDATE');
+    $st = tenant_prepare($pdo, 'SELECT id, fingerprint, decision FROM automation_approval_decisions WHERE subject_type=? AND subject_id=? ORDER BY id FOR UPDATE');
     $st->execute([$type, $id]);
     return $st->fetchAll();
 }
@@ -703,7 +705,7 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         if ($decision === 'approved') {
             $refEnabled = 0;
             if ($kind === 'script') {
-                $rc = $pdo->prepare('SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1)');
+                $rc = tenant_prepare($pdo, 'SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1)');
                 $rc->execute([$id, $id]);
                 $refEnabled = (int)$rc->fetchColumn();
             }
@@ -715,12 +717,12 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         // Stamped (R2): decisions are recorded only from session-authed admin pages, so the acting
         // operator's tenant owns the row. Computed here, inside the transaction, so the hermetic
         // fixture (which fails closed at db()) never reaches it.
-        $pdo->prepare('INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?,?)')
-            ->execute([tenant_require(), $kind, $id, $fp, $decision, $noteVal, $uid]);
+        tenant_query($pdo, 'INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?,?)',
+            [tenant_require(), $kind, $id, $fp, $decision, $noteVal, $uid]);
         $newId = (int)$pdo->lastInsertId();
 
         // Read the inserted row back and confirm every field.
-        $rb = $pdo->prepare('SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
+        $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=?');
         $rb->execute([$newId]);
         $row = $rb->fetch();
         if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== $kind || (int)$row['subject_id'] !== $id

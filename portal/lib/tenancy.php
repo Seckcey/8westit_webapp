@@ -77,6 +77,11 @@ final class MpTenantBinding
  * `scripts` and `tool_actions` are shared catalogues with tenant-owned rows (T-0 §3.4): a NULL
  * tenant means "ships with the product", a value means "owned by that tenant". They are listed here
  * because reading them still requires knowing who is asking.
+ *
+ * `tenant_settings` (Slice B, 2026-08-09) is per-tenant configuration — alert recipients first,
+ * room for later keys. Listed BEFORE the table exists (the T-6 migration creates it) on purpose:
+ * the vocabulary is a closed world, not a schema probe, and pre-listing it means no raw read of
+ * the table can ever ship, not even in the window between this slice and the migration.
  */
 function tenant_scoped_tables(): array
 {
@@ -93,6 +98,7 @@ function tenant_scoped_tables(): array
         'scripts',
         'software_licenses',
         'svc_outbox',
+        'tenant_settings',
         'tool_actions',
         'users',
     ];
@@ -601,4 +607,78 @@ function tenant_registry_lookup(string $slug, ?PDO $pdo = null): ?array
     $st->execute([$slug]);
     $row = $st->fetch();
     return $row === false ? null : $row;
+}
+
+/* ══ Phase 7 / Slice B: the cron fan-out list + per-tenant alert recipients ═══════════════════════ */
+
+/**
+ * The ACTIVE tenants, in id order — the per-tenant cron loop's fan-out list.
+ *
+ * SUSPENSION SEMANTICS, pinned here because this list is what enforces them (endgame plan, Slice B):
+ * a tenant whose status is not `active` gets NO cron work at all — no offline sweep or alert
+ * evaluation, no reminders, no baseline sweep, no delivery drain (its pending outbox rows simply
+ * WAIT, unread — nothing is marked failed or skipped by suspension itself), no event automation,
+ * no scheduled-script dispatch, no patch-rollout progress, no svc emission, and no isolation
+ * probe. Reactivating the tenant resumes all of it on the next cron tick.
+ *
+ * A development database without the T-2 registry: single mode answers the one tenant — today's
+ * behaviour — and pool mode answers NOTHING, because a pool without a registry is a
+ * misconfiguration that must fail closed, never resolve to tenant 1.
+ */
+function mp_active_tenants(?PDO $pdo = null): array
+{
+    if (!mp_tenant_registry_exists($pdo)) {
+        return tenant_mode() === 'single' ? [MP_SINGLE_TENANT_ID] : [];
+    }
+    $st = ($pdo ?? db())->query("SELECT id FROM tenants WHERE status = 'active' ORDER BY id");
+    return array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+}
+
+/**
+ * Alert recipients for ONE tenant: ['email_to' => string[], 'webhooks' => array[]].
+ *
+ * THE HOUSE TENANT (tenant 1) resolves from `cfg('alerts')` exactly as alert_enqueue() always has —
+ * same keys, same trim/filter, same webhook config shape — so single-tenant behaviour is
+ * byte-identical. Any OTHER tenant resolves from its own `tenant_settings` row and is IN-APP-ONLY
+ * (empty lists) until the T-6 UI stores addresses for it: the config recipients belong to 8 West,
+ * and mailing another MSP's alerts to them would be the cross-tenant disclosure this program
+ * exists to prevent. Config webhooks are house-only for the same reason.
+ *
+ * Tolerant of the storage not existing yet (this ships one migration ahead of T-6): a missing
+ * `tenant_settings` table means in-app-only for non-house tenants, never an engine failure. The
+ * $tenantId is the ALERT's lineage tenant (alert → agents.tenant_id), passed by the caller — never
+ * resolved ambiently here, for the same reason the outbox stamps are lineage-derived.
+ */
+function mp_alert_recipients(PDO $pdo, int $tenantId): array
+{
+    if ($tenantId === MP_SINGLE_TENANT_ID) {
+        $a  = cfg('alerts', []);
+        $to = (isset($a['email_to']) && is_array($a['email_to']))
+            ? array_values(array_filter(array_map('trim', $a['email_to']), 'strlen')) : [];
+        $webhooks = (isset($a['webhooks']) && is_array($a['webhooks'])) ? $a['webhooks'] : [];
+        return ['email_to' => $to, 'webhooks' => $webhooks];
+    }
+    $none = ['email_to' => [], 'webhooks' => []];
+    if ($tenantId <= 0) return $none;
+    try {
+        $st = tenant_query($pdo, 'SELECT alert_email_to FROM tenant_settings WHERE tenant_id = ?',
+                           [$tenantId], $tenantId);
+        $row = $st->fetch();
+        if ($row === false) return $none;
+        $list = json_decode((string)($row['alert_email_to'] ?? ''), true);
+        if (!is_array($list)) return $none;
+        $to = [];
+        foreach ($list as $addr) {
+            if (!is_string($addr)) continue;
+            $addr = trim($addr);
+            if ($addr === '' || strlen($addr) > 190) continue;
+            if (filter_var($addr, FILTER_VALIDATE_EMAIL) === false) continue;
+            if (!in_array($addr, $to, true)) $to[] = $addr;
+        }
+        return ['email_to' => $to, 'webhooks' => []];
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;   // a seam refusal is a caller bug, never "no recipients"
+    } catch (Throwable $e) {
+        return $none;   // storage absent (pre-T-6) or unreadable: in-app only, never a wrong send
+    }
 }

@@ -47,8 +47,14 @@ $hadError = false;
 try {
     $pdo   = db();
     $nowTs = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
+    // Phase 7 / Slice B: dispatch runs once per ACTIVE tenant, bound via tenant_scope(). The list
+    // read is bounded to that tenant's schedules, and the resolved targets are filtered to that
+    // tenant's devices (mp_tenant_scope_agents), so a `global` schedule means "all of THIS
+    // tenant's agents" — never another tenant's. One active tenant = today's rows, byte-identical.
+    foreach (mp_active_tenants($pdo) as $mpTenantId) {
+    tenant_scope($mpTenantId, function () use ($pdo, $nowTs, $bump): void {
     // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
-    $scheds = $pdo->query('SELECT * FROM script_schedules WHERE is_enabled=1')->fetchAll();
+    $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ?', [tenant_require()])->fetchAll();
 
     foreach ($scheds as $listRow) {
         if (!schedule_is_due($listRow, $nowTs)) continue;                 // cheap pre-filter (list row, non-authoritative)
@@ -73,12 +79,15 @@ try {
             // 7.2), so a `global` schedule was queueing PowerShell it can never claim — 32 such jobs had
             // accumulated at agent 9 since 2026-07-30, growing daily and making queue depth lie.
             $agents = schedule_runnable_agents($agents);
+            // Slice B: only the bound tenant's devices remain (composed here because the scope
+            // resolver above is byte-frozen — see mp_tenant_scope_agents).
+            $agents = mp_tenant_scope_agents($agents);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);
             $prev = $s['last_run_at'];
-            if ($prev === null) { $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL'); $claim->execute([$now, (int)$s['id']]); }
-            else                { $claim = $pdo->prepare('UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=?');       $claim->execute([$now, (int)$s['id'], $prev]); }
+            if ($prev === null) { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL'); $claim->execute([$now, (int)$s['id']]); }
+            else                { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=?');       $claim->execute([$now, (int)$s['id'], $prev]); }
             if ($claim->rowCount() !== 1)     return ['ok' => false, 'reason' => 'skipped'];             // claimed by another tick
             // Dispatch to every target using the LOCKED script snapshot (no refetch), all inside this txn, and
             // COUNT the confirmed successful enqueues. Every enqueue must SUCCEED: a non-runnable locked snapshot
@@ -105,6 +114,8 @@ try {
         });
         $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
     }
+    });   // end tenant_scope
+    }     // end per-tenant loop
 } catch (Throwable $e) {
     $bump('internal_error');   // safe aggregate only — no driver/PDO message or stack trace is ever printed
     $hadError = true;

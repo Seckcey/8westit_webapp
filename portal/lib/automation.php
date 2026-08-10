@@ -217,8 +217,9 @@ function phase4_computed_readiness(array $evidence): array
 function automations_list(): array
 {
     try {
-        return db()->query('SELECT a.*, s.name AS script_name FROM automations a JOIN scripts s ON s.id = a.script_id ORDER BY a.name, a.id')->fetchAll();
-    } catch (Throwable $e) { return []; }
+        return tenant_query(db(), 'SELECT a.*, s.name AS script_name FROM automations a JOIN scripts s ON s.id = a.script_id ORDER BY a.name, a.id')->fetchAll();
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no automations"
+    catch (Throwable $e) { return []; }
 }
 
 /** Create (id<=0) or update an automation. Returns ['ok'=>bool, 'id'|'error'=>…]. */
@@ -241,11 +242,11 @@ function automation_save(array $in, ?int $uid): array
         if ($id > 0) {
             // is_enabled is deliberately ABSENT from this UPDATE, so editing a rule cannot enable or disable
             // it. Its on/off state changes only through automation_set_enabled() (a gated toggle).
-            db()->prepare('UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=?')
-                ->execute([$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $id]);
+            tenant_query(db(), 'UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=?',
+                [$name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, $id]);
         } else {
-            db()->prepare('INSERT INTO automations (tenant_id,name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-                ->execute([tenant_require(), $name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, (int)$newEnabled, $uid]);
+            tenant_query(db(), 'INSERT INTO automations (tenant_id,name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                [tenant_require(), $name, $rule, $sev, $scopeType, $scopeId, $scriptId, $cool, $maxd, (int)$newEnabled, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
@@ -255,7 +256,9 @@ function automation_save(array $in, ?int $uid): array
 
 function automation_delete(int $id): void
 {
-    try { db()->prepare('DELETE FROM automations WHERE id=?')->execute([$id]); } catch (Throwable $e) {}
+    try { tenant_query(db(), 'DELETE FROM automations WHERE id=?', [$id]); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
+    catch (Throwable $e) {}
 }
 
 /**
@@ -290,7 +293,7 @@ function automation_recent_runs(int $limit = 30): array
 {
     $limit = max(1, min(200, $limit));
     try {
-        $st = db()->prepare(
+        $st = tenant_prepare(db(),
             "SELECT ar.created_at, ar.alert_id, ar.job_id,
                     a.name AS automation_name,
                     COALESCE(NULLIF(ag.display_name,''), ag.hostname) AS device,
@@ -305,7 +308,8 @@ function automation_recent_runs(int $limit = 30): array
         );
         $st->execute();
         return $st->fetchAll();
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no runs"
+    catch (Throwable $e) { return []; }
 }
 
 /** Does automation $a apply to open alert $al (rule substring + severity + the alert agent's scope)? */
@@ -322,12 +326,13 @@ function automation_matches(array $a, array $al): bool
     if ($type === 'device') return $aid === $sid;
 
     static $cache = [];
-    if (!isset($cache[$aid])) {
+    $ck = tenant_effective() . ':' . $aid;   // Slice B: wrong-bind = miss, never a poisoned hit
+    if (!isset($cache[$ck])) {
         $st = db()->prepare('SELECT client_id, site_id, group_id FROM agents WHERE id=?');
         $st->execute([$aid]);
-        $cache[$aid] = $st->fetch() ?: [];
+        $cache[$ck] = $st->fetch() ?: [];
     }
-    $ag = $cache[$aid];
+    $ag = $cache[$ck];
     $col = ['client' => 'client_id', 'site' => 'site_id', 'group' => 'group_id'][$type] ?? null;
     return $col !== null && (int)($ag[$col] ?? 0) === $sid;
 }

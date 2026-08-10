@@ -39,6 +39,19 @@ if (!alerts_enabled()) { $line('alerts disabled — nothing to do.'); exit(0); }
 $pdo = db();
 $now = gmdate('Y-m-d H:i:s');
 
+$a     = cfg('alerts', []);
+$nowTs = strtotime($now . ' UTC');
+
+/* ── Phase 7 / Slice B: the per-tenant loop. Every sweep below runs once per ACTIVE tenant,
+      bound via tenant_scope(), with its driving reads bounded to that tenant — a suspended or
+      closed tenant gets no cron work at all (the suspension semantics pinned on
+      mp_active_tenants()). With exactly one active tenant the loop visits tenant 1 once and every
+      predicate matches every row: today's run, byte-identical. Engine tuning (max_attempts,
+      reminder/baseline config) stays GLOBAL config; only recipients are per-tenant (resolved at
+      enqueue time from the alert's lineage tenant — see mp_alert_recipients). ─────────────────── */
+foreach (mp_active_tenants($pdo) as $mpTenantId) {
+tenant_scope($mpTenantId, function () use ($pdo, $now, $a, $nowTs, $line): void {
+
 /* ── 1) Offline sweep. ───────────────────────────────────────────────────────────────────────── */
 try {
     $sw = alerts_sweep_offline($pdo, $now);
@@ -46,9 +59,6 @@ try {
 } catch (Throwable $e) {
     $line('offline sweep FAILED: ' . $e->getMessage());
 }
-
-$a     = cfg('alerts', []);
-$nowTs = strtotime($now . ' UTC');
 
 /* ── 1b) Unacked-alert reminder chain (DEFAULT OFF — `alerts.escalation` absent = byte-identical
           behaviour). Re-enqueues the standard 'open' notification through the SAME outbox
@@ -60,20 +70,24 @@ $nowTs = strtotime($now . ' UTC');
 try {
     $rcfg = mp_reminder_config(is_array($a) ? $a : []);
     if ($rcfg !== null) {
-        $cand = $pdo->prepare(
+        // Slice B: the candidate sweep is bounded to the bound tenant's devices (agents.tenant_id,
+        // ruling R3) — the alert_deliveries join is lineage-consistent already, so the agents join
+        // is the one predicate needed. Routed through the seam (the join touches alert_deliveries).
+        $cand = tenant_prepare($pdo,
             "SELECT a.id, a.agent_id, a.severity,
                     UNIX_TIMESTAMP(a.opened_at) AS opened_ts,
                     UNIX_TIMESTAMP(MAX(CASE WHEN d.event='open'
                           AND d.created_at > DATE_ADD(a.opened_at, INTERVAL 2 MINUTE)
                           THEN d.created_at END)) AS last_reminder_ts
                FROM alerts a
+               JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
                LEFT JOIN alert_deliveries d ON d.alert_id = a.id
               WHERE a.status='open' AND a.opened_at <= ?
            GROUP BY a.id, a.agent_id, a.severity, a.opened_at
            ORDER BY a.opened_at
               LIMIT 200"
         );
-        $cand->execute([gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)]);
+        $cand->execute([tenant_require(), gmdate('Y-m-d H:i:s', $nowTs - $rcfg['after_min'] * 60)]);
         $reminded = 0;
         foreach ($cand->fetchAll() as $al) {
             if (!mp_reminder_severity_match((string)$al['severity'], $rcfg)) continue;
@@ -115,29 +129,32 @@ try {
         $st = $pdo->prepare(
             "SELECT r.agent_id, r.metric_key, HOUR(r.bucket_at) AS hod, r.avg_v AS v
                FROM agent_metric_rollup r
-               JOIN agents ag ON ag.id = r.agent_id AND ag.is_archived = 0
+               JOIN agents ag ON ag.id = r.agent_id AND ag.is_archived = 0 AND ag.tenant_id = ?
               WHERE r.bucket = 'hour' AND r.bucket_at >= ? AND r.avg_v IS NOT NULL
                 AND r.metric_key IN ($mkPh)"
         );
-        $st->execute(array_merge([gmdate('Y-m-d H:i:s', $nowTs - 14 * 86400)], $bcfg['metrics']));
+        $st->execute(array_merge([tenant_require(), gmdate('Y-m-d H:i:s', $nowTs - 14 * 86400)], $bcfg['metrics']));
         $profileRows = $st->fetchAll();
 
         $recent = [];
         $st = $pdo->prepare(
             "SELECT s.agent_id, s.metric_key, AVG(s.value) AS av
                FROM agent_metric_samples s
-               JOIN agents ag ON ag.id = s.agent_id AND ag.is_archived = 0
+               JOIN agents ag ON ag.id = s.agent_id AND ag.is_archived = 0 AND ag.tenant_id = ?
               WHERE s.sampled_at >= ? AND s.value IS NOT NULL AND s.metric_key IN ($mkPh)
            GROUP BY s.agent_id, s.metric_key"
         );
-        $st->execute(array_merge([gmdate('Y-m-d H:i:s', $nowTs - 3 * 3600)], $bcfg['metrics']));
+        $st->execute(array_merge([tenant_require(), gmdate('Y-m-d H:i:s', $nowTs - 3 * 3600)], $bcfg['metrics']));
         foreach ($st->fetchAll() as $r) {
             $recent[(int)$r['agent_id']][(string)$r['metric_key']] = (float)$r['av'];
         }
 
         $active = [];
-        foreach ($pdo->query("SELECT id, agent_id, rule_key FROM alerts
-                               WHERE rule_key LIKE 'baseline:%' AND status IN('open','acked')") as $r) {
+        $actSt = $pdo->prepare("SELECT a.id, a.agent_id, a.rule_key FROM alerts a
+                                 JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
+                                WHERE a.rule_key LIKE 'baseline:%' AND a.status IN('open','acked')");
+        $actSt->execute([tenant_require()]);
+        foreach ($actSt as $r) {
             $active[(int)$r['agent_id']][(string)$r['rule_key']] = (int)$r['id'];
         }
 
@@ -173,26 +190,28 @@ try {
 $maxTry  = max(1, (int)($a['max_attempts'] ?? 5));
 $base    = rtrim((string)cfg('base_url', ''), '/');
 
-$sel = $pdo->prepare(
+// Slice B: the drain reads only the bound tenant's rows (alert_deliveries.tenant_id is the T-5
+// lineage stamp), so the per-tick LIMIT is per tenant — with one active tenant, today's global cap.
+$sel = tenant_prepare($pdo,
     "SELECT d.id, d.alert_id, d.event, d.channel, d.target, d.attempts,
             a.agent_id, a.severity, a.message, a.opened_at, a.resolved_at,
             ag.hostname, ag.display_name
        FROM alert_deliveries d
        JOIN alerts a  ON a.id  = d.alert_id
        JOIN agents ag ON ag.id = a.agent_id
-      WHERE d.status='pending'
+      WHERE d.tenant_id = ? AND d.status='pending'
         AND (d.next_try_at IS NULL OR d.next_try_at <= ?)
       ORDER BY d.id
       LIMIT 100"
 );
-$sel->execute([$now]);
+$sel->execute([tenant_require(), $now]);
 $rows = $sel->fetchAll();
 
 $sent = 0; $failed = 0; $retry = 0; $held = 0;
-$markSent   = $pdo->prepare("UPDATE alert_deliveries SET status='sent', sent_at=?, attempts=attempts+1, last_error='' WHERE id=?");
-$markFailed = $pdo->prepare("UPDATE alert_deliveries SET status='failed', attempts=attempts+1, last_error=? WHERE id=?");
-$markRetry  = $pdo->prepare("UPDATE alert_deliveries SET attempts=attempts+1, last_error=?, next_try_at=? WHERE id=?");
-$markSkip   = $pdo->prepare("UPDATE alert_deliveries SET status='skipped', last_error=? WHERE id=?");
+$markSent   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='sent', sent_at=?, attempts=attempts+1, last_error='' WHERE id=?");
+$markFailed = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='failed', attempts=attempts+1, last_error=? WHERE id=?");
+$markRetry  = tenant_prepare($pdo, "UPDATE alert_deliveries SET attempts=attempts+1, last_error=?, next_try_at=? WHERE id=?");
+$markSkip   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='skipped', last_error=? WHERE id=?");
 
 foreach ($rows as $r) {
     // Hold (do not send, do not count an attempt) while the device is in a maintenance window —
@@ -234,6 +253,10 @@ foreach ($rows as $r) {
     }
 }
 $line("outbox: sent={$sent} retry={$retry} failed={$failed} held={$held} (scanned=" . count($rows) . ')');
+
+});   // end tenant_scope
+}     // end per-tenant loop
+
 $line('done.');
 
 /** Build [subject, body] for one delivery row (alert joined to agent). */

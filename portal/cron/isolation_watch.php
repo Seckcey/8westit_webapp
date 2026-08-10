@@ -45,19 +45,30 @@ $now   = gmdate('Y-m-d H:i:s');
 $nowTs = strtotime($now . ' UTC');
 $silentSecs = mp_isolation_silent_secs();
 
+/* Phase 7 / Slice B: the probe runs once per ACTIVE tenant, bound via tenant_scope() — both reads
+   are bounded to that tenant's devices, and a suspended tenant's isolated machines are probed by
+   nobody (the pinned suspension semantics). One active tenant = today's run, byte-identical. */
+foreach (mp_active_tenants($pdo) as $mpTenantId) {
+tenant_scope($mpTenantId, function () use ($pdo, $now, $nowTs, $silentSecs, $line): void {
+
 // Currently-isolated devices (measured state). Pre-migration: column absent -> quiet exit.
 try {
-    $isolated = $pdo->query(
-        'SELECT id, hostname, display_name, last_seen_at FROM agents WHERE is_archived=0 AND isolated=1'
-    )->fetchAll();
+    $isoSt = $pdo->prepare(
+        'SELECT id, hostname, display_name, last_seen_at FROM agents WHERE is_archived=0 AND isolated=1 AND tenant_id=?'
+    );
+    $isoSt->execute([tenant_require()]);
+    $isolated = $isoSt->fetchAll();
 } catch (PDOException $e) {
-    if (($e->errorInfo[0] ?? ($e->getCode() ?: '')) === '42S22') { $line('pre-migration (no agents.isolated) — nothing to do.'); exit(0); }
+    if (($e->errorInfo[0] ?? ($e->getCode() ?: '')) === '42S22') { $line('pre-migration (no agents.isolated) — nothing to do.'); return; }
     throw $e;
 }
 
 // Active probe alerts, for latch + resolve decisions.
 $activeByAgent = [];
-foreach ($pdo->query("SELECT agent_id, id FROM alerts WHERE rule_key='isolated_device_silent' AND status IN('open','acked')") as $r) {
+$probeSt = $pdo->prepare("SELECT a.agent_id, a.id FROM alerts a JOIN agents ag ON ag.id = a.agent_id
+                           WHERE a.rule_key='isolated_device_silent' AND a.status IN('open','acked') AND ag.tenant_id=?");
+$probeSt->execute([tenant_require()]);
+foreach ($probeSt as $r) {
     $activeByAgent[(int)$r['agent_id']] = (int)$r['id'];
 }
 
@@ -112,3 +123,6 @@ foreach ($isolated as $r) {
 }
 
 $line("isolation watch: isolated=" . count($isolated) . " probed=$probed opened=$opened resolved=$resolved");
+
+});   // end tenant_scope
+}     // end per-tenant loop

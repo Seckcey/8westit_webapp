@@ -409,7 +409,7 @@ function policy_load_assignments(): ?array
     try {
         // ORDER BY pa.id pins equal-priority ties to creation order — without it, a tie's winner
         // would depend on the query plan's row order (stable usort preserves input order for ties).
-        $stmt = db()->query(
+        $stmt = tenant_query(db(),
             'SELECT pa.scope_type, pa.scope_id, pa.priority, p.doc_json
                FROM policy_assignments pa
                JOIN policies p ON p.id = pa.policy_id

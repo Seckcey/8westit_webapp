@@ -165,7 +165,7 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
         $ins->execute([$agentId, null, (string)$script['language'], (string)($script['body'] ?? '')]);
         $jid = (int)$pdo->lastInsertId();
         if ($jid <= 0) return ['ok' => false, 'reason' => 'internal_error'];             // require a positive job id
-        $upd = $pdo->prepare('UPDATE scripts SET run_count=run_count+1 WHERE id=?');
+        $upd = tenant_prepare($pdo, 'UPDATE scripts SET run_count=run_count+1 WHERE id=?');
         $upd->execute([(int)$script['id']]);
         if ($upd->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error']; // run-count update must hit the locked row
         return ['ok' => true, 'job_id' => $jid];
@@ -177,17 +177,20 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
 function scripts_list(): array
 {
     try {
-        return db()->query('SELECT id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll();
-    } catch (Throwable $e) {
+        return tenant_query(db(), 'SELECT id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll();
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no scripts"
+    catch (Throwable $e) {
         // Tolerate a pre-AI-migration DB (the platform/risk columns may not exist yet).
-        try { return db()->query('SELECT id, name, description, language, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll(); }
+        try { return tenant_query(db(), 'SELECT id, name, description, language, version, run_count, updated_at FROM scripts ORDER BY name')->fetchAll(); }
+        catch (TenantScopeMissing|TenantNotScoped $e2) { throw $e2; }
         catch (Throwable $e2) { return []; }
     }
 }
 
 function script_get(int $id): ?array
 {
-    try { $st = db()->prepare('SELECT * FROM scripts WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    try { $st = tenant_prepare(db(), 'SELECT * FROM scripts WHERE id=?'); $st->execute([$id]); return $st->fetch() ?: null; }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no such script"
     catch (Throwable $e) { return null; }
 }
 
@@ -221,15 +224,15 @@ function script_save(int $id, string $name, string $desc, string $language, stri
             // (e.g. terraform) doesn't get silently reset to the runnable language. AI review columns are
             // left untouched either way (AI saves always create, never update).
             if ($hasPlatform) {
-                db()->prepare('UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, version=version+1 WHERE id=?')
-                    ->execute([$name, $desc, $language, $platform, $body, $id]);
+                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, version=version+1 WHERE id=?',
+                    [$name, $desc, $language, $platform, $body, $id]);
             } else {
-                db()->prepare('UPDATE scripts SET name=?, description=?, language=?, body=?, version=version+1 WHERE id=?')
-                    ->execute([$name, $desc, $language, $body, $id]);
+                tenant_query(db(), 'UPDATE scripts SET name=?, description=?, language=?, body=?, version=version+1 WHERE id=?',
+                    [$name, $desc, $language, $body, $id]);
             }
         } else {
-            db()->prepare('INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-                ->execute([tenant_require(), $name, $desc, $language, $platform, $body, $risk, $byAi, $review, $reviewReq, $uid]);
+            tenant_query(db(), 'INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                [tenant_require(), $name, $desc, $language, $platform, $body, $risk, $byAi, $review, $reviewReq, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
@@ -241,7 +244,9 @@ function script_save(int $id, string $name, string $desc, string $language, stri
 
 function script_delete(int $id): void
 {
-    try { db()->prepare('DELETE FROM scripts WHERE id=?')->execute([$id]); } catch (Throwable $e) {}
+    try { tenant_query(db(), 'DELETE FROM scripts WHERE id=?', [$id]); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
+    catch (Throwable $e) {}
 }
 
 /**
@@ -262,7 +267,7 @@ function script_run_on_agent(int $scriptId, int $agentId, ?int $uid): int
     db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)')
         ->execute([$agentId, $uid, $s['language'], $s['body']]);
     $jid = (int)db()->lastInsertId();
-    db()->prepare('UPDATE scripts SET run_count=run_count+1 WHERE id=?')->execute([$scriptId]);
+    tenant_query(db(), 'UPDATE scripts SET run_count=run_count+1 WHERE id=?', [$scriptId]);
     return $jid;
 }
 
@@ -273,12 +278,13 @@ function script_run_on_agent(int $scriptId, int $agentId, ?int $uid): int
 function schedules_list(): array
 {
     try {
-        return db()->query(
+        return tenant_query(db(),
             'SELECT ss.*, s.name AS script_name, s.language
                FROM script_schedules ss JOIN scripts s ON s.id = ss.script_id
               ORDER BY ss.name, ss.id'
         )->fetchAll();
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no schedules"
+    catch (Throwable $e) { return []; }
 }
 
 /** Non-archived agent ids in a schedule's scope (global/client/site/group/device). */
@@ -327,6 +333,27 @@ function schedule_runnable_agents(array $agentIds): array
     $in = implode(',', $ids);   // ints only, built above — never caller text
     $rows = db()->query("SELECT id, os_name FROM agents WHERE id IN ($in)")->fetchAll();
     return schedule_eligible_agents($rows, 'powershell');
+}
+
+/**
+ * Of these agent ids, the ones OWNED BY THE TENANT IN SCOPE (Phase 7 / Slice B). Composed at the
+ * dispatcher's call site for the same reason schedule_runnable_agents() is: schedule_scope_agents()
+ * is byte-frozen by the Phase 4A.2 containment guard, and the freeze is still doing its job. Under
+ * the per-tenant cron loop a `global` scope must mean "all of THIS tenant's agents", never "any
+ * agent" — one tenant's schedule queueing SYSTEM-privilege work on another tenant's device is the
+ * exact hazard the loop exists to close (the worse-than-recorded note the endgame plan carries).
+ * Reads agents.tenant_id (ruling R3, the authoritative owner column); with exactly one active
+ * tenant every id passes, so today's dispatch is byte-identical.
+ */
+function mp_tenant_scope_agents(array $agentIds): array
+{
+    $ids = array_values(array_filter(array_map('intval', $agentIds), static fn($i) => $i > 0));
+    if ($ids === []) return [];
+    $tid = tenant_require();
+    $in  = implode(',', $ids);   // ints only, built above — never caller text
+    $st  = db()->prepare("SELECT id FROM agents WHERE id IN ($in) AND tenant_id = ?");
+    $st->execute([$tid]);
+    return array_map(static fn($r) => (int)$r['id'], $st->fetchAll());
 }
 
 function schedule_scope_agents(string $type, ?int $id): array
@@ -390,11 +417,11 @@ function schedule_save(array $in, ?int $uid): array
         if ($id > 0) {
             // is_enabled is deliberately ABSENT from this UPDATE, so editing a schedule cannot enable or
             // disable it. Its on/off state changes only through schedule_set_enabled() (a gated toggle).
-            db()->prepare('UPDATE script_schedules SET script_id=?,name=?,scope_type=?,scope_id=?,recurrence=?,at_time=?,dow=?,interval_min=? WHERE id=?')
-                ->execute([$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $id]);
+            tenant_query(db(), 'UPDATE script_schedules SET script_id=?,name=?,scope_type=?,scope_id=?,recurrence=?,at_time=?,dow=?,interval_min=? WHERE id=?',
+                [$scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, $id]);
         } else {
-            db()->prepare('INSERT INTO script_schedules (tenant_id,script_id,name,scope_type,scope_id,recurrence,at_time,dow,interval_min,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-                ->execute([tenant_require(), $scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, (int)$newEnabled, $uid]);
+            tenant_query(db(), 'INSERT INTO script_schedules (tenant_id,script_id,name,scope_type,scope_id,recurrence,at_time,dow,interval_min,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                [tenant_require(), $scriptId, $name, $scopeType, $scopeId, $rec, $atTime, $dow, $intervalMin, (int)$newEnabled, $uid]);
             $id = (int)db()->lastInsertId();
         }
         return ['ok' => true, 'id' => $id];
@@ -404,7 +431,9 @@ function schedule_save(array $in, ?int $uid): array
 
 function schedule_delete(int $id): void
 {
-    try { db()->prepare('DELETE FROM script_schedules WHERE id=?')->execute([$id]); } catch (Throwable $e) {}
+    try { tenant_query(db(), 'DELETE FROM script_schedules WHERE id=?', [$id]); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
+    catch (Throwable $e) {}
 }
 
 /**

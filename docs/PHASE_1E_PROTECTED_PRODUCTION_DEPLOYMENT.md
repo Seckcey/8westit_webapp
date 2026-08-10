@@ -150,19 +150,21 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `9ad2561844d2f346a11e42b0b8decee78f106c46` (PR #294 — the Phase 7 T-5 tail release: query-aware
-> service signing restored end-to-end, and the two caller-less svc endpoints `job_create.php` /
-> `agent_policy.php` retired by founder decision) advanced production on 2026-08-09. Read-only
-> audit `31340512195` returned `AUDIT OK` from exact baseline `463aee10…`; protected deploy
-> `31340553098` returned `DEPLOY OK` with receiver backup
-> `milepost-backup-20260809T225436Z-…iOimj9` and `deploy-receipt.json`. `migration=none`;
-> `config.php` untouched; no rollback. Verified by execution: `deploy-state/current.sha` reads the
-> new SHA, the retired endpoints answer 404 (a live sibling answers 405), and `/healthz` through
-> the new signer returns `ok`. Interim, measured: the RT box still verifies path-only (its
-> earlier five-file update omitted `serviceSign.js`/`portalClient.js`), so query-carrying presence
-> GETs degrade to the MySQL-snapshot fallback until the founder's full-`src/` container rebuild —
-> the open operator step, recorded in the roadmap's Phase 1E row.
-> **Next `expected_current_sha=9ad2561844d2f346a11e42b0b8decee78f106c46`.**
+> `1d0e63ed76a1561996080f58d28ed7045463e334` (PR #299 — the Phase 7 endgame Slice A release: the
+> portal's `require_service()` verifier no longer tolerates the retired path-only HMAC base for
+> query-carrying requests, matching the RT backend's M18-verified strictness) advanced production
+> on 2026-08-10. Read-only audit `31346253677` returned `AUDIT OK` from exact baseline
+> `9ad2561…`; protected deploy `31346302057` returned `DEPLOY OK` with receiver backup
+> `milepost-backup-20260810T010859Z-…sAqSXT` and `deploy-receipt.json`. `migration=none`;
+> `config.php` untouched; no rollback. (A first audit dispatch `31346112264` was correctly REFUSED
+> by the exact-SHA gate — a hand-typed SHA tail did not match the real main tip; nothing touched.)
+> Verified by execution: `deploy-state/current.sha` reads the new SHA; a server-side signed probe
+> showed a query-carrying svc POST signed over the retired path-only base answers `401 Bad
+> signature` while the query-aware base passes the signature and replay layers; the log sweep
+> found zero live-traffic signature failures, tenancy refusals, or fatals; `/login.php` HTTP 200.
+> The T-5-tail interim (the RT box verifying path-only) was CLOSED 2026-08-09 ~23:51Z by the
+> founder-authorized full-`src/` rebuild, before this release shipped.
+> **Next `expected_current_sha=1d0e63ed76a1561996080f58d28ed7045463e334`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

@@ -448,12 +448,28 @@ test('the readiness panel reports the scheduled gate, and both operational banne
 // not alter how a rule matches, how a cooldown or daily cap is computed, how a run is reserved, what a job
 // payload contains, or when a schedule is due. A failure here means behaviour changed — re-review, do not
 // simply re-pin the hash.
+// Eight functions re-pinned 2026-08-09 (Phase 7 / Slice B — the cron per-tenant loop, part of the
+// founder-approved endgame run; same reviewed-re-pin procedure as the T-3 script_save precedent
+// below). The WHOLE diff to each is mechanical tenancy-seam routing, reviewed one by one against
+// the containment contract before re-pinning:
+//   - identical SQL text now runs through tenant_query()/tenant_prepare() instead of a raw
+//     db()->prepare()/query() (the closed-world ledger in tenancy_seam.test.js reached 0/0);
+//   - the tolerant catch blocks gained the standard TenantScopeMissing/TenantNotScoped re-throw
+//     carve-out (a seam refusal must never read as an empty list / silent no-op);
+//   - automation_matches' per-request memo key gained the effective-tenant prefix (wrong-bind =
+//     miss, never a poisoned cross-tenant hit) — the row fetched and every comparison are
+//     byte-identical.
+// No matching, cooldown, cap, reservation, dispatch, payload, or due-ness semantic changed; saves
+// still never activate; turning OFF is still unconditional. schedule_is_due and
+// schedule_scope_agents remain byte-identical to the pre-sprint base (Slice B composes its tenant
+// filter at the dispatcher call site — mp_tenant_scope_agents — exactly like the Mac-eligibility
+// filter before it).
 const ENGINE_FROZEN = {
   'portal/lib/automation.php': {
-    automation_matches: '076e94cf1a87eb28e99cd9a5dc9f90e669a5c22964c81c09d09da6de82b0b79b',
-    automation_recent_runs: 'c1ce32b31a57cede0ff975aff714fd9ef3c8195d6237e03d82d483da6f952043',
-    automations_list: 'c0898f426e7cb9483fa1563bbd396d129d4f93c90a251b205274a618047cfaa2',
-    automation_delete: '28d8ae454a117e934c5a90fa938509e7735af534430a00cb96dc3e1e357244c5',
+    automation_matches: '45d6326e0840091528064961114094f1a93d5f0f5a46f233b680e34cac03ae17',
+    automation_recent_runs: '370c7b74a41890c00be4fbaa839e00db154de5ef94f82c9c0d441c5cf8859d7e',
+    automations_list: '06bef99f70af4a674284a5c6d333936a844521921fc1e0aafc8d6e48dc5db385',
+    automation_delete: '9f0d321e4b2bcb302e33157de8a2842f800313654ecd473100b7d5508fd94e9a',
     automation_enabled: 'b64bc13f00d5b065cc715bbdbc40d991d94113bc016939b8f4dbad2f72c6c3e0',
     phase4_gate_is_on: '4535ee8b2ef445cf8ace3b1f6be920fdb984ede8e198b75f7a25297e2ee04e56',
     automation_playbook_templates: '5293dcf9a0b4d17d76ea4efb3bd50977f820e5e2c8ef041362064f893eee9502',
@@ -461,17 +477,18 @@ const ENGINE_FROZEN = {
   'portal/lib/scripts.php': {
     schedule_is_due: '9e65b8e4237ece35c63b267506fcb575a05cae938dbc0e887e3cd2b701e8159d',
     schedule_scope_agents: 'cd889b0c5f3c80538a3fa1abfd5339a6b680bddc2a978ae5b5af68070c9d1c09',
-    script_run_on_agent: 'dc8d957a384da349b6bf2c7d2402adb09f9d2c8377ac305682fd3877736e6df5',
+    script_run_on_agent: '3f04dfe86e15319a5e8953e2ff042f41555d3ff5ae9d242ae85386d171454fdb',
     // Re-pinned 2026-08-09 (Phase 7 / T-3 follow-up, founder-approved): the create-branch INSERT
     // now names tenant_id and binds tenant_require() (founder ruling R2 — an unstamped INSERT is a
-    // silent cross-tenant write once a second MSP exists). That is the WHOLE diff to this function;
-    // reviewed against the containment contract before re-pinning: the AI-metadata defaults, the
-    // update-path column set, the PDOException mapping, and every matching/dispatch semantic are
-    // byte-identical. (The 4A.4 meta-guard that once byte-pinned this whole table against main was
-    // retired by the same founder ruling — see phase4a4_automation_approval.test.js §10.)
-    script_save: '1b9a5b396fdac3bdfb1bab09d81db1f206c6a1c71e53d4ced28f229212d4c843',
-    schedules_list: 'cefba64af826ff896040324f45723c13e62480f635ac8b517342f91f91bff00f',
-    schedule_delete: 'f172721f60351309b41ebf0f42fe772183e9c3a086a2af30d6abcc017e8c2a70',
+    // silent cross-tenant write once a second MSP exists). Reviewed against the containment
+    // contract before re-pinning: the AI-metadata defaults, the update-path column set, the
+    // PDOException mapping, and every matching/dispatch semantic are byte-identical. (The 4A.4
+    // meta-guard that once byte-pinned this whole table against main was retired by the same
+    // founder ruling — see phase4a4_automation_approval.test.js §10.) Re-pinned again in Slice B
+    // per the header note (seam routing only).
+    script_save: 'cc6c9f980d21198c858467d26b58924ff8ebb9948cca5274327adb36b456be9b',
+    schedules_list: '169253f5495264996a1663d1b6868b35dccd3d67beb07a9e4383d4a35bb3a578',
+    schedule_delete: '75a35b0867f6e13c03704271736d61d5c56de9fe5bc3c3a9453e7fb11d56ab55',
   },
 };
 

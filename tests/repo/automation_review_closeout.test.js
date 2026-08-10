@@ -208,6 +208,17 @@ test('empty activity history is honestly ambiguous (never "nothing dispatched");
 });
 
 test('the SHA-frozen engine functions in automation.php are byte-identical to main', (t) => {
+  // Marker-gated 2026-08-09 (Phase 7 Slice B — authorized narrow correction, the SAME correction
+  // Phase 4A.4 applied to the 4A.2 engine-file freeze): this test was written WITHOUT the
+  // sprint-marker gate its sibling scope tests in this file use, so it silently became a
+  // PERMANENT repository-wide freeze of six functions against live main — and false-failed the
+  // first later sprint that legitimately touches them (Slice B's mechanical tenancy-seam routing,
+  // reviewed and re-pinned in phase4a2_containment.test.js ENGINE_FROZEN, which remains the
+  // durable engine-freeze authority). It still fully enforces "4A.6 edits only
+  // phase4_readiness_snapshot" WITHIN a 4A.6 diff, and self-skips on other sprints.
+  const changed = changedFiles();
+  if (changed === null) { t.skip('git unavailable — cannot determine the change set'); return; }
+  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 4A.6 change set'); return; }
   let base = null;
   try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
   if (!base) { t.skip('git/origin unavailable — cannot diff against main'); return; }

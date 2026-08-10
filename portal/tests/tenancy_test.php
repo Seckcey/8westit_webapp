@@ -461,5 +461,66 @@ t('the enrollment resolver returns the joined row', is_array($er) && $er['client
 t('its pinned SQL is what actually ran', $epdo->lastSql === $reg['enrollment_key']);
 t('gate over the resolved row admits to the joined tenant', mp_enroll_tenant_gate($er)['tenant_id'] === 1);
 
+/* ── Phase 7 / Slice B: the cron fan-out list + per-tenant recipients ─────────
+ * mp_active_tenants() is what enforces the suspension semantics (a non-active tenant gets NO cron
+ * work), and mp_alert_recipients() is what keeps 8 West's configured recipients from ever seeing
+ * another tenant's alerts. */
+
+t('tenant_settings is tenant-scoped (Slice B vocabulary, ahead of the T-6 table)',
+    in_array('tenant_settings', $scoped, true));
+
+class TenancyRegistryStubStatement extends PDOStatement
+{
+    private array $col;
+    public function __construct(array $col = []) { $this->col = $col; }
+    public function execute($params = null): bool { return true; }
+    public function fetchAll(...$args): array { return $this->col; }
+}
+class TenancyRegistryStubPdo extends PDO
+{
+    public $lastQuery = null;
+    private array $col;
+    public function __construct(array $col = []) { $this->col = $col; }
+    public function query(string $query, ?int $fetchMode = null, ...$fetchArgs): PDOStatement|false
+    {
+        $this->lastQuery = $query;
+        return new TenancyRegistryStubStatement($this->col);
+    }
+    public function prepare($query, $options = []): PDOStatement|false { return new TenancyRegistryStubStatement([]); }
+}
+
+/* NOTE: mp_tenant_registry_exists() latches per process (static). The first call below latches it
+   TRUE (the stub's probe succeeds), which is the production shape — the registry-absent fallback
+   branch is exercised implicitly by every pre-T-2 development database and is trivially readable. */
+$regPdo = new TenancyRegistryStubPdo(['1', '2']);
+$active = mp_active_tenants($regPdo);
+t('active tenants come back as an int id list', $active === [1, 2]);
+t('the fan-out list selects ACTIVE tenants only (suspension = no cron work)',
+    str_contains((string)$regPdo->lastQuery, "status = 'active'"));
+
+$setCfg('alerts', ['email_to' => [' a@b.c ', '', 'a@b.c'], 'webhooks' => [['type' => 'slack', 'url' => 'https://hooks.example/x']]]);
+$house = mp_alert_recipients(new TenancyExplodingPdo(), MP_SINGLE_TENANT_ID);
+t('house tenant reads cfg(alerts) without touching the database (byte-identical extraction)',
+    $house['email_to'] === ['a@b.c', 'a@b.c'] && $house['webhooks'] === [['type' => 'slack', 'url' => 'https://hooks.example/x']]);
+
+$otherPdo = new TenancyResolverStubPdo([['alert_email_to' => '["x@y.z", " not-an-email", "x@y.z"]']]);
+$other = mp_alert_recipients($otherPdo, 2);
+t('another tenant reads its OWN stored recipients — valid emails only, de-duplicated',
+    $other['email_to'] === ['x@y.z']);
+t('config webhooks NEVER leak to another tenant', $other['webhooks'] === []);
+t('the stored-recipients read is tenant-bounded SQL through the seam',
+    str_contains((string)$otherPdo->lastSql, 'FROM tenant_settings WHERE tenant_id = ?'));
+
+class TenancyBrokenPdo extends PDO
+{
+    public function __construct() {}
+    public function prepare($query, $options = []): PDOStatement|false { throw new PDOException('no such table: tenant_settings'); }
+}
+$none = mp_alert_recipients(new TenancyBrokenPdo(), 2);
+t('missing storage (pre-T-6) means in-app only for a non-house tenant — never an engine failure',
+    $none['email_to'] === [] && $none['webhooks'] === []);
+t('a nonsense tenant id resolves to in-app only', mp_alert_recipients(new TenancyExplodingPdo(), 0)['email_to'] === []);
+$setCfg('alerts', null);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

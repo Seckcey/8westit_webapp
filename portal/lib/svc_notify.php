@@ -85,7 +85,7 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
  *  the T-5 outbox stamp derives from lineage already in hand (alert → device owner, ruling R3). */
 function svc_alert_join_row(PDO $pdo, int $alertId): ?array
 {
-    $q = $pdo->prepare(
+    $q = tenant_prepare($pdo,
         'SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.message,
                 a.opened_at, a.resolved_at,
                 ag.hostname, ag.display_name, ag.tenant_id, c.name AS client_name
@@ -179,9 +179,14 @@ function svc_post(string $rawBody, ?string &$err = null): bool
 }
 
 /**
- * Drain due outbox rows. Returns ['due','sent','failed','dead']; rows that
+ * Drain due outbox rows FOR THE TENANT IN SCOPE. Returns ['due','sent','failed','dead']; rows that
  * exhaust max_attempts stay undelivered (dead-letter) and are counted in
  * 'dead' so the cron can surface them to operators.
+ *
+ * Slice B: the driving read is bounded to the bound tenant (the per-tenant cron loop's visit), so
+ * a suspended tenant's pending rows simply WAIT unread until reactivation. The per-call LIMIT is
+ * therefore per tenant per tick — with exactly one active tenant that is precisely today's global
+ * limit, byte-identical.
  * $sender is injectable for hermetic tests: fn(string $rawBody, ?string &$err): bool
  */
 function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): array
@@ -190,26 +195,26 @@ function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): 
         return svc_post($rawBody, $err);
     };
     $now = gmdate('Y-m-d H:i:s');
-    $st = $pdo->prepare(
+    $st = tenant_prepare($pdo,
         'SELECT * FROM svc_outbox
-          WHERE delivered_at IS NULL AND next_attempt_at <= ? AND attempts < max_attempts
+          WHERE tenant_id = ? AND delivered_at IS NULL AND next_attempt_at <= ? AND attempts < max_attempts
           ORDER BY id ASC LIMIT ' . max(1, $limit)
     );
-    $st->execute([$now]);
+    $st->execute([tenant_require(), $now]);
     $due = $st->fetchAll();
 
     $sent = 0; $failed = 0; $dead = 0;
     foreach ($due as $row) {
         $err = null;
         if ($sender((string)$row['payload_json'], $err)) {
-            $pdo->prepare('UPDATE svc_outbox SET delivered_at = ?, last_error = "" WHERE id = ?')
-                ->execute([gmdate('Y-m-d H:i:s'), (int)$row['id']]);
+            tenant_query($pdo, 'UPDATE svc_outbox SET delivered_at = ?, last_error = "" WHERE id = ?',
+                [gmdate('Y-m-d H:i:s'), (int)$row['id']]);
             $sent++;
         } else {
             $attempts = (int)$row['attempts'] + 1;
             $next     = gmdate('Y-m-d H:i:s', time() + svc_backoff_minutes($attempts) * 60);
-            $pdo->prepare('UPDATE svc_outbox SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE id = ?')
-                ->execute([$attempts, mb_substr((string)$err, 0, 255), $next, (int)$row['id']]);
+            tenant_query($pdo, 'UPDATE svc_outbox SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE id = ?',
+                [$attempts, mb_substr((string)$err, 0, 255), $next, (int)$row['id']]);
             $failed++;
             if ($attempts >= (int)$row['max_attempts']) {
                 $dead++;

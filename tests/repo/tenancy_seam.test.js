@@ -42,46 +42,28 @@ const EXEMPT = new Set([SEAM_FILE]);
 
 /**
  * MIGRATION LEDGER — files whose RAW driver calls still reach a tenant-scoped table (see
- * rawScopedCalls). 13 files / 60 calls after T-3
- * (47/156 -> 37/146 -> 31/129 -> 22/80 -> 26/96 -> 16/76 -> 13/60; the rise to 26/96 was a SCOPE
- * EXTENSION that discovered pre-existing debt when portal/cron entered SCAN_ROOTS on 2026-08-08,
- * not new debt).
+ * rawScopedCalls). **CLOSED at 0 files / 0 calls** — Slice B (2026-08-09) paid off the last
+ * eleven entries (47/156 -> 37/146 -> 31/129 -> 22/80 -> 26/96 -> 16/76 -> 13/60 -> 11/54 -> 0/0;
+ * the rise to 26/96 was a SCOPE EXTENSION that discovered pre-existing debt when portal/cron
+ * entered SCAN_ROOTS on 2026-08-08, not new debt).
  *
- * T-3 (2026-08-09) paid off the "login is how a user is found" class: auth.php, password_reset.php
- * and setup.php now reach `users` only through the ENUMERATED RESOLVERS in lib/tenancy.php
- * (tenant_resolve_by — pinned by tests/repo/tenancy_resolvers.test.js) plus the seam for every
- * tenant-known read/write, and setup.php binds the bootstrap tenant explicitly.
+ * The pay-down history: T-3 (2026-08-09) cleared the "login is how a user is found" class through
+ * the ENUMERATED RESOLVERS (tenant_resolve_by — pinned by tests/repo/tenancy_resolvers.test.js);
+ * T-4 (2026-08-09) cleared the installer pages the same way; T-5 (2026-08-09) landed the
+ * service-channel tenant claim and the lineage-stamped outbox INSERTs (11/54); and Slice B
+ * (2026-08-09) landed the per-tenant cron loop — every cron driver iterates
+ * `mp_active_tenants()` inside `tenant_scope()`, the drivers' driving reads carry explicit
+ * tenant predicates, the cron-shared libraries route every scoped statement through
+ * tenant_query()/tenant_prepare(), and the five per-request caches are keyed by
+ * (effective tenant, agent).
  *
- * T-4 (2026-08-09) paid off the installer pages: download.php and mac-install.php resolve their
- * presented credential (key value / verified-token key id) through the registered enrollment
- * resolvers, so their only scoped-table contact now lives in the pinned registry.
- *
- * T-5 (2026-08-09) landed the service-channel tenant claim (the svc endpoints now derive + bind
- * via mp_svc_tenant_gate — pinned by tests/repo/tenancy_svc_claims.test.js) and routed both
- * outbox INSERTs through the seam with their LINEAGE tenant (11 files / 56 calls → 11 / 54; no
- * file leaves, because every remaining raw call in these libraries also runs under cron).
- *
- * What remains is genuinely blocked on cron (no session, and its driving reads are unscoped — the
- * per-tenant loop is parked until its driving selectors are tenant-filtered, recipients are
- * per-tenant, and the cross-call statics are keyed by tenant). Remove an entry in the same PR
- * that routes that file through the seam. Do not add entries.
+ * THE LEDGER MUST STAY EMPTY. A new raw scoped call anywhere in SCAN_ROOTS is a build failure —
+ * there is no debt left to hide behind, and adding an entry here is never the fix.
  */
-const LEDGER = [
-  'portal/cron/alerts_dispatch.php',
-  'portal/cron/automation_run.php',
-  'portal/cron/patch_rollout.php',
-  'portal/cron/script_dispatch.php',
-  'portal/lib/alerts.php',
-  'portal/lib/automation.php',
-  'portal/lib/automation_approval.php',
-  'portal/lib/patch.php',
-  'portal/lib/policy.php',
-  'portal/lib/scripts.php',
-  'portal/lib/svc_notify.php',
-];
+const LEDGER = [];
 
-/** Total raw scoped driver calls across the ledger. It must never rise. */
-const LEDGER_TOTAL_REFERENCES = 54;
+/** Total raw scoped driver calls across the ledger. Zero since Slice B — it must never rise. */
+const LEDGER_TOTAL_REFERENCES = 0;
 
 /** Parse the scoped-table world out of the seam, so this guard and the runtime share one list. */
 function scopedTablesFromSeam() {

@@ -34,11 +34,21 @@ $pdo   = db();
 $now   = gmdate('Y-m-d H:i:s');
 $nowTs = strtotime($now . ' UTC');
 
-$rollouts = $pdo->query("SELECT * FROM patch_rollouts WHERE status='running'")->fetchAll();
-$line('running rollouts: ' . count($rollouts));
-foreach ($rollouts as $ro) {
-    try { patch_rollout_tick($pdo, $ro, $now, $nowTs, $line); }
-    catch (Throwable $e) { $line("rollout {$ro['id']} error: " . $e->getMessage()); }
+/* Phase 7 / Slice B: rollouts advance once per ACTIVE tenant, bound via tenant_scope(). The
+   driving read is bounded to that tenant's rollouts and patch_ring_agents() resolves only that
+   tenant's devices, so one tenant's ring can never enroll, patch, or reboot another tenant's
+   machine. One active tenant = today's rows, byte-identical. */
+foreach (mp_active_tenants($pdo) as $mpTenantId) {
+    tenant_scope($mpTenantId, function () use ($pdo, $now, $nowTs, $line): void {
+        $rolloutsSt = tenant_prepare($pdo, "SELECT * FROM patch_rollouts WHERE status='running' AND tenant_id = ?");
+        $rolloutsSt->execute([tenant_require()]);
+        $rollouts = $rolloutsSt->fetchAll();
+        $line('running rollouts: ' . count($rollouts));
+        foreach ($rollouts as $ro) {
+            try { patch_rollout_tick($pdo, $ro, $now, $nowTs, $line); }
+            catch (Throwable $e) { $line("rollout {$ro['id']} error: " . $e->getMessage()); }
+        }
+    });
 }
 $line('done.');
 
@@ -53,7 +63,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $ring = (string)$ro['current_ring'];
     if ($ring === '' || !in_array($ring, $rings, true)) {
         $ring = (string)$rings[0];
-        $pdo->prepare('UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=?')->execute([$ring, $now, $roId]);
+        tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=?', [$ring, $now, $roId]);
         $ro['ring_started_at'] = $now;
     }
 
@@ -87,7 +97,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $failPct = $total > 0 ? ($by['failed'] / $total * 100) : 0.0;
 
     if ($total > 0 && $failPct >= (float)$ro['max_failure_pct']) {
-        $pdo->prepare("UPDATE patch_rollouts SET status='halted' WHERE id=?")->execute([$roId]);
+        tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=?", [$roId]);
         $line("rollout $roId ring '$ring' HALTED: failures {$failPct}% >= {$ro['max_failure_pct']}%");
         return;
     }
@@ -115,10 +125,10 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
                 }
             }
             $next = (string)$rings[$idx + 1];
-            $pdo->prepare('UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=?')->execute([$next, $now, $roId]);
+            tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=?', [$next, $now, $roId]);
             $line("rollout $roId: ring '$ring' done ({$by['verified']} ok / {$by['failed']} failed) → advance to '$next'");
         } else {
-            $pdo->prepare("UPDATE patch_rollouts SET status='completed' WHERE id=?")->execute([$roId]);
+            tenant_query($pdo, "UPDATE patch_rollouts SET status='completed' WHERE id=?", [$roId]);
             $line("rollout $roId COMPLETED (last ring '$ring')");
         }
     }
@@ -272,7 +282,7 @@ function rollout_in_window(PDO $pdo, array $ro, int $agentId, int $nowTs): bool
 {
     $wid = $ro['window_id'] !== null ? (int)$ro['window_id'] : 0;
     if ($wid > 0) {
-        $w = $pdo->prepare('SELECT starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE id=?');
+        $w = tenant_prepare($pdo, 'SELECT starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE id=?');
         $w->execute([$wid]);
         $win = $w->fetch();
         return $win && (int)$win['is_enabled'] === 1 && mw_is_active_now($win, $nowTs);
