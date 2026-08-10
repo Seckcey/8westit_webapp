@@ -19,6 +19,15 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../lib/automation.php';
+// Phase 7 / Slice B: the per-tenant loop (mp_active_tenants / tenant_scope / tenant_query) lives in
+// tenancy.php, which this driver's require chain (automation.php → scripts.php → bootstrap.php) does
+// NOT pull in — unlike alerts.php's chain. Tolerant for the hermetic containment fixture, which
+// copies a lib subset and whose unreachable-DB config stops execution at the database connect, before any tenancy
+// function is reached. Production always ships tenancy.php. (Slice B shipped without this line;
+// caught within one cron tick by the deploy's execution verification — internal_error=1 — because
+// the fixture's connect failure had masked the undefined function.)
+$mpTenancyLib = __DIR__ . '/../lib/tenancy.php';
+if (is_file($mpTenancyLib)) require_once $mpTenancyLib;
 // Phase 4A.4 — version-bound approval library (defense-in-depth for autonomous dispatch). Loaded with an
 // is_file() guard so any hermetic copy of this engine without the approval library does not fail at include
 // time; when it is absent every enabled automation fails closed below.
