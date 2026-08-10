@@ -150,12 +150,22 @@ $ddl = [
         product VARCHAR(128) NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE agents (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
-        client_id INT NULL, hostname VARCHAR(128) NOT NULL, is_archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+        client_id INT NULL, hostname VARCHAR(128) NOT NULL, display_name VARCHAR(128) NULL,
+        is_archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
     "CREATE TABLE alerts (id INT AUTO_INCREMENT PRIMARY KEY, agent_id INT NOT NULL,
         status VARCHAR(16) NOT NULL DEFAULT 'open') ENGINE=InnoDB",
     "CREATE TABLE enrollment_keys (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NULL,
         label VARCHAR(128) NOT NULL DEFAULT '', is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE device_groups (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NOT NULL,
+        name VARCHAR(128) NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE agent_patch_status (agent_id INT PRIMARY KEY, pending_count INT NOT NULL DEFAULT 0,
+        critical_count INT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+    "CREATE TABLE inventory (agent_id INT PRIMARY KEY, data_json TEXT NULL) ENGINE=InnoDB",
+    "CREATE TABLE lan_nodes (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NULL,
+        ip VARCHAR(15) NOT NULL, mac VARCHAR(17) NULL, is_online TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+    "CREATE TABLE lan_deploy_creds (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NOT NULL,
+        label VARCHAR(64) NOT NULL, username VARCHAR(64) NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE sites (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NOT NULL,
         name VARCHAR(128) NOT NULL) ENGINE=InnoDB",
 ];
 foreach ($ddl as $stmt) $pdo->exec($stmt);
@@ -176,6 +186,13 @@ $pdo->exec("INSERT INTO alerts (id, agent_id, status) VALUES (1, 101, 'open'), (
 $pdo->exec("INSERT INTO enrollment_keys (id, client_id, label, is_active) VALUES
     (1, 11, 'key-one', 1), (2, 21, 'key-two', 1), (3, NULL, 'orphan', 1)");
 $pdo->exec("INSERT INTO device_groups (id, client_id, name) VALUES (1, 11, 'grp-one'), (2, 21, 'grp-two')");
+$pdo->exec("INSERT INTO agent_patch_status (agent_id, pending_count, critical_count) VALUES (101, 3, 1), (201, 99, 9)");
+$pdo->exec("INSERT INTO inventory (agent_id, data_json) VALUES (101, '{\"software\":[{\"name\":\"T1-App\"}]}'), (201, '{\"software\":[{\"name\":\"T2-App\"}]}')");
+$pdo->exec("INSERT INTO lan_nodes (id, client_id, ip, mac, is_online) VALUES
+    (1, 11, '10.0.1.5', '00:11:22:33:44:55', 1),
+    (2, 21, '10.0.2.5', '00:11:22:33:44:66', 1)");
+$pdo->exec("INSERT INTO lan_deploy_creds (id, client_id, label, username) VALUES (1, 11, 'cred-one', 'admin1'), (2, 21, 'cred-two', 'admin2')");
+$pdo->exec("INSERT INTO sites (id, client_id, name) VALUES (1, 11, 'site-one'), (2, 21, 'site-two')");
 $pdo->exec("INSERT INTO svc_outbox (id, tenant_id, alert_id) VALUES (1, 1, 1), (2, 2, 2)");
 $pdo->exec("INSERT INTO tenant_settings (tenant_id, alert_email_to) VALUES (2, '[\"drill@t2.example\"]')");
 
@@ -348,6 +365,82 @@ $scoped = tenant_scope(2, static function () use ($pdo): array {
     return array_column($st->fetchAll(), 'name');
 });
 t('tenant_scope + tenant_require read only the bound tenant\'s rows', $scoped === ['Bravo T2', 'Readback T2']);
+
+/* ── 18) T-SR: inheriting-table read surfaces must not leak across tenants. ─────────────────────── */
+// The exact SQL shapes from the T-SR fixes. patch/software touch ONLY inheriting tables
+// (agent_patch_status, inventory, agents) — none is in tenant_scoped_tables() — so they scope with an
+// explicit join predicate on a RAW db()->prepare(), exactly as the production code does. Routing an
+// inheriting-only statement through the seam is refused (TenantNotScoped) by design, which is why these
+// three cases use db()->prepare() while the clients-joined reads below use tenant_prepare().
+
+$patchNull = db()->prepare(
+    'SELECT aps.agent_id, aps.pending_count FROM agent_patch_status aps
+     JOIN agents a ON a.id = aps.agent_id AND a.tenant_id = ?');
+$patchNull->execute([1]);
+t('T-SR patch_fleet(null): tenant 1 sees only its own patch rows',
+    array_column($patchNull->fetchAll(), 'pending_count') === [3]);
+
+$patchClient = db()->prepare(
+    'SELECT aps.agent_id, aps.pending_count FROM agent_patch_status aps
+     JOIN agents a ON a.id = aps.agent_id
+     WHERE a.client_id = ? AND a.tenant_id = ? AND a.is_archived = 0');
+$patchClient->execute([21, 1]);   // tenant 1 asks for tenant 2's client
+$patchClient2 = db()->prepare(
+    'SELECT aps.agent_id, aps.pending_count FROM agent_patch_status aps
+     JOIN agents a ON a.id = aps.agent_id
+     WHERE a.client_id = ? AND a.tenant_id = ? AND a.is_archived = 0');
+$patchClient2->execute([21, 2]);  // tenant 2 asks for its own client
+t('T-SR patch_fleet(clientId): wrong tenant returns nothing, owner sees its row',
+    $patchClient->fetchAll() === [] && array_column($patchClient2->fetchAll(), 'pending_count') === [99]);
+
+$sw = db()->prepare(
+    'SELECT i.agent_id, i.data_json FROM inventory i
+     JOIN agents a ON a.id = i.agent_id AND a.tenant_id = ? AND a.is_archived = 0');
+$sw->execute([2]);
+$swRows = $sw->fetchAll();
+t('T-SR software_device_lists(): tenant 2 reads only its own inventory',
+    count($swRows) === 1 && strpos((string)$swRows[0]['data_json'], 'T2-App') !== false);
+
+$lnSingle = tenant_prepare($pdo,
+    'SELECT n.ip FROM lan_nodes n
+     JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
+     WHERE n.id = ?', 1);   // acting tenant 1 satisfies the seam scope gate; the ? binds the same value
+$lnSingle->execute([1, 2]);   // tenant 1 asks for tenant 2's node
+t('T-SR lan_nodes single-node read: foreign node is invisible',
+    $lnSingle->fetchAll() === []);
+
+$lnMulti = tenant_prepare($pdo,
+    'SELECT n.ip FROM lan_nodes n
+     JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
+     WHERE n.client_id <=> ? AND n.ip LIKE ? AND n.is_online = 1', 1);
+$lnMulti->execute([1, 11, '10.0.%.%']);   // tenant 1 targeting its own client 11 (mirrors the deploy read)
+t('T-SR lan_nodes multi-node read: only this tenant\'s nodes (tenant 2\'s node excluded despite matching ip)',
+    array_column($lnMulti->fetchAll(), 'ip') === ['10.0.1.5']);
+
+$lcr = tenant_prepare($pdo,
+    'SELECT cr.id, cr.label FROM lan_deploy_creds cr
+     JOIN clients c ON c.id = cr.client_id AND c.tenant_id = ?
+     ORDER BY cr.label', 2);
+$lcr->execute([2]);
+t('T-SR ld_creds_all(): tenant 2 sees only its own deploy credential metadata',
+    array_column($lcr->fetchAll(), 'label') === ['cred-two']);
+
+$siteExist = tenant_prepare($pdo,
+    'SELECT s.name AS n FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?', 1);
+$siteExist->execute([1, 2]);   // tenant 1 asks for tenant 2's site
+t('T-SR Westy site scope: foreign site resolves as absent',
+    $siteExist->fetchColumn() === false);
+
+$grpExist = tenant_prepare($pdo,
+    'SELECT g.name AS n FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?', 2);
+$grpExist->execute([2, 1]);   // tenant 2 asks for tenant 1's group
+t('T-SR Westy group scope: foreign group resolves as absent',
+    $grpExist->fetchColumn() === false);
+
+$devExist = db()->prepare('SELECT display_name, hostname FROM agents WHERE id = ? AND is_archived = 0 AND tenant_id = ?');
+$devExist->execute([101, 2]);   // tenant 2 asks for tenant 1's device
+t('T-SR Westy device scope: foreign device resolves as absent',
+    $devExist->fetchAll() === []);
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

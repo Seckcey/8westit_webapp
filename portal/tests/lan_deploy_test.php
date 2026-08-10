@@ -50,7 +50,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'lan.php', 'lan_deploy.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'lan.php', 'lan_deploy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $fixture = "<?php\nreturn " . var_export([

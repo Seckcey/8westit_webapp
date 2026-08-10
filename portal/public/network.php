@@ -46,18 +46,25 @@ function lan_deploy_queue(array $post, array $user): array
     $allowInteractive = !empty($post['allow_interactive']);
 
     // Targets: the single posted node, or every deployable node on the network.
+    // T-SR: every lan_nodes read must be scoped to this tenant via clients.
     $targets = [];
     if (!empty($post['target_node'])) {
-        $s = db()->prepare('SELECT ip, os_guess, is_online, matched_agent_id FROM lan_nodes WHERE id = ?');
-        $s->execute([(int)$post['target_node']]);
+        $s = tenant_prepare(db(),
+            'SELECT n.ip, n.os_guess, n.is_online, n.matched_agent_id FROM lan_nodes n
+             JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
+             WHERE n.id = ?'
+        );
+        $s->execute([tenant_require(), (int)$post['target_node']]);
         $n = $s->fetch();
         if ($n && lan_node_deployable($n)) $targets[] = (string)$n['ip'];
     } else {
-        $s = db()->prepare(
-            'SELECT ip, os_guess, is_online, matched_agent_id FROM lan_nodes
-             WHERE client_id <=> ? AND ip LIKE ? AND is_online = 1'
+        // T-SR: every lan_nodes read must be scoped to this tenant via clients.
+        $s = tenant_prepare(db(),
+            'SELECT n.ip, n.os_guess, n.is_online, n.matched_agent_id FROM lan_nodes n
+             JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
+             WHERE n.client_id <=> ? AND n.ip LIKE ? AND n.is_online = 1'
         );
-        $s->execute([$clientId ?: null, $s24 . '.%']);
+        $s->execute([tenant_require(), $clientId ?: null, $s24 . '.%']);
         foreach ($s->fetchAll() as $n) { if (lan_node_deployable($n)) $targets[] = (string)$n['ip']; }
     }
     if (!$targets) return ['err', 'No deployable targets (need online Windows nodes without an agent).'];
@@ -136,8 +143,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (!$lanOn) { $_SESSION['mp_flash'] = ['err', 'LAN discovery is disabled (lan_discovery.enabled in config).']; }
         else {
         $nid = (int)($_POST['node_id'] ?? 0);
-        $n = db()->prepare('SELECT * FROM lan_nodes WHERE id = ?');
-        $n->execute([$nid]);
+        // T-SR: scope the node read to this tenant via clients; a foreign id must 404.
+        $n = tenant_prepare(db(),
+            'SELECT n.* FROM lan_nodes n
+             JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
+             WHERE n.id = ?'
+        );
+        $n->execute([tenant_require(), $nid]);
         $node = $n->fetch();
         $mac = $node ? (string)$node['mac'] : '';
         if (!$node || $mac === '') {
@@ -185,9 +197,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 // ── GET: assemble the client → /24 → nodes tree + the online-sender map ──────────────────────
-$agents = db()->query(
-    'SELECT id, hostname, client_id, local_ip, last_seen_at, heartbeat_secs FROM agents WHERE is_archived = 0'
-)->fetchAll();
+// T-SR: the sender map is built from this tenant's online agents only.
+// agents is an inheriting table (R3), not in the closed world, so the predicate is explicit.
+$agents = db()->prepare(
+    'SELECT id, hostname, client_id, local_ip, last_seen_at, heartbeat_secs FROM agents WHERE is_archived = 0 AND tenant_id = ?'
+);
+$agents->execute([tenant_require()]);
+$agents = $agents->fetchAll();
 $senders = [];   // "clientId|a.b.c" => online agent row (one is enough to send)
 foreach ($agents as $a) {
     if (!agent_is_online($a)) continue;

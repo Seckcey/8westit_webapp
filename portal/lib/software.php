@@ -15,7 +15,14 @@ function software_device_lists(): array
 {
     $out = [];
     try {
-        foreach (db()->query('SELECT i.agent_id, i.data_json FROM inventory i JOIN agents a ON a.id=i.agent_id WHERE a.is_archived=0') as $row) {
+        // T-SR: software inventory is part of a tenant's fleet view; scope through agents.tenant_id.
+        $tid = tenant_require();
+        $st = db()->prepare(
+            'SELECT i.agent_id, i.data_json FROM inventory i
+             JOIN agents a ON a.id = i.agent_id AND a.tenant_id = ? AND a.is_archived = 0'
+        );
+        $st->execute([$tid]);
+        foreach ($st as $row) {
             $data = json_decode((string)$row['data_json'], true);
             $names = [];
             if (is_array($data) && !empty($data['software']) && is_array($data['software'])) {
@@ -25,7 +32,8 @@ function software_device_lists(): array
             }
             $out[(int)$row['agent_id']] = $names;
         }
-    } catch (Throwable $e) { return []; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no software"
+    catch (Throwable $e) { return []; }
     return $out;
 }
 

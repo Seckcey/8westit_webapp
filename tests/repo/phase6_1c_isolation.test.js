@@ -178,6 +178,10 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'docs/PHASE_6_1C_IMPLEMENTATION_SPEC.md',
     'docs/PHASE_6_1C_I3_DRILL_RUNBOOK.md',
     'docs/PHASE_6_KICKOFF.md',
+    // T-SR drill seed — FIXTURE ONLY. It re-creates the two seeded governed tool_actions rows in a
+    // throwaway drill database so the two-tenant leak drill exercises the registry surface. Loaded
+    // by hand into a disposable DB, never by production code; it dispatches nothing and cannot fire.
+    'docs/PHASE_7_TSR_SEED.sql',
   ]);
   const out = execSync('git grep -l -E "host_isolate" -- .', { cwd: REPO_ROOT, encoding: 'utf8' });
   const files = out.split('\n').map((s) => s.trim()).filter(Boolean);

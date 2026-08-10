@@ -41,8 +41,9 @@ try {
 } catch (Throwable $e) { $agentsById = []; }
 
 // --- The trail (bound filters only; shapes already sanitized by the pure lib). ---
-$where = 'created_at >= ?';
-$bind  = [$fromUtc];
+// T-SR: audit_log carries tenant_id (R3/R6) and must be scoped like every other tenant-owned read.
+$where = 'created_at >= ? AND tenant_id = ?';
+$bind  = [$fromUtc, tenant_require()];
 if ($f['action'] !== null)   { $where .= ' AND action = ?';   $bind[] = $f['action']; }
 if ($f['user_id'] !== null)  { $where .= ' AND user_id = ?';  $bind[] = $f['user_id']; }
 if ($f['agent_id'] !== null) { $where .= ' AND agent_id = ?'; $bind[] = $f['agent_id']; }
