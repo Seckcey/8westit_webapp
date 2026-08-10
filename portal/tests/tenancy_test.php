@@ -323,14 +323,27 @@ $g = mp_svc_tenant_gate($svcRow, 'abc', 'single');
 t('svc gate: a junk claim refuses claim_invalid', $g['ok'] === false && $g['reason'] === 'claim_invalid');
 $g = mp_svc_tenant_gate($svcRow, 0, 'single');
 t('svc gate: claim 0 refuses claim_invalid', $g['ok'] === false && $g['reason'] === 'claim_invalid');
-$g = mp_svc_tenant_gate($svcRow, null, 'pool');
+/* T-6: pool-mode calls carry the device tenant's lifecycle status, and it is part of the proof —
+ * a pool caller that omits it fails closed. Single-mode calls above pass none and are untouched. */
+$g = mp_svc_tenant_gate($svcRow, null, 'pool', 'active');
 t('svc gate pool: a claim-less request refuses claim_missing', $g['ok'] === false && $g['reason'] === 'claim_missing');
-$g = mp_svc_tenant_gate($svcRow, 3, 'pool');
+$g = mp_svc_tenant_gate($svcRow, 3, 'pool', 'active');
 t('svc gate pool: claim matching the row tenant admits under IT', $g['ok'] === true && $g['tenant_id'] === 3);
-$g = mp_svc_tenant_gate($svcRow, 1, 'pool');
+$g = mp_svc_tenant_gate($svcRow, 1, 'pool', 'active');
 t('svc gate pool: claiming another tenant refuses tenant_mismatch', $g['ok'] === false && $g['reason'] === 'tenant_mismatch');
-$g = mp_svc_tenant_gate(['id' => 42], 5, 'pool');
+$g = mp_svc_tenant_gate(['id' => 42], 5, 'pool', 'active');
 t('svc gate pool: a row without an owner refuses tenant_unresolved', $g['ok'] === false && $g['reason'] === 'tenant_unresolved');
+$g = mp_svc_tenant_gate($svcRow, 3, 'pool', 'suspended');
+t('svc gate pool: a suspended tenant refuses tenant_not_active (T-6 suspension closes the write doors)',
+    $g['ok'] === false && $g['reason'] === 'tenant_not_active');
+$g = mp_svc_tenant_gate($svcRow, 3, 'pool', 'closed');
+t('svc gate pool: a closed tenant refuses tenant_not_active', $g['ok'] === false && $g['reason'] === 'tenant_not_active');
+$g = mp_svc_tenant_gate($svcRow, 3, 'pool', null);
+t('svc gate pool: an ABSENT status refuses (fail closed — status is part of the pool proof)',
+    $g['ok'] === false && $g['reason'] === 'tenant_not_active');
+$g = mp_svc_tenant_gate($svcRow, null, 'single', 'suspended');
+t('svc gate single: status is ignored entirely — suspension never cuts the house channel',
+    $g['ok'] === true && $g['tenant_id'] === MP_SINGLE_TENANT_ID);
 $setCfg('tenancy', null);
 
 /* THE GAP THIS CLOSES. The suite never defined current_user(), so tenant_current() always returned

@@ -99,8 +99,27 @@ unchanged for one tenant (the loop prints each section once).
   exact LAN-suites lesson). Fixtures repaired to the live shape (tenant columns, tenant-1 bind)
   and the suite is **wired into CI**.
 
-## 5. Verification (execution, not DEPLOY OK)
+## 5. Verification (execution, not DEPLOY OK) — and the require-chain incident it caught
 
-Recorded in the roadmap entry: each of the six drivers executed manually on the production host
-before and after the deploy, outputs compared shape-for-shape for tenant 1; the application log
-sweeped for `MP_TENANCY_REFUSED` and PHP fatals (zero of each expected); login exercised live.
+All six drivers were executed manually on the production host BEFORE the deploy (baselines) and
+AFTER it. The first post-deploy run caught a real regression within one cron tick:
+`automation_run` and `script_dispatch` reported `internal_error=1` — their require chains
+(`automation.php`/`scripts.php` → `bootstrap.php`) never load `tenancy.php`, so
+`mp_active_tenants()` was undefined on exactly those two drivers (the other four load the seam
+transitively via `alerts.php`/`svc_notify.php`). The hermetic containment fixture had masked it:
+its unreachable-DB config stops execution at the connect, before the loop's first tenancy call.
+
+**Failure mode: closed.** For ≈11 minutes (deploy `31347216260` at 01:29:47Z → hotfix deploy
+`31347713629` at 01:40:58Z, PR #301) event automation and scheduled dispatch did nothing at all —
+no dispatch, never wrong-tenant work. The hotfix is two tolerant `require_once` lines.
+
+**Post-hotfix evidence (2026-08-10 ~01:41Z, production):**
+- `deploy-state/current.sha` = `76eaaac5…`; all six drivers ran clean with outputs
+  byte-shape-identical to the pre-B baselines for tenant 1.
+- `script_dispatch` immediately fired the delayed catch-up tick THROUGH the per-tenant loop:
+  `fired=1`, traced end-to-end — job 1164 ← schedule 2 → agent 4, `device_tenant=1`, claimed and
+  completed (`done`) by the agent within the minute. The strongest execution proof available: the
+  loop dispatched real production work, to the right tenant's device, under the approval-guarded
+  transaction.
+- Zero `MP_TENANCY_REFUSED`, zero PHP fatals in the application log; `/login.php` HTTP 200 in
+  0.067s.

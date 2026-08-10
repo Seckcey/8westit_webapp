@@ -30,6 +30,19 @@ enforce_https();
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 
 $agent = require_agent();
+// Phase 7 / T-6 suspension (pool mode only — the decided lean: refuse-in-pool, tolerate-in-single):
+// a non-active tenant's devices poll no directives and receive no work. In single mode this block
+// costs nothing and changes nothing — the house tenant cannot suspend itself out of its own fleet.
+// Job RESULT uploads are deliberately NOT refused (drain-in-flight: refusing a result would lose
+// work a device already performed); starving the heartbeat starves all new work anyway.
+if (tenant_mode() === 'pool') {
+    $tSt = db()->prepare('SELECT t.status FROM tenants t WHERE t.id = ?');
+    $tSt->execute([(int)($agent['tenant_id'] ?? 0)]);
+    if ((string)$tSt->fetchColumn() !== 'active') {
+        audit(null, (int)$agent['id'], 'agent_tenant_deny', 'endpoint=heartbeat reason=tenant_not_active');
+        json_err('Not accepted', 403);
+    }
+}
 // The tenant derives from the AUTHENTICATED device — never from anything in the request body.
 // Placed before any early return so every scoped read below this line is in scope.
 tenant_bind(tenant_of_agent($agent));

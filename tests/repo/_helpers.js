@@ -28,10 +28,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '1d0e63ed76a1561996080f58d28ed7045463e334';
+const CURRENT_PRODUCTION_SHA = '76eaaac5ebf496c712711fe0a088570ee5e6c291';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '761ec64fc40d8726285197bc83c08410fbd8cc30',  // PR #300 Phase 7 endgame Slice B: the cron per-tenant loop (superseded ~11 min later by its own hotfix #301, 2026-08-10)
+  '1d0e63ed76a1561996080f58d28ed7045463e334',  // PR #299 Phase 7 endgame Slice A: svc_auth query-aware-only verifier (2026-08-10)
   '9ad2561844d2f346a11e42b0b8decee78f106c46',  // PR #294 Phase 7 T-5 tail: query-aware rt_call + svc endpoint retirements (superseded by the endgame Slice A release 2026-08-10)
   '463aee10784bafb5a473b8c1c6425b2ecb2c02dd',  // PR #291 Phase 7 T-5 realtime + svc scoping (superseded by the T-5 tail release 2026-08-09)
   '927d3296d89c2c40dd071d5795299c2773f332ff',  // PR #289 Phase 7 T-4 enrollment/installer scoping (2026-08-09)

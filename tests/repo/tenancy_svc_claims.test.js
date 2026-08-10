@@ -61,9 +61,11 @@ test('every gated svc endpoint derives via its own agents row + mp_svc_tenant_ga
     const code = stripPhpComments(readN(rel));
     assert.match(code, /require_once __DIR__ \. '\/\.\.\/\.\.\/\.\.\/lib\/tenancy\.php'/,
       `${rel} must load the seam (undefined-function fatal otherwise, invisible to php -l)`);
-    assert.match(code, /SELECT id, tenant_id FROM agents WHERE id\s*=\s*\?/,
-      `${rel} must fetch ITS OWN agents row (id + tenant_id) for the derivation`);
-    assert.match(code, /mp_svc_tenant_gate\(/, `${rel} must run the claim gate`);
+    // T-6: the row fetch also joins the tenant's lifecycle status, which the gate refuses on in
+    // pool mode (suspension = the svc write doors close; single mode ignores it, byte-identical).
+    assert.match(code, /SELECT a\.id, a\.tenant_id, t\.status AS tenant_status FROM agents a LEFT JOIN tenants t ON t\.id = a\.tenant_id WHERE a\.id\s*=\s*\?/,
+      `${rel} must fetch ITS OWN agents row (id + tenant_id + tenant status) for the derivation`);
+    assert.match(code, /mp_svc_tenant_gate\([^;]*tenant_status/, `${rel} must run the claim gate WITH the tenant status`);
     // The REFUSAL EXIT itself is pinned — a gate that audits but proceeds is the failure mode
     // this guard exists to prevent (in metrics_snapshot a dropped `continue` would even fail
     // quietly: the per-item writes commit and the later scope TypeError is swallowed).
