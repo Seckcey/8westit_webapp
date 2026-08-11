@@ -106,6 +106,7 @@ final class MpTestPdo extends PDO
 }
 $pdo = new MpTestPdo('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY, status TEXT NOT NULL)");
 $pdo->exec("CREATE TABLE agents (id INTEGER PRIMARY KEY, hostname TEXT, display_name TEXT,
             client_id INT, is_archived INT DEFAULT 0, last_seen_at TEXT,
             tenant_id INT NOT NULL DEFAULT 1)");
@@ -119,6 +120,7 @@ $pdo->exec("CREATE TABLE alert_state (agent_id INT, rule_key TEXT, breach_level 
 $pdo->exec("CREATE TABLE alert_deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INT,
             alert_id INT, event TEXT, channel TEXT, target TEXT, status TEXT, last_error TEXT,
             next_try_at TEXT)");
+$pdo->exec("INSERT INTO tenants (id, status) VALUES (1, 'active')");
 $pdo->exec("INSERT INTO agents (id, hostname) VALUES (1, 'TEST-PC')");
 // The suite runs with the one tenant bound, exactly like production callers (session or the
 // per-tenant cron loop): the T-SR lineage predicate makes alert_ack()/alert_manual_resolve()

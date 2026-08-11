@@ -23,10 +23,27 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (!$c) {
             $_SESSION['mp_flash'] = ['err', 'Pick a client — every enrollment key must belong to one, because the key decides which customer (and tenant) an enrolling computer belongs to.'];
         } else {
-            $key = bin2hex(random_bytes(32));
-            db()->prepare('INSERT INTO enrollment_keys (client_id, label, key_value) VALUES (?,?,?)')
-                ->execute([$cid, $label, $key]);
-            $_SESSION['mp_flash'] = ['ok', 'Key created.'];
+            try {
+                $key = bin2hex(random_bytes(32));
+                mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($cid, $label, $key): void {
+                    $client = tenant_prepare(
+                        $pdo,
+                        'SELECT id, tenant_id, name, notes FROM clients
+                          WHERE id = ? AND tenant_id = ? FOR UPDATE',
+                        tenant_require()
+                    );
+                    $client->execute([$cid, tenant_require()]);
+                    $row = $client->fetch();
+                    if (!is_array($row) || mp_house_reclaim_client_row_reserved($row)) {
+                        throw new TenantLifecycleInvalid('client cannot issue enrollment keys');
+                    }
+                    $pdo->prepare('INSERT INTO enrollment_keys (client_id, label, key_value) VALUES (?,?,?)')
+                        ->execute([$cid, $label, $key]);
+                });
+                $_SESSION['mp_flash'] = ['ok', 'Key created.'];
+            } catch (Throwable $e) {
+                $_SESSION['mp_flash'] = ['err', 'Key creation was refused because the tenant or client is no longer active.'];
+            }
         }
     } elseif ($action === 'toggle') {
         // Absolute target value (idempotent), not a flip — a refresh/Back can't re-toggle
@@ -36,8 +53,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $to  = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
         $kid = (int)($_POST['id'] ?? 0);
         if ($to === 1) {
-            tenant_prepare(db(), 'UPDATE enrollment_keys k JOIN clients c ON c.id = k.client_id AND c.tenant_id = ? SET k.is_active = 1 WHERE k.id = ?')
-                ->execute([tenant_require(), $kid]);
+            try {
+                mp_enrollment_key_activate_atomic(db(), tenant_require(), $kid);
+            } catch (Throwable $e) {
+                $_SESSION['mp_flash'] = ['err', 'Key activation was refused because the tenant or client is no longer active.'];
+            }
         } else {
             tenant_prepare(db(), 'UPDATE enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id SET k.is_active = 0 WHERE k.id = ? AND (c.tenant_id = ? OR k.client_id IS NULL)')
                 ->execute([$kid, tenant_require()]);

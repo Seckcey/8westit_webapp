@@ -101,7 +101,8 @@ test('heartbeat: measured state CASE-guarded + agent-reported events recorded', 
   assert.match(HEARTBEAT, /isolated\s+= CASE WHEN \? IS NOT NULL THEN \? ELSE isolated\s+END/, 'isolated must write CASE-guarded (unreported never disturbs the stored value)');
   assert.match(HEARTBEAT, /mp_isolation_sanitize_state\(\$in\['isolated'\] \?\? null\)/, 'the state must be sanitized closed-world');
   assert.match(HEARTBEAT, /mp_isolation_sanitize_event\(\$in\['isolation_event'\] \?\? null\)/, 'the event must be sanitized closed-world');
-  assert.match(HEARTBEAT, /isolation_record_event\(db\(\), \(int\)\$agent\['id'\], \$isoEvent/, 'events must be recorded after the write');
+  assert.match(HEARTBEAT, /isolation_record_event\(\s*\$transactionPdo,\s*\(int\)\$agent\['id'\],\s*\$isoEvent/,
+    'events must be recorded after the write on the same lifecycle-locked connection');
   assert.match(HEARTBEAT, /best-effort/i, 'event recording must never fail a heartbeat');
   const fb = HEARTBEAT.split('42S22')[1] || '';
   assert.ok(!/isolated/.test(fb.split('UPDATE agents')[1] || ''), 'the pre-migration fallback must NOT reference the new column');

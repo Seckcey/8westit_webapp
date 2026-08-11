@@ -79,7 +79,9 @@ test('each surface joins clients through the seam, so T-2 scopes it with no furt
   const missing = [];
   for (const [rel, what] of SURFACES) {
     const code = stripPhpComments(readN(rel));
-    const seamJoin = /tenant_prepare\s*\(\s*db\(\)\s*,\s*(['"])[^'"]*FROM\s+agents\s+a\s+JOIN\s+clients\s+c\s+ON\s+c\.id\s*=\s*a\.client_id/i;
+    // Most pages use db() directly. Lifecycle-serialized writers correctly pass the
+    // transaction PDO into the same seam, so accept either exact connection shape.
+    const seamJoin = /tenant_prepare\s*\(\s*(?:db\(\)|\$\w+)\s*,\s*(['"])[^'"]*FROM\s+agents\s+a\s+JOIN\s+clients\s+c\s+ON\s+c\.id\s*=\s*a\.client_id/i;
     if (!seamJoin.test(code)) missing.push(`${rel} (${what})`);
   }
   assert.deepEqual(missing, [],

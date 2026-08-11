@@ -77,12 +77,13 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
     fwrite(STDERR, "could not create the private fixture tree\n"); exit(2);
 }
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'tenancy_readiness.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'tenancy_readiness.php', 'svc_notify.php', 'policy.php', 'alerts.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $cfg = "<?php\nreturn ['db' => ['host' => " . var_export($dbHost, true) . ", 'port' => " . var_export($dbPort, true)
      . ", 'name' => " . var_export($dbName, true) . ", 'user' => " . var_export($dbUser, true)
-     . ", 'pass' => " . var_export($dbPass, true) . ", 'charset' => 'utf8mb4']];\n";
+     . ", 'pass' => " . var_export($dbPass, true) . ", 'charset' => 'utf8mb4'], "
+     . "'svc' => ['enabled' => true], 'alerts' => ['enabled' => true]];\n";
 if (file_put_contents($root . '/portal/config/config.php', $cfg) === false) {
     fwrite(STDERR, "could not write the fixture config\n"); exit(2);
 }
@@ -106,6 +107,9 @@ try {
 }
 
 require_once $root . '/portal/lib/tenancy_readiness.php';
+require_once $root . '/portal/lib/alerts.php';
+define('MP_ALERTS_DISPATCH_SEAM_ONLY', true);
+require_once $portalDir . '/cron/alerts_dispatch.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -137,7 +141,8 @@ $ddl = [
     "CREATE TABLE tenants (id INT AUTO_INCREMENT PRIMARY KEY, slug VARCHAR(64) NOT NULL UNIQUE,
         name VARCHAR(128) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'active') ENGINE=InnoDB",
     "CREATE TABLE clients (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
-        name VARCHAR(128) NOT NULL, archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+        name VARCHAR(128) NOT NULL, notes TEXT NULL, archived TINYINT NOT NULL DEFAULT 0,
+        UNIQUE KEY uq_clients_tenant_name (tenant_id, name)) ENGINE=InnoDB",
     "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         username VARCHAR(64) NOT NULL, email VARCHAR(190) NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE scripts (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
@@ -158,15 +163,21 @@ $ddl = [
         policy_id INT NOT NULL, scope_type VARCHAR(16) NOT NULL, scope_id INT NULL,
         is_enabled TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE alert_deliveries (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
-        alert_id INT NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'pending') ENGINE=InnoDB",
+        alert_id INT NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'pending', attempts INT NOT NULL DEFAULT 0,
+        event VARCHAR(16) NOT NULL DEFAULT 'open', channel VARCHAR(16) NOT NULL DEFAULT 'email',
+        target VARCHAR(255) NOT NULL DEFAULT '', next_try_at DATETIME NULL, sent_at DATETIME NULL,
+        last_error TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE svc_outbox (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
-        alert_id INT NOT NULL, payload_json TEXT NULL, delivered_at DATETIME NULL) ENGINE=InnoDB",
+        alert_id INT NOT NULL, event VARCHAR(16) NOT NULL DEFAULT 'opened', payload_json TEXT NULL,
+        attempts INT NOT NULL DEFAULT 0,
+        max_attempts INT NOT NULL DEFAULT 5, next_attempt_at DATETIME NULL,
+        delivered_at DATETIME NULL, last_error TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE tool_actions (id VARCHAR(64) PRIMARY KEY, tenant_id INT NULL,
         display_name VARCHAR(128) NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE software_licenses (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         product VARCHAR(128) NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE patch_rollouts (id INT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+        tenant_id INT NOT NULL DEFAULT 1, status VARCHAR(16) NOT NULL DEFAULT 'draft') ENGINE=InnoDB",
     "CREATE TABLE audit_log (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
         action VARCHAR(64) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
@@ -174,11 +185,21 @@ $ddl = [
         origin_tenant_id INT UNSIGNED NULL, origin_client_id INT UNSIGNED NULL,
         origin_client_name VARCHAR(128) NOT NULL DEFAULT '', reclaimed_at DATETIME NULL,
         client_id INT NULL, hostname VARCHAR(128) NOT NULL, display_name VARCHAR(128) NULL,
-        site_id INT NULL, group_id INT NULL, policy_etag VARCHAR(64) NULL,
+        site VARCHAR(128) NOT NULL DEFAULT '',
+        site_id INT NULL, group_id INT NULL, policy_etag VARCHAR(64) NULL, target_version VARCHAR(64) NULL,
         is_archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+    "CREATE TABLE jobs (id INT AUTO_INCREMENT PRIMARY KEY, agent_id INT NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'queued', finished_at DATETIME NULL) ENGINE=InnoDB",
+    "CREATE TABLE tool_invocations (id INT AUTO_INCREMENT PRIMARY KEY, agent_id INT NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending', reason TEXT NULL, decided_at DATETIME NULL) ENGINE=InnoDB",
+    "CREATE TABLE patch_rollout_targets (id INT AUTO_INCREMENT PRIMARY KEY, rollout_id INT NOT NULL,
+        agent_id INT NOT NULL, state VARCHAR(20) NOT NULL DEFAULT 'pending', last_error TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE alerts (id INT AUTO_INCREMENT PRIMARY KEY, agent_id INT NOT NULL,
-        status VARCHAR(16) NOT NULL DEFAULT 'open',
-        acked_at DATETIME NULL, acked_by INT NULL, resolved_at DATETIME NULL) ENGINE=InnoDB",
+        rule_key VARCHAR(128) NOT NULL DEFAULT 'race', metric_key VARCHAR(128) NOT NULL DEFAULT 'cpu',
+        instance VARCHAR(128) NOT NULL DEFAULT '', severity VARCHAR(16) NOT NULL DEFAULT 'warning',
+        message VARCHAR(255) NOT NULL DEFAULT 'race alert', opened_at DATETIME NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'open', acked_at DATETIME NULL, acked_by INT NULL,
+        resolved_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE enrollment_keys (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NULL,
         label VARCHAR(128) NOT NULL DEFAULT '', key_value VARCHAR(64) NOT NULL,
         is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
@@ -786,6 +807,675 @@ $orphNaive = $pdo->query('SELECT k.id FROM enrollment_keys k LEFT JOIN clients c
       WHERE (c.tenant_id = 2 OR k.client_id IS NULL) ORDER BY k.id')->fetchAll();
 t('T-SR r2: EXECUTED PROOF the pre-fix disjunct showed a non-house tenant the orphan key',
     array_map('intval', array_column($orphNaive, 'id')) === [2, 3]);
+
+/* -- 21) Tenant lifecycle: collision, atomic reclaim, cancellation, reactivation, rollback. -- */
+t('lifecycle reserved name: case variants are protected like the case-insensitive DB key',
+    mp_house_reclaim_client_name_reserved(1, '8 WEST RECLAIMED DEVICES')
+    && !mp_house_reclaim_client_name_reserved(2, '8 West Reclaimed Devices'));
+t('lifecycle reserved row: a house row claiming the name is protected even with a forged note',
+    mp_house_reclaim_client_row_reserved([
+        'tenant_id' => 1,
+        'name' => '8 west reclaimed devices',
+        'notes' => 'ordinary note',
+    ]));
+
+// Full tenant-3 fixture. Agent 302 deliberately carries older reclaim provenance: this transition
+// must preserve that first owner rather than overwrite it with the current tenant/client.
+$pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (3,'lifecycle','Lifecycle MSP','active')");
+$pdo->exec("INSERT INTO clients (id, tenant_id, name, notes, archived) VALUES
+    (31,3,'Lifecycle Alpha','alpha note',0), (32,3,'Lifecycle Beta','beta note',0)");
+$pdo->exec("INSERT INTO agents
+    (id,tenant_id,client_id,hostname,site,site_id,group_id,origin_tenant_id,origin_client_id,origin_client_name,reclaimed_at,is_archived)
+    VALUES
+    (301,3,31,'LIFE-NEW','Branch A',301,401,NULL,NULL,'',NULL,0),
+    (302,3,32,'LIFE-OLD','Branch B',302,402,9,99,'First Owner','2025-01-02 03:04:05',0),
+    (303,3,31,'LIFE-ARCHIVED','Archive Site',303,403,NULL,NULL,'',NULL,1)");
+$pdo->exec("INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active) VALUES
+    (31,31,'life-active-a',REPEAT('a',64),1),
+    (32,31,'life-inactive',REPEAT('b',64),0),
+    (33,32,'life-active-b',REPEAT('c',64),1)");
+$pdo->exec("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status,last_error) VALUES
+    (31,3,301,'pending',NULL),(32,3,302,'pending',NULL),(33,3,303,'sent',NULL)");
+$pdo->exec("INSERT INTO svc_outbox
+    (id,tenant_id,alert_id,attempts,max_attempts,next_attempt_at,delivered_at,last_error) VALUES
+    (31,3,301,0,3,NULL,NULL,NULL),
+    (32,3,302,3,3,NULL,NULL,NULL),
+    (33,3,303,0,3,NULL,'2025-01-01 00:00:00',NULL)");
+$pdo->exec("INSERT INTO jobs (id,agent_id,status,finished_at) VALUES
+    (31,301,'queued',NULL),(32,301,'running',NULL),(33,301,'done','2025-01-01 00:00:00'),
+    (34,302,'queued',NULL),(35,303,'queued',NULL)");
+$pdo->exec("INSERT INTO tool_invocations (id,agent_id,status,reason,decided_at) VALUES
+    (31,301,'pending',NULL,NULL),(32,301,'approved',NULL,NULL),
+    (33,301,'dispatched',NULL,NULL),(34,301,'done','complete','2025-01-01 00:00:00'),
+    (35,303,'pending',NULL,NULL)");
+$pdo->exec("INSERT INTO patch_rollouts (id,tenant_id,status) VALUES
+    (31,3,'running'),(32,3,'paused'),(33,3,'draft')");
+$pdo->exec("INSERT INTO patch_rollout_targets (id,rollout_id,agent_id,state,last_error) VALUES
+    (31,31,301,'pending',NULL),(32,31,301,'installing',NULL),(33,31,301,'installed',NULL),
+    (34,31,301,'verified',NULL),(35,31,301,'failed','old failure'),
+    (36,31,303,'pending',NULL)");
+
+// The DB name key is case-insensitive. A case-variant ordinary row with the wrong system note
+// must be detected and must roll the entire lifecycle attempt back.
+$pdo->exec("INSERT INTO clients (id,tenant_id,name,notes,archived)
+    VALUES (900,1,'8 west reclaimed devices','ordinary collision',0)");
+$collisionMessage = '';
+try {
+    mp_tenant_lifecycle_atomic(
+        $pdo,
+        3,
+        'suspend',
+        static function (array $tenant, string $action, array $counts, PDO $transactionPdo): void {
+            $transactionPdo->prepare('INSERT INTO audit_log (tenant_id,action) VALUES (?,?)')
+                ->execute([(int)$tenant['id'], 'tenant_' . $action]);
+        }
+    );
+} catch (TenantLifecycleInvalid $e) {
+    $collisionMessage = $e->getMessage();
+}
+t('lifecycle collision: case-variant reserved name with wrong note refuses explicitly',
+    $collisionMessage === 'reserved house client name is already in ordinary use');
+t('lifecycle collision: refusal rolls back status, ownership, hierarchy, key, work, and audit',
+    $pdo->query("SELECT status FROM tenants WHERE id=3")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT tenant_id FROM agents WHERE id=301")->fetchColumn() === 3
+    && (int)$pdo->query("SELECT client_id FROM agents WHERE id=301")->fetchColumn() === 31
+    && $pdo->query("SELECT site FROM agents WHERE id=301")->fetchColumn() === 'Branch A'
+    && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=31")->fetchColumn() === 1
+    && $pdo->query("SELECT status FROM jobs WHERE id=31")->fetchColumn() === 'queued'
+    && $pdo->query("SELECT status FROM tool_invocations WHERE id=31")->fetchColumn() === 'pending'
+    && $pdo->query("SELECT state FROM patch_rollout_targets WHERE id=31")->fetchColumn() === 'pending'
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=31")->fetchColumn() === 'pending'
+    && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=31")->fetchColumn() === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 0
+    && !$pdo->inTransaction());
+$pdo->exec('DELETE FROM clients WHERE id=900');
+
+$successAudit = null;
+$suspendResult = mp_tenant_lifecycle_atomic(
+    $pdo,
+    3,
+    'suspend',
+    static function (array $tenant, string $action, array $counts, PDO $transactionPdo) use (&$successAudit): void {
+        $successAudit = ['tenant' => (int)$tenant['id'], 'action' => $action, 'counts' => $counts];
+        $transactionPdo->prepare('INSERT INTO audit_log (tenant_id,action) VALUES (?,?)')
+            ->execute([(int)$tenant['id'], 'tenant_' . $action]);
+    }
+);
+t('lifecycle suspend: every changed surface reports an exact nonzero count',
+    $suspendResult['agents_reclaimed'] === 2
+    && $suspendResult['enrollment_keys_disabled'] === 2
+    && $suspendResult['alert_deliveries_skipped'] === 2
+    && $suspendResult['svc_outbox_dead_lettered'] === 1
+    && $suspendResult['jobs_expired'] === 3
+    && $suspendResult['tool_invocations_expired'] === 3
+    && $suspendResult['patch_targets_failed'] === 3
+    && $suspendResult['patch_rollouts_halted'] === 2
+    && $suspendResult['status'] === 'suspended'
+    && $successAudit !== null
+    && $successAudit['tenant'] === 3
+    && $successAudit['action'] === 'suspend'
+    && $successAudit['counts']['jobs_expired'] === 3
+    && !$pdo->inTransaction());
+
+$houseClient = $pdo->query("SELECT id,tenant_id,name,notes FROM clients
+    WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetch();
+t('lifecycle suspend: exactly one correctly marked house reclaim client was created',
+    is_array($houseClient)
+    && (int)$houseClient['tenant_id'] === 1
+    && $houseClient['name'] === MP_HOUSE_RECLAIM_CLIENT_NAME
+    && $houseClient['notes'] === MP_HOUSE_RECLAIM_CLIENT_NOTE
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetchColumn() === 1);
+$houseClientId = (int)$houseClient['id'];
+
+$newOrigin = $pdo->query("SELECT tenant_id,client_id,site,site_id,group_id,origin_tenant_id,
+    origin_client_id,origin_client_name,reclaimed_at FROM agents WHERE id=301")->fetch();
+$oldOrigin = $pdo->query("SELECT tenant_id,client_id,site,site_id,group_id,origin_tenant_id,
+    origin_client_id,origin_client_name,reclaimed_at FROM agents WHERE id=302")->fetch();
+$archived = $pdo->query("SELECT tenant_id,client_id,site,site_id,group_id FROM agents WHERE id=303")->fetch();
+t('lifecycle suspend: live agents move to house, preserve first origin, and clear hierarchy',
+    (int)$newOrigin['tenant_id'] === 1 && (int)$newOrigin['client_id'] === $houseClientId
+    && $newOrigin['site'] === '' && $newOrigin['site_id'] === null && $newOrigin['group_id'] === null
+    && (int)$newOrigin['origin_tenant_id'] === 3 && (int)$newOrigin['origin_client_id'] === 31
+    && $newOrigin['origin_client_name'] === 'Lifecycle Alpha' && $newOrigin['reclaimed_at'] !== null
+    && (int)$oldOrigin['tenant_id'] === 1 && (int)$oldOrigin['client_id'] === $houseClientId
+    && $oldOrigin['site'] === '' && $oldOrigin['site_id'] === null && $oldOrigin['group_id'] === null
+    && (int)$oldOrigin['origin_tenant_id'] === 9 && (int)$oldOrigin['origin_client_id'] === 99
+    && $oldOrigin['origin_client_name'] === 'First Owner'
+    && $oldOrigin['reclaimed_at'] === '2025-01-02 03:04:05');
+t('lifecycle suspend: archived agents are not reclaimed or stripped of hierarchy',
+    (int)$archived['tenant_id'] === 3 && (int)$archived['client_id'] === 31
+    && $archived['site'] === 'Archive Site' && (int)$archived['site_id'] === 303
+    && (int)$archived['group_id'] === 403);
+
+$keyStates = $pdo->query('SELECT id,is_active FROM enrollment_keys WHERE id IN (31,32,33) ORDER BY id')
+    ->fetchAll(PDO::FETCH_KEY_PAIR);
+t('lifecycle suspend: active keys are disabled and an already-disabled key stays disabled',
+    array_map('intval', $keyStates) === [31 => 0, 32 => 0, 33 => 0]);
+t('lifecycle suspend: queued/running jobs expire with completion time; terminal/archived work stays',
+    (int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE id IN (31,32,34) AND status='expired' AND finished_at IS NOT NULL")->fetchColumn() === 3
+    && $pdo->query("SELECT status FROM jobs WHERE id=33")->fetchColumn() === 'done'
+    && $pdo->query("SELECT status FROM jobs WHERE id=35")->fetchColumn() === 'queued');
+t('lifecycle suspend: active tools expire while terminal and archived-device tools stay',
+    (int)$pdo->query("SELECT COUNT(*) FROM tool_invocations WHERE id IN (31,32,33)
+        AND status='expired' AND reason='Expired by tenant lifecycle transition' AND decided_at IS NOT NULL")->fetchColumn() === 3
+    && $pdo->query("SELECT status FROM tool_invocations WHERE id=34")->fetchColumn() === 'done'
+    && $pdo->query("SELECT status FROM tool_invocations WHERE id=35")->fetchColumn() === 'pending');
+t('lifecycle suspend: patch targets fail and rollouts halt without changing terminal/draft rows',
+    (int)$pdo->query("SELECT COUNT(*) FROM patch_rollout_targets WHERE id IN (31,32,33)
+        AND state='failed' AND last_error='Stopped by tenant lifecycle transition'")->fetchColumn() === 3
+    && $pdo->query("SELECT state FROM patch_rollout_targets WHERE id=34")->fetchColumn() === 'verified'
+    && $pdo->query("SELECT last_error FROM patch_rollout_targets WHERE id=35")->fetchColumn() === 'old failure'
+    && $pdo->query("SELECT state FROM patch_rollout_targets WHERE id=36")->fetchColumn() === 'pending'
+    && (int)$pdo->query("SELECT COUNT(*) FROM patch_rollouts WHERE id IN (31,32) AND status='halted'")->fetchColumn() === 2
+    && $pdo->query("SELECT status FROM patch_rollouts WHERE id=33")->fetchColumn() === 'draft');
+t('lifecycle suspend: pending alert deliveries are skipped; sent delivery stays sent',
+    (int)$pdo->query("SELECT COUNT(*) FROM alert_deliveries WHERE id IN (31,32)
+        AND status='skipped' AND last_error='Stopped by tenant lifecycle transition'")->fetchColumn() === 2
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=33")->fetchColumn() === 'sent');
+$svc31 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,last_error FROM svc_outbox WHERE id=31')->fetch();
+$svc32 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,last_error FROM svc_outbox WHERE id=32')->fetch();
+$svc33 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,last_error FROM svc_outbox WHERE id=33')->fetch();
+t('lifecycle suspend: only retryable undelivered svc rows are dead-lettered',
+    (int)$svc31['attempts'] === 3 && (int)$svc31['max_attempts'] === 3
+    && $svc31['next_attempt_at'] !== null
+    && $svc31['last_error'] === 'Stopped by tenant lifecycle transition'
+    && (int)$svc32['attempts'] === 3 && $svc32['next_attempt_at'] === null && $svc32['last_error'] === null
+    && $svc33['delivered_at'] === '2025-01-01 00:00:00' && (int)$svc33['attempts'] === 0
+    && $svc33['last_error'] === null);
+t('lifecycle suspend: status and audit committed with the reclaim',
+    $pdo->query("SELECT status FROM tenants WHERE id=3")->fetchColumn() === 'suspended'
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 1);
+
+$suspendedActivationRefused = false;
+try { mp_enrollment_key_activate_atomic($pdo, 3, 31); }
+catch (TenantLifecycleInvalid $e) { $suspendedActivationRefused = true; }
+t('lifecycle key gate: a suspended tenant cannot reactivate an enrollment key',
+    $suspendedActivationRefused
+    && (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=31')->fetchColumn() === 0
+    && !$pdo->inTransaction());
+
+// A key placed beneath the reserved destination is invalid even for the active house tenant.
+$pdo->prepare('INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active) VALUES (?,?,?,?,0)')
+    ->execute([99, $houseClientId, 'reserved-key', str_repeat('f', 64)]);
+$reservedActivationRefused = false;
+try { mp_enrollment_key_activate_atomic($pdo, 1, 99); }
+catch (TenantLifecycleInvalid $e) { $reservedActivationRefused = true; }
+t('lifecycle key gate: the reserved holding client can never issue/reactivate a key',
+    $reservedActivationRefused
+    && (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=99')->fetchColumn() === 0
+    && !$pdo->inTransaction());
+
+$reactivateResult = mp_tenant_lifecycle_atomic(
+    $pdo,
+    3,
+    'reactivate',
+    static function (array $tenant, string $action, array $counts, PDO $transactionPdo): void {
+        $transactionPdo->prepare('INSERT INTO audit_log (tenant_id,action) VALUES (?,?)')
+            ->execute([(int)$tenant['id'], 'tenant_' . $action]);
+    }
+);
+$zeroReactivationCounts = true;
+foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped','svc_outbox_dead_lettered',
+          'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted'] as $countKey) {
+    $zeroReactivationCounts = $zeroReactivationCounts && $reactivateResult[$countKey] === 0;
+}
+t('lifecycle reactivate: only status changes; no device, key, or old work is restored',
+    $reactivateResult['status'] === 'active' && $zeroReactivationCounts
+    && $pdo->query("SELECT status FROM tenants WHERE id=3")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT client_id FROM agents WHERE id=301")->fetchColumn() === $houseClientId
+    && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=31")->fetchColumn() === 0
+    && $pdo->query("SELECT status FROM jobs WHERE id=31")->fetchColumn() === 'expired'
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=31")->fetchColumn() === 'skipped'
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_reactivate'")->fetchColumn() === 1
+    && !$pdo->inTransaction());
+mp_enrollment_key_activate_atomic($pdo, 3, 31);
+t('lifecycle reactivate: an operator may deliberately re-enable one old key afterward',
+    (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=31')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=33')->fetchColumn() === 0);
+
+// Force failure after every mutation and after writing the audit row. Nothing in the transaction
+// may survive, including the audit marker itself.
+$pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (4,'rollback','Rollback MSP','active')");
+$pdo->exec("INSERT INTO clients (id,tenant_id,name,notes) VALUES (41,4,'Rollback Client','rollback note')");
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,site,site_id,group_id)
+    VALUES (401,4,41,'ROLLBACK-PC','Rollback Site',41,41)");
+$pdo->exec("INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active)
+    VALUES (41,41,'rollback-key',REPEAT('d',64),1)");
+$pdo->exec("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status) VALUES (41,4,401,'pending')");
+$pdo->exec("INSERT INTO svc_outbox (id,tenant_id,alert_id,attempts,max_attempts) VALUES (41,4,401,1,4)");
+$pdo->exec("INSERT INTO jobs (id,agent_id,status) VALUES (41,401,'running')");
+$pdo->exec("INSERT INTO tool_invocations (id,agent_id,status) VALUES (41,401,'approved')");
+$pdo->exec("INSERT INTO patch_rollouts (id,tenant_id,status) VALUES (41,4,'running')");
+$pdo->exec("INSERT INTO patch_rollout_targets (id,rollout_id,agent_id,state) VALUES (41,41,401,'installing')");
+$forcedFailure = '';
+try {
+    mp_tenant_lifecycle_atomic(
+        $pdo,
+        4,
+        'suspend',
+        static function (array $tenant, string $action, array $counts, PDO $transactionPdo): void {
+            $transactionPdo->prepare('INSERT INTO audit_log (tenant_id,action) VALUES (?,?)')
+                ->execute([(int)$tenant['id'], 'tenant_' . $action]);
+            throw new RuntimeException('forced lifecycle audit failure');
+        }
+    );
+} catch (RuntimeException $e) {
+    $forcedFailure = $e->getMessage();
+}
+$rollbackAgent = $pdo->query('SELECT tenant_id,client_id,site,site_id,group_id,origin_tenant_id,reclaimed_at
+    FROM agents WHERE id=401')->fetch();
+t('lifecycle rollback: an audit failure is surfaced and closes the transaction',
+    $forcedFailure === 'forced lifecycle audit failure' && !$pdo->inTransaction());
+t('lifecycle rollback: status, audit, ownership, provenance, hierarchy, and key all revert',
+    $pdo->query("SELECT status FROM tenants WHERE id=4")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=4 AND action='tenant_suspend'")->fetchColumn() === 0
+    && (int)$rollbackAgent['tenant_id'] === 4 && (int)$rollbackAgent['client_id'] === 41
+    && $rollbackAgent['site'] === 'Rollback Site' && (int)$rollbackAgent['site_id'] === 41
+    && (int)$rollbackAgent['group_id'] === 41 && $rollbackAgent['origin_tenant_id'] === null
+    && $rollbackAgent['reclaimed_at'] === null
+    && (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=41')->fetchColumn() === 1);
+t('lifecycle rollback: job, tool, patch, alert, and svc cancellation all revert',
+    $pdo->query("SELECT status FROM jobs WHERE id=41")->fetchColumn() === 'running'
+    && $pdo->query("SELECT finished_at FROM jobs WHERE id=41")->fetchColumn() === null
+    && $pdo->query("SELECT status FROM tool_invocations WHERE id=41")->fetchColumn() === 'approved'
+    && $pdo->query("SELECT state FROM patch_rollout_targets WHERE id=41")->fetchColumn() === 'installing'
+    && $pdo->query("SELECT status FROM patch_rollouts WHERE id=41")->fetchColumn() === 'running'
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=41")->fetchColumn() === 'pending'
+    && $pdo->query("SELECT last_error FROM alert_deliveries WHERE id=41")->fetchColumn() === null
+    && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=41")->fetchColumn() === 1
+    && $pdo->query("SELECT next_attempt_at FROM svc_outbox WHERE id=41")->fetchColumn() === null
+    && $pdo->query("SELECT last_error FROM svc_outbox WHERE id=41")->fetchColumn() === null);
+
+// Close is the same containment operation with a terminal registry state.
+$pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (5,'closeme','Close MSP','active')");
+$pdo->exec("INSERT INTO clients (id,tenant_id,name,notes) VALUES (51,5,'Close Client','close note')");
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,site,site_id,group_id)
+    VALUES (501,5,51,'CLOSE-PC','Close Site',51,51)");
+$closeResult = mp_tenant_lifecycle_atomic(
+    $pdo,
+    5,
+    'close',
+    static function (array $tenant, string $action, array $counts, PDO $transactionPdo): void {
+        $transactionPdo->prepare('INSERT INTO audit_log (tenant_id,action) VALUES (?,?)')
+            ->execute([(int)$tenant['id'], 'tenant_' . $action]);
+    }
+);
+$closedAgent = $pdo->query('SELECT tenant_id,client_id,site,site_id,group_id,origin_tenant_id,origin_client_id
+    FROM agents WHERE id=501')->fetch();
+t('lifecycle close: endpoint reclaim and terminal status commit atomically',
+    $closeResult['status'] === 'closed' && $closeResult['agents_reclaimed'] === 1
+    && $pdo->query("SELECT status FROM tenants WHERE id=5")->fetchColumn() === 'closed'
+    && (int)$closedAgent['tenant_id'] === 1 && (int)$closedAgent['client_id'] === $houseClientId
+    && $closedAgent['site'] === '' && $closedAgent['site_id'] === null && $closedAgent['group_id'] === null
+    && (int)$closedAgent['origin_tenant_id'] === 5 && (int)$closedAgent['origin_client_id'] === 51
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=5 AND action='tenant_close'")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetchColumn() === 1);
+
+// Corrupt pre-existing lineage must fail before any key/work/status mutation.
+$pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (6,'badlineage','Bad Lineage MSP','active')");
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,site,site_id,group_id)
+    VALUES (601,6,NULL,'NO-CLIENT','Bad Site',61,61)");
+$badLineageAuditRan = false;
+$badLineageRefused = false;
+try {
+    mp_tenant_lifecycle_atomic(
+        $pdo,
+        6,
+        'suspend',
+        static function () use (&$badLineageAuditRan): void { $badLineageAuditRan = true; }
+    );
+} catch (TenantLifecycleInvalid $e) {
+    $badLineageRefused = $e->getMessage() === 'tenant has an endpoint without valid client lineage';
+}
+t('lifecycle invalid lineage: a clientless live device fails before audit or status change',
+    $badLineageRefused && !$badLineageAuditRan
+    && $pdo->query("SELECT status FROM tenants WHERE id=6")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT tenant_id FROM agents WHERE id=601")->fetchColumn() === 6
+    && $pdo->query("SELECT client_id FROM agents WHERE id=601")->fetchColumn() === null
+    && $pdo->query("SELECT site FROM agents WHERE id=601")->fetchColumn() === 'Bad Site'
+    && !$pdo->inTransaction());
+
+/* -- 22) Real InnoDB ordering: lifecycle versus outbox producers and drains. ------------------- */
+$racePdo = new PDO(
+    "mysql:host=$dbHost;port=$dbPort;dbname=$dbName;charset=utf8mb4",
+    $dbUser,
+    $dbPass,
+    [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]
+);
+$racePdo->exec("SET time_zone = '+00:00'");
+$racePdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+$expectLockWait = static function (callable $operation) use ($racePdo): bool {
+    try {
+        $operation();
+        return false;
+    } catch (Throwable $e) {
+        return $e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1205;
+    } finally {
+        if ($racePdo->inTransaction()) $racePdo->rollBack();
+    }
+};
+$noopLifecycleAudit = static function (): void {};
+$raceNow = gmdate('Y-m-d H:i:s');
+$racePast = gmdate('Y-m-d H:i:s', time() - 60);
+
+// Lifecycle first: the stale producer reads begin while the old tenant lineage is still visible,
+// but both real producers and both real drains stop at the tenant row lock. After commit, the stale
+// calls cannot create house-stamped work and neither prefetched candidate can send.
+$pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (7,'race-life-first','Race Lifecycle First','active')");
+$pdo->exec("INSERT INTO clients (id,tenant_id,name,notes) VALUES (71,7,'Race Life Client','race')");
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,display_name)
+    VALUES (701,7,71,'RACE-LIFE','Race Life')");
+$pdo->prepare("INSERT INTO alerts
+    (id,agent_id,rule_key,metric_key,severity,message,opened_at) VALUES (7001,701,'race','cpu','warning','race life',?)")
+    ->execute([$racePast]);
+$pdo->prepare('INSERT INTO tenant_settings (tenant_id,alert_email_to) VALUES (7,?)')
+    ->execute([json_encode(['life@example.test'])]);
+$pdo->prepare("INSERT INTO alert_deliveries
+    (id,tenant_id,alert_id,event,channel,target,status,attempts,next_try_at)
+    VALUES (701,7,7001,'open','email','life@example.test','pending',0,?)")
+    ->execute([$racePast]);
+$pdo->prepare("INSERT INTO svc_outbox
+    (id,tenant_id,alert_id,event,payload_json,attempts,max_attempts,next_attempt_at)
+    VALUES (701,7,7001,'opened',?,0,5,?)")
+    ->execute(['{"race":"lifecycle-first"}', $racePast]);
+$lifeCandidate = [
+    'id' => 701, 'alert_id' => 7001, 'event' => 'open', 'channel' => 'email',
+    'target' => 'life@example.test', 'attempts' => 0, 'agent_id' => 701,
+    'severity' => 'warning', 'message' => 'race life', 'opened_at' => $racePast,
+    'resolved_at' => null, 'hostname' => 'RACE-LIFE', 'display_name' => 'Race Life',
+];
+$lifeAlertProducerWait = false;
+$lifeSvcProducerWait = false;
+$lifeAlertDrainWait = false;
+$lifeSvcDrainWait = false;
+$lifeAlertSends = 0;
+$lifeSvcSends = 0;
+$lifeResult = mp_tenant_lifecycle_atomic(
+    $pdo,
+    7,
+    'suspend',
+    static function () use (
+        $racePdo,
+        $expectLockWait,
+        $raceNow,
+        $lifeCandidate,
+        &$lifeAlertProducerWait,
+        &$lifeSvcProducerWait,
+        &$lifeAlertDrainWait,
+        &$lifeSvcDrainWait,
+        &$lifeAlertSends,
+        &$lifeSvcSends
+    ): void {
+        $lifeAlertProducerWait = $expectLockWait(static function () use ($racePdo): void {
+            tenant_scope(7, static function () use ($racePdo): void {
+                alert_enqueue($racePdo, 7001, 'open');
+            });
+        });
+        // svc_notify deliberately swallows transport/storage exceptions, including MySQL's 1205,
+        // so prove its wait by the one-second session timeout plus the no-row assertion below.
+        $svcWaitStarted = microtime(true);
+        tenant_scope(7, static function () use ($racePdo): void {
+            svc_notify_alert_event($racePdo, 7001, 'opened');
+        });
+        $lifeSvcProducerWait = (microtime(true) - $svcWaitStarted) >= 0.8;
+        $lifeAlertDrainWait = $expectLockWait(static function () use (
+            $racePdo,
+            $raceNow,
+            $lifeCandidate,
+            &$lifeAlertSends
+        ): void {
+            tenant_scope(7, static function () use ($racePdo, $raceNow, $lifeCandidate, &$lifeAlertSends): void {
+                mp_alert_dispatch_candidate(
+                    $racePdo,
+                    7,
+                    $lifeCandidate,
+                    $raceNow,
+                    strtotime($raceNow . ' UTC'),
+                    5,
+                    '',
+                    static function (string $target, string $subject, string $body, ?string &$err): bool {
+                        return true;
+                    },
+                    static function (array $to, string $subject, string $body, ?string &$err) use (&$lifeAlertSends): bool {
+                        $lifeAlertSends++;
+                        return true;
+                    }
+                );
+            });
+        });
+        $lifeSvcDrainWait = $expectLockWait(static function () use ($racePdo, &$lifeSvcSends): void {
+            tenant_scope(7, static function () use ($racePdo, &$lifeSvcSends): void {
+                svc_dispatch_due(
+                    $racePdo,
+                    10,
+                    static function (string $rawBody, ?string &$err) use (&$lifeSvcSends): bool {
+                        $lifeSvcSends++;
+                        return true;
+                    }
+                );
+            });
+        });
+    }
+);
+t('lifecycle race: lifecycle-first makes both real producers wait before either INSERT can run',
+    $lifeAlertProducerWait && $lifeSvcProducerWait
+    && (int)$pdo->query('SELECT COUNT(*) FROM alert_deliveries WHERE alert_id=7001')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM svc_outbox WHERE alert_id=7001')->fetchColumn() === 1);
+t('lifecycle race: lifecycle-first makes both real drain senders wait',
+    $lifeAlertDrainWait && $lifeSvcDrainWait && $lifeAlertSends === 0 && $lifeSvcSends === 0);
+
+$postLifeAlertProducerRefused = false;
+try {
+    tenant_scope(7, static function () use ($racePdo): void {
+        alert_enqueue($racePdo, 7001, 'open');
+    });
+} catch (TenantLifecycleInvalid $e) {
+    $postLifeAlertProducerRefused = true;
+}
+$postLifeSvcProducerReturned = false;
+tenant_scope(7, static function () use ($racePdo, &$postLifeSvcProducerReturned): void {
+    svc_notify_alert_event($racePdo, 7001, 'opened');
+    $postLifeSvcProducerReturned = true;
+});
+$postLifeAlertDrainRefused = false;
+try {
+    tenant_scope(7, static function () use ($racePdo, $raceNow, $lifeCandidate, &$lifeAlertSends): void {
+        mp_alert_dispatch_candidate(
+            $racePdo,
+            7,
+            $lifeCandidate,
+            $raceNow,
+            strtotime($raceNow . ' UTC'),
+            5,
+            '',
+            static function (string $target, string $subject, string $body, ?string &$err): bool {
+                return true;
+            },
+            static function (array $to, string $subject, string $body, ?string &$err) use (&$lifeAlertSends): bool {
+                $lifeAlertSends++;
+                return true;
+            }
+        );
+    });
+} catch (TenantLifecycleInvalid $e) {
+    $postLifeAlertDrainRefused = true;
+}
+$postLifeSvc = tenant_scope(7, static function () use ($racePdo, &$lifeSvcSends): array {
+    return svc_dispatch_due(
+        $racePdo,
+        10,
+        static function (string $rawBody, ?string &$err) use (&$lifeSvcSends): bool {
+            $lifeSvcSends++;
+            return true;
+        }
+    );
+});
+t('lifecycle race: after lifecycle-first commits, producers/drains refuse and rows are terminal',
+    $lifeResult['alert_deliveries_skipped'] === 1
+    && $lifeResult['svc_outbox_dead_lettered'] === 1
+    && $lifeResult['agents_reclaimed'] === 1
+    && $postLifeAlertProducerRefused && $postLifeSvcProducerReturned && $postLifeAlertDrainRefused
+    && $postLifeSvc['due'] === 0 && $lifeAlertSends === 0 && $lifeSvcSends === 0
+    && $pdo->query('SELECT status FROM alert_deliveries WHERE id=701')->fetchColumn() === 'skipped'
+    && (int)$pdo->query('SELECT attempts=max_attempts FROM svc_outbox WHERE id=701')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM alert_deliveries WHERE alert_id=7001 AND tenant_id IN (1,7)')->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM svc_outbox WHERE alert_id=7001 AND tenant_id IN (1,7)')->fetchColumn() === 1
+    && !$racePdo->inTransaction());
+
+// Producers first: one active-tenant transaction commits both outbox rows while a concurrent
+// lifecycle attempt waits. Its retry then sees and terminalizes both committed rows.
+$pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (8,'race-producer-first','Race Producer First','active')");
+$pdo->exec("INSERT INTO clients (id,tenant_id,name,notes) VALUES (81,8,'Race Producer Client','race')");
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,display_name)
+    VALUES (801,8,81,'RACE-PRODUCER','Race Producer')");
+$pdo->prepare("INSERT INTO alerts
+    (id,agent_id,rule_key,metric_key,severity,message,opened_at) VALUES (8001,801,'race','cpu','warning','race producer',?)")
+    ->execute([$racePast]);
+$pdo->prepare('INSERT INTO tenant_settings (tenant_id,alert_email_to) VALUES (8,?)')
+    ->execute([json_encode(['producer@example.test'])]);
+$producerLifecycleWait = false;
+mp_active_tenant_write($pdo, 8, static function (PDO $transactionPdo) use (
+    $racePdo,
+    $expectLockWait,
+    $noopLifecycleAudit,
+    &$producerLifecycleWait
+): void {
+    tenant_scope(8, static function () use ($transactionPdo): void {
+        alert_enqueue($transactionPdo, 8001, 'open');
+        svc_notify_alert_event($transactionPdo, 8001, 'opened');
+    });
+    $producerLifecycleWait = $expectLockWait(static function () use ($racePdo, $noopLifecycleAudit): void {
+        mp_tenant_lifecycle_atomic($racePdo, 8, 'suspend', $noopLifecycleAudit);
+    });
+});
+t('lifecycle race: producer-first commits both pending rows while lifecycle waits',
+    $producerLifecycleWait
+    && $pdo->query('SELECT status FROM tenants WHERE id=8')->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT COUNT(*) FROM alert_deliveries
+        WHERE tenant_id=8 AND alert_id=8001 AND status='pending'")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM svc_outbox
+        WHERE tenant_id=8 AND alert_id=8001 AND attempts=0 AND delivered_at IS NULL")->fetchColumn() === 1
+    && !$racePdo->inTransaction());
+$producerLifecycle = mp_tenant_lifecycle_atomic($racePdo, 8, 'suspend', $noopLifecycleAudit);
+t('lifecycle race: producer-first retry terminalizes both rows with the suspension',
+    $producerLifecycle['alert_deliveries_skipped'] === 1
+    && $producerLifecycle['svc_outbox_dead_lettered'] === 1
+    && $producerLifecycle['agents_reclaimed'] === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM alert_deliveries
+        WHERE tenant_id=8 AND alert_id=8001 AND status='skipped'")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM svc_outbox
+        WHERE tenant_id=8 AND alert_id=8001 AND attempts=max_attempts")->fetchColumn() === 1
+    && $pdo->query('SELECT status FROM tenants WHERE id=8')->fetchColumn() === 'suspended');
+
+// Drains first: the real alert per-row seam owns the tenant lock, and nests the real svc drain in
+// the same transaction. Both injected send effects happen once; lifecycle waits until both terminal
+// updates commit, then leaves the already-sent/delivered rows untouched.
+$pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (9,'race-drain-first','Race Drain First','active')");
+$pdo->exec("INSERT INTO clients (id,tenant_id,name,notes) VALUES (91,9,'Race Drain Client','race')");
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,display_name)
+    VALUES (901,9,91,'RACE-DRAIN','Race Drain')");
+$pdo->prepare("INSERT INTO alerts
+    (id,agent_id,rule_key,metric_key,severity,message,opened_at) VALUES (9001,901,'race','cpu','warning','race drain',?)")
+    ->execute([$racePast]);
+$pdo->prepare("INSERT INTO alert_deliveries
+    (id,tenant_id,alert_id,event,channel,target,status,attempts,next_try_at)
+    VALUES (901,9,9001,'open','email','drain@example.test','pending',0,?)")
+    ->execute([$racePast]);
+$pdo->prepare("INSERT INTO svc_outbox
+    (id,tenant_id,alert_id,event,payload_json,attempts,max_attempts,next_attempt_at)
+    VALUES (901,9,9001,'opened',?,0,5,?)")
+    ->execute(['{"race":"drain-first"}', $racePast]);
+$drainCandidate = [
+    'id' => 901, 'alert_id' => 9001, 'event' => 'open', 'channel' => 'email',
+    'target' => 'drain@example.test', 'attempts' => 0, 'agent_id' => 901,
+    'severity' => 'warning', 'message' => 'race drain', 'opened_at' => $racePast,
+    'resolved_at' => null, 'hostname' => 'RACE-DRAIN', 'display_name' => 'Race Drain',
+];
+$drainAlertEffects = 0;
+$drainSvcEffects = 0;
+$drainLifecycleWait = false;
+$nestedSvcResult = null;
+$alertOutcome = tenant_scope(9, static function () use (
+    $pdo,
+    $racePdo,
+    $expectLockWait,
+    $noopLifecycleAudit,
+    $raceNow,
+    $drainCandidate,
+    &$drainAlertEffects,
+    &$drainSvcEffects,
+    &$drainLifecycleWait,
+    &$nestedSvcResult
+): ?string {
+    return mp_alert_dispatch_candidate(
+        $pdo,
+        9,
+        $drainCandidate,
+        $raceNow,
+        strtotime($raceNow . ' UTC'),
+        5,
+        '',
+        static function (string $target, string $subject, string $body, ?string &$err): bool {
+            return true;
+        },
+        static function (array $to, string $subject, string $body, ?string &$err) use (
+            $pdo,
+            $racePdo,
+            $expectLockWait,
+            $noopLifecycleAudit,
+        &$drainAlertEffects,
+        &$drainSvcEffects,
+            &$drainLifecycleWait,
+            &$nestedSvcResult
+        ): bool {
+            $drainAlertEffects++;
+            $nestedSvcResult = svc_dispatch_due(
+                $pdo,
+                10,
+                static function (string $rawBody, ?string &$err) use (
+                    $racePdo,
+                    $expectLockWait,
+                    $noopLifecycleAudit,
+                    &$drainSvcEffects,
+                    &$drainLifecycleWait
+                ): bool {
+                    $drainSvcEffects++;
+                    $drainLifecycleWait = $expectLockWait(static function () use (
+                        $racePdo,
+                        $noopLifecycleAudit
+                    ): void {
+                        mp_tenant_lifecycle_atomic($racePdo, 9, 'suspend', $noopLifecycleAudit);
+                    });
+                    return true;
+                }
+            );
+            return true;
+        }
+    );
+});
+t('lifecycle race: drain-first runs each send once while lifecycle waits for their transaction',
+    $alertOutcome === 'sent' && $drainAlertEffects === 1 && $drainSvcEffects === 1
+    && $drainLifecycleWait && is_array($nestedSvcResult)
+    && $nestedSvcResult['due'] === 1 && $nestedSvcResult['sent'] === 1
+    && $pdo->query('SELECT status FROM tenants WHERE id=9')->fetchColumn() === 'active'
+    && $pdo->query('SELECT status FROM alert_deliveries WHERE id=901')->fetchColumn() === 'sent'
+    && $pdo->query('SELECT delivered_at FROM svc_outbox WHERE id=901')->fetchColumn() !== null
+    && !$racePdo->inTransaction());
+$drainLifecycle = mp_tenant_lifecycle_atomic($racePdo, 9, 'suspend', $noopLifecycleAudit);
+t('lifecycle race: drain-first terminal rows survive the later lifecycle transition unchanged',
+    $drainLifecycle['alert_deliveries_skipped'] === 0
+    && $drainLifecycle['svc_outbox_dead_lettered'] === 0
+    && $drainLifecycle['agents_reclaimed'] === 1
+    && $pdo->query('SELECT status FROM alert_deliveries WHERE id=901')->fetchColumn() === 'sent'
+    && $pdo->query('SELECT delivered_at FROM svc_outbox WHERE id=901')->fetchColumn() !== null
+    && $pdo->query('SELECT status FROM tenants WHERE id=9')->fetchColumn() === 'suspended'
+    && $drainAlertEffects === 1 && $drainSvcEffects === 1);
+$racePdo = null;
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

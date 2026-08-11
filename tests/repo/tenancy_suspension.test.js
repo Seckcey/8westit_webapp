@@ -1,30 +1,10 @@
 'use strict';
 /**
- * Phase 7 / T-6 — the CLOSED LIST of suspension effects (test-only).
+ * Tenant suspension/close source contract.
  *
- * Design: docs/PHASE_7_ENDGAME_PLAN.md Slice C item 2; the in-session lean decision (2026-08-09):
- * refuse-in-pool / tolerate-in-single for the machine channels, because single mode has exactly one
- * tenant — the house — and a suspended house tenant must never be able to cut off its own portal.
- *
- * WHAT SUSPENDING A TENANT MEANS, exhaustively — anything not on this list is deliberately
- * UNAFFECTED, and a door added later must either join the list (and this guard) or tolerate:
- *
- *   1. LOGIN refuses (T-3): the resolver's seven-reason vocabulary includes tenant_not_active.
- *   2. ENROLLMENT refuses (T-4): a suspended tenant keeps its data, not its ability to grow its
- *      fleet (mp_enroll_tenant_gate → tenant_not_active).
- *   3. CRON does NO work for it (Slice B): mp_active_tenants() selects status='active' only —
- *      no sweeps, no reminders, no baseline, no delivery drain (rows WAIT), no automation, no
- *      scheduled dispatch, no patch progress, no svc emission, no isolation probe.
- *   4. SVC WRITE DOORS refuse in pool mode (T-6): mp_svc_tenant_gate carries the tenant's
- *      lifecycle status, joined in each gated endpoint's own row fetch; non-active refuses
- *      (tenant_not_active). Single mode ignores the status entirely.
- *   5. AGENT HEARTBEAT refuses in pool mode (T-6): a suspended tenant's devices poll no
- *      directives and receive no new work. Single mode: no lookup at all, byte-identical.
- *
- *   DELIBERATELY TOLERATED (drain-in-flight): agent job-RESULT uploads — refusing a result would
- *   lose work a device already performed; starving the heartbeat starves all new work anyway.
- *   DELIBERATELY UNAFFECTED: reactivation resumes everything on the next tick; nothing is marked
- *   failed or skipped by suspension itself; data is never touched.
+ * Executable row-level effects and rollback are covered by portal/tests/tenancy_db_test.php. This
+ * guard pins the production seams and, critically, the common tenant-first lock order shared by
+ * enrollment and lifecycle transitions.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -34,74 +14,215 @@ const { REPO_ROOT } = require('./_helpers');
 
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const SEAM = readN('portal/lib/tenancy.php');
+const LIFECYCLE = SEAM.slice(
+  SEAM.indexOf('function mp_tenant_lifecycle_atomic'),
+  SEAM.indexOf('function mp_tenant_preflight_owner_tables')
+);
 
-test('1. login: the T-3 resolver vocabulary refuses a non-active tenant', () => {
+test('login refuses a non-active tenant', () => {
   const auth = readN('portal/lib/auth.php');
-  assert.match(auth, /!== 'active'/, 'auth must test the registry status');
-  assert.match(auth, /tenant_not_active/, "auth must carry the tenant_not_active deny reason");
+  assert.match(auth, /!== 'active'/, 'auth must check registry lifecycle status');
+  assert.match(auth, /tenant_not_active/, 'auth must retain the internal refusal reason');
 });
 
-test('2. enrollment: the T-4 gate refuses a non-active tenant', () => {
-  const gate = SEAM.slice(SEAM.indexOf('function mp_enroll_tenant_gate'));
-  assert.match(gate, /!== 'active'/, 'the enroll gate must test the joined tenant status');
-  assert.match(gate, /'tenant_not_active'/, 'with the tenant_not_active reason');
+test('enrollment candidate gate refuses a non-active tenant', () => {
+  const gate = SEAM.slice(SEAM.indexOf('function mp_enroll_tenant_gate'), SEAM.indexOf('function mp_agent_tenant_gate'));
+  assert.match(gate, /!== 'active'/, 'candidate discovery must reject non-active tenants cheaply');
+  assert.match(gate, /'tenant_not_active'/, 'candidate discovery must classify the refusal');
 });
 
-test('3. cron: the fan-out list is ACTIVE tenants only, and the semantics are documented on it', () => {
-  const fn = SEAM.slice(SEAM.indexOf('function mp_active_tenants'), SEAM.indexOf('function mp_alert_recipients'));
-  assert.match(fn, /status = 'active'/, 'mp_active_tenants must select active tenants only');
-  const doc = SEAM.slice(SEAM.indexOf('SUSPENSION SEMANTICS'), SEAM.indexOf('function mp_active_tenants'));
-  for (const phrase of ['NO cron work', 'WAIT', 'Reactivating']) {
-    assert.ok(doc.includes(phrase), `the pinned suspension semantics must state "${phrase}"`);
-  }
+test('cron only fans out to active tenants', () => {
+  const start = SEAM.indexOf('function mp_active_tenants');
+  const fn = SEAM.slice(start, SEAM.indexOf('function mp_run_active_tenants', start));
+  assert.match(fn, /status = 'active'/, 'cron fan-out must select active tenants only');
 });
 
-test('4. svc write doors: the gate refuses non-active in pool and ignores status in single', () => {
-  const gate = SEAM.slice(SEAM.indexOf('function mp_svc_tenant_gate'), SEAM.indexOf('function mp_agent_tenant_lineage'));
+test('svc writes and heartbeat refuse non-active pool tenants', () => {
+  const svcStart = SEAM.indexOf('function mp_svc_tenant_gate');
+  const gate = SEAM.slice(svcStart, SEAM.indexOf('function mp_agent_tenant_lineage', svcStart));
   assert.match(gate, /\$mode === 'pool' && \$tenantStatus !== 'active'/,
-    'pool mode must refuse a non-active (or absent — fail closed) status');
-  assert.match(gate, /'tenant_not_active'/, 'with the tenant_not_active reason');
-  // Every gated endpoint joins the status into ITS OWN row fetch and hands it to the gate — the
-  // shape itself is pinned (with the endpoint list) in tenancy_svc_claims.test.js; here we pin
-  // that the join names the lifecycle column, so a rename cannot silently blind the gate.
-  for (const rel of ['portal/public/api/svc/job_result.php', 'portal/public/api/svc/job_requeue.php',
-                     'portal/public/api/svc/metrics_snapshot.php']) {
-    assert.match(readN(rel), /t\.status AS tenant_status/, `${rel} must join the tenant lifecycle status`);
+    'pool svc writes must refuse a non-active or absent lifecycle status');
+  assert.match(gate, /'tenant_not_active'/);
+  for (const rel of [
+    'portal/public/api/svc/job_result.php',
+    'portal/public/api/svc/job_requeue.php',
+    'portal/public/api/svc/metrics_snapshot.php',
+  ]) {
+    assert.match(readN(rel), /t\.status AS tenant_status/,
+      `${rel} must fetch lifecycle status in its authoritative row lookup`);
   }
-});
 
-test('5. heartbeat: pool mode refuses a non-active tenant before binding; single mode looks nothing up', () => {
   const hb = readN('portal/public/api/heartbeat.php');
   const gateAt = hb.indexOf("tenant_mode() === 'pool'");
   const bindAt = hb.indexOf('tenant_bind(tenant_of_agent(');
-  assert.ok(gateAt >= 0, 'heartbeat must carry the pool-mode suspension check');
-  assert.ok(bindAt > gateAt, 'the refusal must come BEFORE the bind');
-  assert.match(hb, /agent_tenant_deny/, 'the refusal must be audited');
-  assert.match(hb, /tenant_not_active/, 'with the tenant_not_active reason');
-  const block = hb.slice(gateAt, bindAt);
-  assert.match(block, /json_err\('Not accepted', 403\)/, 'the outward response stays generic');
+  assert.ok(gateAt >= 0 && bindAt > gateAt, 'heartbeat refusal must happen before tenant binding');
+  assert.match(hb.slice(gateAt, bindAt), /json_err\('Not accepted', 403\)/,
+    'heartbeat response must remain generic');
+  assert.match(hb, /agent_tenant_deny/);
+  assert.match(hb, /tenant_not_active/);
 });
 
-test('the drain-in-flight tolerance is a documented decision, not an omission', () => {
-  const hb = readN('portal/public/api/heartbeat.php');
-  assert.match(hb, /drain-in-flight/i, 'heartbeat must document why job results are not refused');
-  const page = readN('portal/public/tenants.php');
-  assert.match(page, /drained either[\s*]+way/i, 'the admin page must state the drain tolerance');
+test('late job results remain recordable after lifecycle expiration', () => {
+  const jobs = readN('portal/public/api/jobs.php');
+  assert.match(jobs, /status IN \("running","expired"\)/,
+    'a device may report the real outcome of work that was already running at suspension');
+  assert.match(LIFECYCLE, /j\.status IN \('queued','running'\)/,
+    'suspend/close must expire both queued and running jobs');
 });
 
-test('the admin lifecycle page exists with the four actions, house-tenant protection, and RESTRICT close', () => {
-  const page = readN('portal/public/tenants.php');
-  assert.match(page, /require_admin\(\)/, 'tenants.php must be admin-only');
-  assert.match(page, /csrf_check\(\)/, 'every mutation must be CSRF-checked');
-  for (const action of ['tenant_create', 'tenant_rename', 'tenant_suspend', 'tenant_reactivate', 'tenant_close', 'tenant_recipients']) {
-    assert.ok(page.includes(`'${action}'`), `tenants.php must implement ${action}`);
-    assert.ok(new RegExp(`audit\\([^;]*'${action.replace('_recipients', '_recipients_set')}'`).test(page)
-      || page.includes(`'${action}'`), `${action} must be audited`);
+test('the reclaim destination has two exact, code-owned identity markers', () => {
+  assert.match(SEAM, /const MP_HOUSE_RECLAIM_CLIENT_NAME = '8 West Reclaimed Devices';/);
+  assert.match(SEAM, /const MP_HOUSE_RECLAIM_CLIENT_NOTE = 'SYSTEM RESERVED: tenant lifecycle reclaim destination; do not rename or delete\.';/);
+  const nameGuard = SEAM.slice(
+    SEAM.indexOf('function mp_house_reclaim_client_name_reserved'),
+    SEAM.indexOf('function mp_active_tenant_write')
+  );
+  assert.match(nameGuard, /strcasecmp\(MP_HOUSE_RECLAIM_CLIENT_NAME, \$name\) === 0/,
+    'manual protection must match the case-insensitive client-name collation');
+  assert.match(nameGuard, /function mp_house_reclaim_client_row_reserved[\s\S]*mp_house_reclaim_client_name_reserved/,
+    'any house row claiming a case variant of the reserved name must be protected');
+  const helper = SEAM.slice(
+    SEAM.indexOf('function mp_house_reclaim_client(PDO'),
+    SEAM.indexOf('function mp_tenant_lifecycle_atomic')
+  );
+  assert.match(helper, /WHERE tenant_id = \? AND name = \? FOR UPDATE/,
+    'the reserved row must be found under a lock');
+  assert.match(helper, /hash_equals\(MP_HOUSE_RECLAIM_CLIENT_NOTE/,
+    'a same-name row with the wrong marker must be treated as a collision');
+  assert.match(helper, /reserved house client name is already in ordinary use/);
+  assert.match(helper, /INSERT INTO clients \(tenant_id, name, notes\) VALUES \(\?,\?,\?\)/,
+    'the exact row is created inside the lifecycle transaction on first use');
+});
+
+test('lifecycle is one tenant-first transaction with audit before commit', () => {
+  const begin = LIFECYCLE.indexOf('beginTransaction()');
+  const tenantLock = LIFECYCLE.indexOf('WHERE id IN (?, ?) ORDER BY id FOR UPDATE');
+  const reclaimClient = LIFECYCLE.indexOf('mp_house_reclaim_client($pdo)');
+  const agentLock = LIFECYCLE.indexOf('ORDER BY a.id FOR UPDATE');
+  const statusWrite = LIFECYCLE.indexOf('UPDATE tenants SET status = ? WHERE id = ? AND status = ?');
+  const audit = LIFECYCLE.indexOf('$writeAudit($tenant, $action, $counts, $pdo)');
+  const commit = LIFECYCLE.indexOf('$pdo->commit()');
+  assert.ok(begin >= 0 && tenantLock > begin && reclaimClient > tenantLock && agentLock > reclaimClient,
+    'lifecycle must lock house+target tenants first, then reserved client, then endpoint set');
+  assert.ok(statusWrite > agentLock && audit > statusWrite && commit > audit,
+    'status and audit must be in the same transaction, with audit written before commit');
+  assert.match(LIFECYCLE, /ORDER BY id FOR UPDATE/,
+    'concurrent lifecycle calls must take registry locks in deterministic id order');
+  assert.match(LIFECYCLE, /catch \(Throwable \$e\)[\s\S]*inTransaction\(\)[\s\S]*rollBack\(\)/,
+    'any failure, including audit failure, must roll the transaction back');
+  assert.match(LIFECYCLE, /tenant lifecycle requires a standalone transaction/,
+    'lifecycle must never accidentally commit a caller-owned transaction');
+});
+
+test('suspend/close effects are complete and reactivation cannot restore them implicitly', () => {
+  assert.match(LIFECYCLE, /if \(\$action !== 'reactivate'\)/,
+    'all reclaim/cancellation effects must be excluded from reactivation');
+  assert.match(LIFECYCLE, /UPDATE enrollment_keys k[\s\S]*SET k\.is_active = 0[\s\S]*k\.is_active = 1/,
+    'active enrollment keys must be disabled');
+  assert.match(LIFECYCLE, /UPDATE alert_deliveries[\s\S]*SET status = 'skipped'[\s\S]*status = 'pending'/,
+    'pending alert deliveries must be terminalized');
+  assert.match(LIFECYCLE, /UPDATE svc_outbox[\s\S]*SET attempts = max_attempts[\s\S]*delivered_at IS NULL AND attempts < max_attempts/,
+    'undelivered svc rows must be dead-lettered');
+  assert.match(LIFECYCLE, /UPDATE tool_invocations ti[\s\S]*ti\.status IN \('pending','approved','dispatched'\)/,
+    'active tool invocations must expire');
+  assert.match(LIFECYCLE, /UPDATE patch_rollout_targets pt[\s\S]*pt\.state IN \('pending','installing','installed'\)/,
+    'nonterminal patch targets must fail');
+  assert.match(LIFECYCLE, /UPDATE patch_rollouts[\s\S]*status IN \('running','paused'\)/,
+    'active patch rollouts must halt');
+  assert.match(LIFECYCLE, /UPDATE jobs j[\s\S]*j\.status IN \('queued','running'\)/,
+    'queued and running jobs must expire');
+  assert.match(LIFECYCLE, /origin_tenant_id = IF\(a\.reclaimed_at IS NULL, a\.tenant_id, a\.origin_tenant_id\)/,
+    'first owner provenance must never be overwritten on a later reclaim');
+  assert.match(LIFECYCLE, /origin_client_id = IF\(a\.reclaimed_at IS NULL, a\.client_id, a\.origin_client_id\)/);
+  assert.match(LIFECYCLE, /origin_client_name = IF\(a\.reclaimed_at IS NULL, c\.name, a\.origin_client_name\)/);
+  assert.match(LIFECYCLE, /a\.site = \\'\\'[\s\S]*a\.site_id = NULL, a\.group_id = NULL/,
+    'all old hierarchy placement must be cleared');
+  for (const key of [
+    'agents_reclaimed', 'enrollment_keys_disabled', 'alert_deliveries_skipped',
+    'svc_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
+    'patch_targets_failed', 'patch_rollouts_halted',
+  ]) {
+    assert.ok(LIFECYCLE.includes(`'${key}'`), `lifecycle result/audit must include ${key}`);
   }
-  assert.match(page, /never be suspended or closed/, 'the house tenant must be protected in the refusal copy');
-  assert.match(page, /non-archived device\(s\)/, 'close must refuse while devices are owned (RESTRICT)');
-  assert.match(page, /active user\(s\)/, 'close must refuse while active users exist (RESTRICT)');
-  assert.ok(!/DELETE FROM tenants/.test(page), 'the page must never delete a tenants row');
-  assert.match(page, /mp_tenant_slug_valid/, 'create must validate the slug against the producer rules');
-  assert.match(page, /'8west', 'internal'/, 'the reserved slugs must be refused');
+});
+
+test('enrollment takes the same tenant-first lock and rechecks every authority before writes', () => {
+  const enroll = readN('portal/public/api/enroll.php');
+  const transaction = enroll.slice(enroll.indexOf('$pdo = db();'), enroll.indexOf('$rd = cfg('));
+  const begin = transaction.indexOf('beginTransaction()');
+  const tenantLock = transaction.indexOf('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+  const activeCheck = transaction.indexOf("fetchColumn() !== 'active'");
+  const keyLock = transaction.indexOf('WHERE k.key_value = ? AND c.tenant_id = ? FOR UPDATE');
+  const keyActive = transaction.indexOf("['is_active'] ?? 0) !== 1");
+  const agentLock = transaction.indexOf('mp_agent_uid_lock($pdo, $uid)');
+  const updateAgent = transaction.indexOf('UPDATE agents SET');
+  const insertAgent = transaction.indexOf('INSERT INTO agents');
+  const keyUse = transaction.indexOf('UPDATE enrollment_keys SET use_count');
+  const commit = transaction.indexOf('$pdo->commit()');
+  assert.ok(begin >= 0 && tenantLock > begin && activeCheck > tenantLock && keyLock > activeCheck,
+    'enrollment must start a transaction, lock tenant first, prove active, then lock key');
+  assert.ok(keyActive > keyLock && agentLock > keyActive && updateAgent > agentLock
+    && insertAgent > agentLock && keyUse > agentLock && commit > keyUse,
+    'key/status/ownership must be rechecked before either agent mutation or key use');
+  assert.match(transaction, /mp_enroll_tenant_gate\(\$ek\)/,
+    'locked key/client/tenant facts must be gated again inside the transaction');
+  assert.match(transaction, /mp_house_reclaim_client_row_reserved/,
+    'the lifecycle holding client must never enroll');
+  const uidLock = SEAM.slice(
+    SEAM.indexOf('function mp_agent_uid_lock'),
+    SEAM.indexOf('function mp_house_reclaim_client_name_reserved')
+  );
+  assert.match(uidLock, /SELECT id, tenant_id FROM agents WHERE agent_uid = \? FOR UPDATE/,
+    'the cross-tenant GUID collision check must remain centralized and row-locked');
+  assert.match(transaction, /catch \(TenantLifecycleInvalid \$e\)[\s\S]*rollBack\(\)[\s\S]*json_err\('Enrollment key not accepted', 403\)/,
+    'a lifecycle race must roll back and expose only the generic refusal');
+});
+
+test('admin and client surfaces delegate to the protected lifecycle helpers', () => {
+  const page = readN('portal/public/tenants.php');
+  assert.match(page, /require_admin\(\)/);
+  assert.match(page, /tenant_require\(\) !== MP_SINGLE_TENANT_ID/,
+    'only the house tenant may operate the tenant registry');
+  assert.match(page, /mp_tenant_lifecycle_atomic\(/,
+    'suspend/reactivate/close must delegate to the atomic helper');
+  assert.doesNotMatch(page, /UPDATE tenants SET status/,
+    'the page must not bypass lifecycle locking with a direct status write');
+  assert.doesNotMatch(page, /DELETE FROM tenants/,
+    'tenant rows and slugs are permanent history');
+
+  const clients = readN('portal/public/clients.php');
+  assert.match(clients, /mp_house_reclaim_client_name_reserved\(tenant_require\(\), \$name\)/,
+    'manual create must refuse the exact reserved name');
+  assert.match(clients, /mp_house_reclaim_client_row_reserved\(\$client\)/,
+    'manual delete must refuse the exact reserved row');
+  assert.match(clients, /agent_count[\s\S]*key_count[\s\S]*> 0/,
+    'client deletion must refuse while any device or enrollment key references it');
+
+  const agent = readN('portal/public/agent.php');
+  assert.match(agent, /if \(\$cid === null\)[\s\S]*Every device must belong to a client/,
+    'manual device editing must not create a clientless endpoint');
+});
+
+test('RT dispatch holds the lifecycle lock through the external push and fallback decision', () => {
+  const jobs = readN('portal/lib/jobs.php');
+  const effect = jobs.slice(
+    jobs.indexOf('function mp_job_active_tenant_effect'),
+    jobs.indexOf('function mp_job_demote_to_poll')
+  );
+  const tenantLock = effect.indexOf('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+  const agentLock = effect.indexOf('AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const jobLock = effect.indexOf("status = 'running' FOR UPDATE");
+  const invoke = effect.indexOf('$result = $effect($pdo)');
+  const commit = effect.indexOf('$pdo->commit()');
+  assert.ok(tenantLock >= 0 && agentLock > tenantLock && jobLock > agentLock
+    && invoke > jobLock && commit > invoke,
+  'the tenant, endpoint, and running job must remain locked through the external effect');
+
+  const dispatch = readN('portal/lib/job_dispatch.php');
+  const mint = dispatch.indexOf('mp_job_insert($pdo');
+  const guardedEffect = dispatch.indexOf('mp_job_active_tenant_effect(');
+  const push = dispatch.indexOf('$rtDispatch($agentId');
+  const demote = dispatch.indexOf('mp_job_demote_to_poll($transactionPdo');
+  assert.ok(mint >= 0 && guardedEffect > mint && push > guardedEffect && demote > push,
+    'the RT push and fallback update must both live inside the post-mint lifecycle gate');
 });

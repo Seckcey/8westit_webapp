@@ -8,6 +8,18 @@ questions T-0 exists to answer and defines what T-1 must build.
 and the `tenant_id` columns are T-2, which is deliberately not approved — Phases 2–5 still have
 unfinished scope that will add tables, and tables that do not exist yet cannot be ruled on.
 
+> **Current implementation record (2026-08-10):** the paragraph above is the historical T-0
+> authorization boundary, not the current rollout status. Production now runs in `pool` mode. The
+> tenant-loop containment release is deployed at `2d6a5f7` (protected deployment run
+> `31456249510`; post-deploy audit `31456290491`). The current lifecycle implementation fulfils the
+> §10.3 ruling below: suspend/close atomically reclaim endpoints to the exact reserved house client
+> **`8 West Reclaimed Devices`**, preserve origin, disable enrollment, stop pending work, skip
+> pending alert deliveries, and dead-letter undelivered service-outbox rows with a fixed bounded
+> lifecycle reason.
+> Reactivation changes tenant status only; devices and keys are restored deliberately by an
+> operator, never automatically. Automatic tenant provisioning and the customer onboarding wizard
+> remain later, default-off work.
+
 ---
 
 ## 1. What a tenant is
@@ -350,11 +362,19 @@ Three consequences the schema must carry from the start:
 The Atera behaviour this rejects — agents left installed, reporting to nothing, invisible to
 everyone — is the outcome to design against.
 
-> **Implementation status correction (2026-08-10): this ruling is still authoritative but is not
-> implemented.** T-2 added the four provenance columns, while T-6 shipped close-with-RESTRICT and no
-> reserved house client/reclaim workflow. First-client onboarding is NO-GO until Frankie either
-> approves implementing this outcome or explicitly supersedes it with RESTRICT. Tracking/runbook:
-> [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md) §2.
+> **Implementation status update (2026-08-10): this ruling is now implemented by the current
+> lifecycle slice.** Suspend and close use one transaction to lock the tenant, create or reuse the
+> exact reserved house client **`8 West Reclaimed Devices`**, preserve the first external
+> tenant/client provenance, disable the departing tenant's enrollment keys, expire or halt pending
+> jobs/tool work/patch work, mark pending `alert_deliveries` skipped, dead-letter undelivered
+> `svc_outbox` rows by setting `attempts=max_attempts` with a fixed bounded lifecycle reason, move
+> every non-archived endpoint to the house tenant/client, update the lifecycle status, and write the
+> bounded audit summary. Any failure rolls the whole transition back. Reactivation is deliberately
+> status-only: it does not guess which devices or keys should be returned, and it cannot release
+> notifications or service messages retired by the transition. Restoration is an explicit operator
+> decision. The pool/containment deployment
+> record and the later/default-off onboarding boundary live in
+> [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 ### 10.4 Governed host isolation — OPEN, pending cost
 

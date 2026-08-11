@@ -80,72 +80,115 @@ if (!$gate['ok']) {
 }
 $tenantId = (int)$gate['tenant_id'];
 
-// Deployment options carried by the key (columns may be absent on very old DBs).
-$kSite   = (string)($ek['site'] ?? '');
-$kTags   = (string)($ek['tags'] ?? '');
-$kPrefix = (string)($ek['name_prefix'] ?? '');
-$displayName = ($kPrefix !== '' ? $kPrefix : '') . $hostname;
-
 // Issue a fresh token (returned once, stored only as a hash).
 $token = bin2hex(random_bytes(32));
 $tokenHash = hash('sha256', $token);
 $pdo = db();
-
-// Re-enroll if this GUID already exists, else create.
-$stmt = $pdo->prepare('SELECT id, tenant_id FROM agents WHERE agent_uid = ?');
-$stmt->execute([$uid]);
-$existing = $stmt->fetch();
-
-// T-4: a re-enroll must not MOVE a device between tenants. The key proves membership of ITS
-// tenant only; re-attaching another tenant's agent_uid with it would be a cross-tenant device
-// capture (and a token takeover of that device). Single-tenant today both sides are 1, so this
-// refuses nothing yet — it exists for the first day that stops being true. (Reassignment stays a
-// deliberate future operator action — the R3 reclaim design — never a side effect of enrolling.)
-if ($existing && (int)$existing['tenant_id'] !== $tenantId) {
-    audit(null, (int)$existing['id'], 'enroll', 'rejected tenant_mismatch key#' . (int)$ek['id'] . ' host=' . $hostname);
-    json_err('Enrollment key not accepted', 403);
-}
-
-// Every write below runs under the key's resolved tenant, so audit() stamps the rows correctly.
-$agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid) {
-    if ($existing) {
-        // Re-enroll: keep existing client/site/tags if already set, else apply the key's.
-        $stmt = $pdo->prepare(
-            'UPDATE agents SET auth_token_hash=?, hostname=?, os_name=?, os_version=?,
-                agent_version=?, client_id=COALESCE(client_id, ?),
-                site = CASE WHEN site = \'\' THEN ? ELSE site END,
-                tags = CASE WHEN tags = \'\' THEN ? ELSE tags END,
-                is_archived=0
-             WHERE id=?'
-        );
-        $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $ek['client_id'],
-                        $kSite, $kTags, $existing['id']]);
-        $agentId = (int)$existing['id'];
-        // Re-attaches count against the key too — they were previously uncounted, which made a
-        // quiet token takeover invisible. (A re-enroll overwrites auth_token_hash for a known
-        // agent_uid without any proof of the old token; counting + a distinct audit action below
-        // is the detection surface for that.)
-        $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ?')
-            ->execute([$ek['id']]);
-    } else {
-        // Stamped (R2/T-4): the new device belongs to the key's customer's tenant — explicitly,
-        // never via the column DEFAULT.
-        $stmt = $pdo->prepare(
-            'INSERT INTO agents (tenant_id, client_id, site, tags, agent_uid, auth_token_hash, hostname, display_name,
-                os_name, os_version, agent_version, last_seen_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())'
-        );
-        $stmt->execute([$tenantId, $ek['client_id'], $kSite, $kTags, $uid, $tokenHash, $hostname, $displayName,
-                        $osName, $osVer, $ver]);
-        $agentId = (int)$pdo->lastInsertId();
-        // Count installs against the deployment key.
-        $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ?')
-            ->execute([$ek['id']]);
+$agentId = 0;
+$transactionRefusal = 'state_changed';
+try {
+    if ($pdo->inTransaction() || !$pdo->beginTransaction() || !$pdo->inTransaction()) {
+        throw new RuntimeException('enrollment transaction unavailable');
     }
 
-    audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
-    return $agentId;
-});
+    // Same first lock as suspend/close. Once held, lifecycle cannot pass this enrollment; if it
+    // won first, the status check below sees non-active and no credential or agent row is changed.
+    $tenantLock = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+    $tenantLock->execute([$tenantId]);
+    if ($tenantLock->fetchColumn() !== 'active') {
+        $transactionRefusal = 'tenant_not_active';
+        throw new TenantLifecycleInvalid('enrollment tenant is not active');
+    }
+
+    // Re-read every authoritative key/client fact under the tenant lock. The earlier resolver is
+    // only a cheap candidate discovery and never authorizes the writes below.
+    $keyLock = tenant_prepare(
+        $pdo,
+        'SELECT k.*, c.name AS client_name, c.tenant_id AS client_tenant_id,
+                c.notes AS client_notes, t.status AS tenant_status
+           FROM enrollment_keys k
+           LEFT JOIN clients c ON c.id = k.client_id
+           LEFT JOIN tenants t ON t.id = c.tenant_id
+          WHERE k.key_value = ? AND c.tenant_id = ? FOR UPDATE',
+        $tenantId
+    );
+    $keyLock->execute([strtolower($key), $tenantId]);
+    $lockedRows = $keyLock->fetchAll();
+    if (count($lockedRows) !== 1 || (int)($lockedRows[0]['is_active'] ?? 0) !== 1) {
+        $transactionRefusal = 'bad_key';
+        throw new TenantLifecycleInvalid('enrollment key is no longer active');
+    }
+    $ek = $lockedRows[0];
+    $lockedGate = mp_enroll_tenant_gate($ek);
+    if (!$lockedGate['ok'] || (int)$lockedGate['tenant_id'] !== $tenantId) {
+        $transactionRefusal = (string)($lockedGate['reason'] ?? 'tenant_unresolved');
+        throw new TenantLifecycleInvalid('enrollment key ownership changed');
+    }
+    if (mp_house_reclaim_client_row_reserved([
+        'tenant_id' => (int)$ek['client_tenant_id'],
+        'name' => (string)$ek['client_name'],
+        'notes' => (string)($ek['client_notes'] ?? ''),
+    ])) {
+        $transactionRefusal = 'reserved_client';
+        throw new TenantLifecycleInvalid('reserved client cannot enroll');
+    }
+    if (!empty($ek['expires_at']) && strtotime($ek['expires_at'] . ' UTC') < time()) {
+        $transactionRefusal = 'expired_key';
+        throw new TenantLifecycleInvalid('enrollment key expired');
+    }
+
+    $kSite   = (string)($ek['site'] ?? '');
+    $kTags   = (string)($ek['tags'] ?? '');
+    $kPrefix = (string)($ek['name_prefix'] ?? '');
+    $displayName = ($kPrefix !== '' ? $kPrefix : '') . $hostname;
+
+    $existing = mp_agent_uid_lock($pdo, $uid);
+    if ($existing && (int)$existing['tenant_id'] !== $tenantId) {
+        $transactionRefusal = 'tenant_mismatch';
+        throw new TenantLifecycleInvalid('agent belongs to another tenant');
+    }
+
+    // Every mutation and its audit row commit together under the key-derived tenant scope.
+    $agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid) {
+        if ($existing) {
+            $stmt = $pdo->prepare(
+                'UPDATE agents SET auth_token_hash=?, hostname=?, os_name=?, os_version=?,
+                    agent_version=?, client_id=COALESCE(client_id, ?),
+                    site = CASE WHEN site = \'\' THEN ? ELSE site END,
+                    tags = CASE WHEN tags = \'\' THEN ? ELSE tags END,
+                    is_archived=0
+                 WHERE id=? AND tenant_id=?'
+            );
+            $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $ek['client_id'],
+                            $kSite, $kTags, $existing['id'], $tenantId]);
+            $agentId = (int)$existing['id'];
+        } else {
+            $stmt = $pdo->prepare(
+                'INSERT INTO agents (tenant_id, client_id, site, tags, agent_uid, auth_token_hash, hostname, display_name,
+                    os_name, os_version, agent_version, last_seen_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())'
+            );
+            $stmt->execute([$tenantId, $ek['client_id'], $kSite, $kTags, $uid, $tokenHash, $hostname, $displayName,
+                            $osName, $osVer, $ver]);
+            $agentId = (int)$pdo->lastInsertId();
+        }
+        if ($agentId <= 0) throw new RuntimeException('enrollment agent mutation failed');
+        $used = $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ? AND is_active = 1');
+        $used->execute([$ek['id']]);
+        if ($used->rowCount() !== 1) throw new TenantLifecycleInvalid('enrollment key changed during use');
+        audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
+        return $agentId;
+    });
+
+    if (!$pdo->commit()) throw new RuntimeException('enrollment commit failed');
+} catch (TenantLifecycleInvalid $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    audit(null, null, 'enroll', 'rejected ' . $transactionRefusal . ' host=' . $hostname);
+    json_err('Enrollment key not accepted', 403);
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    json_err('Enrollment unavailable', 503);
+}
 
 $rd = cfg('rustdesk', []);
 $resp = [
@@ -165,8 +208,8 @@ if ($ws !== '') $resp['realtime_url'] = $ws;
 // Auto-update directive (off by default). enroll has no agent row loaded — re-SELECT so a
 // re-enrolling device keeps its previously-set per-device target_version. Old agents ignore
 // this unknown key.
-$arStmt = $pdo->prepare('SELECT id, agent_version, target_version FROM agents WHERE id = ?');
-$arStmt->execute([$agentId]);
+$arStmt = $pdo->prepare('SELECT id, agent_version, target_version FROM agents WHERE id = ? AND tenant_id = ?');
+$arStmt->execute([$agentId, $tenantId]);
 $agentRow = $arStmt->fetch();
 if ($agentRow) {
     $upd = resolve_agent_update($agentRow);

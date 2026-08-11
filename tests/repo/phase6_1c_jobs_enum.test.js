@@ -94,9 +94,10 @@ test('tool_invoke fails SAFE on a dispatch-layer throw — never a fatal 500 str
   assert.ok(mintAt > 0, 'the dispatch call must exist');
   const before = TOOLS.slice(Math.max(0, mintAt - 400), mintAt);
   assert.match(before, /try \{/, 'the dispatch must be wrapped in try');
-  const after = TOOLS.slice(mintAt, mintAt + 700);
+  const after = TOOLS.slice(mintAt, mintAt + 1000);
   assert.match(after, /\} catch \(Throwable \$e\) \{/, 'a dispatch throw must be caught');
-  assert.match(after, /UPDATE tool_invocations SET status=\\'error\\', reason=\?/, 'the invocation must be marked error (never stranded approved)');
+  assert.match(after, /tool_invocation_mark_dispatch_failed\(db\(\), \$invId\)/,
+    'the invocation must use the lifecycle-safe conditional error transition');
   assert.match(after, /dispatch_failed/, 'the failure must be audited as dispatch_failed');
   assert.match(after, /no command reached the device/, 'the operator-facing error must state the honest outcome');
   assert.match(after, /'code' => 500/, 'the failure must return a 500 code with a clean JSON body');

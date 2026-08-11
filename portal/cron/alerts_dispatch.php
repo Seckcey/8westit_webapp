@@ -25,6 +25,117 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+/**
+ * Lock, send, and terminally update one pending alert delivery under the tenant lifecycle lock.
+ * The two transport callables are injectable so the real InnoDB ordering can be proven without
+ * making a network call or running the cron driver.
+ *
+ * @param array<string,mixed> $candidate
+ * @param callable(string,string,string,?string&):bool $webhookSender
+ * @param callable(array,string,string,?string&):bool $mailSender
+ */
+function mp_alert_dispatch_candidate(
+    PDO $pdo,
+    int $tenantId,
+    array $candidate,
+    string $now,
+    int $nowTs,
+    int $maxTry,
+    string $base,
+    callable $webhookSender,
+    callable $mailSender
+): ?string {
+    return mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static function (PDO $transactionPdo) use (
+            $tenantId,
+            $candidate,
+            $now,
+            $nowTs,
+            $maxTry,
+            $base,
+            $webhookSender,
+            $mailSender
+        ): ?string {
+            $lock = tenant_prepare($transactionPdo,
+                "SELECT id, attempts FROM alert_deliveries
+                  WHERE id = ? AND tenant_id = ? AND status='pending'
+                    AND (next_try_at IS NULL OR next_try_at <= ?)
+                  FOR UPDATE",
+                $tenantId
+            );
+            $lock->execute([(int)$candidate['id'], $tenantId, $now]);
+            $current = $lock->fetch();
+            if (!is_array($current)) return null;
+
+            if (maintenance_active_for_agent((int)$candidate['agent_id'], $nowTs)) return 'held';
+
+            [$subject, $body] = alert_email_render($candidate, (string)$candidate['event'], $base);
+            $channel = (string)$candidate['channel'];
+            $err = null; $ok = false;
+            try {
+                if ($channel === 'webhook') {
+                    $ok = $webhookSender((string)$candidate['target'], $subject, $body, $err);
+                } else {
+                    $to = array_values(array_filter(
+                        array_map('trim', explode(',', (string)$candidate['target'])),
+                        'strlen'
+                    ));
+                    if (!$to) {
+                        $skip = tenant_prepare($transactionPdo,
+                            "UPDATE alert_deliveries SET status='skipped', last_error=?
+                              WHERE id=? AND tenant_id=? AND status='pending'",
+                            $tenantId
+                        );
+                        $skip->execute(['no recipients', (int)$candidate['id'], $tenantId]);
+                        return 'skipped';
+                    }
+                    $ok = $mailSender($to, $subject, $body, $err);
+                }
+            } catch (Throwable $e) {
+                $ok = false; $err = $e->getMessage();
+            }
+
+            if ($ok) {
+                $mark = tenant_prepare($transactionPdo,
+                    "UPDATE alert_deliveries
+                        SET status='sent', sent_at=?, attempts=attempts+1, last_error=''
+                      WHERE id=? AND tenant_id=? AND status='pending'",
+                    $tenantId
+                );
+                $mark->execute([gmdate('Y-m-d H:i:s'), (int)$candidate['id'], $tenantId]);
+                return 'sent';
+            }
+
+            $attempts = (int)$current['attempts'] + 1;
+            if ($attempts >= $maxTry) {
+                $mark = tenant_prepare($transactionPdo,
+                    "UPDATE alert_deliveries
+                        SET status='failed', attempts=attempts+1, last_error=?
+                      WHERE id=? AND tenant_id=? AND status='pending'",
+                    $tenantId
+                );
+                $mark->execute([mb_substr((string)$err, 0, 255), (int)$candidate['id'], $tenantId]);
+                return 'failed';
+            }
+
+            $delay = min(1800, 60 * (2 ** min($attempts, 5)));
+            $next = gmdate('Y-m-d H:i:s', time() + $delay);
+            $mark = tenant_prepare($transactionPdo,
+                "UPDATE alert_deliveries
+                    SET attempts=attempts+1, last_error=?, next_try_at=?
+                  WHERE id=? AND tenant_id=? AND status='pending'",
+                $tenantId
+            );
+            $mark->execute([mb_substr((string)$err, 0, 255), $next, (int)$candidate['id'], $tenantId]);
+            return 'retry';
+        }
+    );
+}
+
+if (defined('MP_ALERTS_DISPATCH_SEAM_ONLY') && MP_ALERTS_DISPATCH_SEAM_ONLY === true) return;
+
 require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/mailer.php';
 require_once __DIR__ . '/../lib/webhook.php';
@@ -214,49 +325,32 @@ $sel->execute([tenant_require(), $now]);
 $rows = $sel->fetchAll();
 
 $sent = 0; $failed = 0; $retry = 0; $held = 0;
-$markSent   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='sent', sent_at=?, attempts=attempts+1, last_error='' WHERE id=? AND tenant_id=?");
-$markFailed = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='failed', attempts=attempts+1, last_error=? WHERE id=? AND tenant_id=?");
-$markRetry  = tenant_prepare($pdo, "UPDATE alert_deliveries SET attempts=attempts+1, last_error=?, next_try_at=? WHERE id=? AND tenant_id=?");
-$markSkip   = tenant_prepare($pdo, "UPDATE alert_deliveries SET status='skipped', last_error=? WHERE id=? AND tenant_id=?");
+$tenantId = tenant_require();
 
-foreach ($rows as $r) {
-    // Hold (do not send, do not count an attempt) while the device is in a maintenance window —
-    // it stays pending and is retried once the window ends.
-    if (maintenance_active_for_agent((int)$r['agent_id'], $nowTs)) { $held++; continue; }
-
-    [$subject, $body] = alert_email_render($r, (string)$r['event'], $base);
-    $channel = (string)$r['channel'];
-    $err = null; $ok = false;
-    try {
-        if ($channel === 'webhook') {
-            $ok = webhook_send((string)$r['target'], $subject, $body, $err);
-        } else {
-            $to = array_values(array_filter(array_map('trim', explode(',', (string)$r['target'])), 'strlen'));
-            if (!$to) {                       // recipients cleared after enqueue — nothing to send
-                $markSkip->execute(['no recipients', (int)$r['id'], tenant_require()]);
-                continue;
-            }
-            $ok = mailer_send($to, $subject, $body, $err);
+foreach ($rows as $candidate) {
+    // The initial list may be stale. Lock and re-check the exact pending row while holding the same
+    // active-tenant registry lock used by suspend/close. A lifecycle transition therefore happens
+    // wholly before this send (which refuses) or wholly after its terminal update.
+    $outcome = mp_alert_dispatch_candidate(
+        $pdo,
+        $tenantId,
+        $candidate,
+        $now,
+        $nowTs,
+        $maxTry,
+        $base,
+        static function (string $target, string $subject, string $body, ?string &$err): bool {
+            return webhook_send($target, $subject, $body, $err);
+        },
+        static function (array $to, string $subject, string $body, ?string &$err): bool {
+            return mailer_send($to, $subject, $body, $err);
         }
-    } catch (Throwable $e) {
-        $ok = false; $err = $e->getMessage();
-    }
+    );
 
-    if ($ok) {
-        $markSent->execute([gmdate('Y-m-d H:i:s'), (int)$r['id'], tenant_require()]);
-        $sent++;
-    } else {
-        $attempts = (int)$r['attempts'] + 1;
-        if ($attempts >= $maxTry) {
-            $markFailed->execute([mb_substr((string)$err, 0, 255), (int)$r['id'], tenant_require()]);
-            $failed++;
-        } else {
-            $delay = min(1800, 60 * (2 ** min($attempts, 5)));   // 2,4,8,16,32,60→cap 30m
-            $next  = gmdate('Y-m-d H:i:s', time() + $delay);
-            $markRetry->execute([mb_substr((string)$err, 0, 255), $next, (int)$r['id'], tenant_require()]);
-            $retry++;
-        }
-    }
+    if ($outcome === 'sent') $sent++;
+    elseif ($outcome === 'failed') $failed++;
+    elseif ($outcome === 'retry') $retry++;
+    elseif ($outcome === 'held') $held++;
 }
 $line("outbox: sent={$sent} retry={$retry} failed={$failed} held={$held} (scanned=" . count($rows) . ')');
 

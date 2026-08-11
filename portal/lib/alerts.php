@@ -359,14 +359,11 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
     $status = $suppressReason !== null ? 'skipped' : 'pending';
     $err    = $suppressReason !== null ? mb_substr($suppressReason, 0, 255) : '';
 
-    // Phase 7 / T-5: the delivery row's tenant is DERIVED FROM DATA LINEAGE — the alert's device's
-    // owner (alert → agents.tenant_id, the R3 authoritative column) — never from the bound/session
-    // tenant: this function runs from cron (no session; under the future per-tenant loop the bound
-    // tenant is whoever the loop is visiting, the exact cross-tenant stamp T-1's correction named)
-    // and from the svc ingest path alike, and lineage is correct from all of them. One indexed read
-    // inside the function covers every caller uniformly and cannot be fooled by a wrong
-    // caller-supplied value. No lineage (alert vanished mid-flight) refuses as a tenancy error,
-    // which every caller's blocker-1 carve-out re-throws rather than swallows.
+    // Phase 7 / T-5: the delivery row's stamp is DERIVED FROM DATA LINEAGE — the alert's device
+    // owner (alert → agents.tenant_id, the R3 authoritative column). That lineage must also equal
+    // the tenant already admitted by the caller. This second comparison is load-bearing after a
+    // reclaim: an old tenant-2 callback must never rediscover the now-house-owned device and enqueue
+    // stale work as tenant 1. No lineage or any scope disagreement refuses as a tenancy error.
     $tq = $pdo->prepare('SELECT ag.tenant_id FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?');
     $tq->execute([$alertId]);
     $tenantId = $tq->fetchColumn();
@@ -374,29 +371,49 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
         throw new TenantScopeMissing('alert_enqueue: no device lineage for alert ' . $alertId);
     }
     $tenantId = (int)$tenantId;
+    $boundTenantId = tenant_require();
+    if ($tenantId !== $boundTenantId) {
+        throw new TenantLifecycleInvalid('alert enqueue lineage is outside the bound tenant');
+    }
 
-    $ins = tenant_prepare($pdo,
-        "INSERT INTO alert_deliveries (tenant_id, alert_id, event, channel, target, status, last_error, next_try_at)
-         VALUES (?,?,?,?,?,?,?,?)",
-        $tenantId
-    );
-    // Recipients resolve PER TENANT through the seam helper (Slice B): the house tenant reads
-    // cfg('alerts') exactly as before — byte-identical — and any other tenant reads its own stored
-    // recipients (in-app-only until T-6 stores some). Resolved for the LINEAGE tenant above, never
-    // the bound/session tenant, for the same reason the row's stamp is.
-    $rcp = mp_alert_recipients($pdo, $tenantId);
-    // Email — one row addressed to all recipients (empty list => in-app only, no email row).
-    $to = array_values(array_unique(array_merge($rcp['email_to'], array_filter(array_map('trim', $extraEmailTo), 'strlen'))));
-    if ($to) {
-        $ins->execute([$tenantId, $alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $status, $err, $now]);
-    }
-    // Webhooks — one row per configured target (Slack/Discord/Telegram/generic).
-    foreach ($rcp['webhooks'] as $w) {
-        if (!is_array($w)) continue;
-        $target = webhook_target_string($w);
-        if ($target === '') continue;
-        $ins->execute([$tenantId, $alertId, $event, 'webhook', mb_substr($target, 0, 255), $status, $err, $now]);
-    }
+    // Serialize the lineage recheck + enqueue with suspend/close. A producer admitted from an old
+    // mp_active_tenants() snapshot must not insert after the lifecycle sweep has terminalized the
+    // tenant's outbox. If ownership moved while we waited, the second lineage read refuses too.
+    mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
+        $tenantId, $boundTenantId, $alertId, $event, $extraEmailTo, $status, $err, $now
+    ): void {
+        $lineage = $transactionPdo->prepare(
+            'SELECT ag.tenant_id FROM alerts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?'
+        );
+        if (!$lineage instanceof PDOStatement || $lineage->execute([$alertId]) !== true
+            || (int)$lineage->fetchColumn() !== $tenantId
+            || $tenantId !== $boundTenantId) {
+            throw new TenantLifecycleInvalid('alert enqueue lineage changed');
+        }
+
+        $ins = tenant_prepare($transactionPdo,
+            "INSERT INTO alert_deliveries (tenant_id, alert_id, event, channel, target, status, last_error, next_try_at)
+             VALUES (?,?,?,?,?,?,?,?)",
+            $tenantId
+        );
+        // Recipients resolve PER TENANT through the seam helper (Slice B): the house tenant reads
+        // cfg('alerts') exactly as before — byte-identical — and any other tenant reads its own stored
+        // recipients (in-app-only until T-6 stores some). Resolved for the LINEAGE tenant above.
+        $rcp = mp_alert_recipients($transactionPdo, $tenantId);
+        $to = array_values(array_unique(array_merge(
+            $rcp['email_to'],
+            array_filter(array_map('trim', $extraEmailTo), 'strlen')
+        )));
+        if ($to) {
+            $ins->execute([$tenantId, $alertId, $event, 'email', mb_substr(implode(',', $to), 0, 255), $status, $err, $now]);
+        }
+        foreach ($rcp['webhooks'] as $w) {
+            if (!is_array($w)) continue;
+            $target = webhook_target_string($w);
+            if ($target === '') continue;
+            $ins->execute([$tenantId, $alertId, $event, 'webhook', mb_substr($target, 0, 255), $status, $err, $now]);
+        }
+    });
 }
 
 /* ── Dependency-aware notification suppression (Phase 2.3 slice 3; DEFAULT OFF) ─────────────── */

@@ -6,8 +6,8 @@
  * was hand-inlined at ~14 call sites across five files, in four column shapes. This lib is the ONE
  * place a jobs row is minted from now on. It is PURE plumbing over an injected PDO — no db(), no
  * cfg(), no bootstrap, no policy: authorization, kill-switches, CSRF, payload validation, and audit
- * all stay at the call sites. The helper only guarantees that the row shape written to `jobs` is one
- * of the four reviewed shapes and nothing else.
+ * all stay at the call sites. The helper guarantees both the reviewed row shape and that the
+ * currently bound, active tenant still owns the target at the instant the row is minted.
  *
  * The four shapes (exactly the pre-existing inline variants — DB behaviour is unchanged):
  *   plain            (status omitted)      → DB defaults: status='queued', queued_at NULL,
@@ -19,11 +19,9 @@
  *                                            grab it.
  *   each optionally + delivered_via ('poll'|'realtime') and/or + tool_action_id.
  *
- * DELIBERATELY NOT ROUTED THROUGH HERE (each has its own unconditional repository guard):
- *   - lib/scripts.php  script_run_on_agent() + mp_enqueue_locked_script() — the Phase 4A-reviewed
- *     execution engine; SHA-frozen byte-identical by phase4a2_containment.test.js / phase4a4.
- *   - lib/terminal_panel.php  mp_terminal_enqueue() — live_terminal.test.js pins its INSERT SQL
- *     in-body; converging it (and the wider RT-first orchestration) is tracked follow-up work.
+ * Every product job mint, including scripts and live terminal dispatch, now reaches this helper.
+ * That makes the active-tenant/agent ownership lock one enforceable boundary rather than a promise
+ * each caller must remember.
  */
 declare(strict_types=1);
 
@@ -83,9 +81,103 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
         $params[] = $tool;
     }
 
-    $sql = 'INSERT INTO jobs (' . implode(', ', $cols) . ') VALUES (' . implode(',', $vals) . ')';
-    $pdo->prepare($sql)->execute($params);
-    return (int)$pdo->lastInsertId();
+    $tenantId = tenant_require();
+    $ownTransaction = !$pdo->inTransaction();
+    if ($ownTransaction && (!$pdo->beginTransaction() || !$pdo->inTransaction())) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw new RuntimeException('mp_job_insert: could not start ownership transaction');
+    }
+
+    try {
+        // Lifecycle transitions take this same tenant lock before reclaiming agents. A stale page
+        // either inserts first and the transition expires the job, or waits and sees inactive/
+        // moved ownership. It can never enqueue after the endpoint has changed hands.
+        $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+        if (!$tenant instanceof PDOStatement || $tenant->execute([$tenantId]) !== true
+            || $tenant->fetchColumn() !== 'active') {
+            throw new RuntimeException('mp_job_insert: tenant is not active');
+        }
+        $agent = $pdo->prepare(
+            'SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+        );
+        if (!$agent instanceof PDOStatement || $agent->execute([$agentId, $tenantId]) !== true
+            || $agent->fetchColumn() === false) {
+            throw new RuntimeException('mp_job_insert: agent is no longer owned by the active tenant');
+        }
+
+        $sql = 'INSERT INTO jobs (' . implode(', ', $cols) . ') VALUES (' . implode(',', $vals) . ')';
+        $insert = $pdo->prepare($sql);
+        if (!$insert instanceof PDOStatement || $insert->execute($params) !== true) {
+            throw new RuntimeException('mp_job_insert: insert failed');
+        }
+        $jobId = (int)$pdo->lastInsertId();
+        if ($jobId <= 0) throw new RuntimeException('mp_job_insert: no job id');
+        if ($ownTransaction && !$pdo->commit()) {
+            throw new RuntimeException('mp_job_insert: commit failed');
+        }
+        return $jobId;
+    } catch (Throwable $e) {
+        if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * Run the RT delivery side effect only while the tenant, agent ownership, and pre-claimed job are
+ * still current. The jobs row is already committed before this lock is taken, so an immediate
+ * agent result can see it. Suspend/close either expires the job first (this helper refuses without
+ * calling $effect), or waits until the push and its fallback decision have completed.
+ *
+ * @template T
+ * @param callable(PDO):T $effect
+ * @return T
+ */
+function mp_job_active_tenant_effect(
+    PDO $pdo,
+    int $agentId,
+    int $jobId,
+    callable $effect
+): mixed {
+    if ($agentId <= 0 || $jobId <= 0) {
+        throw new InvalidArgumentException('mp_job_active_tenant_effect: invalid target');
+    }
+    if ($pdo->inTransaction()) {
+        throw new RuntimeException('mp_job_active_tenant_effect: requires a standalone transaction');
+    }
+    if (!$pdo->beginTransaction() || !$pdo->inTransaction()) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw new RuntimeException('mp_job_active_tenant_effect: could not start transaction');
+    }
+
+    $tenantId = tenant_require();
+    try {
+        $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+        if (!$tenant instanceof PDOStatement || $tenant->execute([$tenantId]) !== true
+            || $tenant->fetchColumn() !== 'active') {
+            throw new RuntimeException('mp_job_active_tenant_effect: tenant is not active');
+        }
+        $agent = $pdo->prepare(
+            'SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+        );
+        if (!$agent instanceof PDOStatement || $agent->execute([$agentId, $tenantId]) !== true
+            || $agent->fetchColumn() === false) {
+            throw new RuntimeException('mp_job_active_tenant_effect: agent ownership changed');
+        }
+        $job = $pdo->prepare(
+            "SELECT id FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running' FOR UPDATE"
+        );
+        if (!$job instanceof PDOStatement || $job->execute([$jobId, $agentId]) !== true
+            || $job->fetchColumn() === false) {
+            throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');
+        }
+
+        $result = $effect($pdo);
+        if (!$pdo->commit()) throw new RuntimeException('mp_job_active_tenant_effect: commit failed');
+        return $result;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
 }
 
 /**

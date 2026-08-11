@@ -89,31 +89,49 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // Assign one device to a group (or clear with group_id=0). Client must match.
             $agentId = (int)($_POST['agent_id'] ?? 0);
             $groupId = (int)($_POST['group_id'] ?? 0);
-            // Ownership, not existence — this reassigns a device between groups. Through the seam
-            // via `clients`, so T-2's tenant predicate lands here unedited.
-            $ag = tenant_prepare(db(), 'SELECT a.id, a.client_id FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id = ? AND a.is_archived = 0');
-            $ag->execute([tenant_require(), $agentId]);
-            $agent = $ag->fetch();
-            if (!$agent) { $_SESSION['mp_flash'] = ['err', 'Unknown computer.']; pol_redirect('groups'); }
-            if ($groupId > 0) {
-                // T-SR remediation (2026-08-10, §10.4 lead): the raw read was an existence oracle —
-                // the same-client check below already blocked a cross-tenant ASSIGNMENT, but the
-                // error-message difference disclosed whether a foreign group id exists. Scoped
-                // through clients, a foreign group now reads "Unknown group", same as a missing one.
-                $gr = tenant_prepare(db(), 'SELECT g.id, g.client_id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
-                $gr->execute([tenant_require(), $groupId]);
-                $group = $gr->fetch();
-                if (!$group) { $_SESSION['mp_flash'] = ['err', 'Unknown group.']; pol_redirect('groups'); }
-                if ((int)$group['client_id'] !== (int)$agent['client_id']) {
-                    $_SESSION['mp_flash'] = ['err', 'A computer can only join a group that belongs to its own client.'];
-                    pol_redirect('groups');
+            $memberResult = mp_active_tenant_write(
+                db(),
+                tenant_require(),
+                static function (PDO $pdo) use ($agentId, $groupId, $uid): array {
+                    // Re-read and lock ownership after the active-tenant proof. A stale page cannot
+                    // put hierarchy back onto an endpoint after lifecycle reclaim clears it.
+                    $ag = tenant_prepare(
+                        $pdo,
+                        'SELECT a.id, a.client_id FROM agents a
+                          JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+                         WHERE a.id = ? AND a.tenant_id = ? AND a.is_archived = 0 FOR UPDATE',
+                        tenant_require()
+                    );
+                    $ag->execute([tenant_require(), $agentId, tenant_require()]);
+                    $agent = $ag->fetch();
+                    if (!$agent) return ['ok' => false, 'error' => 'Unknown computer.'];
+
+                    if ($groupId > 0) {
+                        $gr = tenant_prepare(
+                            $pdo,
+                            'SELECT g.id, g.client_id FROM device_groups g
+                              JOIN clients c ON c.id = g.client_id AND c.tenant_id = ?
+                             WHERE g.id = ? FOR UPDATE',
+                            tenant_require()
+                        );
+                        $gr->execute([tenant_require(), $groupId]);
+                        $group = $gr->fetch();
+                        if (!$group) return ['ok' => false, 'error' => 'Unknown group.'];
+                        if ((int)$group['client_id'] !== (int)$agent['client_id']) {
+                            return ['ok' => false, 'error' => 'A computer can only join a group that belongs to its own client.'];
+                        }
+                    }
+
+                    $set = $pdo->prepare('UPDATE agents SET group_id = ? WHERE id = ? AND tenant_id = ?');
+                    $set->execute([$groupId > 0 ? $groupId : null, $agentId, tenant_require()]);
+                    refresh_agent_policy_etag($agentId);
+                    audit($uid, $agentId, 'policy_member_set', 'group=' . ($groupId > 0 ? $groupId : 'none'));
+                    return ['ok' => true, 'error' => null];
                 }
-            }
-            db()->prepare('UPDATE agents SET group_id = ? WHERE id = ?')
-                ->execute([$groupId > 0 ? $groupId : null, $agentId]);
-            refresh_agent_policy_etag($agentId);
-            audit($uid, $agentId, 'policy_member_set', 'group=' . ($groupId > 0 ? $groupId : 'none'));
-            $_SESSION['mp_flash'] = ['ok', $groupId > 0 ? 'Computer added to the group.' : 'Computer removed from its group.'];
+            );
+            $_SESSION['mp_flash'] = !empty($memberResult['ok'])
+                ? ['ok', $groupId > 0 ? 'Computer added to the group.' : 'Computer removed from its group.']
+                : ['err', (string)$memberResult['error']];
             pol_redirect('groups');
         }
 

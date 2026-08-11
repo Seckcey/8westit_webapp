@@ -37,8 +37,8 @@ function svc_enabled(): bool
 /**
  * Enqueue one frozen payload for an alert lifecycle transition. NEVER throws —
  * a broken emission path must never take the alert engine down with it — with
- * ONE deliberate exception: a tenancy-seam refusal (TenantScopeMissing /
- * TenantNotScoped) re-throws, because it means the caller is mis-scoped and a
+ * ONE deliberate exception: a tenancy-scope or lifecycle refusal re-throws,
+ * because it means the caller is mis-scoped or no longer active and a
  * swallowed refusal would silently stop the outbox instead of naming the bug.
  */
 function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
@@ -46,10 +46,9 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
     if (!svc_enabled()) return;
     if (!in_array($event, ['opened', 'resolved'], true)) return;
     try {
+        $boundTenantId = tenant_require();
         $row = svc_alert_join_row($pdo, $alertId);
         if (!$row) return;
-        $payload = svc_build_payload($row, $event);
-        if ($payload === null) return;
         // Phase 7 / T-5: the outbox row's tenant comes from DATA LINEAGE — svc_alert_join_row()
         // already joined alerts → agents for this exact alert, so ag.tenant_id (the R3 owner) is in
         // hand at zero extra cost. Never the bound/session tenant: this runs from cron and the svc
@@ -58,20 +57,36 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
         if ($tenantId <= 0) {
             throw new TenantScopeMissing('svc_notify: no device lineage for alert ' . $alertId);
         }
-        tenant_query($pdo,
-            'INSERT INTO svc_outbox (tenant_id, alert_id, event, payload_json, max_attempts, next_attempt_at)
-             VALUES (?,?,?,?,?,?)',
-            [
-                $tenantId,
-                $alertId,
-                $event,
-                json_encode($payload, JSON_UNESCAPED_SLASHES),
-                SVC_MAX_ATTEMPTS_DEFAULT,
-                gmdate('Y-m-d H:i:s'),
-            ],
-            $tenantId
-        );
-    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        if ($tenantId !== $boundTenantId) {
+            throw new TenantLifecycleInvalid('svc enqueue lineage is outside the bound tenant');
+        }
+        // Serialize the final lineage read and INSERT with suspend/close. The first read only finds
+        // the tenant row to lock; after waiting, ownership and active status are proven again.
+        mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
+            $tenantId, $boundTenantId, $alertId, $event
+        ): void {
+            $lockedRow = svc_alert_join_row($transactionPdo, $alertId);
+            if (!is_array($lockedRow) || (int)($lockedRow['tenant_id'] ?? 0) !== $tenantId
+                || $tenantId !== $boundTenantId) {
+                throw new TenantLifecycleInvalid('svc enqueue lineage changed');
+            }
+            $payload = svc_build_payload($lockedRow, $event);
+            if ($payload === null) return;
+            tenant_query($transactionPdo,
+                'INSERT INTO svc_outbox (tenant_id, alert_id, event, payload_json, max_attempts, next_attempt_at)
+                 VALUES (?,?,?,?,?,?)',
+                [
+                    $tenantId,
+                    $alertId,
+                    $event,
+                    json_encode($payload, JSON_UNESCAPED_SLASHES),
+                    SVC_MAX_ATTEMPTS_DEFAULT,
+                    gmdate('Y-m-d H:i:s'),
+                ],
+                $tenantId
+            );
+        });
+    } catch (TenantScopeMissing|TenantNotScoped|TenantLifecycleInvalid $e) {
         // The ONE exception to never-throws: a tenancy refusal means the caller is mis-scoped, and
         // swallowing it here is exactly how the outbox would silently stop delivering (the failure
         // the R2 write guard's ledger singles this file out for). Loud beats wrong-tenant.
@@ -183,10 +198,10 @@ function svc_post(string $rawBody, ?string &$err = null): bool
  * exhaust max_attempts stay undelivered (dead-letter) and are counted in
  * 'dead' so the cron can surface them to operators.
  *
- * Slice B: the driving read is bounded to the bound tenant (the per-tenant cron loop's visit), so
- * a suspended tenant's pending rows simply WAIT unread until reactivation. The per-call LIMIT is
- * therefore per tenant per tick — with exactly one active tenant that is precisely today's global
- * limit, byte-identical.
+ * Slice B: the driving read is bounded to the bound tenant (the per-tenant cron loop's visit).
+ * Lifecycle suspension/close dead-letters retryable undelivered rows; each actual send holds the
+ * same active-tenant row lock so a stale fan-out snapshot cannot send or overwrite that decision.
+ * The per-call LIMIT remains per tenant per tick.
  * $sender is injectable for hermetic tests: fn(string $rawBody, ?string &$err): bool
  */
 function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): array
@@ -203,23 +218,64 @@ function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): 
     $st->execute([tenant_require(), $now]);
     $due = $st->fetchAll();
 
-    $sent = 0; $failed = 0; $dead = 0;
-    foreach ($due as $row) {
-        $err = null;
-        if ($sender((string)$row['payload_json'], $err)) {
-            tenant_query($pdo, 'UPDATE svc_outbox SET delivered_at = ?, last_error = "" WHERE id = ? AND tenant_id = ?',
-                [gmdate('Y-m-d H:i:s'), (int)$row['id'], tenant_require()]);
+    $attempted = 0; $sent = 0; $failed = 0; $dead = 0;
+    $tenantId = tenant_require();
+    foreach ($due as $candidate) {
+        $outcome = mp_active_tenant_write(
+            $pdo,
+            $tenantId,
+            static function (PDO $transactionPdo) use ($candidate, $tenantId, $now, $sender): ?array {
+                $lock = (string)$transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                    ? tenant_prepare(
+                        $transactionPdo,
+                        'SELECT * FROM svc_outbox
+                          WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL
+                            AND next_attempt_at <= ? AND attempts < max_attempts',
+                        $tenantId
+                    )
+                    : tenant_prepare(
+                        $transactionPdo,
+                        'SELECT * FROM svc_outbox
+                          WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL
+                            AND next_attempt_at <= ? AND attempts < max_attempts FOR UPDATE',
+                        $tenantId
+                    );
+                $lock->execute([(int)$candidate['id'], $tenantId, $now]);
+                $row = $lock->fetch();
+                if (!is_array($row)) return null;
+
+                $err = null;
+                if ($sender((string)$row['payload_json'], $err)) {
+                    tenant_query(
+                        $transactionPdo,
+                        'UPDATE svc_outbox SET delivered_at = ?, last_error = ""
+                          WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL AND attempts < max_attempts',
+                        [gmdate('Y-m-d H:i:s'), (int)$row['id'], $tenantId],
+                        $tenantId
+                    );
+                    return ['sent' => true, 'dead' => false];
+                }
+
+                $attempts = (int)$row['attempts'] + 1;
+                $next = gmdate('Y-m-d H:i:s', time() + svc_backoff_minutes($attempts) * 60);
+                tenant_query(
+                    $transactionPdo,
+                    'UPDATE svc_outbox SET attempts = ?, last_error = ?, next_attempt_at = ?
+                      WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL AND attempts < max_attempts',
+                    [$attempts, mb_substr((string)$err, 0, 255), $next, (int)$row['id'], $tenantId],
+                    $tenantId
+                );
+                return ['sent' => false, 'dead' => $attempts >= (int)$row['max_attempts']];
+            }
+        );
+        if ($outcome === null) continue;
+        $attempted++;
+        if ($outcome['sent']) {
             $sent++;
         } else {
-            $attempts = (int)$row['attempts'] + 1;
-            $next     = gmdate('Y-m-d H:i:s', time() + svc_backoff_minutes($attempts) * 60);
-            tenant_query($pdo, 'UPDATE svc_outbox SET attempts = ?, last_error = ?, next_attempt_at = ? WHERE id = ? AND tenant_id = ?',
-                [$attempts, mb_substr((string)$err, 0, 255), $next, (int)$row['id'], tenant_require()]);
             $failed++;
-            if ($attempts >= (int)$row['max_attempts']) {
-                $dead++;
-            }
+            if ($outcome['dead']) $dead++;
         }
     }
-    return ['due' => count($due), 'sent' => $sent, 'failed' => $failed, 'dead' => $dead];
+    return ['due' => $attempted, 'sent' => $sent, 'failed' => $failed, 'dead' => $dead];
 }

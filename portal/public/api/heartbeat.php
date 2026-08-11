@@ -120,40 +120,82 @@ if (isset($in['rustdesk_status']) && is_array($in['rustdesk_status'])) {
     if ($enc !== false && strlen($enc) <= 4000) $rdStatus = $enc;
 }
 
+$heartbeatTenantId = (int)($agent['tenant_id'] ?? 0);
 try {
-    $stmt = db()->prepare(
-        'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
-            agent_version = ?,
-            rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
-            rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END,
-            rustdesk_version     = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_version END,
-            rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END,
-            capabilities_json    = CASE WHEN ? <> \'\' THEN ? ELSE capabilities_json    END,
-            isolated             = CASE WHEN ? IS NOT NULL THEN ? ELSE isolated         END
-         WHERE id = ?'
-    );
-    $stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
-                    $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $iso, $iso, $agent['id']]);
-} catch (PDOException $e) {
-    // Pre-migration tolerance: if 2026-07-09_rustdesk_reliability.sql hasn't been imported
-    // yet (SQLSTATE 42S22, unknown column), fall back to the legacy column set so a
-    // deploy-order slip never 500s the whole fleet's heartbeats. Anything else rethrows.
-    if (($e->errorInfo[0] ?? ($e->getCode() ?: '')) !== '42S22') throw $e;
-    $stmt = db()->prepare(
-        'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
-            agent_version = ?,
-            rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
-            rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END
-         WHERE id = ?'
-    );
-    $stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass, $agent['id']]);
-}
+    // The early status read is only a cheap refusal. This lock is the authoritative write gate:
+    // suspend/close takes the same tenant row first, so a heartbeat either commits wholly before
+    // reclaim or waits, sees the inactive tenant, and writes nothing to the now-house-owned agent.
+    mp_active_tenant_write(
+        db(),
+        $heartbeatTenantId,
+        static function (PDO $transactionPdo) use (
+            $agent, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
+            $rdId, $rdPass, $rdVer, $rdStatus, $capJson, $iso, $isoEvent
+        ): void {
+            $owner = $transactionPdo->prepare(
+                'SELECT id FROM agents
+                  WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+            );
+            if (!$owner instanceof PDOStatement
+                || $owner->execute([(int)$agent['id'], $heartbeatTenantId]) !== true
+                || $owner->fetchColumn() === false) {
+                throw new TenantLifecycleInvalid('heartbeat agent ownership changed');
+            }
 
-// Phase 6.1c: an agent-reported isolation transition becomes a first-class fact — latched
-// critical alert + audit (lib/isolation.php). Best-effort: visibility must never fail a heartbeat.
-if ($isoEvent !== null) {
-    try { isolation_record_event(db(), (int)$agent['id'], $isoEvent, gmdate('Y-m-d H:i:s')); }
-    catch (Throwable $e) { /* best-effort */ }
+            try {
+                $stmt = $transactionPdo->prepare(
+                    'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
+                        agent_version = ?,
+                        rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
+                        rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END,
+                        rustdesk_version     = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_version END,
+                        rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END,
+                        capabilities_json    = CASE WHEN ? <> \'\' THEN ? ELSE capabilities_json    END,
+                        isolated             = CASE WHEN ? IS NOT NULL THEN ? ELSE isolated         END
+                     WHERE id = ? AND tenant_id = ? AND is_archived = 0'
+                );
+                $stmt->execute([
+                    $lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
+                    $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $iso, $iso,
+                    (int)$agent['id'], $heartbeatTenantId,
+                ]);
+            } catch (PDOException $e) {
+                // Pre-migration tolerance: if 2026-07-09_rustdesk_reliability.sql hasn't been imported
+                // yet (SQLSTATE 42S22, unknown column), fall back to the legacy column set so a
+                // deploy-order slip never 500s the whole fleet's heartbeats. Anything else rethrows.
+                if (($e->errorInfo[0] ?? ($e->getCode() ?: '')) !== '42S22') throw $e;
+                $stmt = $transactionPdo->prepare(
+                    'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
+                        agent_version = ?,
+                        rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
+                        rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END
+                     WHERE id = ? AND tenant_id = ? AND is_archived = 0'
+                );
+                $stmt->execute([
+                    $lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
+                    (int)$agent['id'], $heartbeatTenantId,
+                ]);
+            }
+
+            // Keep the event under the same ownership lock. Otherwise a heartbeat admitted just
+            // before reclaim could attach a fresh isolation alert to the house-owned endpoint.
+            if ($isoEvent !== null) {
+                try {
+                    isolation_record_event(
+                        $transactionPdo,
+                        (int)$agent['id'],
+                        $isoEvent,
+                        gmdate('Y-m-d H:i:s')
+                    );
+                } catch (TenantScopeMissing|TenantNotScoped|TenantLifecycleInvalid $e) {
+                    throw $e;
+                } catch (Throwable $e) { /* best-effort visibility; never hide a tenancy refusal */ }
+            }
+        }
+    );
+} catch (TenantLifecycleInvalid $e) {
+    audit(null, (int)$agent['id'], 'agent_tenant_deny', 'endpoint=heartbeat reason=state_changed');
+    json_err('Not accepted', 403);
 }
 
 $stmt = db()->prepare('SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status = "queued"');
@@ -167,8 +209,9 @@ $pending = (int)$stmt->fetchColumn();
 // (to a different value) from being clobbered. Best-effort: never fail a heartbeat over it.
 try {
     if (update_optin_consumed($ver, $agent['target_version'] ?? null)) {
-        db()->prepare("UPDATE agents SET target_version='' WHERE id = ? AND target_version = ?")
-            ->execute([$agent['id'], (string)$agent['target_version']]);
+        db()->prepare("UPDATE agents SET target_version=''
+                        WHERE id = ? AND tenant_id = ? AND target_version = ?")
+            ->execute([$agent['id'], $heartbeatTenantId, (string)$agent['target_version']]);
     }
 } catch (PDOException $e) { /* best-effort */ }
 

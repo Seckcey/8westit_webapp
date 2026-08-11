@@ -19,30 +19,36 @@ const README = read('README.md');
 const DEPLOYMENT = read('DEPLOYMENT.md');
 const SIGNING_README = read('agent/signing/README.md');
 
-test('the activation runbook separates house-only activation from first-client admission', () => {
-  assert.match(RUNBOOK, /Status: non-activating engineering slice/);
-  assert.match(RUNBOOK, /Stage A — house-only pool activation/);
-  assert.match(RUNBOOK, /Stage B — first-client onboarding/);
-  assert.match(RUNBOOK, /First-client\s+onboarding is NO-GO/);
-  assert.match(RUNBOOK, /From the moment its one-shot admission gate is opened, rollback to\s+`single` is forbidden/);
+test('the activation runbook records completed Stage A and keeps Stage B controlled', () => {
+  assert.match(RUNBOOK, /Stage A is complete and production runs\s+`tenancy\.mode = 'pool'`/);
+  assert.match(RUNBOOK, /Stage A — house-only pool activation \(complete\)/);
+  assert.match(RUNBOOK, /Stage B — controlled first-client admission/);
+  assert.match(RUNBOOK, /lifecycle release itself must be deployed and execution-verified/i);
+  assert.match(RUNBOOK, /From the moment (?:its one-shot admission gate|that gate) is opened,\s+rollback to `single` is forbidden/);
   assert.match(RUNBOOK, /tenancy\.admission\.enabled/);
   assert.match(RUNBOOK, /tenant_admission_events/);
+  assert.match(RUNBOOK, /Automatic tenant provisioning[\s\S]{0,180}(?:remain later\/default-off|remain default-off)/i);
   assert.match(RUNBOOK, /MP_LOCK_FILE/);
   assert.match(RUNBOOK, /MP_RELOAD_CMD/);
   assert.match(RUNBOOK, /T-2 and T-6 appliers' read-only `introspect` commands/);
 });
 
-test('current authority records both Stage-B blockers and the irreversible mode boundary', () => {
+test('current authority records the live pool, lifecycle release gate, and irreversible boundary', () => {
   for (const [name, doc] of [['NEXT.md', NEXT], ['CLAUDE.md', CLAUDE], ['roadmap', ROADMAP]]) {
-    assert.match(doc, /Stage B[\s\S]{0,400}NO-GO/i, `${name} must state the Stage-B NO-GO`);
-    assert.match(doc, /reclaim[\s\S]{0,300}(RESTRICT|close-with-RESTRICT)/i,
-      `${name} must record the unresolved lifecycle ruling`);
-    assert.match(doc, /per-tenant cron[\s\S]{0,180}(isolation|fault|starv)/i,
-      `${name} must record the cron availability blocker`);
+    assert.match(doc, /(Stage A[^\n]{0,120}(complete|live)|POOL LIVE)/i,
+      `${name} must record completed house-only pool activation`);
+    assert.match(doc, /lifecycle\s+(release|slice)[\s\S]{0,500}(deploy|execution)/i,
+      `${name} must retain deployment verification as the first-client lifecycle gate`);
+    assert.match(doc, /(2d6a5f7[\s\S]{0,300}(cron|metrics|containment)|(cron|metrics|containment)[\s\S]{0,300}2d6a5f7)/i,
+      `${name} must record the deployed cron and metrics containment release`);
+    assert.match(doc, /(Stage B|named MSP)[\s\S]{0,420}(exact|specifically|named)[- ]?(slug|client|MSP)/i,
+      `${name} must keep first-client admission exact and separately approved`);
     assert.match(doc, /(non-house|second tenant)[\s\S]{0,240}(single)[\s\S]{0,120}(forbidden|refus)/i,
       `${name} must prohibit rollback to single after non-house ownership exists`);
     assert.match(doc, /admission[\s\S]{0,180}(single)[\s\S]{0,120}(forbidden|refus)/i,
       `${name} must prohibit rollback to single once the admission gate opens`);
+    assert.match(doc, /automatic[ -]provisioning[\s\S]{0,240}(onboarding wizard)[\s\S]{0,120}(default-off|later)/i,
+      `${name} must keep automatic signup and onboarding outside the controlled pilot`);
   }
 });
 
@@ -59,11 +65,13 @@ test('the old pre-Phase-7 hard rules and queue claims cannot return', () => {
 
 test('T-0 and T-6 tell the truth about reclaim versus the implemented lifecycle', () => {
   assert.match(T0, /### 10\.3 Devices with no customer/);
-  assert.match(T0, /ruling is still authoritative but is not\s*(?:>\s*)?implemented/i);
-  assert.match(T0, /reserved\s+8 West house client/);
-  assert.match(T6, /implemented the bounded lifecycle UI/i);
-  assert.match(T6, /did \*\*not\*\* implement the founder-approved T-0/i);
-  assert.match(T6, /closes with RESTRICT/i);
+  assert.match(T0, /ruling is now implemented by the current\s*(?:>\s*)?lifecycle slice/i);
+  assert.match(T0, /8 West Reclaimed Devices/);
+  assert.match(T6, /founder-approved endpoint-reclaim\s+contract completed/i);
+  assert.match(T6, /one transaction/i);
+  assert.match(T6, /preserves the first `origin_tenant_id`/i);
+  assert.match(T6, /Reactivation is deliberately status-only/i);
+  assert.match(T6, /dead-lettered service-outbox rows/i);
 });
 
 test('operator-facing config and status docs point to the guarded activation contract', () => {

@@ -10,9 +10,9 @@ Keeping a second status ledger is how the recorded production SHA fell two deplo
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
 **Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-10.
-Phase 7's code, schema, routing, bounded lifecycle surface, explicit predicates and T-SR remediation are deployed;
-the disposable two-tenant drill is GO. **Production nevertheless remains one tenant in
-`tenancy.mode = 'single'`.** Pool activation and first-client rollout are two separate releases;
+Phase 7's code, schema, routing, explicit predicates and T-SR remediation are deployed;
+the disposable two-tenant drill is GO. **Production runs in `tenancy.mode = 'pool'` with the house
+tenant, and the containment release is live at `2d6a5f7`.** First-client admission remains a separate release;
 the independent `tenancy.admission` gate remains default-off and bound to one exact approved slug;
 the readiness/acceptance/rollback contract is
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
@@ -35,8 +35,8 @@ time; T-1 and the later Phase 7 slices are now implemented.
 
 **Engineering and adversarial review are complete for the bounded Phase 7 program:** T-0 through
 T-7, Slices A-C and both T-SR remediation rounds are implemented; the final disposable two-tenant
-drill is GO. That does **not** mean pool mode is live: production remains the one house tenant in
-`single` mode, and the current config has never been flipped by a Phase 7 code deployment.
+drill is GO. Stage A is complete and production runs in `pool` mode with the house tenant. Tenant
+admission remains exact-slug and default-off while the atomic lifecycle release is prepared.
 
 | Slice | State |
 |---|---|
@@ -46,7 +46,7 @@ drill is GO. That does **not** mean pool mode is live: production remains the on
 | T-3 auth + claims | **done — DEPLOYED TO PRODUCTION 2026-08-09** (PR #285 merged as `a87a838`; audit `31329626163` `AUDIT OK`, deploy `31329849825` `DEPLOY OK`, verified by executing the new login resolver live; the live ewid issuer confirmed `8west:tenant` = `8west` the same day): the `8west:tenant` slug claim resolves against the `tenants` registry with a seven-reason fail-closed deny vocabulary; SSO provisioning stamps the resolved tenant; login/reset/rehydrate run through the pinned resolver registry (`tenant_resolve_by`, guard: `tests/repo/tenancy_resolvers.test.js`, proven non-vacuous); all 18 blocker-1 catches re-throw; ledgers seam 16/76 → 13/60, writes 16/24 → 2/2 (the script_save guard collision was founder-ruled and resolved the same day — doc §5). Record: [`docs/PHASE_7_T3_AUTH_AND_CLAIMS.md`](docs/PHASE_7_T3_AUTH_AND_CLAIMS.md) |
 | T-4 enrollment/installer scoping | **done — DEPLOYED TO PRODUCTION 2026-08-09** (PR #289 merged as `927d329`; audit `31333094533` `AUDIT OK`, deploy `31333124959` `DEPLOY OK`, both new refusal paths executed live): an enrolling device's tenant derives key → client → tenant through two new pinned resolvers; enrollment refuses client-less keys, unresolvable/non-active tenants, and cross-tenant re-enrolls (audited reasons; generic outward response); the agents INSERT is stamped and every enrollment write runs bound; key creation requires a client; both installer pages join the closed world (seam ledger 13/60 → 11/56). Record: [`docs/PHASE_7_T4_ENROLLMENT_SCOPING.md`](docs/PHASE_7_T4_ENROLLMENT_SCOPING.md) |
 | T-5 real-time + svc-channel scoping | **done — DEPLOYED TO PRODUCTION 2026-08-09** (PR #291 merged as `463aee1`; audit `31337747385` `AUDIT OK`, deploy `31337804458` `DEPLOY OK`; verified by execution — claim-less telemetry from the old RT container flowed through the new gate within seconds, edited endpoints answered clean refusals, zero tenancy refusals or fatals logged): the service channel carries a cross-checked tenant claim (blocker 3 CLOSED — all six `api/svc/*` endpoints derive from the portal's own agents row via `mp_svc_tenant_gate` and bind/scope before writes; `verify_agent` asserts the tenant the backend echoes); the RT backend routes tenant-aware (dispatch refuses a mismatched connection, presence honours a tenant filter, snapshots/results/requeues carry the claim — all optional-field compatible with the old container, claim-less traffic tolerated while mode is `'single'` and refused in pool); both lineage-blocked outbox INSERTs are stamped from **alert → agents.tenant_id** (write ledger **0/0 — closed**); `tenant_of_agent()`'s pool branch is real (row-owner per R3). Guard: `tests/repo/tenancy_svc_claims.test.js`. Record: [`docs/PHASE_7_T5_REALTIME_AND_SVC_SCOPING.md`](docs/PHASE_7_T5_REALTIME_AND_SVC_SCOPING.md). ✅ **RT container redeployed 2026-08-09 (~22:07Z, founder-executed, portal-first order held)** — verified by execution: both networks re-attached, 4 agents back in 2 s, and the wrong-tenant presence probe reads offline while the right tenant reads online (only the T-5 code does that); record §0.6 of the deployment record, which also corrects the box's update procedure (no git checkout there — updates go by scp + compose rebuild). **The query-signing tail landed 2026-08-09** (PR #294, deployed): `rt_call()` signs the query-aware base again and `serviceSign.js` verifies ONLY that base. The follow-up full-`src/` container rebuild (record §0.6 M18 — the earlier five-file update had left the box verifying path-only) ran and was **verified 2026-08-09 ~23:51Z**: query-aware 200 / path-only 401 / tampered-query 401, tenant asymmetry intact, both networks attached, zero errors. The presence tenant filter and `agent_ids` are HMAC-protected end-to-end. |
-| T-6 tenant lifecycle + billing | **bounded lifecycle UI DONE; T-0 reclaim contract NOT implemented** (endgame Slice C, 2026-08-10) — `tenants.php` ships create/rename/suspend/reactivate/close-with-RESTRICT, house-tenant protections, per-tenant alert recipients, the pinned suspension closed-list and the SIXTH protected-catalog migration. T-2 created `origin_*`/`reclaimed_at` provenance columns, but no reserved house client or reclaim workflow exists, so the founder-approved T-0 §10.3 behavior remains an explicit Stage B decision/gap rather than being silently called complete. Record: [`docs/PHASE_7_T6_TENANT_LIFECYCLE.md`](docs/PHASE_7_T6_TENANT_LIFECYCLE.md). **Billing deliberately deferred.** |
+| T-6 tenant lifecycle + billing | **atomic reclaim lifecycle implemented in the current release slice** (2026-08-10) — suspend/close use one transaction to preserve first origin, disable keys, retire pending job/tool/patch and outbound work, move every non-archived endpoint to the exact reserved house client `8 West Reclaimed Devices`, update status, and audit. Reactivation is status-only; restoration is manual. The lifecycle release still must be deployed and execution-verified before the first non-house tenant becomes operational. Record: [`docs/PHASE_7_T6_TENANT_LIFECYCLE.md`](docs/PHASE_7_T6_TENANT_LIFECYCLE.md). **Billing deliberately deferred.** |
 | **T-7 predicate injection** | **DONE — DEPLOYED TO PRODUCTION 2026-08-10** (PR #305 merged as `dfa18d8`; audit `31360238989` `AUDIT OK`, deploy `31360347768` `DEPLOY OK`). The seam now FILTERS, and it does so **without rewriting SQL**: a central rewriter subtly wrong about OR precedence/aliases/UNION fails OPEN, so instead the predicate is EXPLICIT at every call site and `tenant_prepare()` REFUSES any scoped statement missing one (`TenantPredicateMissing`), before the driver. Enforced three ways: runtime seam, a build-time mirror parsing its vocabulary out of the seam source ([`tests/repo/tenancy_predicates.test.js`](tests/repo/tenancy_predicates.test.js)), and the first EXECUTED two-tenant suite in this repo's history ([`portal/tests/tenancy_db_test.php`](portal/tests/tenancy_db_test.php)) against a digest-pinned MySQL 8.0.46 in CI — including a live demonstration that the naive `AND tenant_id=?` append leaks. Pre-flight findings #2–#8 all closed. **Byte-identical proven, not assumed:** a differential probe compared every changed read against its pre-T-7 form on live production data at the same instant — 11/11 identical, 0 divergent. Record: [`docs/PHASE_7_T7_PREDICATE_INJECTION.md`](docs/PHASE_7_T7_PREDICATE_INJECTION.md) |
 | T-SR security review + leak drills | **GO 2026-08-10**, after two remediation rounds and **nine** fixed cross-tenant defects. Drill run 1 → **NO-GO** on two: cross-tenant **alert mutation** (`alert_ack()`/`alert_manual_resolve()` had no lineage predicate — tenant 2 acked *and* resolved tenant 1's alert) and a cross-tenant **read** (the `automation.php` scope-picker emitted every tenant's sites/groups/agents). Round 1 fixed those plus four same-class leads, and the re-run was clean on 54 probes. **An adversarial five-lens sweep then found SEVEN MORE** reachable defects that the §5 checklist never covered — worst was the **global policy etag fan-out**: `policy_agents_for_scope('global')` + `refresh_agent_policy_etag()` were both unpredicated, so any tenant assigning an ordinary "Everyone (global)" policy **rewrote `agents.policy_etag` across every other tenant's whole fleet**. Also: `ld_cred_add()` planting a credential under a foreign client; `network.php`'s posted `client_id` feeding three unscoped reads; `agent.php` reassigning a device into a foreign client (splitting `tenant_id` from `client_id`); `alert_rule_save()`'s scope oracle (the twin of the mw_save one round 1 fixed); `policies.php` group_delete; and the orphan enrollment key exposing `key_value` to every tenant. All seven fixed. **Final evidence:** **70 live probes** (54 + 16) with feature-intact controls, **49/49** public pages clean against 32 sentinels, **8/8** deep links 404-foreign/200-own, guards **66/66**, executed DB suite **60/60** including **five red-green proofs** that the pre-fix shapes really did leak. Byte-identical on single-tenant production by schema invariant. Full record: [`docs/PHASE_7_TSR_DRILL_PLAN.md`](docs/PHASE_7_TSR_DRILL_PLAN.md) §11 — **§11.7 is the part to read**: both drill rounds passed their own checklist while real defects sat outside it, and every one of the nine was on an **inheriting table**, which is the case for the PR-2 re-baseline. The founder **acknowledged and accepted** the four §8 architectural risks (not fixed) and ruled that `enroll-keys.php` keeps `require_login()`; neither remains an open decision. |
 
@@ -165,8 +165,9 @@ the product useful and the NULL-tenant copy-on-import semantics are implemented.
 
 The authoritative priority order is in
 [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md). The founder-approved Phase 7
-reordering has now run through T-SR; pool activation is the remaining operational gate, not another
-unbuilt Phase 7 code slice.
+reordering has now run through T-SR and house-only pool activation. The remaining multi-tenant path is
+the atomic lifecycle release, one controlled named-MSP pilot, and then the durable provisioning and
+onboarding pipeline.
 
 | Phase | What is still missing |
 |---|---|
@@ -202,24 +203,23 @@ Named and accepted when Phase 6 closed on 2026-08-06 — open, not forgotten.
 
 These are real release or product decisions; no document or green test silently grants them.
 
-- **Approve Stage A: house-only pool activation.** The code and runbook are readiness, not authority.
-  Stage A flips only the existing house tenant to pool mode and proves it before any non-house data
-  exists. Tenant admission stays mechanically disabled. Its config rollback to `single` is allowed
-  only while the gate has never opened and the complete house-only invariant remains true. Runbook:
+- **Stage A is complete and pool mode is live.** Tenant admission remains mechanically disabled and
+  exact-slug. The historical house-only sequence and its evidence remain in
   [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
-- **Choose the T-0 reclaim contract before Stage B.** T-0 founder-approved moving a suspended or
-  closing MSP's endpoints into a reserved 8 West house client while preserving origin. T-2 created
-  the provenance columns, but T-6 implemented close-with-RESTRICT and no reclaim path or reserved
-  client. Stage B is **NO-GO** until Frankie either reaffirms the reclaim workflow for implementation
-  or explicitly supersedes it with RESTRICT semantics.
-- **Name and approve the first client for Stage B agent rollout.** The Authenticode gate is OPEN
-  client-by-client, but approval for one named client grants nothing for another. Stage B also waits
-  for per-tenant cron failure isolation: one tenant-local fault must not starve later tenants.
+- **Deploy and execution-test the atomic lifecycle slice.** It now fulfils T-0 §10.3: suspend/close
+  preserve first origin, retire stale work, and reclaim endpoints to the reserved 8 West house client
+  in one transaction. The per-tenant cron/metrics containment prerequisite is already live at
+  `2d6a5f7`.
+- **Name and approve the first MSP for Stage B agent rollout.** The Authenticode gate is OPEN
+  client-by-client, but approval for one named MSP grants nothing for another. Admission opens only
+  for that exact claim slug and closes immediately after the registry row commits.
 - **Once Stage B opens its one-slug admission gate, `single` rollback is forbidden.** Single mode's device
   compatibility branch treats every agent as tenant 1 and tolerates claim-less service traffic.
   Once any non-house tenant data exists, rollback to `single` is also categorically forbidden.
   Recovery must keep `pool` and fail closed or restore known pool-safe application code; it must not
   collapse ownership by reverting the mode.
+- **Keep automatic provisioning and the customer onboarding wizard default-off** until the durable
+  provisioning saga, retry/idempotency contract, and controlled pilot acceptance are released.
 - **Governed isolation remains a deferred product decision, not an activation blocker.** T-0 §10.4
   still asks whether to build per-tenant action enablement and the future break-glass refusal. The
   founder's acceptance of shared `tool_actions` as known debt did not implement or supersede it.
@@ -238,9 +238,9 @@ These need no new product ruling, but their production effects still follow the 
 - **Keep all nine T-SR defects in the permanent drill.** The named regression set and feature-intact
   controls live in the drill plan §5.3.1; future runs must execute them rather than relying on the
   original checklist that missed them.
-- **Add per-tenant cron failure isolation** across the four drivers named in the T-7 follow-up audit.
-  This is a Stage B prerequisite: a persistent tenant-local fault must be recorded and skipped so it
-  cannot starve every later tenant.
+- **Build the durable automatic-provisioning saga and resumable onboarding wizard** after the controlled
+  first-MSP pilot. Public signup must not expose Milepost until provisioning has an idempotent success
+  receipt; failed/retried handoffs remain pending or suspended rather than creating half a tenant.
 
 **Decided 2026-08-10 (Frankie) and cleared from this list:**
 - **Wider agent rollout — THE GATE IS OPEN**, on the strength of the T-SR GO. **Expansion is

@@ -1,19 +1,19 @@
 <?php
 /**
- * Phase 1.6 slice 3 — RT-first dispatch orchestration: portal unit tests. CLI only. HERMETIC and
- * DB-FREE.
+ * Phase 1.6 slice 3 - RT-first dispatch orchestration tests. CLI only and hermetic.
  *
- *   php portal/tests/job_dispatch_test.php
- *
- * lib/job_dispatch.php requires only the pure lib/jobs.php and takes injectable RT probes, so this
- * proves the whole decision tree with fakes and a capture-only PDO double: the pre-claimed online
- * mint, the delivered path, the guarded demotion on non-delivery (SAME row, never a second mint),
- * the offline shapes (bare queue_job style vs tool_invoke's explicit poll+link), and the option
- * passthrough (tool link + timeout reach the dispatch callable).
+ * The capture PDO includes the active-tenant and owned-agent locks performed by mp_job_insert().
  */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$MP_DISPATCH_TEST_TENANT_ID = 7;
+function tenant_require(): int
+{
+    global $MP_DISPATCH_TEST_TENANT_ID;
+    return $MP_DISPATCH_TEST_TENANT_ID;
+}
 
 require_once dirname(__DIR__) . '/lib/jobs.php';
 require_once dirname(__DIR__) . '/lib/job_dispatch.php';
@@ -26,43 +26,103 @@ function t(string $name, bool $cond): void
     else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
-/* ── The capture double (same pattern as jobs_lib_test). ────────────────────────────────────── */
 final class CaptureStmt extends PDOStatement
 {
+    /** @var array{sql:string,params:?array} */
     public array $rec;
     private CapturePdo $pdo;
+
     public function __construct(CapturePdo $pdo, string $sql)
     {
         $this->pdo = $pdo;
         $this->rec = ['sql' => $sql, 'params' => null];
     }
+
     public function execute(?array $params = null): bool
     {
         $this->rec['params'] = $params;
         $this->pdo->executed[] = $this->rec;
         return true;
     }
+
+    public function fetchColumn(int $column = 0): mixed
+    {
+        if (stripos($this->rec['sql'], 'SELECT status FROM tenants') !== false) {
+            return $this->pdo->tenantStatus;
+        }
+        if (stripos($this->rec['sql'], 'SELECT id FROM agents') !== false) {
+            return $this->pdo->agentFound ? ($this->rec['params'][0] ?? 1) : false;
+        }
+        if (stripos($this->rec['sql'], 'SELECT id FROM jobs') !== false) {
+            return $this->pdo->jobFound ? ($this->rec['params'][0] ?? 1) : false;
+        }
+        return false;
+    }
 }
+
 final class CapturePdo extends PDO
 {
+    /** @var list<array{sql:string,params:?array}> */
     public array $executed = [];
+    public string|false $tenantStatus = 'active';
+    public bool $agentFound = true;
+    public bool $jobFound = true;
+    public bool $suspendAfterFirstCommit = false;
     public string $insertId = '55';
+    public int $begins = 0;
+    public int $commits = 0;
+    public int $rollbacks = 0;
+    private bool $transaction = false;
+
     public function __construct() {}
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         return new CaptureStmt($this, $query);
     }
-    public function lastInsertId(?string $name = null): string|false
+    public function lastInsertId(?string $name = null): string|false { return $this->insertId; }
+    public function beginTransaction(): bool
     {
-        return $this->insertId;
+        $this->begins++;
+        if ($this->transaction) return false;
+        $this->transaction = true;
+        return true;
+    }
+    public function inTransaction(): bool { return $this->transaction; }
+    public function commit(): bool
+    {
+        $this->commits++;
+        $this->transaction = false;
+        if ($this->suspendAfterFirstCommit && $this->commits === 1) {
+            $this->tenantStatus = 'suspended';
+        }
+        return true;
+    }
+    public function rollBack(): bool
+    {
+        $this->rollbacks++;
+        $this->transaction = false;
+        return true;
     }
 }
-function sqlnorm(string $sql): string { return trim(preg_replace('/\s+/', ' ', $sql)); }
 
-$online  = static fn (int $aid): bool => true;
+function sqlnorm(string $sql): string { return trim((string)preg_replace('/\s+/', ' ', $sql)); }
+/** @return array{sql:string,params:?array}|null */
+function first_record(CapturePdo $pdo, string $needle): ?array
+{
+    foreach ($pdo->executed as $rec) {
+        if (stripos($rec['sql'], $needle) !== false) return $rec;
+    }
+    return null;
+}
+function runtime_throws(callable $f): bool
+{
+    try { $f(); return false; } catch (RuntimeException $e) { return true; }
+}
+
+$online = static fn (int $aid): bool => true;
 $offline = static fn (int $aid): bool => false;
 
-/* ── A. Online + delivered: pre-claimed mint, one statement, path realtime. ─────────────────── */
+/* A. Online + delivered: locked mint, then push, no demotion. */
 $pdo = new CapturePdo();
 $calls = [];
 $deliver = static function ($aid, $jid, $type, $payload, $timeout, $tool) use (&$calls) {
@@ -70,54 +130,100 @@ $deliver = static function ($aid, $jid, $type, $payload, $timeout, $tool) use (&
     return ['delivered' => true];
 };
 $r = mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'Get-Date', [], $online, $deliver);
+$insert = first_record($pdo, 'INSERT INTO jobs');
 t('A: result is realtime', $r === ['job_id' => 55, 'via' => 'realtime', 'path' => 'realtime']);
-t('A: exactly one statement (the pre-claimed mint, no demotion)', count($pdo->executed) === 1);
-t('A: mint is pre-claimed RT', strpos($pdo->executed[0]['sql'], "'running',NOW(),NOW(),'realtime'") !== false);
-t('A: dispatch got the minted id + payload', $calls[0][0] === 7 && $calls[0][1] === 55 && $calls[0][3] === 'Get-Date');
+t('A: mint and pre-push recheck both lock tenant/agent; job is locked before side effect', count($pdo->executed) === 6
+    && stripos($pdo->executed[0]['sql'], 'SELECT status FROM tenants') !== false
+    && $pdo->executed[0]['params'] === [7]
+    && stripos($pdo->executed[1]['sql'], 'SELECT id FROM agents') !== false
+    && $pdo->executed[1]['params'] === [7, 7]
+    && stripos($pdo->executed[3]['sql'], 'SELECT status FROM tenants') !== false
+    && stripos($pdo->executed[4]['sql'], 'SELECT id FROM agents') !== false
+    && stripos($pdo->executed[5]['sql'], 'SELECT id FROM jobs') !== false
+    && $pdo->executed[5]['params'] === [55, 7]
+    && $insert !== null);
+t('A: mint is pre-claimed RT', $insert !== null
+    && strpos($insert['sql'], "'running',NOW(),NOW(),'realtime'") !== false);
+t('A: mint commits before dispatch; side effect commits under its own lifecycle lock', $pdo->begins === 2
+    && $pdo->commits === 2 && $pdo->rollbacks === 0 && !$pdo->inTransaction());
+t('A: dispatch got the minted id + payload', $calls[0][0] === 7
+    && $calls[0][1] === 55 && $calls[0][3] === 'Get-Date');
 t('A: no tool/timeout by default', $calls[0][4] === null && $calls[0][5] === null);
 
-/* ── B. Online + NOT delivered: guarded demotion of the SAME row, path rt_fallback. ─────────── */
+/* B. Online + not delivered: demote the same row, never mint twice. */
 $pdo = new CapturePdo();
 $r = mp_job_dispatch_rt($pdo, 7, 3, 'cmd', 'ipconfig', [], $online, static fn () => []);
+$insertCount = 0;
+foreach ($pdo->executed as $rec) if (stripos($rec['sql'], 'INSERT INTO jobs') !== false) $insertCount++;
+$demote = first_record($pdo, 'UPDATE jobs SET');
 t('B: result is rt_fallback on the polling floor', $r === ['job_id' => 55, 'via' => 'poll', 'path' => 'rt_fallback']);
-t('B: two statements — mint then demotion, never a second mint', count($pdo->executed) === 2
-    && strpos($pdo->executed[0]['sql'], 'INSERT INTO jobs') === 0
-    && sqlnorm($pdo->executed[1]['sql']) === "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll' WHERE id=? AND status='running'");
-t('B: the demotion targets the minted row', $pdo->executed[1]['params'] === [55]);
+t('B: two ownership checks + one mint + locked demotion, never a second mint', count($pdo->executed) === 7
+    && $insertCount === 1 && $demote !== null
+    && sqlnorm($demote['sql']) === "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll' WHERE id=? AND status='running'");
+t('B: demotion targets the minted row', $demote !== null && $demote['params'] === [55]);
 
-/* ── C. Offline, classic queue_job shape: bare four-column mint. ────────────────────────────── */
+/* C. Offline classic queue shape. */
 $pdo = new CapturePdo();
 $r = mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'x', [], $offline, static function () {
     throw new RuntimeException('dispatch must never be called offline');
 });
+$insert = first_record($pdo, 'INSERT INTO jobs');
 t('C: result is poll', $r === ['job_id' => 55, 'via' => 'poll', 'path' => 'poll']);
-t('C: bare mint (DB defaults; queued_at stays NULL)',
-    sqlnorm($pdo->executed[0]['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
+t('C: bare mint keeps polling defaults', $insert !== null
+    && sqlnorm($insert['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
 
-/* ── D. Offline, tool_invoke shape: explicit poll + tool link. ──────────────────────────────── */
+/* D. Offline tool shape. */
 $pdo = new CapturePdo();
 mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'x',
     ['tool_action_id' => 'flush_dns', 'timeout_secs' => 300, 'offline_explicit_poll' => true],
     $offline, static fn () => []);
-t('D: offline tool mint keeps the explicit poll + link shape',
-    sqlnorm($pdo->executed[0]['sql'])
-    === "INSERT INTO jobs (agent_id, created_by, job_type, payload, delivered_via, tool_action_id) VALUES (?,?,?,?,'poll',?)");
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('D: offline tool mint keeps explicit poll + link', $insert !== null
+    && sqlnorm($insert['sql']) === "INSERT INTO jobs (agent_id, created_by, job_type, payload, delivered_via, tool_action_id) VALUES (?,?,?,?,'poll',?)");
 
-/* ── E. Online tool dispatch: link on the mint AND the push; timeout forwarded. ─────────────── */
+/* E. Online tool dispatch forwards link and timeout. */
 $pdo = new CapturePdo();
 $calls = [];
 mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'x',
     ['tool_action_id' => 'flush_dns', 'timeout_secs' => 300],
     $online, static function (...$a) use (&$calls) { $calls[] = $a; return ['delivered' => true]; });
-t('E: RT mint carries the tool link', strpos($pdo->executed[0]['sql'], 'tool_action_id') !== false
-    && $pdo->executed[0]['params'] === [7, 3, 'powershell', 'x', 'flush_dns']);
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('E: RT mint carries the tool link', $insert !== null
+    && strpos($insert['sql'], 'tool_action_id') !== false
+    && $insert['params'] === [7, 3, 'powershell', 'x', 'flush_dns']);
 t('E: dispatch got timeout + tool', $calls[0][4] === 300 && $calls[0][5] === 'flush_dns');
 
-/* ── F. The injected online probe is authoritative (no global RT calls in tests). ───────────── */
+/* F. Injected online probe remains authoritative. */
 $probed = [];
 $probe = static function (int $aid) use (&$probed): bool { $probed[] = $aid; return false; };
 mp_job_dispatch_rt(new CapturePdo(), 42, null, 'cmd', '', [], $probe, static fn () => []);
 t('F: the probe is consulted with the agent id', $probed === [42]);
+
+/* G. Suspension prevents a push and leaves no job row behind. */
+$pdo = new CapturePdo();
+$pdo->tenantStatus = 'suspended';
+$delivered = false;
+t('G: suspended tenant refuses dispatch', runtime_throws(fn() => mp_job_dispatch_rt(
+    $pdo, 7, 3, 'cmd', 'whoami', [], $online,
+    static function () use (&$delivered) { $delivered = true; return ['delivered' => true]; }
+)));
+t('G: refusal happens before INSERT and RT push', first_record($pdo, 'INSERT INTO jobs') === null
+    && !$delivered && count($pdo->executed) === 1);
+t('G: refused mint transaction is rolled back', $pdo->begins === 1
+    && $pdo->commits === 0 && $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+/* H. Suspension in the old post-commit/pre-push gap is rechecked and suppresses the side effect. */
+$pdo = new CapturePdo();
+$pdo->suspendAfterFirstCommit = true;
+$delivered = false;
+t('H: suspension after mint but before push refuses the side effect', runtime_throws(fn() => mp_job_dispatch_rt(
+    $pdo, 7, 3, 'cmd', 'whoami', [], $online,
+    static function () use (&$delivered) { $delivered = true; return ['delivered' => true]; }
+)));
+t('H: committed job is visible, but no RT push occurs after suspension wins',
+    first_record($pdo, 'INSERT INTO jobs') !== null && !$delivered);
+t('H: the pre-push transaction rolls back and releases its lifecycle lock',
+    $pdo->begins === 2 && $pdo->commits === 1 && $pdo->rollbacks === 1 && !$pdo->inTransaction());
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6.3 DISPATCH TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }

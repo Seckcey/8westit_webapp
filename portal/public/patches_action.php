@@ -17,28 +17,43 @@ $uid    = (int)$user['id'];
 $action = (string)($_POST['action'] ?? '');
 $pdo    = db();
 
-$validateScope = static function (string $type, ?int $id) use ($pdo): void {
-    if ($type === 'global') return;
-    if ($id === null || $id <= 0) json_err('scope target required', 400);
+$scopeOwned = static function (PDO $transactionPdo, string $type, ?int $id, int $tenantId): bool {
+    if ($type === 'global') return true;
+    if ($id === null || $id <= 0) return false;
     // OWNERSHIP, not mere existence (T-7): a scope target in another tenant must read as not
     // found. Literal statements per type — an interpolated table name is invisible to both
     // tenancy scanners. sites/device_groups reach their tenant through clients; agents carries
     // its own tenant_id (ruling R3).
-    $tid = tenant_require();
     if ($type === 'client') {
-        $chk = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id=? AND tenant_id=?');
-        $chk->execute([$id, $tid]);
+        $chk = tenant_prepare($transactionPdo, 'SELECT id FROM clients WHERE id=? AND tenant_id=?', $tenantId);
+        $chk->execute([$id, $tenantId]);
     } elseif ($type === 'site') {
-        $chk = tenant_prepare($pdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id=?');
-        $chk->execute([$tid, $id]);
+        $chk = tenant_prepare($transactionPdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id=?', $tenantId);
+        $chk->execute([$tenantId, $id]);
     } elseif ($type === 'group') {
-        $chk = tenant_prepare($pdo, 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id=?');
-        $chk->execute([$tid, $id]);
+        $chk = tenant_prepare($transactionPdo, 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id=?', $tenantId);
+        $chk->execute([$tenantId, $id]);
     } else {
-        $chk = $pdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
-        $chk->execute([$id, $tid]);
+        $chk = $transactionPdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+        $chk->execute([$id, $tenantId]);
     }
-    if (!$chk->fetch()) json_err('scope target not found', 404);
+    return $chk->fetch() !== false;
+};
+
+$validateScope = static function (string $type, ?int $id) use ($pdo, $scopeOwned): void {
+    if ($type !== 'global' && ($id === null || $id <= 0)) json_err('scope target required', 400);
+    if (!$scopeOwned($pdo, $type, $id, tenant_require())) json_err('scope target not found', 404);
+};
+
+// Every rollout mutation shares the registry-row lock used by suspend/close. A request admitted
+// while the tenant was active therefore either commits first (and lifecycle cancels its work) or
+// waits and receives one bounded refusal; it cannot create, restart, delete, or roll back afterward.
+$activeTenantWrite = static function (callable $write) use ($pdo): mixed {
+    try {
+        return mp_active_tenant_write($pdo, tenant_require(), $write);
+    } catch (TenantLifecycleInvalid $e) {
+        json_err('Not accepted', 409);
+    }
 };
 
 if ($action === 'rollout_create') {
@@ -46,12 +61,8 @@ if ($action === 'rollout_create') {
     $scopeType = (string)($_POST['scope_type'] ?? 'global');
     if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);
     $scopeId = $scopeType === 'global' ? null : (int)($_POST['scope_id'] ?? 0);
-    $validateScope($scopeType, $scopeId);
+    if ($scopeType !== 'global' && ($scopeId === null || $scopeId <= 0)) json_err('scope target required', 400);
     $windowId = ($_POST['window_id'] ?? '') !== '' ? (int)$_POST['window_id'] : null;
-    if ($windowId !== null) {
-        $chk = tenant_prepare($pdo, 'SELECT id FROM maintenance_windows WHERE id=? AND tenant_id=?'); $chk->execute([$windowId, tenant_require()]);
-        if (!$chk->fetch()) $windowId = null;
-    }
     $known = ['canary', 'early', 'broad'];
     $rings = [];
     foreach (explode(',', (string)($_POST['ring_order'] ?? '')) as $r) {
@@ -61,11 +72,46 @@ if ($action === 'rollout_create') {
     if (!$rings) $rings = ['canary', 'broad'];
     $advance = max(0, (int)($_POST['advance_after_min'] ?? 1440));
     $maxfail = max(0.0, min(100.0, (float)($_POST['max_failure_pct'] ?? 20)));
-    tenant_prepare($pdo, "INSERT INTO patch_rollouts (tenant_id,name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
-         VALUES (?,?,?,?,?,?,'','draft',?,?,?)"
-    )->execute([tenant_require(), $name, $scopeType, $scopeId, $windowId, json_encode($rings), $advance, $maxfail, $uid]);
-    $rid = (int)$pdo->lastInsertId();
-    audit($uid, null, 'patch_rollout_create', "rollout#$rid $scopeType" . ($scopeId ? ":$scopeId" : ''));
+    $rid = $activeTenantWrite(static function (PDO $transactionPdo) use (
+        $scopeOwned, $scopeType, $scopeId, $windowId, $name, $rings, $advance, $maxfail, $uid
+    ): ?int {
+        $tenantId = tenant_require();
+        if (!$scopeOwned($transactionPdo, $scopeType, $scopeId, $tenantId)) return null;
+
+        $effectiveWindowId = $windowId;
+        if ($effectiveWindowId !== null) {
+            $window = tenant_prepare(
+                $transactionPdo,
+                'SELECT id FROM maintenance_windows WHERE id=? AND tenant_id=?',
+                $tenantId
+            );
+            $window->execute([$effectiveWindowId, $tenantId]);
+            if ($window->fetch() === false) $effectiveWindowId = null;
+        }
+
+        $insert = tenant_prepare(
+            $transactionPdo,
+            "INSERT INTO patch_rollouts (tenant_id,name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
+             VALUES (?,?,?,?,?,?,'','draft',?,?,?)",
+            $tenantId
+        );
+        $insert->execute([
+            $tenantId,
+            $name,
+            $scopeType,
+            $scopeId,
+            $effectiveWindowId,
+            json_encode($rings),
+            $advance,
+            $maxfail,
+            $uid,
+        ]);
+        $rolloutId = (int)$transactionPdo->lastInsertId();
+        if ($rolloutId <= 0) throw new RuntimeException('patch rollout create failed');
+        audit($uid, null, 'patch_rollout_create', "rollout#$rolloutId $scopeType" . ($scopeId ? ":$scopeId" : ''));
+        return $rolloutId;
+    });
+    if ($rid === null) json_err('scope target not found', 404);
     json_out(['ok' => true, 'id' => $rid]);
 }
 
@@ -74,27 +120,53 @@ if ($action === 'rollout_status') {
     $to  = (string)($_POST['to'] ?? '');
     if ($rid <= 0) json_err('id required', 400);
     if (!in_array($to, ['running', 'paused', 'halted'], true)) json_err('bad status', 400);
-    $cs = tenant_prepare($pdo, 'SELECT status FROM patch_rollouts WHERE id=? AND tenant_id=?');
-    $cs->execute([$rid, tenant_require()]);
-    $from = $cs->fetchColumn();
-    if ($from === false) json_err('Not found', 404);
     // Server-side state machine — reject anything that isn't a legal transition (e.g. completed → running).
     $allowed = [
         'running' => ['draft', 'paused'],
         'paused'  => ['running'],
         'halted'  => ['running', 'paused'],
     ];
-    if (!in_array((string)$from, $allowed[$to], true)) json_err('bad transition', 400);
-    tenant_prepare($pdo, 'UPDATE patch_rollouts SET status=? WHERE id=? AND tenant_id=?')->execute([$to, $rid, tenant_require()]);
-    audit($uid, null, 'patch_rollout_status', "rollout#$rid $from -> $to");
+    $statusResult = $activeTenantWrite(static function (PDO $transactionPdo) use (
+        $rid, $to, $allowed, $uid
+    ): string {
+        $tenantId = tenant_require();
+        $current = tenant_prepare(
+            $transactionPdo,
+            'SELECT status FROM patch_rollouts WHERE id=? AND tenant_id=? FOR UPDATE',
+            $tenantId
+        );
+        $current->execute([$rid, $tenantId]);
+        $from = $current->fetchColumn();
+        if ($from === false) return 'not_found';
+        if (!in_array((string)$from, $allowed[$to], true)) return 'bad_transition';
+
+        $update = tenant_prepare(
+            $transactionPdo,
+            'UPDATE patch_rollouts SET status=? WHERE id=? AND tenant_id=? AND status=?',
+            $tenantId
+        );
+        $update->execute([$to, $rid, $tenantId, $from]);
+        if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('patch rollout status changed');
+        audit($uid, null, 'patch_rollout_status', "rollout#$rid $from -> $to");
+        return 'ok';
+    });
+    if ($statusResult === 'not_found') json_err('Not found', 404);
+    if ($statusResult === 'bad_transition') json_err('bad transition', 400);
     json_out(['ok' => true]);
 }
 
 if ($action === 'rollout_delete') {
     $rid = (int)($_POST['id'] ?? 0);
     if ($rid <= 0) json_err('id required', 400);
-    tenant_prepare($pdo, 'DELETE FROM patch_rollouts WHERE id=? AND tenant_id=?')->execute([$rid, tenant_require()]);   // cascades targets
-    audit($uid, null, 'patch_rollout_delete', "rollout#$rid");
+    $activeTenantWrite(static function (PDO $transactionPdo) use ($rid, $uid): void {
+        $tenantId = tenant_require();
+        tenant_prepare(
+            $transactionPdo,
+            'DELETE FROM patch_rollouts WHERE id=? AND tenant_id=?',
+            $tenantId
+        )->execute([$rid, $tenantId]);   // cascades targets
+        audit($uid, null, 'patch_rollout_delete', "rollout#$rid");
+    });
     json_out(['ok' => true]);
 }
 
@@ -104,25 +176,56 @@ if ($action === 'rollout_rollback') {
     // recourse after an auto-halt — queue one patch_rollback job per target that actually installed.
     $rid = (int)($_POST['id'] ?? 0);
     if ($rid <= 0) json_err('id required', 400);
-    $ro = patch_rollout_get($rid);
-    if (!$ro) json_err('Not found', 404);
-    $ring = (string)($ro['current_ring'] ?? '');
-    if ($ring !== '') {
-        $st = $pdo->prepare("SELECT agent_id, kb_list FROM patch_rollout_targets WHERE rollout_id=? AND ring=? AND kb_list IS NOT NULL AND kb_list<>''");
-        $st->execute([$rid, $ring]);
-    } else {
-        $st = $pdo->prepare("SELECT agent_id, kb_list FROM patch_rollout_targets WHERE rollout_id=? AND kb_list IS NOT NULL AND kb_list<>''");
-        $st->execute([$rid]);
-    }
-    $n = 0;
-    foreach ($st->fetchAll() as $t) {
-        $kbs = patch_kb_sanitize((string)$t['kb_list']);
-        if (!$kbs) continue;
-        mp_job_insert($pdo, (int)$t['agent_id'], $uid, 'patch_rollback', implode(',', $kbs));
-        $n++;
-    }
-    audit($uid, null, 'patch_rollout_rollback', "rollout#$rid ring=$ring targets=$n");
-    json_out(['ok' => true, 'targets' => $n]);
+    $rollbackResult = $activeTenantWrite(static function (PDO $transactionPdo) use ($rid, $uid): ?array {
+        $tenantId = tenant_require();
+        $rollout = tenant_prepare(
+            $transactionPdo,
+            'SELECT current_ring FROM patch_rollouts WHERE id=? AND tenant_id=? FOR UPDATE',
+            $tenantId
+        );
+        $rollout->execute([$rid, $tenantId]);
+        $row = $rollout->fetch();
+        if (!is_array($row)) return null;
+        $ring = (string)($row['current_ring'] ?? '');
+
+        if ($ring !== '') {
+            $targets = $transactionPdo->prepare(
+                "SELECT t.agent_id, t.kb_list
+                   FROM patch_rollout_targets t
+                   JOIN agents a ON a.id=t.agent_id AND a.tenant_id=? AND a.is_archived=0
+                  WHERE t.rollout_id=? AND t.ring=? AND t.kb_list IS NOT NULL AND t.kb_list<>''
+                  FOR UPDATE"
+            );
+            $targets->execute([$tenantId, $rid, $ring]);
+        } else {
+            $targets = $transactionPdo->prepare(
+                "SELECT t.agent_id, t.kb_list
+                   FROM patch_rollout_targets t
+                   JOIN agents a ON a.id=t.agent_id AND a.tenant_id=? AND a.is_archived=0
+                  WHERE t.rollout_id=? AND t.kb_list IS NOT NULL AND t.kb_list<>''
+                  FOR UPDATE"
+            );
+            $targets->execute([$tenantId, $rid]);
+        }
+
+        $count = 0;
+        foreach ($targets->fetchAll() as $target) {
+            $kbs = patch_kb_sanitize((string)$target['kb_list']);
+            if (!$kbs) continue;
+            mp_job_insert(
+                $transactionPdo,
+                (int)$target['agent_id'],
+                $uid,
+                'patch_rollback',
+                implode(',', $kbs)
+            );
+            $count++;
+        }
+        audit($uid, null, 'patch_rollout_rollback', "rollout#$rid ring=$ring targets=$count");
+        return ['targets' => $count];
+    });
+    if ($rollbackResult === null) json_err('Not found', 404);
+    json_out(['ok' => true, 'targets' => $rollbackResult['targets']]);
 }
 
 if ($action === 'prule_save') {

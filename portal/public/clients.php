@@ -15,15 +15,66 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $notes = trim((string)($_POST['notes'] ?? ''));
         if ($name === '') {
             $_SESSION['mp_flash'] = ['err', 'Client name is required.'];
+        } elseif (mp_house_reclaim_client_name_reserved(tenant_require(), $name)) {
+            $_SESSION['mp_flash'] = ['err', 'That client name is reserved for tenant lifecycle recovery.'];
         } else {
             try {
-                tenant_query(db(), 'INSERT INTO clients (tenant_id, name, notes) VALUES (?,?,?)', [tenant_require(), $name, $notes]);
+                mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($name, $notes): void {
+                    tenant_query(
+                        $pdo,
+                        'INSERT INTO clients (tenant_id, name, notes) VALUES (?,?,?)',
+                        [tenant_require(), $name, $notes]
+                    );
+                });
                 $_SESSION['mp_flash'] = ['ok', 'Client added.'];
-            } catch (PDOException $e) { $_SESSION['mp_flash'] = ['err', 'A client with that name already exists.']; }
+            } catch (PDOException $e) {
+                $_SESSION['mp_flash'] = ['err', 'A client with that name already exists.'];
+            } catch (Throwable $e) {
+                $_SESSION['mp_flash'] = ['err', 'Client creation was refused because the tenant is no longer active.'];
+            }
         }
     } elseif (($_POST['action'] ?? '') === 'delete') {
-        tenant_query(db(), 'DELETE FROM clients WHERE id=? AND tenant_id=?', [(int)($_POST['id'] ?? 0), tenant_require()]);
-        $_SESSION['mp_flash'] = ['ok', 'Client removed (its computers are now unassigned).'];
+        $clientId = (int)($_POST['id'] ?? 0);
+        try {
+            $deleted = mp_active_tenant_write(
+                db(),
+                tenant_require(),
+                static function (PDO $pdo) use ($clientId): array {
+                    $owned = tenant_prepare(
+                        $pdo,
+                        'SELECT c.id, c.tenant_id, c.name, c.notes,
+                                (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id) AS agent_count,
+                                (SELECT COUNT(*) FROM enrollment_keys k WHERE k.client_id = c.id) AS key_count
+                           FROM clients c WHERE c.id = ? AND c.tenant_id = ? FOR UPDATE',
+                        tenant_require()
+                    );
+                    $owned->execute([$clientId, tenant_require()]);
+                    $client = $owned->fetch();
+                    if (!$client) return ['ok' => false, 'error' => 'Unknown client.'];
+                    if (mp_house_reclaim_client_row_reserved($client)) {
+                        return ['ok' => false, 'error' => 'The reserved reclaim client cannot be deleted.'];
+                    }
+                    if ((int)$client['agent_count'] > 0 || (int)$client['key_count'] > 0) {
+                        return ['ok' => false, 'error' => 'Move every device and remove every enrollment key before deleting this client.'];
+                    }
+                    $delete = tenant_prepare(
+                        $pdo,
+                        'DELETE FROM clients WHERE id = ? AND tenant_id = ?',
+                        tenant_require()
+                    );
+                    $delete->execute([$clientId, tenant_require()]);
+                    if ($delete->rowCount() !== 1) {
+                        throw new TenantLifecycleInvalid('client deletion was not committed');
+                    }
+                    return ['ok' => true, 'error' => null];
+                }
+            );
+            $_SESSION['mp_flash'] = !empty($deleted['ok'])
+                ? ['ok', 'Client removed.']
+                : ['err', (string)$deleted['error']];
+        } catch (Throwable $e) {
+            $_SESSION['mp_flash'] = ['err', 'Client deletion was refused because the tenant changed.'];
+        }
     }
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
     header('Location: clients.php');
@@ -89,12 +140,16 @@ layout_header('Clients', $user);
         <td><?php if ($alerts > 0): ?><b><?= $alerts ?></b><?php else: ?><span class="muted">0</span><?php endif; ?></td>
         <td class="muted"><?= e($c['notes'] ?? '') ?></td>
         <td>
-          <form method="post" data-confirm="Remove <?= e($c['name']) ?>? Its computers stay enrolled but become unassigned.">
+          <?php if (mp_house_reclaim_client_row_reserved($c)): ?>
+            <span class="muted small">Reserved</span>
+          <?php else: ?>
+          <form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only an empty client can be removed.">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="delete">
             <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
             <button class="btn-sm btn-ghost">Delete</button>
           </form>
+          <?php endif; ?>
         </td>
       </tr>
     <?php endforeach; ?>

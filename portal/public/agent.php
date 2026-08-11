@@ -122,6 +122,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $reassignBlocked = ($cid !== $curCid);
             $cid = $curCid;
         }
+        if ($cid === null) {
+            $_SESSION['mp_flash'] = ['err', 'Every device must belong to a client.'];
+            header('Location: agent.php?id=' . $id); exit;
+        }
         // T-SR remediation round 2 (2026-08-10): the DEVICE is ownership-checked upstream, but the
         // posted client was not. An admin could move their own device into ANOTHER tenant's client,
         // leaving agents.tenant_id and agents.client_id disagreeing — the "two sources of truth"
@@ -153,9 +157,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (empty($au['enabled']) || $gt === '') {
                 $_SESSION['mp_flash'] = ['err', 'Auto-update is disabled or no global target is set.'];
             } else {
-                db()->prepare('UPDATE agents SET target_version=? WHERE id=?')->execute([$gt, $id]);
-                audit((int)$user['id'], $id, 'update_agent_version', 'target=' . $gt);
-                $_SESSION['mp_flash'] = ['ok', 'Update to ' . $gt . ' queued for this computer.'];
+                $target = db()->prepare('UPDATE agents SET target_version=? WHERE id=? AND tenant_id=?');
+                $target->execute([$gt, $id, tenant_require()]);
+                $stillOwned = $target->rowCount() === 1;
+                if (!$stillOwned) {
+                    $owned = db()->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?');
+                    $owned->execute([$id, tenant_require()]);
+                    $stillOwned = $owned->fetchColumn() !== false;
+                }
+                if ($stillOwned) {
+                    audit((int)$user['id'], $id, 'update_agent_version', 'target=' . $gt);
+                    $_SESSION['mp_flash'] = ['ok', 'Update to ' . $gt . ' queued for this computer.'];
+                } else {
+                    $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; no update was scheduled.'];
+                }
             }
         }
     } elseif ($action === 'patch_scan') {
@@ -304,19 +319,27 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can reset agent tokens.'];
         } else {
-            db()->prepare('UPDATE agents SET auth_token_hash=? WHERE id=?')
-                ->execute([hash('sha256', random_bytes(32)), $id]);
-            audit((int)$user['id'], $id, 'token_reset', '');
-            $_SESSION['mp_flash'] = ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];
+            $reset = db()->prepare('UPDATE agents SET auth_token_hash=? WHERE id=? AND tenant_id=?');
+            $reset->execute([hash('sha256', random_bytes(32)), $id, tenant_require()]);
+            if ($reset->rowCount() === 1) {
+                audit((int)$user['id'], $id, 'token_reset', '');
+                $_SESSION['mp_flash'] = ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];
+            } else {
+                $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; its token was not changed.'];
+            }
         }
     } elseif ($action === 'archive') {
         // Archiving removes a device from the fleet view (history kept) — admin-only.
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can remove a computer from the dashboard.'];
         } else {
-            db()->prepare('UPDATE agents SET is_archived=1 WHERE id=?')->execute([$id]);
-            audit((int)$user['id'], $id, 'archive', '');
-            header('Location: index.php'); exit;
+            $archive = db()->prepare('UPDATE agents SET is_archived=1 WHERE id=? AND tenant_id=?');
+            $archive->execute([$id, tenant_require()]);
+            if ($archive->rowCount() === 1) {
+                audit((int)$user['id'], $id, 'archive', '');
+                header('Location: index.php'); exit;
+            }
+            $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; it was not archived.'];
         }
     }
     // Post/Redirect/Get: the flash is already stashed in the session (typed ['ok'|'err', msg]); redirect
@@ -917,7 +940,7 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
         <label>Display name<input name="display_name" value="<?= e($agent['display_name']) ?>"></label>
         <label>Client
           <select name="client_id">
-            <option value="">— Unassigned —</option>
+            <option value="">— Select a client —</option>
             <?php foreach ($clients as $c): ?>
               <option value="<?= (int)$c['id'] ?>" <?= $c['id']==$agent['client_id']?'selected':'' ?>><?= e($c['name']) ?></option>
             <?php endforeach; ?>

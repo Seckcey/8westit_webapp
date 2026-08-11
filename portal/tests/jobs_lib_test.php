@@ -1,19 +1,22 @@
 <?php
 /**
- * Phase 1.6 slice 2 — canonical job-mint helper: portal unit tests. CLI only. HERMETIC and DB-FREE.
+ * Phase 1.6 slice 2 - canonical job-mint helper portal tests. CLI only and hermetic.
  *
  *   php portal/tests/jobs_lib_test.php
  *
- * lib/jobs.php is pure plumbing over an injected PDO, so this requires the REAL file and hands it a
- * capture-only PDO double (never a connection). Asserts: each of the four reviewed row shapes emits
- * EXACTLY its historical inline SQL semantics (columns present/absent, literals, param order — in
- * particular that the plain shape leaves queued_at NULL and uses no NOW(), preserving polling-era
- * rows byte-for-byte), the fail-closed rejections mint NOTHING, and the demotion keeps its
- * load-bearing `AND status='running'` no-double-run guard.
+ * The capture PDO proves both the historical INSERT shapes and the new lifecycle boundary:
+ * tenant row lock, then owned-agent row lock, then INSERT, all in one transaction.
  */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$MP_JOB_TEST_TENANT_ID = 7;
+function tenant_require(): int
+{
+    global $MP_JOB_TEST_TENANT_ID;
+    return $MP_JOB_TEST_TENANT_ID;
+}
 
 require_once dirname(__DIR__) . '/lib/jobs.php';
 
@@ -25,23 +28,37 @@ function t(string $name, bool $cond): void
     else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
-/* ── The capture double: records every prepare()d SQL + execute()d params; no I/O. ─────────── */
-
 final class CaptureStmt extends PDOStatement
 {
     /** @var array{sql:string,params:?array} */
     public array $rec;
     private CapturePdo $pdo;
+
     public function __construct(CapturePdo $pdo, string $sql)
     {
         $this->pdo = $pdo;
         $this->rec = ['sql' => $sql, 'params' => null];
     }
+
     public function execute(?array $params = null): bool
     {
         $this->rec['params'] = $params;
         $this->pdo->executed[] = $this->rec;
+        if ($this->pdo->failInsert && stripos($this->rec['sql'], 'INSERT INTO jobs') !== false) {
+            return false;
+        }
         return true;
+    }
+
+    public function fetchColumn(int $column = 0): mixed
+    {
+        if (stripos($this->rec['sql'], 'SELECT status FROM tenants') !== false) {
+            return $this->pdo->tenantStatus;
+        }
+        if (stripos($this->rec['sql'], 'SELECT id FROM agents') !== false) {
+            return $this->pdo->agentFound ? ($this->rec['params'][0] ?? 1) : false;
+        }
+        return false;
     }
 }
 
@@ -49,104 +66,209 @@ final class CapturePdo extends PDO
 {
     /** @var list<array{sql:string,params:?array}> */
     public array $executed = [];
+    public string|false $tenantStatus = 'active';
+    public bool $agentFound = true;
+    public bool $failInsert = false;
+    public bool $failCommit = false;
     public string $insertId = '77';
-    public function __construct() {}   // never initialize a real connection
+    public int $begins = 0;
+    public int $commits = 0;
+    public int $rollbacks = 0;
+    private bool $transaction = false;
+
+    public function __construct() {} // Never initialize a real connection.
+
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         return new CaptureStmt($this, $query);
     }
+
     public function lastInsertId(?string $name = null): string|false
     {
         return $this->insertId;
     }
+
+    public function beginTransaction(): bool
+    {
+        $this->begins++;
+        if ($this->transaction) return false;
+        $this->transaction = true;
+        return true;
+    }
+
+    public function inTransaction(): bool
+    {
+        return $this->transaction;
+    }
+
+    public function commit(): bool
+    {
+        $this->commits++;
+        if ($this->failCommit) return false;
+        $this->transaction = false;
+        return true;
+    }
+
+    public function rollBack(): bool
+    {
+        $this->rollbacks++;
+        $this->transaction = false;
+        return true;
+    }
 }
 
-/** Collapse whitespace so multi-line SQL compares canonically. */
 function sqlnorm(string $sql): string
 {
-    return trim(preg_replace('/\s+/', ' ', $sql));
+    return trim((string)preg_replace('/\s+/', ' ', $sql));
 }
 
-/* ── A. Plain shape (classic polling enqueue): DB defaults do the work. ─────────────────────── */
-$pdo = new CapturePdo();
-$id  = mp_job_insert($pdo, 12, 5, 'powershell', 'Get-Date');
-t('A: exactly one statement executed', count($pdo->executed) === 1);
-t('A: plain SQL is the historical four-column INSERT',
-    sqlnorm($pdo->executed[0]['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
-t('A: params in canonical order', $pdo->executed[0]['params'] === [12, 5, 'powershell', 'Get-Date']);
-t('A: returns lastInsertId as int', $id === 77);
-t('A: NO NOW() — queued_at must stay NULL on the polling path',
-    strpos($pdo->executed[0]['sql'], 'NOW()') === false);
-t('A: status column absent — the DB default (queued) governs',
-    strpos($pdo->executed[0]['sql'], 'status') === false);
+/** @return array{sql:string,params:?array}|null */
+function first_record(CapturePdo $pdo, string $needle): ?array
+{
+    foreach ($pdo->executed as $rec) {
+        if (stripos($rec['sql'], $needle) !== false) return $rec;
+    }
+    return null;
+}
 
-/* ── B. created_by NULL (system/cron mint) is preserved as a real NULL param. ───────────────── */
-$pdo = new CapturePdo();
-mp_job_insert($pdo, 3, null, 'patch_install', 'KB1,KB2');
-t('B: created_by NULL passes through', $pdo->executed[0]['params'] === [3, null, 'patch_install', 'KB1,KB2']);
+function runtime_throws(callable $f): bool
+{
+    try { $f(); return false; } catch (RuntimeException $e) { return true; }
+}
 
-/* ── C. Pre-claimed RT mint (status=running). ───────────────────────────────────────────────── */
-$pdo = new CapturePdo();
-mp_job_insert($pdo, 9, 4, 'cmd', 'ipconfig', ['status' => 'running', 'delivered_via' => 'realtime']);
-t('C: RT SQL mints born-claimed with both timestamps',
-    sqlnorm($pdo->executed[0]['sql'])
-    === "INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, picked_at, delivered_via) VALUES (?,?,?,?,'running',NOW(),NOW(),'realtime')");
-t('C: RT params carry no literal values', $pdo->executed[0]['params'] === [9, 4, 'cmd', 'ipconfig']);
-
-/* ── D. svc queued-explicit mint (status=queued + via + tool link). ─────────────────────────── */
-$pdo = new CapturePdo();
-mp_job_insert($pdo, 9, null, 'powershell', 'x', ['status' => 'queued', 'delivered_via' => 'poll', 'tool_action_id' => 'clear_temp']);
-t('D: queued-explicit SQL sets queued_at=NOW() and binds the tool link',
-    sqlnorm($pdo->executed[0]['sql'])
-    === "INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, delivered_via, tool_action_id) VALUES (?,?,?,?,'queued',NOW(),'poll',?)");
-t('D: tool_action_id is the trailing param', $pdo->executed[0]['params'] === [9, null, 'powershell', 'x', 'clear_temp']);
-t('D: no picked_at on a queued mint', strpos($pdo->executed[0]['sql'], 'picked_at') === false);
-
-/* ── E. Tools offline-poll mint (no status: DB default; via + tool link only). ──────────────── */
-$pdo = new CapturePdo();
-mp_job_insert($pdo, 9, 4, 'powershell', 'x', ['delivered_via' => 'poll', 'tool_action_id' => 'flush_dns']);
-t('E: tools-poll SQL keeps status/queued_at absent (DB defaults) with via + tool link',
-    sqlnorm($pdo->executed[0]['sql'])
-    === "INSERT INTO jobs (agent_id, created_by, job_type, payload, delivered_via, tool_action_id) VALUES (?,?,?,?,'poll',?)");
-t('E: params', $pdo->executed[0]['params'] === [9, 4, 'powershell', 'x', 'flush_dns']);
-
-/* ── F. RT mint with tool link (tool_invoke online path). ───────────────────────────────────── */
-$pdo = new CapturePdo();
-mp_job_insert($pdo, 9, 4, 'powershell', 'x', ['status' => 'running', 'delivered_via' => 'realtime', 'tool_action_id' => 'flush_dns']);
-t('F: RT+tool SQL appends tool_action_id after delivered_via',
-    sqlnorm($pdo->executed[0]['sql'])
-    === "INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, picked_at, delivered_via, tool_action_id) VALUES (?,?,?,?,'running',NOW(),NOW(),'realtime',?)");
-
-/* ── G. A null option means ABSENT — identical to not passing it at all. ────────────────────── */
-$pdo = new CapturePdo();
-mp_job_insert($pdo, 9, 4, 'cmd', '', ['status' => null, 'delivered_via' => null, 'tool_action_id' => null]);
-t('G: all-null opts collapse to the plain shape',
-    sqlnorm($pdo->executed[0]['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
-
-/* ── H. Fail-closed: every invalid input throws and mints NOTHING. ──────────────────────────── */
-function throws(callable $f): bool
+function invalid_throws(callable $f): bool
 {
     try { $f(); return false; } catch (InvalidArgumentException $e) { return true; }
 }
-$pdo = new CapturePdo();
-t('H: agent id 0 refused', throws(fn() => mp_job_insert($pdo, 0, 1, 'cmd', '')));
-t('H: negative agent id refused', throws(fn() => mp_job_insert($pdo, -4, 1, 'cmd', '')));
-t('H: unknown option key refused (no silent unreviewed shapes)',
-    throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['finished_at' => 'NOW()'])));
-t('H: status outside the vocabulary refused', throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['status' => 'done'])));
-t('H: delivered_via outside the vocabulary refused', throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['delivered_via' => 'carrier_pigeon'])));
-t('H: empty tool_action_id refused', throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['tool_action_id' => ''])));
-t('H: nothing was minted by any rejected call', $pdo->executed === []);
 
-/* ── I. Demotion: the guarded no-double-run requeue. ────────────────────────────────────────── */
+/* A. Plain shape plus the lock/transaction contract. */
+$pdo = new CapturePdo();
+$id = mp_job_insert($pdo, 12, 5, 'powershell', 'Get-Date');
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('A: tenant lock, agent lock, then INSERT are the only statements', count($pdo->executed) === 3);
+t('A: tenant is locked first', sqlnorm($pdo->executed[0]['sql']) === 'SELECT status FROM tenants WHERE id = ? FOR UPDATE'
+    && $pdo->executed[0]['params'] === [7]);
+t('A: current non-archived ownership is locked second',
+    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+    && $pdo->executed[1]['params'] === [12, 7]);
+t('A: plain SQL is the historical four-column INSERT', $insert !== null
+    && sqlnorm($insert['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
+t('A: params in canonical order', $insert !== null && $insert['params'] === [12, 5, 'powershell', 'Get-Date']);
+t('A: returns lastInsertId as int', $id === 77);
+t('A: owned transaction commits exactly once', $pdo->begins === 1 && $pdo->commits === 1
+    && $pdo->rollbacks === 0 && !$pdo->inTransaction());
+t('A: NO NOW() - queued_at stays NULL on the plain polling path', $insert !== null
+    && strpos($insert['sql'], 'NOW()') === false);
+t('A: status column absent - the DB default governs', $insert !== null
+    && strpos($insert['sql'], 'status') === false);
+
+/* B. created_by NULL is preserved as a real NULL parameter. */
+$pdo = new CapturePdo();
+mp_job_insert($pdo, 3, null, 'patch_install', 'KB1,KB2');
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('B: created_by NULL passes through', $insert !== null
+    && $insert['params'] === [3, null, 'patch_install', 'KB1,KB2']);
+
+/* C. Pre-claimed RT mint. */
+$pdo = new CapturePdo();
+mp_job_insert($pdo, 9, 4, 'cmd', 'ipconfig', ['status' => 'running', 'delivered_via' => 'realtime']);
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('C: RT SQL mints born-claimed with both timestamps', $insert !== null
+    && sqlnorm($insert['sql']) === "INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, picked_at, delivered_via) VALUES (?,?,?,?,'running',NOW(),NOW(),'realtime')");
+t('C: RT params carry no literal values', $insert !== null
+    && $insert['params'] === [9, 4, 'cmd', 'ipconfig']);
+
+/* D. Explicit queued svc shape. */
+$pdo = new CapturePdo();
+mp_job_insert($pdo, 9, null, 'powershell', 'x', ['status' => 'queued', 'delivered_via' => 'poll', 'tool_action_id' => 'clear_temp']);
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('D: queued-explicit SQL sets queued_at and binds the tool link', $insert !== null
+    && sqlnorm($insert['sql']) === "INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, delivered_via, tool_action_id) VALUES (?,?,?,?,'queued',NOW(),'poll',?)");
+t('D: tool_action_id is the trailing param', $insert !== null
+    && $insert['params'] === [9, null, 'powershell', 'x', 'clear_temp']);
+t('D: no picked_at on a queued mint', $insert !== null && strpos($insert['sql'], 'picked_at') === false);
+
+/* E. Tools offline-poll shape. */
+$pdo = new CapturePdo();
+mp_job_insert($pdo, 9, 4, 'powershell', 'x', ['delivered_via' => 'poll', 'tool_action_id' => 'flush_dns']);
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('E: tools-poll SQL keeps status/queued_at absent with via + link', $insert !== null
+    && sqlnorm($insert['sql']) === "INSERT INTO jobs (agent_id, created_by, job_type, payload, delivered_via, tool_action_id) VALUES (?,?,?,?,'poll',?)");
+t('E: params', $insert !== null && $insert['params'] === [9, 4, 'powershell', 'x', 'flush_dns']);
+
+/* F. RT mint with tool link. */
+$pdo = new CapturePdo();
+mp_job_insert($pdo, 9, 4, 'powershell', 'x', ['status' => 'running', 'delivered_via' => 'realtime', 'tool_action_id' => 'flush_dns']);
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('F: RT+tool SQL appends tool_action_id after delivered_via', $insert !== null
+    && sqlnorm($insert['sql']) === "INSERT INTO jobs (agent_id, created_by, job_type, payload, status, queued_at, picked_at, delivered_via, tool_action_id) VALUES (?,?,?,?,'running',NOW(),NOW(),'realtime',?)");
+
+/* G. Null options mean absent. */
+$pdo = new CapturePdo();
+mp_job_insert($pdo, 9, 4, 'cmd', '', ['status' => null, 'delivered_via' => null, 'tool_action_id' => null]);
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('G: all-null opts collapse to the plain shape', $insert !== null
+    && sqlnorm($insert['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
+
+/* H. Invalid options fail before a transaction or ownership query. */
+$pdo = new CapturePdo();
+t('H: agent id 0 refused', invalid_throws(fn() => mp_job_insert($pdo, 0, 1, 'cmd', '')));
+t('H: negative agent id refused', invalid_throws(fn() => mp_job_insert($pdo, -4, 1, 'cmd', '')));
+t('H: unknown option key refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['finished_at' => 'NOW()'])));
+t('H: status outside vocabulary refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['status' => 'done'])));
+t('H: delivered_via outside vocabulary refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['delivered_via' => 'carrier_pigeon'])));
+t('H: empty tool_action_id refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['tool_action_id' => ''])));
+t('H: rejected calls performed no DB or transaction work', $pdo->executed === []
+    && $pdo->begins === 0 && $pdo->commits === 0 && $pdo->rollbacks === 0);
+
+/* I. Lifecycle refusal occurs before agent lookup and INSERT, and disposes owned work. */
+$pdo = new CapturePdo();
+$pdo->tenantStatus = 'suspended';
+t('I: suspended tenant is refused', runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'cmd', 'whoami')));
+t('I: only the authoritative tenant lock ran', count($pdo->executed) === 1
+    && stripos($pdo->executed[0]['sql'], 'SELECT status FROM tenants') !== false);
+t('I: owned transaction rolled back', $pdo->begins === 1 && $pdo->commits === 0
+    && $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+/* J. A moved/archived target is refused before INSERT. */
+$pdo = new CapturePdo();
+$pdo->agentFound = false;
+t('J: moved or archived agent is refused', runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'cmd', 'whoami')));
+t('J: tenant and agent locks ran, but no INSERT did', count($pdo->executed) === 2
+    && first_record($pdo, 'INSERT INTO jobs') === null);
+t('J: owned transaction rolled back', $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+/* K. Caller-owned transactions remain caller-owned on success and failure. */
+$pdo = new CapturePdo();
+$pdo->beginTransaction();
+mp_job_insert($pdo, 12, 5, 'cmd', 'whoami');
+t('K: successful nested use neither commits nor rolls back caller transaction', $pdo->begins === 1
+    && $pdo->commits === 0 && $pdo->rollbacks === 0 && $pdo->inTransaction());
+$pdo->agentFound = false;
+t('K: nested refusal throws', runtime_throws(fn() => mp_job_insert($pdo, 13, 5, 'cmd', 'whoami')));
+t('K: failed nested use also leaves caller transaction open', $pdo->commits === 0
+    && $pdo->rollbacks === 0 && $pdo->inTransaction());
+$pdo->rollBack();
+
+/* L. Insert/commit failures do not leak an owned transaction. */
+$pdo = new CapturePdo();
+$pdo->failInsert = true;
+t('L: insert failure throws', runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'cmd', 'whoami')));
+t('L: insert failure rolls back', $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+$pdo = new CapturePdo();
+$pdo->failCommit = true;
+t('L: commit failure throws', runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'cmd', 'whoami')));
+t('L: commit failure rolls back the still-open transaction', $pdo->commits === 1
+    && $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+/* M. Demotion keeps its no-double-run guard. */
 $pdo = new CapturePdo();
 mp_job_demote_to_poll($pdo, 42);
-t('I: demotion SQL resets to the polling queue',
-    sqlnorm($pdo->executed[0]['sql'])
-    === "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll' WHERE id=? AND status='running'");
-t('I: demotion binds only the job id', $pdo->executed[0]['params'] === [42]);
-t('I: the AND status=running guard is present (a completed job is never reverted)',
-    strpos($pdo->executed[0]['sql'], "AND status='running'") !== false);
+t('M: demotion SQL resets to the polling queue',
+    sqlnorm($pdo->executed[0]['sql']) === "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll' WHERE id=? AND status='running'");
+t('M: demotion binds only the job id', $pdo->executed[0]['params'] === [42]);
+t('M: completed job guard remains', strpos($pdo->executed[0]['sql'], "AND status='running'") !== false);
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6.2 JOB-MINT TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }

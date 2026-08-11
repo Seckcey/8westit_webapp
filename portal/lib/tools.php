@@ -16,6 +16,46 @@
  *   - Everything is config-gated by tools.enabled (default OFF).
  */
 declare(strict_types=1);
+
+/**
+ * Mark a dispatch failure only while the invocation is still approved.
+ * Suspend/close changes approved/dispatched rows to expired, and a stale request must not overwrite
+ * that lifecycle decision after its guarded job dispatch has been refused.
+ */
+function tool_invocation_mark_dispatch_failed(PDO $pdo, int $invocationId): bool
+{
+    if ($invocationId <= 0) return false;
+    $st = $pdo->prepare(
+        "UPDATE tool_invocations
+            SET status='error', reason='dispatch_failed'
+          WHERE id=? AND status='approved'"
+    );
+    return $st instanceof PDOStatement
+        && $st->execute([$invocationId]) === true
+        && $st->rowCount() === 1;
+}
+
+/**
+ * Link a minted job without reviving a lifecycle-expired invocation.
+ * If this wins first, lifecycle later expires `dispatched`. If lifecycle wins first, the immutable
+ * job link is recorded while the status and lifecycle reason stay expired.
+ */
+function tool_invocation_link_dispatched(PDO $pdo, int $invocationId, int $jobId): bool
+{
+    if ($invocationId <= 0 || $jobId <= 0) return false;
+    $st = $pdo->prepare(
+        "UPDATE tool_invocations
+            SET job_id=?,
+                status=CASE WHEN status='approved' THEN 'dispatched' ELSE status END
+          WHERE id=? AND status IN ('approved','expired')"
+    );
+    return $st instanceof PDOStatement
+        && $st->execute([$jobId, $invocationId]) === true
+        && $st->rowCount() === 1;
+}
+
+if (defined('MP_TOOLS_LIFECYCLE_SEAM_ONLY') && MP_TOOLS_LIFECYCLE_SEAM_ONLY === true) return;
+
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';        // Phase 7 / T-1: the scoping seam (tool_actions is scoped)
 require_once __DIR__ . '/realtime.php';
@@ -337,16 +377,28 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
             ['tool_action_id' => $actionId, 'timeout_secs' => 300, 'offline_explicit_poll' => true],
             static fn (int $aid): bool => $online);
     } catch (Throwable $e) {
-        db()->prepare('UPDATE tool_invocations SET status=\'error\', reason=? WHERE id=?')
-            ->execute(['dispatch_failed'], $invId);
+        try { tool_invocation_mark_dispatch_failed(db(), $invId); }
+        catch (Throwable $markError) {
+            error_log('tool invocation dispatch-failure mark failed: invocation=' . $invId);
+        }
         tool_audit_denied($uid, $actionId, $agentId, 'dispatch_failed');
         return ['ok' => false, 'error' => 'The action was approved but could not be dispatched — no command reached the device. The failure has been logged for review.', 'code' => 500];
     }
     $jobId = $d['job_id'];
     $via   = $d['via'];
 
-    // 3) Link the invocation to the job and mark it dispatched.
-    db()->prepare('UPDATE tool_invocations SET job_id=?, status=\'dispatched\' WHERE id=?')->execute([$jobId, $invId]);
+    // 3) Link the invocation to the job. If lifecycle already expired the row, retain that terminal
+    // status and reason while recording the immutable job lineage.
+    try { $linked = tool_invocation_link_dispatched(db(), $invId, $jobId); }
+    catch (Throwable $linkError) { $linked = false; }
+    if (!$linked) {
+        tool_audit_denied($uid, $actionId, $agentId, 'invocation_state_changed');
+        return [
+            'ok' => false,
+            'error' => 'The action was dispatched, but its governance record changed before the job could be linked. Review the audit log before retrying.',
+            'code' => 409,
+        ];
+    }
 
     // 4) Audit (who/what/when/device) — NEVER the rendered command body. The carve-out note makes
     // a queued-offline lift unmistakable in the ledger (6.1c spec §2.3).
