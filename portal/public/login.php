@@ -48,7 +48,6 @@ $csrf = csrf_token();
   <p class="small" style="text-align:center;margin:14px 0 0"><a href="password_reset.php">Forgot password?</a></p>
   <p class="small" style="text-align:center;margin:10px 0 0"><a href="https://id.8westit.com" rel="noopener">Continue with 8 West ID</a></p>
 </div>
-<script src="assets/js/analytics.js"></script>
 <script>
 (function () {
   var img = document.querySelector('.login-logo');

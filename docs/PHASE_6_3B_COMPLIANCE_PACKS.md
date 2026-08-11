@@ -477,7 +477,7 @@ No row cap constant is needed (the catalog bounds the row count) — state that 
 
 **Do not use:** `client_dashboard_requested_id()` (see §3a), `patch_compliance_report()` (fleet-wide, no client seam — a tenancy-readiness regression here), `agent_metrics_latest` (carries only cpu/mem/disk_c/uptime/logged_user — no sensor values).
 
-### 3i. Registration (all four or the slice degrades quietly)
+### 3i. Registration (all three or the slice degrades quietly)
 
 1. **`docs/contracts/CONTROL_PLANE_API_V1.md`** — CI enumerates `git ls-files portal/public/**/*.php` and fails on any file missing a row, *and* cross-checks the declared class against auth markers. Add to the **Admin-only pages** block, alphabetically after `automation_approvals.php`:
    ```
@@ -485,8 +485,7 @@ No row cap constant is needed (the catalog bounds the row count) — state that 
    | `compliance_pack.php` | session-page-admin | Per-client compliance evidence pack (read-only; print-friendly; framework-mapped evidence for human review, never a compliance claim). |
    ```
 2. **`portal/public/noc.php`** — add a per-client link beside the existing `report` link (`noc.php:184`), rendered only when the switch is on: `<a class="muted small" href="compliance_pack.php?id=…" title="Compliance evidence pack (read-only)">compliance</a>`. **Decision D6: no top-level nav entry** — the surface is off by default and per-client; adding it to `layout_header()`'s Admin block would also require a new `mp_nav_icon()` path key (an unknown key renders a silently empty SVG).
-3. **`portal/public/assets/js/analytics.js`** — add `"compliance_pack.php": ["/compliance-pack", "Milepost Compliance Pack"]` to the `pages` map (unlisted pages silently report as `/other`). This is a JS file but **not** an asset behaviour change — still, to keep `MP_ASSET_VER` untouched, note this is a data-map addition only; if the team's convention is to bump on any `analytics.js` edit, **skip this registration rather than bump the cache-buster across the whole portal**, and say so in the PR.
-4. **`portal/config/config.sample.php`** — new block at the end of the array (the array closes at `:439`, immediately after the `vuln` block):
+3. **`portal/config/config.sample.php`** — new block at the end of the array (the array closes at `:439`, immediately after the `vuln` block):
    ```php
    // --- Compliance evidence packs (Phase 6.3 slice 2) ---
    // RELEASE SWITCH — DEFAULT OFF. Read-only evidence surface: while off (or the block/key is
@@ -674,7 +673,7 @@ CLI-only guard (`if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }`), r
 4. `'compliance' => ['enabled' => false]` in `config.sample.php`.
 5. `portal/tests/compliance_pack_test.php` + `tests/repo/phase6_3b_compliance_packs.test.js` + a `ci.yml` step.
 6. **Orphan fix:** wire `portal/tests/vuln_test.php` into `ci.yml` (one step, stated in the PR body).
-7. Registration: contract doc rows, the `noc.php` per-client link, `analytics.js` map entry (subject to §3i note 3).
+7. Registration: contract doc rows and the `noc.php` per-client link.
 8. `docs/PHASE_6_3B_COMPLIANCE_PACKS.md`, closing out `docs/PHASE_6_3_AUDIT_TRAIL.md:25-27`.
 9. **Ships OFF.** Founder acceptance to enable is a separate release decision.
 
