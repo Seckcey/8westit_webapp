@@ -71,16 +71,37 @@ function mp_job_dispatch_rt(
         if ($tool !== null) $mintOpts['tool_action_id'] = $tool;
         $jobId = mp_job_insert($pdo, $agentId, $createdBy, $type, $payload, $mintOpts);
 
-        $res = $rtDispatch !== null
-            ? $rtDispatch($agentId, $jobId, $type, $payload, $timeout, $tool)
-            : rt_dispatch_command($agentId, $jobId, $type, $payload, $timeout ?? 300, $tool, $rtTenant);
+        $res = mp_job_active_tenant_effect(
+            $pdo,
+            $agentId,
+            $jobId,
+            static function (PDO $transactionPdo) use (
+                $rtDispatch, $agentId, $jobId, $type, $payload, $timeout, $tool, $rtTenant
+            ): array {
+                $result = $rtDispatch !== null
+                    ? $rtDispatch($agentId, $jobId, $type, $payload, $timeout, $tool)
+                    : rt_dispatch_command(
+                        $agentId,
+                        $jobId,
+                        $type,
+                        $payload,
+                        $timeout ?? 300,
+                        $tool,
+                        $rtTenant
+                    );
+                if (empty($result['delivered'])) {
+                    // The fallback update stays under the same lifecycle lock as the attempted push.
+                    mp_job_demote_to_poll($transactionPdo, $jobId);
+                }
+                return $result;
+            }
+        );
 
         if (!empty($res['delivered'])) {
             return ['job_id' => $jobId, 'via' => 'realtime', 'path' => 'realtime'];
         }
-        // Backend up but the agent socket dropped: the guarded demotion returns the SAME row to
-        // the polling queue (AND status='running' — a completed job is never reverted).
-        mp_job_demote_to_poll($pdo, $jobId);
+        // Backend up but the agent socket dropped: the guarded demotion already returned the SAME
+        // row to the polling queue while the lifecycle lock was held.
         return ['job_id' => $jobId, 'via' => 'poll', 'path' => 'rt_fallback'];
     }
 

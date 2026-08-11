@@ -497,7 +497,9 @@ const ENGINE_FROZEN = {
   'portal/lib/scripts.php': {
     schedule_is_due: '9e65b8e4237ece35c63b267506fcb575a05cae938dbc0e887e3cd2b701e8159d',
     schedule_scope_agents: 'cd889b0c5f3c80538a3fa1abfd5339a6b680bddc2a978ae5b5af68070c9d1c09',
-    script_run_on_agent: 'f27a152463446558f147330ff6ddeafca7862a48a69208e4072de554d975445d',
+    // Re-pinned for the Stage-B lifecycle slice: the only behavioural change is routing the job
+    // mint through mp_job_insert(), which locks the active tenant and current endpoint first.
+    script_run_on_agent: '39c1da38af2eac2434960d7ea508dcaf2e05b085971549bf943c70329ea3ebfb',
     // Re-pinned 2026-08-09 (Phase 7 / T-3 follow-up, founder-approved): the create-branch INSERT
     // now names tenant_id and binds tenant_require() (founder ruling R2 — an unstamped INSERT is a
     // silent cross-tenant write once a second MSP exists). Reviewed against the containment

@@ -38,6 +38,10 @@ require_once __DIR__ . '/bootstrap.php';
 /** The one tenant that exists today (8 West). T-2 replaces this with real rows in `tenants`. */
 const MP_SINGLE_TENANT_ID = 1;
 
+/** The platform-owned destination for endpoints reclaimed from a suspended or closed MSP. */
+const MP_HOUSE_RECLAIM_CLIENT_NAME = '8 West Reclaimed Devices';
+const MP_HOUSE_RECLAIM_CLIENT_NOTE = 'SYSTEM RESERVED: tenant lifecycle reclaim destination; do not rename or delete.';
+
 /** Raised when a scoped statement is attempted with no tenant in scope. Fail closed, loudly. */
 class TenantScopeMissing extends RuntimeException {}
 
@@ -52,6 +56,9 @@ class TenantModeInvalid extends RuntimeException {}
 
 /** Raised when the configured mode cannot safely represent the live tenant registry. */
 class TenantModeSchemaMismatch extends TenantModeInvalid {}
+
+/** Raised when a tenant lifecycle transition cannot be completed without breaking ownership. */
+class TenantLifecycleInvalid extends RuntimeException {}
 
 /**
  * Raised when a scoped statement reaches the seam WITHOUT a visible tenant predicate for every
@@ -901,6 +908,395 @@ function mp_tenant_create_atomic(
 }
 
 /**
+ * Resolve the globally unique enrollment identity under a row lock.
+ *
+ * This deliberately lives in the tenancy seam because enrollment must detect a GUID already owned
+ * by another tenant before it can safely decide whether to update or refuse. Ordinary tenant-scoped
+ * callers must not use this cross-tenant resolver.
+ *
+ * @return array{id:int,tenant_id:int}|null
+ */
+function mp_agent_uid_lock(PDO $pdo, string $agentUid): ?array
+{
+    if (!$pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('agent uid lock requires an active transaction');
+    }
+    $agentUid = trim($agentUid);
+    if ($agentUid === '') throw new TenantLifecycleInvalid('agent uid is required');
+    $st = $pdo->prepare('SELECT id, tenant_id FROM agents WHERE agent_uid = ? FOR UPDATE');
+    if (!$st instanceof PDOStatement || $st->execute([$agentUid]) !== true) {
+        throw new TenantLifecycleInvalid('agent uid lookup failed');
+    }
+    $rows = $st->fetchAll();
+    if (count($rows) > 1) throw new TenantLifecycleInvalid('agent uid is not unique');
+    if (count($rows) === 0) return null;
+    return ['id' => (int)$rows[0]['id'], 'tenant_id' => (int)$rows[0]['tenant_id']];
+}
+
+/** Is this the reserved house-client name that ordinary client workflows must never claim? PURE. */
+function mp_house_reclaim_client_name_reserved(int $tenantId, string $name): bool
+{
+    // Production's client-name uniqueness uses a case-insensitive collation. Refuse every spelling
+    // that would collide there, not only byte-identical casing.
+    return $tenantId === MP_SINGLE_TENANT_ID
+        && strcasecmp(MP_HOUSE_RECLAIM_CLIENT_NAME, $name) === 0;
+}
+
+/** Does a fetched row claim the reserved house-client name? PURE; lifecycle validates its note. */
+function mp_house_reclaim_client_row_reserved(array $row): bool
+{
+    return mp_house_reclaim_client_name_reserved(
+        (int)($row['tenant_id'] ?? 0),
+        (string)($row['name'] ?? '')
+    );
+}
+
+/**
+ * Run one write while holding the target tenant's registry row and proving it is still active.
+ * The helper owns a transaction only when the caller does not already have one.
+ *
+ * @template T
+ * @param callable(PDO):T $write
+ * @return T
+ */
+function mp_active_tenant_write(PDO $pdo, int $tenantId, callable $write): mixed
+{
+    if ($tenantId <= 0) throw new TenantLifecycleInvalid('invalid active-tenant target');
+    $ownTransaction = !$pdo->inTransaction();
+    if ($ownTransaction && (!$pdo->beginTransaction() || !$pdo->inTransaction())) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw new TenantLifecycleInvalid('active-tenant write could not start its transaction');
+    }
+
+    try {
+        $tenantSql = 'SELECT status FROM tenants WHERE id = ?';
+        if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $tenantSql .= ' FOR UPDATE';
+        $tenant = $pdo->prepare($tenantSql);
+        if (!$tenant instanceof PDOStatement || $tenant->execute([$tenantId]) !== true
+            || $tenant->fetchColumn() !== 'active') {
+            throw new TenantLifecycleInvalid('tenant is not active');
+        }
+        $result = $write($pdo);
+        if ($ownTransaction && !$pdo->commit()) {
+            throw new TenantLifecycleInvalid('active-tenant write could not commit');
+        }
+        return $result;
+    } catch (Throwable $e) {
+        if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/** Reactivate one owned enrollment key only while its tenant is still active. */
+function mp_enrollment_key_activate_atomic(PDO $pdo, int $tenantId, int $keyId): void
+{
+    if ($keyId <= 0) throw new TenantLifecycleInvalid('invalid enrollment key target');
+    mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use ($tenantId, $keyId): void {
+        $owned = $transactionPdo->prepare(
+            'SELECT k.id, k.is_active, c.tenant_id, c.name, c.notes
+               FROM enrollment_keys k JOIN clients c ON c.id = k.client_id
+              WHERE k.id = ? AND c.tenant_id = ? FOR UPDATE'
+        );
+        if (!$owned instanceof PDOStatement || $owned->execute([$keyId, $tenantId]) !== true) {
+            throw new TenantLifecycleInvalid('enrollment key ownership lookup failed');
+        }
+        $row = $owned->fetch();
+        if (!is_array($row) || mp_house_reclaim_client_row_reserved($row)) {
+            throw new TenantLifecycleInvalid('enrollment key activation target is invalid');
+        }
+        if ((int)$row['is_active'] !== 1) {
+            $activate = $transactionPdo->prepare('UPDATE enrollment_keys SET is_active = 1 WHERE id = ?');
+            if (!$activate instanceof PDOStatement || $activate->execute([$keyId]) !== true
+                || $activate->rowCount() !== 1) {
+                throw new TenantLifecycleInvalid('enrollment key activation failed');
+            }
+        }
+    });
+}
+
+/**
+ * Find or create the exact reserved house client while the caller's transaction is open.
+ *
+ * Name is the existing clients-table identity key. The fixed note is the second marker that keeps
+ * a coincidentally named ordinary client from being commandeered. Ordinary create/delete paths
+ * refuse the reserved name, so only this function can establish the row.
+ */
+function mp_house_reclaim_client(PDO $pdo): int
+{
+    if (!$pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('house reclaim client requires an active transaction');
+    }
+
+    $find = $pdo->prepare(
+        'SELECT id, notes FROM clients
+          WHERE tenant_id = ? AND name = ? FOR UPDATE'
+    );
+    if (!$find instanceof PDOStatement
+        || $find->execute([MP_SINGLE_TENANT_ID, MP_HOUSE_RECLAIM_CLIENT_NAME]) !== true) {
+        throw new TenantLifecycleInvalid('house reclaim client lookup failed');
+    }
+    $row = $find->fetch();
+    if (is_array($row)) {
+        if (!hash_equals(MP_HOUSE_RECLAIM_CLIENT_NOTE, (string)($row['notes'] ?? ''))) {
+            throw new TenantLifecycleInvalid('reserved house client name is already in ordinary use');
+        }
+        $id = (int)($row['id'] ?? 0);
+        if ($id <= 0) throw new TenantLifecycleInvalid('house reclaim client id is invalid');
+        return $id;
+    }
+
+    $insert = $pdo->prepare('INSERT INTO clients (tenant_id, name, notes) VALUES (?,?,?)');
+    if (!$insert instanceof PDOStatement
+        || $insert->execute([
+            MP_SINGLE_TENANT_ID,
+            MP_HOUSE_RECLAIM_CLIENT_NAME,
+            MP_HOUSE_RECLAIM_CLIENT_NOTE,
+        ]) !== true) {
+        throw new TenantLifecycleInvalid('house reclaim client creation failed');
+    }
+    $id = (int)$pdo->lastInsertId();
+    if ($id <= 0) throw new TenantLifecycleInvalid('house reclaim client creation produced no id');
+    return $id;
+}
+
+/**
+ * Atomically suspend, close, or reactivate a non-house tenant.
+ *
+ * Suspend/close reclaim every live endpoint to the reserved house client, preserve its first
+ * external tenant/client origin, clear the old hierarchy, disable enrollment, and expire work
+ * that must not execute after ownership moves. Reactivation changes only the registry status:
+ * devices and enrollment keys are deliberately restored by a human, never guessed.
+ *
+ * The tenant registry row is locked first. Enrollment uses the same first lock, so either the
+ * enrollment commits and this transaction reclaims that new endpoint, or this transition commits
+ * first and enrollment sees a non-active tenant and refuses. There is no gap between the two.
+ *
+ * @param callable(array<string,mixed>, string, array<string,int>, PDO):void $writeAudit
+ * @return array<string,int|string>
+ */
+function mp_tenant_lifecycle_atomic(
+    PDO $pdo,
+    int $tenantId,
+    string $action,
+    callable $writeAudit
+): array {
+    if (!in_array($action, ['suspend', 'reactivate', 'close'], true)) {
+        throw new TenantLifecycleInvalid('unknown tenant lifecycle action');
+    }
+    if ($tenantId <= 0) throw new TenantLifecycleInvalid('invalid tenant lifecycle target');
+    if ($pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('tenant lifecycle requires a standalone transaction');
+    }
+    if (!$pdo->beginTransaction() || !$pdo->inTransaction()) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw new TenantLifecycleInvalid('tenant lifecycle could not start its transaction');
+    }
+
+    try {
+        // Every transition locks the house row and the target in fixed id order before touching
+        // the shared reclaim client. Concurrent MSP transitions therefore cannot race its create.
+        $tenantSt = $pdo->prepare(
+            'SELECT id, slug, name, status FROM tenants
+              WHERE id IN (?, ?) ORDER BY id FOR UPDATE'
+        );
+        if (!$tenantSt instanceof PDOStatement
+            || $tenantSt->execute([MP_SINGLE_TENANT_ID, $tenantId]) !== true) {
+            throw new TenantLifecycleInvalid('tenant lifecycle lookup failed');
+        }
+        $tenant = null;
+        $houseFound = false;
+        foreach ($tenantSt->fetchAll() as $lockedTenant) {
+            if ((int)($lockedTenant['id'] ?? 0) === MP_SINGLE_TENANT_ID) $houseFound = true;
+            if ((int)($lockedTenant['id'] ?? 0) === $tenantId) $tenant = $lockedTenant;
+        }
+        if (!$houseFound) throw new TenantLifecycleInvalid('house tenant does not exist');
+        if (!is_array($tenant)) throw new TenantLifecycleInvalid('tenant does not exist');
+        if ($tenantId === MP_SINGLE_TENANT_ID && $action !== 'reactivate') {
+            throw new TenantLifecycleInvalid('house tenant cannot be suspended or closed');
+        }
+
+        $status = (string)($tenant['status'] ?? '');
+        if ($action === 'suspend' && $status !== 'active') {
+            throw new TenantLifecycleInvalid('only an active tenant can be suspended');
+        }
+        if ($action === 'reactivate' && $status !== 'suspended') {
+            throw new TenantLifecycleInvalid('only a suspended tenant can be reactivated');
+        }
+        if ($action === 'close' && !in_array($status, ['active', 'suspended'], true)) {
+            throw new TenantLifecycleInvalid('only an active or suspended tenant can be closed');
+        }
+
+        $counts = [
+            'agents_reclaimed' => 0,
+            'enrollment_keys_disabled' => 0,
+            'alert_deliveries_skipped' => 0,
+            'svc_outbox_dead_lettered' => 0,
+            'jobs_expired' => 0,
+            'tool_invocations_expired' => 0,
+            'patch_targets_failed' => 0,
+            'patch_rollouts_halted' => 0,
+        ];
+        $houseClientId = 0;
+
+        if ($action !== 'reactivate') {
+            $houseClientId = mp_house_reclaim_client($pdo);
+
+            // Lock and validate the complete live endpoint set before changing any ownership.
+            $agentsSt = $pdo->prepare(
+                'SELECT a.id, a.client_id, c.tenant_id AS client_tenant_id, c.name AS client_name
+                   FROM agents a
+                   LEFT JOIN clients c ON c.id = a.client_id
+                  WHERE a.tenant_id = ? AND a.is_archived = 0
+                  ORDER BY a.id FOR UPDATE'
+            );
+            if (!$agentsSt instanceof PDOStatement || $agentsSt->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant endpoint lock failed');
+            }
+            $agentRows = $agentsSt->fetchAll();
+            foreach ($agentRows as $agentRow) {
+                if ((int)($agentRow['client_id'] ?? 0) <= 0
+                    || (int)($agentRow['client_tenant_id'] ?? 0) !== $tenantId
+                    || (string)($agentRow['client_name'] ?? '') === '') {
+                    throw new TenantLifecycleInvalid('tenant has an endpoint without valid client lineage');
+                }
+            }
+
+            $keys = $pdo->prepare(
+                'UPDATE enrollment_keys k
+                   JOIN clients c ON c.id = k.client_id
+                    SET k.is_active = 0
+                  WHERE c.tenant_id = ? AND k.is_active = 1'
+            );
+            if (!$keys instanceof PDOStatement || $keys->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant enrollment-key shutdown failed');
+            }
+            $counts['enrollment_keys_disabled'] = $keys->rowCount();
+
+            // These outboxes contain frozen tenant data and ordinary cron deliberately ignores
+            // non-active tenants. Terminalize their unsent rows now so reactivation cannot release
+            // stale customer notifications after the endpoints have moved to the house tenant.
+            $alertDeliveries = $pdo->prepare(
+                "UPDATE alert_deliveries
+                    SET status = 'skipped',
+                        last_error = 'Stopped by tenant lifecycle transition'
+                  WHERE tenant_id = ? AND status = 'pending'"
+            );
+            if (!$alertDeliveries instanceof PDOStatement
+                || $alertDeliveries->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant alert-delivery shutdown failed');
+            }
+            $counts['alert_deliveries_skipped'] = $alertDeliveries->rowCount();
+
+            $svcOutbox = $pdo->prepare(
+                "UPDATE svc_outbox
+                    SET attempts = max_attempts,
+                        last_error = 'Stopped by tenant lifecycle transition',
+                        next_attempt_at = UTC_TIMESTAMP()
+                  WHERE tenant_id = ? AND delivered_at IS NULL AND attempts < max_attempts"
+            );
+            if (!$svcOutbox instanceof PDOStatement || $svcOutbox->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant service-outbox shutdown failed');
+            }
+            $counts['svc_outbox_dead_lettered'] = $svcOutbox->rowCount();
+
+            $tools = $pdo->prepare(
+                "UPDATE tool_invocations ti
+                   JOIN agents a ON a.id = ti.agent_id
+                    SET ti.status = 'expired',
+                        ti.reason = 'Expired by tenant lifecycle transition',
+                        ti.decided_at = COALESCE(ti.decided_at, UTC_TIMESTAMP())
+                  WHERE a.tenant_id = ? AND a.is_archived = 0
+                    AND ti.status IN ('pending','approved','dispatched')"
+            );
+            if (!$tools instanceof PDOStatement || $tools->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant tool-work shutdown failed');
+            }
+            $counts['tool_invocations_expired'] = $tools->rowCount();
+
+            $patchTargets = $pdo->prepare(
+                "UPDATE patch_rollout_targets pt
+                   JOIN agents a ON a.id = pt.agent_id
+                    SET pt.state = 'failed',
+                        pt.last_error = 'Stopped by tenant lifecycle transition'
+                  WHERE a.tenant_id = ? AND a.is_archived = 0
+                    AND pt.state IN ('pending','installing','installed')"
+            );
+            if (!$patchTargets instanceof PDOStatement || $patchTargets->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant patch-work shutdown failed');
+            }
+            $counts['patch_targets_failed'] = $patchTargets->rowCount();
+
+            $patchRollouts = $pdo->prepare(
+                "UPDATE patch_rollouts
+                    SET status = 'halted'
+                  WHERE tenant_id = ? AND status IN ('running','paused')"
+            );
+            if (!$patchRollouts instanceof PDOStatement || $patchRollouts->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant patch-rollout shutdown failed');
+            }
+            $counts['patch_rollouts_halted'] = $patchRollouts->rowCount();
+
+            $jobs = $pdo->prepare(
+                "UPDATE jobs j
+                   JOIN agents a ON a.id = j.agent_id
+                    SET j.status = 'expired',
+                        j.finished_at = COALESCE(j.finished_at, UTC_TIMESTAMP())
+                  WHERE a.tenant_id = ? AND a.is_archived = 0
+                    AND j.status IN ('queued','running')"
+            );
+            if (!$jobs instanceof PDOStatement || $jobs->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant job shutdown failed');
+            }
+            $counts['jobs_expired'] = $jobs->rowCount();
+
+            $agents = $pdo->prepare(
+                'UPDATE agents a
+                   JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+                    SET a.origin_tenant_id = IF(a.reclaimed_at IS NULL, a.tenant_id, a.origin_tenant_id),
+                        a.origin_client_id = IF(a.reclaimed_at IS NULL, a.client_id, a.origin_client_id),
+                        a.origin_client_name = IF(a.reclaimed_at IS NULL, c.name, a.origin_client_name),
+                        a.reclaimed_at = COALESCE(a.reclaimed_at, UTC_TIMESTAMP()),
+                        a.tenant_id = ?, a.client_id = ?, a.site = \'\',
+                        a.site_id = NULL, a.group_id = NULL, a.target_version = \'\'
+                  WHERE a.tenant_id = ? AND a.is_archived = 0'
+            );
+            if (!$agents instanceof PDOStatement
+                || $agents->execute([$tenantId, MP_SINGLE_TENANT_ID, $houseClientId, $tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant endpoint reclaim failed');
+            }
+            $counts['agents_reclaimed'] = $agents->rowCount();
+            if ($counts['agents_reclaimed'] !== count($agentRows)) {
+                throw new TenantLifecycleInvalid('tenant endpoint reclaim was incomplete');
+            }
+        }
+
+        $newStatus = match ($action) {
+            'suspend' => 'suspended',
+            'reactivate' => 'active',
+            'close' => 'closed',
+        };
+        $statusSt = $pdo->prepare('UPDATE tenants SET status = ? WHERE id = ? AND status = ?');
+        if (!$statusSt instanceof PDOStatement
+            || $statusSt->execute([$newStatus, $tenantId, $status]) !== true
+            || $statusSt->rowCount() !== 1) {
+            throw new TenantLifecycleInvalid('tenant status transition failed');
+        }
+
+        $writeAudit($tenant, $action, $counts, $pdo);
+        if (!$pdo->commit()) throw new TenantLifecycleInvalid('tenant lifecycle could not commit');
+
+        return array_merge($counts, [
+            'tenant_id' => $tenantId,
+            'status' => $newStatus,
+            'house_client_id' => $houseClientId,
+        ]);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
  * Closed owner-table vocabulary for the CLI-only activation safety audit.
  *
  * These are directly tenant-stamped tables, including agents and audit_log (which deliberately
@@ -1002,10 +1398,10 @@ function tenant_registry_lookup(string $slug, ?PDO $pdo = null): ?array
  *
  * SUSPENSION SEMANTICS, pinned here because this list is what enforces them (endgame plan, Slice B):
  * a tenant whose status is not `active` gets NO cron work at all — no offline sweep or alert
- * evaluation, no reminders, no baseline sweep, no delivery drain (its pending outbox rows simply
- * WAIT, unread — nothing is marked failed or skipped by suspension itself), no event automation,
- * no scheduled-script dispatch, no patch-rollout progress, no svc emission, and no isolation
- * probe. Reactivating the tenant resumes all of it on the next cron tick.
+ * evaluation, no reminders, no baseline sweep, no delivery drain, no event automation, no
+ * scheduled-script dispatch, no patch-rollout progress, no svc emission, and no isolation probe.
+ * The lifecycle transition separately terminalizes already-queued notification/service rows so
+ * reactivation cannot release stale messages after endpoint ownership has moved.
  *
  * A development database without the T-2 registry: single mode answers the one tenant — today's
  * behaviour — and pool mode answers NOTHING, because a pool without a registry is a

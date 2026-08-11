@@ -150,7 +150,7 @@ if ($dsn === null) {
     if ($isMysql) {
         // Scratch rebuild: stub parents (minimal columns for the join) + the
         // REAL migration DDL for svc_outbox, lifted out of the migration file.
-        foreach (['svc_outbox', 'alerts', 'agents', 'clients'] as $tbl) {
+        foreach (['svc_outbox', 'alerts', 'agents', 'clients', 'tenants'] as $tbl) {
             $pdo->exec('DROP TABLE IF EXISTS `' . $tbl . '`');
         }
         $mig = (string)file_get_contents(__DIR__ . '/../db/migrations/2026-07-28_svc_outbox.sql');
@@ -164,12 +164,14 @@ if ($dsn === null) {
         $pdo->exec('ALTER TABLE svc_outbox ADD COLUMN tenant_id INT NOT NULL DEFAULT 1');
         // clients.tenant_id mirrors the live T-2 shape too (NOT NULL DEFAULT 1): T-7 predicates the
         // enqueue join on it, and a fixture without the column fails the join, not the contract.
+        $pdo->exec("CREATE TABLE tenants (id INT PRIMARY KEY, status VARCHAR(16) NOT NULL) ENGINE=InnoDB");
         $pdo->exec('CREATE TABLE clients (id INT PRIMARY KEY, name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB');
         $pdo->exec('CREATE TABLE agents (id INT PRIMARY KEY, client_id INT, hostname VARCHAR(128), display_name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB');
         $pdo->exec("CREATE TABLE alerts (id BIGINT PRIMARY KEY, agent_id INT, rule_key VARCHAR(80), metric_key VARCHAR(40),
                         `instance` VARCHAR(64), severity VARCHAR(16), message VARCHAR(255),
                         opened_at DATETIME NULL, resolved_at DATETIME NULL) ENGINE=InnoDB");
     } else {
+        $pdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, status TEXT NOT NULL)');
         $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1)');
         $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, client_id INTEGER, hostname TEXT, display_name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1)');
         $pdo->exec("CREATE TABLE alerts (id INTEGER PRIMARY KEY, agent_id INTEGER, rule_key TEXT, metric_key TEXT,
@@ -187,6 +189,7 @@ if ($dsn === null) {
                         delivered_at TEXT NULL,
                         created_at TEXT NOT NULL DEFAULT '')");
     }
+    $pdo->exec("INSERT INTO tenants (id, status) VALUES (1, 'active')");
     $pdo->exec("INSERT INTO clients (id, name) VALUES (1, 'Acme Dental')");
     $pdo->exec("INSERT INTO agents (id, client_id, hostname, display_name) VALUES (7, 1, 'ACME-DC01', 'Acme DC (primary)')");
     $pdo->exec("INSERT INTO alerts (id, agent_id, rule_key, metric_key, instance, severity, message, opened_at, resolved_at)

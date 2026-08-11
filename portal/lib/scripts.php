@@ -161,18 +161,22 @@ function mp_enqueue_precheck(array $script, int $agentId): array
  *   • failure → ['ok'=>false, 'reason'=>'malformed'|'internal_error']
  * Every invalid or incomplete case returns failure; the caller rolls the whole transaction back so no job,
  * run_count increment, schedule claim, or reservation survives a failed enqueue. No database detail is ever
- * exposed. The MANUAL runner script_run_on_agent() below is unchanged (byte-identical to main) and is what
- * human "Run saved script" actions use.
+ * exposed. The manual runner below uses the same active-tenant/current-agent mint gate.
  */
 function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
 {
     $pre = mp_enqueue_precheck($script, $agentId);
     if (empty($pre['ok'])) return ['ok' => false, 'reason' => (string)($pre['reason'] ?? 'malformed')];
     try {
-        $ins = $pdo->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
-        $ins->execute([$agentId, null, (string)$script['language'], (string)($script['body'] ?? '')]);
-        $jid = (int)$pdo->lastInsertId();
-        if ($jid <= 0) return ['ok' => false, 'reason' => 'internal_error'];             // require a positive job id
+        require_once __DIR__ . '/jobs.php';
+        $jid = mp_job_insert(
+            $pdo,
+            $agentId,
+            null,
+            (string)$script['language'],
+            (string)($script['body'] ?? '')
+        );
+        if ($jid <= 0) return ['ok' => false, 'reason' => 'internal_error'];
         // Catalogue form ON PURPOSE: a built-in (NULL-tenant) script is runnable by any tenant, and a
         // strict predicate here would roll the whole autonomous enqueue back on its run-count bump.
         $upd = tenant_prepare($pdo, 'UPDATE scripts SET run_count=run_count+1 WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)');
@@ -277,9 +281,8 @@ function script_run_on_agent(int $scriptId, int $agentId, ?int $uid): int
     $platform = (string)($s['platform'] ?? $s['language']);
     if (!in_array($platform, ['powershell', 'cmd'], true))       return 0;
     if (!in_array((string)$s['language'], ['powershell', 'cmd'], true)) return 0;
-    db()->prepare('INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)')
-        ->execute([$agentId, $uid, $s['language'], $s['body']]);
-    $jid = (int)db()->lastInsertId();
+    require_once __DIR__ . '/jobs.php';
+    $jid = mp_job_insert(db(), $agentId, $uid, (string)$s['language'], (string)$s['body']);
     tenant_query(db(), 'UPDATE scripts SET run_count=run_count+1 WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)',
         [$scriptId, tenant_require()]);
     return $jid;

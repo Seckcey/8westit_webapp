@@ -1,0 +1,68 @@
+'use strict';
+/** Source and executable guards for stale writers racing tenant reclaim. */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { REPO_ROOT } = require('./_helpers');
+
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+
+test('heartbeat serializes every state write with reclaim and rechecks endpoint ownership', () => {
+  const heartbeat = readN('portal/public/api/heartbeat.php');
+  const gate = heartbeat.slice(
+    heartbeat.indexOf('$heartbeatTenantId ='),
+    heartbeat.indexOf("$stmt = db()->prepare('SELECT COUNT(*) FROM jobs")
+  );
+  const activeLock = gate.indexOf('mp_active_tenant_write(');
+  const agentLock = gate.indexOf('AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const primary = gate.indexOf('rustdesk_status_json');
+  const fallback = gate.lastIndexOf('rustdesk_pass = CASE');
+  assert.ok(activeLock >= 0 && agentLock > activeLock && primary > agentLock && fallback > primary,
+    'heartbeat must lock active tenant, then current endpoint ownership, before either update shape');
+  assert.equal((gate.match(/WHERE id = \? AND tenant_id = \? AND is_archived = 0/g) || []).length, 3,
+    'the ownership lock plus primary and fallback updates must all pin tenant and archive state');
+  assert.match(gate, /isolation_record_event\(\s*\$transactionPdo,/,
+    'isolation event writes must stay inside the same lifecycle transaction');
+  assert.match(heartbeat, /catch \(TenantLifecycleInvalid \$e\)[\s\S]{0,220}json_err\('Not accepted', 403\)/,
+    'a transition that wins the race must return only the generic heartbeat refusal');
+  assert.match(heartbeat,
+    /UPDATE agents SET target_version=''[\s\S]{0,120}WHERE id = \? AND tenant_id = \? AND target_version = \?/,
+    'the later best-effort target-version clear must not mutate a reclaimed house endpoint');
+});
+
+test('governed tool transitions preserve lifecycle expiry under stale completion paths', () => {
+  const tools = readN('portal/lib/tools.php');
+  const fail = tools.slice(
+    tools.indexOf('function tool_invocation_mark_dispatch_failed'),
+    tools.indexOf('function tool_invocation_link_dispatched')
+  );
+  assert.match(fail, /WHERE id=\? AND status='approved'/,
+    'dispatch failure may only advance the still-approved row');
+
+  const link = tools.slice(
+    tools.indexOf('function tool_invocation_link_dispatched'),
+    tools.indexOf('function tool_invoke')
+  );
+  assert.match(link, /CASE WHEN status='approved' THEN 'dispatched' ELSE status END/,
+    'linking an expired invocation must preserve its terminal status');
+  assert.match(link, /status IN \('approved','expired'\)/,
+    'only the two expected post-dispatch states may receive the immutable job link');
+  assert.match(tools, /tool_invocation_mark_dispatch_failed\(db\(\), \$invId\)/);
+  assert.match(tools, /tool_invocation_link_dispatched\(db\(\), \$invId, \$jobId\)/);
+});
+
+test('tool lifecycle transition behavior passes its hermetic database fixture', (t) => {
+  let out;
+  try {
+    out = execFileSync('php', ['portal/tests/tool_lifecycle_guard_test.php'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    if (error && error.code === 'ENOENT') { t.skip('php not available'); return; }
+    assert.fail(`tool lifecycle fixture failed:\n${(error.stdout || '') + (error.stderr || '')}`);
+  }
+  assert.match(out, /TOOL LIFECYCLE GUARD TESTS: PASS/, out);
+});

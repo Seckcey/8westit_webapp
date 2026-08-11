@@ -455,19 +455,20 @@ return [
 
     // ── Multi-tenancy model (Phase 7). READ BY lib/tenancy.php tenant_mode(). ──────────────────
     // The schema, tenant-aware auth/enrollment/service/RT paths, explicit SQL predicates and the
-    // two-tenant leak drill are implemented. Production nevertheless stays 'single' until the
-    // separately approved activation runbook is executed; first-client onboarding remains NO-GO
-    // pending the lifecycle ruling recorded there. The only accepted values are the EXACT strings
-    // 'single' and 'pool'; a typo refuses loudly, and 'single' also refuses once the registry contains
-    // anything beyond the active 8 West house row. In pool mode, missing tenant proof and claim-less
-    // service traffic refuse. This sample is intentionally NOT an activation mechanism. See
-    // docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the owner-run preflight, flip and rollback gates.
+    // two-tenant leak drill are implemented; production now runs 'pool'. This sample deliberately
+    // retains the safe fresh-install 'single' default and is NOT a production-state mirror or an
+    // activation mechanism. The only accepted values are the EXACT strings 'single' and 'pool'; a
+    // typo refuses loudly, and 'single' also refuses once the registry contains anything beyond the
+    // active 8 West house row. In pool mode, missing tenant proof and claim-less service traffic
+    // refuse. Automatic tenant provisioning and the customer onboarding wizard are separate,
+    // later/default-off work. See docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the permanent mode,
+    // exact-slug admission, lifecycle/reclaim, and rollback boundaries.
     'tenancy' => [
         'mode' => 'single',
-        // Independent one-shot Stage-B gate. Keep false/empty throughout Stage A. A separately
-        // approved first-client release sets literal true plus that ONE exact lowercase slug, then
+        // Independent one-shot Stage-B gate. Keep false/empty between admissions. A separately
+        // approved tenant release sets literal true plus that ONE exact lowercase slug, then
         // disables it and reloads PHP immediately after the transaction commits. Pool mode alone
-        // never authorizes tenant creation.
+        // never authorizes tenant creation, and this gate is not an automatic provisioning wizard.
         'admission' => [
             'enabled' => false,
             'approved_slug' => '',

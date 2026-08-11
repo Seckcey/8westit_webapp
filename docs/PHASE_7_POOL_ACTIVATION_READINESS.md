@@ -1,18 +1,18 @@
 # Phase 7 / T-PA — pool activation readiness
 
-**Status: non-activating engineering slice. Production remains `tenancy.mode = 'single'`. First-client
-onboarding is NO-GO until the blockers in §2 are closed.** This document does not authorize or perform
-production access, a config change, tenant creation, agent installation, client rollout, or deployment.
+**Current production record (2026-08-10): Stage A is complete and production runs
+`tenancy.mode = 'pool'`.** The tenant-loop containment slice is deployed at `2d6a5f7` (protected
+deployment run `31456249510`; post-deploy audit `31456290491`). Tenant admission remains an
+independent, exact-slug, default-off gate. Automatic tenant provisioning and the customer-facing
+onboarding wizard remain later/default-off; neither is implied by pool activation.
 
-The existing T-0 through T-7 code and T-SR remediation have been deployed, but pool mode has never
-been activated in production. Activation is two separate releases:
+Pool activation was intentionally split into two releases:
 
-1. **Stage A — house-only pool activation:** flip while exactly one tenant and one ownership domain
-   exist, then prove the existing 8 West paths in pool mode. A config rollback to `single` is allowed
-   only inside this one-tenant stage.
-2. **Stage B — first-client onboarding:** create and admit the specifically approved second tenant
-   only after Stage A is accepted. From the moment its one-shot admission gate is opened, rollback to
-   `single` is forbidden; recovery must remain fail-closed in `pool`.
+1. **Stage A — house-only pool activation (complete):** flip while exactly one tenant and one
+   ownership domain exist, then prove the existing 8 West paths in pool mode.
+2. **Stage B — controlled first-client admission:** create and admit one specifically approved
+   second tenant through the one-shot exact-slug gate. From the moment that gate is opened,
+   rollback to `single` is forbidden; recovery remains fail-closed in `pool`.
 
 That boundary is load-bearing. In single mode, device/service resolution deliberately treats the
 world as tenant 1. Returning to it after tenant-2 data exists can collapse ownership. The runtime
@@ -33,41 +33,49 @@ cross-tenant routing.
   config, tokens, keys, row values, names, arbitrary SQL, or credentials.
 - A destructive/cross-tenant drill runs only against the disposable T-SR snapshot. The current
   nine-defect runner refuses a non-loopback portal URL.
-- No customer/business-owner account is created in Milepost. Mission Control's existing read-only
-  database connection, grants, credentials, field meanings, and integration path remain unchanged.
+- No managed end-customer account is created in Milepost. An admitted MSP's owner/admin/technician
+  arrives through 8 West ID SSO and is provisioned only inside that resolved tenant. Mission
+  Control's existing read-only database connection, grants, credentials, field meanings, and
+  integration path remain unchanged.
 - Authenticode rollout approval is client-by-client. Approval for one client grants nothing for
   another client and is not pool-activation approval.
-- **Tenant creation is prohibited throughout Stage A.** No second tenant, client, user, enrollment
-  key, device, or other non-house ownership row may be created until Stage A has an accepted receipt
-  and Stage B is separately approved. This is mechanically enforced by the independent
-  `tenancy.admission` gate: exact boolean `enabled=false` and an empty `approved_slug` throughout
-  Stage A. Pool mode alone cannot create a tenant.
+- **Pool mode alone never authorizes tenant creation.** The independent `tenancy.admission` gate is
+  kept at exact boolean `enabled=false` with an empty `approved_slug` except during one separately
+  approved, locked, exact-slug admission window.
 
-## 2. Stage-B blockers — first-client onboarding is NO-GO
+## 2. Closed engineering blockers and the remaining release boundary
 
-### 2.1 Founder lifecycle ruling is not implemented
+### 2.1 Founder lifecycle ruling — implemented in the current lifecycle slice
 
-T-0 §10.3 rules that suspension/closure reassigns endpoints to a reserved 8 West house client while
-preserving their original tenant/client provenance. T-2 created `origin_tenant_id`,
-`origin_client_id`, `origin_client_name`, and `reclaimed_at` for that path. T-6 instead implemented
-close-with-RESTRICT and has no reserved house-client/reclaim workflow, so no workflow writes those
-provenance fields. The activation preflight now reads them only to prove no non-house reclaim history.
+T-0 §10.3 remains the authority. Suspend/close now execute one atomic transition that preserves the
+first external tenant/client provenance, disables enrollment keys, stops pending work, marks pending
+alert deliveries skipped, dead-letters undelivered service-outbox rows with a fixed bounded reason,
+and reassigns every non-archived endpoint to the exact reserved house client
+**`8 West Reclaimed Devices`**. The tenant status and bounded audit summary commit in that same
+transaction. Reactivation is status-only: devices and keys stay under operator control until each is
+deliberately restored, and stale queued notifications/service messages cannot be released.
 
-Before Stage B, Frankie must choose one and record it explicitly:
+The lifecycle release itself must be deployed and execution-verified before a non-house tenant is
+treated as operational. This document is not deployment evidence for that release.
 
-- implement the founder-approved house-client reclaim workflow, including the reserved client; or
-- supersede that ruling with the current RESTRICT lifecycle semantics.
+### 2.2 Per-tenant cron and metrics containment — deployed
 
-This runbook does not infer or silently rewrite the founder decision.
+Every canonical tenant driver continues after a tenant-local `Throwable`, clears tenant scope, emits
+only bounded aggregate failure output, and exits nonzero after later tenants have run. Metrics and
+alert snapshot paths are tenant-isolated. This containment is live at `2d6a5f7`, protected
+deployment run `31456249510`, with successful post-deploy audit `31456290491`.
 
-### 2.2 Per-tenant cron error isolation remains open
+### 2.3 Automatic provisioning and onboarding — deliberately later/default-off
 
-Several tenant loops still sit inside one outer catch, so a tenant-local persistent fault can starve
-later tenants. It fails closed for isolation but is an availability defect. Fix and execute-test all
-canonical tenant loops before Stage B; do not accept “the first tenant passed” as proof the second is
-being serviced.
+Controlled admission still uses the one-shot exact-slug gate. An open signup-to-provisioning
+pipeline and the resumable customer wizard are separate slices. They remain default-off until their
+own schema, idempotency, tenant-handoff, and end-to-end pilot evidence exist.
 
-## 3. GO gates before any Stage-A config change
+## 3. Historical GO gates used before the completed Stage-A change
+
+This checklist records the acceptance contract used for Stage A. It is retained as evidence and as
+the minimum shape for any future mode recovery; it is not an instruction to flip the live system
+back to `single`.
 
 Every item is mandatory. Missing, stale, inferred, source-only, or workflow-label-only evidence is
 NO-GO.
@@ -119,11 +127,10 @@ NO-GO.
       unexplained `MP_TENANCY_*`, PHP fatal, undefined-function, starvation, or RT-signature errors
       across the agreed window.
 
-## 4. Stage A — owner-operated house-only pool activation
+## 4. Stage A — completed owner-operated house-only pool activation sequence
 
-This is a sequence contract, not shell copy/paste. Exact commands are written only after the host,
-paths, permissions, reload command, and lock implementation are re-verified. Frankie separately
-approves execution.
+This is the historical sequence contract, not shell copy/paste. Stage A has completed and the live
+mode is `pool`; a later reader must not replay the pre-change `single` steps as current instructions.
 
 1. Record the named environment, deployed portal SHA, RT identity, current runtime mode, approver,
    exact lock path, and UTC start.
@@ -203,23 +210,26 @@ Rollback sequence, while retaining or reacquiring the same lock:
 6. Record a credential-free rollback receipt, release the lock, and stop. Retry requires a new
    diagnosis and explicit approval; it is never an automatic second flip.
 
-## 6. Stage B — first-client onboarding (blocked)
+## 6. Stage B — controlled first-client admission
 
-Stage B starts only after an accepted Stage-A receipt and both §2 blockers are closed. It is its own
-founder-approved release:
+Stage B is its own founder-approved release. It starts only after the current lifecycle release is
+deployed and execution-verified; the containment prerequisite is already live:
 
-- Frankie names one client. Its live 8 West ID token is signature-verified. In a separately locked
+- Frankie names one MSP tenant. Its live 8 West ID token is signature-verified. In a separately locked
   config release, set `tenancy.admission.enabled` to exact boolean `true` and `approved_slug` to that
   one exact lowercase claim slug while mode remains `pool`; reload PHP, create only that registry
   row, then immediately disable/empty the gate and reload again. No wildcard or multi-client window
   exists. The tenant insert and permanent `tenant_create` marker commit in one transaction.
-- The approved client's technicians, client rows, enrollment key, signed installer, service claim,
+- The approved tenant's technicians, client rows, enrollment key, signed installer, service claim,
   first agent, RT presence, cron work, and sentinel-safe isolation are verified independently.
 - The Authenticode evidence applies only to that named client. No fleet-wide rollout follows.
 - From the moment the admission gate is opened, **never set mode to `single`**. On failure, keep `pool`,
-  fail the new tenant offline/closed according to the resolved lifecycle contract, or restore a known
-  pool-safe application SHA/config while preserving ownership. Do not delete, recycle, broadly
-  rewrite, or relabel tenant-owned rows during diagnosis.
+  suspend or close the new tenant through the atomic lifecycle workflow, or restore a known
+  pool-safe application SHA/config while preserving ownership. Reclaimed devices and disabled keys
+  are restored manually after reactivation; do not delete, recycle, broadly rewrite, or relabel
+  tenant-owned rows during diagnosis.
+- This controlled pilot does not require or silently enable the future automatic provisioning or
+  customer onboarding wizard. Those remain default-off until separately released.
 
 ## 7. Accepted risks — acknowledged, not fixed
 
@@ -253,7 +263,7 @@ Mode-independent rollback eligibility (`--stage=rollback-eligibility`, no expect
 House-only counts: tenant/foreign owners/lineage/client-less/reclaim/key/admission-marker + stable recheck:
 House login/service/RT/cron/log acceptance: PASS/FAIL
 First client identity/agent/isolation (Stage B only): PASS/FAIL/N-A
-Lifecycle ruling + cron-isolation blockers closed (Stage B only): PASS/FAIL/N-A
+Lifecycle release deployed/verified + containment release recorded (Stage B only): PASS/FAIL/N-A
 Accepted-risk acknowledgement: PASS/FAIL
 Verdict: GO / ROLLED BACK / NO-GO
 ```
@@ -263,9 +273,11 @@ Verdict: GO / ROLLED BACK / NO-GO
 - accessing production or changing its config;
 - deploying this branch or installing server-side tooling;
 - creating a real second tenant, user, client, enrollment key, or device;
-- choosing the reclaim-versus-RESTRICT founder policy;
-- fixing per-tenant cron starvation or the four accepted architectural risks;
+- deploying the current lifecycle/reclaim release;
+- fixing the four accepted architectural risks;
 - billing, entitlements, subscription/payment work;
+- automatic tenant provisioning or enabling the customer onboarding wizard;
 - installing an agent on a client endpoint;
 - changing Mission Control's read-only integration; or
-- claiming green CI, a deployed SHA, this runbook, or a generic login/health response means pool is live.
+- treating the live pool/containment record as proof that a future tenant, provisioning pipeline, or
+  onboarding wizard has passed its own acceptance.

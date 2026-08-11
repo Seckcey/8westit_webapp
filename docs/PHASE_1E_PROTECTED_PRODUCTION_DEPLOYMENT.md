@@ -4,15 +4,15 @@
 > 2026-07-17. The protected deployment **tooling has been retargeted** to the EC2 layout (application root
 > `/srv/8west/apps/milepost/current`; Apache DocumentRoot `…/current/public`; deploy state/backups under
 > `/srv/8west/apps/milepost/deploy-state/`) and a state-only first-EC2 **adopt** mode was added. **The
-> receiver is not yet installed on EC2, no adoption has occurred, and the migrated tree is NOT an accepted
-> protected-deployment baseline.** This document's design, gates, and invariants are unchanged by the move;
+> receiver is installed, EC2 adoption is complete, and protected audit/deploy runs now maintain the accepted
+> production baseline recorded below.** This document's design, gates, and invariants are unchanged by the move;
 > the HostGator specifics below are **historical**. See
 > [`PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md) for the
 > EC2 design, paths, adopt procedure, and Prompt-2 plan.
 
-**Status: IMPLEMENTED, CONFIGURED, and used for controlled production deployments on HostGator (historical;
-post-release verified).** The GitHub environment, secrets, SSH key, and HostGator receiver were configured (by
-Frankie, outside the repo), and controlled deployments ran and were verified:
+**Status: IMPLEMENTED, CONFIGURED, and used for controlled production deployments on EC2.** The GitHub
+environment, secrets, SSH key, and EC2 receiver are configured; the earlier HostGator receiver and releases
+below are retained as historical evidence:
 
 > **First controlled bootstrap (historical).** GitHub Actions run **`29347326080`** deployed and
 > post-release-verified accepted production SHA **`596a2906447de0b465c7e665d7930adce124a591`** (historical
@@ -150,22 +150,21 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `90af18f0083855728099b482da1bf34a4d679f93` (PR #308 — the Phase 7 **T-SR remediation** release:
-> nine cross-tenant defects closed across two rounds) advanced production on 2026-08-10T09:40Z.
-> Audit `31375061332` `AUDIT OK` — it reported `state matches expected_current
-> (dfa18d81a9ecadeeb2e160b4e4c3aa901b6e2458)` and `live deployable tree matches expected_current
-> baseline`, with `config.php present; sha256=8698033975afc06553e9c989af988d700844c966201ff33c79b98484c5039cb9; untouched=true`.
-> Deploy `31375633281` `DEPLOY OK`; archive checksum `5087d992…` verified receiver-side; `PHP-runtime
-> bounce OK (sudo -n /usr/bin/systemctl reload apache2)`; receiver backup
-> `milepost-backup-20260810T094006Z-90af18f…L6LKCT` with its `deploy-receipt.json`. **`migration=none`**
-> — no schema change, `config.php` untouched, no rollback, no feature flag flipped.
-> **Verified by EXECUTION, not by `DEPLOY OK`:** every changed page was fetched on the live host and
-> answered its auth gate rather than a fatal — `index`, `alerts`, `automation`, `policies`,
-> `policy_preview`, `network`, `deploy`, `enroll-keys`, `agent`, `noc` all **302** to login,
-> `alerts_action.php` **401** (its JSON contract), `login.php` **200**, and `api/svc/verify_agent.php`
-> **401** (the one session-less path that reaches the changed `refresh_agent_policy_etag()`; it
-> `tenant_bind()`s the device's own tenant first). That rules out the undefined-function/require-chain
-> 500 that `php -l` cannot catch — the failure mode this project has paid for before.
+> `2d6a5f7ef0c14638686166893c753f5d27428704` (PR #313 — tenant session/suspension containment and
+> per-tenant cron/metrics failure isolation) advanced production on 2026-08-10. Push CI
+> `31456054296` passed, audit `31456209625` returned `AUDIT OK`, protected deployment
+> `31456249510` returned `DEPLOY OK`, and post-deploy audit `31456290491` returned `AUDIT OK`.
+> `migration=none`; the deploy did not edit `config.php` or change admission. Runtime verification
+> confirmed the deployed containment paths and the healthy house workload in live `pool` mode.
+>
+> Immediate predecessors, now historical: `48a691a14581839ffcf05a59a83187b53c28663c`
+> (pool-readiness prerequisite and bounded `svc_dispatch` terminal receipt; audit `31439998018`) and
+> `32dd300c38b58c0159f4e4d802932830960b9d98` (PR #311 pool-activation readiness; CI
+> `31413859020`, audit `31414066290`, deploy `31414143523`, post-deploy audit `31414501776`). The
+> house-only Stage-A config release happened after those prerequisites and is recorded in
+> `PHASE_7_POOL_ACTIVATION_READINESS.md`; it was not a portal-code deploy. The earlier
+> `90af18f0083855728099b482da1bf34a4d679f93` T-SR release and its full execution evidence remain
+> preserved below as historical evidence.
 >
 > ⚠️ **Two-release record correction made in the same commit (2026-08-10).** This block had gone
 > stale by TWO releases: it still named `1e07075…` as current, skipping the **T-7 predicate-injection
@@ -193,7 +192,7 @@ Frankie, outside the repo), and controlled deployments ran and were verified:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=90af18f0083855728099b482da1bf34a4d679f93`.**
+> **Next `expected_current_sha=2d6a5f7ef0c14638686166893c753f5d27428704`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

@@ -46,12 +46,45 @@ $nowTs = strtotime($now . ' UTC');
 try {
 $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $line): void {
         $tenantFailures = 0;
+        $tenantId = tenant_require();
         $rolloutsSt = tenant_prepare($pdo, "SELECT * FROM patch_rollouts WHERE status='running' AND tenant_id = ?");
-        $rolloutsSt->execute([tenant_require()]);
+        $rolloutsSt->execute([$tenantId]);
         $rollouts = $rolloutsSt->fetchAll();
         $line('running rollouts: ' . count($rollouts));
-        foreach ($rollouts as $ro) {
-            try { patch_rollout_tick($pdo, $ro, $now, $nowTs, $line, $tenantFailures); }
+        foreach ($rollouts as $candidate) {
+            try {
+                // The initial list may be stale. Take the same active-tenant registry lock used by
+                // suspend/close, then lock and re-read the exact running rollout before any target
+                // mutation or job mint. Lifecycle-first refuses this tick; tick-first commits all
+                // of its work before lifecycle expires the jobs, fails targets, and halts rollout.
+                mp_active_tenant_write(
+                    $pdo,
+                    $tenantId,
+                    static function (PDO $transactionPdo) use (
+                        $candidate, $tenantId, $now, $nowTs, $line, &$tenantFailures
+                    ): void {
+                        $lock = tenant_prepare(
+                            $transactionPdo,
+                            "SELECT * FROM patch_rollouts
+                              WHERE id=? AND tenant_id=? AND status='running'
+                              FOR UPDATE",
+                            $tenantId
+                        );
+                        $lock->execute([(int)$candidate['id'], $tenantId]);
+                        $rollout = $lock->fetch();
+                        if (!is_array($rollout)) return;
+                        patch_rollout_tick(
+                            $transactionPdo,
+                            $rollout,
+                            $now,
+                            $nowTs,
+                            $line,
+                            $tenantFailures
+                        );
+                    }
+                );
+            }
+            catch (TenantLifecycleInvalid $e) { throw $e; }
             catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
         }
         if ($tenantFailures > 0) {
@@ -68,9 +101,12 @@ if ($tenantRun['exit_code'] !== 0) {
 }
 $line('done.');
 
-/** Advance one rollout by one tick. */
+/** Advance one locked, currently-running rollout by one tick. */
 function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callable $line, int &$tenantFailures): void
 {
+    if (!$pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('patch rollout tick requires an active-tenant transaction');
+    }
     $roId  = (int)$ro['id'];
     $rings = json_decode((string)$ro['ring_order'], true);
     if (!is_array($rings) || !$rings) { $line("rollout $roId: no ring_order"); return; }
@@ -79,13 +115,13 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $ring = (string)$ro['current_ring'];
     if ($ring === '' || !in_array($ring, $rings, true)) {
         $ring = (string)$rings[0];
-        tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=?', [$ring, $now, $roId, tenant_require()]);
+        tenant_query($pdo, "UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=? AND status='running'", [$ring, $now, $roId, tenant_require()]);
         $ro['ring_started_at'] = $now;
     }
 
     // 1) Enroll this ring's devices as targets (once).
     $existing = [];
-    $st = $pdo->prepare('SELECT agent_id FROM patch_rollout_targets WHERE rollout_id=?');
+    $st = $pdo->prepare('SELECT agent_id FROM patch_rollout_targets WHERE rollout_id=? FOR UPDATE');
     $st->execute([$roId]);
     foreach ($st as $r) $existing[(int)$r['agent_id']] = true;
     foreach (patch_ring_agents($ro, $ring) as $aid) {
@@ -96,7 +132,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     }
 
     // 2) Step every target in the current ring.
-    $ts = $pdo->prepare('SELECT * FROM patch_rollout_targets WHERE rollout_id=? AND ring=?');
+    $ts = $pdo->prepare('SELECT * FROM patch_rollout_targets WHERE rollout_id=? AND ring=? FOR UPDATE');
     $ts->execute([$roId, $ring]);
     foreach ($ts->fetchAll() as $t) {
         try { patch_target_step($pdo, $ro, $t, $nowTs); }
@@ -113,7 +149,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $failPct = $total > 0 ? ($by['failed'] / $total * 100) : 0.0;
 
     if ($total > 0 && $failPct >= (float)$ro['max_failure_pct']) {
-        tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=? AND tenant_id=?", [$roId, tenant_require()]);
+        tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=? AND tenant_id=? AND status='running'", [$roId, tenant_require()]);
         $line("rollout $roId ring '$ring' HALTED: failures {$failPct}% >= {$ro['max_failure_pct']}%");
         return;
     }
@@ -141,10 +177,10 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
                 }
             }
             $next = (string)$rings[$idx + 1];
-            tenant_query($pdo, 'UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=?', [$next, $now, $roId, tenant_require()]);
+            tenant_query($pdo, "UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=? AND status='running'", [$next, $now, $roId, tenant_require()]);
             $line("rollout $roId: ring '$ring' done ({$by['verified']} ok / {$by['failed']} failed) → advance to '$next'");
         } else {
-            tenant_query($pdo, "UPDATE patch_rollouts SET status='completed' WHERE id=? AND tenant_id=?", [$roId, tenant_require()]);
+            tenant_query($pdo, "UPDATE patch_rollouts SET status='completed' WHERE id=? AND tenant_id=? AND status='running'", [$roId, tenant_require()]);
             $line("rollout $roId COMPLETED (last ring '$ring')");
         }
     }
@@ -163,7 +199,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
         $kbs  = array_slice(patch_auto_approve_kbs($aid), 0, 100);   // WU track
         $apps = array_slice(winget_auto_upgrade_ids($aid), 0, 100);  // winget track (opt-in per policy)
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
-            $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=?")->execute([$tid]);
+            $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
             return;
         }
         $kbPayload  = implode(',', $kbs);
@@ -175,7 +211,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
         if ($apps) {
             $wingetJob = mp_job_insert($pdo, $aid, null, 'winget_install', $appPayload);
         }
-        $pdo->prepare("UPDATE patch_rollout_targets SET state='installing', install_job_id=?, winget_job_id=?, kb_list=?, app_list=?, attempts=attempts+1 WHERE id=?")
+        $pdo->prepare("UPDATE patch_rollout_targets SET state='installing', install_job_id=?, winget_job_id=?, kb_list=?, app_list=?, attempts=attempts+1 WHERE id=? AND state='pending'")
             ->execute([$installJob, $wingetJob, $kbPayload, $appPayload, $tid]);
         return;
     }
@@ -193,8 +229,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             if ($job['status'] === 'expired') { $err = mb_substr($label . ': job expired', 0, 255); break; }
             if ($job['status'] !== 'done') $allDone = false;
         }
-        if ($err !== null) { $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=?")->execute([$err, $tid]); return; }
-        if ($allDone) $pdo->prepare("UPDATE patch_rollout_targets SET state='installed' WHERE id=?")->execute([$tid]);
+        if ($err !== null) { $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='installing'")->execute([$err, $tid]); return; }
+        if ($allDone) $pdo->prepare("UPDATE patch_rollout_targets SET state='installed' WHERE id=? AND state='installing'")->execute([$tid]);
         return;   // queued/running → wait
     }
 
@@ -220,12 +256,12 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $fresh = $scanTs !== null && $wu !== null && $wu['start'] !== null && $scanTs > $wu['start'];
             if (!$fresh) {
                 if ($wu !== null && $wu['done'] !== null && ($nowTs - $wu['done']) >= $SIX_HOURS) {
-                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=?")->execute([$tid]);
+                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=? AND state='installed'")->execute([$tid]);
                 }
                 return;   // keep waiting (bounded by the 6h-after-completion check above)
             }
             if (array_intersect($kbList, patch_auto_approve_kbs($aid))) {
-                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=?")->execute([$tid]);
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=? AND state='installed'")->execute([$tid]);
                 return;
             }
         }
@@ -237,12 +273,12 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $fresh  = $scanTs !== null && $app !== null && $app['start'] !== null && $scanTs > $app['start'];
             if (!$fresh) {
                 if ($app !== null && $app['done'] !== null && ($nowTs - $app['done']) >= $SIX_HOURS) {
-                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=?")->execute([$tid]);
+                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=? AND state='installed'")->execute([$tid]);
                 }
                 return;
             }
             if (array_intersect($appList, winget_auto_upgrade_ids($aid))) {
-                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=?")->execute([$tid]);
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=? AND state='installed'")->execute([$tid]);
                 return;
             }
         }
@@ -261,12 +297,13 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $canBoot     = ($policy === 'force') || rollout_in_window($pdo, $ro, $aid, $nowTs);
             if ($graceOk && $canBoot && rollout_online($pdo, $aid, $nowTs)) {
                 $rebootJob = mp_job_insert($pdo, $aid, null, 'restart', '');
-                $pdo->prepare('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?')->execute([$rebootJob, $tid]);
+                $pdo->prepare("UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=? AND state='installed' AND (reboot_job_id IS NULL OR reboot_job_id=0)")
+                    ->execute([$rebootJob, $tid]);
             }
             return;   // wait for grace / window / reboot to clear reboot_pending
         }
         if ($needBoot && (int)$t['reboot_job_id'] !== 0) return;   // reboot issued; waiting for the box to come back
-        $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=?")->execute([$tid]);
+        $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='installed'")->execute([$tid]);
     }
 }
 

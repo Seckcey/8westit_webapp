@@ -132,18 +132,29 @@ test('both outbox stamps are LINEAGE-derived and refuse on missing lineage', () 
   assert.match(enq, /SELECT ag\.tenant_id FROM alerts a JOIN agents ag ON ag\.id = a\.agent_id WHERE a\.id = \?/,
     'alert_enqueue must derive from the alert\'s device (agents.tenant_id)');
   assert.match(enq, /throw new TenantScopeMissing/, 'no lineage must refuse, not default');
-  assert.match(enq, /tenant_prepare\(\$pdo,\s*\n?\s*"INSERT INTO alert_deliveries \(tenant_id,/,
-    'the delivery INSERT must go through the seam, stamped first');
-  assert.ok(!/tenant_require\(\)/.test(enq),
-    'alert_enqueue must NOT use the bound/session tenant — cron paths make that the wrong device\'s visitor');
+  assert.match(enq, /\$boundTenantId\s*=\s*tenant_require\(\)/,
+    'alert_enqueue must capture the admitted tenant scope');
+  assert.match(enq, /\$tenantId\s*!==\s*\$boundTenantId/,
+    'lineage must agree with the admitted scope before and after the lifecycle lock');
+  assert.match(enq, /mp_active_tenant_write\(\$pdo,\s*\$tenantId/,
+    'enqueue must serialize with suspend and close');
+  assert.match(enq, /tenant_prepare\(\$transactionPdo,\s*\n?\s*"INSERT INTO alert_deliveries \(tenant_id,/,
+    'the delivery INSERT must go through the locked seam, stamped first');
 
   const svc = stripPhpComments(readN('portal/lib/svc_notify.php'));
   assert.match(svc, /ag\.tenant_id/, 'svc_alert_join_row must project the device owner');
   const notify = svc.slice(svc.indexOf('function svc_notify_alert_event'), svc.indexOf('function svc_alert_join_row'));
   assert.match(notify, /throw new TenantScopeMissing/, 'no lineage must refuse, not default');
-  assert.match(notify, /tenant_query\(\$pdo,\s*\n?\s*'INSERT INTO svc_outbox \(tenant_id,/,
-    'the outbox INSERT must go through the seam, stamped first');
-  assert.ok(!/tenant_require\(\)/.test(notify), 'svc_notify must NOT use the bound/session tenant');
+  assert.match(notify, /\$boundTenantId\s*=\s*tenant_require\(\)/,
+    'svc enqueue must capture the admitted tenant scope');
+  assert.match(notify, /\$tenantId\s*!==\s*\$boundTenantId/,
+    'svc lineage must agree with the admitted scope before and after the lifecycle lock');
+  assert.match(notify, /mp_active_tenant_write\(\$pdo,\s*\$tenantId/,
+    'svc enqueue must serialize with suspend and close');
+  assert.match(notify, /\$lockedRow\s*=\s*svc_alert_join_row\(\$transactionPdo,\s*\$alertId\)/,
+    'svc enqueue must re-read lineage after taking the lifecycle lock');
+  assert.match(notify, /tenant_query\(\$transactionPdo,\s*\n?\s*'INSERT INTO svc_outbox \(tenant_id,/,
+    'the outbox INSERT must go through the locked seam, stamped first');
 });
 
 test('the portal passes DEVICE lineage (never the session) to the RT backend', () => {

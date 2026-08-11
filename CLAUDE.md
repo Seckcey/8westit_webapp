@@ -207,9 +207,9 @@ and `agent-template-lite.msi`.
   boundary inside tenant 1. `pool` is the implemented multi-MSP mode: each technician belongs to one
   tenant and every read/write must carry that tenant boundary; Milepost still has no customer login.
   Never add client-only filtering as a substitute for tenant isolation.
-- **Pool activation is a separate release, not a code-deploy side effect.** Stage A activates `pool`
-  with house data only; Stage B admits the first specifically approved client only after its two NO-GO
-  blockers close through the default-off, exact-slug `tenancy.admission` gate. Once that gate is opened,
+- **Pool activation is a separate release, not a code-deploy side effect.** Stage A activated `pool`
+  with house data only; Stage B admits the first specifically approved client only after the lifecycle
+  release is deployed and verified, through the default-off, exact-slug `tenancy.admission` gate. Once that gate is opened,
   reverting to `single` is forbidden even if no new row is yet visible. Follow
   [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md); never infer
   activation authority from green CI, deployed tenancy code, the Authenticode gate, or a prior client.
@@ -404,22 +404,24 @@ deferred. Requirements, the ruling in full, and what it does *not* authorize:
   ruling above. Token logic lives only in `portal/lib/installer_delivery.php`. See
   [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
 
-## Phase 7 pool activation — engineering-ready, not live
+## Phase 7 pool activation — Stage A live, Stage B controlled
 
-Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, lifecycle surface, explicit SQL
-predicates and T-SR remediation are deployed, and the disposable two-tenant drill is GO. **Production still
-runs one tenant in `tenancy.mode = 'single'`.** No code deploy, green CI run or open Authenticode gate flips
-that setting. Pool activation is a separately approved production config release governed by
+Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, explicit SQL predicates and T-SR
+remediation are deployed, and production now runs in `tenancy.mode = 'pool'`. Stage A completed with the
+house tenant only; tenant admission remains mechanically default-off and exact-slug. The current production
+baseline includes the session/suspension and per-tenant cron/metrics containment release at `2d6a5f7`.
+The activation and admission contract is governed by
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
-- **Stage A is house-only activation.** Flip and accept pool mode while no non-house data exists. A config
-  rollback to `single` is permitted only while tenant admission has never opened, the live invariant
-  remains exactly one tenant, and every tenant-owned row/device resolves to tenant 1.
-- **Stage B is the first named client. It is NO-GO until two gaps close.** Frankie must decide whether the
-  T-0 house-client reclaim ruling is implemented or explicitly superseded by T-6's current
-  close-with-RESTRICT behavior; and per-tenant cron failure isolation must prevent one tenant-local fault
-  from starving later tenants. The Authenticode gate independently requires Frankie to approve that exact
-  client. Approval for one client grants nothing for another.
+- **Stage A is complete.** Pool mode is live with the house tenant. The historical rollback-to-`single`
+  permission ended when the one-shot admission boundary opened or any non-house ownership appeared.
+- **Stage B is one specifically approved MSP.** Before that MSP is operational, the current atomic lifecycle
+  release must be deployed and execution-verified. It implements T-0's reserved-house-client reclaim ruling;
+  the cron/metrics containment prerequisite is already live. The Authenticode gate independently requires
+  Frankie to approve that exact client. Approval for one client grants nothing for another.
+- **Automatic provisioning and the customer onboarding wizard remain default-off.** They require their own
+  durable, idempotent provisioning pipeline and pilot evidence; neither is implied by pool mode or a Stage-B
+  approval.
 - **After any non-house tenant data exists, reverting to `single` is forbidden.** Single mode deliberately
   treats every device as tenant 1 for legacy compatibility, tolerates claim-less service traffic and ignores
   tenant suspension on that channel. Recovery must keep `pool` and fail closed or restore known pool-safe

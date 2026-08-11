@@ -41,9 +41,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // Resolve client (existing or new).
         $clientId = ($_POST['client_id'] ?? '') !== '' ? (int)$_POST['client_id'] : null;
         $newClient = trim((string)($_POST['new_client'] ?? ''));
-        if ($newClient !== '') {
+        $reservedClient = $newClient !== ''
+            && mp_house_reclaim_client_name_reserved(tenant_require(), $newClient);
+        $tenantWriteRefused = false;
+        if ($newClient !== '' && !$reservedClient) {
             try {
-                tenant_prepare(db(), 'INSERT INTO clients (tenant_id, name) VALUES (?,?)')->execute([tenant_require(), $newClient]);
+                mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($newClient): void {
+                    tenant_prepare($pdo, 'INSERT INTO clients (tenant_id, name) VALUES (?,?)')
+                        ->execute([tenant_require(), $newClient]);
+                });
                 $clientId = (int)db()->lastInsertId();
             } catch (PDOException $e) {
                 // Name exists — reuse it (within this tenant only; another MSP's identically-named
@@ -51,6 +57,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $s = tenant_prepare(db(), 'SELECT id FROM clients WHERE name = ? AND tenant_id = ?');
                 $s->execute([$newClient, tenant_require()]);
                 $clientId = (int)$s->fetchColumn();
+            } catch (Throwable $e) {
+                $tenantWriteRefused = true;
+                $clientId = null;
             }
         }
         // OWNERSHIP, not existence: client_id can arrive straight from the form. A client belonging
@@ -59,11 +68,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // finding #3).
         $ownOk = false;
         if ($clientId) {
-            $own = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+            $own = tenant_prepare(db(), 'SELECT id, tenant_id, name, notes FROM clients WHERE id = ? AND tenant_id = ?');
             $own->execute([$clientId, tenant_require()]);
-            $ownOk = (bool)$own->fetch();
+            $ownedClient = $own->fetch();
+            $ownOk = is_array($ownedClient) && !mp_house_reclaim_client_row_reserved($ownedClient);
         }
-        if (!$ownOk) {
+        if ($tenantWriteRefused) {
+            $_SESSION['mp_flash'] = ['err', 'Client creation was refused because the tenant is no longer active.'];
+        } elseif ($reservedClient || (isset($ownedClient) && is_array($ownedClient) && mp_house_reclaim_client_row_reserved($ownedClient))) {
+            $_SESSION['mp_flash'] = ['err', 'The reserved reclaim client cannot issue enrollment keys.'];
+        } elseif (!$ownOk) {
             $_SESSION['mp_flash'] = ['err', 'Pick an existing client or enter a new client name.'];
         } else {
             $site   = mb_substr(trim((string)($_POST['site'] ?? '')), 0, 128);
@@ -74,19 +88,41 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $expires = $expDays > 0 ? gmdate('Y-m-d H:i:s', time() + $expDays * 86400) : null;
             $label  = $site !== '' ? $site : 'Deployment';
             $key    = bin2hex(random_bytes(32));
-
-            db()->prepare(
-                'INSERT INTO enrollment_keys
-                   (client_id, label, site, name_prefix, tags, bundle_rustdesk, expires_at, key_value)
-                 VALUES (?,?,?,?,?,?,?,?)'
-            )->execute([$clientId, $label, $site, $prefix, $tags, $bundle, $expires, $key]);
-            // Capture the enrollment_keys id BEFORE audit() — audit() INSERTs into audit_log on the same
-            // PDO connection, which would otherwise move lastInsertId() to the audit row.
-            $newId = (int)db()->lastInsertId();
-            audit((int)$user['id'], null, 'deploy_create', "client=$clientId site=$site bundle=$bundle");
-            // Stash the new key id (not the value) so the post-redirect GET can re-fetch it for the ready card.
-            $_SESSION['mp_deploy_newkey'] = $newId;
-            $_SESSION['mp_flash'] = ['ok', 'Deployment created. Share the link or QR below.'];
+            try {
+                $newId = mp_active_tenant_write(
+                    db(),
+                    tenant_require(),
+                    static function (PDO $pdo) use ($clientId, $label, $site, $prefix, $tags, $bundle, $expires, $key, $user): int {
+                        $client = tenant_prepare(
+                            $pdo,
+                            'SELECT id, tenant_id, name, notes FROM clients
+                              WHERE id = ? AND tenant_id = ? FOR UPDATE',
+                            tenant_require()
+                        );
+                        $client->execute([$clientId, tenant_require()]);
+                        $row = $client->fetch();
+                        if (!is_array($row) || mp_house_reclaim_client_row_reserved($row)) {
+                            throw new TenantLifecycleInvalid('client cannot issue enrollment keys');
+                        }
+                        $insert = $pdo->prepare(
+                            'INSERT INTO enrollment_keys
+                               (client_id, label, site, name_prefix, tags, bundle_rustdesk, expires_at, key_value)
+                             VALUES (?,?,?,?,?,?,?,?)'
+                        );
+                        $insert->execute([$clientId, $label, $site, $prefix, $tags, $bundle, $expires, $key]);
+                        // Capture before audit(), which inserts on this same transaction connection.
+                        $keyId = (int)$pdo->lastInsertId();
+                        if ($keyId <= 0) throw new RuntimeException('deployment key insert produced no id');
+                        audit((int)$user['id'], null, 'deploy_create', "client=$clientId site=$site bundle=$bundle");
+                        return $keyId;
+                    }
+                );
+                // Stash the row id, never the key value, for the post-redirect ready card.
+                $_SESSION['mp_deploy_newkey'] = $newId;
+                $_SESSION['mp_flash'] = ['ok', 'Deployment created. Share the link or QR below.'];
+            } catch (Throwable $e) {
+                $_SESSION['mp_flash'] = ['err', 'Deployment creation was refused because the tenant or client is no longer active.'];
+            }
         }
     } elseif ($action === 'toggle') {
         // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
@@ -97,13 +133,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $to  = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
         $kid = (int)($_POST['id'] ?? 0);
         if ($to === 1) {
-            tenant_prepare(db(), 'UPDATE enrollment_keys k JOIN clients c ON c.id = k.client_id AND c.tenant_id = ? SET k.is_active = 1 WHERE k.id = ?')
-                ->execute([tenant_require(), $kid]);
+            try {
+                mp_enrollment_key_activate_atomic(db(), tenant_require(), $kid);
+                $_SESSION['mp_flash'] = ['ok', 'Updated.'];
+            } catch (Throwable $e) {
+                $_SESSION['mp_flash'] = ['err', 'Key activation was refused because the tenant or client is no longer active.'];
+            }
         } else {
             tenant_prepare(db(), 'UPDATE enrollment_keys k LEFT JOIN clients c ON c.id = k.client_id SET k.is_active = 0 WHERE k.id = ? AND (c.tenant_id = ? OR k.client_id IS NULL)')
                 ->execute([$kid, tenant_require()]);
+            $_SESSION['mp_flash'] = ['ok', 'Updated.'];
         }
-        $_SESSION['mp_flash'] = ['ok', 'Updated.'];
     }
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
     header('Location: deploy.php');
