@@ -23,7 +23,8 @@ test('the activation runbook records completed Stage A and keeps Stage B control
   assert.match(RUNBOOK, /Stage A is complete and production runs\s+`tenancy\.mode = 'pool'`/);
   assert.match(RUNBOOK, /Stage A — house-only pool activation \(complete\)/);
   assert.match(RUNBOOK, /Stage B — controlled first-client admission/);
-  assert.match(RUNBOOK, /lifecycle release itself must be deployed and execution-verified/i);
+  assert.match(RUNBOOK, /lifecycle release is deployed at `55d6575987c6e36871aa7e82bc0709cee709331f`/i);
+  assert.match(RUNBOOK, /post-deploy audit `31460737023`/i);
   assert.match(RUNBOOK, /From the moment (?:its one-shot admission gate|that gate) is opened,\s+rollback to `single` is forbidden/);
   assert.match(RUNBOOK, /tenancy\.admission\.enabled/);
   assert.match(RUNBOOK, /tenant_admission_events/);
@@ -35,12 +36,14 @@ test('the activation runbook records completed Stage A and keeps Stage B control
   assert.match(RUNBOOK, /T-2 and T-6 appliers' read-only `introspect` commands/);
 });
 
-test('current authority records the live pool, lifecycle release gate, and irreversible boundary', () => {
+test('current authority records the live pool and lifecycle, remaining Stage-B gate, and irreversible boundary', () => {
   for (const [name, doc] of [['NEXT.md', NEXT], ['CLAUDE.md', CLAUDE], ['roadmap', ROADMAP]]) {
     assert.match(doc, /(Stage A[^\n]{0,120}(complete|live)|POOL LIVE)/i,
       `${name} must record completed house-only pool activation`);
-    assert.match(doc, /lifecycle\s+(release|slice)[\s\S]{0,500}(deploy|execution)/i,
-      `${name} must retain deployment verification as the first-client lifecycle gate`);
+    assert.match(doc, /55d6575987c6e36871aa7e82bc0709cee709331f/,
+      `${name} must record the current lifecycle production SHA`);
+    assert.match(doc, /31460685148[\s\S]{0,220}31460737023/,
+      `${name} must record protected lifecycle deploy and post-audit evidence`);
     assert.match(doc, /(2d6a5f7[\s\S]{0,300}(cron|metrics|containment)|(cron|metrics|containment)[\s\S]{0,300}2d6a5f7)/i,
       `${name} must record the deployed cron and metrics containment release`);
     assert.match(doc, /(Stage B|named MSP)[\s\S]{0,420}(exact|specifically|named)[- ]?(slug|client|MSP)/i,

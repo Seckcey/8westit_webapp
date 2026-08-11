@@ -7,7 +7,8 @@
  *
  *   1. every hermetic migration scenario passes (package build/verify, extraction allow-list, manifest
  *      validation, backup-defaults, apply+verify, receipt, idempotent retry, failed-backup abort,
- *      checksum-mismatch refusal, unexpected-existing-table refusal, no credential leak);
+ *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
+ *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
  *   3. the mechanism is a FIXED seven-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
@@ -77,6 +78,11 @@ const SCENARIOS = [
   'already_applied_retry',
   'apply_verify_fail',
   'no_credential_leak',
+  'provision_apply_success',
+  'provision_receipt_gap_recovery',
+  'provision_missing_intent_refuses',
+  'provision_tampered_backup_refuses',
+  'provision_drift_refuses',
   'p4a8_audit',
   'p4a8_apply_success',
   'p4a8_requires_4a4_table',
@@ -371,6 +377,25 @@ test('the tenant provisioning applier and its real-schema fixture suite pass', (
   }
 });
 
+test('tenant provisioning DDL receipt-gap recovery is narrow and evidence-bound', () => {
+  assert.match(REMOTE, /MIG_ID\" == \"\$MPM_ID_TENANT_PROVISION\"[\s\S]*PRE_SCHEMA_OK\" == \"true\"[\s\S]*PRE_ROWS\" == \"0\"/,
+    'only an exact empty tenant-provisioning table may enter recovery');
+  assert.match(REMOTE, /\"kind\":\"milepost-migration-intent\"|\"kind\": \"milepost-migration-intent\"/,
+    'a fresh protected apply must leave a bounded pre-DDL recovery intent');
+  assert.match(REMOTE, /\"verification\": \"backup_verified\"/,
+    'the recovery intent must record that its logical backup was verified');
+  assert.match(REMOTE, /find_verified_tenant_provision_intent/,
+    'recovery must use the dedicated verifier, not generic existing-table adoption');
+  assert.match(REMOTE, /hash_file\(\"sha256\",\$path\)[\s\S]*hash_equals\(\$sha,\$actual\)/,
+    'the preserved backup must be re-hashed before recovery');
+  assert.match(REMOTE, /basename\(\$intent\)[\s\S]*milepost-migration-intent-[\s\S]*\$ts[\s\S]*\$argv\[5\][\s\S]*milepost-dbbackup-[\s\S]*\$ts[\s\S]*\$argv\[5\]/,
+    'intent and backup filenames must bind to their recorded timestamp and exact target commit');
+  assert.match(REMOTE, /MIGRATION RECOVERED:[\s\S]*pre-DDL intent[\s\S]*original logical backup verified/,
+    'the bounded recovery outcome must be explicit');
+  assert.doesNotMatch(REMOTE, /MPM_ID_PHASE4A4[\s\S]{0,180}find_verified_tenant_provision_intent/,
+    'the new proactive recovery must not loosen the frozen 4A.4 adoption rule');
+});
+
 test('the T-2 tenancy fixture tests pass (no canned truth)', (t) => {
   // Same rationale as the 6.1c block below: the scenario runner's canned JSON can never exercise the
   // REAL pure functions — the splitter, the clause classifier, the skip/run/mixed decision, and the
@@ -502,8 +527,11 @@ test('the applier writes receipts/backups OUTSIDE the application root via MP_BA
   // application root, which contains the served DocumentRoot). The DocumentRoot must be <app-root>/public.
   assert.match(REMOTE, /mp_validate_ec2_roots "\$MP_PORTAL_ROOT" "\$MP_DOCROOT"[^\n]*"\$MP_BACKUP_ROOT" "\$MP_LOCK_FILE"/,
     'remote_migrate must enforce EC2 containment via mp_validate_ec2_roots (backups/lock outside the app root)');
-  assert.match(REMOTE, /RECEIPT_FILE="\$MP_BACKUP_ROOT\/milepost-migration-receipt-/, 'receipt lives under MP_BACKUP_ROOT');
+  assert.match(REMOTE, /receipt_file="\$MP_BACKUP_ROOT\/milepost-migration-receipt-/,
+    'receipt lives under MP_BACKUP_ROOT');
   assert.match(REMOTE, /BACKUP_FILE="\$MP_BACKUP_ROOT\/milepost-dbbackup-/, 'backup lives under MP_BACKUP_ROOT');
+  assert.match(REMOTE, /INTENT_FILE="\$MP_BACKUP_ROOT\/milepost-migration-intent-/,
+    'the bounded pre-DDL recovery intent lives under MP_BACKUP_ROOT');
   // The receipt carries no secret/SQL/connection fields.
   const receiptBlock = REMOTE.slice(REMOTE.indexOf('"kind": "milepost-migration-receipt"'));
   for (const bad of [/pass/i, /connection/i, /dsn/i, /host=/i, /\bsql\b/i]) {

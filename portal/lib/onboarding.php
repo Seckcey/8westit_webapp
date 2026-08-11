@@ -44,13 +44,17 @@ function mp_onboarding_snapshot(PDO $pdo, int $tenantId): array
     );
     $deploymentCreated = (int)$deployments->fetchColumn() > 0;
 
-    // `agents` carries a direct tenant stamp but is intentionally outside tenant_scoped_tables();
-    // bind its explicit owner here and pin that predicate in the repository guard.
+    // `agents` carries a direct tenant stamp but is intentionally outside tenant_scoped_tables().
+    // A lifecycle reclaim moves a suspended MSP's computer to the house tenant while preserving its
+    // original owner. Count that exact house-held provenance so a completed checklist stays complete
+    // after suspension/reactivation, without allowing another external tenant's agent to advance it.
     $agents = $pdo->prepare(
         'SELECT COUNT(*) FROM agents a
-          WHERE a.tenant_id = ? AND a.last_seen_at IS NOT NULL'
+          WHERE (a.tenant_id = ? OR (a.tenant_id = ? AND a.origin_tenant_id = ?))
+            AND a.last_seen_at IS NOT NULL'
     );
-    if (!$agents instanceof PDOStatement || $agents->execute([$tenantId]) !== true) {
+    if (!$agents instanceof PDOStatement
+        || $agents->execute([$tenantId, MP_SINGLE_TENANT_ID, $tenantId]) !== true) {
         throw new RuntimeException('onboarding agent check failed');
     }
     $agentSeen = (int)$agents->fetchColumn() > 0;

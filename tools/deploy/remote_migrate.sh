@@ -71,10 +71,12 @@ STAGING="$(mktemp -d)"
 LOCK_HELD=0
 LOCK_TOKEN=""
 DEFAULTS_FILE=""
+INTENT_TMP=""
 # shellcheck disable=SC2329  # invoked indirectly via the EXIT/INT/TERM trap below
 cleanup() {
   local rc=$?
   if [[ -n "$DEFAULTS_FILE" && -f "$DEFAULTS_FILE" ]]; then rm -f "$DEFAULTS_FILE" 2>/dev/null || true; fi
+  if [[ -n "$INTENT_TMP" && -f "$INTENT_TMP" ]]; then rm -f "$INTENT_TMP" 2>/dev/null || true; fi
   rm -rf "$STAGING" 2>/dev/null || true
   if [[ "$LOCK_HELD" == "1" ]]; then mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"; fi
   return "$rc"
@@ -182,6 +184,84 @@ find_matching_receipt() {
   return 1
 }
 
+# Write the bounded success receipt atomically. The same function closes both the normal apply path and
+# the tenant-provisioning DDL/receipt recovery path, so their evidence cannot drift.
+write_migration_receipt() { # <timestamp> <backup-basename> <backup-sha256>
+  local receipt_ts="${1:?receipt timestamp required}" backup_base="${2:?backup basename required}"
+  local backup_sha="${3:?backup sha required}" receipt_file receipt_tmp
+  [[ "$receipt_ts" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || mp_die "receipt timestamp is invalid: refused"
+  [[ "$backup_base" =~ ^milepost-dbbackup-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{40}\.sql$ ]] \
+    || mp_die "receipt backup identity is invalid: refused"
+  [[ "$backup_sha" =~ ^[0-9a-f]{64}$ ]] || mp_die "receipt backup checksum is invalid: refused"
+
+  receipt_file="$MP_BACKUP_ROOT/milepost-migration-receipt-$receipt_ts-$TARGET_SHA.json"
+  receipt_tmp="$receipt_file.tmp.$$"
+  umask 077
+  cat > "$receipt_tmp" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "$MIG_ID",
+  "table": "$TABLE",
+  "checksum": "$(mpm_field "$MIG_ID" exec_sha256)",
+  "targetSha": "$TARGET_SHA",
+  "appliedAtUtc": "$receipt_ts",
+  "backupFile": "$backup_base",
+  "backupSha256": "$backup_sha",
+  "verification": "ok"
+}
+JSON
+  chmod 0600 "$receipt_tmp" 2>/dev/null || true
+  mv -f -- "$receipt_tmp" "$receipt_file" || mp_die "could not finalize the migration receipt"
+  printf '%s\n' "$receipt_file"
+}
+
+# A tenant_provision_requests CREATE TABLE auto-commits in MySQL. To make the narrow crash window between
+# that commit and the final receipt safely resumable, a fresh apply writes one recovery intent only AFTER
+# its logical backup is verified and BEFORE it executes DDL. A retry may adopt only an exact EMPTY table
+# when this exact target/checksum intent and its original backup still verify byte-for-byte.
+find_verified_tenant_provision_intent() {
+  local f fields id sha i
+  local intents=("$MP_BACKUP_ROOT"/milepost-migration-intent-*.json)
+  id="$MIG_ID"; sha="$(mpm_field "$MIG_ID" exec_sha256)"
+  # A retry that died before DDL can leave an older valid intent. Walk newest-first so a later attempt's
+  # backup is the one bound into the receipt if that later attempt is what created the table.
+  for (( i=${#intents[@]}-1; i>=0; i-- )); do
+    f="${intents[$i]}"
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    # Values are arguments, not PHP source. The JSON key set is closed; the backup basename is constrained
+    # before it is joined to the already-validated backup root; the file must be regular, non-symlinked,
+    # non-empty, size-identical, and SHA-256-identical to the pre-DDL evidence.
+    # shellcheck disable=SC2016
+    if fields="$("$MP_PHP" -r '
+        $intent=$argv[1]; $intentSize=filesize($intent);
+        if (!is_int($intentSize) || $intentSize<2 || $intentSize>4096) exit(1);
+        $raw=file_get_contents($intent); if (!is_string($raw) || strlen($raw)!==$intentSize) exit(1);
+        $j=json_decode($raw,true);
+        $keys=["kind","schemaVersion","migrationId","table","checksum","targetSha","preparedAtUtc","backupFile","backupSha256","backupSizeBytes","verification"];
+        if (!is_array($j)) exit(1); $got=array_keys($j); sort($got); sort($keys); if ($got!==$keys) exit(1);
+        if ($j["kind"]!=="milepost-migration-intent" || $j["schemaVersion"]!=="1.0.0"
+            || $j["migrationId"]!==$argv[2] || $j["table"]!==$argv[3]
+            || $j["checksum"]!==$argv[4] || $j["targetSha"]!==$argv[5]
+            || $j["verification"]!=="backup_verified") exit(1);
+        $ts=$j["preparedAtUtc"]; $base=$j["backupFile"]; $sha=$j["backupSha256"]; $size=$j["backupSizeBytes"];
+        if (!is_string($ts) || preg_match("/^[0-9]{8}T[0-9]{6}Z$/D",$ts)!==1
+            || !is_string($base) || preg_match("/^milepost-dbbackup-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{40}\.sql$/D",$base)!==1
+            || !is_string($sha) || preg_match("/^[0-9a-f]{64}$/D",$sha)!==1
+            || !is_int($size) || $size<=0) exit(1);
+        if (basename($intent)!=="milepost-migration-intent-".$ts."-".$argv[5].".json"
+            || $base!=="milepost-dbbackup-".$ts."-".$argv[5].".sql") exit(1);
+        $path=rtrim($argv[6],"/\\").DIRECTORY_SEPARATOR.$base;
+        if (!is_file($path) || is_link($path) || filesize($path)!==$size) exit(1);
+        $actual=hash_file("sha256",$path); if (!is_string($actual) || !hash_equals($sha,$actual)) exit(1);
+        echo $base,"\t",$sha,"\t",$ts;
+      ' "$f" "$id" "$TABLE" "$sha" "$TARGET_SHA" "$MP_BACKUP_ROOT" 2>/dev/null)"; then
+      printf '%s\n' "$fields"
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   # 4A.8 widens the EXISTING 4A.4 table's ENUM. The table must exist; rows are legitimate and preserved.
   if [[ "$PRE_EXISTS" != "true" ]]; then
@@ -247,6 +327,25 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
   if [[ "$PRE_EXISTS" == "true" ]]; then
     mp_log "NOTE: $TABLE already exists but the full post-migration state is not yet exact — resuming the pinned migration (already-exact statements are skipped)."
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
+  if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
+    mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
+    mp_log "  receipt: $(basename "$RECEIPT")"
+    exit 0
+  fi
+  if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] \
+      && INTENT_FIELDS="$(find_verified_tenant_provision_intent)"; then
+    IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+    RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+    RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+      || mp_die "could not write the recovered migration receipt"
+    mp_log "MIGRATION RECOVERED: $TABLE is exact and empty; the pre-DDL intent and original logical backup verified byte-for-byte."
+    mp_log "  prepared: $RECOVERY_PREPARED_AT"
+    mp_log "  backup  : $RECOVERY_BACKUP_BASE"
+    mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+    exit 0
+  fi
+  mp_die "REFUSED: table $TABLE already exists without an exact empty schema plus matching receipt or verified pre-DDL recovery intent — manual review required"
 elif [[ "$PRE_EXISTS" == "true" ]]; then
   # 4A.4: idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
@@ -283,6 +382,34 @@ BACKUP_SIZE="$(wc -c < "$BACKUP_FILE" | tr -d ' ')"
 BACKUP_SHA="$(mp_sha256 "$BACKUP_FILE")"
 mp_log "verified logical backup: $(basename "$BACKUP_FILE") (${BACKUP_SIZE}B, sha256 ${BACKUP_SHA})"
 
+# Only this new one-table migration gets the proactive recovery marker. Existing catalog entries retain
+# their frozen recovery rules. The marker is evidence, not authority by itself: recovery also re-runs the
+# applier's exact live-schema introspection and requires zero rows.
+if [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
+  INTENT_FILE="$MP_BACKUP_ROOT/milepost-migration-intent-$TS-$TARGET_SHA.json"
+  INTENT_TMP="$INTENT_FILE.tmp.$$"
+  umask 077
+  cat > "$INTENT_TMP" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "$MIG_ID",
+  "table": "$TABLE",
+  "checksum": "$(mpm_field "$MIG_ID" exec_sha256)",
+  "targetSha": "$TARGET_SHA",
+  "preparedAtUtc": "$TS",
+  "backupFile": "$(basename "$BACKUP_FILE")",
+  "backupSha256": "$BACKUP_SHA",
+  "backupSizeBytes": $BACKUP_SIZE,
+  "verification": "backup_verified"
+}
+JSON
+  chmod 0600 "$INTENT_TMP" 2>/dev/null || true
+  mv -f -- "$INTENT_TMP" "$INTENT_FILE" || mp_die "could not finalize the pre-DDL recovery intent"
+  INTENT_TMP=""
+  mp_log "prepared bounded pre-DDL recovery intent: $(basename "$INTENT_FILE")"
+fi
+
 # ── Apply the pinned additive DDL, then verify the resulting schema is exact + empty. ────────────────────
 APPLY_JSON="$("$MP_PHP" "$APPLIER" apply --portal-root "$CONFIG_PORTAL" --migration-file "$PAYLOAD")" \
   || mp_die "migration apply failed — the verified backup is preserved at $(basename "$BACKUP_FILE")"
@@ -299,22 +426,8 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
 fi
 
 # ── Bounded receipt OUTSIDE the application root. No credentials, connection string, SQL body, or config. ─
-RECEIPT_FILE="$MP_BACKUP_ROOT/milepost-migration-receipt-$TS-$TARGET_SHA.json"
-umask 077
-cat > "$RECEIPT_FILE" <<JSON
-{
-  "kind": "milepost-migration-receipt",
-  "migrationId": "$MIG_ID",
-  "table": "$TABLE",
-  "checksum": "$(mpm_field "$MIG_ID" exec_sha256)",
-  "targetSha": "$TARGET_SHA",
-  "appliedAtUtc": "$TS",
-  "backupFile": "$(basename "$BACKUP_FILE")",
-  "backupSha256": "$BACKUP_SHA",
-  "verification": "ok"
-}
-JSON
-chmod 0600 "$RECEIPT_FILE" 2>/dev/null || true
+RECEIPT_FILE="$(write_migration_receipt "$TS" "$(basename "$BACKUP_FILE")" "$BACKUP_SHA")" \
+  || mp_die "could not write the migration receipt"
 
 if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE subject_type widened with 'assistant' (schema verified exact; ${apply_rows:-0} existing rows preserved)."

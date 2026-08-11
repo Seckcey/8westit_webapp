@@ -36,7 +36,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('CREATE TABLE tenant_provision_requests (correlation_id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL UNIQUE)');
     $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT)');
     $pdo->exec('CREATE TABLE enrollment_keys (id INTEGER PRIMARY KEY, client_id INTEGER)');
-    $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, is_archived INTEGER NOT NULL DEFAULT 0, last_seen_at TEXT NULL)');
+    $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, origin_tenant_id INTEGER NULL, is_archived INTEGER NOT NULL DEFAULT 0, last_seen_at TEXT NULL)');
     $pdo->exec("INSERT INTO tenant_provision_requests VALUES ('auto-2',2)");
 
     onboard_check('house tenant is never sent through automatic onboarding', !mp_onboarding_snapshot($pdo, 1)['eligible']);
@@ -52,11 +52,11 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('INSERT INTO enrollment_keys VALUES (201,21)');
     onboard_check('own deployment advances the deployment step', mp_onboarding_snapshot($pdo, 2)['deployment_created']);
 
-    $pdo->exec("INSERT INTO agents VALUES (301,3,0,'2026-08-11 00:00:00'),(202,2,0,NULL)");
+    $pdo->exec("INSERT INTO agents VALUES (301,3,NULL,0,'2026-08-11 00:00:00'),(202,2,NULL,0,NULL),(302,1,3,0,'2026-08-11 00:00:30')");
     onboard_check('foreign and never-seen agents cannot finish setup', !mp_onboarding_snapshot($pdo, 2)['complete']);
-    $pdo->exec("INSERT INTO agents VALUES (203,2,1,'2026-08-11 00:01:00')");
+    $pdo->exec("INSERT INTO agents VALUES (203,1,2,1,'2026-08-11 00:01:00')");
     $s = mp_onboarding_snapshot($pdo, 2);
-    onboard_check('an archived first computer still proves a permanent prior check-in', $s['agent_seen'] && $s['complete']);
+    onboard_check('an archived reclaimed computer still proves the MSP completed its first check-in', $s['agent_seen'] && $s['complete']);
 }
 
 echo "\nPASS=$pass FAIL=$fail SKIP=$skip\n";

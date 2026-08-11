@@ -17,7 +17,8 @@ test('automatic onboarding is receipt-bound and tenant scoped', () => {
   assert.match(LIB, /\$tenantId === MP_SINGLE_TENANT_ID/);
   assert.match(LIB, /clients c WHERE c\.tenant_id = \?/);
   assert.match(LIB, /JOIN clients c ON c\.id = k\.client_id AND c\.tenant_id = \?/);
-  assert.match(LIB, /a\.tenant_id = \? AND a\.last_seen_at IS NOT NULL/);
+  assert.match(LIB, /a\.tenant_id = \? OR \(a\.tenant_id = \? AND a\.origin_tenant_id = \?\)/);
+  assert.match(LIB, /execute\(\[\$tenantId, MP_SINGLE_TENANT_ID, \$tenantId\]\)/);
   assert.doesNotMatch(LIB, /a\.is_archived = 0 AND a\.last_seen_at/);
 });
 

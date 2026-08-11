@@ -491,16 +491,16 @@ function require_login(?string $returnTo = null): array
  * the account-claim lookups are scoped to that tenant, so a claim can never
  * bind the subject to another MSP's account.
  *
- * Audience (contract §4.3): Milepost is internal/operator-facing — staff
- * roles only, and only the ones this app can honour. Customer roles are
- * denied outright (role_not_admitted); so is the staff `readonly` role,
- * because Milepost has no viewer role — its ENUM is (admin, tech) — and
- * mapping readonly → tech would be a silent privilege grant (founder
- * decision 2026-08-02: refuse until a viewer role exists).
+ * Audience (contract §4.3 + MSP addendum): Milepost is operator-facing and
+ * admits only issuer roles this app can enforce. House owner/admin and MSP
+ * owner/admin map to local admin; house tech and msp_tech map to local tech.
+ * Customer roles, `readonly`, and `msp_viewer` are denied outright
+ * (role_not_admitted), because Milepost has no viewer role — its ENUM is
+ * (admin, tech) — and mapping a viewer to tech would silently grant writes.
  *
  * Every refusal is audit-logged with a fixed reason code (suite_sso_refuse).
- * Roles map: owner/admin → admin; tech → tech. Agent token auth is
- * untouched.
+ * Roles map: owner/admin/msp_owner/msp_admin → admin; tech/msp_tech → tech.
+ * Agent token auth is untouched.
  */
 
 /** SSO user mapping (pure): an explicit users.email match beats the local-part username row. */
@@ -549,12 +549,11 @@ function suite_sso_attempt(): bool
         return suite_sso_refuse('product_not_entitled', $subject);
     }
 
-    // Staff roles only (contract §4.3), and only the ones Milepost can honour.
-    // `readonly` is deliberately NOT admitted: the app's role ENUM is
-    // (admin, tech) with no viewer role, so mapping readonly → tech would
-    // silently grant write access (parity review, finding 1; founder
-    // decision 2026-08-02: refuse until a viewer role exists). Customer
-    // roles and unknown role strings fail closed the same way.
+    // House and MSP operator roles only (contract §4.3 + MSP addendum), and
+    // only the ones Milepost can honour. `readonly` and `msp_viewer` are not
+    // admitted: the app's role ENUM is (admin, tech) with no viewer role, so
+    // mapping either viewer role to tech would silently grant write access.
+    // Customer roles and unknown role strings fail closed the same way.
     $suiteRoleClaim = $claims['8west:role'] ?? null;
     $localRole = suite_sso_local_role($suiteRoleClaim);
     if ($localRole === null) {

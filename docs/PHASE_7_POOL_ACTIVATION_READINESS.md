@@ -1,12 +1,13 @@
 # Phase 7 / T-PA — pool activation readiness
 
 **Current production record (2026-08-10): Stage A is complete and production runs
-`tenancy.mode = 'pool'`.** The tenant-loop containment slice is deployed at `2d6a5f7` (protected
-deployment run `31456249510`; post-deploy audit `31456290491`). Tenant admission remains an
-independent, exact-slug, default-off gate. The service-authenticated automatic tenant provisioning
-receiver is implemented as a separate DEFAULT-OFF release candidate; its migration/deploy/config
-activation are not evidenced here. Its fact-derived first-login checklist is implemented for
-automatically provisioned external admins only; neither is implied by pool activation.
+`tenancy.mode = 'pool'`, and the atomic lifecycle/reclaim prerequisite is live at
+`55d6575987c6e36871aa7e82bc0709cee709331f`** (protected deploy `31460685148`; post-deploy audit
+`31460737023`). Tenant admission remains an independent, exact-slug, default-off gate. The
+service-authenticated automatic tenant provisioning receiver is implemented as a separate
+DEFAULT-OFF release candidate; its migration/deploy/config activation are not evidenced here. Its
+fact-derived first-login checklist is implemented for automatically provisioned external admins
+only; neither is implied by pool activation.
 
 Pool activation was intentionally split into two releases:
 
@@ -47,7 +48,7 @@ cross-tenant routing.
 
 ## 2. Closed engineering blockers and the remaining release boundary
 
-### 2.1 Founder lifecycle ruling — implemented in the current lifecycle slice
+### 2.1 Founder lifecycle ruling — deployed and execution-verified
 
 T-0 §10.3 remains the authority. Suspend/close now execute one atomic transition that preserves the
 first external tenant/client provenance, disables enrollment keys, stops pending work, marks pending
@@ -57,8 +58,10 @@ and reassigns every non-archived endpoint to the exact reserved house client
 transaction. Reactivation is status-only: devices and keys stay under operator control until each is
 deliberately restored, and stale queued notifications/service messages cannot be released.
 
-The lifecycle release itself must be deployed and execution-verified before a non-house tenant is
-treated as operational. This document is not deployment evidence for that release.
+The lifecycle release is deployed at `55d6575987c6e36871aa7e82bc0709cee709331f` and independently
+execution-verified by protected post-deploy audit `31460737023`. The remaining non-house operational
+gates are exact tenant admission, identity/enrollment/RT/cron/isolation acceptance, and the separate
+client-by-client Authenticode approval.
 
 ### 2.2 Per-tenant cron and metrics containment — deployed
 

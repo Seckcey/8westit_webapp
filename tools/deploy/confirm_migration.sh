@@ -6,6 +6,49 @@
 # are never interpolated into a shell string. An unknown selection fails closed.
 set -euo pipefail
 : "${MP_MIGRATION_MODE:?}"
+[[ "$MP_MIGRATION_MODE" == "audit" || "$MP_MIGRATION_MODE" == "apply" ]] \
+  || { echo "REFUSED: migration mode must be audit or apply"; exit 1; }
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$HERE/../.." && pwd)"
+selection="${MP_MIGRATION_SELECTION:-}"
+
+# This script ships in the same target tree as the receipt-table migration. If the accepted production
+# baseline does not yet contain that fixed migration path, this is the first application release that
+# needs it: migration=none (or a different migration) must fail before any portal stream can begin. Once
+# a successful guarded release makes that path part of the accepted baseline, ordinary later no-migration
+# releases remain possible. Arguments are fixed/validated and never evaluated as shell source.
+provision_marker="portal/db/migrations/2026-08-10_tenant_provision_requests.sql"
+if [[ -f "$REPO_ROOT/$provision_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$provision_marker" 2>/dev/null; then
+    [[ "$selection" == "tenant_provision_requests" ]] \
+      || { echo "REFUSED: tenant_provision_requests must be applied before the first portal release that contains automated provisioning"; exit 1; }
+  fi
+fi
+
+if [[ "$selection" == "none" ]]; then
+  echo "no protected migration selected"
+  exit 0
+fi
+
+# The three migration runner files are installed beside receiver.sh, outside the portal release tree. For
+# this new catalog entry, both audit and apply require a target-SHA-bound operator attestation that those
+# exact files were synced and hash-checked first. This is intentionally narrower than the DDL phrase below.
+if [[ "$selection" == "tenant_provision_requests" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: tenant provisioning migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the tenant provisioning server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
     phase4a4_approval_table)

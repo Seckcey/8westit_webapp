@@ -11,6 +11,7 @@ const ENDPOINT = read('portal/public/api/svc/tenant_provision.php');
 const LIB = read('portal/lib/tenant_provisioning.php');
 const TENANTS = read('portal/public/tenants.php');
 const CONFIG = read('portal/config/config.sample.php');
+const CONTRACT = read('docs/AUTOMATED_MSP_PROVISIONING.md');
 
 test('automated provisioning has a dedicated default-off pool-only service boundary', () => {
   assert.match(CONFIG, /'tenant_provisioning'\s*=>\s*\[[\s\S]*?'enabled'\s*=>\s*false/);
@@ -42,6 +43,29 @@ test('durable idempotency and bounded response contract are present', () => {
   assert.match(ENDPOINT, /'provision_conflict', 409/);
   assert.match(ENDPOINT, /'unavailable', 503/);
   assert.doesNotMatch(ENDPOINT, /getMessage\(|json_err\(\$e/);
+});
+
+test('the protected release cannot reach the new migration before exact server-tool sync proof', () => {
+  for (const name of [
+    'migration_lib.sh',
+    'remote_migrate.sh',
+    'apply_tenant_provision_requests_migration.php',
+  ]) {
+    assert.match(CONTRACT, new RegExp(`tools/deploy/${name.replaceAll('.', '\\.')}`),
+      `the out-of-band install contract must name ${name}`);
+  }
+  assert.match(CONTRACT, /root:mpdeploy[\s\S]{0,100}(?:mode `0640`|640 regular file)/,
+    'all three server tools must have exact owner/group/mode/type proof');
+  assert.match(CONTRACT, /sudo test ! -L "\$live_path"/,
+    'the live server tools must be proven non-symlinks');
+  assert.match(CONTRACT, /commit_hash="\$\(git show "\$\{EXPECTED_SHA\}:\$source_path" \| sha256sum/,
+    'the install source must be hash-checked against the exact target commit blob');
+  assert.match(CONTRACT, /live_hash="\$\(sudo sha256sum "\$live_path"[\s\S]{0,160}test "\$live_hash" = "\$source_hash"/,
+    'each installed live file must hash-identically to the checked source');
+  assert.match(CONTRACT, /workflow also refuses `migration=none`[\s\S]{0,180}application\s+cannot land first/i,
+    'the first portal release must be mechanically blocked until its receipt migration is selected');
+  assert.match(CONTRACT, /sync and hash-check server tools; protected migration\s+audit; protected migration apply[\s\S]{0,160}portal deploy/i,
+    'server tools and the receipt table must land before application code');
 });
 
 test('the executable provisioning suite passes', (t) => {
