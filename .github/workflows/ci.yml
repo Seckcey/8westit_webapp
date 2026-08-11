@@ -422,6 +422,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/tenancy_test.php
+          php portal/tests/tenant_cron_fanout_test.php
           php portal/tests/tenancy_pool_preflight_test.php
 
       # Phase 8.1 svc emission: payload contract, signing, backoff, and the outbox enqueue/drain

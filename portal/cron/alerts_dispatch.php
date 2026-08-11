@@ -36,7 +36,12 @@ $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H
 
 if (!alerts_enabled()) { $line('alerts disabled — nothing to do.'); exit(0); }
 
-$pdo = db();
+try {
+    $pdo = db();
+} catch (Throwable $e) {
+    $line('tenant fan-out FAILED: internal_error=1');
+    exit(1);
+}
 $now = gmdate('Y-m-d H:i:s');
 
 $a     = cfg('alerts', []);
@@ -49,15 +54,16 @@ $nowTs = strtotime($now . ' UTC');
       predicate matches every row: today's run, byte-identical. Engine tuning (max_attempts,
       reminder/baseline config) stays GLOBAL config; only recipients are per-tenant (resolved at
       enqueue time from the alert's lineage tenant — see mp_alert_recipients). ─────────────────── */
-foreach (mp_active_tenants($pdo) as $mpTenantId) {
-tenant_scope($mpTenantId, function () use ($pdo, $now, $a, $nowTs, $line): void {
+try {
+$tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $a, $nowTs, $line): void {
+$tenantFailures = 0;
 
 /* ── 1) Offline sweep. ───────────────────────────────────────────────────────────────────────── */
 try {
     $sw = alerts_sweep_offline($pdo, $now);
     $line("offline sweep: opened={$sw['opened']} resolved={$sw['resolved']}");
 } catch (Throwable $e) {
-    $line('offline sweep FAILED: ' . $e->getMessage());
+    if ($tenantFailures < 9999) $tenantFailures++;
 }
 
 /* ── 1b) Unacked-alert reminder chain (DEFAULT OFF — `alerts.escalation` absent = byte-identical
@@ -107,7 +113,7 @@ try {
         $line("reminders: enqueued={$reminded} (after={$rcfg['after_min']}m repeat={$rcfg['repeat_min']}m sev={$rcfg['severity']})");
     }
 } catch (Throwable $e) {
-    $line('reminders FAILED: ' . $e->getMessage());
+    if ($tenantFailures < 9999) $tenantFailures++;
 }
 
 /* ── 1c) Baseline-anomaly sweep (DEFAULT OFF — `alerts.baseline` absent = byte-identical
@@ -183,7 +189,7 @@ try {
         $line("baseline sweep: opened={$bOpened} resolved={$bResolved} held={$bHeld} (sev={$bcfg['severity']} metrics=" . implode(',', $bcfg['metrics']) . ')');
     }
 } catch (Throwable $e) {
-    $line('baseline sweep FAILED: ' . $e->getMessage());
+    if ($tenantFailures < 9999) $tenantFailures++;
 }
 
 /* ── 2) Drain the delivery outbox (email + webhook). ─────────────────────────────────────────── */
@@ -254,8 +260,19 @@ foreach ($rows as $r) {
 }
 $line("outbox: sent={$sent} retry={$retry} failed={$failed} held={$held} (scanned=" . count($rows) . ')');
 
-});   // end tenant_scope
-}     // end per-tenant loop
+if ($tenantFailures > 0) {
+    throw new RuntimeException('tenant work failed');
+}
+});
+} catch (Throwable $e) {
+    $line('tenant fan-out FAILED: internal_error=1');
+    exit(1);
+}
+
+if ($tenantRun['exit_code'] !== 0) {
+    $line("tenant fan-out FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
+    exit($tenantRun['exit_code']);
+}
 
 $line('done.');
 

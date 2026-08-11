@@ -1021,6 +1021,32 @@ function mp_active_tenants(?PDO $pdo = null): array
 }
 
 /**
+ * Run one bounded cron callback for every ACTIVE tenant without letting one tenant starve another.
+ *
+ * The active-tenant list itself is a global prerequisite and may still throw to the driver. Once the
+ * list exists, every tenant-local Throwable is contained and counted; its message, type, tenant id,
+ * and stack are deliberately discarded. tenant_scope() owns structural cleanup, so the next callback
+ * starts unbound even when the prior callback threw.
+ *
+ * @return array{attempted:int,succeeded:int,failed:int,exit_code:int}
+ */
+function mp_run_active_tenants(PDO $pdo, callable $callback): array
+{
+    $result = ['attempted' => 0, 'succeeded' => 0, 'failed' => 0, 'exit_code' => 0];
+    foreach (mp_active_tenants($pdo) as $tenantId) {
+        $result['attempted']++;
+        try {
+            tenant_scope((int)$tenantId, $callback);
+            $result['succeeded']++;
+        } catch (Throwable $e) {
+            $result['failed']++;
+        }
+    }
+    if ($result['failed'] > 0) $result['exit_code'] = 1;
+    return $result;
+}
+
+/**
  * Alert recipients for ONE tenant: ['email_to' => string[], 'webhooks' => array[]].
  *
  * THE HOUSE TENANT (tenant 1) resolves from `cfg('alerts')` exactly as alert_enqueue() always has —

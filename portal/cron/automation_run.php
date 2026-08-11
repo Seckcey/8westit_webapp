@@ -53,8 +53,7 @@ try {
     // automation matches all of ITS tenant's agents and can never see another tenant's alert (the
     // worse-than-recorded hazard the endgame plan names: a cross-tenant match here would mint a
     // real SYSTEM-privilege job on another tenant's device). One active tenant = today's rows.
-    foreach (mp_active_tenants($pdo) as $mpTenantId) {
-    tenant_scope($mpTenantId, function () use ($pdo, $nowTs, $bump): void {
+    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump): void {
     $autos = tenant_query($pdo, 'SELECT * FROM automations WHERE is_enabled=1 AND tenant_id = ?', [tenant_require()])->fetchAll();
     // ALL currently-open alerts on NON-archived agents — no age window; uq_autorun prevents re-firing, and a
     // chronically-open alert must still trigger. Archived devices are excluded so a decommissioned endpoint
@@ -136,8 +135,11 @@ try {
             $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
         }
     }
-    });   // end tenant_scope
-    }     // end per-tenant loop
+    });
+    if ($tenantRun['exit_code'] !== 0) {
+        $counts['internal_error'] += $tenantRun['failed'];
+        $hadError = true;
+    }
 } catch (Throwable $e) {
     $bump('internal_error');   // safe aggregate only — no driver/PDO message or stack trace is ever printed
     $hadError = true;

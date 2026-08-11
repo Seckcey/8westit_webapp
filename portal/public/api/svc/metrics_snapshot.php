@@ -168,18 +168,25 @@ if ($histRows) {
 //    history write, only opens/resolves alert rows + enqueues notifications (the every-minute cron
 //    sends them), and a failure here never affects presence, metrics, or this response.
 if (alerts_enabled() && $histRows) {
-    try {
-        $byAgent = [];
-        foreach ($histRows as $r) { $byAgent[$r[0]][] = [$r[1], $r[2], $r[3]]; }
-        foreach ($byAgent as $aid => $vals) {
-            // T-5: evaluate under THIS device's tenant (every $histRows agent passed the gate, so
-            // the map always has it). The scope is per agent because one batch may span tenants.
+    $byAgent = [];
+    foreach ($histRows as $r) { $byAgent[$r[0]][] = [$r[1], $r[2], $r[3]]; }
+    $alertFailures = 0;
+    foreach ($byAgent as $aid => $vals) {
+        // T-5: evaluate under THIS device's tenant (every $histRows agent passed the gate, so
+        // the map always has it). Contain failures at the same per-agent boundary: one broken
+        // tenant/device must not prevent later tenants/devices in this committed batch.
+        try {
             tenant_scope($tenantByAgent[(int)$aid], function () use ($pdo, $aid, $vals, $sampledAt) {
                 alerts_evaluate($pdo, (int)$aid, $vals, $sampledAt);
             });
+        } catch (Throwable $e) {
+            // Post-commit and best-effort. Keep the operational signal bounded and privacy-safe:
+            // no agent/tenant identifiers, exception message, type, path, or stack.
+            if ($alertFailures < 9999) $alertFailures++;
         }
-    } catch (Throwable $e) {
-        error_log('metrics_snapshot: alert evaluation failed after commit: ' . $e->getMessage());
+    }
+    if ($alertFailures > 0) {
+        error_log('metrics_snapshot: post-commit alert failures=' . $alertFailures . ($alertFailures === 9999 ? '+' : ''));
     }
 }
 
