@@ -150,14 +150,18 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `2d6a5f7ef0c14638686166893c753f5d27428704` (PR #313 — tenant session/suspension containment and
-> per-tenant cron/metrics failure isolation) advanced production on 2026-08-10. Push CI
-> `31456054296` passed, audit `31456209625` returned `AUDIT OK`, protected deployment
-> `31456249510` returned `DEPLOY OK`, and post-deploy audit `31456290491` returned `AUDIT OK`.
+> `55d6575987c6e36871aa7e82bc0709cee709331f` (PR #314 — atomic tenant lifecycle/reclaim) advanced
+> production on 2026-08-10. Push CI `31460510241` passed, pre-deploy audit `31460641368` returned
+> `AUDIT OK`, protected deployment `31460685148` returned `DEPLOY OK`, and post-deploy audit
+> `31460737023` returned `AUDIT OK`.
 > `migration=none`; the deploy did not edit `config.php` or change admission. Runtime verification
-> confirmed the deployed containment paths and the healthy house workload in live `pool` mode.
+> confirmed the deployed lifecycle/reclaim behavior and the healthy house workload in live `pool`
+> mode.
 >
-> Immediate predecessors, now historical: `48a691a14581839ffcf05a59a83187b53c28663c`
+> Immediate predecessors, now historical: `2d6a5f7ef0c14638686166893c753f5d27428704`
+> (PR #313 tenant session/suspension containment and per-tenant cron/metrics failure isolation; push
+> CI `31456054296`, audit `31456209625`, deploy `31456249510`, post-deploy audit `31456290491`) and
+> `48a691a14581839ffcf05a59a83187b53c28663c`
 > (pool-readiness prerequisite and bounded `svc_dispatch` terminal receipt; audit `31439998018`) and
 > `32dd300c38b58c0159f4e4d802932830960b9d98` (PR #311 pool-activation readiness; CI
 > `31413859020`, audit `31414066290`, deploy `31414143523`, post-deploy audit `31414501776`). The
@@ -192,7 +196,7 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=2d6a5f7ef0c14638686166893c753f5d27428704`.**
+> **Next `expected_current_sha=55d6575987c6e36871aa7e82bc0709cee709331f`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

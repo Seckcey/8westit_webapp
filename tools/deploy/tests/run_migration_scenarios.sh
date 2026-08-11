@@ -45,6 +45,12 @@ bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase6_1
   || { echo "  [FAIL] could not build the 6.1c migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
 ARCHIVE61C="$PKG61C/milepost-migration.tar.gz"
 
+# Automated tenant-provisioning receipt-table package — used to prove the proactive DDL/receipt recovery.
+PKGPROV="$WORK/pkgprov"; mkdir -p "$PKGPROV"
+bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" tenant_provision_requests "$PKGPROV" >/dev/null 2>&1 \
+  || { echo "  [FAIL] could not build the tenant-provisioning migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+ARCHIVEPROV="$PKGPROV/milepost-migration.tar.gz"
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -96,6 +102,11 @@ run_migrate61c() { # <mode> — same, for the 6.1c package
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVE61C" 2>&1)"; RC=$?
 }
+run_migrate_prov() { # <mode> — same, for the tenant-provisioning receipt table
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVEPROV" 2>&1)"; RC=$?
+}
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
   local id="${1:-phase4a4_approval_table}" sha="${2:-}"
@@ -104,6 +115,32 @@ seed_receipt() { # writes a matching receipt so the idempotent-retry path can fi
 { "kind":"milepost-migration-receipt","migrationId":"$id","table":"automation_approval_decisions",
   "checksum":"$sha","targetSha":"$(cd "$ROOT" && git rev-parse HEAD)","appliedAtUtc":"20260716T000000Z",
   "backupFile":"milepost-dbbackup-prev.sql","backupSha256":"deadbeef","verification":"ok" }
+JSON
+}
+
+seed_provision_intent() {
+  local target ts backup sha size exec_sha
+  target="$(cd "$ROOT" && git rev-parse HEAD)"
+  ts="20260811T060000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified provisioning backup' 'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field tenant_provision_requests exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "tenant_provision_requests",
+  "table": "tenant_provision_requests",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
 JSON
 }
 
@@ -199,6 +236,59 @@ case "$SCEN" in
     (( RC == 0 )) || fail "apply exited $RC: $OUT"
     grep -qF "$SENTINEL_PW" <<<"$OUT" && fail "the DB password leaked to stdout/stderr"
     if grep -rqF "$SENTINEL_PW" "$BK" 2>/dev/null; then fail "the DB password leaked into a backup-root artifact"; fi
+    finish ;;
+
+  provision_apply_success)
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_OK" > "$STUB_APPLY"
+    run_migrate_prov apply
+    (( RC == 0 )) || fail "tenant-provisioning apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "tenant-provisioning apply did not report success"
+    [[ -n "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] || fail "pre-DDL recovery intent was not written"
+    [[ -n "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "final receipt was not written"
+    grep -q '"verification": "backup_verified"' "$BK"/milepost-migration-intent-*.json \
+      || fail "intent does not carry the verified-backup state"
+    finish ;;
+
+  provision_receipt_gap_recovery)
+    # Simulate MySQL having auto-committed the exact empty table while the protected process died before
+    # its final receipt. The original marker + backup permit only a no-SQL receipt recovery.
+    printf '%s' "$INTRO_OK" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_provision_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_prov apply
+    (( RC == 0 )) || fail "receipt-gap recovery should succeed: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" || fail "receipt-gap recovery was not reported: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "recovery took a new backup instead of verifying the original"
+    [[ -n "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "recovery did not write the bounded final receipt"
+    finish ;;
+
+  provision_missing_intent_refuses)
+    printf '%s' "$INTRO_OK" > "$STUB_INTROSPECT"
+    run_migrate_prov apply
+    (( RC != 0 )) || fail "an exact table without receipt or intent must refuse"
+    grep -qi "verified pre-DDL recovery intent" <<<"$OUT" || fail "missing-intent refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "missing-intent refusal took a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "missing-intent refusal wrote a receipt"
+    finish ;;
+
+  provision_tampered_backup_refuses)
+    printf '%s' "$INTRO_OK" > "$STUB_INTROSPECT"
+    seed_provision_intent
+    printf '%s\n' 'tampered after intent' >> "$BK"/milepost-dbbackup-*.sql
+    run_migrate_prov apply
+    (( RC != 0 )) || fail "a recovery intent with a changed backup must refuse"
+    grep -qi "verified pre-DDL recovery intent" <<<"$OUT" || fail "tampered-backup refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "tampered-backup recovery wrote a receipt"
+    finish ;;
+
+  provision_drift_refuses)
+    printf '%s' "$INTRO_BAD" > "$STUB_INTROSPECT"
+    seed_provision_intent
+    run_migrate_prov apply
+    (( RC != 0 )) || fail "a drifted table must refuse even with a valid recovery intent"
+    grep -qi "exact empty schema" <<<"$OUT" || fail "drift refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "drifted recovery wrote a receipt"
     finish ;;
 
   p4a8_apply_success)

@@ -20,6 +20,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `session-json-action` | Session + `csrf_check()` | POST JSON endpoints that change state. Same 401/404 discipline. |
 | `agent` | Per-device credential via `require_agent()` | The Windows agent's own endpoints (`api/*.php`). Never session-authed, never service-signed. |
 | `service` | HMAC service signature via `require_service()` | Backend-only (`api/svc/*.php`); the real-time backend's ONLY persistence path. Timestamped, signed with `service_secret`. |
+| `provisioning-service` | Dedicated provisioning HMAC via `mp_tenant_provision_authenticate()` | 8 West ID only; separate secret, timestamp, UUID nonce, signed exact body, durable correlation receipt, DEFAULT-OFF and pool-only. Never accepts the RT service secret. |
 | `public-special` | Documented per-endpoint mechanism | The closed list below. Anything else unauthenticated is a contract violation. |
 
 ## Endpoint inventory
@@ -44,6 +45,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `index.php` | session-page | Fleet dashboard. |
 | `noc.php` | session-page | NOC dashboard: fleet KPIs, per-client health, fleet performance graph (read-only). |
 | `network.php` | session-page | LAN discovery fleet page: discovered nodes by client/network, on-demand scan + Wake-on-LAN queueing (gated by `lan_discovery.enabled`). |
+| `onboarding.php` | session-page | Fact-derived setup checklist for automatically provisioned external admins. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
@@ -115,6 +117,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/svc/job_requeue.php` | service | RT→poll demotion after failed WS delivery (`agent_id`-bound). |
 | `api/svc/job_result.php` | service | Job result persistence from the RT channel. |
 | `api/svc/metrics_snapshot.php` | service | Throttled, batched live-metrics persistence — the RT backend's only write path. |
+| `api/svc/tenant_provision.php` | provisioning-service | Default-off 8 West ID MSP registry admission. Exact `{correlation_id,slug,name}` contract; 201 create, 200 exact active retry, fixed 400/401/409/503 refusals. Reserved slugs refuse; retries never reactivate suspended/closed tenants. |
 | `api/svc/verify_agent.php` | service | Agent credential verification for RT connects. |
 
 > **Retired 2026-08-09 (founder decision, T-5 doc §8):** `api/svc/agent_policy.php` and
@@ -141,7 +144,8 @@ new endpoint file that is not added here — or that matches no known auth class
 
 - Every endpoint calls `enforce_https()` (exception: `logout.php`, which only destroys the session).
 - `require_service()` appears **only** under `api/svc/`; `require_agent()` appears **only** under
-  `api/` (non-svc). Neither ever appears in a session surface.
+  `api/` (non-svc). The dedicated provisioning authenticator appears only in
+  `api/svc/tenant_provision.php`. None ever appears in a session surface.
 - The real-time backend has no database: its writes exist only as `service` endpoints above.
 - `jobs.id` stays the canonical idempotency key; jobs rows are minted only via `mp_job_insert()`
   (see `docs/PHASE_1_6_2_JOB_MINT_HELPER.md`) plus the two frozen engine sites.

@@ -28,10 +28,11 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '2d6a5f7ef0c14638686166893c753f5d27428704';
+const CURRENT_PRODUCTION_SHA = '55d6575987c6e36871aa7e82bc0709cee709331f';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '2d6a5f7ef0c14638686166893c753f5d27428704',  // Tenant containment + cron/metrics isolation (superseded by atomic lifecycle/reclaim PR #314, 2026-08-10)
   '48a691a14581839ffcf05a59a83187b53c28663c',  // Pool-readiness prerequisite + svc-dispatch receipt release (superseded by containment release 2026-08-10)
   '32dd300c38b58c0159f4e4d802932830960b9d98',  // Pool-activation readiness release (superseded by 48a691a after Stage A)
   '90af18f0083855728099b482da1bf34a4d679f93',  // PR #308 T-SR remediation release (superseded by the pool-readiness releases 2026-08-10)

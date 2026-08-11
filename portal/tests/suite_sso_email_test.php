@@ -235,7 +235,14 @@ t('D13: issuer roles map only to Milepost roles that exist',
     suite_sso_local_role('owner') === 'admin'
     && suite_sso_local_role('admin') === 'admin'
     && suite_sso_local_role('tech') === 'tech'
-    && suite_sso_local_role('client_owner') === null);
+    && suite_sso_local_role('msp_owner') === 'admin'
+    && suite_sso_local_role('msp_admin') === 'admin'
+    && suite_sso_local_role('msp_tech') === 'tech'
+    && suite_sso_local_role('msp_viewer') === null
+    && suite_sso_local_role('client_owner') === null
+    && suite_sso_local_role('client_admin') === null
+    && suite_sso_local_role('client_tech') === null
+    && suite_sso_local_role('client_viewer') === null);
 
 $CONFIG['suite_sso'] = [
     'enabled' => true,

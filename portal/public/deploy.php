@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/installer_delivery.php';
 enforce_https();
 $user = require_login();
+$fromOnboarding = (string)($_POST['onboarding'] ?? $_GET['onboarding'] ?? '') === '1';
 
 $baseUrl = rtrim((string)cfg('base_url', ''), '/');
 
@@ -146,7 +147,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     }
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
-    header('Location: deploy.php');
+    header('Location: deploy.php' . ($fromOnboarding ? '?onboarding=1' : ''));
     exit;
 }
 
@@ -186,6 +187,9 @@ layout_header('Add Computers', $user);
 ?>
 <div class="page-head"><h2>Add Computers</h2></div>
 <p class="page-sub">Create a download link and run it on the computer you want to manage.</p>
+<?php if ($fromOnboarding): ?>
+<p><a class="btn-sm btn-ghost" href="onboarding.php">Back to setup checklist</a></p>
+<?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if ($newReady): $url = $newUrl; ?>
@@ -224,6 +228,7 @@ layout_header('Add Computers', $user);
   <form method="post" class="deploy-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="create">
+    <?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?>
     <div class="form-grid">
       <label>Client
         <select name="client_id" id="client_id">

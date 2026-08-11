@@ -4,6 +4,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 $user = require_login();
+$fromOnboarding = (string)($_POST['onboarding'] ?? $_GET['onboarding'] ?? '') === '1';
 
 // PRG: read + clear the typed flash stashed by the last POST. ['ok'|'err', msg] or null
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
@@ -77,7 +78,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     }
     // Post/Redirect/Get — a refresh/Back after this can't re-run the action.
-    header('Location: clients.php');
+    header('Location: clients.php' . ($fromOnboarding ? '?onboarding=1' : ''));
     exit;
 }
 
@@ -116,6 +117,9 @@ layout_header('Clients', $user);
 ?>
 <div class="page-head"><h2>Clients</h2></div>
 <p class="page-sub">The businesses you support, and how their computers are doing.</p>
+<?php if ($fromOnboarding): ?>
+<p><a class="btn-sm btn-ghost" href="onboarding.php">Back to setup checklist</a></p>
+<?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
@@ -173,6 +177,7 @@ layout_header('Clients', $user);
   <form method="post" class="inline-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="add">
+    <?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?>
     <label>Business name<input name="name" required placeholder="Acme Dental"></label>
     <label>Notes (optional)<input name="notes" placeholder="Anything worth remembering"></label>
     <button class="btn-primary">Add client</button>

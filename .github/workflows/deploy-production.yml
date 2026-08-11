@@ -48,9 +48,14 @@ on:
           - phase6_1c_jobs_enum
           - phase7_t2_tenancy
           - phase7_t6_tenant_settings
+          - tenant_provision_requests
         default: none
       migration_confirmation:
-        description: "deploy + phase4a4 → APPLY MILEPOST PHASE4A4 MIGRATION; deploy + phase4a8 → APPLY MILEPOST PHASE4A8 MIGRATION; deploy + phase6_1c → APPLY MILEPOST PHASE6_1C MIGRATION; deploy + phase6_1c_jobs_enum → APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION; deploy + phase7_t2_tenancy → APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION; deploy + phase7_t6_tenant_settings → APPLY MILEPOST PHASE7 T6 TENANT SETTINGS MIGRATION"
+        description: "Per selected migration: use its exact APPLY MILEPOST ... MIGRATION phrase; tenant_provision_requests → APPLY MILEPOST TENANT PROVISIONING MIGRATION"
+        required: false
+        type: string
+      migration_server_tooling_confirmation:
+        description: "tenant_provision_requests only (audit or deploy): type SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR <expected_sha> after the three server migration tools are synced and hash-checked"
         required: false
         type: string
       # ONE-SHOT, INCIDENT-BOUND recovery. Not a generic adoption path: the only non-'none' option resolves
@@ -181,7 +186,9 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-          fetch-depth: 1
+          # confirm_migration.sh compares the accepted production commit's tree with this target tree.
+          # The prior accepted commit must therefore exist locally; a one-commit checkout fails closed.
+          fetch-depth: 0
 
       - name: Download the validated release artifact
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
@@ -230,13 +237,19 @@ jobs:
       # ── Protected migration FIRST (only when selected). The old production code does not depend on the
       #    new additive table, so applying it before the code deploy is safe and keeps the existing portal
       #    rollback recoverable. In audit mode this only plans the migration (no database connection). ──────
-      - name: Confirm the migration phrase (migration apply only)
-        if: ${{ inputs.migration != 'none' }}
+      # The receiver and migration runners are operator-installed OUTSIDE the deployable portal tree. The
+      # release archive cannot update them. This catalog addition therefore requires an explicit,
+      # target-SHA-bound attestation that migration_lib.sh, remote_migrate.sh, and its PHP applier were
+      # synced and hash-checked on the server before even a remote audit is attempted.
+      - name: Confirm migration phrase and server-tool sync
         shell: bash
         env:
           MP_MIGRATION_MODE: ${{ inputs.mode == 'deploy' && 'apply' || 'audit' }}
           MP_MIGRATION_SELECTION: ${{ inputs.migration }}
           MP_MIGRATION_CONFIRMATION: ${{ inputs.migration_confirmation }}
+          MP_MIGRATION_TARGET_SHA: ${{ inputs.expected_sha }}
+          MP_MIGRATION_EXPECTED_CURRENT_SHA: ${{ inputs.expected_current_sha }}
+          MP_MIGRATION_SERVER_TOOLING_CONFIRMATION: ${{ inputs.migration_server_tooling_confirmation }}
         run: |
           set -euo pipefail
           bash tools/deploy/confirm_migration.sh

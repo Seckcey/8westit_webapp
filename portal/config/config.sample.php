@@ -94,12 +94,23 @@ return [
     'service_secret'        => 'CHANGE_ME_64_HEX',
     'service_replay_window' => 300,                    // seconds; ±skew allowed on service calls
 
+    // --- 8 West ID -> Milepost automated MSP tenant provisioning ---
+    // Separate from the real-time service secret and from the browser Stage-B admission switch.
+    // DEFAULT OFF. Requires pool mode, a dedicated 64-hex secret shared only with 8 West ID, a
+    // timestamped HMAC, and a single-use nonce. Creating the receipt table does not open this gate.
+    'tenant_provisioning' => [
+        'enabled'       => false,
+        'secret'        => 'CHANGE_ME_64_HEX',
+        'replay_window' => 300,
+    ],
+
     // --- 8 West ID suite SSO (Phase 1: signed suite cookie from id.8westit.com) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false the portal ignores the
     // suite cookie entirely (lib/auth.php suite_sso_attempt() returns immediately).
     // 'sso_secret' must be byte-identical to the 8 West ID issuer secret; it lives only
     // in server config. User mapping: username == email local-part; unknown users are
-    // auto-provisioned (8 West ID is the master user list). Roles: owner/admin → admin.
+    // auto-provisioned (8 West ID is the master user list). House owner/admin and MSP owner/admin
+    // map to admin; house tech and msp_tech map to tech. msp_viewer and every client_* role are denied.
     'suite_sso' => [
         'enabled'     => false,
         'issuer'      => 'https://id.8westit.com',
@@ -460,8 +471,9 @@ return [
     // activation mechanism. The only accepted values are the EXACT strings 'single' and 'pool'; a
     // typo refuses loudly, and 'single' also refuses once the registry contains anything beyond the
     // active 8 West house row. In pool mode, missing tenant proof and claim-less service traffic
-    // refuse. Automatic tenant provisioning and the customer onboarding wizard are separate,
-    // later/default-off work. See docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the permanent mode,
+    // refuse. Service-authenticated automatic tenant provisioning is a separate DEFAULT-OFF gate;
+    // its receipt-bound first-login checklist stores no parallel wizard state. See
+    // docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the permanent mode,
     // exact-slug admission, lifecycle/reclaim, and rollback boundaries.
     'tenancy' => [
         'mode' => 'single',

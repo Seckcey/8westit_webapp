@@ -51,7 +51,8 @@ test('the deploy workflow triggers ONLY on workflow_dispatch', () => {
   for (const banned of ['push', 'pull_request', 'pull_request_target', 'schedule', 'release', 'workflow_run', 'repository_dispatch', 'deployment']) {
     assert.ok(!new RegExp(`^\\s{2,4}${banned}:\\s*$`, 'm').test(wf), `banned trigger present: ${banned}`);
   }
-  for (const inp of ['expected_sha', 'expected_current_sha', 'mode', 'confirmation', 'migration', 'migration_confirmation']) {
+  for (const inp of ['expected_sha', 'expected_current_sha', 'mode', 'confirmation', 'migration',
+                     'migration_confirmation', 'migration_server_tooling_confirmation']) {
     assert.ok(wf.includes(`${inp}:`), `input ${inp} must be declared`);
   }
   assert.ok(/mode:[\s\S]*?type:\s*choice[\s\S]*?default:\s*audit/.test(wf), 'mode must be a choice defaulting to audit');
@@ -348,13 +349,42 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
   const wf = read(WF);
   // Only the pinned id is selectable — no free-form path/SQL/command/database input.
   assert.ok(/options:\s*\n\s*-\s*none\s*\n\s*-\s*phase4a4_approval_table/.test(wf),
-    'migration options must be exactly none + the pinned id');
-  // A migration is gated by its OWN phrase, distinct from the deploy phrase.
-  assert.ok(/APPLY MILEPOST PHASE4A4 MIGRATION/.test(wf), 'migration must require its distinct phrase');
+    'migration options must begin with none + the pinned catalog');
+  assert.ok(/-\s*tenant_provision_requests/.test(wf),
+    'the automatic tenant-provisioning migration must be a fixed selection');
+  // Each migration is gated by its OWN phrase in confirm_migration.sh; the workflow must name the
+  // new selection's exact phrase and keep it distinct from the portal deploy phrase.
+  assert.ok(/APPLY MILEPOST TENANT PROVISIONING MIGRATION/.test(wf),
+    'tenant provisioning migration must require its distinct phrase');
   assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
   // Delegated entirely to the dedicated, pinned migration tooling.
   assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),
     'the workflow must use the dedicated migration packaging + confirmation tooling');
+  assert.match(wf, /MP_MIGRATION_TARGET_SHA:\s*\$\{\{ inputs\.expected_sha \}\}/,
+    'the server-tool sync attestation must bind to the exact release target');
+  assert.match(wf, /MP_MIGRATION_EXPECTED_CURRENT_SHA:\s*\$\{\{ inputs\.expected_current_sha \}\}/,
+    'the first-release migration prerequisite must inspect the accepted production commit');
+  assert.match(wf, /name: Checkout the client-side deploy scripts[\s\S]{0,500}fetch-depth:\s*0/,
+    'the protected job must fetch enough history to inspect the accepted production tree');
+  assert.match(wf, /MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:\s*\$\{\{ inputs\.migration_server_tooling_confirmation \}\}/,
+    'the workflow must pass the separate server-tool sync attestation to the gate');
+  const confirm = read('tools/deploy/confirm_migration.sh');
+  const confirmStepStart = wf.indexOf('- name: Confirm migration phrase and server-tool sync');
+  const confirmStepEnd = wf.indexOf('\n      - name:', confirmStepStart + 1);
+  assert.ok(confirmStepStart > 0 && confirmStepEnd > confirmStepStart,
+    'the migration prerequisite confirmation step must exist as one bounded step');
+  assert.doesNotMatch(wf.slice(confirmStepStart, confirmStepEnd), /^\s*if:/m,
+    'the prerequisite gate must run even when migration=none');
+  assert.match(confirm, /portal\/db\/migrations\/2026-08-10_tenant_provision_requests\.sql/,
+    'the first-release prerequisite must use the fixed receipt-migration marker');
+  assert.match(confirm, /git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$provision_marker"/,
+    'the gate must inspect the exact accepted baseline commit rather than trusting prose');
+  assert.match(confirm, /\[\[ "\$selection" == "tenant_provision_requests" \]\][\s\S]{0,220}must be applied before the first portal release/,
+    'a baseline without the marker must refuse none or a different migration');
+  assert.match(confirm, /SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'tenant provisioning audit/apply must require the target-SHA-bound server-tool sync phrase');
+  assert.match(confirm, /\$selection" == "tenant_provision_requests"[\s\S]*MP_MIGRATION_MODE" == "apply"/,
+    'server-tool sync must be checked before the apply-only DDL phrase so audit is covered too');
   // Migration-first: the migration is applied BEFORE the portal deploy stream.
   const applyIdx = wf.indexOf('Apply/audit the protected migration');
   const deployIdx = wf.indexOf('Stream the release to the restricted receiver');

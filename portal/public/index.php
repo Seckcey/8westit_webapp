@@ -4,8 +4,17 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
+
+// Automatically provisioned MSP owners resume the fact-based setup checklist until one computer
+// has checked in. House/manual tenants are untouched, and technicians are never trapped here.
+$onboarding = mp_onboarding_snapshot(db(), tenant_require());
+if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']) {
+    header('Location: onboarding.php');
+    exit;
+}
 
 $rows = tenant_query(db(),
     'SELECT a.*, c.name AS client_name

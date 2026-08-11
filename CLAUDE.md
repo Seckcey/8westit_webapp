@@ -409,19 +409,22 @@ deferred. Requirements, the ruling in full, and what it does *not* authorize:
 Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, explicit SQL predicates and T-SR
 remediation are deployed, and production now runs in `tenancy.mode = 'pool'`. Stage A completed with the
 house tenant only; tenant admission remains mechanically default-off and exact-slug. The current production
-baseline includes the session/suspension and per-tenant cron/metrics containment release at `2d6a5f7`.
+baseline is the atomic lifecycle/reclaim release at `55d6575987c6e36871aa7e82bc0709cee709331f`
+(protected deploy `31460685148`, post-deploy audit `31460737023`); it includes the per-tenant
+cron/metrics containment first released at `2d6a5f7`.
 The activation and admission contract is governed by
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 - **Stage A is complete.** Pool mode is live with the house tenant. The historical rollback-to-`single`
   permission ended when the one-shot admission boundary opened or any non-house ownership appeared.
-- **Stage B is one specifically approved MSP.** Before that MSP is operational, the current atomic lifecycle
-  release must be deployed and execution-verified. It implements T-0's reserved-house-client reclaim ruling;
-  the cron/metrics containment prerequisite is already live. The Authenticode gate independently requires
-  Frankie to approve that exact client. Approval for one client grants nothing for another.
-- **Automatic provisioning and the customer onboarding wizard remain default-off.** They require their own
-  durable, idempotent provisioning pipeline and pilot evidence; neither is implied by pool mode or a Stage-B
-  approval.
+- **Stage B is one specifically approved MSP.** The atomic lifecycle release is deployed and
+  execution-verified; it implements T-0's reserved-house-client reclaim ruling, and the cron/metrics
+  containment prerequisite is live. The remaining controlled-pilot gate is the exact named MSP plus
+  Frankie's independent Authenticode approval for that client. Approval for one client grants nothing
+  for another.
+- **The automatic-provisioning receiver remains default-off.** Its durable, idempotent receipt path and the
+  receipt-bound, fact-derived first-login checklist are implemented, but protected migration/deployment,
+  secret activation, and pilot evidence remain separate; none is implied by pool mode or a Stage-B approval.
 - **After any non-house tenant data exists, reverting to `single` is forbidden.** Single mode deliberately
   treats every device as tenant 1 for legacy compatibility, tolerates claim-less service traffic and ignores
   tenant suspension on that channel. Recovery must keep `pool` and fail closed or restore known pool-safe
