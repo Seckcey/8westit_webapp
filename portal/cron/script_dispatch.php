@@ -60,8 +60,7 @@ try {
     // read is bounded to that tenant's schedules, and the resolved targets are filtered to that
     // tenant's devices (mp_tenant_scope_agents), so a `global` schedule means "all of THIS
     // tenant's agents" — never another tenant's. One active tenant = today's rows, byte-identical.
-    foreach (mp_active_tenants($pdo) as $mpTenantId) {
-    tenant_scope($mpTenantId, function () use ($pdo, $nowTs, $bump): void {
+    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump): void {
     // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
     $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ?', [tenant_require()])->fetchAll();
 
@@ -123,8 +122,11 @@ try {
         });
         $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
     }
-    });   // end tenant_scope
-    }     // end per-tenant loop
+    });
+    if ($tenantRun['exit_code'] !== 0) {
+        $counts['internal_error'] += $tenantRun['failed'];
+        $hadError = true;
+    }
 } catch (Throwable $e) {
     $bump('internal_error');   // safe aggregate only — no driver/PDO message or stack trace is ever printed
     $hadError = true;

@@ -1,6 +1,6 @@
 <?php
 /**
- * 8 West ID suite SSO — canonical email mapping + JWT verify. CLI only. HERMETIC and DB-FREE.
+ * 8 West ID suite SSO — canonical email mapping + JWT verify. CLI only and HERMETIC.
  *
  *   php portal/tests/suite_sso_email_test.php
  *
@@ -11,12 +11,14 @@
  *   B. suite_jwt_verify() — HS256 round-trip, tamper rejection, expiry, issuer, required claims.
  *
  * lib/auth.php requires bootstrap.php, which requires a config/config.php — so the test stands up
- * a THROWAWAY config at that path (backing up any real one and restoring it on shutdown) with a
- * dummy db block that is never connected (the functions under test never touch the database).
+ * a THROWAWAY config at that path (backing up any real one and restoring it on shutdown). Pure
+ * checks run without a connection; the executed auth seams use an in-memory SQLite registry.
  */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+ob_start();
+define('MP_AUTH_HERMETIC_TEST', true);
 
 $cfgPath = __DIR__ . '/../config/config.php';
 $backup  = null;
@@ -46,6 +48,18 @@ function t(string $name, bool $cond): void
     global $PASS, $FAIL;
     if ($cond) { $PASS++; echo "  ok  $name\n"; }
     else { $FAIL++; echo "FAIL  $name\n"; }
+}
+
+function reset_auth_test_session(array $values): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        $_SESSION = [];
+        session_destroy();
+    }
+    session_id('');
+    session_start_secure();
+    $_SESSION = $values;
+    auth_request_session_refused(false);
 }
 
 // Exercise the authenticated-session boundary before any test output is emitted (session headers are
@@ -131,8 +145,231 @@ t('B10: malformed mode refuses valid-claim SSO before authenticated session muta
     $ssoModeRefused && $_SESSION === ['sentinel' => 'unchanged'] && !isset($_SESSION['uid']));
 unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
 
+/* Active-tenant and local-password containment. */
+$tenantDb = new PDO('sqlite::memory:');
+$tenantDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$tenantDb->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+$tenantDb->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, status TEXT NOT NULL)');
+$tenantDb->exec("INSERT INTO tenants (id, slug, status) VALUES
+    (1, '8west', 'active'), (2, 'drill', 'active'), (3, 'paused', 'suspended')");
+
+$houseTenant = auth_tenant_row(1, $tenantDb);
+$externalTenant = auth_tenant_row(2, $tenantDb);
+$suspendedTenant = auth_tenant_row(3, $tenantDb);
+t('C1: tenant lookup returns the exact requested live registry row',
+    is_array($externalTenant) && (int)$externalTenant['id'] === 2 && $externalTenant['slug'] === 'drill');
+t('C2: unknown tenant lookup fails closed', auth_tenant_row(99, $tenantDb) === null);
+t('C3: an active house tenant admits local break-glass password auth',
+    local_password_tenant_decision(1, $houseTenant) === ['ok' => true, 'reason' => 'ok']);
+t('C4: an active external tenant still refuses local password auth',
+    local_password_tenant_decision(2, $externalTenant)['reason'] === 'local_auth_not_house');
+t('C5: a suspended tenant refuses before identity can help',
+    local_password_tenant_decision(3, $suspendedTenant)['reason'] === 'tenant_not_active');
+t('C6: a row for another tenant cannot satisfy the active-tenant proof',
+    auth_tenant_access_decision(2, $houseTenant)['reason'] === 'tenant_mismatch');
+
+/* Continuous SSO-session binding. */
+$sessionUser = [
+    'id' => 9,
+    'tenant_id' => 2,
+    'suite_subject' => 't2u9',
+    'role' => 'admin',
+];
+$sessionClaims = [
+    'sub' => 't2u9',
+    '8west:tenant' => 'drill',
+    '8west:products' => ['milepost'],
+    '8west:role' => 'owner',
+];
+$sessionPins = [
+    'auth_origin' => 'sso',
+    'suite_subject' => 't2u9',
+    'suite_tenant_slug' => 'drill',
+    'suite_role' => 'owner',
+];
+
+t('D1: exact subject, tenant, entitlement, role, local mapping and active status remain admitted',
+    suite_sso_session_decision($sessionUser, $externalTenant, $sessionClaims, $sessionPins)
+        === ['ok' => true, 'reason' => 'ok']);
+t('D2: a different current issuer subject refuses the existing session',
+    suite_sso_session_decision($sessionUser, $externalTenant,
+        array_replace($sessionClaims, ['sub' => 't2u10']), $sessionPins)['reason'] === 'subject_mismatch');
+t('D3: a different current issuer tenant refuses the existing session',
+    suite_sso_session_decision($sessionUser, $externalTenant,
+        array_replace($sessionClaims, ['8west:tenant' => 'other']), $sessionPins)['reason'] === 'tenant_mismatch');
+t('D4: removing Milepost refuses the existing session',
+    suite_sso_session_decision($sessionUser, $externalTenant,
+        array_replace($sessionClaims, ['8west:products' => []]), $sessionPins)['reason'] === 'product_not_entitled');
+t('D5: a scalar product claim cannot impersonate the product array',
+    suite_sso_session_decision($sessionUser, $externalTenant,
+        array_replace($sessionClaims, ['8west:products' => 'milepost']), $sessionPins)['reason'] === 'product_not_entitled');
+t('D6: a customer role remains unadmitted',
+    suite_sso_session_decision($sessionUser, $externalTenant,
+        array_replace($sessionClaims, ['8west:role' => 'client_owner']), $sessionPins)['reason'] === 'role_not_admitted');
+t('D7: an admitted but changed issuer role requires fresh SSO',
+    suite_sso_session_decision($sessionUser, $externalTenant,
+        array_replace($sessionClaims, ['8west:role' => 'admin']), $sessionPins)['reason'] === 'role_mismatch');
+t('D8: a stale privileged local role cannot survive a current tech claim',
+    suite_sso_session_decision($sessionUser, $externalTenant,
+        array_replace($sessionClaims, ['8west:role' => 'tech']),
+        array_replace($sessionPins, ['suite_role' => 'tech']))['reason'] === 'role_mismatch');
+t('D9: tenant suspension invalidates an otherwise exact SSO session',
+    suite_sso_session_decision(
+        array_replace($sessionUser, ['tenant_id' => 3]),
+        $suspendedTenant,
+        array_replace($sessionClaims, ['8west:tenant' => 'paused']),
+        array_replace($sessionPins, ['suite_tenant_slug' => 'paused']),
+    )['reason'] === 'tenant_not_active');
+$missingPins = $sessionPins;
+unset($missingPins['suite_role']);
+t('D10: a legacy session without the complete immutable binding must reauthenticate',
+    suite_sso_session_decision($sessionUser, $externalTenant, $sessionClaims, $missingPins)['reason']
+        === 'session_binding_missing');
+t('D11: explicit local and SSO origins survive, legacy suite sessions fail toward SSO',
+    auth_session_origin(['auth_origin' => 'local']) === 'local'
+    && auth_session_origin(['auth_origin' => 'sso']) === 'sso'
+    && auth_session_origin(['suite_subject' => 't2u9']) === 'sso');
+t('D12: a malformed explicit session origin is not guessed',
+    auth_session_origin(['auth_origin' => 'external']) === null);
+t('D13: issuer roles map only to Milepost roles that exist',
+    suite_sso_local_role('owner') === 'admin'
+    && suite_sso_local_role('admin') === 'admin'
+    && suite_sso_local_role('tech') === 'tech'
+    && suite_sso_local_role('client_owner') === null);
+
+$CONFIG['suite_sso'] = [
+    'enabled' => true,
+    'cookie_name' => 'ewid_test',
+    'sso_secret' => $secret,
+    'issuer' => $iss,
+];
+unset($_COOKIE['ewid_test']);
+[, $missingCookieReason] = suite_sso_current_claims_reason();
+$_COOKIE['ewid_test'] = $makeToken($goodClaims, 'wrong-secret');
+[, $badCookieReason] = suite_sso_current_claims_reason();
+$_COOKIE['ewid_test'] = $makeToken($goodClaims, $secret);
+[$currentClaims, $currentReason] = suite_sso_current_claims_reason();
+t('D14: current-cookie verification distinguishes absence, forgery and a valid issuer claim',
+    $missingCookieReason === 'no_cookie'
+    && $badCookieReason === 'bad_signature'
+    && is_array($currentClaims)
+    && $currentReason === null);
+unset($CONFIG['suite_sso'], $_COOKIE['ewid_test']);
+
+$authSource = file_get_contents(__DIR__ . '/../lib/auth.php');
+t('D15: session rehydrate and password login are wired to the containment decisions',
+    is_string($authSource)
+    && str_contains($authSource, 'suite_sso_session_decision($user, $tenantRow, $claims, $_SESSION)')
+    && str_contains($authSource, 'local_password_tenant_decision($tid, auth_tenant_row($tid, $testPdo))')
+    && str_contains($authSource, 'if (auth_request_session_refused()) return false;'));
+
+/* Execute the production session and password seams against a hermetic two-tenant registry. */
+$tenantDb->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
+$tenantDb->exec('CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    email TEXT NOT NULL,
+    suite_subject TEXT,
+    is_active INTEGER NOT NULL,
+    last_login_at TEXT
+)');
+$houseHash = password_hash('house-secret', PASSWORD_DEFAULT);
+$externalHash = password_hash('external-secret', PASSWORD_DEFAULT);
+$tenantDb->prepare('INSERT INTO users
+    (id, tenant_id, username, password_hash, full_name, role, email, suite_subject, is_active, last_login_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)')->execute([
+        1, 1, 'house', $houseHash, 'House Admin', 'admin', 'house@8westit.com', null, null,
+    ]);
+$tenantDb->prepare('INSERT INTO users
+    (id, tenant_id, username, password_hash, full_name, role, email, suite_subject, is_active, last_login_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)')->execute([
+        9, 2, 'external', $externalHash, 'External Admin', 'admin', 'admin@drill.example', 't2u9', '2000-01-01 00:00:00',
+    ]);
+
+$CONFIG['tenancy'] = ['mode' => 'pool'];
+$CONFIG['suite_sso'] = [
+    'enabled' => true,
+    'cookie_name' => 'ewid_test',
+    'sso_secret' => $secret,
+    'issuer' => $iss,
+    'mfa_policy_mode' => 'off',
+];
+$authAudit = [];
+$auditSink = static function ($userId, $agentId, string $action, string $detail) use (&$authAudit): void {
+    $authAudit[] = [$userId, $agentId, $action, $detail];
+};
+$GLOBALS['__MP_AUTH_TEST_PDO'] = $tenantDb;
+$GLOBALS['__MP_AUTH_TEST_AUDIT'] = $auditSink;
+$boundClaims = array_replace($goodClaims, [
+    'sub' => 't2u9',
+    'email' => 'admin@drill.example',
+    '8west:tenant' => 'drill',
+    '8west:products' => ['milepost'],
+    '8west:role' => 'owner',
+]);
+$boundSession = [
+    'uid' => 9,
+    'auth_origin' => 'sso',
+    'suite_subject' => 't2u9',
+    'suite_tenant_slug' => 'drill',
+    'suite_role' => 'owner',
+];
+
+unset($_COOKIE['ewid_test']);
+reset_auth_test_session($boundSession);
+$missingResult = current_user();
+$missingCleared = $missingResult === null && !isset($_SESSION['uid']) && auth_request_session_refused();
+$missingRetry = suite_sso_attempt();
+t('D16: a missing current issuer cookie destroys the SSO session and suppresses same-request re-entry',
+    $missingCleared && $missingRetry === false);
+
+$_COOKIE['ewid_test'] = $makeToken($boundClaims, 'wrong-secret');
+reset_auth_test_session($boundSession);
+$forgedResult = current_user();
+$forgedCleared = $forgedResult === null && !isset($_SESSION['uid']) && auth_request_session_refused();
+$forgedRetry = suite_sso_attempt();
+t('D17: a forged current issuer cookie destroys the SSO session and suppresses same-request re-entry',
+    $forgedCleared && $forgedRetry === false);
+
+$tenantDb->exec("UPDATE tenants SET status = 'suspended' WHERE id = 2");
+$_COOKIE['ewid_test'] = $makeToken($boundClaims, $secret);
+reset_auth_test_session($boundSession);
+$suspendedResult = current_user();
+$suspendedCleared = $suspendedResult === null && !isset($_SESSION['uid']) && auth_request_session_refused();
+$suspendedRetry = suite_sso_attempt();
+t('D18: tenant suspension destroys an otherwise valid SSO session before it can be returned',
+    $suspendedCleared && $suspendedRetry === false);
+$tenantDb->exec("UPDATE tenants SET status = 'active' WHERE id = 2");
+
+unset($_COOKIE['ewid_test']);
+reset_auth_test_session([]);
+$externalBefore = $tenantDb->query('SELECT last_login_at FROM users WHERE id = 9')->fetchColumn();
+$externalLogin = login_attempt('admin@drill.example', 'external-secret');
+$externalAfter = $tenantDb->query('SELECT last_login_at FROM users WHERE id = 9')->fetchColumn();
+t('D19: a valid external password is refused before uid or last-login mutation',
+    $externalLogin === null && !isset($_SESSION['uid']) && $externalAfter === $externalBefore);
+
+reset_auth_test_session([]);
+$houseLogin = login_attempt('house@8westit.com', 'house-secret');
+$houseLastLogin = $tenantDb->query('SELECT last_login_at FROM users WHERE id = 1')->fetchColumn();
+t('D20: the active house password path remains a working local break-glass login',
+    is_array($houseLogin) && (int)$houseLogin['id'] === 1
+    && ($_SESSION['uid'] ?? null) === 1
+    && ($_SESSION['auth_origin'] ?? null) === 'local'
+    && is_string($houseLastLogin) && $houseLastLogin !== '');
+
+t('D21: executed refusal audits are fixed and contain no cookie payload',
+    count(array_filter($authAudit, static fn(array $row): bool => $row[2] === 'sso_deny')) === 3
+    && !str_contains(json_encode($authAudit), 'wrong-secret'));
+unset($CONFIG['tenancy'], $CONFIG['suite_sso'], $_COOKIE['ewid_test']);
+unset($GLOBALS['__MP_AUTH_TEST_PDO'], $GLOBALS['__MP_AUTH_TEST_AUDIT']);
+
 /* ── C. b64url helper. ──────────────────────────────────────────────────────────────────────── */
-t('C1: b64url decode round-trips URL-safe alphabet', suite_jwt_b64url_decode($b64('hello?/+/world')) === 'hello?/+/world');
+t('E1: b64url decode round-trips URL-safe alphabet', suite_jwt_b64url_decode($b64('hello?/+/world')) === 'hello?/+/world');
 
 echo "\n";
 if ($FAIL > 0) { echo "SUITE SSO EMAIL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }

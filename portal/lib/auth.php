@@ -142,8 +142,169 @@ function session_start_secure(): void
     session_start();
 }
 
+/** @return array{0: PDO|null, 1: callable|null} */
+function auth_hermetic_test_dependencies(): array
+{
+    if (PHP_SAPI !== 'cli' || !defined('MP_AUTH_HERMETIC_TEST') || MP_AUTH_HERMETIC_TEST !== true) {
+        return [null, null];
+    }
+    $pdo = $GLOBALS['__MP_AUTH_TEST_PDO'] ?? null;
+    $auditSink = $GLOBALS['__MP_AUTH_TEST_AUDIT'] ?? null;
+    return [$pdo instanceof PDO ? $pdo : null, is_callable($auditSink) ? $auditSink : null];
+}
+
+/**
+ * The authentication source carried by a local PHP session.
+ *
+ * New sessions always carry an explicit marker. A pre-release session that has
+ * a suite subject but no marker is treated as SSO-origin (the fail-closed
+ * direction); it will be required to re-establish the complete binding below.
+ */
+function auth_session_origin(array $session): ?string
+{
+    $origin = $session['auth_origin'] ?? null;
+    if ($origin === 'local' || $origin === 'sso') return $origin;
+    if ($origin !== null) return null;
+
+    $legacySubject = $session['suite_subject'] ?? null;
+    return is_string($legacySubject) && $legacySubject !== '' ? 'sso' : 'local';
+}
+
+/** The live tenant row used at every human authentication boundary. */
+function auth_tenant_row(int $tenantId, ?PDO $pdo = null): ?array
+{
+    if ($tenantId <= 0) return null;
+    $stmt = ($pdo ?? db())->prepare('SELECT id, slug, status FROM tenants WHERE id = ?');
+    $stmt->execute([$tenantId]);
+    $row = $stmt->fetch();
+    return $row === false ? null : $row;
+}
+
+/** @return array{ok: bool, reason: string} */
+function auth_tenant_access_decision(int $tenantId, ?array $tenantRow): array
+{
+    if ($tenantRow === null) return ['ok' => false, 'reason' => 'tenant_unknown'];
+    if ((int)($tenantRow['id'] ?? 0) !== $tenantId) {
+        return ['ok' => false, 'reason' => 'tenant_mismatch'];
+    }
+    if ((string)($tenantRow['status'] ?? '') !== 'active') {
+        return ['ok' => false, 'reason' => 'tenant_not_active'];
+    }
+    return ['ok' => true, 'reason' => 'ok'];
+}
+
+/** @return array{ok: bool, reason: string} */
+function local_password_tenant_decision(int $tenantId, ?array $tenantRow): array
+{
+    $tenant = auth_tenant_access_decision($tenantId, $tenantRow);
+    if (!$tenant['ok']) return $tenant;
+    if ($tenantId !== MP_SINGLE_TENANT_ID) {
+        return ['ok' => false, 'reason' => 'local_auth_not_house'];
+    }
+    return ['ok' => true, 'reason' => 'ok'];
+}
+
+/** Map an admitted issuer role to Milepost's deliberately smaller local role set. */
+function suite_sso_local_role(mixed $suiteRole): ?string
+{
+    if (!is_string($suiteRole)) return null;
+    if ($suiteRole === 'owner' || $suiteRole === 'admin') return 'admin';
+    if ($suiteRole === 'tech') return 'tech';
+    return null;
+}
+
+/**
+ * Re-authorize an existing SSO-origin session against the current signed claim.
+ *
+ * The session pins the exact issuer subject, tenant slug and issuer role that
+ * established it. A changed authority logs out and must pass the fresh SSO path
+ * before a differently privileged session can exist.
+ *
+ * @return array{ok: bool, reason: string}
+ */
+function suite_sso_session_decision(array $user, ?array $tenantRow, array $claims, array $session): array
+{
+    $tenantId = (int)($user['tenant_id'] ?? 0);
+    $tenant = auth_tenant_access_decision($tenantId, $tenantRow);
+    if (!$tenant['ok']) return $tenant;
+
+    $pinnedSubject = $session['suite_subject'] ?? null;
+    $pinnedTenant = $session['suite_tenant_slug'] ?? null;
+    $pinnedRole = $session['suite_role'] ?? null;
+    if (!is_string($pinnedSubject) || $pinnedSubject === ''
+        || !is_string($pinnedTenant) || $pinnedTenant === ''
+        || !is_string($pinnedRole) || $pinnedRole === '') {
+        return ['ok' => false, 'reason' => 'session_binding_missing'];
+    }
+
+    $subject = $claims['sub'] ?? null;
+    $userSubject = $user['suite_subject'] ?? null;
+    if (!is_string($subject) || trim($subject) === ''
+        || !is_string($userSubject) || $userSubject === ''
+        || !hash_equals($pinnedSubject, trim($subject))
+        || !hash_equals($userSubject, trim($subject))) {
+        return ['ok' => false, 'reason' => 'subject_mismatch'];
+    }
+
+    $slug = $claims['8west:tenant'] ?? null;
+    $liveSlug = $tenantRow['slug'] ?? null;
+    if (!is_string($slug) || !mp_tenant_slug_valid($slug)
+        || !is_string($liveSlug)
+        || !hash_equals($pinnedTenant, $slug)
+        || !hash_equals($liveSlug, $slug)) {
+        return ['ok' => false, 'reason' => 'tenant_mismatch'];
+    }
+
+    $products = $claims['8west:products'] ?? null;
+    if (!is_array($products) || !in_array('milepost', $products, true)) {
+        return ['ok' => false, 'reason' => 'product_not_entitled'];
+    }
+
+    $suiteRole = $claims['8west:role'] ?? null;
+    $localRole = suite_sso_local_role($suiteRole);
+    if ($localRole === null) return ['ok' => false, 'reason' => 'role_not_admitted'];
+    if (!hash_equals($pinnedRole, (string)$suiteRole)
+        || !hash_equals($localRole, (string)($user['role'] ?? ''))) {
+        return ['ok' => false, 'reason' => 'role_mismatch'];
+    }
+
+    return ['ok' => true, 'reason' => 'ok'];
+}
+
+/** Prevent require_login() from silently re-authenticating a session refused earlier in this request. */
+function auth_request_session_refused(?bool $set = null): bool
+{
+    static $refused = false;
+    if ($set !== null) $refused = $set;
+    return $refused;
+}
+
+/** Destroy authenticated state before writing the fixed, payload-free refusal audit. */
+function auth_session_refuse(string $reason, ?callable $auditSink = null): ?array
+{
+    $origin = auth_session_origin($_SESSION);
+    $subject = $_SESSION['suite_subject'] ?? null;
+    $subject = is_string($subject) && $subject !== '' ? $subject : null;
+    logout();
+    auth_request_session_refused(true);
+
+    if ($auditSink !== null) {
+        $action = $origin === 'sso' ? 'sso_deny' : 'login';
+        $detail = $origin === 'sso'
+            ? 'reason=' . $reason . ($subject !== null ? ' sub=' . $subject : '')
+            : 'session_refused reason=' . $reason;
+        $auditSink(null, null, $action, $detail);
+    } elseif ($origin === 'sso') {
+        suite_sso_refuse($reason, $subject);
+    } else {
+        audit(null, null, 'login', 'session_refused reason=' . $reason);
+    }
+    return null;
+}
+
 function current_user(): ?array
 {
+    [$testPdo, $testAuditSink] = auth_hermetic_test_dependencies();
     session_start_secure();
     if (empty($_SESSION['uid'])) return null;
 
@@ -151,7 +312,11 @@ function current_user(): ?array
     // registry. Destroy the authenticated state before surfacing the fixed refusal so even an error
     // handler or a second auth check in this request cannot keep treating the uid as signed in.
     try {
-        tenant_mode();
+        if ($testPdo === null) {
+            $runtimeMode = tenant_mode();
+        } else {
+            $runtimeMode = tenant_mode($testPdo);
+        }
     } catch (TenantModeInvalid $e) {
         logout();
         throw $e;
@@ -163,9 +328,49 @@ function current_user(): ?array
         // where tenant_current() learns the acting tenant — the session itself stores only the uid,
         // so the tenant can never go stale in a cookie. It must NOT go through tenant_query():
         // tenant_prepare() resolves the tenant via this very function, and the loop would never end.
-        $user = tenant_resolve_by('user_id', (int)$_SESSION['uid']);
+        $user = tenant_resolve_by('user_id', (int)$_SESSION['uid'], $testPdo);
     }
-    if ($user) suite_sso_refresh_claims();
+    if (!$user) return auth_session_refuse('user_inactive', $testAuditSink);
+
+    $tenantId = tenant_resolve($user, $runtimeMode);
+    if ($tenantId === null) return auth_session_refuse('tenant_unresolved', $testAuditSink);
+    try {
+        $tenantRow = auth_tenant_row($tenantId, $testPdo);
+    } catch (Throwable $e) {
+        // Database/schema uncertainty is not authority. Clear the session before surfacing the
+        // infrastructure failure so no error handler can continue with the cached user row.
+        logout();
+        auth_request_session_refused(true);
+        throw $e;
+    }
+
+    $origin = auth_session_origin($_SESSION);
+    if ($origin === null) return auth_session_refuse('session_origin_invalid', $testAuditSink);
+
+    if ($origin === 'local') {
+        $local = local_password_tenant_decision($tenantId, $tenantRow);
+        if (!$local['ok']) return auth_session_refuse($local['reason'], $testAuditSink);
+        return $user;
+    }
+
+    [$claims, $claimReason] = suite_sso_current_claims_reason();
+    if ($claims === null) return auth_session_refuse($claimReason ?? 'token_rejected', $testAuditSink);
+
+    $session = suite_sso_session_decision($user, $tenantRow, $claims, $_SESSION);
+    if (!$session['ok']) return auth_session_refuse($session['reason'], $testAuditSink);
+
+    $sso = cfg('suite_sso', []);
+    $policyMode = suite_mfa_policy_mode(is_array($sso) ? ($sso['mfa_policy_mode'] ?? 'report') : 'report');
+    if ($policyMode === 'enforce') {
+        $policy = suite_mfa_policy_evaluate(
+            $claims,
+            time(),
+            (int)(is_array($sso) ? ($sso['mfa_max_age'] ?? SUITE_MFA_POLICY_MAX_AGE) : SUITE_MFA_POLICY_MAX_AGE),
+        );
+        if (!$policy['compliant']) return auth_session_refuse('mfa_policy_' . $policy['reason'], $testAuditSink);
+    }
+
+    suite_sso_refresh_claims($claims);
     return $user;
 }
 
@@ -175,11 +380,22 @@ function current_user(): ?array
  */
 function suite_sso_claims(): ?array
 {
+    [$claims] = suite_sso_current_claims_reason();
+    return $claims;
+}
+
+/**
+ * Verify the current issuer cookie while retaining the fixed refusal reason.
+ *
+ * @return array{0: array<string, mixed>|null, 1: string|null}
+ */
+function suite_sso_current_claims_reason(): array
+{
     $sso = cfg('suite_sso', []);
-    if (!is_array($sso) || empty($sso['enabled'])) return null;
+    if (!is_array($sso) || empty($sso['enabled'])) return [null, 'sso_disabled'];
     $token = (string)($_COOKIE[(string)($sso['cookie_name'] ?? 'ewid_token')] ?? '');
-    if ($token === '') return null;
-    return suite_jwt_verify(
+    if ($token === '') return [null, 'no_cookie'];
+    return suite_jwt_verify_reason(
         $token,
         (string)($sso['sso_secret'] ?? ''),
         (string)($sso['issuer'] ?? 'https://id.8westit.com')
@@ -191,9 +407,9 @@ function suite_sso_claims(): ?array
  * updated at id.8westit.com), refresh the session copies. Render uses them
  * to apply the theme and show the central avatar. Cheap: one HMAC per request.
  */
-function suite_sso_refresh_claims(): void
+function suite_sso_refresh_claims(?array $verifiedClaims = null): void
 {
-    $claims = suite_sso_claims();
+    $claims = $verifiedClaims ?? suite_sso_claims();
     if ($claims === null) {
         // No valid suite token on THIS request: the suite session is over (expired, signed out at
         // id.8westit.com, or this was always a local Milepost login). Entitlements must not linger
@@ -235,7 +451,7 @@ function suite_sso_refresh_claims(): void
 function require_login(?string $returnTo = null): array
 {
     $u = current_user();
-    if (!$u && suite_sso_attempt()) {
+    if (!$u && !auth_request_session_refused() && suite_sso_attempt()) {
         $u = current_user();
     }
     if (!$u) {
@@ -268,8 +484,8 @@ function require_login(?string $returnTo = null): array
  * slug, a non-active tenant, and a user row belonging to a different tenant
  * each refuse with their own audited reason. Ids are never matched: Milepost
  * and 8 West ID number their tenants independently, and the slug is the
- * contract. A token carrying no tenant claim resolves to the single tenant
- * while tenancy.mode is 'single' and is refused outright in pool mode.
+ * contract. The rev-2 claim is mandatory: a token carrying no tenant claim
+ * is refused in every tenancy mode because no continuous session binding can be pinned.
  * Provisioned users are stamped with the resolved tenant at creation, and
  * the account-claim lookups are scoped to that tenant, so a claim can never
  * bind the subject to another MSP's account.
@@ -294,20 +510,18 @@ function suite_sso_pick_user(?array $byEmail, ?array $byLocalPart): ?array
 
 function suite_sso_attempt(): bool
 {
+    if (auth_request_session_refused()) return false;
     $sso = cfg('suite_sso', []);
     if (!is_array($sso) || empty($sso['enabled'])) return false; // kill-switch: intentional, not a deny
 
-    $token = (string)($_COOKIE[(string)($sso['cookie_name'] ?? 'ewid_token')] ?? '');
-    if ($token === '') return suite_sso_refuse('no_cookie');
-
-    [$claims, $reason] = suite_jwt_verify_reason(
-        $token,
-        (string)($sso['sso_secret'] ?? ''),
-        (string)($sso['issuer'] ?? 'https://id.8westit.com')
-    );
+    [$claims, $reason] = suite_sso_current_claims_reason();
     if ($claims === null) return suite_sso_refuse($reason ?? 'token_rejected');
 
-    $subject = trim((string)$claims['sub']);
+    $subjectClaim = $claims['sub'] ?? null;
+    if (!is_string($subjectClaim) || trim($subjectClaim) === '') {
+        return suite_sso_refuse('missing_claims');
+    }
+    $subject = trim($subjectClaim);
 
     // Validate the configured mode against the live registry before this path can provision a user
     // or mutate an authenticated session. Reuse the result below; ordinary mode validation is cached
@@ -329,7 +543,8 @@ function suite_sso_attempt(): bool
         audit(null, null, 'sso_mfa_report', 'reason=' . $policy['reason'] . ' sub=' . $subject);
     }
 
-    if (!in_array('milepost', (array)($claims['8west:products'] ?? []), true)) {
+    $products = $claims['8west:products'] ?? null;
+    if (!is_array($products) || !in_array('milepost', $products, true)) {
         return suite_sso_refuse('product_not_entitled', $subject);
     }
 
@@ -339,10 +554,12 @@ function suite_sso_attempt(): bool
     // silently grant write access (parity review, finding 1; founder
     // decision 2026-08-02: refuse until a viewer role exists). Customer
     // roles and unknown role strings fail closed the same way.
-    $suiteRole = (string)($claims['8west:role'] ?? '');
-    if (!in_array($suiteRole, ['owner', 'admin', 'tech'], true)) {
+    $suiteRoleClaim = $claims['8west:role'] ?? null;
+    $localRole = suite_sso_local_role($suiteRoleClaim);
+    if ($localRole === null) {
         return suite_sso_refuse('role_not_admitted', $subject);
     }
+    $suiteRole = (string)$suiteRoleClaim;
 
     $email = mb_strtolower(trim((string)($claims['email'] ?? '')));
     $local = strstr($email, '@', true);
@@ -366,10 +583,9 @@ function suite_sso_attempt(): bool
         if ($runtimeMode !== 'single') return suite_sso_refuse('tenant_registry_missing', $subject);
         $tenantId = MP_SINGLE_TENANT_ID;
     } elseif ($slugClaim === null) {
-        // Contract §2 says the claim is always present; tolerate its absence
-        // only while there is exactly one tenant to be.
-        if ($runtimeMode !== 'single') return suite_sso_refuse('tenant_claim_missing', $subject);
-        $tenantId = MP_SINGLE_TENANT_ID;
+        // A continuously tenant-bound session cannot pin an absent join key. The rev-2 claims
+        // contract requires this value, so missing means refusal in every runtime mode.
+        return suite_sso_refuse('tenant_claim_missing', $subject);
     } else {
         $tenantRow = tenant_registry_lookup($slugClaim);
         if ($tenantRow === null) return suite_sso_refuse('tenant_unknown', $subject);
@@ -457,7 +673,7 @@ function suite_sso_attempt(): bool
             // R2 guard exists to prevent. Existing users can still sign in.
             return suite_sso_refuse('tenant_schema_missing', $subject);
         }
-        $role = in_array($suiteRole, ['owner', 'admin'], true) ? 'admin' : 'tech';
+        $role = $localRole;
         $name = trim((string)($claims['name'] ?? $local));
         $username = mb_substr($local, 0, 64);
         // Keep the derived username unique WITHIN THE TENANT if it collides
@@ -480,15 +696,34 @@ function suite_sso_attempt(): bool
             'INSERT INTO users (tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?, ?)',
             [$tenantId, $candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject],
             $tenantId);
-        $user = ['id' => (int)db()->lastInsertId(), 'is_active' => 1, 'tenant_id' => $tenantId];
+        $user = [
+            'id' => (int)db()->lastInsertId(),
+            'is_active' => 1,
+            'tenant_id' => $tenantId,
+            'role' => $localRole,
+            'suite_subject' => $subject,
+        ];
     }
 
     if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);
 
+    // 8 West ID owns authorization. Apply a changed role only on this fresh, fully verified SSO
+    // path; an existing session with a different pinned role is logged out before it gets here.
+    if ((string)($user['role'] ?? '') !== $localRole) {
+        tenant_query(db(), 'UPDATE users SET role = ? WHERE id = ? AND tenant_id = ?',
+            [$localRole, (int)$user['id'], $tenantId], $tenantId);
+        $user['role'] = $localRole;
+    }
+
     session_start_secure();
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$user['id'];
+    $_SESSION['auth_origin'] = 'sso';
+    $_SESSION['suite_subject'] = $subject;
+    $_SESSION['suite_tenant_slug'] = (string)$slugClaim;
+    $_SESSION['suite_role'] = $suiteRole;
     $_SESSION['suite_mfa_policy'] = $policy['compliant'] ? 'compliant' : $policy['reason'];
+    unset($_SESSION['suite_claims_etag']);
     tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
         [(int)$user['id'], $tenantId], $tenantId);
     audit((int)$user['id'], null, 'login', 'sso');
@@ -537,31 +772,64 @@ function set_password(int $userId, string $plain, ?int $tenantId = null): void
  */
 function login_attempt(string $username, string $password): ?array
 {
+    [$testPdo, $testAuditSink] = auth_hermetic_test_dependencies();
+    $writeAudit = static function (?int $userId, ?int $agentId, string $action, string $detail = '') use ($testAuditSink): void {
+        if ($testAuditSink !== null) {
+            $testAuditSink($userId, $agentId, $action, $detail);
+            return;
+        }
+        audit($userId, $agentId, $action, $detail);
+    };
+
     $email = mp_login_identity($username);
     if ($email === null) {
-        audit(null, null, 'login', 'failed (not an email address)');
+        $writeAudit(null, null, 'login', 'failed (not an email address)');
         return null;
     }
     // The registered 'login_email' resolver (T-3): one pinned statement, at
     // most one row, matched globally because the tenant is what this lookup
     // DISCOVERS — it rides back on the row's tenant_id.
-    $u = tenant_resolve_by('login_email', $email);
+    $u = tenant_resolve_by('login_email', $email, $testPdo);
     if ($u && password_verify($password, $u['password_hash'])) {
         // Resolve and validate before the session id or uid changes. A bad config/schema therefore
         // leaves this request unauthenticated instead of creating a half-admitted local session.
-        $runtimeMode = tenant_mode();
+        if ($testPdo === null) {
+            $runtimeMode = tenant_mode();
+        } else {
+            $runtimeMode = tenant_mode($testPdo);
+        }
         $tid = tenant_resolve($u, $runtimeMode);
         if ($tid === null) throw new TenantScopeMissing('authenticated user has no tenant');
+
+        $local = local_password_tenant_decision($tid, auth_tenant_row($tid, $testPdo));
+        if (!$local['ok']) {
+            // The outward response remains the same invalid-credentials message. In pool mode every
+            // non-house user is issuer-only, including an account that obtained a reset-backed hash.
+            $writeAudit(null, null, 'login', 'failed reason=' . $local['reason']);
+            return null;
+        }
 
         session_start_secure();
         session_regenerate_id(true);
         $_SESSION['uid'] = (int)$u['id'];
-        tenant_query(db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
+        $_SESSION['auth_origin'] = 'local';
+        unset(
+            $_SESSION['suite_subject'],
+            $_SESSION['suite_tenant_slug'],
+            $_SESSION['suite_role'],
+            $_SESSION['suite_products'],
+            $_SESSION['suite_claims_etag'],
+            $_SESSION['suite_mfa_policy'],
+            $_SESSION['suite_theme'],
+            $_SESSION['suite_avatar'],
+            $_SESSION['suite_avatar_username'],
+        );
+        tenant_query($testPdo ?? db(), 'UPDATE users SET last_login_at = NOW() WHERE id = ? AND tenant_id = ?',
             [(int)$u['id'], $tid], $tid);
-        audit((int)$u['id'], null, 'login', 'success');
+        $writeAudit((int)$u['id'], null, 'login', 'success');
         return $u;
     }
-    audit(null, null, 'login', 'failed user=' . mb_substr($email, 0, 64));
+    $writeAudit(null, null, 'login', 'failed user=' . mb_substr($email, 0, 64));
     return null;
 }
 

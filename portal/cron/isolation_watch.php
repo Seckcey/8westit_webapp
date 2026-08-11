@@ -40,7 +40,12 @@ $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H
 
 if (!alerts_enabled()) { $line('alerts disabled — nothing to do.'); exit(0); }
 
-$pdo = db();
+try {
+    $pdo = db();
+} catch (Throwable $e) {
+    $line('tenant fan-out FAILED: internal_error=1');
+    exit(1);
+}
 $now   = gmdate('Y-m-d H:i:s');
 $nowTs = strtotime($now . ' UTC');
 $silentSecs = mp_isolation_silent_secs();
@@ -48,8 +53,9 @@ $silentSecs = mp_isolation_silent_secs();
 /* Phase 7 / Slice B: the probe runs once per ACTIVE tenant, bound via tenant_scope() — both reads
    are bounded to that tenant's devices, and a suspended tenant's isolated machines are probed by
    nobody (the pinned suspension semantics). One active tenant = today's run, byte-identical. */
-foreach (mp_active_tenants($pdo) as $mpTenantId) {
-tenant_scope($mpTenantId, function () use ($pdo, $now, $nowTs, $silentSecs, $line): void {
+try {
+$tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $silentSecs, $line): void {
+$tenantFailures = 0;
 
 // Currently-isolated devices (measured state). Pre-migration: column absent -> quiet exit.
 try {
@@ -126,11 +132,21 @@ foreach ($isolated as $r) {
         $activeByAgent[$aid] = $id;
         $opened++;
     } catch (Throwable $e) {
-        $line("agent $aid probe error: " . $e->getMessage());
+        if ($tenantFailures < 9999) $tenantFailures++;
     }
 }
 
 $line("isolation watch: isolated=" . count($isolated) . " probed=$probed opened=$opened resolved=$resolved");
 
-});   // end tenant_scope
-}     // end per-tenant loop
+if ($tenantFailures > 0) {
+    throw new RuntimeException('tenant work failed');
+}
+});
+} catch (Throwable $e) {
+    $line('tenant fan-out FAILED: internal_error=1');
+    exit(1);
+}
+if ($tenantRun['exit_code'] !== 0) {
+    $line("tenant fan-out FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
+    exit($tenantRun['exit_code']);
+}

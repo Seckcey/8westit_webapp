@@ -83,11 +83,27 @@ function svc_enabled(): bool { return getenv('MP_SVC_DRIVER_SCENARIO') !== 'disa
 function db(): stdClass { return new stdClass(); }
 function mp_active_tenants(stdClass $pdo): array { return [1, 2]; }
 function tenant_scope(int $tenantId, callable $fn): mixed { return $fn(); }
+function mp_run_active_tenants(stdClass $pdo, callable $fn): array {
+    $result = ['attempted' => 0, 'succeeded' => 0, 'failed' => 0, 'exit_code' => 0];
+    foreach (mp_active_tenants($pdo) as $tenantId) {
+        $result['attempted']++;
+        try {
+            tenant_scope($tenantId, $fn);
+            $result['succeeded']++;
+        } catch (Throwable $e) {
+            $result['failed']++;
+        }
+    }
+    if ($result['failed'] > 0) $result['exit_code'] = 1;
+    return $result;
+}
 function svc_dispatch_due(stdClass $pdo, int $limit): array {
     static $call = 0;
     $call++;
     $scenario = (string)getenv('MP_SVC_DRIVER_SCENARIO');
     if ($scenario === 'failure') { throw new RuntimeException('fixture failure'); }
+    if ($scenario === 'first_failure' && $call === 1) { throw new RuntimeException('tenant=1 sensitive failure'); }
+    if ($scenario === 'first_failure') { return ['sent' => 0, 'failed' => 1, 'dead' => 1, 'due' => 1]; }
     if ($scenario === 'invalid') { return ['sent' => 0, 'failed' => 0, 'dead' => 0]; }
     if ($scenario === 'inconsistent_count') { return ['sent' => 1, 'failed' => 0, 'dead' => 0, 'due' => 0]; }
     if ($scenario === 'inconsistent_dead') { return ['sent' => 0, 'failed' => 0, 'dead' => 1, 'due' => 0]; }
@@ -111,20 +127,28 @@ PHP;
 
     $failure = run_driver($driver, 'failure');
     check($failure['status'] === 1, 'caught dispatch failure exits nonzero');
-    check(str_contains($failure['output'], 'svc dispatch FAILED: fixture failure'), 'caught dispatch failure emits explicit refusal');
+    check(str_contains($failure['output'], 'svc dispatch FAILED: attempted=2 failed=2'), 'caught dispatch failure emits bounded refusal');
+    check(!str_contains($failure['output'], 'fixture failure'), 'caught dispatch failure hides exception detail');
+
+    $firstFailure = run_driver($driver, 'first_failure');
+    check($firstFailure['status'] === 1, 'first-tenant failure exits nonzero after fan-out');
+    check(str_contains($firstFailure['output'], 'WARNING: 1 svc event(s) dead-lettered'), 'later tenant still executes after first-tenant failure');
+    check(str_contains($firstFailure['output'], 'svc dispatch FAILED: attempted=2 failed=1'), 'mixed fan-out emits bounded failure counts');
+    check(!str_contains($firstFailure['output'], 'tenant=1 sensitive failure'), 'mixed fan-out hides tenant and exception detail');
+    check(!str_contains($firstFailure['output'], 'svc dispatch: sent='), 'mixed fan-out emits no terminal success summary');
 
     $invalid = run_driver($driver, 'invalid');
     check($invalid['status'] === 1, 'malformed dispatch result exits nonzero');
-    check(str_contains($invalid['output'], 'svc dispatch FAILED: Invalid svc dispatch result.'), 'malformed dispatch result emits explicit refusal');
+    check(str_contains($invalid['output'], 'svc dispatch FAILED: attempted=2 failed=2'), 'malformed dispatch result emits bounded refusal');
 
     $inconsistentCount = run_driver($driver, 'inconsistent_count');
     check($inconsistentCount['status'] === 1, 'non-conserving dispatch totals exit nonzero');
-    check(str_contains($inconsistentCount['output'], 'svc dispatch FAILED: Inconsistent svc dispatch result.'), 'non-conserving dispatch totals emit explicit refusal');
+    check(str_contains($inconsistentCount['output'], 'svc dispatch FAILED: attempted=2 failed=2'), 'non-conserving dispatch totals emit bounded refusal');
     check(!str_contains($inconsistentCount['output'], 'svc dispatch: sent='), 'non-conserving dispatch totals emit no terminal success summary');
 
     $inconsistentDead = run_driver($driver, 'inconsistent_dead');
     check($inconsistentDead['status'] === 1, 'dead-not-failed dispatch totals exit nonzero');
-    check(str_contains($inconsistentDead['output'], 'svc dispatch FAILED: Inconsistent svc dispatch result.'), 'dead-not-failed dispatch totals emit explicit refusal');
+    check(str_contains($inconsistentDead['output'], 'svc dispatch FAILED: attempted=2 failed=2'), 'dead-not-failed dispatch totals emit bounded refusal');
     check(!str_contains($inconsistentDead['output'], 'svc dispatch: sent='), 'dead-not-failed dispatch totals emit no terminal success summary');
 
     $disabled = run_driver($driver, 'disabled');

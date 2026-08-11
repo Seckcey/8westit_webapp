@@ -38,26 +38,30 @@ if (!svc_enabled()) { $line('svc emission disabled — nothing to do.'); exit(0)
 try {
     $pdo = db();
     $total = ['sent' => 0, 'failed' => 0, 'dead' => 0, 'due' => 0];
-    foreach (mp_active_tenants($pdo) as $mpTenantId) {
-        tenant_scope($mpTenantId, function () use ($pdo, $line, &$total): void {
+    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $line, &$total): void {
             $r = svc_dispatch_due($pdo, 10);
             foreach (array_keys($total) as $key) {
                 if (!isset($r[$key]) || !is_int($r[$key]) || $r[$key] < 0) {
                     throw new UnexpectedValueException('Invalid svc dispatch result.');
                 }
-                $total[$key] += $r[$key];
             }
             if ($r['sent'] + $r['failed'] !== $r['due'] || $r['dead'] > $r['failed']) {
                 throw new UnexpectedValueException('Inconsistent svc dispatch result.');
             }
+            foreach (array_keys($total) as $key) {
+                $total[$key] += $r[$key];
+            }
             if ($r['dead'] > 0) {
                 $line("WARNING: {$r['dead']} svc event(s) dead-lettered (attempts exhausted) — inspect svc_outbox.last_error before re-queuing.");
             }
-        });
+    });
+    if ($tenantRun['exit_code'] !== 0) {
+        $line("svc dispatch FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
+        exit($tenantRun['exit_code']);
     }
     $line("svc dispatch: sent={$total['sent']} deferred={$total['failed']} dead={$total['dead']} of {$total['due']}");
 } catch (Throwable $e) {
-    $line('svc dispatch FAILED: ' . $e->getMessage());
+    $line('svc dispatch FAILED: internal_error=1');
     exit(1);
 }
 

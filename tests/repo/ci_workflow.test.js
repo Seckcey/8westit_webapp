@@ -739,6 +739,7 @@ test('the required test commands are actually present', () => {
     ['tracked-file enumeration via git', /git ls-files/],
     ['official ShellCheck execution', /env -u SHELLCHECK_OPTS "\$shellcheck_binary"/],
     ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
+    ['tenant cron fault-isolation tests', /php portal\/tests\/tenant_cron_fanout_test\.php/],
     ['svc dispatch terminal-receipt contract tests', /php portal\/tests\/svc_dispatch_driver_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],

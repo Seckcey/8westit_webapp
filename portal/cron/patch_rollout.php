@@ -30,7 +30,12 @@ require_once __DIR__ . '/../lib/patch_health_gate.php';   // pure ring-promotion
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 if (!patch_enabled()) { $line('patch disabled — nothing to do.'); exit(0); }
 
-$pdo   = db();
+try {
+    $pdo = db();
+} catch (Throwable $e) {
+    $line('tenant fan-out FAILED: internal_error=1');
+    exit(1);
+}
 $now   = gmdate('Y-m-d H:i:s');
 $nowTs = strtotime($now . ' UTC');
 
@@ -38,22 +43,33 @@ $nowTs = strtotime($now . ' UTC');
    driving read is bounded to that tenant's rollouts and patch_ring_agents() resolves only that
    tenant's devices, so one tenant's ring can never enroll, patch, or reboot another tenant's
    machine. One active tenant = today's rows, byte-identical. */
-foreach (mp_active_tenants($pdo) as $mpTenantId) {
-    tenant_scope($mpTenantId, function () use ($pdo, $now, $nowTs, $line): void {
+try {
+$tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $line): void {
+        $tenantFailures = 0;
         $rolloutsSt = tenant_prepare($pdo, "SELECT * FROM patch_rollouts WHERE status='running' AND tenant_id = ?");
         $rolloutsSt->execute([tenant_require()]);
         $rollouts = $rolloutsSt->fetchAll();
         $line('running rollouts: ' . count($rollouts));
         foreach ($rollouts as $ro) {
-            try { patch_rollout_tick($pdo, $ro, $now, $nowTs, $line); }
-            catch (Throwable $e) { $line("rollout {$ro['id']} error: " . $e->getMessage()); }
+            try { patch_rollout_tick($pdo, $ro, $now, $nowTs, $line, $tenantFailures); }
+            catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
         }
-    });
+        if ($tenantFailures > 0) {
+            throw new RuntimeException('tenant work failed');
+        }
+});
+} catch (Throwable $e) {
+    $line('tenant fan-out FAILED: internal_error=1');
+    exit(1);
+}
+if ($tenantRun['exit_code'] !== 0) {
+    $line("tenant fan-out FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
+    exit($tenantRun['exit_code']);
 }
 $line('done.');
 
 /** Advance one rollout by one tick. */
-function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callable $line): void
+function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callable $line, int &$tenantFailures): void
 {
     $roId  = (int)$ro['id'];
     $rings = json_decode((string)$ro['ring_order'], true);
@@ -84,7 +100,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $ts->execute([$roId, $ring]);
     foreach ($ts->fetchAll() as $t) {
         try { patch_target_step($pdo, $ro, $t, $nowTs); }
-        catch (Throwable $e) { $line("rollout $roId target {$t['agent_id']} error: " . $e->getMessage()); }
+        catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
     }
 
     // 3) Ring completion → auto-halt on failures, else advance after bake.
