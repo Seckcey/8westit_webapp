@@ -419,9 +419,9 @@ The activation and admission contract is governed by
   release must be deployed and execution-verified. It implements T-0's reserved-house-client reclaim ruling;
   the cron/metrics containment prerequisite is already live. The Authenticode gate independently requires
   Frankie to approve that exact client. Approval for one client grants nothing for another.
-- **Automatic provisioning and the customer onboarding wizard remain default-off.** They require their own
-  durable, idempotent provisioning pipeline and pilot evidence; neither is implied by pool mode or a Stage-B
-  approval.
+- **The automatic-provisioning receiver remains default-off.** Its durable, idempotent receipt path and the
+  receipt-bound, fact-derived first-login checklist are implemented, but protected migration/deployment,
+  secret activation, and pilot evidence remain separate; none is implied by pool mode or a Stage-B approval.
 - **After any non-house tenant data exists, reverting to `single` is forbidden.** Single mode deliberately
   treats every device as tenant 1 for legacy compatibility, tolerates claim-less service traffic and ignores
   tenant suspension on that channel. Recovery must keep `pool` and fail closed or restore known pool-safe

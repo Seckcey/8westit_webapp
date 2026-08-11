@@ -61,7 +61,8 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
    && -f "$HERE/apply_phase6_1c_migration.php" && -f "$HERE/apply_phase6_1c_jobs_enum_migration.php" \
    && -f "$HERE/apply_phase7_t2_tenancy_migration.php" \
-   && -f "$HERE/apply_phase7_t6_tenant_settings_migration.php" ]] \
+   && -f "$HERE/apply_phase7_t6_tenant_settings_migration.php" \
+   && -f "$HERE/apply_tenant_provision_requests_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -108,6 +109,7 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE6_1C_JE") APPLIER="$HERE/apply_phase6_1c_jobs_enum_migration.php" ;;
   "$MPM_ID_PHASE7_T2") APPLIER="$HERE/apply_phase7_t2_tenancy_migration.php" ;;
   "$MPM_ID_PHASE7_T6") APPLIER="$HERE/apply_phase7_t6_tenant_settings_migration.php" ;;
+  "$MPM_ID_TENANT_PROVISION") APPLIER="$HERE/apply_tenant_provision_requests_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -137,6 +139,8 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
     mp_log "  action       : would CREATE the $TABLE anchor table and insert exactly one row (the reserved 8 West house tenant, id 1); then additively ALTER the scoped tables to add tenant_id NOT NULL DEFAULT 1 (nullable beside the tool_actions slug PK and on audit_log), add the fk_<table>_tenant foreign keys, and convert uq_clients_name / uq_users_username / uq_scripts_name to composite (tenant_id, ...). uniq_users_email, uq_users_suite_subject and uq_agents_uid stay globally unique and are NOT touched. Requires the portal base schema; preserves every existing row in every altered table. Runs after a verified backup"
     mp_log "  scope        : the full multi-table post-state is verified by the applier (schema_ok); $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
+    mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -290,7 +294,7 @@ if [[ "$apply_ok" != "true" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
-if [[ "$MIG_ID" == "$MPM_ID_PHASE4A4" && "$apply_rows" != "0" ]]; then
+if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ) && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 

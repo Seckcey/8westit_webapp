@@ -208,8 +208,9 @@ function local_password_tenant_decision(int $tenantId, ?array $tenantRow): array
 function suite_sso_local_role(mixed $suiteRole): ?string
 {
     if (!is_string($suiteRole)) return null;
-    if ($suiteRole === 'owner' || $suiteRole === 'admin') return 'admin';
-    if ($suiteRole === 'tech') return 'tech';
+    if (in_array($suiteRole, ['owner', 'admin', 'msp_owner', 'msp_admin'], true)) return 'admin';
+    if ($suiteRole === 'tech' || $suiteRole === 'msp_tech') return 'tech';
+    // Milepost has no read-only local role. msp_viewer and every client_* role fail closed.
     return null;
 }
 

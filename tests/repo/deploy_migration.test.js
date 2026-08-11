@@ -9,8 +9,9 @@
  *      validation, backup-defaults, apply+verify, receipt, idempotent retry, failed-backup abort,
  *      checksum-mismatch refusal, unexpected-existing-table refusal, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED six-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
- *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings) with a
+ *   3. the mechanism is a FIXED seven-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
+ *      tenant_provision_requests) with a
  *      DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
  *      never prints credentials.
  */
@@ -47,6 +48,9 @@ const PIN7T2_EXEC = 'b88998726a23bd4824f5e64415f8bc7b4b2325226d1663e12c6e9b4f4cd
 const MIG7T6_REL = 'portal/db/migrations/2026-08-10_phase7_t6_tenant_settings.sql';
 const PIN7T6_FULL = 'd41e48c6c8eb98733fe672463d20bf3701cdf75e4aebcfbd90039e2f2b12112c';
 const PIN7T6_EXEC = '519d7e9fa3e84dbfa52ee1df0f8bc0c0e311fa2ab7448a0560b8f89ca6ba61ba';
+const MIGPROV_REL = 'portal/db/migrations/2026-08-10_tenant_provision_requests.sql';
+const PINPROV_FULL = '3dc635ed4fa93db2d444677513733b7d31f8a53bb971ff8b59e6626d2aa2d566';
+const PINPROV_EXEC = 'd7a594f691123ca86739611c3f3819afddab29d01f619a6dd3c6c193cf39e029';
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -55,6 +59,7 @@ const PHPA61C = readN('tools/deploy/apply_phase6_1c_migration.php');
 const PHPAJE = readN('tools/deploy/apply_phase6_1c_jobs_enum_migration.php');
 const PHPA7T2 = readN('tools/deploy/apply_phase7_t2_tenancy_migration.php');
 const PHPA7T6 = readN('tools/deploy/apply_phase7_t6_tenant_settings_migration.php');
+const PHPAPROV = readN('tools/deploy/apply_tenant_provision_requests_migration.php');
 const REMOTE = readN('tools/deploy/remote_migrate.sh');
 const RECEIVER = readN('tools/deploy/receiver.sh');
 const CONFIRM = readN('tools/deploy/confirm_migration.sh');
@@ -308,7 +313,7 @@ test('the shell catalog and PHP applier pin the SAME T-6 migration values (no dr
   // The remote runner selects the T-6 applier for the T-6 id and gates on its presence.
   assert.match(REMOTE, /"\$MPM_ID_PHASE7_T6"\) APPLIER="\$HERE\/apply_phase7_t6_tenant_settings_migration\.php"/,
     'remote_migrate must dispatch the T-6 id to its applier');
-  assert.match(REMOTE, /apply_phase7_t6_tenant_settings_migration\.php" \]\]/,
+  assert.match(REMOTE, /apply_phase7_t6_tenant_settings_migration\.php/,
     'remote_migrate must gate on the T-6 applier being installed');
 });
 
@@ -335,6 +340,35 @@ test('the T-6 tenant_settings fixture tests pass (no canned truth)', (t) => {
     assert.fail(`T-6 fixture tests failed:\n${(e.stdout || '') + (e.stderr || '')}`);
   }
   assert.match(out, /ALL \d+ CHECKS PASSED/, out);
+});
+
+test('the tenant provisioning migration and both pin authorities match exactly', () => {
+  const buf = fs.readFileSync(path.join(REPO_ROOT, MIGPROV_REL));
+  const lf = Buffer.from(buf.toString('binary').replace(/\r\n/g, '\n'), 'binary');
+  assert.equal(sha256(lf), PINPROV_FULL, 'provisioning full-file SHA-256 drift');
+  const marker = 'SET NAMES utf8mb4;';
+  const idx = lf.indexOf(marker);
+  assert.ok(idx >= 0, 'provisioning migration must retain its executable section');
+  assert.equal(sha256(lf.subarray(idx)), PINPROV_EXEC, 'provisioning executable-section SHA-256 drift');
+  assert.ok(LIBM.includes(`MPM_FULL_SHA256_TENANT_PROVISION="${PINPROV_FULL}"`));
+  assert.ok(LIBM.includes(`MPM_EXEC_SHA256_TENANT_PROVISION="${PINPROV_EXEC}"`));
+  assert.ok(LIBM.includes(`MPM_REPO_PATH_TENANT_PROVISION="${MIGPROV_REL}"`));
+  assert.ok(PHPAPROV.includes(`const MP_MIG_FULL_SHA256 = '${PINPROV_FULL}'`));
+  assert.ok(PHPAPROV.includes(`const MP_MIG_EXEC_SHA256 = '${PINPROV_EXEC}'`));
+  assert.match(REMOTE, /"\$MPM_ID_TENANT_PROVISION"\) APPLIER="\$HERE\/apply_tenant_provision_requests_migration\.php"/);
+  assert.match(REMOTE, /apply_tenant_provision_requests_migration\.php/);
+});
+
+test('the tenant provisioning applier and its real-schema fixture suite pass', (t) => {
+  try {
+    execFileSync('php', ['-l', 'tools/deploy/apply_tenant_provision_requests_migration.php'], { cwd: REPO_ROOT });
+    const out = execFileSync('php', ['tools/deploy/tests/tenant_provision_requests_migration_fixture_tests.php'],
+      { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.match(out, /FAIL=0/);
+  } catch (e) {
+    if (e && e.code === 'ENOENT') { if (IN_CI) assert.fail('php unavailable in CI'); t.skip('php not available'); return; }
+    assert.fail(`provisioning migration fixture failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
 });
 
 test('the T-2 tenancy fixture tests pass (no canned truth)', (t) => {
@@ -379,31 +413,33 @@ test('php -l passes on the applier', (t) => {
 
 /* ── 3. Fixed selection, distinct phrase, no arbitrary SQL, no credential output. ─────────────────────── */
 
-test('the catalog is a fixed five-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY six migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the catalog is a fixed seven-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY seven migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
-  // the sixth follows the same ruling in the founder-approved endgame Slice C, 2026-08-09). The guard
+  // the sixth follows the same ruling in endgame Slice C, and the seventh is the automated provisioning
+  // receipt table). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
-  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \]\]/.test(LIBM),
-    'mpm_is_known_id must accept exactly the six pinned identifiers (and nothing else)');
+  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \]\]/.test(LIBM),
+    'mpm_is_known_id must accept exactly the seven pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C_JE="phase6_1c_jobs_enum"'), 'the 6.1c jobs-enum migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_T2="phase7_t2_tenancy"'), 'the Phase 7 T-2 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_T6="phase7_t6_tenant_settings"'), 'the Phase 7 T-6 migration id must be pinned');
-  // Exactly six catalog ids exist — a seventh id constant means the allow-list grew without a guard review.
+  assert.ok(LIBM.includes('MPM_ID_TENANT_PROVISION="tenant_provision_requests"'), 'the provisioning migration id must be pinned');
+  // Exactly seven catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="'],
-    'the catalog must contain EXACTLY the six pinned migration ids');
+    ['MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
+    'the catalog must contain EXACTLY the seven pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 6, 'mpm_field must branch explicitly on all six ids');
+  assert.equal([...new Set(fieldIds)].length, 7, 'mpm_field must branch explicitly on all seven ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
@@ -418,6 +454,8 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM, /APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION/, 'T-2 must require its distinct phrase');
   assert.match(CONFIRM, /APPLY MILEPOST PHASE7 T6 TENANT SETTINGS MIGRATION/, 'T-6 must require its distinct phrase');
   assert.match(CONFIRM, /phase7_t6_tenant_settings\)/, 'the gate must branch on the T-6 selection');
+  assert.match(CONFIRM, /APPLY MILEPOST TENANT PROVISIONING MIGRATION/, 'provisioning must require its distinct phrase');
+  assert.match(CONFIRM, /tenant_provision_requests\)/, 'the gate must branch on the provisioning selection');
   // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
   assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
   assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');

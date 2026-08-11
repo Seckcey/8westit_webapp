@@ -91,6 +91,9 @@ final class MpTenantBinding
  * Deliberately ABSENT:
  *   - `service_nonces` — random anti-replay tokens. They describe nobody, so partitioning them per
  *     tenant would add a failure mode (a replay slipping a boundary) for no confidentiality benefit.
+ *   - `tenant_provision_requests` — the global control-plane identity ledger beside `tenants`, not
+ *     tenant-owned application data. Its cross-registry reads/writes live behind the provisioning
+ *     receiver; tenant-facing onboarding may ask only whether its own bound tenant has a receipt.
  *   - every table carrying `agent_id` or `client_id` (agents, jobs, alerts, inventory, audit_log,
  *     the metric tables, …). They reach a tenant through their parent, so the seam scopes them via
  *     the join. A second `tenant_id` on those would be a copy of the parent's value that can

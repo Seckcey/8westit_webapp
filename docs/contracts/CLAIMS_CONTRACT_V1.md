@@ -35,6 +35,14 @@ must not be treated as proof of MFA for the current sign-in. Milepost evaluates
 the event through `suite_sso.mfa_policy_mode` (`off | report | enforce`) and
 deploys in `report` mode until the suite rollout gate is approved.
 
+**Current Milepost MSP-operator addendum (2026-08-10):** 8 West ID also issues the tenant-scoped
+roles `msp_owner`, `msp_admin`, `msp_tech`, and `msp_viewer`. Milepost maps `msp_owner` and
+`msp_admin` to its local `admin`, maps `msp_tech` to local `tech`, and denies `msp_viewer` because
+Milepost has no read-only local role. Existing house `owner`/`admin`/`tech` behavior is unchanged;
+`readonly` and every `client_*` role remain denied by the Milepost internal-operator surface. This
+addendum supersedes the older role-vocabulary sentences below for Milepost only. See
+`AUTOMATED_MSP_PROVISIONING.md` for the tenant receiver and login handoff.
+
 - `sub` = `t{tenant_id}u{user_id}` (numeric ids from the 8 West ID database).
   **`sub` is the stable external identity key**: it is minted from AUTO_INCREMENT primary keys,
   which are never updated and never recycled. It does not change for the life of the user row.

@@ -17,8 +17,11 @@ service-outbox rows with a fixed bounded reason, reclaim endpoints, update statu
 reactivation changes status only, with device/key restoration remaining manual and stale outbound
 messages remaining retired. The Authenticode wider-rollout
 gate remains OPEN client-by-client only, with each named client requiring Frankie's explicit
-approval. Tenant admission remains exact-slug/default-off. Automatic provisioning and the
-customer-facing onboarding wizard remain later/default-off. Once the admission gate opens or any
+approval. Tenant admission remains exact-slug/default-off. The service-authenticated automatic
+provisioning receiver is implemented as a separate DEFAULT-OFF release candidate; migration,
+deployment, secret configuration, activation, and pilot evidence remain pending. The receipt-bound,
+fact-derived first-login checklist is implemented for automatically provisioned external admins.
+Once the admission gate opens or any
 non-house ownership exists, rollback to `single` is forbidden. The activation/admission contract is
 [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md).** Previous revision
 2026-08-06 — **BOTH remaining Phase 6 slices shipped: (a) vulnerability + USB visibility and (b)
@@ -940,7 +943,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5.2 | Live background terminal slice | **COMPLETE as a bounded slice; founder-accepted and activated 2026-07-18.** This does not complete original Phase 5. |
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
-| 7 | Multi-tenancy | **LIFECYCLE ENGINEERING COMPLETE; POOL LIVE; LIFECYCLE RELEASE PENDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The cron/metrics containment release is live at `2d6a5f7` via protected run `31456249510`, with post-deploy audit `31456290491`. The current lifecycle/reclaim slice is implemented and awaiting protected release plus production execution verification. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued outbound work remains retired. Stage B remains a controlled, exact-slug admission release; rollback to `single` is forbidden once admission opens. Automatic provisioning and the customer onboarding wizard remain later/default-off. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
+| 7 | Multi-tenancy | **LIFECYCLE ENGINEERING COMPLETE; POOL LIVE; LIFECYCLE RELEASE PENDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The cron/metrics containment release is live at `2d6a5f7` via protected run `31456249510`, with post-deploy audit `31456290491`. The current lifecycle/reclaim slice is implemented and awaiting protected release plus production execution verification. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued outbound work remains retired. Stage B remains a controlled, exact-slug admission release; rollback to `single` is forbidden once admission opens. The automatic-provisioning receiver and receipt-bound fact-derived first-login checklist are implemented; the receiver remains default-off pending protected release and pilot evidence. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -1143,9 +1146,11 @@ zero-activation sentence true.
    independently prove identity, enrollment, RT, cron, and isolation. Never revert to `single` once
    admission opens or non-house ownership exists. The Authenticode gate independently requires
    Frankie's explicit approval for each named client.
-3. **Build automatic provisioning and the resumable customer onboarding wizard as later,
-   default-off slices.** They are not prerequisites for the first controlled pilot and must not be
-   inferred from pool activation or the one-shot admission gate.
+3. **Release the implemented automatic provisioning receiver and fact-derived first-login
+   checklist.** The receiver has its dedicated auth, idempotency ledger, and exact 8 West ID contract
+   but still needs protected migration/deploy/config activation and pilot evidence. Automatically
+   provisioned external admins resume client -> deployment -> first-check-in setup from current facts;
+   there is no mutable wizard-state row and manual admission does not silently opt in.
 4. **Continue Phase 7 hardening without confusing accepted risk with completion:** the inheriting-table
    PR-2 re-baseline, per-tenant shared-tool enablement, NULL-script copy-on-import, RT-cache partitioning
    and tenant-explicit Safeharbor routing remain recorded debt. Then resume the remaining original-roadmap

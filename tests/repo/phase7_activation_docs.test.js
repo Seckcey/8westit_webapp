@@ -27,7 +27,9 @@ test('the activation runbook records completed Stage A and keeps Stage B control
   assert.match(RUNBOOK, /From the moment (?:its one-shot admission gate|that gate) is opened,\s+rollback to `single` is forbidden/);
   assert.match(RUNBOOK, /tenancy\.admission\.enabled/);
   assert.match(RUNBOOK, /tenant_admission_events/);
-  assert.match(RUNBOOK, /Automatic tenant provisioning[\s\S]{0,180}(?:remain later\/default-off|remain default-off)/i);
+  assert.match(RUNBOOK, /automatic[ -]provisioning receiver[\s\S]{0,220}DEFAULT-OFF/i);
+  assert.match(RUNBOOK, /fact-derived onboarding implemented/i);
+  assert.match(RUNBOOK, /no mutable wizard-state/i);
   assert.match(RUNBOOK, /MP_LOCK_FILE/);
   assert.match(RUNBOOK, /MP_RELOAD_CMD/);
   assert.match(RUNBOOK, /T-2 and T-6 appliers' read-only `introspect` commands/);
@@ -47,8 +49,10 @@ test('current authority records the live pool, lifecycle release gate, and irrev
       `${name} must prohibit rollback to single after non-house ownership exists`);
     assert.match(doc, /admission[\s\S]{0,180}(single)[\s\S]{0,120}(forbidden|refus)/i,
       `${name} must prohibit rollback to single once the admission gate opens`);
-    assert.match(doc, /automatic[ -]provisioning[\s\S]{0,240}(onboarding wizard)[\s\S]{0,120}(default-off|later)/i,
-      `${name} must keep automatic signup and onboarding outside the controlled pilot`);
+    assert.match(doc, /automatic[ -]provisioning[\s\S]{0,420}default-off/i,
+      `${name} must keep the provisioning receiver default-off pending its own release`);
+    assert.match(doc, /(?:receipt-bound|fact-derived)[\s\S]{0,220}(?:first-login|checklist)/i,
+      `${name} must record the implemented fact-derived first-login checklist`);
   }
 });
 

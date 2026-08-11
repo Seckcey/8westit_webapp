@@ -3,8 +3,10 @@
 **Current production record (2026-08-10): Stage A is complete and production runs
 `tenancy.mode = 'pool'`.** The tenant-loop containment slice is deployed at `2d6a5f7` (protected
 deployment run `31456249510`; post-deploy audit `31456290491`). Tenant admission remains an
-independent, exact-slug, default-off gate. Automatic tenant provisioning and the customer-facing
-onboarding wizard remain later/default-off; neither is implied by pool activation.
+independent, exact-slug, default-off gate. The service-authenticated automatic tenant provisioning
+receiver is implemented as a separate DEFAULT-OFF release candidate; its migration/deploy/config
+activation are not evidenced here. Its fact-derived first-login checklist is implemented for
+automatically provisioned external admins only; neither is implied by pool activation.
 
 Pool activation was intentionally split into two releases:
 
@@ -65,11 +67,17 @@ only bounded aggregate failure output, and exits nonzero after later tenants hav
 alert snapshot paths are tenant-isolated. This containment is live at `2d6a5f7`, protected
 deployment run `31456249510`, with successful post-deploy audit `31456290491`.
 
-### 2.3 Automatic provisioning and onboarding — deliberately later/default-off
+### 2.3 Automatic provisioning receiver and fact-derived onboarding implemented
 
-Controlled admission still uses the one-shot exact-slug gate. An open signup-to-provisioning
-pipeline and the resumable customer wizard are separate slices. They remain default-off until their
-own schema, idempotency, tenant-handoff, and end-to-end pilot evidence exist.
+Controlled browser admission still uses the one-shot exact-slug gate. A separate 8 West ID receiver
+now has a dedicated secret, timestamp/UUID/HMAC replay boundary, exact three-field payload, durable
+correlation receipt, atomic tenant/audit transaction, and fixed bounded responses. It remains
+DEFAULT-OFF and pool-only; its protected migration, deployment, secret configuration, activation,
+and first end-to-end pilot require their own evidence. Exact retries never reactivate suspended or
+closed tenants. Automatically provisioned external admins resume a receipt-bound checklist derived
+from current client, enrollment-key, and first-agent-check-in facts; there is no mutable wizard-state
+record. It links to existing client/deploy surfaces and 8 West ID team management. Contract:
+[`AUTOMATED_MSP_PROVISIONING.md`](AUTOMATED_MSP_PROVISIONING.md).
 
 ## 3. Historical GO gates used before the completed Stage-A change
 
@@ -228,8 +236,10 @@ deployed and execution-verified; the containment prerequisite is already live:
   pool-safe application SHA/config while preserving ownership. Reclaimed devices and disabled keys
   are restored manually after reactivation; do not delete, recycle, broadly rewrite, or relabel
   tenant-owned rows during diagnosis.
-- This controlled pilot does not require or silently enable the future automatic provisioning or
-  customer onboarding wizard. Those remain default-off until separately released.
+- This controlled pilot does not require or silently enable the automatic-provisioning receiver. The
+  receiver remains default-off until separately released. Its implemented fact-derived checklist is
+  visible only to receipt-bound automatically provisioned external admins, so the manual pilot does not
+  opt in or gain parallel wizard state.
 
 ## 7. Accepted risks — acknowledged, not fixed
 
@@ -276,7 +286,8 @@ Verdict: GO / ROLLED BACK / NO-GO
 - deploying the current lifecycle/reclaim release;
 - fixing the four accepted architectural risks;
 - billing, entitlements, subscription/payment work;
-- automatic tenant provisioning or enabling the customer onboarding wizard;
+- activating the automatic-provisioning receiver or treating its implemented first-login checklist as
+  production-accepted;
 - installing an agent on a client endpoint;
 - changing Mission Control's read-only integration; or
 - treating the live pool/containment record as proof that a future tenant, provisioning pipeline, or

@@ -26,7 +26,7 @@ const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
-  'agent', 'service', 'public-special',
+  'agent', 'service', 'provisioning-service', 'public-special',
 ]);
 
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
@@ -98,6 +98,13 @@ test('each documented class matches the auth markers actually present in the cod
         if (!has(/require_service\(/)) bad.push(`${endpoint}: service class without require_service()`);
         if (!endpoint.startsWith('api/svc/')) bad.push(`${endpoint}: service endpoints live under api/svc/`);
         break;
+      case 'provisioning-service':
+        if (!has(/mp_tenant_provision_authenticate\(/)) {
+          bad.push(`${endpoint}: provisioning-service without its dedicated authenticator`);
+        }
+        if (!endpoint.startsWith('api/svc/')) bad.push(`${endpoint}: provisioning service lives under api/svc/`);
+        if (has(/require_service\(/)) bad.push(`${endpoint}: provisioning must not reuse RT service auth`);
+        break;
       case 'public-special':
         break; // membership itself is the assertion; containment below limits the list
     }
@@ -116,11 +123,14 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/require_agent\(/.test(src) && (!endpoint.startsWith('api/') || endpoint.startsWith('api/svc/'))) {
       bad.push(`${endpoint}: require_agent() outside the agent api/ tree`);
     }
+    if (/mp_tenant_provision_authenticate\(/.test(src) && endpoint !== 'api/svc/tenant_provision.php') {
+      bad.push(`${endpoint}: provisioning authenticator outside its one closed endpoint`);
+    }
     if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php') {
       bad.push(`${endpoint}: missing enforce_https()`);
     }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
-    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(/.test(src);
+    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(/.test(src);
     if (!authed && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }

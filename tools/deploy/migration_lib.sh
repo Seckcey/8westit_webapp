@@ -2,11 +2,12 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently six entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# FIXED, hardcoded allow-list (currently seven entries: the 4A.4 approval table, the 4A.8 ENUM widen that
 # adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
 # 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, the
 # Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
-# and composite uniques across the scoped tables — and the Phase 7 T-6 per-tenant settings table).
+# and composite uniques across the scoped tables, the Phase 7 T-6 per-tenant settings table, and the
+# automated MSP provisioning receipt table).
 # There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
 # database-name, or URL input anywhere: a caller may only name a pinned identifier, and every pinned value
 # (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap, target table)
@@ -18,7 +19,7 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifiers are the six pinned below. ────────────────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the seven pinned below. ───────────────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
 # `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the migration's
@@ -115,9 +116,19 @@ MPM_MODE_PHASE7_T6="100644"
 MPM_MAX_BYTES_PHASE7_T6="65536"
 MPM_TABLE_PHASE7_T6="tenant_settings"
 
+# Automated MSP provisioning: one additive global idempotency receipt table. The migration inserts
+# no rows and the runtime channel remains DEFAULT-OFF until separately configured.
+MPM_ID_TENANT_PROVISION="tenant_provision_requests"
+MPM_REPO_PATH_TENANT_PROVISION="portal/db/migrations/2026-08-10_tenant_provision_requests.sql"
+MPM_FULL_SHA256_TENANT_PROVISION="3dc635ed4fa93db2d444677513733b7d31f8a53bb971ff8b59e6626d2aa2d566"
+MPM_EXEC_SHA256_TENANT_PROVISION="d7a594f691123ca86739611c3f3819afddab29d01f619a6dd3c6c193cf39e029"
+MPM_MODE_TENANT_PROVISION="100644"
+MPM_MAX_BYTES_TENANT_PROVISION="65536"
+MPM_TABLE_TENANT_PROVISION="tenant_provision_requests"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -144,6 +155,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_PHASE7_T6" ]]; then
     path="$MPM_REPO_PATH_PHASE7_T6"; full="$MPM_FULL_SHA256_PHASE7_T6"; esha="$MPM_EXEC_SHA256_PHASE7_T6"
     mode="$MPM_MODE_PHASE7_T6"; cap="$MPM_MAX_BYTES_PHASE7_T6"; table="$MPM_TABLE_PHASE7_T6"
+  elif [[ "$id" == "$MPM_ID_TENANT_PROVISION" ]]; then
+    path="$MPM_REPO_PATH_TENANT_PROVISION"; full="$MPM_FULL_SHA256_TENANT_PROVISION"; esha="$MPM_EXEC_SHA256_TENANT_PROVISION"
+    mode="$MPM_MODE_TENANT_PROVISION"; cap="$MPM_MAX_BYTES_TENANT_PROVISION"; table="$MPM_TABLE_TENANT_PROVISION"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -170,13 +184,14 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
   base61cje="$(basename "$MPM_REPO_PATH_PHASE6_1C_JE")"
   base7t2="$(basename "$MPM_REPO_PATH_PHASE7_T2")"
   base7t6="$(basename "$MPM_REPO_PATH_PHASE7_T6")"
+  baseprov="$(basename "$MPM_REPO_PATH_TENANT_PROVISION")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -188,7 +203,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -203,6 +218,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE6_1C_JE")" ]]; then printf '%s\n' "$MPM_ID_PHASE6_1C_JE"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_T2")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_T2"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_T6")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_T6"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_TENANT_PROVISION")" ]]; then printf '%s\n' "$MPM_ID_TENANT_PROVISION"; return 0; fi
   return 1
 }
 

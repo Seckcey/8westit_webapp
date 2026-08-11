@@ -77,7 +77,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
     fwrite(STDERR, "could not create the private fixture tree\n"); exit(2);
 }
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'tenancy_readiness.php', 'svc_notify.php', 'policy.php', 'alerts.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'tenancy_readiness.php', 'tenant_provisioning.php', 'svc_notify.php', 'policy.php', 'alerts.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $cfg = "<?php\nreturn ['db' => ['host' => " . var_export($dbHost, true) . ", 'port' => " . var_export($dbPort, true)
@@ -107,6 +107,7 @@ try {
 }
 
 require_once $root . '/portal/lib/tenancy_readiness.php';
+require_once $root . '/portal/lib/tenant_provisioning.php';
 require_once $root . '/portal/lib/alerts.php';
 define('MP_ALERTS_DISPATCH_SEAM_ONLY', true);
 require_once $portalDir . '/cron/alerts_dispatch.php';
@@ -181,6 +182,11 @@ $ddl = [
     "CREATE TABLE audit_log (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
         action VARCHAR(64) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
+    "CREATE TABLE tenant_provision_requests (correlation_id VARCHAR(64) COLLATE utf8mb4_bin PRIMARY KEY,
+        request_hash CHAR(64) COLLATE utf8mb4_bin NOT NULL, tenant_id INT NOT NULL,
+        slug VARCHAR(64) COLLATE utf8mb4_bin NOT NULL, name VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,
+        UNIQUE KEY uq_tenant_provision_tenant (tenant_id),
+        UNIQUE KEY uq_tenant_provision_slug (slug)) ENGINE=InnoDB",
     "CREATE TABLE agents (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         origin_tenant_id INT UNSIGNED NULL, origin_client_id INT UNSIGNED NULL,
         origin_client_name VARCHAR(128) NOT NULL DEFAULT '', reclaimed_at DATETIME NULL,
@@ -1475,6 +1481,52 @@ t('lifecycle race: drain-first terminal rows survive the later lifecycle transit
     && $pdo->query('SELECT delivered_at FROM svc_outbox WHERE id=901')->fetchColumn() !== null
     && $pdo->query('SELECT status FROM tenants WHERE id=9')->fetchColumn() === 'suspended'
     && $drainAlertEffects === 1 && $drainSvcEffects === 1);
+
+// Two real MySQL connections: the exact same provision request arrives while the winner still owns
+// its uncommitted tenant + receipt unique keys. The contender must wait (proved by 1205), and its retry
+// after the winner commits must return the one frozen receipt rather than create a second tenant/audit.
+$provisionCorrelation = 'ewid:tenant:concurrent:g1';
+$provisionSlug = 'concurrent-msp';
+$provisionName = 'Concurrent MSP';
+$plainProvisionAudit = static function (int $tenantId, PDO $transactionPdo): void {
+    $st = $transactionPdo->prepare("INSERT INTO audit_log (tenant_id, action) VALUES (?, 'tenant_create')");
+    $st->execute([$tenantId]);
+};
+$concurrentProvisionWait = false;
+$winner = mp_tenant_provision(
+    $pdo,
+    $provisionCorrelation,
+    $provisionSlug,
+    $provisionName,
+    static function (int $tenantId, PDO $transactionPdo) use (
+        $racePdo,
+        $expectLockWait,
+        $plainProvisionAudit,
+        $provisionCorrelation,
+        $provisionSlug,
+        $provisionName,
+        &$concurrentProvisionWait
+    ): void {
+        $concurrentProvisionWait = $expectLockWait(static function () use (
+            $racePdo,
+            $plainProvisionAudit,
+            $provisionCorrelation,
+            $provisionSlug,
+            $provisionName
+        ): void {
+            mp_tenant_provision($racePdo, $provisionCorrelation, $provisionSlug, $provisionName, $plainProvisionAudit);
+        });
+        $plainProvisionAudit($tenantId, $transactionPdo);
+    }
+);
+$retry = mp_tenant_provision($racePdo, $provisionCorrelation, $provisionSlug, $provisionName, $plainProvisionAudit);
+t('provision race: concurrent exact replay serializes to one tenant, receipt, and audit',
+    $concurrentProvisionWait
+    && $winner['outcome'] === 'created' && $retry['outcome'] === 'existing'
+    && (int)$pdo->query("SELECT COUNT(*) FROM tenants WHERE slug='concurrent-msp'")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM tenant_provision_requests WHERE correlation_id='ewid:tenant:concurrent:g1'")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='tenant_create' AND tenant_id=(SELECT id FROM tenants WHERE slug='concurrent-msp')")->fetchColumn() === 1
+    && !$pdo->inTransaction() && !$racePdo->inTransaction());
 $racePdo = null;
 
 echo "\n$PASS passed, $FAIL failed\n";

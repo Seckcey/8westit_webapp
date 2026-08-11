@@ -348,9 +348,13 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
   const wf = read(WF);
   // Only the pinned id is selectable — no free-form path/SQL/command/database input.
   assert.ok(/options:\s*\n\s*-\s*none\s*\n\s*-\s*phase4a4_approval_table/.test(wf),
-    'migration options must be exactly none + the pinned id');
-  // A migration is gated by its OWN phrase, distinct from the deploy phrase.
-  assert.ok(/APPLY MILEPOST PHASE4A4 MIGRATION/.test(wf), 'migration must require its distinct phrase');
+    'migration options must begin with none + the pinned catalog');
+  assert.ok(/-\s*tenant_provision_requests/.test(wf),
+    'the automatic tenant-provisioning migration must be a fixed selection');
+  // Each migration is gated by its OWN phrase in confirm_migration.sh; the workflow must name the
+  // new selection's exact phrase and keep it distinct from the portal deploy phrase.
+  assert.ok(/APPLY MILEPOST TENANT PROVISIONING MIGRATION/.test(wf),
+    'tenant provisioning migration must require its distinct phrase');
   assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
   // Delegated entirely to the dedicated, pinned migration tooling.
   assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),

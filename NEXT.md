@@ -218,8 +218,10 @@ These are real release or product decisions; no document or green test silently 
   Once any non-house tenant data exists, rollback to `single` is also categorically forbidden.
   Recovery must keep `pool` and fail closed or restore known pool-safe application code; it must not
   collapse ownership by reverting the mode.
-- **Keep automatic provisioning and the customer onboarding wizard default-off** until the durable
-  provisioning saga, retry/idempotency contract, and controlled pilot acceptance are released.
+- **Keep the automatic-provisioning receiver default-off** until its protected migration, dedicated
+  secret, deployment, and controlled pilot acceptance are released. The receipt-bound, fact-derived
+  first-login checklist is already implemented for automatically provisioned external admins; it does
+  not activate the receiver or change the controlled manual-admission path.
 - **Governed isolation remains a deferred product decision, not an activation blocker.** T-0 §10.4
   still asks whether to build per-tenant action enablement and the future break-glass refusal. The
   founder's acceptance of shared `tool_actions` as known debt did not implement or supersede it.
@@ -238,9 +240,10 @@ These need no new product ruling, but their production effects still follow the 
 - **Keep all nine T-SR defects in the permanent drill.** The named regression set and feature-intact
   controls live in the drill plan §5.3.1; future runs must execute them rather than relying on the
   original checklist that missed them.
-- **Build the durable automatic-provisioning saga and resumable onboarding wizard** after the controlled
-  first-MSP pilot. Public signup must not expose Milepost until provisioning has an idempotent success
-  receipt; failed/retried handoffs remain pending or suspended rather than creating half a tenant.
+- **Release and prove the implemented automatic-provisioning receiver and fact-derived first-login
+  checklist.** Public signup must not expose Milepost until provisioning has an idempotent success
+  receipt; failed/retried handoffs remain pending rather than creating half a tenant. The checklist
+  resumes from current setup facts and deliberately has no parallel mutable wizard-state record.
 
 **Decided 2026-08-10 (Frankie) and cleared from this list:**
 - **Wider agent rollout — THE GATE IS OPEN**, on the strength of the T-SR GO. **Expansion is
