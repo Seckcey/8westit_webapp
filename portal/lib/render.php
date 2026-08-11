@@ -334,7 +334,6 @@ function layout_footer(): void
     if (is_file($__mpWesty)) { require_once $__mpWesty; westy_bubble_render(); }
     unset($__mpWesty);
 ?>
-<script src="assets/js/analytics.js?v=<?= MP_ASSET_VER ?>"></script>
 <script src="assets/js/app.js?v=<?= MP_ASSET_VER ?>"></script>
 </body>
 </html>
