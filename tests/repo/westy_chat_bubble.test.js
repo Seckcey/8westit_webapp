@@ -30,6 +30,7 @@ const EP = read('portal/public/api/assistant_chat.php');
 const LIB = read('portal/lib/westy.php');
 const JS = read('portal/public/assets/js/westy.js');
 const RENDER = read('portal/lib/render.php');
+const BOOTSTRAP = read('portal/lib/bootstrap.php');
 
 test('endpoint discipline: auth, POST-only, CSRF, internal roles, gate before provider', () => {
   assert.match(EP, /current_user\(\)/, 'session auth required');
@@ -89,6 +90,36 @@ test('the bubble hangs off the shared layout footer and fails closed', () => {
   assert.match(LIB, /in_array\(\$role, \['admin', 'tech'\], true\)/, 'internal roles only');
   assert.match(LIB, /function_exists\('ai_enabled'\) \|\| !ai_enabled\(\)\) return;/, 'AI not configured: no bubble');
   assert.match(LIB, /require_once \$__mpAi/, 'ai.php is loaded defensively — most pages never pull it in');
+});
+
+test('the shared Westy layout is tracked live through a narrowly scoped CSP allowance', () => {
+  assert.match(
+    LIB,
+    /<script src="https:\/\/westy\.8westit\.com\/v1\/westy-layout\.js" defer><\/script>/,
+    'Milepost must follow the reviewed suite-wide v1 layout channel'
+  );
+
+  const header = BOOTSTRAP.match(/header\("Content-Security-Policy: ([^"]+)"\);/);
+  assert.ok(header, 'the real browser CSP header must remain statically inspectable');
+  const directives = Object.fromEntries(header[1].split(';').map((part) => {
+    const tokens = part.trim().split(/\s+/);
+    return [tokens.shift(), tokens];
+  }));
+  const origin = 'https://westy.8westit.com';
+
+  assert.deepEqual(
+    directives['script-src'],
+    ["'self'", "'unsafe-inline'", origin],
+    'only the shared Westy origin may extend script-src'
+  );
+  assert.deepEqual(
+    directives['style-src'],
+    ["'self'", "'unsafe-inline'", origin],
+    'the same origin may load the matching layout stylesheet'
+  );
+  for (const name of ['default-src', 'img-src', 'connect-src', 'frame-ancestors', 'base-uri', 'form-action']) {
+    assert.ok(!directives[name].includes(origin), `${name} must not trust the shared asset origin`);
+  }
 });
 
 test('regression 2026-07-29: no early return before the defensive ai.php load (the invisible-bubble ghost)', () => {

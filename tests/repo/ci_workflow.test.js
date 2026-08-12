@@ -748,6 +748,7 @@ test('the required test commands are actually present', () => {
     ['all 461 assertions', /ALL 461 ASSERTIONS PASSED/],
     ['pinned Playwright install', /playwright@1\.62\.0/],
     ['required Playwright browser test', /node portal\/tests\/onboarding_tour_browser_test\.mjs/],
+    ['required shared Westy layout browser test', /node portal\/tests\/westy_layout_contract_test\.mjs/],
   ];
   const missing = REQUIRED.filter(([, re]) => !re.test(CODE)).map(([n]) => n);
   assert.deepEqual(missing, [], 'Required CI command(s) missing: ' + missing.join(', '));
@@ -789,6 +790,7 @@ test('the Westy browser job is pinned, required, non-vacuous, and test-only', ()
   assert.match(block, /runs-on:\s*ubuntu-24\.04/, 'the browser contract must use a fixed GitHub-hosted Linux runner');
   assert.match(block, /permissions:\s*\n\s+contents:\s*read/, 'the browser job must hold only contents: read');
   assert.match(block, /MP_REQUIRE_PLAYWRIGHT:\s*['"]1['"]/, 'Playwright absence must fail instead of silently skipping');
+  assert.match(block, /MP_REQUIRE_WESTY_LAYOUT:\s*['"]1['"]/, 'a blocked or unreachable shared layout must fail in CI');
   assert.match(block, /node_modules\/\.bin\/playwright"\s+install --with-deps chromium/, 'the job must install its pinned Chromium runtime');
 
   const activeLines = block.split(/\r?\n/).map((line) => line.trim());
@@ -801,6 +803,11 @@ test('the Westy browser job is pinned, required, non-vacuous, and test-only', ()
     activeLines.filter((line) => line === 'node portal/tests/onboarding_tour_browser_test.mjs').length,
     1,
     'the real onboarding browser contract must execute exactly once'
+  );
+  assert.equal(
+    activeLines.filter((line) => line === 'node portal/tests/westy_layout_contract_test.mjs').length,
+    1,
+    'the real shared Westy layout contract must execute exactly once'
   );
   assert.match(block, /installed_version[\s\S]*!=\s*['"]1\.62\.0['"]/, 'the installed Playwright version must be checked exactly');
   assert.ok(!/\b(cache|services|environment):\s*/.test(block), 'the browser job must not use caches, services, or an environment');

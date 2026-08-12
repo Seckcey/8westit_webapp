@@ -666,11 +666,11 @@ jobs:
           ./agent/signing/Test-AuthenticodeReadiness.ps1
 
   # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────
-  # Browser-only contract for the Westy first-endpoint guide. The dependency and browser live only in the
-  # GitHub-hosted runner's temporary directory: no package manifest, cache, screenshot artifact, secret,
-  # database, application config, provider, or production endpoint is involved.
+  # Browser-only contracts for the Westy first-endpoint guide and live shared layout integration. The
+  # dependency and browser live only in the GitHub-hosted runner's temporary directory: no package manifest,
+  # cache, screenshot artifact, secret, database, application config, provider, or write endpoint is involved.
   onboarding-browser:
-    name: Westy onboarding browser contract
+    name: Westy browser contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -691,6 +691,7 @@ jobs:
         shell: bash
         env:
           MP_REQUIRE_PLAYWRIGHT: '1'
+          MP_REQUIRE_WESTY_LAYOUT: '1'
         run: |
           set -euo pipefail
           playwright_root="${RUNNER_TEMP:?}/milepost-playwright"
@@ -715,6 +716,10 @@ jobs:
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/onboarding_tour_browser_test.mjs
+
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/westy_layout_contract_test.mjs
 
   # One stable check for a future branch-protection rule. It intentionally does NOT check out the
   # repository and holds NO permissions. `always()` makes it run even when a dependency fails, is
