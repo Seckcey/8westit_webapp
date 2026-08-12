@@ -17,9 +17,11 @@ $normalized = is_string($migration) ? str_replace(["\r\n", "\r"], "\n", $migrati
 check('real full checksum matches compiled pin', $normalized !== '' && hash('sha256', $normalized) === MP_MIG_FULL_SHA256);
 check('real executable checksum matches compiled pin', is_string($migration) && mp_exec_section_sha($migration) === MP_MIG_EXEC_SHA256);
 $statements = mp_split_statements(mp_exec_section($normalized));
-check('real migration has exactly SET NAMES plus one CREATE TABLE', count($statements) === 2
-    && str_starts_with($statements[0], 'SET NAMES utf8mb4')
-    && str_contains($statements[1], 'CREATE TABLE IF NOT EXISTS onboarding_tutorial_state'));
+check('real migration passes the same payload-shape gate used by the CLI', mp_payload_shape_valid($statements));
+check('payload-shape gate refuses an unparsed marker token', !mp_payload_shape_valid([
+    MP_MIG_START_MARKER,
+    $statements[1] ?? '',
+]));
 
 $expected = mp_expected_signature(true);
 $actual = [
