@@ -98,8 +98,9 @@ function client_ip(): string
  * blocks and ~29 inline event handlers, so script-src needs 'unsafe-inline' until those are
  * extracted (a nonce-based CSP is a separate refactor). Even so, this gains clickjacking
  * protection (frame-ancestors / X-Frame-Options), MIME-sniffing, referrer scoping, and
- * base-uri / form-action pinning at zero functional cost. All assets are same-origin and no
- * external resources are loaded, which is what makes default-src 'self' viable at all.
+ * base-uri / form-action pinning at zero functional cost. The sole external browser dependency is
+ * the reviewed shared Westy layout origin: it may serve scripts and styles, but cannot receive API
+ * calls, render images, submit forms, frame the app, or widen any other CSP directive.
  *
  * HSTS is emitted only when THIS request already arrived over HTTPS (browsers ignore the
  * header on plaintext responses anyway — RFC 6797).
@@ -110,7 +111,7 @@ function security_headers(): void
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: same-origin');
-    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://westy.8westit.com; style-src 'self' 'unsafe-inline' https://westy.8westit.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
     if ($https) header('Strict-Transport-Security: max-age=31536000');
