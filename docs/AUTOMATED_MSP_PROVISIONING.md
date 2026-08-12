@@ -175,3 +175,10 @@ parallel wizard state: first client -> deployment/enrollment key -> first `last_
 optional team-management link back to 8 West ID. Refresh, logout, response retry, and a return visit
 derive the same progress from current rows. Technicians, the house tenant, manually admitted tenants,
 and completed tenants continue to the normal dashboard.
+
+The Westy spotlight is a presentation layer over those same facts. It explains the existing Client,
+Add Computers, installer, check-in, and dashboard controls; it never clicks, submits, installs, or
+creates product data. Per-tenant/per-user tutorial state remembers only active, paused, skipped, or
+completed presentation plus one versioned scene. A skipped guide leaves a dashboard reminder, can be
+replayed, and cannot mark setup complete: only a real tenant-owned agent check-in does that. The four
+Westy poses and Driver.js runtime are local, same-origin assets and do not depend on an AI provider.

@@ -11,7 +11,12 @@ $user = require_login();
 // Automatically provisioned MSP owners resume the fact-based setup checklist until one computer
 // has checked in. House/manual tenants are untouched, and technicians are never trapped here.
 $onboarding = mp_onboarding_snapshot(db(), tenant_require());
+$onboardingPresentation = mp_onboarding_tutorial_default_state();
 if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']) {
+    $onboardingPresentation = mp_onboarding_presentation(db(), tenant_require(), (int)($user['id'] ?? 0));
+}
+if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
+    && $onboardingPresentation['status'] === 'active') {
     header('Location: onboarding.php');
     exit;
 }
@@ -89,6 +94,16 @@ layout_header('Dashboard', $user);
   <h2>Dashboard</h2>
 </div>
 <p class="page-sub">Every computer you manage, and whether it needs attention.</p>
+<?php if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
+    && in_array($onboardingPresentation['status'], ['paused', 'skipped'], true)): ?>
+<div class="mp-next" data-mp-onboarding-reminder>
+  <div class="mp-next-body">
+    <span class="mp-next-label">Finish setting up Milepost</span>
+    <span class="mp-next-text">Westy can walk you through adding your first computer whenever you are ready.</span>
+  </div>
+  <a class="btn-sm btn-primary" href="onboarding.php?tour=1">Continue setup</a>
+</div>
+<?php endif; ?>
 <div class="mp-cards">
   <div class="mp-stat" title="Online — checked in within the last few minutes">
     <span class="mp-stat-label">Online</span>

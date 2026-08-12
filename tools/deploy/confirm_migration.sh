@@ -32,6 +32,23 @@ if [[ -f "$REPO_ROOT/$provision_marker" ]]; then
   fi
 fi
 
+# The tutorial runtime reads its new table. On the first release that introduces the pinned migration,
+# require that migration before any portal stream; later releases may select none once the accepted
+# production commit already contains this marker path.
+onboarding_marker="portal/db/migrations/2026-08-12_onboarding_tutorial_state.sql"
+if [[ -f "$REPO_ROOT/$onboarding_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$onboarding_marker" 2>/dev/null; then
+    [[ "$selection" == "onboarding_tutorial_state" ]] \
+      || { echo "REFUSED: onboarding_tutorial_state must be applied before the first portal release that contains the tutorial state runtime"; exit 1; }
+  fi
+fi
+
 if [[ "$selection" == "none" ]]; then
   echo "no protected migration selected"
   exit 0
@@ -46,6 +63,14 @@ if [[ "$selection" == "tenant_provision_requests" ]]; then
   expected_tooling_phrase="SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
     || { echo "REFUSED: sync and hash-check the tenant provisioning server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "onboarding_tutorial_state" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: onboarding tutorial migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST ONBOARDING TUTORIAL TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the onboarding tutorial server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
 
@@ -78,6 +103,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     tenant_provision_requests)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST TENANT PROVISIONING MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST TENANT PROVISIONING MIGRATION'"; exit 1; }
+      ;;
+    onboarding_tutorial_state)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

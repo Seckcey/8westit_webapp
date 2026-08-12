@@ -10,9 +10,9 @@
  *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
  *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED seven-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *   3. the mechanism is a FIXED eight-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
- *      tenant_provision_requests) with a
+ *      tenant_provision_requests + onboarding_tutorial_state) with a
  *      DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
  *      never prints credentials.
  */
@@ -438,16 +438,16 @@ test('php -l passes on the applier', (t) => {
 
 /* ── 3. Fixed selection, distinct phrase, no arbitrary SQL, no credential output. ─────────────────────── */
 
-test('the catalog is a fixed seven-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY seven migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the catalog is a fixed eight-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY eight migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
-  // the sixth follows the same ruling in endgame Slice C, and the seventh is the automated provisioning
-  // receipt table). The guard
+  // the sixth follows the same ruling in endgame Slice C, the seventh is the automated provisioning
+  // receipt table, and the eighth is per-user onboarding presentation state). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
-  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \]\]/.test(LIBM),
-    'mpm_is_known_id must accept exactly the seven pinned identifiers (and nothing else)');
+  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \]\]/.test(LIBM),
+    'mpm_is_known_id must accept exactly the eight pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
@@ -455,16 +455,17 @@ test('the catalog is a fixed seven-id selection with no arbitrary path/SQL/comma
   assert.ok(LIBM.includes('MPM_ID_PHASE7_T2="phase7_t2_tenancy"'), 'the Phase 7 T-2 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_T6="phase7_t6_tenant_settings"'), 'the Phase 7 T-6 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_TENANT_PROVISION="tenant_provision_requests"'), 'the provisioning migration id must be pinned');
-  // Exactly seven catalog ids exist; growth requires this guard to change intentionally.
+  assert.ok(LIBM.includes('MPM_ID_ONBOARDING_TUTORIAL="onboarding_tutorial_state"'), 'the onboarding tutorial migration id must be pinned');
+  // Exactly eight catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
-    'the catalog must contain EXACTLY the seven pinned migration ids');
+    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
+    'the catalog must contain EXACTLY the eight pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 7, 'mpm_field must branch explicitly on all seven ids');
+  assert.equal([...new Set(fieldIds)].length, 8, 'mpm_field must branch explicitly on all eight ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
@@ -481,6 +482,8 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM, /phase7_t6_tenant_settings\)/, 'the gate must branch on the T-6 selection');
   assert.match(CONFIRM, /APPLY MILEPOST TENANT PROVISIONING MIGRATION/, 'provisioning must require its distinct phrase');
   assert.match(CONFIRM, /tenant_provision_requests\)/, 'the gate must branch on the provisioning selection');
+  assert.match(CONFIRM, /APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION/, 'onboarding tutorial must require its distinct phrase');
+  assert.match(CONFIRM, /onboarding_tutorial_state\)/, 'the gate must branch on the onboarding tutorial selection');
   // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
   assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
   assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');

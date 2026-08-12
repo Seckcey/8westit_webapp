@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
 $fromOnboarding = (string)($_POST['onboarding'] ?? $_GET['onboarding'] ?? '') === '1';
@@ -171,6 +172,17 @@ if ($newKeyId > 0) {
 $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 
 $clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+$onboardingState = ['eligible' => false, 'client_created' => false, 'deployment_created' => false,
+    'agent_seen' => false, 'complete' => false];
+$onboardingPresentation = mp_onboarding_tutorial_default_state();
+$onboardingEligible = false;
+if ($fromOnboarding && ($user['role'] ?? '') === 'admin') {
+    $onboardingState = mp_onboarding_snapshot(db(), tenant_require());
+    $onboardingEligible = $onboardingState['eligible'];
+    if ($onboardingEligible) {
+        $onboardingPresentation = mp_onboarding_presentation(db(), tenant_require(), (int)($user['id'] ?? 0));
+    }
+}
 // Own keys plus client-less keys (the orphan renders "no client — enrollment refused"); another
 // tenant's keys must not appear at all, so the predicate sits in the WHERE, not the join.
 // T-SR remediation round 2 (2026-08-10): the orphan disjunct is HOUSE-TENANT-ONLY here for the
@@ -193,7 +205,7 @@ layout_header('Add Computers', $user);
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if ($newReady): $url = $newUrl; ?>
-<section class="card deploy-ready">
+<section class="card deploy-ready" data-mp-tour="deploy-ready">
   <h3>✅ Deployment ready</h3>
   <?php if ($immutableDelivery): ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
@@ -207,16 +219,16 @@ layout_header('Add Computers', $user);
   <div class="deploy-share">
     <div class="qr" id="qr-new"></div>
     <div class="deploy-link">
-      <label>Windows — download link</label>
+      <div data-mp-tour="deploy-windows"><label>Windows — download link</label>
       <div class="copy-row"><code id="dl-url"><?= e($url) ?></code>
         <button class="btn-sm btn-ghost" data-copy="dl-url">Copy</button></div>
-      <p><a class="btn-primary" href="<?= e($url) ?>">Download the installer</a></p>
+      <p><a class="btn-primary" href="<?= e($url) ?>">Download the installer</a></p></div>
       <?php if ($macEnabled): ?>
-      <label style="margin-top:.75rem;">macOS — paste in Terminal (no key needed)</label>
+      <div data-mp-tour="deploy-mac"><label style="margin-top:.75rem;">macOS — paste in Terminal (no key needed)</label>
       <div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code>
         <button class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div>
       <p class="muted small">On the Mac: open Terminal, paste, press Return, enter the Mac password when
-        asked. Presence &amp; inventory only — no remote control.</p>
+        asked. Presence &amp; inventory only — no remote control.</p></div>
       <?php endif; ?>
     </div>
   </div>
@@ -230,7 +242,7 @@ layout_header('Add Computers', $user);
     <input type="hidden" name="action" value="create">
     <?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?>
     <div class="form-grid">
-      <label>Client
+      <label data-mp-tour="deploy-client">Client
         <select name="client_id" id="client_id">
           <option value="">— choose existing —</option>
           <?php foreach ($clients as $c): ?>
@@ -241,7 +253,7 @@ layout_header('Add Computers', $user);
       <label>…or new client
         <input name="new_client" placeholder="Tanner Engineering">
       </label>
-      <label>Site / location <span class="opt">(optional)</span>
+      <label data-mp-tour="deploy-options">Site / location <span class="opt">(optional)</span>
         <input name="site" placeholder="Main Office">
       </label>
       <label>Computer name prefix <span class="opt">(optional)</span>
@@ -263,11 +275,23 @@ layout_header('Add Computers', $user);
       Include remote-support client in the installer
       <span class="opt">(~24&nbsp;MB, works on offline/locked-down networks; uncheck for a ~1&nbsp;MB installer that fetches it on first run)</span>
     </label>
-    <button class="btn-primary">Generate deployment</button>
+    <button class="btn-primary" data-mp-tour="deploy-submit">Generate deployment</button>
   </form>
 </section>
 
-<section class="card">
+<?php if ($onboardingEligible): ?>
+<p data-mp-tour="deploy-navigate"><a class="btn-sm btn-primary" href="onboarding.php">I ran the installer — check for my computer</a></p>
+<div id="mp-westy-onboarding"
+     data-page="deploy" data-autostart="<?= $onboardingPresentation['status'] === 'active' ? '1' : '0' ?>"
+     data-status="<?= e($onboardingPresentation['status']) ?>" data-scene="<?= e($onboardingPresentation['last_scene']) ?>"
+     data-state-url="onboarding_state.php" data-csrf="<?= e($csrf) ?>"
+     data-client-created="<?= $onboardingState['client_created'] ? '1' : '0' ?>"
+     data-deployment-created="<?= $onboardingState['deployment_created'] ? '1' : '0' ?>"
+     data-agent-seen="<?= $onboardingState['agent_seen'] ? '1' : '0' ?>"
+     data-new-ready="<?= $newReady ? '1' : '0' ?>" data-mac-enabled="<?= $macEnabled ? '1' : '0' ?>"></div>
+<?php endif; ?>
+
+<section class="card" data-mp-tour="deploy-existing">
   <h3>Your download links</h3>
   <table class="grid">
     <thead><tr><th>Client · Site</th><th>Installer</th><th>Status</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>

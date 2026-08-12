@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/onboarding.php';
 enforce_https();
 $user = require_login();
 $fromOnboarding = (string)($_POST['onboarding'] ?? $_GET['onboarding'] ?? '') === '1';
@@ -87,6 +88,17 @@ $clients = tenant_query(db(),
        FROM clients c WHERE c.tenant_id = ? ORDER BY c.name',
     [tenant_require()]
 )->fetchAll();
+$onboardingState = ['eligible' => false, 'client_created' => false, 'deployment_created' => false,
+    'agent_seen' => false, 'complete' => false];
+$onboardingPresentation = mp_onboarding_tutorial_default_state();
+$onboardingEligible = false;
+if ($fromOnboarding && ($user['role'] ?? '') === 'admin') {
+    $onboardingState = mp_onboarding_snapshot(db(), tenant_require());
+    $onboardingEligible = $onboardingState['eligible'];
+    if ($onboardingEligible) {
+        $onboardingPresentation = mp_onboarding_presentation(db(), tenant_require(), (int)($user['id'] ?? 0));
+    }
+}
 
 // One read-only aggregate over all non-archived agents (plus a pre-grouped alerts subquery),
 // keyed by client_id and joined in PHP below — no per-row queries. The online test mirrors
@@ -122,7 +134,7 @@ layout_header('Clients', $user);
 <?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
-<section class="card">
+<section class="card" <?= $onboardingEligible && $onboardingState['client_created'] ? 'data-mp-tour="clients-success"' : '' ?>>
   <table class="grid">
     <thead><tr><th>Client</th><th>Computers</th><th>Open alerts</th><th>Notes</th><th></th></tr></thead>
     <tbody>
@@ -171,18 +183,28 @@ layout_header('Clients', $user);
   </table>
 </section>
 
-<section class="card">
+<section class="card" data-mp-tour="clients-card">
   <h3>Add a client</h3>
   <p class="muted small">Create the business first; you can assign its computers when you deploy an agent.</p>
   <form method="post" class="inline-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="add">
     <?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?>
-    <label>Business name<input name="name" required placeholder="Acme Dental"></label>
+    <label data-mp-tour="clients-name">Business name<input name="name" required placeholder="Acme Dental"></label>
     <label>Notes (optional)<input name="notes" placeholder="Anything worth remembering"></label>
-    <button class="btn-primary">Add client</button>
+    <button class="btn-primary" data-mp-tour="clients-submit">Add client</button>
   </form>
 </section>
+<?php if ($onboardingEligible): ?>
+<p data-mp-tour="clients-navigate"><a class="btn-sm btn-primary" href="deploy.php?onboarding=1">Continue to Add Computers</a></p>
+<div id="mp-westy-onboarding"
+     data-page="clients" data-autostart="<?= $onboardingPresentation['status'] === 'active' ? '1' : '0' ?>"
+     data-status="<?= e($onboardingPresentation['status']) ?>" data-scene="<?= e($onboardingPresentation['last_scene']) ?>"
+     data-state-url="onboarding_state.php" data-csrf="<?= e($csrf) ?>"
+     data-client-created="<?= $onboardingState['client_created'] ? '1' : '0' ?>"
+     data-deployment-created="<?= $onboardingState['deployment_created'] ? '1' : '0' ?>"
+     data-agent-seen="<?= $onboardingState['agent_seen'] ? '1' : '0' ?>"></div>
+<?php endif; ?>
 <script>
 // Delegated confirm for the Delete forms (no inline handlers). Message comes from data-confirm.
 document.addEventListener('submit', function (ev) {
