@@ -5,8 +5,7 @@ SCEN="${1:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DEPLOY="$ROOT/tools/deploy"
 WORK="$(mktemp -d)"
-cleanup() { rm -rf "$WORK"; }
-trap cleanup EXIT
+trap 'rm -rf -- "$WORK"' EXIT
 fail() { echo "  [FAIL] $*"; echo "ONBOARDING MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
 finish() { echo "ONBOARDING MIGRATION SCENARIO $SCEN: PASS"; exit 0; }
 
@@ -160,7 +159,7 @@ case "$SCEN" in
     finish ;;
   forged_receipt_wrong_target_refuses)
     printf '%s' "$INTRO_FINAL_ROWS" > "$STUB_INTROSPECT"; seed_receipt
-    php -r '$p=$argv[1];$j=json_decode(file_get_contents($p),true);$j["targetSha"]=str_repeat("0",40);file_put_contents($p,json_encode($j));' \
+    php -r "\$p=\$argv[1];\$j=json_decode(file_get_contents(\$p),true);\$j['targetSha']=str_repeat('0',40);file_put_contents(\$p,json_encode(\$j));" \
       "$BK"/milepost-migration-receipt-*.json
     run_migrate
     (( RC != 0 )) || fail 'wrong-target forged receipt succeeded'
