@@ -12,9 +12,10 @@ running server on 2026-08-08 — so this file deliberately does not repeat statu
 **Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-12.
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
 are deployed; the disposable two-tenant drill is GO. **Production runs in `tenancy.mode = 'pool'`
-with the house tenant at `55d6575987c6e36871aa7e82bc0709cee709331f` (protected deploy
-`31460685148`, post-deploy audit `31460737023`).** That live release includes the earlier per-tenant
-cron and metrics containment deployed at `2d6a5f7`. Automatic provisioning is live and has created
+at `e72cad03df9656903f3bb7998e8f3d914f7c9685` (PR #320; protected audit `31585753803`;
+protected deploy `31585818642`).** That live baseline includes the atomic lifecycle/reclaim release
+first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` and the earlier per-tenant cron and metrics
+containment deployed at `2d6a5f7`. Automatic provisioning is live and has created
 the first external tenant through its signed request and durable receipt. The former one-slug browser
 admission switch is retired; the readiness/acceptance/rollback contract is
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).

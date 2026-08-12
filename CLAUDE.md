@@ -408,9 +408,11 @@ deferred. Requirements, the ruling in full, and what it does *not* authorize:
 Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, explicit SQL predicates and T-SR
 remediation are deployed, and production now runs in `tenancy.mode = 'pool'` with multiple active tenants.
 Customer tenant creation is signed, automatic, and receipt-bound. The current production
-baseline is the atomic lifecycle/reclaim release at `55d6575987c6e36871aa7e82bc0709cee709331f`
-(protected deploy `31460685148`, post-deploy audit `31460737023`); it includes the per-tenant
-cron/metrics containment first released at `2d6a5f7`.
+baseline is `e72cad03df9656903f3bb7998e8f3d914f7c9685` (PR #320; protected audit
+`31585753803`; protected deploy `31585818642`). The atomic lifecycle/reclaim behavior first
+released at `55d6575987c6e36871aa7e82bc0709cee709331f` (protected deploy `31460685148`,
+post-deploy audit `31460737023`) and the per-tenant cron/metrics containment first released at
+`2d6a5f7` remain part of that baseline.
 The activation and provisioning contract is governed by
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
@@ -418,6 +420,11 @@ The activation and provisioning contract is governed by
   administration but cannot create a tenant, and `tenancy.admission` is not a supported config surface.
 - **The automatic-provisioning receiver is live.** Its dedicated HMAC boundary, durable idempotent
   receipt, atomic audit transaction, and receipt-bound Westy onboarding are the supported path.
+- **Westy's shared browser layout follows the suite-wide v1 channel.** Milepost loads only
+  `https://westy.8westit.com/v1/westy-layout.js` and the stylesheet it injects; CSP permits that
+  origin for scripts and styles only. Chat endpoints, prompts, permissions, data, tutorial logic,
+  local onboarding poses, and product actions remain Milepost-owned and ship through this repo.
+  See [`docs/SHARED_WESTY_LAYOUT.md`](docs/SHARED_WESTY_LAYOUT.md).
 - **Endpoint software rollout remains separately approved client-by-client.** Provisioning a tenant
   does not grant Authenticode rollout approval for its endpoints.
 - **After any non-house tenant data exists, reverting to `single` is forbidden.** Single mode deliberately
