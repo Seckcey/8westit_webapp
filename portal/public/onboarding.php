@@ -12,6 +12,10 @@ if (!$state['eligible'] || ($user['role'] ?? '') !== 'admin') {
     header('Location: index.php');
     exit;
 }
+$presentation = mp_onboarding_presentation(db(), $tenantId, (int)($user['id'] ?? 0));
+$tenantStmt = db()->prepare('SELECT name FROM tenants WHERE id = ? AND status = \'active\'');
+$tenantStmt->execute([$tenantId]);
+$tenantName = trim((string)($tenantStmt->fetchColumn() ?: 'your business'));
 
 $steps = [
     [
@@ -47,12 +51,12 @@ $steps = [
 
 layout_header('Get started', $user);
 ?>
-<div class="page-head"><h2><?= $state['complete'] ? 'Milepost is ready' : 'Set up Milepost' ?></h2></div>
+<div class="page-head"><h2><?php if ($state['complete']): ?><?= e($tenantName) ?> is ready in Milepost<?php else: ?>Set up <?= e($tenantName) ?> in Milepost<?php endif; ?></h2></div>
 <p class="page-sub"><?= $state['complete']
     ? 'Your first computer has checked in. You can return here whenever you want.'
     : 'Follow these steps to start managing your first computer.' ?></p>
 
-<section class="card">
+<section class="card" data-mp-tour="onboarding-overview">
   <ol class="mp-onboarding-list">
   <?php foreach ($steps as $step): ?>
     <li style="margin-bottom:1.25rem;">
@@ -61,7 +65,7 @@ layout_header('Get started', $user);
         <?= e($step['title']) ?><?= !empty($step['optional']) ? ' <span class="muted small">Optional</span>' : '' ?>
       </div>
       <p class="muted"><?= e($step['text']) ?></p>
-      <a class="btn-sm <?= !empty($step['done']) ? 'btn-ghost' : 'btn-primary' ?>" href="<?= e($step['href']) ?>">
+      <a class="btn-sm <?= !empty($step['done']) ? 'btn-ghost' : 'btn-primary' ?>" href="<?= e($step['href']) ?>" <?= empty($step['done']) && empty($step['optional']) ? 'data-mp-tour="onboarding-navigate"' : '' ?>>
         <?= !empty($step['done']) ? 'Review' : e($step['action']) ?>
       </a>
     </li>
@@ -70,9 +74,25 @@ layout_header('Get started', $user);
 </section>
 
 <?php if (!$state['agent_seen']): ?>
-<p class="muted small">Waiting for the first computer? This page refreshes automatically.</p>
-<script>window.setTimeout(function () { window.location.reload(); }, 15000);</script>
+<section class="card mp-onboarding-wait" data-mp-tour="onboarding-wait">
+  <div class="mp-panel-title">Waiting for your first computer</div>
+  <p class="muted">Run the installer on the computer. Milepost will recognize it here after it connects.</p>
+  <button class="btn-sm btn-ghost" type="button" data-mp-tour="onboarding-poll" onclick="window.location.reload()">Check again</button>
+</section>
+<p class="muted small">Westy checks for the first connection automatically while this page is open.</p>
 <?php else: ?>
-<p><a class="btn-primary" href="index.php">Open the dashboard</a></p>
+<section class="card mp-onboarding-success" data-mp-tour="onboarding-success">
+  <div class="mp-panel-title">Your first computer is connected</div>
+  <p class="muted">Milepost received its first check-in. You can now see it on the dashboard.</p>
+  <p><a class="btn-primary" data-mp-tour="onboarding-dashboard" href="index.php">Show me my computer</a></p>
+</section>
 <?php endif; ?>
+<p><button type="button" class="btn-sm btn-ghost" data-mp-tour-replay>Show the Westy tutorial</button></p>
+<div id="mp-westy-onboarding"
+     data-page="onboarding" data-autostart="<?= $presentation['status'] === 'active' || (string)($_GET['tour'] ?? '') === '1' ? '1' : '0' ?>"
+     data-status="<?= e($presentation['status']) ?>" data-scene="<?= e($presentation['last_scene']) ?>"
+     data-state-url="onboarding_state.php" data-csrf="<?= e(csrf_token()) ?>"
+     data-client-created="<?= $state['client_created'] ? '1' : '0' ?>"
+     data-deployment-created="<?= $state['deployment_created'] ? '1' : '0' ?>"
+     data-agent-seen="<?= $state['agent_seen'] ? '1' : '0' ?>"></div>
 <?php layout_footer();

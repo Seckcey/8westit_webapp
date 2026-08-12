@@ -227,6 +227,7 @@ const CI_GATE_RESULTS = Object.freeze([
   ['portal-db-tenancy', 'R_PORTAL_DB'],
   ['agent-windows', 'R_AGENT'],
   ['authenticode-readiness', 'R_AUTHENTICODE'],
+  ['onboarding-browser', 'R_ONBOARDING_BROWSER'],
 ]);
 
 /** Require every ci-gate dependency to be bound to, and checked through, its exact job result. */
@@ -272,6 +273,7 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/revalidate_after_approval.sh',
   'tools/deploy/run_remote.sh',
   'tools/deploy/ssh_setup.sh',
+  'tools/deploy/tests/onboarding_tutorial_migration_scenarios.sh',
   'tools/deploy/tests/run_migration_scenarios.sh',
   'tools/deploy/tests/run_recovery_scenarios.sh',
   'tools/deploy/tests/run_scenarios.sh',
@@ -671,8 +673,8 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the seven substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-windows', 'authenticode-readiness']) {
+test('the eight substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
 });
@@ -687,8 +689,8 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-windows', 'authenticode-readiness', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
-    'ci-gate must depend on ALL seven substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
+    'ci-gate must depend on ALL eight substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.
@@ -744,6 +746,8 @@ test('the required test commands are actually present', () => {
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
     ['all 461 assertions', /ALL 461 ASSERTIONS PASSED/],
+    ['pinned Playwright install', /playwright@1\.62\.0/],
+    ['required Playwright browser test', /node portal\/tests\/onboarding_tour_browser_test\.mjs/],
   ];
   const missing = REQUIRED.filter(([, re]) => !re.test(CODE)).map(([n]) => n);
   assert.deepEqual(missing, [], 'Required CI command(s) missing: ' + missing.join(', '));
@@ -778,6 +782,30 @@ test('the required test commands are actually present', () => {
 });
 
 /* ── 19. Untrusted input must never reach a shell ───────────────────────────────────────────────── */
+
+test('the Westy browser job is pinned, required, non-vacuous, and test-only', () => {
+  const block = jobBlock(CODE, 'onboarding-browser');
+  assert.ok(block.length > 0, 'the onboarding-browser job must exist');
+  assert.match(block, /runs-on:\s*ubuntu-24\.04/, 'the browser contract must use a fixed GitHub-hosted Linux runner');
+  assert.match(block, /permissions:\s*\n\s+contents:\s*read/, 'the browser job must hold only contents: read');
+  assert.match(block, /MP_REQUIRE_PLAYWRIGHT:\s*['"]1['"]/, 'Playwright absence must fail instead of silently skipping');
+  assert.match(block, /node_modules\/\.bin\/playwright"\s+install --with-deps chromium/, 'the job must install its pinned Chromium runtime');
+
+  const activeLines = block.split(/\r?\n/).map((line) => line.trim());
+  assert.equal(
+    activeLines.filter((line) => line === 'playwright@1.62.0').length,
+    1,
+    'the exact Playwright 1.62.0 package pin must appear once in the browser job'
+  );
+  assert.equal(
+    activeLines.filter((line) => line === 'node portal/tests/onboarding_tour_browser_test.mjs').length,
+    1,
+    'the real onboarding browser contract must execute exactly once'
+  );
+  assert.match(block, /installed_version[\s\S]*!=\s*['"]1\.62\.0['"]/, 'the installed Playwright version must be checked exactly');
+  assert.ok(!/\b(cache|services|environment):\s*/.test(block), 'the browser job must not use caches, services, or an environment');
+  assert.ok(!/upload-artifact|download-artifact/.test(block), 'the browser job must not publish or consume artifacts');
+});
 
 test('the ShellCheck job is reproducible, exhaustive, unmasked, and test-only', () => {
   const block = jobBlock(CODE, 'shellcheck');

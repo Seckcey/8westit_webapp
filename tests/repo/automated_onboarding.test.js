@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -11,6 +12,13 @@ const PAGE = read('portal/public/onboarding.php');
 const INDEX = read('portal/public/index.php');
 const DEPLOY = read('portal/public/deploy.php');
 const CLIENTS = read('portal/public/clients.php');
+const STATE = read('portal/public/onboarding_state.php');
+const RENDER = read('portal/lib/render.php');
+const TOUR = read('portal/public/assets/js/onboarding-tour.js');
+const TOUR_CSS = read('portal/public/assets/css/onboarding-tour.css');
+const MIGRATION = read('portal/db/migrations/2026-08-12_onboarding_tutorial_state.sql');
+const bytes = (p) => fs.readFileSync(path.join(ROOT, p));
+const sha256 = (p) => crypto.createHash('sha256').update(bytes(p)).digest('hex').toUpperCase();
 
 test('automatic onboarding is receipt-bound and tenant scoped', () => {
   assert.match(LIB, /tenant_provision_requests WHERE tenant_id = \?/);
@@ -25,7 +33,10 @@ test('automatic onboarding is receipt-bound and tenant scoped', () => {
 test('new admins resume setup while technicians and completed tenants reach the dashboard', () => {
   assert.match(INDEX, /\(\$user\['role'\] \?\? ''\) === 'admin'/);
   assert.match(INDEX, /\$onboarding\['eligible'\] && !\$onboarding\['complete'\]/);
+  assert.match(INDEX, /\$onboardingPresentation\['status'\] === 'active'/);
   assert.match(INDEX, /header\('Location: onboarding\.php'\)/);
+  assert.match(INDEX, /in_array\(\$onboardingPresentation\['status'\], \['paused', 'skipped'\], true\)/);
+  assert.match(INDEX, /data-mp-onboarding-reminder/);
 });
 
 test('wizard reuses the existing client deployment dashboard and ID team surfaces', () => {
@@ -40,6 +51,55 @@ test('wizard reuses the existing client deployment dashboard and ID team surface
   assert.match(CLIENTS, /href="onboarding\.php">Back to setup checklist/);
 });
 
+test('Westy spotlights stable production targets and never operates a business control', () => {
+  for (const target of ['onboarding-overview', 'onboarding-navigate', 'onboarding-wait',
+    'onboarding-poll', 'onboarding-success', 'onboarding-dashboard']) {
+    assert.match(PAGE, new RegExp(`data-mp-tour="${target}"`));
+  }
+  for (const target of ['clients-name', 'clients-submit', 'clients-success', 'clients-navigate']) {
+    assert.match(CLIENTS, new RegExp(`data-mp-tour="${target}"`));
+  }
+  for (const target of ['deploy-client', 'deploy-options', 'deploy-submit', 'deploy-ready',
+    'deploy-windows', 'deploy-mac', 'deploy-existing', 'deploy-navigate']) {
+    assert.match(DEPLOY, new RegExp(`data-mp-tour="${target}"`));
+  }
+  assert.match(RENDER, /assets\/vendor\/driver\/driver\.css\?v=1\.8\.0/);
+  assert.match(RENDER, /assets\/vendor\/driver\/driver\.js\.iife\.js\?v=1\.8\.0/);
+  assert.match(RENDER, /assets\/js\/onboarding-tour\.js/);
+  assert.match(TOUR, /disableActiveInteraction:\s*true/);
+  assert.match(TOUR, /overlayOpacity:\s*0\.65/);
+  assert.match(TOUR, /prefers-reduced-motion:\s*reduce/);
+  assert.match(TOUR_CSS, /@media \(max-width:\s*640px\)/);
+  assert.match(TOUR_CSS, /min-height:\s*44px/);
+  assert.doesNotMatch(TOUR, /\.click\s*\(|\.submit\s*\(|requestSubmit\s*\(/);
+  assert.equal((TOUR.match(/window\.fetch\(/g) || []).length, 2, 'only state save and status poll may fetch');
+  assert.doesNotMatch(TOUR, /clients\.php|deploy\.php|action\.php|job_dispatch/);
+});
+
+test('tutorial state is a tenant/user-scoped presentation layer, never product progress', () => {
+  assert.match(MIGRATION, /PRIMARY KEY \(tenant_id, user_id, tutorial_key\)/);
+  assert.match(MIGRATION, /status\s+ENUM\('active','paused','skipped','completed'\)/);
+  assert.match(MIGRATION, /last_scene\s+ENUM\('welcome','add_client','create_deployment','connect_computer','complete'\)/);
+  assert.match(STATE, /\$expected = \['csrf', 'scene', 'status', 'version'\]/);
+  assert.match(STATE, /mp_onboarding_tutorial_request_valid\(/);
+  assert.match(STATE, /if \(!\$presentation\['persisted'\]\)/);
+  assert.match(LIB, /\$status !== 'completed' \|\| !empty\(\$facts\['complete'\]\)/);
+  assert.match(LIB, /k\.is_active = 1[\s\S]*?\(k\.expires_at IS NULL OR k\.expires_at > CURRENT_TIMESTAMP\)/);
+});
+
+test('vendored Driver.js and Westy artwork are the reviewed local copies', () => {
+  const expected = new Map([
+    ['portal/public/assets/vendor/driver/driver.js.iife.js', 'C6ADE0B831C6C043DAF480861208CD2FA45EA4AAC581CC8BB8E234281C011DDF'],
+    ['portal/public/assets/vendor/driver/driver.css', 'D095D440021FCF133AD46D37F18A2745FB76440F14F5208D17E203C039F765C9'],
+    ['portal/public/assets/vendor/driver/LICENSE.txt', 'EC3CE3A08736FEFD6A03A6D5B52B0705E6919FE06DE9D7BD3FB63DCFB492D76D'],
+    ['portal/public/assets/img/westy/westy-wave.png', '51461E2426488958930112FFA7BA74A71560E088D1DE7125074980CA5DBB3AF5'],
+    ['portal/public/assets/img/westy/westy-point.png', '86300229FB0792F20E67CA0BB3E9BE7C4DECB3A43C059F05EBD098256CB6DF35'],
+    ['portal/public/assets/img/westy/westy-approve.png', 'DE693274DBEBDCFDAA0C8DE73CCC511998DE53FAD64ADD4D700C4642A5708D98'],
+    ['portal/public/assets/img/westy/westy-heal.png', '4068737F70F784E87E8DED6EB1075A5D54834FEB808715A7D60D32AFA05B0F5D'],
+  ]);
+  for (const [file, hash] of expected) assert.equal(sha256(file), hash, file);
+});
+
 test('the executable onboarding isolation suite passes', (t) => {
   let out;
   try {
@@ -52,5 +112,5 @@ test('the executable onboarding isolation suite passes', (t) => {
     }
     assert.fail(`onboarding suite failed:\n${(e.stdout || '')}${(e.stderr || '')}`);
   }
-  assert.match(out, /PASS=8 FAIL=0/);
+  assert.match(out, /PASS=9 FAIL=0/);
 });

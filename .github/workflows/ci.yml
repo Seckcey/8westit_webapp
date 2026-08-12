@@ -144,6 +144,7 @@ jobs:
             'tools/deploy/revalidate_after_approval.sh'
             'tools/deploy/run_remote.sh'
             'tools/deploy/ssh_setup.sh'
+            'tools/deploy/tests/onboarding_tutorial_migration_scenarios.sh'
             'tools/deploy/tests/run_migration_scenarios.sh'
             'tools/deploy/tests/run_recovery_scenarios.sh'
             'tools/deploy/tests/run_scenarios.sh'
@@ -506,6 +507,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/tenancy_db_test.php
+          php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
@@ -664,16 +666,64 @@ jobs:
           ./agent/signing/Test-AuthenticodeReadiness.ps1
 
   # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────
+  # Browser-only contract for the Westy first-endpoint guide. The dependency and browser live only in the
+  # GitHub-hosted runner's temporary directory: no package manifest, cache, screenshot artifact, secret,
+  # database, application config, provider, or production endpoint is involved.
+  onboarding-browser:
+    name: Westy onboarding browser contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+
+      - name: Run the pinned Playwright Chromium contract
+        shell: bash
+        env:
+          MP_REQUIRE_PLAYWRIGHT: '1'
+        run: |
+          set -euo pipefail
+          playwright_root="${RUNNER_TEMP:?}/milepost-playwright"
+          browsers_root="${RUNNER_TEMP:?}/milepost-playwright-browsers"
+
+          npm install \
+            --prefix "$playwright_root" \
+            --no-save \
+            --package-lock=false \
+            --ignore-scripts \
+            playwright@1.62.0
+
+          installed_version=$(NODE_PATH="$playwright_root/node_modules" node -p "require('playwright/package.json').version")
+          if [ "$installed_version" != '1.62.0' ]; then
+            echo "Playwright version mismatch: expected 1.62.0, received ${installed_version:-<missing>}"
+            exit 1
+          fi
+
+          PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            "$playwright_root/node_modules/.bin/playwright" install --with-deps chromium
+
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/onboarding_tour_browser_test.mjs
+
   # One stable check for a future branch-protection rule. It intentionally does NOT check out the
-  # repository and holds NO permissions.
-  #
-  # `always()` means this runs even when a dependency fails, is cancelled, or is skipped — which is the
-  # whole point: a skipped required job must NOT be able to present itself as a green build.
+  # repository and holds NO permissions. `always()` makes it run even when a dependency fails, is
+  # cancelled, or is skipped, so a skipped required job cannot present itself as a green build.
   ci-gate:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [repo-guards, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-windows, authenticode-readiness]
+    needs: [repo-guards, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-windows, authenticode-readiness, onboarding-browser]
     if: ${{ always() }}
     permissions: {}
     steps:
@@ -690,6 +740,7 @@ jobs:
           R_PORTAL_DB: ${{ needs.portal-db-tenancy.result }}
           R_AGENT: ${{ needs.agent-windows.result }}
           R_AUTHENTICODE: ${{ needs.authenticode-readiness.result }}
+          R_ONBOARDING_BROWSER: ${{ needs.onboarding-browser.result }}
         run: |
           set -euo pipefail
           status=0
@@ -700,7 +751,8 @@ jobs:
             "php-lint:${R_PHP_LINT:-<did-not-run>}" \
             "portal-db-tenancy:${R_PORTAL_DB:-<did-not-run>}" \
             "agent-windows:${R_AGENT:-<did-not-run>}" \
-            "authenticode-readiness:${R_AUTHENTICODE:-<did-not-run>}"
+            "authenticode-readiness:${R_AUTHENTICODE:-<did-not-run>}" \
+            "onboarding-browser:${R_ONBOARDING_BROWSER:-<did-not-run>}"
           do
             name="${entry%%:*}"
             result="${entry#*:}"

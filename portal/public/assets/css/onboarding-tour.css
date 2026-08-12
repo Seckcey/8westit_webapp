@@ -1,0 +1,287 @@
+/* Westy-guided first-run onboarding. Driver.js supplies the spotlight geometry;
+   this file keeps the popover inside Milepost's existing visual language. */
+
+#mp-westy-onboarding {
+  display: none;
+}
+
+.driver-popover.mp-westy-tour-popover {
+  width: min(420px, calc(100vw - 32px));
+  min-width: 0;
+  max-width: 420px;
+  padding: 72px 22px 18px;
+  border: 1px solid color-mix(in srgb, var(--blue-light, #4db4ec) 48%, var(--line, #e9edf3));
+  border-radius: var(--r-lg, 22px);
+  background: var(--surface, #fff);
+  color: var(--ink, #0c1830);
+  box-shadow:
+    0 28px 80px -30px rgba(10, 26, 60, .72),
+    0 0 0 1px rgba(255, 255, 255, .08);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.mp-westy-tour-popover .mp-westy-tour-guide {
+  position: absolute;
+  top: -62px;
+  left: 50%;
+  display: grid;
+  width: 128px;
+  height: 128px;
+  place-items: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: mp-westy-tour-arrive .34s cubic-bezier(.2, .8, .2, 1) both;
+}
+
+.mp-westy-tour-popover .mp-westy-tour-image {
+  display: block;
+  width: 128px;
+  height: 128px;
+  object-fit: contain;
+  filter: drop-shadow(0 14px 18px rgba(10, 26, 60, .34));
+}
+
+.mp-westy-tour-popover .driver-popover-title {
+  margin: 0;
+  color: var(--ink, #0c1830);
+  font-size: 1.22rem;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.mp-westy-tour-popover .driver-popover-description {
+  margin-top: 9px;
+  color: var(--slate, #5a6b85);
+  font-size: .94rem;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.mp-westy-tour-popover[data-recovery="1"] {
+  border-color: var(--amber, #d8a200);
+}
+
+.mp-westy-tour-popover .driver-popover-close-btn {
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--r-pill, 999px);
+  color: var(--slate, #5a6b85);
+  font-size: 1.25rem;
+}
+
+.mp-westy-tour-popover .driver-popover-close-btn:hover,
+.mp-westy-tour-popover .driver-popover-close-btn:focus-visible {
+  background: var(--surface-2, #eef2f8);
+  color: var(--ink, #0c1830);
+  outline: 2px solid var(--blue, #1f8fd6);
+  outline-offset: 2px;
+}
+
+.mp-westy-tour-popover .driver-popover-footer {
+  /* Driver writes display:flex inline; the grid is intentional and keeps
+     Pause/Skip separate from primary navigation, especially on phones. */
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "progress navigation"
+    "secondary secondary";
+  gap: 12px 14px;
+  margin-top: 18px;
+  text-align: left;
+}
+
+.mp-westy-tour-popover .driver-popover-progress-text {
+  grid-area: progress;
+  align-self: center;
+  color: var(--slate, #5a6b85);
+  font-size: .76rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.mp-westy-tour-popover .driver-popover-navigation-btns {
+  grid-area: navigation;
+  display: flex;
+  gap: 8px;
+}
+
+.mp-westy-tour-popover .driver-popover-navigation-btns button,
+.mp-westy-tour-popover .mp-westy-tour-action {
+  box-sizing: border-box;
+  min-height: 38px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--line, #e9edf3);
+  border-radius: var(--r-pill, 999px);
+  background: var(--surface, #fff);
+  color: var(--ink, #0c1830);
+  font: inherit;
+  font-size: .82rem;
+  font-weight: 750;
+  line-height: 1.2;
+  text-shadow: none;
+  cursor: pointer;
+}
+
+.mp-westy-tour-popover .driver-popover-navigation-btns button:hover,
+.mp-westy-tour-popover .mp-westy-tour-action:hover {
+  border-color: var(--blue, #1f8fd6);
+  background: var(--surface-2, #eef2f8);
+}
+
+.mp-westy-tour-popover .driver-popover-navigation-btns button:focus-visible,
+.mp-westy-tour-popover .mp-westy-tour-action:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--blue, #1f8fd6) 38%, transparent);
+  outline-offset: 2px;
+}
+
+.mp-westy-tour-popover .driver-popover-navigation-btns .driver-popover-next-btn {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--blue, #1f8fd6), var(--blue-light, #4db4ec));
+  color: #fff;
+  box-shadow: 0 9px 20px -12px rgba(31, 143, 214, .9);
+}
+
+.mp-westy-tour-popover .driver-popover-navigation-btns .driver-popover-btn-disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+.mp-westy-tour-popover .mp-westy-tour-secondary {
+  grid-area: secondary;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 3px;
+  border-top: 1px solid var(--line, #e9edf3);
+}
+
+.mp-westy-tour-popover .mp-westy-tour-action {
+  min-height: 32px;
+  padding: 5px 11px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--slate, #5a6b85);
+  font-size: .76rem;
+  font-weight: 650;
+}
+
+.mp-westy-tour-popover .mp-westy-tour-skip {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mp-westy-tour-popover .driver-popover-arrow {
+  border-color: transparent;
+}
+
+.mp-westy-tour-popover .driver-popover-arrow-side-left.driver-popover-arrow {
+  border-left-color: var(--surface, #fff);
+}
+
+.mp-westy-tour-popover .driver-popover-arrow-side-right.driver-popover-arrow {
+  border-right-color: var(--surface, #fff);
+}
+
+.mp-westy-tour-popover .driver-popover-arrow-side-top.driver-popover-arrow {
+  border-top-color: var(--surface, #fff);
+}
+
+.mp-westy-tour-popover .driver-popover-arrow-side-bottom.driver-popover-arrow {
+  border-bottom-color: var(--surface, #fff);
+}
+
+/* The tour already places a large Westy in every step. Hide the separate chat
+   bubble while the spotlight is active so the mascot never appears twice. */
+.mp-westy-tour-active #westy-root {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes mp-westy-tour-arrive {
+  from { opacity: 0; transform: translate(-50%, 10px) scale(.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+@media (max-width: 640px) {
+  .driver-popover.mp-westy-tour-popover {
+    top: auto !important;
+    right: 8px !important;
+    bottom: max(8px, env(safe-area-inset-bottom)) !important;
+    left: 8px !important;
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - 76px);
+    overflow-y: auto;
+    padding: 112px 18px max(16px, env(safe-area-inset-bottom));
+    border-radius: 24px 24px 18px 18px;
+  }
+
+  .mp-westy-tour-popover .mp-westy-tour-guide {
+    top: 4px;
+    width: 104px;
+    height: 104px;
+  }
+
+  .mp-westy-tour-popover .mp-westy-tour-image {
+    width: 104px;
+    height: 104px;
+  }
+
+  .mp-westy-tour-popover .driver-popover-title {
+    padding-right: 24px;
+    padding-left: 24px;
+    font-size: 1.12rem;
+  }
+
+  .mp-westy-tour-popover .driver-popover-footer {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "progress"
+      "navigation"
+      "secondary";
+  }
+
+  .mp-westy-tour-popover .driver-popover-progress-text {
+    justify-self: center;
+  }
+
+  .mp-westy-tour-popover .driver-popover-navigation-btns {
+    width: 100%;
+  }
+
+  .mp-westy-tour-popover .driver-popover-navigation-btns button {
+    min-height: 44px;
+    flex: 1 1 0;
+  }
+
+  .mp-westy-tour-popover .driver-popover-close-btn,
+  .mp-westy-tour-popover .mp-westy-tour-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .mp-westy-tour-popover .mp-westy-tour-action {
+    flex: 1 1 0;
+  }
+
+  .mp-westy-tour-popover .driver-popover-arrow {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .driver-popover.mp-westy-tour-popover,
+  .mp-westy-tour-popover .mp-westy-tour-guide,
+  .mp-westy-tour-active #westy-root {
+    animation: none;
+    transition: none;
+  }
+}

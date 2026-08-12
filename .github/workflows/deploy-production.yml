@@ -49,13 +49,14 @@ on:
           - phase7_t2_tenancy
           - phase7_t6_tenant_settings
           - tenant_provision_requests
+          - onboarding_tutorial_state
         default: none
       migration_confirmation:
-        description: "Per selected migration: use its exact APPLY MILEPOST ... MIGRATION phrase; tenant_provision_requests → APPLY MILEPOST TENANT PROVISIONING MIGRATION"
+        description: "Exact phrase per selection: tenant_provision_requests → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding_tutorial_state → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION"
         required: false
         type: string
       migration_server_tooling_confirmation:
-        description: "tenant_provision_requests only (audit or deploy): type SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR <expected_sha> after the three server migration tools are synced and hash-checked"
+        description: "For a newly added migration, attest its server tools were synced and hash-checked for <expected_sha>; see the confirmation gate for the exact phrase"
         required: false
         type: string
       # ONE-SHOT, INCIDENT-BOUND recovery. Not a generic adoption path: the only non-'none' option resolves

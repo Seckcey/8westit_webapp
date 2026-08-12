@@ -55,14 +55,16 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
 # The applier is selected per pinned migration id AFTER the package's payload basename identifies it
 # (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php /
 # apply_phase6_1c_jobs_enum_migration.php / apply_phase7_t2_tenancy_migration.php /
-# apply_phase7_t6_tenant_settings_migration.php); all live beside this script. NOTE for the first
+# apply_phase7_t6_tenant_settings_migration.php / apply_tenant_provision_requests_migration.php /
+# apply_onboarding_tutorial_state_migration.php); all live beside this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
 # BEFORE any migration runs, or this existence gate hard-fails every id, including the existing ones.
 [[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
    && -f "$HERE/apply_phase6_1c_migration.php" && -f "$HERE/apply_phase6_1c_jobs_enum_migration.php" \
    && -f "$HERE/apply_phase7_t2_tenancy_migration.php" \
    && -f "$HERE/apply_phase7_t6_tenant_settings_migration.php" \
-   && -f "$HERE/apply_tenant_provision_requests_migration.php" ]] \
+   && -f "$HERE/apply_tenant_provision_requests_migration.php" \
+   && -f "$HERE/apply_onboarding_tutorial_state_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -112,6 +114,7 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE7_T2") APPLIER="$HERE/apply_phase7_t2_tenancy_migration.php" ;;
   "$MPM_ID_PHASE7_T6") APPLIER="$HERE/apply_phase7_t6_tenant_settings_migration.php" ;;
   "$MPM_ID_TENANT_PROVISION") APPLIER="$HERE/apply_tenant_provision_requests_migration.php" ;;
+  "$MPM_ID_ONBOARDING_TUTORIAL") APPLIER="$HERE/apply_onboarding_tutorial_state_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -143,6 +146,8 @@ if [[ "$MODE" == "audit" ]]; then
     mp_log "  scope        : the full multi-table post-state is verified by the applier (schema_ok); $TABLE is the pinned anchor only"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
+  elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
+    mp_log "  action       : would CREATE the additive $TABLE per-user presentation-state table (requires tenants + users; inserts no rows; product progress remains fact-derived) after a verified backup"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -162,6 +167,7 @@ PRE_SCHEMA_OK="$(pre_field schema_ok)"
 PRE_ROWS="$(pre_field row_count)"
 PRE_COLUMN="$(pre_field column_exists)"
 PRE_COLUMN_OK="$(pre_field column_ok)"
+PRE_PARTIAL_CREATE_OK="$(pre_field partial_create_ok)"
 # Phase 7 T-2 only: the applier separates "not applied yet" from "present in a shape that is not the pin".
 # The other four appliers do not emit this key; pre_field then yields "" and the guard below never fires.
 PRE_DRIFT="$(pre_field drift)"
@@ -179,6 +185,43 @@ find_matching_receipt() {
         exit(($j && ($j["migrationId"]??"")===$argv[2] && ($j["checksum"]??"")===$argv[3] && ($j["verification"]??"")==="ok") ? 0 : 1);
       ' "$f" "$id" "$sha" 2>/dev/null; then
       printf '%s\n' "$f"; return 0
+    fi
+  done
+  return 1
+}
+
+# Stronger receipt verifier for the new tutorial-state entry: exact kind/id/table/checksum/target,
+# closed key set, identity-bound filename, and the preserved logical backup re-hashed byte-for-byte.
+# This intentionally does not retroactively change the frozen retry rules of older catalog entries.
+find_matching_onboarding_receipt() {
+  local f fields id sha
+  id="$MIG_ID"; sha="$(mpm_field "$MIG_ID" exec_sha256)"
+  for f in "$MP_BACKUP_ROOT"/milepost-migration-receipt-*.json; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    # shellcheck disable=SC2016
+    if fields="$("$MP_PHP" -r '
+        $receipt=$argv[1]; $size=filesize($receipt);
+        if (!is_int($size) || $size<2 || $size>4096) exit(1);
+        $raw=file_get_contents($receipt); if (!is_string($raw) || strlen($raw)!==$size) exit(1);
+        $j=json_decode($raw,true);
+        $keys=["kind","migrationId","table","checksum","targetSha","appliedAtUtc","backupFile","backupSha256","verification"];
+        if (!is_array($j)) exit(1); $got=array_keys($j); sort($got); sort($keys); if ($got!==$keys) exit(1);
+        if ($j["kind"]!=="milepost-migration-receipt" || $j["migrationId"]!==$argv[2]
+            || $j["table"]!==$argv[3] || $j["checksum"]!==$argv[4]
+            || $j["targetSha"]!==$argv[5] || $j["verification"]!=="ok") exit(1);
+        $ts=$j["appliedAtUtc"]; $base=$j["backupFile"]; $backupSha=$j["backupSha256"];
+        if (!is_string($ts) || preg_match("/^[0-9]{8}T[0-9]{6}Z$/D",$ts)!==1
+            || basename($receipt)!=="milepost-migration-receipt-".$ts."-".$argv[5].".json"
+            || !is_string($base) || preg_match("/^milepost-dbbackup-[0-9]{8}T[0-9]{6}Z-".$argv[5]."\\.sql$/D",$base)!==1
+            || !is_string($backupSha) || preg_match("/^[0-9a-f]{64}$/D",$backupSha)!==1) exit(1);
+        $backup=rtrim($argv[6],"/\\").DIRECTORY_SEPARATOR.$base;
+        if (!is_file($backup) || is_link($backup) || filesize($backup)<=0) exit(1);
+        $actual=hash_file("sha256",$backup);
+        if (!is_string($actual) || !hash_equals($backupSha,$actual)) exit(1);
+        echo $receipt;
+      ' "$f" "$id" "$TABLE" "$sha" "$TARGET_SHA" "$MP_BACKUP_ROOT" 2>/dev/null)"; then
+      printf '%s\n' "$fields"
+      return 0
     fi
   done
   return 1
@@ -215,10 +258,10 @@ JSON
   printf '%s\n' "$receipt_file"
 }
 
-# A tenant_provision_requests CREATE TABLE auto-commits in MySQL. To make the narrow crash window between
-# that commit and the final receipt safely resumable, a fresh apply writes one recovery intent only AFTER
-# its logical backup is verified and BEFORE it executes DDL. A retry may adopt only an exact EMPTY table
-# when this exact target/checksum intent and its original backup still verify byte-for-byte.
+# A CREATE TABLE auto-commits in MySQL. The two explicitly admitted catalog entries write one recovery
+# intent only AFTER the logical backup verifies and BEFORE DDL. The verifier below is identity-bound to
+# the current migration id/table/checksum/target and the original backup's exact bytes. Each caller also
+# imposes its own exact empty live-schema predicate before it may recover.
 find_verified_tenant_provision_intent() {
   local f fields id sha i
   local intents=("$MP_BACKUP_ROOT"/milepost-migration-intent-*.json)
@@ -260,6 +303,11 @@ find_verified_tenant_provision_intent() {
     fi
   done
   return 1
+}
+
+# Separate name keeps the onboarding branch explicit while reusing the same closed evidence verifier.
+find_verified_onboarding_tutorial_intent() {
+  find_verified_tenant_provision_intent
 }
 
 if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
@@ -346,6 +394,42 @@ elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; t
     exit 0
   fi
   mp_die "REFUSED: table $TABLE already exists without an exact empty schema plus matching receipt or verified pre-DDL recovery intent — manual review required"
+elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
+  # An exact, receipted table may legitimately contain per-user presentation rows after release. If a
+  # matching receipt exists but the live schema is no longer exact, that is post-apply drift — never let
+  # the older pre-DDL intent masquerade it as an interrupted first apply.
+  if ONBOARDING_RECEIPT="$(find_matching_onboarding_receipt)"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: $TABLE has the exact schema and a matching receipt (${PRE_ROWS:-0} rows preserved)."
+      mp_log "  receipt: $(basename "$ONBOARDING_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted $TABLE schema no longer matches the pinned post-state — manual review required"
+  fi
+
+  ONBOARDING_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    # Before the first receipt, only an EMPTY exact final table or the EMPTY exact CREATE-without-FKs
+    # recovery shape may proceed, and only with the verified pre-DDL intent + original backup.
+    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
+        && INTENT_FIELDS="$(find_verified_onboarding_tutorial_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+          || mp_die "could not write the recovered migration receipt"
+        mp_log "MIGRATION RECOVERED: $TABLE is exact and empty; the pre-DDL intent and original logical backup verified byte-for-byte."
+        mp_log "  prepared: $RECOVERY_PREPARED_AT"
+        mp_log "  backup  : $RECOVERY_BACKUP_BASE"
+        mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+        exit 0
+      fi
+      ONBOARDING_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: $TABLE is the exact empty CREATE-before-FK state; resuming only the pinned foreign keys using the verified original backup."
+    else
+      mp_die "REFUSED: table $TABLE already exists without an exact empty final/partial schema plus matching receipt or verified pre-DDL recovery intent — manual review required"
+    fi
+  fi
 elif [[ "$PRE_EXISTS" == "true" ]]; then
   # 4A.4: idempotent retry ONLY when the schema is exact, the table is empty, AND a matching receipt exists.
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
@@ -357,35 +441,44 @@ elif [[ "$PRE_EXISTS" == "true" ]]; then
 fi
 
 # ── Verified logical backup BEFORE the first apply (fail-closed if it cannot be created + verified). ──────
-command -v "$MP_MYSQLDUMP" >/dev/null 2>&1 || mp_die "backup tool ($MP_MYSQLDUMP) is unavailable — refusing to migrate without a backup"
-TS="$(date -u +%Y%m%dT%H%M%SZ)"
-DEFAULTS_FILE="$MP_BACKUP_ROOT/.mp-migrate-defaults-$$.cnf"
-DB_NAME="$("$MP_PHP" "$APPLIER" backup-defaults --portal-root "$CONFIG_PORTAL" --out "$DEFAULTS_FILE")" \
-  || mp_die "could not prepare the backup credentials file"
-[[ -n "$DB_NAME" ]] || mp_die "database name unavailable for backup"
+if [[ "${ONBOARDING_PARTIAL_RECOVERY:-false}" == "true" ]]; then
+  # Keep the original pre-DDL rollback point. The intent verifier immediately above already re-hashed
+  # this exact backup before authorizing the partial foreign-key resume.
+  TS="$(date -u +%Y%m%dT%H%M%SZ)"
+  BACKUP_FILE="$MP_BACKUP_ROOT/$RECOVERY_BACKUP_BASE"
+  BACKUP_SHA="$RECOVERY_BACKUP_SHA"
+else
+  command -v "$MP_MYSQLDUMP" >/dev/null 2>&1 || mp_die "backup tool ($MP_MYSQLDUMP) is unavailable — refusing to migrate without a backup"
+  TS="$(date -u +%Y%m%dT%H%M%SZ)"
+  DEFAULTS_FILE="$MP_BACKUP_ROOT/.mp-migrate-defaults-$$.cnf"
+  DB_NAME="$("$MP_PHP" "$APPLIER" backup-defaults --portal-root "$CONFIG_PORTAL" --out "$DEFAULTS_FILE")" \
+    || mp_die "could not prepare the backup credentials file"
+  [[ -n "$DB_NAME" ]] || mp_die "database name unavailable for backup"
 
-BACKUP_FILE="$MP_BACKUP_ROOT/milepost-dbbackup-$TS-$TARGET_SHA.sql"
-umask 077
-# Credentials come ONLY from the mode-0600 defaults file; the password never appears on the command line.
-if ! "$MP_MYSQLDUMP" --defaults-extra-file="$DEFAULTS_FILE" --single-transaction --routines --triggers \
-      --skip-comments --databases "$DB_NAME" > "$BACKUP_FILE" 2>/dev/null; then
+  BACKUP_FILE="$MP_BACKUP_ROOT/milepost-dbbackup-$TS-$TARGET_SHA.sql"
+  umask 077
+  # Credentials come ONLY from the mode-0600 defaults file; the password never appears on the command line.
+  if ! "$MP_MYSQLDUMP" --defaults-extra-file="$DEFAULTS_FILE" --single-transaction --routines --triggers \
+        --skip-comments --databases "$DB_NAME" > "$BACKUP_FILE" 2>/dev/null; then
+    rm -f "$DEFAULTS_FILE" 2>/dev/null || true; DEFAULTS_FILE=""
+    rm -f "$BACKUP_FILE" 2>/dev/null || true
+    mp_die "database backup failed — refusing to migrate"
+  fi
   rm -f "$DEFAULTS_FILE" 2>/dev/null || true; DEFAULTS_FILE=""
-  rm -f "$BACKUP_FILE" 2>/dev/null || true
-  mp_die "database backup failed — refusing to migrate"
+  chmod 0600 "$BACKUP_FILE" 2>/dev/null || true
+
+  BACKUP_SIZE="$(wc -c < "$BACKUP_FILE" | tr -d ' ')"
+  [[ "$BACKUP_SIZE" =~ ^[0-9]+$ ]] || mp_die "database backup size is unreadable — refusing to migrate"
+  (( BACKUP_SIZE > 0 )) || mp_die "database backup is empty — refusing to migrate"
+  BACKUP_SHA="$(mp_sha256 "$BACKUP_FILE")"
+  mp_log "verified logical backup: $(basename "$BACKUP_FILE") (${BACKUP_SIZE}B, sha256 ${BACKUP_SHA})"
 fi
-rm -f "$DEFAULTS_FILE" 2>/dev/null || true; DEFAULTS_FILE=""
-chmod 0600 "$BACKUP_FILE" 2>/dev/null || true
 
-BACKUP_SIZE="$(wc -c < "$BACKUP_FILE" | tr -d ' ')"
-[[ "$BACKUP_SIZE" =~ ^[0-9]+$ ]] || mp_die "database backup size is unreadable — refusing to migrate"
-(( BACKUP_SIZE > 0 )) || mp_die "database backup is empty — refusing to migrate"
-BACKUP_SHA="$(mp_sha256 "$BACKUP_FILE")"
-mp_log "verified logical backup: $(basename "$BACKUP_FILE") (${BACKUP_SIZE}B, sha256 ${BACKUP_SHA})"
-
-# Only this new one-table migration gets the proactive recovery marker. Existing catalog entries retain
-# their frozen recovery rules. The marker is evidence, not authority by itself: recovery also re-runs the
-# applier's exact live-schema introspection and requires zero rows.
-if [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
+# Only these two named additive table migrations get proactive recovery markers. Existing catalog entries
+# retain their frozen rules. The marker is evidence, not authority: recovery also requires exact live
+# schema and zero rows. A partial onboarding resume reuses its already-verified original marker/backup.
+if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ) \
+      && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" ]]; then
   INTENT_FILE="$MP_BACKUP_ROOT/milepost-migration-intent-$TS-$TARGET_SHA.json"
   INTENT_TMP="$INTENT_FILE.tmp.$$"
   umask 077
@@ -421,7 +514,8 @@ if [[ "$apply_ok" != "true" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
-if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ) && "$apply_rows" != "0" ]]; then
+if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
+       || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ) && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 
@@ -437,6 +531,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE6_1C_JE" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE.job_type widened with 'host_isolate' + 'host_isolate_lift' (ENUM verified exact; ${apply_rows:-0} existing jobs preserved)."
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE created with the reserved house tenant, and every pinned tenant_id column, foreign key and composite unique verified exact across the scoped tables (all existing rows preserved)."
+elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE created with its tenant/user foreign keys (additive; zero rows; fact-derived product progress unchanged)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

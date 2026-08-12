@@ -5,7 +5,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260807b');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260812a');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -255,6 +255,8 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
 <script>(function(){try{var t=<?= json_encode($_SESSION['suite_theme']) ?>;localStorage.setItem('mp-theme',t);document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <?php endif; ?>
 <link rel="stylesheet" href="assets/css/app.css?v=<?= MP_ASSET_VER ?>">
+<link rel="stylesheet" href="assets/vendor/driver/driver.css?v=1.8.0">
+<link rel="stylesheet" href="assets/css/onboarding-tour.css?v=<?= MP_ASSET_VER ?>">
 </head>
 <body>
 <header class="topbar">
@@ -335,6 +337,8 @@ function layout_footer(): void
     unset($__mpWesty);
 ?>
 <script src="assets/js/app.js?v=<?= MP_ASSET_VER ?>"></script>
+<script src="assets/vendor/driver/driver.js.iife.js?v=1.8.0"></script>
+<script src="assets/js/onboarding-tour.js?v=<?= MP_ASSET_VER ?>"></script>
 </body>
 </html>
 <?php

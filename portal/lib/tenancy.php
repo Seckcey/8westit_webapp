@@ -117,6 +117,8 @@ final class MpTenantBinding
  * room for later keys. Listed BEFORE the table exists (the T-6 migration creates it) on purpose:
  * the vocabulary is a closed world, not a schema probe, and pre-listing it means no raw read of
  * the table can ever ship, not even in the window between this slice and the migration.
+ * `onboarding_tutorial_state` follows the same rule: it is presentation-only but still belongs to
+ * one exact tenant and user, so every read and write must pass through this seam.
  */
 function tenant_scoped_tables(): array
 {
@@ -126,6 +128,7 @@ function tenant_scoped_tables(): array
         'automations',
         'clients',
         'maintenance_windows',
+        'onboarding_tutorial_state',
         'patch_rollouts',
         'policies',
         'policy_assignments',
