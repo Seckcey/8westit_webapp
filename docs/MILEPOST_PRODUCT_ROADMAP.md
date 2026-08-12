@@ -7,11 +7,15 @@ here, with evidence. When a phase's status changes, update this document.
 Last revised: 2026-08-12 — **Phase 7 multi-tenancy and automatic provisioning are live: the bounded foundation and
 atomic lifecycle/reclaim are deployed, and production runs in `tenancy.mode = 'pool'`. T-0 through T-7, endgame Slices A-C,
 two remediation rounds, and the final T-SR GO remain the engineering base. The tenant-loop
-containment first released at `2d6a5f7`; the lifecycle/reclaim release is now live at
+containment first released at `2d6a5f7`; lifecycle/reclaim first released at
 `55d6575987c6e36871aa7e82bc0709cee709331f` (push CI `31460510241`, protected deploy
 `31460685148`, successful post-deploy audit `31460737023`). **Current accepted production SHA
-`55d6575987c6e36871aa7e82bc0709cee709331f`; next
-`expected_current_sha=55d6575987c6e36871aa7e82bc0709cee709331f`.** Suspend/close now atomically
+`e72cad03df9656903f3bb7998e8f3d914f7c9685`; next
+`expected_current_sha=e72cad03df9656903f3bb7998e8f3d914f7c9685`.** PR #320 connected Milepost to the
+suite-wide shared Westy v1 layout (push CI `31585538096`, protected audit `31585753803`, protected
+deploy `31585818642`, `migration=none`). Westy now supports shared drag, resize, persistence, and
+mobile-sheet behavior while Milepost retains its local chat engine, permissions, data, and onboarding
+logic. Suspend/close now atomically
 preserve origin, disable enrollment, cancel pending work, skip pending alert deliveries, dead-letter
 undelivered service-outbox rows with a fixed bounded reason, reclaim endpoints to the exact reserved
 house client `8 West Reclaimed Devices`, update status, and audit. Reactivation changes status only;
@@ -21,7 +25,8 @@ approval. The service-authenticated automatic provisioning receiver, protected r
 dedicated-secret configuration, first external pilot, and receipt-bound Westy onboarding are live.
 The former browser/config one-slug admission doorway is retired. Because non-house ownership exists,
 rollback to `single` is forbidden. The activation/provisioning contract is
-[`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md).** Previous revision
+[`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md); the shared browser-layout
+boundary is [`SHARED_WESTY_LAYOUT.md`](SHARED_WESTY_LAYOUT.md).** Previous revision
 2026-08-06 — **BOTH remaining Phase 6 slices shipped: (a) vulnerability + USB visibility and (b)
 6.3b compliance evidence packs, both DEFAULT OFF; agent 1.15.0 released and F6 PROVEN on battery
 on live hardware; production at `530bfa55…`. Two defects in existing code were found and fixed along
@@ -807,10 +812,12 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `55d6575987c6e36871aa7e82bc0709cee709331f`, the atomic
-tenant lifecycle/reclaim release (PR #314; push CI `31460510241`, pre-deploy audit `31460641368`,
-deploy `31460685148`, post-deploy audit `31460737023`; `migration=none`, portal config remained
-byte-identical). Its immediate predecessors, now historical, are
+are live. Current production is `e72cad03df9656903f3bb7998e8f3d914f7c9685`, the shared Westy
+layout release (PR #320; push CI `31585538096`, pre-deploy audit `31585753803`, deploy
+`31585818642`; `migration=none`, portal config and database unchanged). Its immediate predecessor,
+now historical, is `55d6575987c6e36871aa7e82bc0709cee709331f`, the atomic tenant
+lifecycle/reclaim release (PR #314; push CI `31460510241`, pre-deploy audit `31460641368`, deploy
+`31460685148`, post-deploy audit `31460737023`). Earlier predecessors are
 `2d6a5f7ef0c14638686166893c753f5d27428704` (tenant session/suspension plus per-tenant
 cron/metrics containment; PR #313, deploy `31456249510`, post-audit `31456290491`),
 `48a691a14581839ffcf05a59a83187b53c28663c` (pool-readiness prerequisite and bounded svc-dispatch
@@ -943,7 +950,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5.2 | Live background terminal slice | **COMPLETE as a bounded slice; founder-accepted and activated 2026-07-18.** This does not complete original Phase 5. |
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
-| 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim release is live at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
+| 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -1141,8 +1148,10 @@ zero-activation sentence true.
    is retired. Never revert to `single` now that non-house ownership exists.
 2. **Continue the public self-service rollout and first-use guidance.** 8 West ID owns identity,
    email verification, MFA, billing, entitlement, and provisioning eligibility. Milepost owns the
-   resulting tenant receipt and endpoint onboarding. Extend the same first-use pattern to other suite
-   apps only through separately reviewed releases.
+   resulting tenant receipt and endpoint onboarding. Maintain the suite-wide Westy v1 browser-layout
+   contract without moving app data, chat engines, product actions, or onboarding authority to the
+   shared asset host. Extend the same first-use pattern to other suite apps only through separately
+   reviewed releases.
 3. **Continue Phase 7 hardening without confusing accepted risk with completion:** the inheriting-table
    PR-2 re-baseline, per-tenant shared-tool enablement, NULL-script copy-on-import, RT-cache partitioning
    and tenant-explicit Safeharbor routing remain recorded debt. Then resume the remaining original-roadmap

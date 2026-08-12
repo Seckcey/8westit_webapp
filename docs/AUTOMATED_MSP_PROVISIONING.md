@@ -183,3 +183,7 @@ creates product data. Per-tenant/per-user tutorial state remembers only active, 
 completed presentation plus one versioned scene. A skipped guide leaves a dashboard reminder, can be
 replayed, and cannot mark setup complete: only a real tenant-owned agent check-in does that. The four
 Westy poses and Driver.js runtime are local, same-origin assets and do not depend on an AI provider.
+They are intentionally separate from the suite-wide shared Westy chat layout loaded from
+`westy.8westit.com/v1/`: a shared drag/resize/mobile-layout update cannot change tutorial facts,
+advance onboarding, submit a form, or replace Milepost's local guide artwork. See
+[`SHARED_WESTY_LAYOUT.md`](SHARED_WESTY_LAYOUT.md).

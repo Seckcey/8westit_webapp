@@ -2,9 +2,16 @@
 
 Founder request 2026-07-29: "Can we get a chat bubble for Westy, Milepost's AI assistant?"
 
+> **Current implementation note (2026-08-12):** the original fixed-position bubble described below
+> now uses the suite-wide shared Westy v1 browser layout. It is draggable, resizable on desktop,
+> remembers its position across navigation, and becomes a safe near-full-screen sheet on mobile.
+> Milepost's chat endpoint, provider dispatch, permissions, prompt, audit behavior, and data remain
+> local. Release/evidence details: [`SHARED_WESTY_LAYOUT.md`](SHARED_WESTY_LAYOUT.md).
+
 ## 1. What it is
 
-A floating chat bubble pinned bottom-right on **every** Milepost page. Click it → a small panel opens:
+A floating chat bubble that starts bottom-right on **every** eligible Milepost page and can be moved.
+Click it → a small panel opens:
 a conversation with Westy, Milepost's AI assistant, for **questions and how-to help** ("how do I
 schedule a script?", "what does 'On but blocked by approval' mean?"). Westy answers in plain,
 founder-friendly language grounded in Milepost's ACTUAL UI — the assistant must never invent menu
@@ -49,3 +56,7 @@ names (the exact failure class the 2026-07-29 UX sweep eliminated from the produ
 
 Standard: branch → PR → CI → merge → main CI → `deploy-production.yml` dispatch. No migration
 (session-only history), no config change (keys already present).
+
+The 2026-08-12 shared-layout release followed that same path with `migration=none`: PR #320,
+push-to-main CI `31585538096`, read-only production audit `31585753803`, protected deployment
+`31585818642`, accepted production SHA `e72cad03df9656903f3bb7998e8f3d914f7c9685`.

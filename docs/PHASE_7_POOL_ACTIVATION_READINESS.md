@@ -1,9 +1,10 @@
 # Phase 7 / T-PA — pool activation readiness
 
 **Current production record (2026-08-12): production runs
-`tenancy.mode = 'pool'`, and the atomic lifecycle/reclaim prerequisite is live at
-`55d6575987c6e36871aa7e82bc0709cee709331f`** (protected deploy `31460685148`; post-deploy audit
-`31460737023`). The service-authenticated automatic tenant provisioning receiver, dedicated-secret
+`tenancy.mode = 'pool'` at `e72cad03df9656903f3bb7998e8f3d914f7c9685`** (PR #320; protected
+audit `31585753803`; protected deploy `31585818642`). The atomic lifecycle/reclaim prerequisite first
+shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` (protected deploy `31460685148`; post-deploy audit
+`31460737023`) and remains in the live tree. The service-authenticated automatic tenant provisioning receiver, dedicated-secret
 configuration, durable receipt migration, first external pilot, and receipt-bound Westy onboarding
 are live. The former browser/config one-slug admission doorway is retired.
 

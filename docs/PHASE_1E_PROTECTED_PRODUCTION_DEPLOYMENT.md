@@ -150,15 +150,17 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `55d6575987c6e36871aa7e82bc0709cee709331f` (PR #314 — atomic tenant lifecycle/reclaim) advanced
-> production on 2026-08-10. Push CI `31460510241` passed, pre-deploy audit `31460641368` returned
-> `AUDIT OK`, protected deployment `31460685148` returned `DEPLOY OK`, and post-deploy audit
-> `31460737023` returned `AUDIT OK`.
-> `migration=none`; the deploy did not edit `config.php` or change admission. Runtime verification
-> confirmed the deployed lifecycle/reclaim behavior and the healthy house workload in live `pool`
-> mode.
+> `e72cad03df9656903f3bb7998e8f3d914f7c9685` (PR #320 — suite-wide shared Westy v1 layout in
+> Milepost) advanced production on 2026-08-12. Push-to-main CI `31585538096` passed all required
+> jobs including the live shared-layout browser contract; read-only audit `31585753803` succeeded;
+> protected deployment `31585818642` returned success. `migration=none`; the deploy did not edit
+> `config.php`, the database, tenant mode, provisioning, or admission. Production verification found
+> the exact accepted SHA, Apache active with Syntax OK, the CSP's script/style-only shared-origin
+> allowance, the exact `/v1/westy-layout.js` tag, and HTTP 200 for both shared v1 assets.
 >
-> Immediate predecessors, now historical: `2d6a5f7ef0c14638686166893c753f5d27428704`
+> Immediate predecessor, now historical: `55d6575987c6e36871aa7e82bc0709cee709331f`
+> (PR #314 atomic tenant lifecycle/reclaim; push CI `31460510241`, audit `31460641368`, deploy
+> `31460685148`, post-deploy audit `31460737023`). Earlier predecessors: `2d6a5f7ef0c14638686166893c753f5d27428704`
 > (PR #313 tenant session/suspension containment and per-tenant cron/metrics failure isolation; push
 > CI `31456054296`, audit `31456209625`, deploy `31456249510`, post-deploy audit `31456290491`) and
 > `48a691a14581839ffcf05a59a83187b53c28663c`
@@ -196,7 +198,7 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=55d6575987c6e36871aa7e82bc0709cee709331f`.**
+> **Next `expected_current_sha=e72cad03df9656903f3bb7998e8f3d914f7c9685`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

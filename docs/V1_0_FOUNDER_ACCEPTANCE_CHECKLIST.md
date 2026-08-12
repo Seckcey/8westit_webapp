@@ -40,6 +40,7 @@ Execute against production (`support.8westit.com`) with a normal admin login, on
 | 21 | Users/admin | Review Users page, roles, and that non-admin cannot reach admin surfaces | Server-side gating holds | ☐ | |
 | 22 | Automation posture | Automatic Fixes + review surfaces: confirm every gate shows Off and `production_ready` false | Truthful Off posture everywhere | ☐ | |
 | 23 | Kill-switch drill | Turn one dormant feature's config off/absent again after testing | Behavior returns to baseline immediately | ☐ | |
+| 24 | Shared Westy layout | On an authenticated page, open Westy, drag the bubble, resize the desktop panel, navigate, then repeat on a phone-size viewport | Position survives navigation; panel remains on-screen; mobile uses the safe sheet; chat behavior is unchanged | ☐ | |
 
 **Sign-off (both required):**
 

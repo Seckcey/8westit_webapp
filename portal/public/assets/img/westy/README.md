@@ -13,3 +13,8 @@ Milepost's same-origin image policy is preserved.
 
 The filename `westy-heal.png` is historical; its current artwork is Westy's
 tour-guide pose.
+
+These images belong to the deterministic first-endpoint onboarding tutorial. They are not fetched
+from the suite-wide shared Westy layout channel and do not change when `westy.8westit.com/v1/` is
+updated. That separation keeps onboarding copy, progress facts, and artwork versioned with Milepost.
+See `docs/SHARED_WESTY_LAYOUT.md` for the browser-layout boundary.
