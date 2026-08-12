@@ -6,10 +6,20 @@
  * Set MP_REQUIRE_WESTY_LAYOUT=1 in CI/release validation so an unreachable or
  * CSP-blocked shared asset is a failure rather than a developer-offline skip.
  */
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch (error) {
+  if (process.env.MP_REQUIRE_PLAYWRIGHT === '1' || process.env.MP_REQUIRE_WESTY_LAYOUT === '1') throw error;
+  console.log('SKIP  Playwright is not installed; set MP_REQUIRE_WESTY_LAYOUT=1 to make that a failure.');
+  process.exit(0);
+}
 
 const PORTAL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LAYOUT_ORIGIN = 'https://westy.8westit.com';
