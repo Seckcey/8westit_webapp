@@ -155,27 +155,6 @@ t('a non-string explicit mode refuses', $modeRefuses(['mode' => 1]));
 t('schema mismatch is a mode refusal', is_subclass_of(TenantModeSchemaMismatch::class, TenantModeInvalid::class));
 $setCfg('tenancy', null);
 
-/* The Stage-B admission gate is separate from pool mode and exact in every dimension. */
-t('tenant admission is closed when the tenancy block is absent', mp_tenant_admission_slug() === null);
-$setCfg('tenancy', ['mode' => 'pool']);
-t('pool mode alone does not open tenant admission', mp_tenant_admission_slug() === null);
-$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => 'true', 'approved_slug' => 'acme']]);
-t('truthy text cannot open tenant admission', mp_tenant_admission_slug() === null);
-$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => 1, 'approved_slug' => 'acme']]);
-t('truthy integers cannot open tenant admission', mp_tenant_admission_slug() === null);
-$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => ' Acme ']]);
-t('an uncanonical approved slug fails closed', mp_tenant_admission_slug() === null);
-$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => '8west']]);
-t('the house slug can never become a customer admission target', mp_tenant_admission_slug() === null);
-$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => 'internal']]);
-t('the reserved internal slug can never become an admission target', mp_tenant_admission_slug() === null);
-$setCfg('tenancy', ['mode' => 'pool', 'admission' => ['enabled' => true, 'approved_slug' => 'acme-west']]);
-t('literal true plus one valid slug opens only that exact admission',
-    mp_tenant_admission_slug() === 'acme-west'
-    && mp_tenant_admission_allows('acme-west')
-    && !mp_tenant_admission_allows('acme')
-    && !mp_tenant_admission_allows('ACME-WEST'));
-
 class TenantAdmissionStubStatement extends PDOStatement
 {
     private TenantAdmissionStubPdo $owner;

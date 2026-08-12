@@ -2,8 +2,8 @@
 /**
  * Automated MSP tenant provisioning from 8 West ID.
  *
- * This is a deliberately separate, default-off service channel. It never consults the browser
- * Stage-B admission switch and never derives ownership from a session. The signed request carries
+ * This dedicated service channel never used the retired browser Stage-B admission switch and never
+ * derives ownership from a session. The signed request carries
  * an exact stable slug, display name, and producer correlation id; the receipt table makes that
  * contract durable across lost responses and concurrent retries.
  */

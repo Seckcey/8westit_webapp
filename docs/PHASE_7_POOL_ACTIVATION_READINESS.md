@@ -1,21 +1,19 @@
 # Phase 7 / T-PA — pool activation readiness
 
-**Current production record (2026-08-10): Stage A is complete and production runs
+**Current production record (2026-08-12): production runs
 `tenancy.mode = 'pool'`, and the atomic lifecycle/reclaim prerequisite is live at
 `55d6575987c6e36871aa7e82bc0709cee709331f`** (protected deploy `31460685148`; post-deploy audit
-`31460737023`). Tenant admission remains an independent, exact-slug, default-off gate. The
-service-authenticated automatic tenant provisioning receiver is implemented as a separate
-DEFAULT-OFF release candidate; its migration/deploy/config activation are not evidenced here. Its
-fact-derived first-login checklist is implemented for automatically provisioned external admins
-only; neither is implied by pool activation.
+`31460737023`). The service-authenticated automatic tenant provisioning receiver, dedicated-secret
+configuration, durable receipt migration, first external pilot, and receipt-bound Westy onboarding
+are live. The former browser/config one-slug admission doorway is retired.
 
-Pool activation was intentionally split into two releases:
+Pool activation was historically split into two releases:
 
 1. **Stage A — house-only pool activation (complete):** flip while exactly one tenant and one
    ownership domain exist, then prove the existing 8 West paths in pool mode.
-2. **Stage B — controlled first-client admission:** create and admit one specifically approved
-   second tenant through the one-shot exact-slug gate. From the moment that gate is opened,
-   rollback to `single` is forbidden; recovery remains fail-closed in `pool`.
+2. **Stage B — first external tenant:** completed through the signed, receipt-bound automatic
+   provisioning channel. The temporary exact-slug operator gate retained during the transition is now
+   removed. Rollback to `single` remains forbidden; recovery stays fail-closed in `pool`.
 
 That boundary is load-bearing. In single mode, device/service resolution deliberately treats the
 world as tenant 1. Returning to it after tenant-2 data exists can collapse ownership. The runtime
@@ -42,9 +40,9 @@ cross-tenant routing.
   integration path remain unchanged.
 - Authenticode rollout approval is client-by-client. Approval for one client grants nothing for
   another client and is not pool-activation approval.
-- **Pool mode alone never authorizes tenant creation.** The independent `tenancy.admission` gate is
-  kept at exact boolean `enabled=false` with an empty `approved_slug` except during one separately
-  approved, locked, exact-slug admission window.
+- **Pool mode alone never authorizes tenant creation.** Customer creation requires the dedicated,
+  enabled HMAC receiver plus a valid timestamp, nonce, exact payload, and atomic durable receipt.
+  No browser or general administrator action can create a customer tenant.
 
 ## 2. Closed engineering blockers and the remaining release boundary
 
@@ -72,14 +70,13 @@ deployment run `31456249510`, with successful post-deploy audit `31456290491`.
 
 ### 2.3 Automatic provisioning receiver and fact-derived onboarding implemented
 
-Controlled browser admission still uses the one-shot exact-slug gate. A separate 8 West ID receiver
-now has a dedicated secret, timestamp/UUID/HMAC replay boundary, exact three-field payload, durable
-correlation receipt, atomic tenant/audit transaction, and fixed bounded responses. It remains
-DEFAULT-OFF and pool-only; its protected migration, deployment, secret configuration, activation,
-and first end-to-end pilot require their own evidence. Exact retries never reactivate suspended or
+The 8 West ID receiver has a dedicated secret, timestamp/UUID/HMAC replay boundary, exact
+three-field payload, durable correlation receipt, atomic tenant/audit transaction, and fixed bounded
+responses. It is live and pool-only. Exact retries never reactivate suspended or
 closed tenants. Automatically provisioned external admins resume a receipt-bound checklist derived
-from current client, enrollment-key, and first-agent-check-in facts; there is no mutable wizard-state
-record. It links to existing client/deploy surfaces and 8 West ID team management. Contract:
+from current client, enrollment-key, and first-agent-check-in facts; versioned presentation state
+stores only pause/skip/replay position and never substitutes for those product facts. It links to
+existing client/deploy surfaces and 8 West ID team management. Contract:
 [`AUTOMATED_MSP_PROVISIONING.md`](AUTOMATED_MSP_PROVISIONING.md).
 
 ## 3. Historical GO gates used before the completed Stage-A change
@@ -113,8 +110,8 @@ NO-GO.
       php cron/tenancy_pool_preflight.php --stage=house-only --expect-mode=single
       ```
 
-      It must exit 0 with every check true: the independent tenant-admission gate is disabled;
-      exactly one active `1/8west` registry row; all directly stamped ownership is house-only; no
+      It must exit 0 with every check true: customer tenant creation is unavailable throughout the
+      historical mode-only window; exactly one active `1/8west` registry row; all directly stamped ownership is house-only; no
       agent/client mismatch; no non-archived client-less agent; no non-house origin/reclaim history;
       every active enrollment key resolves through a house client to the active house tenant; no
       permanent `tenant_create` admission marker (`tenant_admission_events=0`); and the complete
@@ -158,7 +155,7 @@ mode is `pool`; a later reader must not replay the pre-change `single` steps as 
    its SHA-256 and mode without displaying its path secrets or content.
 5. Prepare a same-directory staged config changing only exact `tenancy.mode` from `single` to `pool`.
    Syntax-check it and perform a secret-safe structural comparison proving no other key/value changed.
-   In particular, `tenancy.admission.enabled` remains exact `false` and `approved_slug` remains empty.
+   This was the historical mode-only flip; customer tenant creation remained unavailable.
 6. Atomically replace config, preserving verified owner/group/mode. Immediately run the pinned
    `MP_RELOAD_CMD` so Apache/mod_php cannot serve a process-cached config.
 7. Still holding the lock, run the deployed preflight:
@@ -182,7 +179,6 @@ mode is `pool`; a later reader must not replay the pre-change `single` steps as 
 
 Rollback to `single` is legal only when the locked house-only preflight still proves:
 
-- the independent tenant-admission gate is disabled and has never been opened;
 - exactly one registry row, the active `1/8west` house anchor;
 - every non-NULL tenant stamp equals 1;
 - no agent/client mismatch or non-archived client-less agent;
@@ -191,11 +187,9 @@ Rollback to `single` is legal only when the locked house-only preflight still pr
 - no durable `tenant_create` admission marker exists (`tenant_admission_events=0`); and
 - the complete post-snapshot safety recheck is stable.
 
-This rollback contract belongs only to Stage A, where admission stayed disabled for the entire
-window. Once an operator opens the Stage-B admission gate, a PHP worker may already have loaded that
-authorization; disabling config and reloading cannot prove no in-flight request remains. From that
-moment onward, `pool` → `single` is forbidden even if no new row is yet visible. Recover fail-closed
-in `pool` or restore a known pool-safe application/config instead.
+This rollback contract belonged only to the historical house-only Stage A window. Production now
+has non-house ownership and durable provisioning/audit receipts, so `pool` → `single` is permanently
+forbidden. Recover fail-closed in `pool` or restore a known pool-safe application/config instead.
 
 If that proof is unavailable or false, do not restore `single`; use the Stage-B fail-closed recovery
 contract instead. The runtime mode/schema assertion is a final backstop, not permission to skip the
@@ -203,8 +197,8 @@ preflight.
 
 Rollback sequence, while retaining or reacquiring the same lock:
 
-1. Confirm this is still the never-opened Stage-A admission window. If the admission gate was ever
-   opened, stop and use Stage-B fail-closed recovery. Then run the mode-independent
+1. Confirm this is still a historical house-only recovery with no non-house ownership or durable
+   tenant-create marker. Otherwise stop and use pool-mode fail-closed recovery. Then run the mode-independent
    rollback-eligibility proof while holding the lock:
 
    ```text
@@ -221,28 +215,17 @@ Rollback sequence, while retaining or reacquiring the same lock:
 6. Record a credential-free rollback receipt, release the lock, and stop. Retry requires a new
    diagnosis and explicit approval; it is never an automatic second flip.
 
-## 6. Stage B — controlled first-client admission
+## 6. Stage B — completed and superseded by signed automatic provisioning
 
-Stage B is its own founder-approved release. It starts only after the current lifecycle release is
-deployed and execution-verified; the containment prerequisite is already live:
+The first external tenant proved the signed ID → Milepost flow end to end. New customer tenants now
+arrive only through `/api/svc/tenant_provision.php`: the receiver verifies the dedicated HMAC,
+timestamp, nonce, pool mode, exact payload, correlation idempotency, and active target state before
+atomically committing the tenant row, durable receipt, and bounded audit marker. `tenants.php` has
+no create action or form, and `tenancy.admission` is not a supported config surface.
 
-- Frankie names one MSP tenant. Its live 8 West ID token is signature-verified. In a separately locked
-  config release, set `tenancy.admission.enabled` to exact boolean `true` and `approved_slug` to that
-  one exact lowercase claim slug while mode remains `pool`; reload PHP, create only that registry
-  row, then immediately disable/empty the gate and reload again. No wildcard or multi-client window
-  exists. The tenant insert and permanent `tenant_create` marker commit in one transaction.
-- The approved tenant's technicians, client rows, enrollment key, signed installer, service claim,
-  first agent, RT presence, cron work, and sentinel-safe isolation are verified independently.
-- The Authenticode evidence applies only to that named client. No fleet-wide rollout follows.
-- From the moment the admission gate is opened, **never set mode to `single`**. On failure, keep `pool`,
-  suspend or close the new tenant through the atomic lifecycle workflow, or restore a known
-  pool-safe application SHA/config while preserving ownership. Reclaimed devices and disabled keys
-  are restored manually after reactivation; do not delete, recycle, broadly rewrite, or relabel
-  tenant-owned rows during diagnosis.
-- This controlled pilot does not require or silently enable the automatic-provisioning receiver. The
-  receiver remains default-off until separately released. Its implemented fact-derived checklist is
-  visible only to receipt-bound automatically provisioned external admins, so the manual pilot does not
-  opt in or gain parallel wizard state.
+Endpoint software rollout remains independently approved client-by-client. On provisioning failure,
+keep `pool`, preserve receipts and ownership, and use the atomic tenant lifecycle or restore known
+pool-safe code. Never delete/recycle tenant rows or revert to `single`.
 
 ## 7. Accepted risks — acknowledged, not fixed
 
@@ -266,7 +249,7 @@ Portal deployed SHA + RT identity:
 Approval reference:
 Deploy/config lock path + ownership token verified: PASS/FAIL
 Pre-change runtime mode + house-only preflight: PASS/FAIL
-Tenant admission disabled + never previously opened (Stage A/rollback): PASS/FAIL/N-A
+Customer tenant creation unavailable throughout historical Stage A: PASS/FAIL/N-A
 Config backup SHA-256 + exact mode (no content/path secrets):
 Config-only structural diff: PASS/FAIL
 PHP reload after change/restoration: PASS/FAIL

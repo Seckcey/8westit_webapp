@@ -4,7 +4,7 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-10 — **Stage A is complete: Phase 7's bounded multi-tenancy foundation and
+Last revised: 2026-08-12 — **Phase 7 multi-tenancy and automatic provisioning are live: the bounded foundation and
 atomic lifecycle/reclaim are deployed, and production runs in `tenancy.mode = 'pool'`. T-0 through T-7, endgame Slices A-C,
 two remediation rounds, and the final T-SR GO remain the engineering base. The tenant-loop
 containment first released at `2d6a5f7`; the lifecycle/reclaim release is now live at
@@ -17,12 +17,10 @@ undelivered service-outbox rows with a fixed bounded reason, reclaim endpoints t
 house client `8 West Reclaimed Devices`, update status, and audit. Reactivation changes status only;
 device/key restoration is manual and stale outbound messages remain retired. The Authenticode wider-rollout
 gate remains OPEN client-by-client only, with each named client requiring Frankie's explicit
-approval. Tenant admission remains exact-slug/default-off. The service-authenticated automatic
-provisioning receiver is implemented as a separate DEFAULT-OFF release candidate; migration,
-deployment, secret configuration, activation, and pilot evidence remain pending. The receipt-bound,
-fact-derived first-login checklist is implemented for automatically provisioned external admins.
-Once the admission gate opens or any
-non-house ownership exists, rollback to `single` is forbidden. The activation/admission contract is
+approval. The service-authenticated automatic provisioning receiver, protected receipt migration,
+dedicated-secret configuration, first external pilot, and receipt-bound Westy onboarding are live.
+The former browser/config one-slug admission doorway is retired. Because non-house ownership exists,
+rollback to `single` is forbidden. The activation/provisioning contract is
 [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md).** Previous revision
 2026-08-06 — **BOTH remaining Phase 6 slices shipped: (a) vulnerability + USB visibility and (b)
 6.3b compliance evidence packs, both DEFAULT OFF; agent 1.15.0 released and F6 PROVEN on battery
@@ -945,7 +943,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5.2 | Live background terminal slice | **COMPLETE as a bounded slice; founder-accepted and activated 2026-07-18.** This does not complete original Phase 5. |
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
-| 7 | Multi-tenancy | **LIFECYCLE ENGINEERING COMPLETE; POOL AND ATOMIC LIFECYCLE LIVE.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim release is live at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued outbound work remains retired. Stage B remains a controlled, exact-slug admission release; rollback to `single` is forbidden once admission opens. The automatic-provisioning receiver and receipt-bound fact-derived first-login checklist are implemented; the receiver remains default-off pending protected release and pilot evidence. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
+| 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim release is live at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -1137,22 +1135,19 @@ zero-activation sentence true.
 
 ## Current priority order (authoritative)
 
-1. **Admit the first real MSP only through the controlled Stage-B path.** Production is already in
-   `pool`, and the atomic lifecycle/reclaim prerequisite is deployed and execution-verified at
-   `55d6575987c6e36871aa7e82bc0709cee709331f`. Open the independent admission
-   gate only for the approved exact slug, close it immediately after the atomic tenant insert, and
-   independently prove identity, enrollment, RT, cron, and isolation. Never revert to `single` once
-   admission opens or non-house ownership exists. The Authenticode gate independently requires
-   Frankie's explicit approval for each named client.
-2. **Release the implemented automatic provisioning receiver and fact-derived first-login
-   checklist.** The receiver has its dedicated auth, idempotency ledger, and exact 8 West ID contract
-   but still needs protected migration/deploy/config activation and pilot evidence. Automatically
-   provisioned external admins resume client -> deployment -> first-check-in setup from current facts;
-   there is no mutable wizard-state row and manual admission does not silently opt in.
+1. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
+   mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
+   external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway
+   is retired. Never revert to `single` now that non-house ownership exists.
+2. **Continue the public self-service rollout and first-use guidance.** 8 West ID owns identity,
+   email verification, MFA, billing, entitlement, and provisioning eligibility. Milepost owns the
+   resulting tenant receipt and endpoint onboarding. Extend the same first-use pattern to other suite
+   apps only through separately reviewed releases.
 3. **Continue Phase 7 hardening without confusing accepted risk with completion:** the inheriting-table
    PR-2 re-baseline, per-tenant shared-tool enablement, NULL-script copy-on-import, RT-cache partitioning
    and tenant-explicit Safeharbor routing remain recorded debt. Then resume the remaining original-roadmap
-   phases according to founder priority.
+   phases according to founder priority. Endpoint software rollout remains separately approved
+   client-by-client through the Authenticode gate.
 
 Runbook: [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md).
 

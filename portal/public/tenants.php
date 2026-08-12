@@ -2,18 +2,17 @@
 /**
  * Milepost — Phase 7 / T-6 (endgame Slice C): tenant lifecycle (ADMIN-ONLY).
  *
- * The registry surface over the T-2 `tenants` table: list, create (slug immutable, validated
- * against the T-3 producer rules), rename (display name only), suspend / reactivate / close, and
+ * The registry surface over the T-2 `tenants` table: list, rename (display name only), suspend /
+ * reactivate / close, and
  * each non-house tenant's stored alert recipients (the Slice B `mp_alert_recipients()` storage).
  * Every mutation is CSRF-checked, audited, and PRG-redirected. Follows policies.php's patterns.
  *
  * WHAT THIS PAGE NEVER DOES:
- *   - It is NOT billing. Creating or suspending a tenant here has no commercial meaning.
+ *   - It is NOT billing. Suspending a tenant here has no commercial meaning.
  *   - It never deletes. Closing is terminal: live endpoints move atomically to the reserved 8 West
  *     reclaim client, provenance is retained, and the tenant row/data outlive the relationship.
- *   - It does not create the identity-provider side. A tenant's technicians can only sign in once
- *     the 8 West ID producer mints tokens carrying this exact slug (`8west:tenant`, the T-3
- *     claims contract) — creating the row here is the Milepost half only.
+ *   - It does not create tenants. The signed 8 West ID provisioning endpoint is the sole customer
+ *     tenant creation path and atomically binds each row to a durable provisioning receipt.
  *   - The HOUSE tenant (id 1, 8 West itself) can be renamed but never suspended or closed:
  *     suspending it would stop every cron sweep and refuse every operator login — including the
  *     admin trying to undo it. That is a portal-bricking foot-gun, not a lifecycle decision.
@@ -29,8 +28,8 @@ require_once __DIR__ . '/../lib/tenancy.php';
 enforce_https();
 $user = require_admin();
 
-// T-7 (pre-flight finding #2): the tenant registry is the CONTROL PLANE — creating, suspending,
-// closing, and redirecting the alert email of every MSP on the platform. require_admin() alone
+// T-7 (pre-flight finding #2): the tenant registry is the CONTROL PLANE — suspending, closing, and
+// redirecting the alert email of every MSP on the platform. require_admin() alone
 // answers "is this person an admin somewhere", which at tenant 2 would let another MSP's admin
 // operate this page. Only the HOUSE tenant's admins may. Inert today (every operator IS tenant 1);
 // under any future break-glass this still holds, because a bind is a scope the seam accepts and
@@ -63,54 +62,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $uid = (int)$user['id'];
 
     try {
-        if ($action === 'tenant_create') {
-            // The approval is for the exact posted lowercase slug, not a normalized approximation.
-            // Case, whitespace, arrays, and every other non-canonical shape must be refused.
-            $postedSlug = $_POST['slug'] ?? null;
-            $slug = is_string($postedSlug) ? $postedSlug : '';
-            $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
-            if (!mp_tenant_slug_valid($slug)) {
-                $_SESSION['mp_flash'] = ['err', 'The slug must be 1-64 characters: lowercase letters, digits, hyphens, starting with a letter or digit.'];
-            } elseif (in_array($slug, ['8west', 'internal'], true)) {
-                $_SESSION['mp_flash'] = ['err', 'That slug is reserved by the claims contract and can never be customer-assigned.'];
-            } elseif ($name === '') {
-                $_SESSION['mp_flash'] = ['err', 'A display name is required.'];
-            } elseif (tenant_mode() !== 'pool' || !mp_tenant_admission_allows($slug)) {
-                // Pool is necessary but deliberately insufficient: Stage A runs in pool mode while
-                // tenant creation remains forbidden. The independent, exact-slug gate opens for one
-                // separately approved Stage-B client only.
-                $_SESSION['mp_flash'] = ['err', 'Tenant admission is not approved for that slug.'];
-            } else {
-                $pdo = db();
-                try {
-                    // This never-pruned ledger row is the permanent pool->single rollback barrier.
-                    // Keep it in the SAME transaction as the registry insert: neither may survive
-                    // without the other.
-                    $newId = mp_tenant_create_atomic(
-                        $pdo,
-                        $slug,
-                        $name,
-                        static function (int $tenantId, PDO $transactionPdo) use ($uid, $slug, $name): void {
-                            // audit() uses db()'s request-static PDO. Refuse if that ever stops being
-                            // the transaction connection; a marker on another connection is not atomic.
-                            if (db() !== $transactionPdo) {
-                                throw new RuntimeException('tenant admission audit connection mismatch');
-                            }
-                            audit($uid, null, 'tenant_create', 'id=' . $tenantId . ' slug=' . $slug . ' name=' . $name);
-                        }
-                    );
-                    $_SESSION['mp_flash'] = ['ok', 'Tenant created. Remember: sign-in for its technicians also needs the matching 8 West ID tenant (slug "' . $slug . '").'];
-                } catch (Throwable $e) {
-                    if ($e instanceof PDOException && $e->getCode() === '23000') {
-                        $_SESSION['mp_flash'] = ['err', 'A tenant with that slug already exists (slugs are never recycled).'];
-                    } else {
-                        throw $e;
-                    }
-                }
-            }
-            tn_redirect();
-        }
-
         if ($action === 'tenant_rename') {
             $id   = (int)($_POST['id'] ?? 0);
             $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
@@ -244,8 +195,9 @@ $csrf = csrf_token();
 layout_header('Tenants', $user);
 ?>
 <div class="page-head"><h2>Tenants</h2></div>
-<p class="page-sub">The MSPs this Milepost serves. One row per tenant; 8 West is the house tenant. Creating or
-suspending a tenant here is a lifecycle action, not billing — and closing never deletes anything.</p>
+<p class="page-sub">The MSPs this Milepost serves. One row per tenant; 8 West is the house tenant.
+Customer tenants are created automatically from verified 8 West ID provisioning. Lifecycle actions
+here are not billing, and closing never deletes anything.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
@@ -320,21 +272,6 @@ suspending a tenant here is a lifecycle action, not billing — and closing neve
     <?php endforeach; ?>
     </tbody>
   </table>
-</section>
-
-<section class="card">
-  <h3>Create a tenant</h3>
-  <p class="muted">The slug is permanent, lowercase, and must match the tenant slug the 8 West ID producer will
-  mint in its <code>8west:tenant</code> claim — creating the row here is the Milepost half only. New tenants
-  start active with no clients, devices, users, or stored recipients; their alerting is in-app-only until
-  recipients are stored above. <b>Not billing</b> — commercial terms are a separate, later concern.</p>
-  <form method="post" class="inline-form">
-    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-    <input type="hidden" name="action" value="tenant_create">
-    <label>Slug <input type="text" name="slug" maxlength="64" placeholder="acme-msp" required></label>
-    <label>Name <input type="text" name="name" maxlength="128" placeholder="Acme MSP, LLC" required></label>
-    <button class="btn" type="submit">Create</button>
-  </form>
 </section>
 
 <script>

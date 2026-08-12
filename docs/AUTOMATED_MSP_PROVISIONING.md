@@ -160,12 +160,13 @@ The tenant slug remains the signed `8west:tenant` join key. Milepost admits only
 Milepost has no read-only local operator role, so `msp_viewer` fails closed rather than receiving
 technician privileges. House role behavior is unchanged.
 
-## Independent gates
+## Sole tenant-creation boundary
 
-The browser `tenants.php` path remains on its one-shot exact-slug `tenancy.admission` gate. Enabling
-the service receiver does not open that browser gate, and opening the browser gate does not authorize
-the service receiver. A durable automatic-provisioning receipt makes an external tenant's admins
-eligible for `onboarding.php`; it does not grant or alter tenant authority.
+The signed service receiver is the only supported customer-tenant creation path. `tenants.php`
+retains house-only lifecycle and recipient administration but has no create action or form, and the
+former `tenancy.admission` one-slug config switch is retired. A durable automatic-provisioning
+receipt makes an external tenant's admins eligible for `onboarding.php`; it does not grant or alter
+tenant authority.
 
 ## First-login checklist
 

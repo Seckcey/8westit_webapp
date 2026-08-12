@@ -95,7 +95,7 @@ return [
     'service_replay_window' => 300,                    // seconds; ±skew allowed on service calls
 
     // --- 8 West ID -> Milepost automated MSP tenant provisioning ---
-    // Separate from the real-time service secret and from the browser Stage-B admission switch.
+    // Separate from the real-time service secret. The retired browser Stage-B switch no longer exists.
     // DEFAULT OFF. Requires pool mode, a dedicated 64-hex secret shared only with 8 West ID, a
     // timestamped HMAC, and a single-use nonce. Creating the receipt table does not open this gate.
     'tenant_provisioning' => [
@@ -471,19 +471,11 @@ return [
     // activation mechanism. The only accepted values are the EXACT strings 'single' and 'pool'; a
     // typo refuses loudly, and 'single' also refuses once the registry contains anything beyond the
     // active 8 West house row. In pool mode, missing tenant proof and claim-less service traffic
-    // refuse. Service-authenticated automatic tenant provisioning is a separate DEFAULT-OFF gate;
-    // its receipt-bound first-login checklist stores no parallel wizard state. See
-    // docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the permanent mode,
-    // exact-slug admission, lifecycle/reclaim, and rollback boundaries.
+    // refuse. Customer tenants are created only through the service-authenticated automatic
+    // provisioning endpoint; the retired one-slug operator admission switch is intentionally not
+    // part of this configuration. See docs/PHASE_7_POOL_ACTIVATION_READINESS.md for the permanent
+    // mode, lifecycle/reclaim, provisioning, and rollback boundaries.
     'tenancy' => [
         'mode' => 'single',
-        // Independent one-shot Stage-B gate. Keep false/empty between admissions. A separately
-        // approved tenant release sets literal true plus that ONE exact lowercase slug, then
-        // disables it and reloads PHP immediately after the transaction commits. Pool mode alone
-        // never authorizes tenant creation, and this gate is not an automatic provisioning wizard.
-        'admission' => [
-            'enabled' => false,
-            'approved_slug' => '',
-        ],
     ],
 ];

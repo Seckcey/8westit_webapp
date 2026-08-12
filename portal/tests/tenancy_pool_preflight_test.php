@@ -52,7 +52,6 @@ function run_preflight_cli(string $cli, array $args): array
 
 $base = [
     'runtime_mode' => 'single',
-    'tenant_admission_disabled' => true,
     'tenant_count' => 1,
     'house_anchor_count' => 1,
     'owner_tables_checked' => count(mp_pool_preflight_owner_tables()),
@@ -80,7 +79,6 @@ t('rollback eligibility ignores an unusable mode when house ownership is still s
     && mp_pool_preflight_decide($malformedMode, 'pool')['ok'] === false);
 
 foreach ([
-    'an open tenant-admission window' => ['tenant_admission_disabled', false],
     'wrong runtime mode' => ['runtime_mode', 'pool'],
     'a second tenant row' => ['tenant_count', 2],
     'invalid house anchor' => ['house_anchor_count', 0],

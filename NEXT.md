@@ -9,14 +9,14 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-10.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-12.
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
 are deployed; the disposable two-tenant drill is GO. **Production runs in `tenancy.mode = 'pool'`
 with the house tenant at `55d6575987c6e36871aa7e82bc0709cee709331f` (protected deploy
 `31460685148`, post-deploy audit `31460737023`).** That live release includes the earlier per-tenant
-cron and metrics containment deployed at `2d6a5f7`. First-client admission remains a separate release;
-the independent `tenancy.admission` gate remains default-off and bound to one exact approved slug;
-the readiness/acceptance/rollback contract is
+cron and metrics containment deployed at `2d6a5f7`. Automatic provisioning is live and has created
+the first external tenant through its signed request and durable receipt. The former one-slug browser
+admission switch is retired; the readiness/acceptance/rollback contract is
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
@@ -37,9 +37,9 @@ time; T-1 and the later Phase 7 slices are now implemented.
 
 **Engineering and adversarial review are complete for the bounded Phase 7 program:** T-0 through
 T-7, Slices A-C and both T-SR remediation rounds are implemented; the final disposable two-tenant
-drill is GO. Stage A is complete and production runs in `pool` mode with the house tenant. The
-atomic lifecycle/reclaim release is live and execution-verified; tenant admission remains exact-slug
-and default-off.
+drill is GO. Production runs in `pool` mode with multiple active tenants. The atomic lifecycle/reclaim
+release and signed automatic-provisioning channel are live and execution-verified; manual browser
+tenant creation is retired.
 
 | Slice | State |
 |---|---|
@@ -206,21 +206,19 @@ Named and accepted when Phase 6 closed on 2026-08-06 — open, not forgotten.
 
 These are real release or product decisions; no document or green test silently grants them.
 
-- **Stage A is complete and pool mode is live.** Tenant admission remains mechanically disabled and
-  exact-slug. The historical house-only sequence and its evidence remain in
+- **Pool mode and signed automatic provisioning are live.** The historical house-only activation
+  sequence and its evidence remain in
   [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
-- **Name and approve the first MSP for Stage B agent rollout.** The Authenticode gate is OPEN
-  client-by-client, but approval for one named MSP grants nothing for another. Admission opens only
-  for that exact claim slug and closes immediately after the registry row commits.
-- **Once Stage B opens its one-slug admission gate, `single` rollback is forbidden.** Single mode's device
+- **Agent rollout remains client-by-client.** The Authenticode gate is OPEN client-by-client, but
+  approval for one named MSP grants nothing for another; this is separate from tenant provisioning.
+- **Reverting to `single` is forbidden.** Single mode's device
   compatibility branch treats every agent as tenant 1 and tolerates claim-less service traffic.
   Once any non-house tenant data exists, rollback to `single` is also categorically forbidden.
   Recovery must keep `pool` and fail closed or restore known pool-safe application code; it must not
   collapse ownership by reverting the mode.
-- **Keep the automatic-provisioning receiver default-off** until its protected migration, dedicated
-  secret, deployment, and controlled pilot acceptance are released. The receipt-bound, fact-derived
-  first-login checklist is already implemented for automatically provisioned external admins; it does
-  not activate the receiver or change the controlled manual-admission path.
+- **Keep signed provisioning fail-closed.** Its dedicated secret, timestamp/nonce validation,
+  idempotency receipt, active-tenant checks, and receipt-bound onboarding are the only supported
+  customer-tenant creation path. Do not restore a browser or config-based manual admission path.
 - **Governed isolation remains a deferred product decision, not an activation blocker.** T-0 §10.4
   still asks whether to build per-tenant action enablement and the future break-glass refusal. The
   founder's acceptance of shared `tool_actions` as known debt did not implement or supersede it.

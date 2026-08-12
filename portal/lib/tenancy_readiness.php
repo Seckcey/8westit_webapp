@@ -32,9 +32,6 @@ function mp_pool_measure_house_safety(PDO $pdo): array
     )->fetchColumn();
 
     return [
-        // Admission is configuration state, but it is part of the same safety decision: with this
-        // gate open, a web request could add tenant 2 between a rollback receipt and the config flip.
-        'tenant_admission_disabled'  => mp_tenant_admission_slug() === null,
         'tenant_count'               => $tenantCount,
         'house_anchor_count'         => $houseAnchorCount,
         'owner_tables_checked'       => $globalCounts['owner_tables_checked'],
@@ -56,9 +53,9 @@ function mp_pool_measure_house_safety(PDO $pdo): array
  *
  * The CLI owns a fresh connection, so an existing transaction is ambiguous and refuses. A complete
  * second measurement after the consistent snapshot catches safety-relevant changes while the sweep
- * ran. The activation runbook separately keeps named-client admission disabled for the whole Stage-A
- * window and requires a last preflight immediately before acceptance; no finite read can prevent a
- * later administrative write on its own.
+ * ran. The historical activation runbook kept all customer creation unavailable for the whole
+ * Stage-A window and required a last preflight immediately before acceptance; no finite read can
+ * prevent a later service write on its own.
  */
 function mp_pool_collect_snapshot(PDO $pdo, bool $includeRuntimeMode): array
 {
@@ -111,7 +108,6 @@ function mp_pool_house_decide(array $snapshot): array
 {
     $expectedTableCount = count(mp_pool_preflight_owner_tables());
     $checks = [
-        'tenant_admission_disabled'  => ($snapshot['tenant_admission_disabled'] ?? null) === true,
         'one_house_tenant_only'      => ($snapshot['tenant_count'] ?? null) === 1,
         'house_anchor_valid'         => ($snapshot['house_anchor_count'] ?? null) === 1,
         'owner_table_set_complete'   => ($snapshot['owner_tables_checked'] ?? null) === $expectedTableCount,

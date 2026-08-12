@@ -22,8 +22,9 @@ test('automated provisioning has a dedicated default-off pool-only service bound
   assert.match(ENDPOINT, /tenant_mode\(\)\s*!==\s*'pool'/);
   assert.match(LIB, /HTTP_X_MILEPOST_PROVISIONING/);
   assert.doesNotMatch(LIB, /cfg\('service_secret'/);
-  assert.doesNotMatch(TENANTS, /tenant_provisioning|mp_tenant_provision\(/,
-    'the browser/manual page must remain on its independent exact-slug admission gate');
+  assert.doesNotMatch(TENANTS, /tenant_create|mp_tenant_create_atomic|name=["']slug["']/,
+    'the retired browser/manual tenant creation path must remain absent');
+  assert.match(TENANTS, /signed 8 West ID provisioning endpoint is the sole customer[\s\S]*tenant creation path/i);
 });
 
 test('the global receipt ledger is documented and runtime writes stay in its narrow seam', () => {
