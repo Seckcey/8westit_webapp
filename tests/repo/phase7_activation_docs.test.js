@@ -1,5 +1,5 @@
 'use strict';
-/** Phase 7 pool-activation authority guard: current docs must agree on the two-stage boundary. */
+/** Phase 7 authority guard: current docs must agree on live signed tenant provisioning. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -19,43 +19,42 @@ const README = read('README.md');
 const DEPLOYMENT = read('DEPLOYMENT.md');
 const SIGNING_README = read('agent/signing/README.md');
 
-test('the activation runbook records completed Stage A and keeps Stage B controlled', () => {
-  assert.match(RUNBOOK, /Stage A is complete and production runs\s+`tenancy\.mode = 'pool'`/);
+test('the activation runbook records live pool mode and retired manual admission', () => {
+  assert.match(RUNBOOK, /production runs\s+`tenancy\.mode = 'pool'`/);
   assert.match(RUNBOOK, /Stage A — house-only pool activation \(complete\)/);
-  assert.match(RUNBOOK, /Stage B — controlled first-client admission/);
+  assert.match(RUNBOOK, /Stage B — completed and superseded by signed automatic provisioning/);
   assert.match(RUNBOOK, /lifecycle release is deployed at `55d6575987c6e36871aa7e82bc0709cee709331f`/i);
   assert.match(RUNBOOK, /post-deploy audit `31460737023`/i);
-  assert.match(RUNBOOK, /From the moment (?:its one-shot admission gate|that gate) is opened,\s+rollback to `single` is forbidden/);
-  assert.match(RUNBOOK, /tenancy\.admission\.enabled/);
+  assert.match(RUNBOOK, /`pool` → `single` is permanently\s+forbidden/i);
+  assert.match(RUNBOOK, /`tenancy\.admission` is not a supported config surface/);
   assert.match(RUNBOOK, /tenant_admission_events/);
-  assert.match(RUNBOOK, /automatic[ -]provisioning receiver[\s\S]{0,220}DEFAULT-OFF/i);
-  assert.match(RUNBOOK, /fact-derived onboarding implemented/i);
-  assert.match(RUNBOOK, /no mutable wizard-state/i);
+  assert.match(RUNBOOK, /service-authenticated automatic tenant provisioning receiver[\s\S]{0,260}live/i);
+  assert.match(RUNBOOK, /versioned presentation state[\s\S]{0,180}never substitutes/i);
   assert.match(RUNBOOK, /MP_LOCK_FILE/);
   assert.match(RUNBOOK, /MP_RELOAD_CMD/);
   assert.match(RUNBOOK, /T-2 and T-6 appliers' read-only `introspect` commands/);
 });
 
-test('current authority records the live pool and lifecycle, remaining Stage-B gate, and irreversible boundary', () => {
+test('current authority records live signed provisioning, retired manual admission, and irreversible pool mode', () => {
   for (const [name, doc] of [['NEXT.md', NEXT], ['CLAUDE.md', CLAUDE], ['roadmap', ROADMAP]]) {
-    assert.match(doc, /(Stage A[^\n]{0,120}(complete|live)|POOL LIVE)/i,
-      `${name} must record completed house-only pool activation`);
+    assert.match(doc, /(?:production )?runs in `?tenancy\.mode = 'pool'`?|pool mode[^\n]{0,120}live/i,
+      `${name} must record live pool mode`);
     assert.match(doc, /55d6575987c6e36871aa7e82bc0709cee709331f/,
       `${name} must record the current lifecycle production SHA`);
     assert.match(doc, /31460685148[\s\S]{0,220}31460737023/,
       `${name} must record protected lifecycle deploy and post-audit evidence`);
     assert.match(doc, /(2d6a5f7[\s\S]{0,300}(cron|metrics|containment)|(cron|metrics|containment)[\s\S]{0,300}2d6a5f7)/i,
       `${name} must record the deployed cron and metrics containment release`);
-    assert.match(doc, /(Stage B|named MSP)[\s\S]{0,420}(exact|specifically|named)[- ]?(slug|client|MSP)/i,
-      `${name} must keep first-client admission exact and separately approved`);
+    assert.match(doc, /automatic[ -]provisioning[\s\S]{0,420}(live|supported path|only supported|only customer)/i,
+      `${name} must record the live signed provisioning path`);
+    assert.match(doc, /(one-slug|manual)[\s\S]{0,220}(retired|must not return|no longer)/i,
+      `${name} must keep the manual admission doorway retired`);
     assert.match(doc, /(non-house|second tenant)[\s\S]{0,240}(single)[\s\S]{0,120}(forbidden|refus)/i,
       `${name} must prohibit rollback to single after non-house ownership exists`);
-    assert.match(doc, /admission[\s\S]{0,180}(single)[\s\S]{0,120}(forbidden|refus)/i,
-      `${name} must prohibit rollback to single once the admission gate opens`);
-    assert.match(doc, /automatic[ -]provisioning[\s\S]{0,420}default-off/i,
-      `${name} must keep the provisioning receiver default-off pending its own release`);
-    assert.match(doc, /(?:receipt-bound|fact-derived)[\s\S]{0,220}(?:first-login|checklist)/i,
-      `${name} must record the implemented fact-derived first-login checklist`);
+    assert.doesNotMatch(doc, /automatic[ -]provisioning[\s\S]{0,260}default-off/i,
+      `${name} must not call the live receiver default-off`);
+    assert.match(doc, /(?:receipt-bound|Westy|fact-derived)[\s\S]{0,260}(?:onboarding|first-login)/i,
+      `${name} must record receipt-bound onboarding`);
   }
 });
 
@@ -67,7 +66,7 @@ test('the old pre-Phase-7 hard rules and queue claims cannot return', () => {
   assert.doesNotMatch(NEXT, /Nothing below is blocked on engineering/);
   assert.doesNotMatch(NEXT, /Open for the founder before a second real MSP/);
   assert.doesNotMatch(ROADMAP, /\| 6, 7, 8, 9 \|[^\n]*Predominantly UNBUILT/);
-  assert.match(ROADMAP, /Last revised: 2026-08-10/);
+  assert.match(ROADMAP, /Last revised: 2026-08-12/);
 });
 
 test('T-0 and T-6 tell the truth about reclaim versus the implemented lifecycle', () => {

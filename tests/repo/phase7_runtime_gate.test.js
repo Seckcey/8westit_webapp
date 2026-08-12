@@ -3,9 +3,9 @@
  * Phase 7 pool-activation runtime guards.
  *
  * These source-connected checks pin the production seams that the hermetic PHP suites exercise in
- * isolation: authentication must validate mode/schema before session mutation, Stage A must not
- * gain tenant creation merely by entering pool mode, and a successful admission must commit its
- * permanent rollback marker atomically with the registry row.
+ * isolation: authentication must validate mode/schema before session mutation, the retired manual
+ * tenant doorway must stay absent, and signed provisioning must commit its permanent rollback
+ * marker atomically with the registry row.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -38,16 +38,20 @@ const SAMPLE = read('portal/config/config.sample.php');
 const READINESS = read('portal/lib/tenancy_readiness.php');
 const BOOTSTRAP = read('portal/lib/bootstrap.php');
 
-test('tenant admission is an exact, default-off, one-slug gate independent of pool mode', () => {
-  const gate = between(TENANCY, 'function mp_tenant_admission_slug()', 'function mp_tenant_create_atomic(');
-  assert.match(gate, /\(\$admission\['enabled'\] \?\? null\) !== true/);
-  assert.match(gate, /!is_string\(\$slug\) \|\| !mp_tenant_slug_valid\(\$slug\)/);
-  assert.match(gate, /in_array\(\$slug, \['8west', 'internal'\], true\)/);
-  assert.match(gate, /hash_equals\(\$approved, \$slug\)/);
+const productionPhp = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const absolute = path.join(dir, entry.name);
+  if (entry.isDirectory()) {
+    if (entry.name === 'tests') return [];
+    return productionPhp(absolute);
+  }
+  return entry.isFile() && entry.name.endsWith('.php') ? [absolute] : [];
+});
 
-  const sampleAdmission = between(SAMPLE, "'admission' => [", '        ],');
-  assert.match(sampleAdmission, /'enabled' => false/);
-  assert.match(sampleAdmission, /'approved_slug' => ''/);
+test('the retired one-slug manual admission doorway cannot return', () => {
+  assert.doesNotMatch(TENANCY, /function mp_tenant_admission_(?:slug|allows)\(/);
+  assert.doesNotMatch(SAMPLE, /'admission'\s*=>|approved_slug/);
+  assert.doesNotMatch(TENANTS, /tenant_create|mp_tenant_create_atomic|name=["']slug["']/);
+  assert.match(TENANTS, /signed 8 West ID provisioning endpoint is the sole customer[\s\S]*tenant creation path/i);
 });
 
 test('session rehydrate, SSO, local login, and enrollment validate mode before authority changes', () => {
@@ -64,20 +68,7 @@ test('session rehydrate, SSO, local login, and enrollment validate mode before a
   ordered(ENROLL, ['tenant_mode()', "json_err('Enrollment unavailable', 503)", '$in = read_json_body()'], 'enroll endpoint');
 });
 
-test('production tenant creation gates before insert and atomically couples the durable marker', () => {
-  const action = between(TENANTS, "if ($action === 'tenant_create')", "if ($action === 'tenant_rename')");
-  ordered(action, [
-    "$postedSlug = $_POST['slug'] ?? null",
-    "$slug = is_string($postedSlug) ? $postedSlug : ''",
-    "tenant_mode() !== 'pool'",
-    '!mp_tenant_admission_allows($slug)',
-    'mp_tenant_create_atomic(',
-    'if (db() !== $transactionPdo)',
-    "audit($uid, null, 'tenant_create'",
-  ], 'tenants.php tenant_create');
-  assert.doesNotMatch(action, /\$slug\s*=\s*(?:strtolower|trim)\(/,
-    'the posted slug must be checked verbatim; case/whitespace normalization widens an exact approval');
-
+test('signed provisioning atomically couples tenant creation to its durable receipt', () => {
   const atomic = between(TENANCY, 'function mp_tenant_create_atomic(', 'function mp_tenant_registry_exists(');
   ordered(atomic, [
     '$pdo->beginTransaction()',
@@ -86,12 +77,28 @@ test('production tenant creation gates before insert and atomically couples the 
     '$pdo->commit()',
   ], 'mp_tenant_create_atomic success');
   assert.match(atomic, /catch \(Throwable \$e\)[\s\S]*if \(\$pdo->inTransaction\(\)\) \$pdo->rollBack\(\);[\s\S]*throw \$e;/);
+
+  const PROVISIONING = read('portal/lib/tenant_provisioning.php');
+  const provisionStart = PROVISIONING.indexOf('function mp_tenant_provision(');
+  assert.ok(provisionStart >= 0, 'signed tenant provisioning function is missing');
+  const provision = PROVISIONING.slice(provisionStart);
+  ordered(provision, ['mp_tenant_create_atomic(', 'INSERT INTO tenant_provision_requests', '$writeAdmissionAudit('],
+    'signed tenant provisioning');
+  assert.equal((TENANCY.match(/^function mp_tenant_create_atomic\(/gm) || []).length, 1);
+  assert.equal((PROVISIONING.match(/^\s*mp_tenant_create_atomic\(/gm) || []).length, 1,
+    'signed provisioning must be the sole runtime caller of atomic tenant creation');
+  assert.doesNotMatch(TENANTS, /mp_tenant_create_atomic\(/);
+  const runtimeCallers = productionPhp(path.join(REPO_ROOT, 'portal'))
+    .filter((file) => /^\s*mp_tenant_create_atomic\(/m.test(fs.readFileSync(file, 'utf8')))
+    .map((file) => path.relative(REPO_ROOT, file).replaceAll('\\', '/'));
+  assert.deepEqual(runtimeCallers, ['portal/lib/tenant_provisioning.php'],
+    'no other page, API, cron, or CLI may create a customer tenant');
 });
 
-test('both Stage-A and rollback decisions refuse while tenant admission is open', () => {
-  assert.match(READINESS, /'tenant_admission_disabled'\s*=> mp_tenant_admission_slug\(\) === null/);
+test('rollback no longer depends on a removable config gate and still honors permanent history', () => {
   const decision = between(READINESS, 'function mp_pool_house_decide(', 'function mp_pool_preflight_decide(');
-  assert.match(decision, /'tenant_admission_disabled'\s*=> \(\$snapshot\['tenant_admission_disabled'\] \?\? null\) === true/);
+  assert.doesNotMatch(READINESS, /tenant_admission_disabled|mp_tenant_admission_slug/);
+  assert.match(decision, /'no_prior_tenant_admission'\s*=> \(\$snapshot\['tenant_admission_events'\]/);
 });
 
 test('the exceptional cross-tenant safety audit is CLI-only, read-only, and has one caller', () => {

@@ -847,38 +847,11 @@ function mp_tenant_slug_valid(string $slug): bool
 }
 
 /**
- * The one-shot Stage-B tenant-admission window, or null while admission is closed. PURE.
- *
- * Pool mode by itself never authorizes a registry write: Stage A deliberately runs in pool mode
- * while the registry must remain house-only. Admission therefore needs a second, default-off config
- * gate tied to the exact founder-approved slug. Only literal boolean true opens it; missing,
- * malformed, string/integer truthy, invalid, and reserved values all fail closed.
- */
-function mp_tenant_admission_slug(): ?string
-{
-    $tenancy = cfg('tenancy', null);
-    $admission = is_array($tenancy) ? ($tenancy['admission'] ?? null) : null;
-    if (!is_array($admission) || ($admission['enabled'] ?? null) !== true) return null;
-
-    $slug = $admission['approved_slug'] ?? null;
-    if (!is_string($slug) || !mp_tenant_slug_valid($slug)) return null;
-    if (in_array($slug, ['8west', 'internal'], true)) return null;
-    return $slug;
-}
-
-/** Exact, timing-safe comparison against the currently approved one-shot admission slug. PURE. */
-function mp_tenant_admission_allows(string $slug): bool
-{
-    $approved = mp_tenant_admission_slug();
-    return $approved !== null && hash_equals($approved, $slug);
-}
-
-/**
  * Atomically create one registry row and its durable admission marker.
  *
- * The caller owns validation and the independent admission gate. This helper owns the irreversible
- * database boundary: the supplied marker writer runs on the same PDO while its transaction is open;
- * an insert, marker, or commit failure rolls everything back and is rethrown.
+ * The signed provisioning caller owns request authentication and validation. This helper owns the
+ * irreversible database boundary: the supplied marker writer runs on the same PDO while its
+ * transaction is open; an insert, marker, or commit failure rolls everything back and is rethrown.
  *
  * @param callable(int, PDO):void $writeAdmissionMarker
  */

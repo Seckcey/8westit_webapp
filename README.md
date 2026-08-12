@@ -127,11 +127,10 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 > [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
 > Each named client needs Frankie's approval **and** a compliant signed release.
 >
-> **Multi-tenancy is a separate gate.** The Phase 7 code and T-SR remediation are deployed, but
-> production remains one tenant in `tenancy.mode = 'single'`. Stage A is a separately approved
-> house-only pool activation. Stage B is the first client and remains NO-GO pending the T-0
-> reclaim-versus-T-6 RESTRICT decision and per-tenant cron failure isolation. Its default-off
-> admission gate authorizes one exact slug; once opened, reverting to `single` is forbidden. See
+> **Multi-tenancy is live.** Production runs in `tenancy.mode = 'pool'` with multiple active tenants.
+> Customer tenant creation is accepted only through the HMAC-authenticated 8 West ID provisioning
+> endpoint and its durable idempotency receipt; the former browser-based one-slug admission doorway
+> has been retired. Reverting to `single` is forbidden. See
 > [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 1. Install the **.NET SDK** and **WiX Toolset v3** (see top of `agent/build-agent.ps1`).

@@ -207,12 +207,11 @@ and `agent-template-lite.msi`.
   boundary inside tenant 1. `pool` is the implemented multi-MSP mode: each technician belongs to one
   tenant and every read/write must carry that tenant boundary; Milepost still has no customer login.
   Never add client-only filtering as a substitute for tenant isolation.
-- **Pool activation is a separate release, not a code-deploy side effect.** Stage A activated `pool`
-  with house data only; Stage B admits the first specifically approved client only after the lifecycle
-  release is deployed and verified, through the default-off, exact-slug `tenancy.admission` gate. Once that gate is opened,
-  reverting to `single` is forbidden even if no new row is yet visible. Follow
-  [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md); never infer
-  activation authority from green CI, deployed tenancy code, the Authenticode gate, or a prior client.
+- **Pool mode and automatic provisioning are live.** New customer tenants may be created only by the
+  HMAC-authenticated 8 West ID provisioning endpoint, which atomically records a durable idempotency
+  receipt. The former browser/config one-slug admission mechanism is retired and must not return.
+  Reverting to `single` is forbidden. Follow
+  [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 - **Every new table, feature, or config surface must remain tenant-safe:** no new global singleton for
   tenant-owned state, no cross-tenant aggregation without an explicit scoped seam, and no assumption
   that exactly one tenant exists. Shared catalogue/platform rows must be deliberate and documented.
@@ -404,27 +403,23 @@ deferred. Requirements, the ruling in full, and what it does *not* authorize:
   ruling above. Token logic lives only in `portal/lib/installer_delivery.php`. See
   [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
 
-## Phase 7 pool activation — Stage A live, Stage B controlled
+## Phase 7 pool activation and automatic provisioning — live
 
 Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, explicit SQL predicates and T-SR
-remediation are deployed, and production now runs in `tenancy.mode = 'pool'`. Stage A completed with the
-house tenant only; tenant admission remains mechanically default-off and exact-slug. The current production
+remediation are deployed, and production now runs in `tenancy.mode = 'pool'` with multiple active tenants.
+Customer tenant creation is signed, automatic, and receipt-bound. The current production
 baseline is the atomic lifecycle/reclaim release at `55d6575987c6e36871aa7e82bc0709cee709331f`
 (protected deploy `31460685148`, post-deploy audit `31460737023`); it includes the per-tenant
 cron/metrics containment first released at `2d6a5f7`.
-The activation and admission contract is governed by
+The activation and provisioning contract is governed by
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
-- **Stage A is complete.** Pool mode is live with the house tenant. The historical rollback-to-`single`
-  permission ended when the one-shot admission boundary opened or any non-house ownership appeared.
-- **Stage B is one specifically approved MSP.** The atomic lifecycle release is deployed and
-  execution-verified; it implements T-0's reserved-house-client reclaim ruling, and the cron/metrics
-  containment prerequisite is live. The remaining controlled-pilot gate is the exact named MSP plus
-  Frankie's independent Authenticode approval for that client. Approval for one client grants nothing
-  for another.
-- **The automatic-provisioning receiver remains default-off.** Its durable, idempotent receipt path and the
-  receipt-bound, fact-derived first-login checklist are implemented, but protected migration/deployment,
-  secret activation, and pilot evidence remain separate; none is implied by pool mode or a Stage-B approval.
+- **The one-slug manual doorway is retired.** `tenants.php` retains lifecycle and alert-recipient
+  administration but cannot create a tenant, and `tenancy.admission` is not a supported config surface.
+- **The automatic-provisioning receiver is live.** Its dedicated HMAC boundary, durable idempotent
+  receipt, atomic audit transaction, and receipt-bound Westy onboarding are the supported path.
+- **Endpoint software rollout remains separately approved client-by-client.** Provisioning a tenant
+  does not grant Authenticode rollout approval for its endpoints.
 - **After any non-house tenant data exists, reverting to `single` is forbidden.** Single mode deliberately
   treats every device as tenant 1 for legacy compatibility, tolerates claim-less service traffic and ignores
   tenant suspension on that channel. Recovery must keep `pool` and fail closed or restore known pool-safe
