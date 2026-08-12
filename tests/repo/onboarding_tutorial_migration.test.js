@@ -30,6 +30,10 @@ test('onboarding tutorial migration bytes and both pin authorities are exact', (
   const baseSchema = readN('portal/db/schema.sql');
   assert.doesNotMatch(baseSchema, /CREATE TABLE(?: IF NOT EXISTS)? onboarding_tutorial_state\b/i,
     'the dated protected migration must remain the sole creator; a partial base-schema copy is unrecoverable without intent');
+
+  const tenancyDbFixture = readN('portal/tests/tenancy_db_test.php');
+  assert.match(tenancyDbFixture, /CREATE TABLE onboarding_tutorial_state\s*\(/,
+    'the two-tenant scratch schema must include every table queried by the global preflight');
 });
 
 test('applier pins exact schema, prerequisites, and the narrow empty partial-FK recovery', (t) => {

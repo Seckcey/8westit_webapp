@@ -152,6 +152,9 @@ const ACTIVE_DOC_ROOTS = [
   // MC → Milepost DB tunnel as-built record. It states the LIVE production tunnel architecture and the
   // exact deployed unit/paths on the coastline VM — active documentation, same current-truth rules.
   'portal/public/mc-tunnel-kit/README.md',
+  // Locally vendored onboarding assets: provenance, versions, checksums, and license pointers.
+  'portal/public/assets/img/westy/README.md',
+  'portal/public/assets/vendor/driver/README.md',
 ];
 const EXCLUDED_DIRS = new Set(['archive', 'node_modules', '.git']);
 

@@ -273,6 +273,7 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'tools/deploy/revalidate_after_approval.sh',
   'tools/deploy/run_remote.sh',
   'tools/deploy/ssh_setup.sh',
+  'tools/deploy/tests/onboarding_tutorial_migration_scenarios.sh',
   'tools/deploy/tests/run_migration_scenarios.sh',
   'tools/deploy/tests/run_recovery_scenarios.sh',
   'tools/deploy/tests/run_scenarios.sh',
