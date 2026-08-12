@@ -127,6 +127,12 @@ function mp_split_statements(string $sql): array {
     }
     return $out;
 }
+/** @param list<string> $statements */
+function mp_payload_shape_valid(array $statements): bool {
+    return count($statements) === 2
+        && $statements[0] === rtrim(MP_MIG_START_MARKER, ';')
+        && str_contains($statements[1], 'CREATE TABLE IF NOT EXISTS onboarding_tutorial_state');
+}
 
 /** @return array<string,mixed> */
 function mp_load_db_config(string $portalRoot): array {
@@ -311,8 +317,7 @@ if ($sub === 'apply') {
     $sql = file_get_contents($file);
     if ($sql === false || mp_exec_section_sha($sql) !== MP_MIG_EXEC_SHA256) mp_fail('migration payload checksum mismatch: refused');
     $statements = mp_split_statements(mp_exec_section(str_replace(["\r\n", "\r"], "\n", $sql)));
-    if (count($statements) !== 2 || !str_starts_with($statements[0], MP_MIG_START_MARKER)
-        || !str_contains($statements[1], 'CREATE TABLE IF NOT EXISTS onboarding_tutorial_state')) {
+    if (!mp_payload_shape_valid($statements)) {
         mp_fail('migration payload statement shape mismatch: refused');
     }
     $db = mp_load_db_config($portal);
