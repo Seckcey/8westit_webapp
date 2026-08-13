@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.16.0";
+            return "1.16.1";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -140,6 +140,7 @@ namespace EightWest.Agent
             {
                 _cfg = Config.Load();
                 _state = AgentState.Load();
+                EnsureRustDeskManager();
                 PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                 WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
                 LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
@@ -330,14 +331,9 @@ namespace EightWest.Agent
                 // A fresh token was just minted — let any halted RT client reconnect.
                 _rt?.NotifyTokenRotated();
 
-                // Store the relay settings the portal handed us. The actual RustDesk
-                // download/install/config happens in the main loop so enrollment stays fast.
-                var rd = resp.ContainsKey("rustdesk") ? resp["rustdesk"] as Dictionary<string, object> : null;
-                var relayHost = rd != null ? Convert.ToString(rd.GetValueOrDefaultSafe("relay_host")) : "";
-                var relayKey = rd != null ? Convert.ToString(rd.GetValueOrDefaultSafe("relay_key")) : "";
-                _rust = new RustDeskManager(relayHost, relayKey, _cfg.RustDeskUrl, _cfg.RustDeskSha256);
-                _rustConfigured = false;
-                _lastRustAttempt = DateTime.MinValue;
+                // Persist before MainLoop can hand an update directive to the updater. If that
+                // update restarts this service, startup must still know the private relay.
+                ApplyRustDeskDirective(resp);
 
                 Log.Info("Enrolled successfully. uid=" + _state.AgentUid);
                 return true;
@@ -446,8 +442,13 @@ namespace EightWest.Agent
 
         private int Heartbeat()
         {
-            if (_rust == null) _rust = new RustDeskManager("", "");
+            EnsureRustDeskManager();
             var resp = _api.Post("/api/heartbeat.php", BuildHeartbeatBody());
+
+            // Enrollment is not repeated during an ordinary service restart. Heartbeat therefore
+            // repeats the authoritative relay identity so older state can self-heal and server/key
+            // rotations reach already-fielded endpoints. Persist this before processing updates.
+            ApplyRustDeskDirective(resp);
 
             // 6.1c: a pending isolation event rode this heartbeat to a successful post — it is
             // reported exactly once, then cleared (the portal records it at receipt).
@@ -521,6 +522,63 @@ namespace EightWest.Agent
             _metrics?.SetUpdateHealth(_cfg != null && _cfg.AutoUpdateEnabledFlag, _state);
 
             return (int)Num(resp, "pending_jobs", 0);
+        }
+
+        /// <summary>Create the manager from durable state, including after an ordinary restart.</summary>
+        private void EnsureRustDeskManager()
+        {
+            if (_rust != null) return;
+            _rust = new RustDeskManager(
+                _state?.RustDeskRelayHost ?? "",
+                _state?.RustDeskRelayKey ?? "",
+                _cfg?.RustDeskUrl ?? "",
+                _cfg?.RustDeskSha256 ?? "");
+        }
+
+        /// <summary>
+        /// Consume a portal RustDesk directive. Unknown/old portals omit it, in which case the
+        /// last known-good durable settings remain untouched. Identical heartbeats are no-ops.
+        /// </summary>
+        private void ApplyRustDeskDirective(Dictionary<string, object> response)
+        {
+            var rd = response != null && response.ContainsKey("rustdesk")
+                ? response["rustdesk"] as Dictionary<string, object>
+                : null;
+            if (rd == null) { EnsureRustDeskManager(); return; }
+
+            var relayHost = Convert.ToString(rd.GetValueOrDefaultSafe("relay_host"));
+            var relayKey = Convert.ToString(rd.GetValueOrDefaultSafe("relay_key"));
+            var priorHost = _state.RustDeskRelayHost;
+            var priorKey = _state.RustDeskRelayKey;
+            var changed = _state.UpdateRustDeskRelay(relayHost, relayKey);
+            if (changed)
+            {
+                try { _state.Save(); }
+                catch (Exception ex)
+                {
+                    // Roll back the in-memory values so the next heartbeat detects the directive
+                    // as changed and retries the durable write. Never claim/configure a value that
+                    // would disappear on the next service restart.
+                    _state.UpdateRustDeskRelay(priorHost, priorKey);
+                    Log.Warn("RustDesk relay settings could not be persisted (will retry): " + ex.Message);
+                    return;
+                }
+            }
+
+            if (_rust == null || changed)
+            {
+                _rust = new RustDeskManager(
+                    _state.RustDeskRelayHost,
+                    _state.RustDeskRelayKey,
+                    _cfg.RustDeskUrl,
+                    _cfg.RustDeskSha256);
+            }
+            if (changed)
+            {
+                _rustConfigured = false;
+                _lastRustAttempt = DateTime.MinValue;
+                Log.Info("RustDesk relay settings refreshed from the portal.");
+            }
         }
 
         /// <summary>

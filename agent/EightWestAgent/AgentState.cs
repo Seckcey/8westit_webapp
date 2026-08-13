@@ -39,6 +39,14 @@ namespace EightWest.Agent
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
+        /// Portal-managed RustDesk server identity. Persisted because enrollment happens only
+        /// once in the normal lifecycle: a service restart must not silently fall back to the
+        /// public RustDesk network. The key is the relay server's PUBLIC key, not a credential.
+        /// </summary>
+        public string RustDeskRelayHost { get; set; } = "";
+        public string RustDeskRelayKey { get; set; } = "";
+
+        /// <summary>
         /// RustDesk credential provisioning state (reliability fix). A password is reported
         /// to the portal ONLY when <see cref="RustDeskPasswordApplied"/> is true — i.e. the
         /// `--password` command verifiably succeeded on this endpoint. Status values:
@@ -188,6 +196,8 @@ namespace EightWest.Agent
             if (s.RustDeskProvisionStatus == null) s.RustDeskProvisionStatus = "";
             if (s.RustDeskProvisionDetail == null) s.RustDeskProvisionDetail = "";
             if (s.RustDeskProvisionAtUtc == null) s.RustDeskProvisionAtUtc = "";
+            if (s.RustDeskRelayHost == null) s.RustDeskRelayHost = "";
+            if (s.RustDeskRelayKey == null) s.RustDeskRelayKey = "";
             if (s.RustDeskUpdateStatus == null) s.RustDeskUpdateStatus = "";
             if (s.RustDeskUpdateDetail == null) s.RustDeskUpdateDetail = "";
             if (s.RustDeskUpdateAtUtc == null) s.RustDeskUpdateAtUtc = "";
@@ -238,6 +248,23 @@ namespace EightWest.Agent
         /// </summary>
         public string ReportablePassword()
             => RustDeskPasswordApplied ? (RustDeskPassword ?? "") : "";
+
+        /// <summary>
+        /// Apply a portal RustDesk directive to durable state. Pure/no I/O so callers can save
+        /// once and tests can prove that identical heartbeats do not churn state or restart the
+        /// RustDesk service. Returns true only when the effective server identity changed.
+        /// </summary>
+        public bool UpdateRustDeskRelay(string relayHost, string relayKey)
+        {
+            var host = (relayHost ?? "").Trim();
+            var key = (relayKey ?? "").Trim();
+            if (string.Equals(RustDeskRelayHost ?? "", host, StringComparison.Ordinal)
+                && string.Equals(RustDeskRelayKey ?? "", key, StringComparison.Ordinal))
+                return false;
+            RustDeskRelayHost = host;
+            RustDeskRelayKey = key;
+            return true;
+        }
 
         // Serializes Save() end-to-end: multiple threads persist state (main loop, RT,
         // patch/winget/RustDesk background ops). Also taken around the list locks so the

@@ -123,7 +123,7 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.16\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the build is now 1.16.0 with truthful automated patch actions');
+  assert.match(CSPROJ, /<Version>1\.16\.1<\/Version>/, 'the sensor shipped in agent 1.10.0; the build is now 1.16.1 with the relay lifecycle repair');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
   assert.match(HARNESS, /caps\.Length == 18/, 'the harness pins the advertised set at 18 after adding three patch actions');
