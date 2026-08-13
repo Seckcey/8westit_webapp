@@ -56,7 +56,7 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
 # (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php /
 # apply_phase6_1c_jobs_enum_migration.php / apply_phase7_t2_tenancy_migration.php /
 # apply_phase7_t6_tenant_settings_migration.php / apply_tenant_provision_requests_migration.php /
-# apply_onboarding_tutorial_state_migration.php); all live beside this script. NOTE for the first
+# apply_onboarding_tutorial_state_migration.php / apply_phase3_recurring_patching_migration.php); all live beside this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
 # BEFORE any migration runs, or this existence gate hard-fails every id, including the existing ones.
 [[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
@@ -64,7 +64,8 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
    && -f "$HERE/apply_phase7_t2_tenancy_migration.php" \
    && -f "$HERE/apply_phase7_t6_tenant_settings_migration.php" \
    && -f "$HERE/apply_tenant_provision_requests_migration.php" \
-   && -f "$HERE/apply_onboarding_tutorial_state_migration.php" ]] \
+   && -f "$HERE/apply_onboarding_tutorial_state_migration.php" \
+   && -f "$HERE/apply_phase3_recurring_patching_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -115,6 +116,7 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE7_T6") APPLIER="$HERE/apply_phase7_t6_tenant_settings_migration.php" ;;
   "$MPM_ID_TENANT_PROVISION") APPLIER="$HERE/apply_tenant_provision_requests_migration.php" ;;
   "$MPM_ID_ONBOARDING_TUTORIAL") APPLIER="$HERE/apply_onboarding_tutorial_state_migration.php" ;;
+  "$MPM_ID_PHASE3_PATCHING") APPLIER="$HERE/apply_phase3_recurring_patching_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -148,6 +150,8 @@ if [[ "$MODE" == "audit" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE per-user presentation-state table (requires tenants + users; inserts no rows; product progress remains fact-derived) after a verified backup"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" ]]; then
+    mp_log "  action       : would CREATE the disabled-by-default tenant schedule table and add rollout/post-restart verification linkage (requires existing patch rollout tables; inserts no rows) after a verified backup"
   else
     mp_log "  action       : would CREATE TABLE IF NOT EXISTS $TABLE (additive; inserts no rows) after a verified backup"
   fi
@@ -375,6 +379,20 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
   if [[ "$PRE_EXISTS" == "true" ]]; then
     mp_log "NOTE: $TABLE already exists but the full post-migration state is not yet exact — resuming the pinned migration (already-exact statements are skipped)."
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" ]]; then
+  # The three MySQL DDL statements may auto-commit independently. Exact already-present objects are
+  # resumable; any present-but-different table, column, index, or foreign key is drift and stops here.
+  if [[ "$PRE_SCHEMA_OK" == "true" ]] && RECEIPT="$(find_matching_receipt)"; then
+    mp_log "MIGRATION ALREADY APPLIED: recurring patch schedules and rollout verification linkage are exact; a matching receipt exists (${PRE_ROWS:-0} schedules preserved)."
+    mp_log "  receipt: $(basename "$RECEIPT")"
+    exit 0
+  fi
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing recurring-patching object does not match the pinned shape - manual review required"
+  fi
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    mp_log "NOTE: $TABLE exists exactly but rollout linkage is incomplete - resuming only the missing pinned DDL."
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -515,7 +533,8 @@ if [[ "$apply_ok" != "true" ]]; then
 fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
-       || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ) && "$apply_rows" != "0" ]]; then
+       || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" || "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" ) \
+       && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
 
@@ -533,6 +552,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_T2" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE created with the reserved house tenant, and every pinned tenant_id column, foreign key and composite unique verified exact across the scoped tables (all existing rows preserved)."
 elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
   mp_log "MIGRATION APPLIED: $TABLE created with its tenant/user foreign keys (additive; zero rows; fact-derived product progress unchanged)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE created disabled-by-default and rollout/post-restart verification linkage verified exact (zero schedule rows)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

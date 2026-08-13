@@ -175,6 +175,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     } elseif ($action === 'patch_scan') {
         // On-demand Windows Update scan (read-only; login-only). Queued job the agent runs at check-in.
+        if (!patch_enabled()) {
+            $_SESSION['mp_flash'] = ['err', 'Windows patching is disabled by the Milepost master switch.'];
+            header('Location: agent.php?id=' . $id); exit;
+        }
         mp_job_insert(db(), $id, (int)$user['id'], 'patch_scan', '');
         audit((int)$user['id'], $id, 'patch_scan', '');
         $_SESSION['mp_flash'] = ['ok', 'Windows Update scan queued — results appear within a minute.'];
@@ -182,6 +186,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // Install selected updates (DESTRUCTIVE → admin-only; the human click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can install updates.'];
+        } elseif (!patch_enabled()) {
+            $_SESSION['mp_flash'] = ['err', 'Windows patching is disabled by the Milepost master switch.'];
+        } elseif (!mp_agent_has_capability($agent, 'action_patch_install')) {
+            $_SESSION['mp_flash'] = ['err', 'This computer has not advertised safe automated patch installation. Update its Milepost agent first.'];
         } else {
             $kbs = patch_kb_sanitize($_POST['kb'] ?? []);   // KB-validate + de-dupe + cap (shared helper)
             if (!$kbs) {
@@ -197,6 +205,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // (servicing-stack / feature / many cumulative) can't be removed — the job output says so per-KB.
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can roll back updates.'];
+        } elseif (!patch_enabled()) {
+            $_SESSION['mp_flash'] = ['err', 'Windows patching is disabled by the Milepost master switch.'];
+        } elseif (!mp_agent_has_capability($agent, 'action_patch_install')) {
+            $_SESSION['mp_flash'] = ['err', 'This computer has not advertised safe automated patch rollback. Update its Milepost agent first.'];
         } else {
             $kbs = patch_kb_sanitize($_POST['kb'] ?? []);
             if (!$kbs) {
@@ -209,6 +221,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     } elseif ($action === 'winget_scan') {
         // On-demand winget upgrade scan (read-only; login-only). Queued job the agent runs at check-in.
+        if (!winget_enabled()) {
+            $_SESSION['mp_flash'] = ['err', 'Third-party app patching is disabled by the Milepost master switch.'];
+            header('Location: agent.php?id=' . $id); exit;
+        }
         mp_job_insert(db(), $id, (int)$user['id'], 'winget_scan', '');
         audit((int)$user['id'], $id, 'winget_scan', '');
         $_SESSION['mp_flash'] = ['ok', 'App update scan queued — results appear within a minute.'];
@@ -216,6 +232,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // Upgrade selected third-party apps (DESTRUCTIVE → admin-only; the human click is the approval).
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can upgrade apps.'];
+        } elseif (!winget_enabled()) {
+            $_SESSION['mp_flash'] = ['err', 'Third-party app patching is disabled by the Milepost master switch.'];
+        } elseif (!mp_agent_has_capability($agent, 'action_winget_install')) {
+            $_SESSION['mp_flash'] = ['err', 'This computer has not advertised safe automated app patching. Update its Milepost agent first.'];
         } else {
             $ids = winget_id_sanitize($_POST['appid'] ?? []);
             if (!$ids) {

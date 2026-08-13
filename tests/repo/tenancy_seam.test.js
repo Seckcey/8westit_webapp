@@ -189,7 +189,7 @@ test('the seam exposes the functions the design names', () => {
 test('the scoped-table world matches the founder ruling', () => {
   for (const must of ['clients', 'users', 'policies', 'policy_assignments', 'script_schedules',
                       'scripts', 'automations', 'automation_approval_decisions', 'maintenance_windows',
-                      'patch_rollouts', 'software_licenses', 'alert_deliveries', 'svc_outbox',
+                      'patch_rollouts', 'patch_rollout_schedules', 'software_licenses', 'alert_deliveries', 'svc_outbox',
                       'tool_actions']) {
     assert.ok(SCOPED.includes(must), `${must} is per-tenant (T-0 §3.2/§3.4) and must be scoped`);
   }

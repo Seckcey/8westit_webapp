@@ -49,6 +49,22 @@ if [[ -f "$REPO_ROOT/$onboarding_marker" ]]; then
   fi
 fi
 
+# The recurring-patching runtime queries its schedule table from the existing one-minute rollout cron.
+# The first release containing that runtime must therefore apply the pinned additive migration first.
+patching_marker="portal/db/migrations/2026-08-12_phase3_recurring_patch_plans.sql"
+if [[ -f "$REPO_ROOT/$patching_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$patching_marker" 2>/dev/null; then
+    [[ "$selection" == "phase3_recurring_patching" ]] \
+      || { echo "REFUSED: phase3_recurring_patching must be applied before the first portal release that contains recurring patching"; exit 1; }
+  fi
+fi
+
 if [[ "$selection" == "none" ]]; then
   echo "no protected migration selected"
   exit 0
@@ -71,6 +87,14 @@ if [[ "$selection" == "onboarding_tutorial_state" ]]; then
   expected_tooling_phrase="SYNCED MILEPOST ONBOARDING TUTORIAL TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
     || { echo "REFUSED: sync and hash-check the onboarding tutorial server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "phase3_recurring_patching" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: recurring patching migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST RECURRING PATCHING TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the recurring patching server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
 
@@ -107,6 +131,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     onboarding_tutorial_state)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION'"; exit 1; }
+      ;;
+    phase3_recurring_patching)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST RECURRING PATCHING MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST RECURRING PATCHING MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

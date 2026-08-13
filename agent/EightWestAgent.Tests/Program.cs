@@ -951,7 +951,7 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 15, "exactly 15 capabilities advertised (14 + sensor_usb_storage, 6.2b)");
+            Assert(caps.Length == 18, "exactly 18 capabilities advertised (15 existing + install, app, and controlled-restart actions)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -966,8 +966,69 @@ namespace EightWest.Agent.Tests
                 "the shipped 6.1c i2 governed-isolation capability is advertised (1.11.0+)");
             Assert(caps.Contains("sensor_rw_canary"),
                 "the shipped 6.1b b2 ransomware-canary sensor is advertised (1.12.0+)");
+            Assert(caps.Contains("action_patch_install"),
+                "truthful Windows patch install/rollback is advertised (1.16.0+)");
+            Assert(caps.Contains("action_winget_install"),
+                "truthful third-party app installation is advertised (1.16.0+)");
+            Assert(caps.Contains("action_patch_reboot"),
+                "controlled post-patch restart is advertised (1.16.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
+
+            Console.WriteLine("== Phase 3 patching safety: truthful operation outcomes (pure) ==");
+            Assert(PatchManager.EvaluateInstallResult(2, false, 3).Success,
+                "Windows Update result 2 is a successful install");
+            Assert(!PatchManager.EvaluateInstallResult(3, true, 3).Success,
+                "Windows Update partial success is reported as a failed job");
+            Assert(!PatchManager.EvaluateInstallResult(0, false, 2).Success,
+                "no matching Windows updates never masquerades as a successful install");
+            Assert(!PatchManager.EvaluateInstallResult(4, false, 1).Success,
+                "Windows Update failure code is reported as a failed job");
+
+            List<object> parsedApps;
+            Assert(!WingetManager.EvaluateScanOutput("", "source unavailable", 1, out parsedApps).Success,
+                "a nonzero winget scan exit is an explicit failure");
+            Assert(WingetManager.EvaluateScanOutput("No applicable upgrade found.", "", 0, out parsedApps).Success
+                   && parsedApps.Count == 0,
+                "winget's explicit no-upgrades message is a truthful empty success");
+            Assert(!WingetManager.EvaluateScanOutput("", "", 0, out parsedApps).Success,
+                "empty winget output never becomes an up-to-date report");
+            var wingetTable = "Name".PadRight(20) + "Id".PadRight(25) + "Version".PadRight(12)
+                + "Available".PadRight(12) + "Source\n" + new string('-', 80) + "\n"
+                + "Google Chrome".PadRight(20) + "Google.Chrome".PadRight(25) + "1.0".PadRight(12)
+                + "2.0".PadRight(12) + "winget\n";
+            Assert(WingetManager.EvaluateScanOutput(wingetTable, "", 0, out parsedApps).Success
+                   && parsedApps.Count == 1,
+                "a valid winget table produces one truthful upgrade row");
+
+            Console.WriteLine("== Phase 3 patching cadence + controlled restart (pure) ==");
+            var cadenceNow = new DateTime(2026, 8, 12, 12, 0, 0, DateTimeKind.Utc);
+            Assert(Worker.PeriodicScanDue("", 8, cadenceNow),
+                "missing scan marker is due immediately");
+            Assert(!Worker.PeriodicScanDue(cadenceNow.AddHours(-2).ToString("o"), 8, cadenceNow),
+                "a recent persisted scan survives restart without a duplicate scan");
+            Assert(Worker.PeriodicScanDue(cadenceNow.AddHours(-9).ToString("o"), 8, cadenceNow),
+                "a persisted scan older than the interval is due");
+            var cadenceState = AgentState.NormalizeLoaded(new AgentState
+            {
+                PatchLastScanAtUtc = null, WingetLastScanAtUtc = null,
+            });
+            Assert(cadenceState.PatchLastScanAtUtc == "" && cadenceState.WingetLastScanAtUtc == "",
+                "pre-1.16.0 state normalizes both scan markers safely");
+
+            var restartDefault = JobRunner.ParseRestartPlan("");
+            Assert(restartDefault.WarningSeconds == 30 && restartDefault.Comment.Contains("scheduled restart"),
+                "legacy empty restart payload keeps the safe 30-second warning");
+            Assert(JobRunner.ParseRestartPlan("{\"warning_seconds\":1}").WarningSeconds == 30,
+                "controlled restart warning clamps to a 30-second minimum");
+            Assert(JobRunner.ParseRestartPlan("{\"warning_seconds\":9999}").WarningSeconds == 900,
+                "controlled restart warning clamps to a 15-minute maximum");
+            var restartClean = JobRunner.ParseRestartPlan("{\"comment\":\"Save \\\"work\\\" now\\\\please\"}");
+            Assert(!restartClean.Comment.Contains("\"") && !restartClean.Comment.Contains("\\")
+                && restartClean.Comment.Contains("Save work nowplease"),
+                "restart comments strip argument-breaking characters while preserving the user warning");
+            Assert(JobRunner.ParseRestartPlan("not json").WarningSeconds == 30,
+                "malformed restart payload fails closed to the legacy warning");
 
             Console.WriteLine("== Phase 6.1c i2: isolation rule-set builder (allows-before-blocks, exact allow set) ==");
             // A representative management plane: portal + RT + relay resolved-and-pinned, two resolvers.

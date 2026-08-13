@@ -112,6 +112,7 @@ foreach (($compliance ?: []) as $c) {
   </div>
   <p class="muted small">Deployment plans install approved updates in stages — starting with a few test computers, then moving to everyone — during allowed install times.
      A plan moves to the next stage on its own if things look healthy, and stops automatically if too many computers fail. Set each computer's stage under <b>Advanced update settings</b> below.</p>
+  <div id="ro-schedule-list"></div>
   <div id="ro-list"><div class="mp-skel"></div></div>
 
   <?php if ($isAdmin): ?>
@@ -125,6 +126,10 @@ foreach (($compliance ?: []) as $c) {
       <label>Install time<select id="ro-window"><option value="">(any allowed install time)</option></select></label>
     </div>
     <div class="rule-editor-row">
+      <label>Run<select id="ro-recurrence"><option value="once">One time</option><option value="monthly">Every month</option><option value="weekly">Every week</option><option value="daily">Every day</option></select></label>
+      <label id="ro-at-wrap" hidden>At (UTC)<input type="time" id="ro-at" value="03:00"></label>
+      <label id="ro-dow-wrap" hidden>Day<select id="ro-dow"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
+      <label id="ro-dom-wrap" hidden>Day of month<input type="number" id="ro-dom" value="1" min="1" max="28"></label>
       <label class="chk"><input type="checkbox" class="ro-ring" value="canary" checked> Test computers</label>
       <label class="chk"><input type="checkbox" class="ro-ring" value="early"> Early group</label>
       <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> Everyone</label>
@@ -177,10 +182,10 @@ foreach (($compliance ?: []) as $c) {
     <div class="rule-editor-row">
       <label>Restart<select id="pr-reboot"><option value="if_required">Restart only if needed (during install time)</option><option value="never">Never restart (just report)</option><option value="force">Restart any time</option></select></label>
       <label>Wait before restart (min)<input type="number" id="pr-grace" value="60" step="1" style="width:80px"></label>
-      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Warn the signed-in user <span class="opt">(not supported yet)</span></label>
+      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Give signed-in users a 5-minute warning</label>
     </div>
-    <p class="muted small">Restarts happen during the allowed install time, after the wait period. The computer shows a
-       30-second warning before restarting. (The per-user prompt isn't supported yet.)</p>
+    <p class="muted small">Restarts happen during the allowed install time, after the wait period. Checked gives users a
+       5-minute Windows warning; unchecked keeps a 30-second safety warning.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
     </div>
@@ -197,14 +202,14 @@ foreach (($compliance ?: []) as $c) {
 <script>
 (function () {
   const CSRF = <?= json_encode($csrf) ?>, ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
-  let data = { rollouts: [], rules: [], scopes: {}, windows: [] };
+  let data = { rollouts: [], schedules: [], rules: [], scopes: {}, windows: [] };
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x !== undefined && x !== null) n.textContent = x; return n; };
   const btn = (l, c, f) => { const b = el('button', c, l); b.type = 'button'; b.addEventListener('click', f); return b; };
 
   async function post(p) { p.csrf = CSRF; const r = await fetch('patches_action.php', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(p) }); return r.json().catch(() => ({ ok: false })); }
   async function load() {
-    try { const r = await fetch('patches_data.php', { headers: { 'Accept': 'application/json' } }); if (!r.ok) return; data = await r.json(); renderRollouts(); renderRules(); fillScopeSelects(); } catch (e) {}
+    try { const r = await fetch('patches_data.php', { headers: { 'Accept': 'application/json' } }); if (!r.ok) return; data = await r.json(); renderSchedules(); renderRollouts(); renderRules(); fillScopeSelects(); } catch (e) {}
   }
 
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
@@ -212,6 +217,7 @@ foreach (($compliance ?: []) as $c) {
   const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', exclude: 'Skip' };
   const stageLbl = (s) => STAGE[s] || s || '—';
   const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart any time' };
+  const DOW = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };
   function renderRollouts() {
     const w = $('ro-list'); w.textContent = '';
@@ -252,6 +258,33 @@ foreach (($compliance ?: []) as $c) {
           act.appendChild(btn('Roll back stage', 'btn-sm btn-ghost', () => { if (confirm('Undo the updates Milepost installed for this stage? Best-effort — some updates can\'t be removed — and it may require restarts.')) post({ action: 'rollout_rollback', id: ro.id }).then(r => { alert(r && r.ok ? (r.targets + ' computer(s) queued to roll back.') : ((r && r.error) || 'Roll back failed.')); load(); }); }));
         }
         act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?')) post({ action: 'rollout_delete', id: ro.id }).then(load); }));
+      }
+      tr.appendChild(act); body.appendChild(tr);
+    }
+    tb.appendChild(body); w.appendChild(tb);
+  }
+
+  function renderSchedules() {
+    const w = $('ro-schedule-list'); if (!w) return; w.textContent = '';
+    if (!(data.schedules || []).length) return;
+    w.appendChild(el('h4', null, 'Recurring plans'));
+    const tb = el('table', 'grid mini'), th = el('thead'), hr = el('tr');
+    ['Plan', 'Applies to', 'Schedule (UTC)', 'Last run', 'On', ''].forEach(x => hr.appendChild(el('th', null, x)));
+    th.appendChild(hr); tb.appendChild(th); const body = el('tbody');
+    for (const s of data.schedules) {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, s.name)); tr.appendChild(el('td', 'muted', s.scope_label));
+      const cadence = s.recurrence === 'daily' ? `daily at ${s.at_time}`
+        : s.recurrence === 'weekly' ? `weekly ${DOW[s.dow] || '?'} at ${s.at_time}`
+        : `monthly day ${s.dom} at ${s.at_time}`;
+      tr.appendChild(el('td', 'muted', cadence));
+      tr.appendChild(el('td', 'muted small', s.last_run_at || 'Never'));
+      tr.appendChild(el('td', null, s.is_enabled ? 'yes' : 'no'));
+      const act = el('td');
+      if (ADMIN) {
+        act.appendChild(btn(s.is_enabled ? 'Turn off' : 'Turn on', s.is_enabled ? 'btn-sm btn-ghost' : 'btn-sm btn-primary',
+          () => post({ action: 'schedule_toggle', id: s.id, enabled: s.is_enabled ? 0 : 1 }).then(load)));
+        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this recurring plan? Existing run history stays.')) post({ action: 'schedule_delete', id: s.id }).then(load); }));
       }
       tr.appendChild(act); body.appendChild(tr);
     }
@@ -309,6 +342,12 @@ foreach (($compliance ?: []) as $c) {
       warn.hidden = true;
     }
   }
+  function updateRoRecurrence() {
+    const rec = $('ro-recurrence').value;
+    $('ro-at-wrap').hidden = rec === 'once';
+    $('ro-dow-wrap').hidden = rec !== 'weekly';
+    $('ro-dom-wrap').hidden = rec !== 'monthly';
+  }
   function fillTarget(typeSel, wrapId, idSel) {
     const type = $(typeSel).value, wrap = $(wrapId), sel = $(idSel);
     if (type === 'global') { wrap.hidden = true; return; }
@@ -336,17 +375,20 @@ foreach (($compliance ?: []) as $c) {
   }
 
   if (ADMIN) {
-    $('ro-add').addEventListener('click', () => { $('ro-editor').hidden = false; $('ro-msg').textContent = ''; fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'); updateRoWindowWarn(); });
+    $('ro-add').addEventListener('click', () => { $('ro-editor').hidden = false; $('ro-msg').textContent = ''; fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'); updateRoWindowWarn(); updateRoRecurrence(); });
     $('ro-cancel').addEventListener('click', () => { $('ro-editor').hidden = true; });
     $('ro-scope-type').addEventListener('change', () => fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'));
     $('ro-window').addEventListener('change', updateRoWindowWarn);
+    $('ro-recurrence').addEventListener('change', updateRoRecurrence);
     $('ro-editor').addEventListener('submit', async (e) => {
       e.preventDefault();
       const rings = Array.from(document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value);
-      const p = { action: 'rollout_create', name: $('ro-name').value, scope_type: $('ro-scope-type').value, window_id: $('ro-window').value, ring_order: rings.join(','), advance_after_min: $('ro-advance').value, max_failure_pct: $('ro-maxfail').value };
+      const recurrence = $('ro-recurrence').value;
+      const p = { action: recurrence === 'once' ? 'rollout_create' : 'schedule_create', name: $('ro-name').value, scope_type: $('ro-scope-type').value, window_id: $('ro-window').value, ring_order: rings.join(','), advance_after_min: $('ro-advance').value, max_failure_pct: $('ro-maxfail').value };
+      if (recurrence !== 'once') { p.recurrence = recurrence; p.at_time = $('ro-at').value; p.dow = $('ro-dow').value; p.dom = $('ro-dom').value; }
       if (p.scope_type !== 'global') p.scope_id = $('ro-scope-id').value || '';
       const res = await post(p);
-      if (res && res.ok) { $('ro-editor').hidden = true; if (window.mpToast) window.mpToast('Plan created'); load(); } else { $('ro-msg').textContent = (res && res.error) || 'Failed.'; }
+      if (res && res.ok) { $('ro-editor').hidden = true; if (window.mpToast) window.mpToast(recurrence === 'once' ? 'Plan created' : 'Recurring plan saved off — turn it on when ready'); load(); } else { $('ro-msg').textContent = (res && res.error) || 'Failed.'; }
     });
     $('pr-add').addEventListener('click', () => openRule(null));
     $('pr-cancel').addEventListener('click', () => { $('pr-editor').hidden = true; });

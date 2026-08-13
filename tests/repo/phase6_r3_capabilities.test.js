@@ -50,11 +50,11 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 16 rows, the planned 6.1 sensor, exactly 6 recorded minimums', () => {
+test('the registry is the closed universe: 19 rows, the planned 6.1 sensor, exactly 9 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
-  assert.equal(rows.length, 16, `registry must hold exactly 16 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 19, `registry must hold exactly 19 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'sensor_rw_canary' => \['label' => '[^']*\(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => '1\.12\.0'\]/,
@@ -65,7 +65,7 @@ test('the registry is the closed universe: 16 rows, the planned 6.1 sensor, exac
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 6, `exactly the six code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 9, `exactly the nine code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
     'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
   assert.match(LIB, /'lan_scan'\s+=> \[[^\n]*'min_version' => '1\.7\.0'/,
@@ -81,6 +81,7 @@ test('lib/capabilities.php is pure and carries the tested signatures', () => {
     'function mp_capabilities_registry(): array',
     'function mp_capabilities_sanitize($value): array',
     'function mp_capabilities_from_stored($json): array',
+    'function mp_agent_has_capability(array $agentRow, string $capability): bool',
     'function mp_agent_platform(array $agentRow): string',
     'function noc_capability_snapshot(array $agents): array',
   ]) {
@@ -140,15 +141,16 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   assert.match(WORKER, /\["capabilities"\] = AdvertisedCapabilities,/,
     'the heartbeat body must carry the advertised set');
   for (const key of ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream',
-    'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'winget_scan', 'lan_scan',
+    'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'action_patch_install', 'action_patch_reboot',
+    'winget_scan', 'action_winget_install', 'lan_scan',
     'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate']) {
     assert.match(WORKER, new RegExp(`"${key}"`), `Windows advertised set missing "${key}"`);
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.15\.0<\/Version>/, 'the capability-advertising build is 1.15.0 (1.13.2 -> 1.14.0 with the F6 slice -> 1.15.0 with the 6.2b slice, deliberately)');
+  assert.match(CSPROJ, /<Version>1\.16\.0<\/Version>/, 'the capability-advertising build is 1.16.0 for truthful automated patch actions');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 15/, 'the harness must pin the 15-key set (13 + sensor_rw_canary + sensor_usb_storage)');
+  assert.match(HARNESS, /caps\.Length == 18/, 'the harness must pin the 18-key set (15 existing + three patch actions)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

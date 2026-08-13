@@ -108,5 +108,5 @@ test('F9 (b4.2): a canary slot falls back to a working root instead of starving'
 });
 
 test('the version pin moved with the release', () => {
-  assert.match(CSPROJ, /<Version>1\.15\.0<\/Version>/, 'agent 1.15.0 (1.13.0 b4 -> 1.13.1 b4.1 F5 -> 1.13.2 b4.2 F9 -> 1.14.0 F6 -> 1.15.0 6.2b, each moved deliberately)');
+  assert.match(CSPROJ, /<Version>1\.16\.0<\/Version>/, 'agent 1.16.0 with truthful automated patch actions');
 });

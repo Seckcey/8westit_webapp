@@ -179,6 +179,8 @@ $ddl = [
         product VARCHAR(128) NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE patch_rollouts (id INT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, status VARCHAR(16) NOT NULL DEFAULT 'draft') ENGINE=InnoDB",
+    "CREATE TABLE patch_rollout_schedules (id INT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, is_enabled TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
     "CREATE TABLE audit_log (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
         action VARCHAR(64) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
@@ -866,6 +868,8 @@ $pdo->exec("INSERT INTO tool_invocations (id,agent_id,status,reason,decided_at) 
     (35,303,'pending',NULL,NULL)");
 $pdo->exec("INSERT INTO patch_rollouts (id,tenant_id,status) VALUES
     (31,3,'running'),(32,3,'paused'),(33,3,'draft')");
+$pdo->exec("INSERT INTO patch_rollout_schedules (id,tenant_id,is_enabled) VALUES
+    (31,3,1),(32,3,1),(33,3,0)");
 $pdo->exec("INSERT INTO patch_rollout_targets (id,rollout_id,agent_id,state,last_error) VALUES
     (31,31,301,'pending',NULL),(32,31,301,'installing',NULL),(33,31,301,'installed',NULL),
     (34,31,301,'verified',NULL),(35,31,301,'failed','old failure'),
@@ -926,6 +930,7 @@ t('lifecycle suspend: every changed surface reports an exact nonzero count',
     && $suspendResult['tool_invocations_expired'] === 3
     && $suspendResult['patch_targets_failed'] === 3
     && $suspendResult['patch_rollouts_halted'] === 2
+    && $suspendResult['patch_schedules_disabled'] === 2
     && $suspendResult['status'] === 'suspended'
     && $successAudit !== null
     && $successAudit['tenant'] === 3
@@ -1032,7 +1037,7 @@ $reactivateResult = mp_tenant_lifecycle_atomic(
 );
 $zeroReactivationCounts = true;
 foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped','svc_outbox_dead_lettered',
-          'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted'] as $countKey) {
+          'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted','patch_schedules_disabled'] as $countKey) {
     $zeroReactivationCounts = $zeroReactivationCounts && $reactivateResult[$countKey] === 0;
 }
 t('lifecycle reactivate: only status changes; no device, key, or old work is restored',

@@ -37,7 +37,10 @@ function mp_capabilities_registry(): array
         'rustdesk_remote_in' => ['label' => 'Remote-in (RustDesk)',          'platforms' => ['windows'],        'min_version' => '1.6.0'],
         'service_monitoring' => ['label' => 'Windows service watch (2.1)',   'platforms' => ['windows'],        'min_version' => null],
         'patch_scan'         => ['label' => 'Windows Update scanning (3.x)', 'platforms' => ['windows'],        'min_version' => null],
+        'action_patch_install' => ['label' => 'Windows Update install/rollback', 'platforms' => ['windows'],     'min_version' => '1.16.0'],
+        'action_patch_reboot' => ['label' => 'Controlled post-patch restart', 'platforms' => ['windows'],        'min_version' => '1.16.0'],
         'winget_scan'        => ['label' => 'App patching scan (winget)',    'platforms' => ['windows'],        'min_version' => null],
+        'action_winget_install' => ['label' => 'App patching install (winget)', 'platforms' => ['windows'],     'min_version' => '1.16.0'],
         // 1.7.0 = api/heartbeat.php documents "1.7.0+ agents" for the lan_scan directive.
         'lan_scan'           => ['label' => 'LAN discovery (5.x)',           'platforms' => ['windows'],        'min_version' => '1.7.0'],
         'self_update_signed' => ['label' => 'Signed self-update (1.3)',      'platforms' => ['windows'],        'min_version' => null],
@@ -106,6 +109,13 @@ function mp_capabilities_from_stored($json): array
     if ($j === '') return [];
     $d = json_decode($j, true);
     return is_array($d) ? mp_capabilities_sanitize($d) : [];
+}
+
+/** True only when the agent advertised a known capability in its stored, sanitized set. */
+function mp_agent_has_capability(array $agentRow, string $capability): bool
+{
+    if (!array_key_exists($capability, mp_capabilities_registry())) return false;
+    return in_array($capability, mp_capabilities_from_stored($agentRow['capabilities_json'] ?? ''), true);
 }
 
 /**

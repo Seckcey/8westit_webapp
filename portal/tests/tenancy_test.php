@@ -79,7 +79,7 @@ t('scoped table list is non-empty', is_array($scoped) && count($scoped) > 0);
 t('scoped list has no duplicates', count($scoped) === count(array_unique($scoped)));
 t('scoped list is sorted (stable diffs)', $scoped === (function ($a) { sort($a); return $a; })($scoped));
 foreach (['clients','users','policies','policy_assignments','script_schedules','automations',
-          'automation_approval_decisions','maintenance_windows','patch_rollouts','software_licenses',
+          'automation_approval_decisions','maintenance_windows','patch_rollouts','patch_rollout_schedules','software_licenses',
           'alert_deliveries','svc_outbox','scripts','tool_actions'] as $must) {
     t("scoped world contains $must", in_array($must, $scoped, true));
 }

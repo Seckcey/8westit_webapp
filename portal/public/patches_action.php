@@ -17,6 +17,12 @@ $uid    = (int)$user['id'];
 $action = (string)($_POST['action'] ?? '');
 $pdo    = db();
 
+// Master kill switch: containment actions (pause, halt, delete) remain available, but no new
+// patch policy, rollout, start, or rollback may create endpoint work while patching is disabled.
+if (!patch_enabled() && in_array($action, ['rollout_create', 'schedule_create', 'rollout_rollback', 'prule_save'], true)) {
+    json_err('Windows patching is disabled by the Milepost master switch.', 409);
+}
+
 $scopeOwned = static function (PDO $transactionPdo, string $type, ?int $id, int $tenantId): bool {
     if ($type === 'global') return true;
     if ($id === null || $id <= 0) return false;
@@ -120,6 +126,7 @@ if ($action === 'rollout_status') {
     $to  = (string)($_POST['to'] ?? '');
     if ($rid <= 0) json_err('id required', 400);
     if (!in_array($to, ['running', 'paused', 'halted'], true)) json_err('bad status', 400);
+    if ($to === 'running' && !patch_enabled()) json_err('Windows patching is disabled by the Milepost master switch.', 409);
     // Server-side state machine — reject anything that isn't a legal transition (e.g. completed → running).
     $allowed = [
         'running' => ['draft', 'paused'],
@@ -152,6 +159,105 @@ if ($action === 'rollout_status') {
     });
     if ($statusResult === 'not_found') json_err('Not found', 404);
     if ($statusResult === 'bad_transition') json_err('bad transition', 400);
+    json_out(['ok' => true]);
+}
+
+if ($action === 'schedule_create') {
+    $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
+    if ($name === '') $name = 'Recurring patch plan';
+    $scopeType = (string)($_POST['scope_type'] ?? 'global');
+    if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);
+    $scopeId = $scopeType === 'global' ? null : (int)($_POST['scope_id'] ?? 0);
+    if ($scopeType !== 'global' && ($scopeId === null || $scopeId <= 0)) json_err('scope target required', 400);
+    $windowId = ($_POST['window_id'] ?? '') !== '' ? (int)$_POST['window_id'] : null;
+    $known = ['canary', 'early', 'broad'];
+    $rings = [];
+    foreach (explode(',', (string)($_POST['ring_order'] ?? '')) as $ring) {
+        $ring = strtolower(trim($ring));
+        if (in_array($ring, $known, true) && !in_array($ring, $rings, true)) $rings[] = $ring;
+    }
+    if (!$rings) $rings = ['canary', 'broad'];
+    $recurrence = in_array(($_POST['recurrence'] ?? ''), ['daily', 'weekly', 'monthly'], true)
+        ? (string)$_POST['recurrence'] : 'monthly';
+    $at = trim((string)($_POST['at_time'] ?? '03:00'));
+    if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $at)) json_err('Bad schedule time', 400);
+    $dow = $recurrence === 'weekly' ? max(0, min(6, (int)($_POST['dow'] ?? 0))) : null;
+    $dom = $recurrence === 'monthly' ? max(1, min(28, (int)($_POST['dom'] ?? 1))) : null;
+    $advance = max(0, (int)($_POST['advance_after_min'] ?? 1440));
+    $maxfail = max(0.0, min(100.0, (float)($_POST['max_failure_pct'] ?? 20)));
+
+    $scheduleId = $activeTenantWrite(static function (PDO $transactionPdo) use (
+        $scopeOwned, $name, $scopeType, $scopeId, $windowId, $rings, $recurrence, $at,
+        $dow, $dom, $advance, $maxfail, $uid
+    ): ?int {
+        $tenantId = tenant_require();
+        if (!$scopeOwned($transactionPdo, $scopeType, $scopeId, $tenantId)) return null;
+        $effectiveWindowId = $windowId;
+        if ($effectiveWindowId !== null) {
+            $window = tenant_prepare($transactionPdo,
+                'SELECT id FROM maintenance_windows WHERE id=? AND tenant_id=?', $tenantId);
+            $window->execute([$effectiveWindowId, $tenantId]);
+            if ($window->fetch() === false) return null;
+        }
+        $insert = tenant_prepare($transactionPdo,
+            'INSERT INTO patch_rollout_schedules
+              (tenant_id,name,scope_type,scope_id,window_id,ring_order,recurrence,at_time,dow,dom,advance_after_min,max_failure_pct,is_enabled,created_by)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?)',
+            $tenantId
+        );
+        $insert->execute([
+            $tenantId, $name, $scopeType, $scopeId, $effectiveWindowId, json_encode($rings),
+            $recurrence, $at . ':00', $dow, $dom, $advance, $maxfail, $uid,
+        ]);
+        $id = (int)$transactionPdo->lastInsertId();
+        if ($id <= 0) throw new RuntimeException('patch schedule create failed');
+        audit($uid, null, 'patch_schedule_create', "schedule#$id $scopeType disabled");
+        return $id;
+    });
+    if ($scheduleId === null) json_err('scope or maintenance window not found', 404);
+    json_out(['ok' => true, 'id' => $scheduleId, 'enabled' => false]);
+}
+
+if ($action === 'schedule_toggle') {
+    $id = (int)($_POST['id'] ?? 0);
+    $on = !empty($_POST['enabled']);
+    if ($id <= 0) json_err('id required', 400);
+    if ($on && !patch_enabled()) json_err('Windows patching is disabled by the Milepost master switch.', 409);
+    $changed = $activeTenantWrite(static function (PDO $transactionPdo) use ($id, $on, $uid): ?bool {
+        $tenantId = tenant_require();
+        $lock = tenant_prepare($transactionPdo,
+            'SELECT is_enabled FROM patch_rollout_schedules WHERE id=? AND tenant_id=? FOR UPDATE',
+            $tenantId
+        );
+        $lock->execute([$id, $tenantId]);
+        $current = $lock->fetchColumn();
+        if ($current === false) return null;
+        if ((bool)$current === $on) return false;
+        $update = tenant_prepare($transactionPdo,
+            'UPDATE patch_rollout_schedules
+                SET is_enabled=?, enabled_at=CASE WHEN ?=1 THEN UTC_TIMESTAMP() ELSE NULL END
+              WHERE id=? AND tenant_id=?',
+            $tenantId
+        );
+        $update->execute([$on ? 1 : 0, $on ? 1 : 0, $id, $tenantId]);
+        if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('patch schedule changed');
+        audit($uid, null, 'patch_schedule_toggle', "schedule#$id " . ($on ? 'on' : 'off'));
+        return true;
+    });
+    if ($changed === null) json_err('Not found', 404);
+    json_out(['ok' => true, 'changed' => $changed, 'enabled' => $on]);
+}
+
+if ($action === 'schedule_delete') {
+    $id = (int)($_POST['id'] ?? 0);
+    if ($id <= 0) json_err('id required', 400);
+    $activeTenantWrite(static function (PDO $transactionPdo) use ($id, $uid): void {
+        $tenantId = tenant_require();
+        tenant_prepare($transactionPdo,
+            'DELETE FROM patch_rollout_schedules WHERE id=? AND tenant_id=?', $tenantId)
+            ->execute([$id, $tenantId]);
+        audit($uid, null, 'patch_schedule_delete', "schedule#$id");
+    });
     json_out(['ok' => true]);
 }
 
@@ -209,9 +315,14 @@ if ($action === 'rollout_rollback') {
         }
 
         $count = 0;
+        $skipped = 0;
         foreach ($targets->fetchAll() as $target) {
             $kbs = patch_kb_sanitize((string)$target['kb_list']);
             if (!$kbs) continue;
+            if (!patch_agent_supports_action($transactionPdo, (int)$target['agent_id'], 'action_patch_install')) {
+                $skipped++;
+                continue;
+            }
             mp_job_insert(
                 $transactionPdo,
                 (int)$target['agent_id'],
@@ -221,14 +332,17 @@ if ($action === 'rollout_rollback') {
             );
             $count++;
         }
-        audit($uid, null, 'patch_rollout_rollback', "rollout#$rid ring=$ring targets=$count");
-        return ['targets' => $count];
+        audit($uid, null, 'patch_rollout_rollback', "rollout#$rid ring=$ring targets=$count skipped_unsupported=$skipped");
+        return ['targets' => $count, 'skipped_unsupported' => $skipped];
     });
     if ($rollbackResult === null) json_err('Not found', 404);
-    json_out(['ok' => true, 'targets' => $rollbackResult['targets']]);
+    json_out(['ok' => true, 'targets' => $rollbackResult['targets'], 'skipped_unsupported' => $rollbackResult['skipped_unsupported']]);
 }
 
 if ($action === 'prule_save') {
+    if (!empty($_POST['winget_auto_upgrade']) && !winget_enabled()) {
+        json_err('Third-party app patching is disabled by the Milepost master switch.', 409);
+    }
     $scopeType = (string)($_POST['scope_type'] ?? 'global');
     if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);
     $scopeId = $scopeType === 'global' ? null : (int)($_POST['scope_id'] ?? 0);

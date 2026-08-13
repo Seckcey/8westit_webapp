@@ -13,7 +13,8 @@ namespace EightWest.Agent
     /// App Installer on Win10 1809+/11. The agent runs as LocalSystem, so winget.exe is resolved from
     /// the per-machine WindowsApps DesktopAppInstaller folder (it is usually NOT on SYSTEM's PATH), and
     /// runs in MACHINE context — user-scoped installs may not appear (honest limitation, surfaced in UI).
-    /// English-locale table headers are assumed. Never throws — empty report / error summary on failure.
+    /// English-locale table headers are assumed. Never throws; failures return an explicit failed
+    /// JobResult and never replace the last known portal status with an empty upgrade list.
     /// </summary>
     public static class WingetManager
     {
@@ -42,7 +43,7 @@ namespace EightWest.Agent
             catch { }
             try
             {
-                var w = RunRaw("where.exe", "winget.exe", 15000, out _);
+                var w = RunRaw("where.exe", "winget.exe", 15000, out _, out _);
                 foreach (var line in (w ?? "").Replace("\r", "").Split('\n'))
                 {
                     var t = line.Trim();
@@ -53,46 +54,72 @@ namespace EightWest.Agent
             return "winget.exe";
         }
 
-        public static Dictionary<string, object> Scan()
+        private static bool TryScan(out Dictionary<string, object> report, out string error)
         {
+            report = null;
+            error = "";
             try
             {
                 var winget = ResolveWinget();
                 var outp = RunRaw(winget,
                     "upgrade --include-unknown --accept-source-agreements --disable-interactivity",
-                    3 * 60 * 1000, out _);
-                return new Dictionary<string, object> { ["apps"] = ParseUpgradeTable(outp) };
+                    3 * 60 * 1000, out int exitCode, out string stderr);
+                var evaluated = EvaluateScanOutput(outp, stderr, exitCode, out var apps);
+                if (!evaluated.Success)
+                {
+                    error = evaluated.Output;
+                    return false;
+                }
+                report = new Dictionary<string, object> { ["apps"] = apps };
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Warn("winget scan failed: " + ex.Message);
-                return new Dictionary<string, object> { ["apps"] = new List<object>() };
+                error = "winget scan failed: " + ex.Message;
+                return false;
             }
         }
 
-        public static string ScanAndReport()
+        public static JobResult ScanAndReport()
         {
-            var report = Scan();
-            Report(report);
+            if (!TryScan(out var report, out var error))
+                return Failed(error);
+            if (!Report(report, out error))
+                return Failed("winget scan succeeded, but reporting failed: " + error);
             var apps = report.ContainsKey("apps") ? report["apps"] as System.Collections.ICollection : null;
-            return "winget scan complete: " + (apps?.Count ?? 0) + " app upgrade(s) available.";
+            return Succeeded("winget scan complete: " + (apps?.Count ?? 0) + " app upgrade(s) available.");
         }
 
-        private static void Report(Dictionary<string, object> report)
+        private static bool Report(Dictionary<string, object> report, out string error)
         {
-            if (string.IsNullOrEmpty(_portalUrl) || _token == null) return;
-            try { new ApiClient(_portalUrl, _token()).Post("/api/winget_report.php", report); }
-            catch (Exception ex) { Log.Warn("winget report failed: " + ex.Message); }
+            error = "";
+            if (string.IsNullOrEmpty(_portalUrl) || _token == null)
+            {
+                error = "winget reporting is not initialized";
+                return false;
+            }
+            try
+            {
+                new ApiClient(_portalUrl, _token()).Post("/api/winget_report.php", report);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("winget report failed: " + ex.Message);
+                error = ex.Message;
+                return false;
+            }
         }
 
         /// <summary>
         /// Upgrade the given winget package Ids ("Google.Chrome,Mozilla.Firefox"), then re-scan + report.
         /// Long-running; the caller runs this OFF the heartbeat loop. Never throws.
         /// </summary>
-        public static string Install(string idCsv)
+        public static JobResult Install(string idCsv)
         {
             var ids = SanitizeIds(idCsv);
-            if (ids.Count == 0) return "No valid package Ids requested.";
+            if (ids.Count == 0) return Failed("No valid package Ids requested.", 2);
             var winget = ResolveWinget();
             int ok = 0, fail = 0;
             var msgs = new List<string>();
@@ -102,15 +129,45 @@ namespace EightWest.Agent
                 {
                     RunRaw(winget,
                         "upgrade --id " + id + " --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity",
-                        30 * 60 * 1000, out int code);
+                        30 * 60 * 1000, out int code, out string stderr);
                     // winget: 0 = success; -1978335189 (0x8A15002B) = no applicable upgrade.
                     if (code == 0) { ok++; msgs.Add(id + ": upgraded"); }
-                    else { fail++; msgs.Add(id + ": exit " + code); }
+                    else { fail++; msgs.Add(id + ": exit " + code + (string.IsNullOrWhiteSpace(stderr) ? "" : " - " + stderr.Trim())); }
                 }
                 catch (Exception ex) { fail++; msgs.Add(id + ": " + ex.Message); }
             }
-            ScanAndReport();   // refresh the portal's app-update list after upgrading
-            return "winget upgrade: " + ok + " ok, " + fail + " failed (of " + ids.Count + "). " + string.Join("; ", msgs);
+            var result = fail == 0
+                ? Succeeded("winget upgrade: " + ok + " ok, 0 failed (of " + ids.Count + "). " + string.Join("; ", msgs))
+                : Failed("winget upgrade: " + ok + " ok, " + fail + " failed (of " + ids.Count + "). " + string.Join("; ", msgs));
+            var verify = ScanAndReport();
+            if (!verify.Success)
+            {
+                result.Success = false;
+                if (result.ExitCode == 0) result.ExitCode = 1;
+                result.Output += " Verification failed: " + verify.Output;
+            }
+            return result;
+        }
+
+        public static JobResult EvaluateScanOutput(string stdout, string stderr, int exitCode, out List<object> apps)
+        {
+            apps = new List<object>();
+            if (exitCode != 0)
+                return Failed("winget scan exited " + exitCode + (string.IsNullOrWhiteSpace(stderr) ? "." : ": " + stderr.Trim()));
+
+            bool headerFound;
+            apps = ParseUpgradeTable(stdout, out headerFound);
+            if (apps.Count > 0)
+                return Succeeded("winget scan parsed " + apps.Count + " app upgrade(s).");
+
+            var combined = (stdout ?? "") + "\n" + (stderr ?? "");
+            if (combined.IndexOf("No applicable upgrade found", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                combined.IndexOf("No installed package found matching input criteria", StringComparison.OrdinalIgnoreCase) >= 0)
+                return Succeeded("winget scan found no available app upgrades.");
+
+            return Failed(headerFound
+                ? "winget scan returned an upgrade table with no valid rows."
+                : "winget scan returned unrecognized output; compliance was not changed.");
         }
 
         // winget package Ids: letters/digits then letters/digits/'.'/'-'/'+'/'_' (Google.Chrome, Microsoft.PowerShell).
@@ -128,9 +185,10 @@ namespace EightWest.Agent
         }
 
         // Parse the fixed-width `winget upgrade` table using the header's column start positions.
-        private static List<object> ParseUpgradeTable(string text)
+        private static List<object> ParseUpgradeTable(string text, out bool headerFound)
         {
             var apps = new List<object>();
+            headerFound = false;
             if (string.IsNullOrWhiteSpace(text)) return apps;
             var lines = text.Replace("\r", "").Split('\n');
             int hi = -1;
@@ -140,6 +198,7 @@ namespace EightWest.Agent
                 if (l.StartsWith("Name") && l.Contains("Id") && l.Contains("Version") && l.Contains("Available")) { hi = i; break; }
             }
             if (hi < 0) return apps;
+            headerFound = true;
             var h = lines[hi];
             int cId = h.IndexOf("Id", StringComparison.Ordinal);
             int cVer = h.IndexOf("Version", StringComparison.Ordinal);
@@ -176,7 +235,7 @@ namespace EightWest.Agent
         }
 
         // Run a process, capture stdout + exit code (async reads = no deadlock, hard timeout).
-        private static string RunRaw(string exe, string args, int timeoutMs, out int exitCode)
+        private static string RunRaw(string exe, string args, int timeoutMs, out int exitCode, out string stderr)
         {
             var psi = new ProcessStartInfo(exe, args)
             {
@@ -197,8 +256,15 @@ namespace EightWest.Agent
                 if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } throw new Exception("winget timed out"); }
                 p.WaitForExit();
                 exitCode = p.ExitCode;
+                stderr = errSb.ToString();
                 return outSb.ToString();
             }
         }
+
+        private static JobResult Succeeded(string output) =>
+            new JobResult { Success = true, ExitCode = 0, Output = output };
+
+        private static JobResult Failed(string output, int exitCode = 1) =>
+            new JobResult { Success = false, ExitCode = exitCode, Output = output };
     }
 }
