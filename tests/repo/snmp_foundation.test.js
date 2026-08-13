@@ -15,6 +15,8 @@ const migration = read('portal/db/migrations/2026-08-13_phase7_3_snmp_foundation
 const helper = read('portal/lib/snmp_foundation.php');
 const collector = read('portal/lib/snmp_collector_contract.php');
 const polling = read('portal/lib/snmp_polling.php');
+const provisioning = read('portal/lib/snmp_provisioning.php');
+const provisionCli = read('portal/cron/snmp_pilot_provision.php');
 const collectorEndpoint = read('portal/public/api/snmp_collector.php');
 const reportEndpoint = read('portal/public/api/snmp_report.php');
 const config = read('portal/config/config.sample.php');
@@ -133,13 +135,30 @@ test('new resource family is inside the tenancy closed world', () => {
   for (const name of tables) assert.match(block, new RegExp(`'${name}'`), `${name} is tenant scoped`);
 });
 
+test('owner provisioner is no-echo, exact-scope, encrypted, and disabled by construction', () => {
+  assert.match(provisionCli, /stream_isatty\(STDIN\)/);
+  assert.match(provisionCli, /stty -echo/);
+  assert.match(provisionCli, /PROVISION_DISABLED_SNMPV3_PILOT/);
+  assert.doesNotMatch(provisionCli, /--password|getenv\(/i);
+  assert.match(provisioning, /snmp_profile_cidrs_sanitize\(\[\$raw\['cidr'\] \?\? null\], 1\)/);
+  assert.match(provisioning, /'protocol_version' => 'v3'/);
+  assert.match(provisioning, /'auth_protocol' => 'sha1'/);
+  assert.match(provisioning, /'privacy_protocol' => 'aes128'/);
+  assert.match(provisioning, /snmp_secret_encrypt\(/);
+  assert.match(provisioning, /VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?,1,0,'never',NULL\)/);
+  assert.match(provisioning, /VALUES \(\?,\?,\?,\?,\?,\?,'v3_only',10080,86400,1,0,NULL\)/);
+  assert.match(provisioning, /VALUES \(\?,\?,\?,'primary',1,0\)/);
+});
+
 test('CI executes foundation and polling pure/DB contracts plus the repository guard', () => {
   assert.match(workflow, /php portal\/tests\/snmp_foundation_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_collector_contract_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_polling_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_provisioning_test\.php/);
   assert.match(workflow, /php tools\/deploy\/tests\/snmp_foundation_migration_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_collector_contract_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_polling_db_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_provisioning_db_test\.php/);
   assert.match(workflow, /node --test "tests\/repo\/\*\.test\.js"/);
 });
 
@@ -147,8 +166,10 @@ test('design record states the implemented polling boundary and future release g
   assert.match(design, /bounded agent polling slice implemented/i);
   assert.match(design, /protected migration and default-off portal runtime are deployed/i);
   assert.match(design, /production credential master key is configured/i);
-  assert.match(design, /production-signed and preserved outside the served installer path/i);
-  assert.match(design, /No SNMP feature[\s\S]*activation/i);
+  assert.match(design, /release is preserved outside the application and served-installer trees/i);
+  assert.match(design, /RPM-DC1 \(agent 10\) is the[\s\S]*only 1\.17\.0 canary/i);
+  assert.match(design, /Discovery, polling, and v2c remain off/i);
+  assert.match(design, /no SNMP credential\/profile\/assignment, live SNMP[\s\S]*packet/i);
   assert.match(design, /Gates 5–7 remain open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
   assert.match(design, /pilot hardware acceptance/i);
