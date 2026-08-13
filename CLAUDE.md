@@ -407,9 +407,9 @@ deferred. Requirements, the ruling in full, and what it does *not* authorize:
 
 Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, explicit SQL predicates and T-SR
 remediation are deployed, and production now runs in `tenancy.mode = 'pool'` with multiple active tenants.
-Customer tenant creation is signed, automatic, and receipt-bound. The current production
-baseline is `e72cad03df9656903f3bb7998e8f3d914f7c9685` (PR #320; protected audit
-`31585753803`; protected deploy `31585818642`). The atomic lifecycle/reclaim behavior first
+Customer tenant creation is signed, automatic, and receipt-bound. The current production baseline
+and its protected-deployment evidence live only in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
+The atomic lifecycle/reclaim behavior first
 released at `55d6575987c6e36871aa7e82bc0709cee709331f` (protected deploy `31460685148`,
 post-deploy audit `31460737023`) and the per-tenant cron/metrics containment first released at
 `2d6a5f7` remain part of that baseline.

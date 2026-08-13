@@ -4,14 +4,19 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-12 — **Phase 7 multi-tenancy and automatic provisioning are live: the bounded foundation and
+Last revised: 2026-08-12 — **RPM-DC1 RustDesk recovery is accepted and agent 1.16.1 is live for the approved
+canary.** PR #324 permanently persists private-relay settings across ordinary agent restarts and repeats
+the relay directive through heartbeat. The signed build and one-device canary passed an actual
+EightWestAgent service restart, and Frankie then completed the real RustDesk viewer acceptance. The
+closeout record is [`deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
+**Phase 7 multi-tenancy and automatic provisioning are live: the bounded foundation and
 atomic lifecycle/reclaim are deployed, and production runs in `tenancy.mode = 'pool'`. T-0 through T-7, endgame Slices A-C,
 two remediation rounds, and the final T-SR GO remain the engineering base. The tenant-loop
 containment first released at `2d6a5f7`; lifecycle/reclaim first released at
 `55d6575987c6e36871aa7e82bc0709cee709331f` (push CI `31460510241`, protected deploy
 `31460685148`, successful post-deploy audit `31460737023`). **Current accepted production SHA
-`e72cad03df9656903f3bb7998e8f3d914f7c9685`; next
-`expected_current_sha=e72cad03df9656903f3bb7998e8f3d914f7c9685`.** PR #320 connected Milepost to the
+`51fbe533dc2eb249bbc3ff87b90647a705f7e19e`; next
+`expected_current_sha=51fbe533dc2eb249bbc3ff87b90647a705f7e19e`.** PR #320 connected Milepost to the
 suite-wide shared Westy v1 layout (push CI `31585538096`, protected audit `31585753803`, protected
 deploy `31585818642`, `migration=none`). Westy now supports shared drag, resize, persistence, and
 mobile-sheet behavior while Milepost retains its local chat engine, permissions, data, and onboarding
@@ -49,6 +54,14 @@ drills RAN 2026-08-05 — the alert chain passes end to end on both signals, but
 found (two SEVERE) and wider 6.1b enablement is BLOCKED pending a b4 fix slice.** Production
 advanced to `604f56a…` in the process. v1.0 stays DECLARED (2026-07-20, below) — everything since
 is post-1.0 (v1.x) development.** Since the previous entry (2026-07-27):
+
+- **RPM-DC1 RustDesk relay lifecycle repair CLOSED 2026-08-12.** The endpoint was online but its
+  authoritative LocalService RustDesk profile had fallen back to the public rendezvous context,
+  producing "ID Doesn't Exist" from the private-relay viewer. A narrow re-enrollment restored the
+  private relay. PR #324 shipped agent 1.16.1, signed and pinned it, deployed the heartbeat repair,
+  and passed a real agent-service restart on RPM-DC1. Frankie then confirmed the viewer connection
+  works. Fleet-wide rollout remains off. Full evidence and rollback boundaries:
+  [`deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 
 - **6.1b b4 fix slices SHIPPED + DEPLOYED 2026-08-05** (founder-authorized; scope + rulings in
   [`PHASE_6_1B_B4_FIX_SLICE.md`](PHASE_6_1B_B4_FIX_SLICE.md)): **PR #229** — F3's server-side fix
@@ -812,10 +825,13 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `e72cad03df9656903f3bb7998e8f3d914f7c9685`, the shared Westy
-layout release (PR #320; push CI `31585538096`, pre-deploy audit `31585753803`, deploy
-`31585818642`; `migration=none`, portal config and database unchanged). Its immediate predecessor,
-now historical, is `55d6575987c6e36871aa7e82bc0709cee709331f`, the atomic tenant
+are live. Current production is `51fbe533dc2eb249bbc3ff87b90647a705f7e19e`, the RustDesk relay
+lifecycle release (PR #324; push CI `31665960428`, pre-deploy audit `31666103338`, deploy
+`31666208949`, post-audit `31666847978`; `migration=none`). Its immediate predecessors, now
+historical, are `3e2cb75d469a5388b3c96d30ab2fee052d66301b`, the automated OS and third-party patching
+release (PR #322; push CI `31660990593`, deploy `31661624074`),
+`e72cad03df9656903f3bb7998e8f3d914f7c9685`, the shared Westy layout release (PR #320), and
+`55d6575987c6e36871aa7e82bc0709cee709331f`, the atomic tenant
 lifecycle/reclaim release (PR #314; push CI `31460510241`, pre-deploy audit `31460641368`, deploy
 `31460685148`, post-deploy audit `31460737023`). Earlier predecessors are
 `2d6a5f7ef0c14638686166893c753f5d27428704` (tenant session/suspension plus per-tenant

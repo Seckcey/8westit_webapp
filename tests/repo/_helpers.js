@@ -28,10 +28,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = 'e72cad03df9656903f3bb7998e8f3d914f7c9685';
+const CURRENT_PRODUCTION_SHA = '51fbe533dc2eb249bbc3ff87b90647a705f7e19e';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '3e2cb75d469a5388b3c96d30ab2fee052d66301b',  // Automated OS and third-party patching PR #322 (superseded by the RustDesk relay lifecycle release PR #324, 2026-08-12)
+  'e72cad03df9656903f3bb7998e8f3d914f7c9685',  // Shared Westy layout release PR #320 (superseded by automated patching PR #322, 2026-08-12)
   '55d6575987c6e36871aa7e82bc0709cee709331f',  // Atomic tenant lifecycle/reclaim release (superseded by shared Westy layout release PR #320, 2026-08-12)
   '2d6a5f7ef0c14638686166893c753f5d27428704',  // Tenant containment + cron/metrics isolation (superseded by atomic lifecycle/reclaim PR #314, 2026-08-10)
   '48a691a14581839ffcf05a59a83187b53c28663c',  // Pool-readiness prerequisite + svc-dispatch receipt release (superseded by containment release 2026-08-10)
