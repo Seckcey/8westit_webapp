@@ -150,16 +150,22 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `51fbe533dc2eb249bbc3ff87b90647a705f7e19e` (PR #324 — durable RustDesk relay lifecycle and
-> heartbeat repair) advanced production on 2026-08-12. Push-to-main CI `31665960428`, read-only
-> audit `31666103338`, protected deployment `31666208949`, and post-deploy audit `31666847978`
-> all succeeded. The deploy changed only `portal/public/api/heartbeat.php`, ran no migration, and
-> retained `tenancy.mode = 'pool'`. Agent 1.16.1 was signed in run `31666101640`, placed through the
-> immutable channel, and proved on RPM-DC1 through an ordinary EightWestAgent service restart plus
-> a successful operator RustDesk connection. Full record:
-> [`deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
+> `6b239f440a9f81ad795c23b0cdec1a017e8e40bd` (PRs #323 + #326 — default-off Phase 7.3 SNMP
+> foundation and lease-fenced agent polling) advanced production on 2026-08-13. Push-to-main CI
+> `31673601525`, read-only migration/deploy audit `31674531262`, and protected migration/deploy
+> `31674682480` all succeeded. The verified logical DB backup is
+> `milepost-dbbackup-20260813T064036Z-6b239f440a9f81ad795c23b0cdec1a017e8e40bd.sql`
+> (41,619,297 bytes; SHA-256 `f3aa22eda722619d3dca761a38f0dc7cf83e64fc7be3271a572080db064d462f`).
+> All six additive SNMP tables verified exact and empty; the release changed eight portal files and
+> deleted none. Production has no `network_snmp` config block or credential key, so discovery, polling,
+> and v2c remain off. No agent was signed, published, or rolled out.
 >
-> Immediate predecessor, now historical: `3e2cb75d469a5388b3c96d30ab2fee052d66301b`
+> Immediate predecessor, now historical: `51fbe533dc2eb249bbc3ff87b90647a705f7e19e`
+> (PR #324 — durable RustDesk relay lifecycle and heartbeat repair; push CI `31665960428`, read-only
+> audit `31666103338`, protected deployment `31666208949`, post-deploy audit `31666847978`; agent
+> 1.16.1 signed and accepted on RPM-DC1). Full record:
+> [`deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
+> Earlier predecessor: `3e2cb75d469a5388b3c96d30ab2fee052d66301b`
 > (PR #322 automated OS and third-party patching; push CI `31660990593`, protected audit
 > `31661574233`, protected deploy `31661624074`). Earlier predecessors:
 > `e72cad03df9656903f3bb7998e8f3d914f7c9685` (PR #320 suite-wide shared Westy v1 layout;
@@ -204,7 +210,7 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=51fbe533dc2eb249bbc3ff87b90647a705f7e19e`.**
+> **Next `expected_current_sha=6b239f440a9f81ad795c23b0cdec1a017e8e40bd`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

@@ -4,8 +4,13 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-12 — **RPM-DC1 RustDesk recovery is accepted and agent 1.16.1 is live for the approved
-canary.** PR #324 permanently persists private-relay settings across ordinary agent restarts and repeats
+Last revised: 2026-08-13 — **The default-off Phase 7.3 SNMP foundation is deployed; no SNMP feature or
+agent rollout is active.** PRs #323 and #326 added the protected six-table schema, tenant-safe collector
+lease contract, bounded polling implementation, and agent 1.17.0 source. Protected audit `31674531262`
+and migration/deploy `31674682480` succeeded with a verified 41,619,297-byte logical backup; all six
+tables are exact and empty, and production has no SNMP key or enabled gate. **RPM-DC1 RustDesk recovery
+remains accepted and agent 1.16.1 is live for the approved canary.** PR #324 permanently persists
+private-relay settings across ordinary agent restarts and repeats
 the relay directive through heartbeat. The signed build and one-device canary passed an actual
 EightWestAgent service restart, and Frankie then completed the real RustDesk viewer acceptance. The
 closeout record is [`deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
@@ -15,8 +20,8 @@ two remediation rounds, and the final T-SR GO remain the engineering base. The t
 containment first released at `2d6a5f7`; lifecycle/reclaim first released at
 `55d6575987c6e36871aa7e82bc0709cee709331f` (push CI `31460510241`, protected deploy
 `31460685148`, successful post-deploy audit `31460737023`). **Current accepted production SHA
-`51fbe533dc2eb249bbc3ff87b90647a705f7e19e`; next
-`expected_current_sha=51fbe533dc2eb249bbc3ff87b90647a705f7e19e`.** PR #320 connected Milepost to the
+`6b239f440a9f81ad795c23b0cdec1a017e8e40bd`; next
+`expected_current_sha=6b239f440a9f81ad795c23b0cdec1a017e8e40bd`.** PR #320 connected Milepost to the
 suite-wide shared Westy v1 layout (push CI `31585538096`, protected audit `31585753803`, protected
 deploy `31585818642`, `migration=none`). Westy now supports shared drag, resize, persistence, and
 mobile-sheet behavior while Milepost retains its local chat engine, permissions, data, and onboarding
@@ -825,10 +830,12 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `51fbe533dc2eb249bbc3ff87b90647a705f7e19e`, the RustDesk relay
-lifecycle release (PR #324; push CI `31665960428`, pre-deploy audit `31666103338`, deploy
-`31666208949`, post-audit `31666847978`; `migration=none`). Its immediate predecessors, now
-historical, are `3e2cb75d469a5388b3c96d30ab2fee052d66301b`, the automated OS and third-party patching
+are live. Current production is `6b239f440a9f81ad795c23b0cdec1a017e8e40bd`, the default-off Phase 7.3
+SNMP foundation release (PRs #323 + #326; push CI `31673601525`, protected audit `31674531262`,
+protected migration/deploy `31674682480`; six new tables exact and empty). Its immediate predecessors,
+now historical, are `51fbe533dc2eb249bbc3ff87b90647a705f7e19e`, the RustDesk relay lifecycle release
+(PR #324; deploy `31666208949`, post-audit `31666847978`), and
+`3e2cb75d469a5388b3c96d30ab2fee052d66301b`, the automated OS and third-party patching
 release (PR #322; push CI `31660990593`, deploy `31661624074`),
 `e72cad03df9656903f3bb7998e8f3d914f7c9685`, the shared Westy layout release (PR #320), and
 `55d6575987c6e36871aa7e82bc0709cee709331f`, the atomic tenant
