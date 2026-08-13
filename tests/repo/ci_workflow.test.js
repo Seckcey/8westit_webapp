@@ -746,7 +746,7 @@ test('the required test commands are actually present', () => {
     ['recurring-patching migration DB test', /php tools\/deploy\/tests\/phase3_recurring_patching_migration_db_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
-    ['all 481 assertions', /ALL 481 ASSERTIONS PASSED/],
+    ['all 486 assertions', /ALL 486 ASSERTIONS PASSED/],
     ['pinned Playwright install', /playwright@1\.62\.0/],
     ['required Playwright browser test', /node portal\/tests\/onboarding_tour_browser_test\.mjs/],
     ['required shared Westy layout browser test', /node portal\/tests\/westy_layout_contract_test\.mjs/],
