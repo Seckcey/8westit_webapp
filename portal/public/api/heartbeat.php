@@ -216,6 +216,14 @@ try {
 } catch (PDOException $e) { /* best-effort */ }
 
 $resp = ['ok' => true, 'pending_jobs' => $pending];
+// Repeat the portal-managed RustDesk identity on every heartbeat. Enrollment is normally a
+// one-time event, so this lets already-fielded agents persist the private relay across service
+// restarts and receive a later relay/key rotation. Old agents ignore this unknown key.
+$rd = cfg('rustdesk', []);
+$resp['rustdesk'] = [
+    'relay_host' => $rd['relay_host'] ?? '',
+    'relay_key'  => $rd['relay_key'] ?? '',
+];
 // Advertise the real-time WS endpoint so already-fielded agents can upgrade without an MSI
 // change. Old agents ignore this unknown key (spec §7.1).
 $ws = rt_agent_ws_url();

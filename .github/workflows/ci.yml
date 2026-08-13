@@ -543,7 +543,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 323 must pass)
+      - name: Run the assertion harness (all 486 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -594,8 +594,8 @@ jobs:
           # 442 -> 461 with 6.2b (19 new pins: the Phase 6.2b UsbStorage sensing module — directive
           # parse, presence counting, sensing-only shape — plus the advertised-capability-set move
           # 14 -> 15 for sensor_usb_storage).
-          if (-not ($output -match 'ALL 481 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 481 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          if (-not ($output -match 'ALL 486 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 486 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

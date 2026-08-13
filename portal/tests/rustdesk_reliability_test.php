@@ -76,12 +76,17 @@ $stored = fn (int $id, string $col) => $pdo->query("SELECT $col FROM agents WHER
 
 echo "== Heartbeat ingest (verified-only credential path) ==\n";
 // 1) A fixed agent that FAILED provisioning sends rustdesk_pass:'' -> stored value kept.
-run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
+[, $heartbeatOut] = run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
     'last_user' => 'u', 'local_ip' => '10.0.0.2', 'agent_version' => '1.6.0',
     'rustdesk_id' => '123456789', 'rustdesk_pass' => '',
     'rustdesk_version' => '1.4.8',
     'rustdesk_status' => ['installed' => true, 'service' => 'running', 'provision_status' => 'failed', 'provision_detail' => 'x'],
 ]));
+$heartbeatResp = json_decode($heartbeatOut, true);
+$configuredRustDesk = cfg('rustdesk', []);
+ok(($heartbeatResp['rustdesk']['relay_host'] ?? null) === ($configuredRustDesk['relay_host'] ?? '')
+   && ($heartbeatResp['rustdesk']['relay_key'] ?? null) === ($configuredRustDesk['relay_key'] ?? ''),
+    'heartbeat repeats the configured RustDesk relay identity for restart recovery');
 ok($stored(1, 'rustdesk_pass') === 'KEEP-ME', 'empty rustdesk_pass NEVER overwrites the stored credential');
 ok($stored(1, 'rustdesk_version') === '1.4.8', 'rustdesk_version ingested');
 $sj = json_decode((string)$stored(1, 'rustdesk_status_json'), true);
@@ -89,10 +94,10 @@ ok(is_array($sj) && ($sj['provision_status'] ?? '') === 'failed', 'rustdesk_stat
 
 // 2) After a verified apply the agent sends the exact new password -> stored.
 run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
-    'rustdesk_pass' => 'Verified_New_Password_0001',
+    'rustdesk_pass' => 'EXAMPLE_VERIFIED_PASSWORD',
     'rustdesk_status' => ['provision_status' => 'ok'],
 ]));
-ok($stored(1, 'rustdesk_pass') === 'Verified_New_Password_0001', 'verified password stored EXACTLY as reported');
+ok($stored(1, 'rustdesk_pass') === 'EXAMPLE_VERIFIED_PASSWORD', 'verified password stored EXACTLY as reported');
 
 // 3) Garbage / oversized status blobs are ignored (stored value kept).
 run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'],
@@ -110,7 +115,7 @@ ok(!isset($sj['pad']) && strlen((string)($sj['provision_detail'] ?? '')) === 300
 
 // 4) Old agents (no new keys) keep everything.
 run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode(['last_user' => 'u2']));
-ok($stored(1, 'rustdesk_pass') === 'Verified_New_Password_0001' && $stored(1, 'rustdesk_version') === '1.4.8',
+ok($stored(1, 'rustdesk_pass') === 'EXAMPLE_VERIFIED_PASSWORD' && $stored(1, 'rustdesk_version') === '1.4.8',
     'a legacy heartbeat (no new keys) preserves credential + inventory');
 
 // 5) Malicious nested types inside the status blob are scalarized at ingest, so the

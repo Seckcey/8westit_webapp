@@ -129,6 +129,24 @@ namespace EightWest.Agent.Tests
                 "an interrupted apply is never trusted (re-provisions with a fresh verified password)");
             Assert(interrupted.ReportablePassword() == "", "an interrupted-apply credential is never reported");
 
+            Console.WriteLine("== Private relay identity survives restart and refreshes idempotently ==");
+            var relayState = AgentState.NormalizeLoaded(new AgentState
+            {
+                RustDeskRelayHost = null,   // fields absent in 1.16.0 and older state.json
+                RustDeskRelayKey = null,
+            });
+            Assert(relayState.RustDeskRelayHost == "" && relayState.RustDeskRelayKey == "",
+                "older state without relay fields normalizes safely");
+            Assert(relayState.UpdateRustDeskRelay(" relay.8westit.com ", " public-key-example "),
+                "first heartbeat stores the private relay identity");
+            Assert(relayState.RustDeskRelayHost == "relay.8westit.com"
+                   && relayState.RustDeskRelayKey == "public-key-example",
+                "stored values are normalized for the next service startup");
+            Assert(!relayState.UpdateRustDeskRelay("relay.8westit.com", "public-key-example"),
+                "an identical heartbeat is a no-op (no state churn or service restart)");
+            Assert(relayState.UpdateRustDeskRelay("relay-next.8westit.com", "next-public-key"),
+                "a portal relay/key rotation is detected and persisted");
+
             Console.WriteLine("== Update jobs preserve credentials + backoff ==");
             var st = new AgentState
             {
