@@ -54,6 +54,9 @@ try {
     snmp_db_t('migration is exactly the protected two-session plus six-CREATE shape', mp_snmp_payload_shape_valid($statements));
     foreach ($statements as $statement) $pdo->exec($statement);
     $protected = mp_snmp_snapshot($pdo, $schema);
+    if (empty($protected['schema_ok'])) {
+        echo 'protected verifier diagnostics: ', json_encode($protected['mismatches'] ?? [], JSON_UNESCAPED_SLASHES), "\n";
+    }
     snmp_db_t('protected verifier accepts the exact empty post-state', !empty($protected['schema_ok'])
         && empty($protected['drift']) && (int)$protected['row_count'] === 0);
 

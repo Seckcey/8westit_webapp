@@ -151,7 +151,8 @@ function mp_snmp_expected_indexes(): array {
             'idx_netscan_status'=>[['tenant_id','run_status','queued_at'],false],
         ],
         'network_devices'=>[
-            'PRIMARY'=>[['id'],true], 'fk_netdev_profile'=>[['tenant_id','client_id','discovery_profile_id'],false],
+            'PRIMARY'=>[['id'],true], 'fk_netdev_client'=>[['client_id'],false],
+            'fk_netdev_profile'=>[['tenant_id','client_id','discovery_profile_id'],false],
             'fk_netdev_site'=>[['site_id'],false],
             'idx_netdev_health'=>[['tenant_id','client_id','device_status','last_seen_at'],false],
             'uq_netdev_tenant_client_key'=>[['tenant_id','client_id','durable_key'],true],
