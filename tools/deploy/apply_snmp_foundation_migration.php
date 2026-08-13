@@ -284,29 +284,36 @@ function mp_snmp_table_collation(PDO $pdo,string $schema,string $table): string 
 }
 /** @return array<string,array<string,mixed>> */
 function mp_snmp_columns(PDO $pdo,string $schema,string $table): array {
-    $st=$pdo->prepare('SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION');
+    $st=$pdo->prepare('SELECT COLUMN_NAME AS column_name,COLUMN_TYPE AS column_type,
+        IS_NULLABLE AS is_nullable,COLUMN_DEFAULT AS column_default,EXTRA AS extra,
+        COLLATION_NAME AS collation_name
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION');
     $st->execute([$schema,$table]); $out=[];
-    foreach ($st->fetchAll() as $row) $out[(string)$row['COLUMN_NAME']]=[
-        'column_type'=>strtolower((string)$row['COLUMN_TYPE']),
-        'nullable'=>strcasecmp((string)$row['IS_NULLABLE'],'YES')===0,
-        'default'=>$row['COLUMN_DEFAULT'], 'extra'=>strtolower(trim((string)$row['EXTRA'])),
-        'collation'=>strtolower((string)($row['COLLATION_NAME']??'')),
+    foreach ($st->fetchAll() as $row) $out[(string)$row['column_name']]=[
+        'column_type'=>strtolower((string)$row['column_type']),
+        'nullable'=>strcasecmp((string)$row['is_nullable'],'YES')===0,
+        'default'=>$row['column_default'], 'extra'=>strtolower(trim((string)$row['extra'])),
+        'collation'=>strtolower((string)($row['collation_name']??'')),
     ];
     return $out;
 }
 /** @return array<string,array{columns:list<string>,unique:bool}> */
 function mp_snmp_indexes(PDO $pdo,string $schema,string $table): array {
-    $st=$pdo->prepare('SELECT INDEX_NAME,COLUMN_NAME,SEQ_IN_INDEX,NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY INDEX_NAME,SEQ_IN_INDEX');
+    $st=$pdo->prepare('SELECT INDEX_NAME AS index_name,COLUMN_NAME AS column_name,
+        SEQ_IN_INDEX AS seq_in_index,NON_UNIQUE AS non_unique
+        FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY INDEX_NAME,SEQ_IN_INDEX');
     $st->execute([$schema,$table]); $out=[];
     foreach ($st->fetchAll() as $row) {
-        $name=(string)$row['INDEX_NAME']; $out[$name]['columns'][]=(string)$row['COLUMN_NAME'];
-        $out[$name]['unique']=(int)$row['NON_UNIQUE']===0;
+        $name=(string)$row['index_name']; $out[$name]['columns'][]=(string)$row['column_name'];
+        $out[$name]['unique']=(int)$row['non_unique']===0;
     }
     return $out;
 }
 /** @return array<string,array{columns:list<string>,table:string,ref:list<string>,delete:string}> */
 function mp_snmp_foreign_keys(PDO $pdo,string $schema,string $table): array {
-    $st=$pdo->prepare('SELECT k.CONSTRAINT_NAME,k.COLUMN_NAME,k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME,r.DELETE_RULE
+    $st=$pdo->prepare('SELECT k.CONSTRAINT_NAME AS constraint_name,k.COLUMN_NAME AS column_name,
+        k.REFERENCED_TABLE_NAME AS referenced_table_name,
+        k.REFERENCED_COLUMN_NAME AS referenced_column_name,r.DELETE_RULE AS delete_rule
         FROM information_schema.KEY_COLUMN_USAGE k
         JOIN information_schema.REFERENTIAL_CONSTRAINTS r
           ON r.CONSTRAINT_SCHEMA=k.TABLE_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME
@@ -314,25 +321,25 @@ function mp_snmp_foreign_keys(PDO $pdo,string $schema,string $table): array {
         ORDER BY k.CONSTRAINT_NAME,k.ORDINAL_POSITION');
     $st->execute([$schema,$table]); $out=[];
     foreach ($st->fetchAll() as $row) {
-        $name=(string)$row['CONSTRAINT_NAME'];
-        $out[$name]['columns'][]=(string)$row['COLUMN_NAME'];
-        $out[$name]['table']=(string)$row['REFERENCED_TABLE_NAME'];
-        $out[$name]['ref'][]=(string)$row['REFERENCED_COLUMN_NAME'];
-        $out[$name]['delete']=strtoupper((string)$row['DELETE_RULE']);
+        $name=(string)$row['constraint_name'];
+        $out[$name]['columns'][]=(string)$row['column_name'];
+        $out[$name]['table']=(string)$row['referenced_table_name'];
+        $out[$name]['ref'][]=(string)$row['referenced_column_name'];
+        $out[$name]['delete']=strtoupper((string)$row['delete_rule']);
     }
     return $out;
 }
 /** @return array<string,string> */
 function mp_snmp_checks(PDO $pdo,string $schema,string $table): array {
-    $st=$pdo->prepare("SELECT tc.CONSTRAINT_NAME,cc.CHECK_CLAUSE FROM information_schema.TABLE_CONSTRAINTS tc
+    $st=$pdo->prepare("SELECT tc.CONSTRAINT_NAME AS constraint_name,cc.CHECK_CLAUSE AS check_clause FROM information_schema.TABLE_CONSTRAINTS tc
         JOIN information_schema.CHECK_CONSTRAINTS cc
           ON cc.CONSTRAINT_SCHEMA=tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME=tc.CONSTRAINT_NAME
         WHERE tc.CONSTRAINT_SCHEMA=? AND tc.TABLE_NAME=? AND tc.CONSTRAINT_TYPE='CHECK'
         ORDER BY tc.CONSTRAINT_NAME");
     $st->execute([$schema,$table]); $out=[];
     foreach ($st->fetchAll() as $row) {
-        $clause=strtolower((string)$row['CHECK_CLAUSE']);
-        $out[(string)$row['CONSTRAINT_NAME']]=(string)preg_replace('/\s+/',' ',trim($clause));
+        $clause=strtolower((string)$row['check_clause']);
+        $out[(string)$row['constraint_name']]=(string)preg_replace('/\s+/',' ',trim($clause));
     }
     return $out;
 }
