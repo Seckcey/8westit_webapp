@@ -25,6 +25,7 @@ require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monito
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
 require_once __DIR__ . '/../../lib/isolation.php';      // 6.1c: measured isolation state + events (pure)
 require_once __DIR__ . '/../../lib/alerts.php';         // 6.1c: latched alerts for agent-reported isolation events
+require_once __DIR__ . '/../../lib/snmp_polling.php';   // 7.3: default-off collector claim directive
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -257,6 +258,13 @@ if (winget_enabled()) {
 // Old agents ignore this unknown key.
 if (lan_enabled()) {
     $resp['lan_scan'] = ['enabled' => true, 'interval_hours' => lan_scan_interval_hours()];
+}
+
+// Phase 7.3: this directive authorizes only a claim attempt. The separate agent endpoint rechecks
+// the version floor, advertised capability, active ownership, assignment, credential, and
+// lease election before returning any work. Missing key/gate => omitted => capable agents stop.
+if (snmp_polling_runtime_ready()) {
+    $resp['snmp_collector'] = ['enabled' => true];
 }
 
 // Service-monitoring directive (Phase 2.1): the device's EFFECTIVE policy may list Windows

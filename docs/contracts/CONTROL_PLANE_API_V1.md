@@ -109,6 +109,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
 | `api/lan_report.php` | agent | LAN discovery scan reports (gated by `lan_discovery.enabled`; sanitized in lib/lan.php). |
 | `api/patch_report.php` | agent | Windows Update scan results. |
+| `api/snmp_collector.php` | agent | Default-off, version-floored SNMP profile claim/renew/release; assignments are derived from the authenticated agent and generation-fenced. |
+| `api/snmp_report.php` | agent | Default-off, lease-bound bounded SNMP system-identity reports; tenant/client/site ownership is derived server-side. |
 | `api/winget_report.php` | agent | winget scan results. |
 
 ### Service-signed endpoints (backend-only)

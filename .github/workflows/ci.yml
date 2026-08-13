@@ -453,6 +453,7 @@ jobs:
           set -euo pipefail
           php portal/tests/snmp_foundation_test.php
           php portal/tests/snmp_collector_contract_test.php
+          php portal/tests/snmp_polling_test.php
 
       # LAN push deployment: credential envelope encryption (fail-closed on tamper/rotation), the
       # client-match guard on stored credentials, payload build/validation, and node deployability.
@@ -521,6 +522,7 @@ jobs:
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
+          php portal/tests/snmp_polling_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
@@ -606,8 +608,10 @@ jobs:
           # 442 -> 461 with 6.2b (19 new pins: the Phase 6.2b UsbStorage sensing module — directive
           # parse, presence counting, sensing-only shape — plus the advertised-capability-set move
           # 14 -> 15 for sensor_usb_storage).
-          if (-not ($output -match 'ALL 486 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 486 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 486 -> 505 with Phase 7.3 polling (18 bounded SNMP/envelope pins plus the
+          # advertised-set membership pin for the new default-off 1.17.0 collector).
+          if (-not ($output -match 'ALL 505 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 505 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
