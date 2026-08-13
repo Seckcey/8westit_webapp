@@ -175,15 +175,15 @@ test('CI executes foundation and polling pure/DB contracts plus the repository g
 
 test('design record states the implemented polling boundary and future release gates', () => {
   assert.match(design, /bounded agent polling slice implemented/i);
-  assert.match(design, /protected migration and default-off portal runtime are deployed/i);
+  assert.match(design, /safe 1\.17\.1 diagnostic contract is also implemented and deployed/i);
   assert.match(design, /production credential master key is configured/i);
   assert.match(design, /release is preserved outside the application and served-installer trees/i);
-  assert.match(design, /RPM-DC1 \(agent 10\) is the[\s\S]*only 1\.17\.0 canary/i);
-  assert.match(design, /192\.168\.0\.1\/32[\s\S]*zero hosts answered[\s\S]*zero devices/i);
+  assert.match(design, /Signed agent 1\.17\.1 is published[\s\S]*RPM-DC1 \(agent 10\)[\s\S]*only[\s\S]*one-shot target/i);
+  assert.match(design, /192\.168\.0\.1\/32[\s\S]*failed\/timeout[\s\S]*zero reachable[\s\S]*zero identified/i);
   assert.match(design, /discovery, polling, v2c, the credential, profile, and[\s\S]*collector are all off/i);
-  assert.match(design, /1\.17\.1[\s\S]*unsigned diagnostic release candidate/i);
-  assert.match(design, /Gates 1–5 are now complete/i);
-  assert.match(design, /Gate 6[\s\S]*zero-response[\s\S]*remains open/i);
+  assert.match(design, /Signing run `31736381658`[\s\S]*independently[\s\S]*verified the 1\.17\.1 EXE and both MSIs/i);
+  assert.match(design, /Gates 1–5 and the bounded diagnostic-classification canary are complete/i);
+  assert.match(design, /Gate 6 remains open for positive[\s\S]*SNMPv3 hardware compatibility acceptance/i);
   assert.match(design, /Gate 7 remains open[\s\S]*discovery, polling, and v2c disabled/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
   assert.match(design, /pilot hardware acceptance/i);

@@ -1,15 +1,12 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
 **Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented;
-the protected migration and default-off portal runtime are deployed. The production credential master key
-is configured. Signed agent 1.17.0 is published through the immutable installer path and the exact-version
-canary interlock is deployed at `b4b0b33efd739edcc604ee792e7eb7e044172312`. RPM-DC1 (agent 10) is the
-only 1.17.0 canary: it upgraded, reconnected, consumed its one-shot target, and advertises
-`snmp_collector`. The protected RPM credential/profile/collector were provisioned and one approved
-`192.168.0.1/32` discovery cycle attempted exactly one UDM Pro: zero hosts answered and zero devices were
-identified. The pilot was immediately disabled; discovery, polling, v2c, the credential, profile, and
-collector are all off with no lease. Agent 1.17.1 source is an unsigned diagnostic release candidate until
-the separate signing and one-device rollout gates succeed.**
+the safe 1.17.1 diagnostic contract is also implemented and deployed. The production credential master key is configured.
+Signed agent 1.17.1 is published through the immutable installer path, and RPM-DC1 (agent 10) was its only
+matching one-shot target: it upgraded, reconnected, consumed the target, and retained `snmp_collector`.
+One approved `192.168.0.1/32` cycle attempted exactly one UDM Pro and stored only `failed/timeout`, with
+zero reachable, zero identified, no truncation, and no device/address rows. The pilot was immediately
+disabled; discovery, polling, v2c, the credential, profile, and collector are all off with no lease.**
 
 ## Outcome
 
@@ -106,7 +103,7 @@ The Windows collector advertises only in 1.17.0+, is started only by the heartbe
 releases its lease when the directive is omitted or the service stops. It sends GET requests only for
 system identity and persists neither the credential envelope nor its decrypted material.
 
-The 1.17.1 diagnostic candidate corrects the 1.17.0 zero-response ambiguity. A cycle that attempts at
+The 1.17.1 diagnostic release corrects the 1.17.0 zero-response ambiguity. A cycle that attempts at
 least one host and identifies none is `failed`, not `completed`. Poll exceptions collapse locally into
 exactly four fixed categories; exception messages are discarded. The portal accepts those categories
 only with attempted > 0, reachable = 0, identified = 0, an empty device list, and no extra report fields.
@@ -114,8 +111,6 @@ This is diagnostic discovery evidence only; it does not enable recurring metric 
 
 ## Still required before any approved pilot or monitoring rollout
 
-- sign and roll the 1.17.1 diagnostic candidate only to RPM-DC1, then repeat one approved `/32` cycle while
-  polling and v2c remain off;
 - pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
 - reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
 - separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
@@ -136,6 +131,22 @@ This is diagnostic discovery evidence only; it does not enable recurring metric 
   endpoints' older 1.16.0 targets cannot authorize 1.17.0. Only RPM-DC1 was set to 1.17.0, and it reconnected
   on that version with the target cleared and `snmp_collector` advertised. This is agent compatibility
   evidence, not SNMP activation or live-hardware acceptance.
+- PR #330 merged at `1e29f460a1a186eb2b5ce3ff2ccdd2eb228b240b` after push CI `31735891008`.
+  Protected audit `31736157163`, deploy `31736218924`, and post-audit `31736306375` installed the portal
+  diagnostic contract without a migration. Signing run `31736381658` then produced and independently
+  verified the 1.17.1 EXE and both MSIs. The release is preserved at
+  `/srv/8west/apps/milepost/deploy-state/agent-releases/1.17.1-1e29f460a1a186eb2b5ce3ff2ccdd2eb228b240b`;
+  lite SHA-256 is `f42c7cc35ca04abedb039d47121fe708c404906cfb9f447d09a22178fe56676a`, full is
+  `39378936da382b612f8c3f29ea9c273a84ddcf07f701a042e7a5a7227d4c44b1`, and the timestamped signer leaf is
+  `F711EA7BEC692CFDEC7700CA62F875455FC9AE15`. The immutable updater was re-pinned with
+  `fleet_wide=false`; only RPM-DC1 received 1.17.1, reconnected on it, and cleared its target.
+- The approved diagnostic window temporarily enabled only credential/profile/collector id 1 and discovery,
+  with the profile still v3-only and scoped to `192.168.0.1/32`; polling and v2c stayed false. Run 2
+  (`19:43:36Z`–`19:43:39Z`) stored `failed/timeout`, attempted 1, reachable 0, identified 0, untruncated.
+  Discovery was disabled first, all three rows were disabled, cadence restored to 10,080 minutes, and the
+  lease cleared. A later 1.17.1 heartbeat left the run count at exactly two and all device/address counts at
+  zero. This proves safe failure reporting, not SNMPv3 hardware compatibility; the timeout could still be
+  reachability, firewall, service, or credential-related without exposing which raw failure occurred.
 
 ## Release gates
 
@@ -158,5 +169,5 @@ applied the six-table migration, verified every table exact and empty, and deplo
 zero deletions. Independent post-deploy checks confirmed `schema_ok=true`, zero rows in all six tables,
 no `network_snmp` production config block or credential key at that historical migration point, all three
 gates false, login HTTP 200, and unauthenticated POSTs to heartbeat/collector/report refused with HTTP 401.
-Gates 1–5 are now complete. Gate 6 produced a bounded zero-response result and remains open for diagnostic
-hardware compatibility acceptance; Gate 7 remains open, with discovery, polling, and v2c disabled.
+Gates 1–5 and the bounded diagnostic-classification canary are complete. Gate 6 remains open for positive
+SNMPv3 hardware compatibility acceptance; Gate 7 remains open, with discovery, polling, and v2c disabled.
