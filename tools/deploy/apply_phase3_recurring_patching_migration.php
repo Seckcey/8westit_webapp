@@ -177,7 +177,12 @@ function mp_snapshot(PDO $pdo, string $schema): array {
         if (array_keys($columns)!==array_keys($expected)) $m[]='schedule column set or order mismatch';
         foreach ($expected as $name=>$spec) if (!mp_column_matches($columns[$name] ?? null,$spec)) $m[]="schedule column $name mismatch";
         $indexes=mp_indexes($pdo,$schema,MP_MIG_TABLE);
-        $expectedIndexes=['PRIMARY'=>[['id'],true],'idx_prsched_due'=>[['tenant_id','is_enabled','recurrence'],false]];
+        $expectedIndexes=[
+            'PRIMARY'=>[['id'],true],
+            'idx_prsched_due'=>[['tenant_id','is_enabled','recurrence'],false],
+            'fk_prsched_window'=>[['window_id'],false],
+            'fk_prsched_user'=>[['created_by'],false],
+        ];
         ksort($indexes); ksort($expectedIndexes);
         if (array_keys($indexes)!==array_keys($expectedIndexes)) $m[]='schedule index set mismatch';
         foreach ($expectedIndexes as $name=>$spec) if (!isset($indexes[$name]) || $indexes[$name]['columns']!==$spec[0] || $indexes[$name]['unique']!==$spec[1]) $m[]="schedule index $name mismatch";

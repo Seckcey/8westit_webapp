@@ -56,6 +56,7 @@ try {
     patch_db_check('payload shape is the exact five-statement program',mp_payload_shape_valid($statements));
     foreach ($statements as $statement) $pdo->exec($statement);
     $final=mp_snapshot($pdo,$schema);
+    if (!$final['schema_ok']) fwrite(STDERR,'recurring patching final schema mismatch: '.json_encode($final['mismatches'],JSON_UNESCAPED_SLASHES)."\n");
     patch_db_check('real information_schema matches every pinned object',$final['schema_ok']&&!$final['drift']&&$final['row_count']===0&&$final['mismatches']===[]);
 
     $pdo->exec('INSERT INTO tenants(id) VALUES(1)');
