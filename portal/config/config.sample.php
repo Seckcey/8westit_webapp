@@ -134,7 +134,8 @@ return [
     // Rollout: (1) upload the new agent-template-<variant>.msi to /installers; (2) set
     // 'enabled' => true and 'target_version' to that MSI's version; (3) it now reaches ONLY the
     // endpoints you CANARY — open an agent page and click "Update to latest" (sets that device's
-    // target_version) for one/a few machines; verify they upgrade and reconnect; (4) to roll the
+    // target_version to this exact release) for one/a few machines; verify they upgrade and reconnect;
+    // a stale flag for an older release never authorizes a newer one; (4) to roll the
     // WHOLE fleet, set 'fleet_wide' => true (every endpoint below target_version then updates).
     // Version-INCREASE-ONLY: agents only update when target > current. Recovery from a bad build
     // is FIX-FORWARD (ship a higher good version) — there is no auto-rollback.

@@ -8,7 +8,10 @@ Last revised: 2026-08-13 — **The default-off Phase 7.3 SNMP foundation is depl
 agent rollout is active.** PRs #323 and #326 added the protected six-table schema, tenant-safe collector
 lease contract, bounded polling implementation, and agent 1.17.0 source. Protected audit `31674531262`
 and migration/deploy `31674682480` succeeded with a verified 41,619,297-byte logical backup; all six
-tables are exact and empty, and production has no SNMP key or enabled gate. **RPM-DC1 RustDesk recovery
+tables are exact and empty. The protected production credential master key is now configured, and protected
+signing run `31676012468` produced verified 1.17.0 EXE/lite/full artifacts from commit `4e106768…`; those
+artifacts are preserved outside the served installer path while the live updater remains pinned to 1.16.1.
+Discovery, polling, and v2c are all still off. **RPM-DC1 RustDesk recovery
 remains accepted and agent 1.16.1 is live for the approved canary.** PR #324 permanently persists
 private-relay settings across ordinary agent restarts and repeats
 the relay directive through heartbeat. The signed build and one-device canary passed an actual

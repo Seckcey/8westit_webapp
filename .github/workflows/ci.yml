@@ -275,6 +275,15 @@ jobs:
           set -euo pipefail
           php portal/tests/immutable_delivery_test.php
 
+      # Targeted self-update: the release hash pin, version-increase-only rule, and exact-version
+      # canary authorization. A stale per-device target must never opt an endpoint into a newer release.
+      # DB-free (private fixture tree; unreachable config), with no installer publication or network.
+      - name: Run targeted agent-update safety tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/agent_update_pin_test.php
+
       # Sprint 2.2: exact client-id parsing, auth/return ordering, tenant isolation, escaping, and
       # responsive markup. Pure doubles only: no config.php, database, credentials, or network.
       - name: Run authenticated client-dashboard contract tests (PHP, DB-free)

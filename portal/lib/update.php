@@ -19,7 +19,8 @@
  *     accidentally-swapped template can never produce a matching advertised hash.
  *
  * CANARY SEMANTICS: with fleet_wide=false, only devices whose per-device target_version flag
- * is SET receive the directive. The flag is an OPT-IN FOR ONE UPDATE, not a ring membership:
+ * exactly matches the currently published target receive the directive. The flag is an OPT-IN
+ * FOR ONE SPECIFIC UPDATE, not a ring membership:
  * heartbeat clears it the moment the device reports a version that reaches it
  * (update_optin_consumed). Without that consumption, every device ever clicked "Update to
  * latest" would silently auto-receive every future global target — exactly the 2026-07-22
@@ -90,8 +91,8 @@ function resolve_agent_update(array $agentRow): ?array
     // receive the directive — so you can update CERTAIN endpoints without touching the fleet.
     // Set fleet_wide=true to roll out to EVERY eligible endpoint.
     $fleetWide = !empty($au['fleet_wide']);
-    $optedIn   = trim((string)($agentRow['target_version'] ?? '')) !== '';
-    if (!$fleetWide && !$optedIn) return null;
+    $optInTarget = trim((string)($agentRow['target_version'] ?? ''));
+    if (!$fleetWide && $optInTarget !== $target) return null;
 
     // Version-INCREASE-ONLY: advertise only when the target is newer than the agent's current.
     $current = (string)($agentRow['agent_version'] ?? '');

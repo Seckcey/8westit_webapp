@@ -146,7 +146,9 @@ test('CI executes foundation and polling pure/DB contracts plus the repository g
 test('design record states the implemented polling boundary and future release gates', () => {
   assert.match(design, /bounded agent polling slice implemented/i);
   assert.match(design, /protected migration and default-off portal runtime are deployed/i);
-  assert.match(design, /No feature activation, credential-key provisioning/i);
+  assert.match(design, /production credential master key is configured/i);
+  assert.match(design, /production-signed and preserved outside the served installer path/i);
+  assert.match(design, /No SNMP feature[\s\S]*activation/i);
   assert.match(design, /Gates 5–7 remain open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
   assert.match(design, /pilot hardware acceptance/i);

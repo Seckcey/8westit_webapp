@@ -2,8 +2,9 @@
 
 **Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented;
 the protected migration and default-off portal runtime are deployed at
-`6b239f440a9f81ad795c23b0cdec1a017e8e40bd`. No feature activation, credential-key provisioning,
-live SNMP packet, topology/metric/alert collection, signing, pilot, or agent rollout has occurred.**
+`6b239f440a9f81ad795c23b0cdec1a017e8e40bd`. The production credential master key is configured, and
+agent 1.17.0 is production-signed and preserved outside the served installer path. No SNMP feature
+activation, live SNMP packet, topology/metric/alert collection, pilot, or 1.17.0 agent rollout has occurred.**
 
 ## Outcome
 
@@ -100,11 +101,26 @@ system identity and persists neither the credential envelope nor its decrypted m
 
 ## Still required before any approved pilot or monitoring rollout
 
-- provision a dedicated production credential master key without exposing it in source or logs;
-- separately sign and publish agent 1.17.0 through the approved release workflow;
+- activate the signed 1.17.0 artifacts through the immutable installer path only after the targeted-update
+  resolver requires an endpoint's stored canary target to match the exact published version;
 - pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
 - reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
 - separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
+
+## Production prerequisite progress — 2026-08-13
+
+- A dedicated 32-byte production credential master key is configured as protected base64 runtime state.
+  It was never printed or committed; discovery, polling, and v2c remain false.
+- Protected signing run `31676012468` signed and independently verified the 1.17.0 agent EXE plus both
+  installer templates under `CN=8 West Ventures, LLC`. The signed workflow artifact is tied to source
+  commit `4e1067680e6b205f8e89ea4d57a19c3cccb553b3`.
+- The release is preserved outside the application and served-installer trees at
+  `/srv/8west/apps/milepost/deploy-state/agent-releases/1.17.0-4e1067680e6b205f8e89ea4d57a19c3cccb553b3`.
+  Post-upload SHA-256 verification recorded `0a84be8421f144a4d68ffaf5eff2d09483bbd8cf1bbcccb75af0f86a89e15d4d`
+  for lite and `033530ad20761212a093228ce8fb88fa06445edc7c0d08a9937f3d2e5789eb4a` for full.
+- The served updater remains pinned to signed 1.16.1 with `fleet_wide=false`. Three offline RPM endpoints
+  retain older 1.16.0 one-shot targets, so 1.17.0 must not replace the live artifacts until exact-version
+  canary authorization is deployed. This is a rollout interlock, not SNMP activation approval.
 
 ## Release gates
 

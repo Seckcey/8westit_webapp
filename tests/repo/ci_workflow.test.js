@@ -740,6 +740,7 @@ test('the required test commands are actually present', () => {
     ['PHP syntax lint', /php -l/],
     ['tracked-file enumeration via git', /git ls-files/],
     ['official ShellCheck execution', /env -u SHELLCHECK_OPTS "\$shellcheck_binary"/],
+    ['targeted agent-update safety tests', /php portal\/tests\/agent_update_pin_test\.php/],
     ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
     ['tenant cron fault-isolation tests', /php portal\/tests\/tenant_cron_fanout_test\.php/],
     ['svc dispatch terminal-receipt contract tests', /php portal\/tests\/svc_dispatch_driver_test\.php/],
