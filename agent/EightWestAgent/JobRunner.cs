@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
 {
@@ -30,7 +33,7 @@ namespace EightWest.Agent
                 case "powershell": return RunShell("powershell.exe",
                     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -", payload);
                 case "cmd":        return RunShell("cmd.exe", "/Q /C \"" + EscapeForCmd(payload) + "\"", null);
-                case "restart":    return Restart();
+                case "restart":    return Restart(payload);
                 case "message":    return ShowMessage(payload);
                 // LAN discovery (Phase 5): payload = the target MAC (any common form).
                 // lan_scan is NOT here — it needs the API/state, so it lives in Worker.DrainJobs.
@@ -82,18 +85,41 @@ namespace EightWest.Agent
 
         private static string payloadOrEmpty(string s) => s ?? "";
 
-        private static JobResult Restart()
+        public class RestartPlan
         {
+            public int WarningSeconds = 30;
+            public string Comment = "8 West IT scheduled restart";
+        }
+
+        public static RestartPlan ParseRestartPlan(string payload)
+        {
+            var plan = new RestartPlan();
+            if (string.IsNullOrWhiteSpace(payload)) return plan;
             try
             {
-                Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 30 /c \"8 West IT scheduled restart\"")
-                { UseShellExecute = false, CreateNoWindow = true });
-                return new JobResult { Success = true, ExitCode = 0, Output = "Restart scheduled in 30 seconds." };
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(payload);
+                if (d == null) return plan;
+                if (d.ContainsKey("warning_seconds"))
+                    plan.WarningSeconds = Math.Max(30, Math.Min(900, Convert.ToInt32(d["warning_seconds"])));
+                if (d.ContainsKey("comment"))
+                {
+                    var clean = new string((Convert.ToString(d["comment"]) ?? "")
+                        .Where(ch => !char.IsControl(ch) && ch != '"' && ch != '\\').ToArray()).Trim();
+                    if (clean.Length > 0) plan.Comment = clean.Substring(0, Math.Min(120, clean.Length));
+                }
             }
-            catch (Exception ex)
-            {
-                return new JobResult { Success = false, ExitCode = -1, Output = ex.Message };
-            }
+            catch { /* malformed payload keeps the safe legacy defaults */ }
+            return plan;
+        }
+
+        private static JobResult Restart(string payload)
+        {
+            var plan = ParseRestartPlan(payload);
+            var result = RunShell("shutdown.exe",
+                "/r /t " + plan.WarningSeconds + " /d p:2:17 /c \"" + plan.Comment + "\"", null);
+            if (result.Success)
+                result.Output = "Restart scheduled in " + plan.WarningSeconds + " seconds.";
+            return result;
         }
 
         private static JobResult ShowMessage(string msg)

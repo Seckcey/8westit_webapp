@@ -129,6 +129,8 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'nonterminal patch targets must fail');
   assert.match(LIFECYCLE, /UPDATE patch_rollouts[\s\S]*status IN \('running','paused'\)/,
     'active patch rollouts must halt');
+  assert.match(LIFECYCLE, /UPDATE patch_rollout_schedules SET is_enabled=0[\s\S]*is_enabled=1/,
+    'recurring patch plans must turn off');
   assert.match(LIFECYCLE, /UPDATE jobs j[\s\S]*j\.status IN \('queued','running'\)/,
     'queued and running jobs must expire');
   assert.match(LIFECYCLE, /origin_tenant_id = IF\(a\.reclaimed_at IS NULL, a\.tenant_id, a\.origin_tenant_id\)/,
@@ -140,7 +142,7 @@ test('suspend/close effects are complete and reactivation cannot restore them im
   for (const key of [
     'agents_reclaimed', 'enrollment_keys_disabled', 'alert_deliveries_skipped',
     'svc_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
-    'patch_targets_failed', 'patch_rollouts_halted',
+    'patch_targets_failed', 'patch_rollouts_halted', 'patch_schedules_disabled',
   ]) {
     assert.ok(LIFECYCLE.includes(`'${key}'`), `lifecycle result/audit must include ${key}`);
   }

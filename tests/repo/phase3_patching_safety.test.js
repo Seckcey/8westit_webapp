@@ -1,0 +1,123 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { REPO_ROOT } = require('./_helpers');
+
+const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const PATCH = readN('agent/EightWestAgent/PatchManager.cs');
+const WINGET = readN('agent/EightWestAgent/WingetManager.cs');
+const WORKER = readN('agent/EightWestAgent/Worker.cs');
+const AGENT_PAGE = readN('portal/public/agent.php');
+const PATCH_LIB = readN('portal/lib/patch.php');
+const CAPS = readN('portal/lib/capabilities.php');
+const ACTION = readN('portal/public/patches_action.php');
+const CRON = readN('portal/cron/patch_rollout.php');
+const CSPROJ = readN('agent/EightWestAgent/EightWestAgent.csproj');
+const WIX = readN('agent/installer/Product.wxs');
+const STATE = readN('agent/EightWestAgent/AgentState.cs');
+const RUNNER = readN('agent/EightWestAgent/JobRunner.cs');
+const DATA = readN('portal/public/patches_data.php');
+const UI = readN('portal/public/patches.php');
+const MIGRATION = readN('portal/db/migrations/2026-08-12_phase3_recurring_patch_plans.sql');
+const SCHEDULE = readN('portal/lib/patch_schedule.php');
+
+test('patch managers return truthful JobResult values and failed scans cannot report empty compliance', () => {
+  for (const signature of [
+    'public static JobResult ScanAndReport()',
+    'public static JobResult Install(string kbCsv)',
+    'public static JobResult Rollback(string kbCsv)',
+  ]) assert.ok(PATCH.includes(signature), `missing patch contract: ${signature}`);
+  assert.match(PATCH, /TryScan\(out var report, out var error\)/);
+  assert.doesNotMatch(PATCH, /private static Dictionary<string, object> Empty\(/,
+    'scan failures must not become an empty compliant report');
+  assert.match(PATCH, /if \(p\.ExitCode != 0\)/, 'PowerShell nonzero exit always fails');
+
+  assert.match(WINGET, /public static JobResult ScanAndReport\(\)/);
+  assert.match(WINGET, /public static JobResult Install\(string idCsv\)/);
+  assert.match(WINGET, /unrecognized output; compliance was not changed/,
+    'unknown winget output fails closed instead of reporting zero upgrades');
+});
+
+test('the worker preserves manager outcomes, durably queues results, and keeps scans off the heartbeat thread', () => {
+  assert.match(WORKER, /pr = ptype == "patch_rollback" \? PatchManager\.Rollback\(kb\) : PatchManager\.Install\(kb\);/);
+  assert.match(WORKER, /wr = WingetManager\.Install\(ids\);/);
+  assert.doesNotMatch(WORKER, /Success = true[^\n]*(PatchManager|WingetManager)/,
+    'the worker must not wrap a manager failure as success');
+  assert.match(WORKER, /_state\.EnqueueResult\(pending\);/,
+    'a completed polling job is persisted before delivery');
+  assert.match(WORKER, /else DrainResultOutboxViaRest\(\);/,
+    'poll-only agents retry their durable result outbox');
+  assert.match(WORKER, /Name = "PatchScan"/);
+  assert.match(WORKER, /Name = "WingetScan"/);
+});
+
+test('manual and automated dispatch enforce master switches and install capabilities', () => {
+  for (const fragment of [
+    "!patch_enabled()",
+    "!winget_enabled()",
+    "mp_agent_has_capability($agent, 'action_patch_install')",
+    "mp_agent_has_capability($agent, 'action_winget_install')",
+  ]) assert.ok(AGENT_PAGE.includes(fragment), `agent action gate missing: ${fragment}`);
+
+  assert.match(PATCH_LIB, /function winget_auto_upgrade_ids[\s\S]*?if \(!winget_enabled\(\)\) return \[\];/);
+  assert.match(ACTION, /rollout_create', 'schedule_create', 'rollout_rollback', 'prule_save'/);
+  assert.match(ACTION, /\$to === 'running' && !patch_enabled\(\)/);
+  assert.match(CRON, /patch_agent_supports_action\(\$pdo, \$aid, 'action_patch_install'\)/);
+  assert.match(CRON, /patch_agent_supports_action\(\$pdo, \$aid, 'action_winget_install'\)/);
+});
+
+test('agent 1.16.0 is the explicit capability boundary for patch installation', () => {
+  for (const key of ['action_patch_install', 'action_winget_install', 'action_patch_reboot']) {
+    assert.match(CAPS, new RegExp(`'${key}'[^\\n]*'min_version' => '1\\.16\\.0'`));
+    assert.match(WORKER, new RegExp(`"${key}"`));
+  }
+  assert.match(CSPROJ, /<Version>1\.16\.0<\/Version>/);
+  assert.match(WIX, /AgentVersion = "1\.16\.0\.0"/);
+  assert.match(WORKER, /return "1\.16\.0";/, 'the assembly-version fallback moves with the release');
+});
+
+test('periodic scan cadence persists and controlled restart is bounded', () => {
+  assert.match(STATE, /public string PatchLastScanAtUtc \{ get; set; \} = "";/);
+  assert.match(STATE, /public string WingetLastScanAtUtc \{ get; set; \} = "";/);
+  assert.match(WORKER, /PeriodicScanDue\(_state\.PatchLastScanAtUtc/);
+  assert.match(WORKER, /PeriodicScanDue\(_state\.WingetLastScanAtUtc/);
+  assert.match(RUNNER, /Math\.Max\(30, Math\.Min\(900,/,
+    'restart warning is bounded from 30 seconds to 15 minutes');
+  assert.match(RUNNER, /var result = RunShell\("shutdown\.exe"/,
+    'restart success means shutdown.exe accepted the controlled restart request');
+  assert.match(CRON, /reboot_scan_job_id/);
+  assert.match(CRON, /computer did not return after controlled restart/);
+  assert.match(CRON, /post-restart patch scan failed/);
+});
+
+test('recurring templates are default-off, idempotent, tenant-scoped, and expand to ordinary runs', () => {
+  assert.match(MIGRATION, /CREATE TABLE IF NOT EXISTS patch_rollout_schedules/);
+  assert.match(MIGRATION, /is_enabled\s+TINYINT\(1\) NOT NULL DEFAULT 0/);
+  assert.match(MIGRATION, /enabled_at\s+DATETIME NULL/);
+  assert.match(MIGRATION, /UNIQUE KEY uq_prollout_schedule_slot \(schedule_id, scheduled_for\)/);
+  assert.match(SCHEDULE, /function patch_schedule_due_slot\(array \$schedule, int \$nowTs\): \?string/);
+  assert.match(CRON, /SELECT \* FROM patch_rollout_schedules[\s\S]*FOR UPDATE/);
+  assert.match(CRON, /INSERT INTO patch_rollouts[\s\S]*'running'/);
+  assert.match(ACTION, /VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,0,\?\)/,
+    'new recurring templates are forced off at insert');
+  assert.match(ACTION, /enabled_at=CASE WHEN \?=1 THEN UTC_TIMESTAMP\(\) ELSE NULL END/,
+    'enabling a schedule establishes a boundary so an old slot cannot run immediately');
+  assert.match(DATA, /'schedules'=> \$schedules/);
+  assert.match(UI, /Recurring plan saved off/);
+});
+
+test('the pure recurring-schedule decision suite passes', (t) => {
+  try {
+    const out = execFileSync('php', ['portal/tests/patch_schedule_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.match(out, /PATCH SCHEDULE TESTS PASSED/);
+  } catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'EPERM' || /Access is denied/i.test(String(e.message || ''))) && process.env.GITHUB_ACTIONS !== 'true') {
+      t.skip('php CLI unavailable in the local sandbox'); return;
+    }
+    throw e;
+  }
+});

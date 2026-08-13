@@ -91,6 +91,26 @@ foreach (patch_rollouts_list() as $ro) {
     ];
 }
 
+$schedules = [];
+foreach (patch_rollout_schedules_list() as $schedule) {
+    $sid = $schedule['scope_id'] !== null ? (int)$schedule['scope_id'] : null;
+    $schedules[] = [
+        'id'                => (int)$schedule['id'],
+        'name'              => (string)$schedule['name'],
+        'scope_label'       => $label((string)$schedule['scope_type'], $sid),
+        'recurrence'        => (string)$schedule['recurrence'],
+        'at_time'           => substr((string)$schedule['at_time'], 0, 5),
+        'dow'               => $schedule['dow'] !== null ? (int)$schedule['dow'] : null,
+        'dom'               => $schedule['dom'] !== null ? (int)$schedule['dom'] : null,
+        'is_enabled'        => (int)$schedule['is_enabled'],
+        'last_run_at'       => $schedule['last_run_at'],
+        'window'            => $schedule['window_id'] !== null ? ($wmap[(int)$schedule['window_id']] ?? ('#' . $schedule['window_id'])) : null,
+        'ring_order'        => json_decode((string)$schedule['ring_order'], true) ?: [],
+        'advance_after_min' => (int)$schedule['advance_after_min'],
+        'max_failure_pct'   => (float)$schedule['max_failure_pct'],
+    ];
+}
+
 // Patch policy rules (policies whose doc carries a patch_settings key).
 $rules = [];
 try {
@@ -120,6 +140,7 @@ json_out([
     'ok'       => true,
     'enabled'  => patch_enabled(),
     'rollouts' => $rollouts,
+    'schedules'=> $schedules,
     'rules'    => $rules,
     'defaults' => patch_default_settings(),
     'scopes'   => ['clients' => $clients, 'sites' => $sites, 'groups' => $groups, 'agents' => $agents],

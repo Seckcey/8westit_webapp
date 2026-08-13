@@ -102,6 +102,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                                 . ' tools=' . $counts['tool_invocations_expired']
                                 . ' patch_targets=' . $counts['patch_targets_failed']
                                 . ' patch_rollouts=' . $counts['patch_rollouts_halted']
+                                . ' patch_schedules=' . $counts['patch_schedules_disabled']
                         );
                     }
                 );

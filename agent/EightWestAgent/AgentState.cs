@@ -106,6 +106,14 @@ namespace EightWest.Agent
         public string LanLastScanAtUtc { get; set; } = "";
 
         /// <summary>
+        /// Last attempted Windows Update / winget periodic scan. Persisted so restarting the
+        /// service cannot cause an immediate duplicate scan and patch work stays on its configured
+        /// cadence. ISO-8601 round-trip strings, matching LanLastScanAtUtc.
+        /// </summary>
+        public string PatchLastScanAtUtc { get; set; } = "";
+        public string WingetLastScanAtUtc { get; set; } = "";
+
+        /// <summary>
         /// Governed host isolation (Phase 6.1c i2): the agent's UNDERSTANDING of the firewall
         /// state, persisted so a service restart or reboot mid-isolation resumes correctly (the
         /// rules themselves are machine state and survive on their own — spec §3.1).
@@ -187,6 +195,8 @@ namespace EightWest.Agent
             if (s.RustDeskUpdateAttemptAtUtc == null) s.RustDeskUpdateAttemptAtUtc = "";
             // Null-guard the LAN-scan marker (absent in pre-1.7.0 state.json).
             if (s.LanLastScanAtUtc == null) s.LanLastScanAtUtc = "";
+            if (s.PatchLastScanAtUtc == null) s.PatchLastScanAtUtc = "";
+            if (s.WingetLastScanAtUtc == null) s.WingetLastScanAtUtc = "";
             // Null-guard the isolation fields (absent in pre-1.11.0 state.json). A false/empty
             // set means "not isolated" — the safe direction: an upgraded agent never INVENTS an
             // isolation, and a genuinely-isolated endpoint's fields were written by 1.11.0+.

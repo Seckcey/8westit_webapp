@@ -2,12 +2,13 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently eight entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# FIXED, hardcoded allow-list (currently nine entries: the 4A.4 approval table, the 4A.8 ENUM widen that
 # adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
 # 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, the
 # Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
 # and composite uniques across the scoped tables, the Phase 7 T-6 per-tenant settings table, and the
-# automated MSP provisioning receipt table, and the per-user onboarding tutorial state table).
+# automated MSP provisioning receipt table, the per-user onboarding tutorial state table, and recurring
+# patch schedules plus their rollout/restart-verification linkage).
 # There is NO arbitrary-path, arbitrary-SQL, arbitrary-command,
 # database-name, or URL input anywhere: a caller may only name a pinned identifier, and every pinned value
 # (repository path, full-file SHA-256, executable-section SHA-256, git file mode, size cap, target table)
@@ -19,7 +20,7 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifiers are the eight pinned below. ───────────────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the nine pinned below. ────────────────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
 # `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the migration's
@@ -136,9 +137,20 @@ MPM_MODE_ONBOARDING_TUTORIAL="100644"
 MPM_MAX_BYTES_ONBOARDING_TUTORIAL="65536"
 MPM_TABLE_ONBOARDING_TUTORIAL="onboarding_tutorial_state"
 
+# Phase 3 recurring patching: one tenant-owned recurring-schedule table plus additive linkage on the
+# existing rollout and rollout-target tables. New schedules are inert (is_enabled=0), no rows are inserted,
+# and interrupted DDL can resume only when every already-present object matches the exact pinned shape.
+MPM_ID_PHASE3_PATCHING="phase3_recurring_patching"
+MPM_REPO_PATH_PHASE3_PATCHING="portal/db/migrations/2026-08-12_phase3_recurring_patch_plans.sql"
+MPM_FULL_SHA256_PHASE3_PATCHING="e152e81fec1898f6d1255939f63bf3a9c85faf902ab75cf0cb084db5bfa44837"
+MPM_EXEC_SHA256_PHASE3_PATCHING="243d5d1fe69f5c3b4c31663ad14e062ffa5f69b32dcc8b6d116914d3283f2f82"
+MPM_MODE_PHASE3_PATCHING="100644"
+MPM_MAX_BYTES_PHASE3_PATCHING="65536"
+MPM_TABLE_PHASE3_PATCHING="patch_rollout_schedules"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -171,6 +183,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
     path="$MPM_REPO_PATH_ONBOARDING_TUTORIAL"; full="$MPM_FULL_SHA256_ONBOARDING_TUTORIAL"; esha="$MPM_EXEC_SHA256_ONBOARDING_TUTORIAL"
     mode="$MPM_MODE_ONBOARDING_TUTORIAL"; cap="$MPM_MAX_BYTES_ONBOARDING_TUTORIAL"; table="$MPM_TABLE_ONBOARDING_TUTORIAL"
+  elif [[ "$id" == "$MPM_ID_PHASE3_PATCHING" ]]; then
+    path="$MPM_REPO_PATH_PHASE3_PATCHING"; full="$MPM_FULL_SHA256_PHASE3_PATCHING"; esha="$MPM_EXEC_SHA256_PHASE3_PATCHING"
+    mode="$MPM_MODE_PHASE3_PATCHING"; cap="$MPM_MAX_BYTES_PHASE3_PATCHING"; table="$MPM_TABLE_PHASE3_PATCHING"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -197,7 +212,7 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
@@ -206,6 +221,7 @@ mpm_migration_entry_ok() {
   base7t6="$(basename "$MPM_REPO_PATH_PHASE7_T6")"
   baseprov="$(basename "$MPM_REPO_PATH_TENANT_PROVISION")"
   baseonboard="$(basename "$MPM_REPO_PATH_ONBOARDING_TUTORIAL")"
+  basepatch="$(basename "$MPM_REPO_PATH_PHASE3_PATCHING")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -217,7 +233,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -234,6 +250,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_T6")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_T6"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_TENANT_PROVISION")" ]]; then printf '%s\n' "$MPM_ID_TENANT_PROVISION"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_ONBOARDING_TUTORIAL")" ]]; then printf '%s\n' "$MPM_ID_ONBOARDING_TUTORIAL"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE3_PATCHING")" ]]; then printf '%s\n' "$MPM_ID_PHASE3_PATCHING"; return 0; fi
   return 1
 }
 

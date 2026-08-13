@@ -47,6 +47,55 @@ try {
 $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $line): void {
         $tenantFailures = 0;
         $tenantId = tenant_require();
+
+        // Expand due recurring templates into ordinary rollout runs. Each schedule row is locked
+        // under the active-tenant lifecycle lock; the slot is re-evaluated under lock and the
+        // (schedule_id, scheduled_for) unique key makes overlapping cron ticks idempotent.
+        $schedSt = tenant_prepare($pdo,
+            'SELECT id FROM patch_rollout_schedules WHERE tenant_id=? AND is_enabled=1',
+            $tenantId
+        );
+        $schedSt->execute([$tenantId]);
+        foreach ($schedSt->fetchAll() as $candidateSchedule) {
+            try {
+                mp_active_tenant_write($pdo, $tenantId,
+                    static function (PDO $transactionPdo) use ($candidateSchedule, $tenantId, $nowTs): void {
+                        $lock = tenant_prepare($transactionPdo,
+                            'SELECT * FROM patch_rollout_schedules WHERE id=? AND tenant_id=? AND is_enabled=1 FOR UPDATE',
+                            $tenantId
+                        );
+                        $lock->execute([(int)$candidateSchedule['id'], $tenantId]);
+                        $schedule = $lock->fetch();
+                        if (!is_array($schedule)) return;
+                        $slot = patch_schedule_due_slot($schedule, $nowTs);
+                        if ($slot === null) return;
+
+                        $name = mb_substr((string)$schedule['name'] . ' — ' . substr($slot, 0, 10), 0, 128);
+                        $insert = tenant_prepare($transactionPdo,
+                            "INSERT INTO patch_rollouts
+                               (tenant_id,schedule_id,scheduled_for,name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
+                             VALUES (?,?,?,?,?,?,?,?,?,'running',?,?,?)",
+                            $tenantId
+                        );
+                        $insert->execute([
+                            $tenantId, (int)$schedule['id'], $slot, $name,
+                            (string)$schedule['scope_type'], $schedule['scope_id'], $schedule['window_id'],
+                            (string)$schedule['ring_order'], '', (int)$schedule['advance_after_min'],
+                            (float)$schedule['max_failure_pct'], $schedule['created_by'],
+                        ]);
+                        $claim = tenant_prepare($transactionPdo,
+                            'UPDATE patch_rollout_schedules SET last_run_at=? WHERE id=? AND tenant_id=?',
+                            $tenantId
+                        );
+                        $claim->execute([$slot, (int)$schedule['id'], $tenantId]);
+                        if ($claim->rowCount() !== 1) throw new RuntimeException('schedule claim failed');
+                        audit(null, null, 'patch_schedule_run', 'schedule#' . (int)$schedule['id'] . ' rollout#' . (int)$transactionPdo->lastInsertId());
+                    }
+                );
+            } catch (TenantLifecycleInvalid $e) { throw $e; }
+            catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
+        }
+
         $rolloutsSt = tenant_prepare($pdo, "SELECT * FROM patch_rollouts WHERE status='running' AND tenant_id = ?");
         $rolloutsSt->execute([$tenantId]);
         $rollouts = $rolloutsSt->fetchAll();
@@ -202,6 +251,16 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
             return;
         }
+        if ($kbs && !patch_agent_supports_action($pdo, $aid, 'action_patch_install')) {
+            $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='pending'")
+                ->execute(['Agent has not advertised safe Windows patch installation; update the Milepost agent first.', $tid]);
+            return;
+        }
+        if ($apps && !patch_agent_supports_action($pdo, $aid, 'action_winget_install')) {
+            $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='pending'")
+                ->execute(['Agent has not advertised safe app patch installation; update the Milepost agent first.', $tid]);
+            return;
+        }
         $kbPayload  = implode(',', $kbs);
         $appPayload = implode(',', $apps);
         $installJob = null; $wingetJob = null;
@@ -287,6 +346,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
         $ps       = patch_settings_for_agent($aid);
         $policy   = (string)($ps['reboot']['policy'] ?? 'if_required');
         $graceMin = max(0, (int)($ps['reboot']['grace_min'] ?? 60));
+        $prompt   = !empty($ps['reboot']['prompt_user']);
         $status   = patch_status($aid);
         $needBoot = $status && (int)$status['reboot_pending'] === 1 && in_array($policy, ['if_required', 'force'], true);
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
@@ -296,13 +356,64 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $graceOk     = $installDone === 0 || ($nowTs >= $installDone + $graceMin * 60);
             $canBoot     = ($policy === 'force') || rollout_in_window($pdo, $ro, $aid, $nowTs);
             if ($graceOk && $canBoot && rollout_online($pdo, $aid, $nowTs)) {
-                $rebootJob = mp_job_insert($pdo, $aid, null, 'restart', '');
+                if (!patch_agent_supports_action($pdo, $aid, 'action_patch_reboot')) {
+                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='installed'")
+                        ->execute(['Agent has not advertised controlled post-patch restart support; update the Milepost agent first.', $tid]);
+                    return;
+                }
+                $warningSeconds = $prompt ? 300 : 30;
+                $payload = json_encode([
+                    'warning_seconds' => $warningSeconds,
+                    'comment' => 'Milepost is restarting this computer to finish approved updates. Save your work now.',
+                ], JSON_UNESCAPED_SLASHES);
+                $rebootJob = mp_job_insert($pdo, $aid, null, 'restart', $payload);
                 $pdo->prepare("UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=? AND state='installed' AND (reboot_job_id IS NULL OR reboot_job_id=0)")
                     ->execute([$rebootJob, $tid]);
             }
             return;   // wait for grace / window / reboot to clear reboot_pending
         }
-        if ($needBoot && (int)$t['reboot_job_id'] !== 0) return;   // reboot issued; waiting for the box to come back
+        if ($needBoot && (int)$t['reboot_job_id'] !== 0) {
+            $reboot = rollout_job_state($pdo, (int)$t['reboot_job_id']);
+            if ($reboot === null) {
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='restart job missing' WHERE id=? AND state='installed'")->execute([$tid]);
+                return;
+            }
+            if (in_array($reboot['status'], ['error', 'expired'], true)) {
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='installed'")
+                    ->execute(['controlled restart ' . $reboot['status'], $tid]);
+                return;
+            }
+            if ($reboot['status'] !== 'done' || $reboot['done'] === null) return;
+
+            $warningSeconds = $prompt ? 300 : 30;
+            $returnAfter = $reboot['done'] + $warningSeconds + 60;
+            if ((int)($t['reboot_scan_job_id'] ?? 0) === 0) {
+                if (!rollout_agent_seen_after($pdo, $aid, $returnAfter)) {
+                    if ($nowTs >= $returnAfter + 30 * 60) {
+                        $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='computer did not return after controlled restart' WHERE id=? AND state='installed'")->execute([$tid]);
+                    }
+                    return;
+                }
+                $scanJob = mp_job_insert($pdo, $aid, null, 'patch_scan', '');
+                $pdo->prepare("UPDATE patch_rollout_targets SET reboot_scan_job_id=? WHERE id=? AND state='installed' AND (reboot_scan_job_id IS NULL OR reboot_scan_job_id=0)")
+                    ->execute([$scanJob, $tid]);
+                return;
+            }
+
+            $scan = rollout_job_state($pdo, (int)$t['reboot_scan_job_id']);
+            if ($scan === null || in_array($scan['status'], ['error', 'expired'], true)) {
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='post-restart patch scan failed' WHERE id=? AND state='installed'")->execute([$tid]);
+                return;
+            }
+            if ($scan['status'] !== 'done') return;
+            $postStatus = patch_status($aid);
+            if (!$postStatus || (int)$postStatus['reboot_pending'] === 1) {
+                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='restart is still pending after controlled restart' WHERE id=? AND state='installed'")->execute([$tid]);
+                return;
+            }
+            $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='installed'")->execute([$tid]);
+            return;
+        }
         $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='installed'")->execute([$tid]);
     }
 }
@@ -317,6 +428,26 @@ function rollout_job_times(PDO $pdo, int $jobId): ?array
     $p = !empty($r['picked_at'])   ? strtotime($r['picked_at']   . ' UTC') : null;
     $f = !empty($r['finished_at']) ? strtotime($r['finished_at'] . ' UTC') : null;
     return ['start' => $p ?? $f, 'done' => $f ?? $p];
+}
+
+/** Current job status plus completion epoch for bounded restart handling. */
+function rollout_job_state(PDO $pdo, int $jobId): ?array
+{
+    $st = $pdo->prepare('SELECT status, finished_at, picked_at FROM jobs WHERE id=?');
+    $st->execute([$jobId]);
+    $r = $st->fetch();
+    if (!$r) return null;
+    $done = !empty($r['finished_at']) ? strtotime($r['finished_at'] . ' UTC') : null;
+    return ['status' => (string)$r['status'], 'done' => $done];
+}
+
+/** The endpoint has checked in after the restart's warning/deadline elapsed. */
+function rollout_agent_seen_after(PDO $pdo, int $agentId, int $afterTs): bool
+{
+    $st = $pdo->prepare('SELECT last_seen_at FROM agents WHERE id=? AND tenant_id=? AND is_archived=0');
+    $st->execute([$agentId, tenant_require()]);
+    $seen = $st->fetchColumn();
+    return $seen !== false && $seen !== null && strtotime((string)$seen . ' UTC') > $afterTs;
 }
 
 /** Online if seen within 2.5× its heartbeat interval (mirrors render.php agent_is_online). */

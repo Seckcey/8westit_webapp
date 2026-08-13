@@ -129,6 +129,7 @@ function tenant_scoped_tables(): array
         'clients',
         'maintenance_windows',
         'onboarding_tutorial_state',
+        'patch_rollout_schedules',
         'patch_rollouts',
         'policies',
         'policy_assignments',
@@ -1114,6 +1115,7 @@ function mp_tenant_lifecycle_atomic(
             'tool_invocations_expired' => 0,
             'patch_targets_failed' => 0,
             'patch_rollouts_halted' => 0,
+            'patch_schedules_disabled' => 0,
         ];
         $houseClientId = 0;
 
@@ -1214,6 +1216,14 @@ function mp_tenant_lifecycle_atomic(
                 throw new TenantLifecycleInvalid('tenant patch-rollout shutdown failed');
             }
             $counts['patch_rollouts_halted'] = $patchRollouts->rowCount();
+
+            $patchSchedules = $pdo->prepare(
+                'UPDATE patch_rollout_schedules SET is_enabled=0 WHERE tenant_id=? AND is_enabled=1'
+            );
+            if (!$patchSchedules instanceof PDOStatement || $patchSchedules->execute([$tenantId]) !== true) {
+                throw new TenantLifecycleInvalid('tenant patch-schedule shutdown failed');
+            }
+            $counts['patch_schedules_disabled'] = $patchSchedules->rowCount();
 
             $jobs = $pdo->prepare(
                 "UPDATE jobs j

@@ -50,6 +50,7 @@ on:
           - phase7_t6_tenant_settings
           - tenant_provision_requests
           - onboarding_tutorial_state
+          - phase3_recurring_patching
         default: none
       migration_confirmation:
         description: "Exact phrase per selection: tenant_provision_requests → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding_tutorial_state → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION"

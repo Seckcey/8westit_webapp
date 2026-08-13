@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.8.0";
+            return "1.16.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -48,9 +48,9 @@ namespace EightWest.Agent
         private DateTime _lastSelfHealCheck = DateTime.MinValue;
 
         // --- Patch management (Phase 3) --- advertised by the heartbeat "patch" directive.
-        private DateTime _lastPatchScan = DateTime.MinValue;
         private bool _patchEnabled = false;
         private int _patchIntervalHours = 8;
+        private volatile bool _patchScanBusy = false;
 
         // --- Service monitoring (Phase 2.1) --- advertised by the "monitor_services" directive:
         // a policy-driven list of Windows service names the collector samples as svc_running 1/0.
@@ -66,9 +66,9 @@ namespace EightWest.Agent
         private UsbStorage.Directive _usbDirective = new UsbStorage.Directive();   // 6.2b (SENSING ONLY)
 
         // --- Third-party app patching (Phase 3, winget) --- advertised by the "winget" directive.
-        private DateTime _lastWingetScan = DateTime.MinValue;
         private bool _wingetEnabled = false;
         private int _wingetIntervalHours = 12;
+        private volatile bool _wingetScanBusy = false;
 
         // --- LAN discovery (Phase 5) --- advertised by the heartbeat "lan_scan" directive.
         // The last-run marker is persisted (AgentState.LanLastScanAtUtc), unlike the
@@ -370,7 +370,8 @@ namespace EightWest.Agent
                     // Real-time fallback maintenance: flush any results the WS path
                     // couldn't durably deliver, via the existing REST endpoint
                     // (idempotent by job_id). Safe whether WS is up or down.
-                    _rt?.DrainResultOutboxViaRest();
+                    if (_rt != null) _rt.DrainResultOutboxViaRest();
+                    else DrainResultOutboxViaRest();
 
                     // The portal may begin advertising the WS URL after enrollment
                     // (migration step 4). If so, start RT now without re-enrolling.
@@ -399,14 +400,14 @@ namespace EightWest.Agent
                     if ((DateTime.UtcNow - _lastInventory).TotalHours >= 6) SendInventory();
 
                     // Patch scan (Phase 3): when the portal advertises patch management, scan
-                    // Windows Update on startup + every configured interval and report. Runs
-                    // synchronously like inventory (infrequent; a few seconds to ~a minute).
-                    if (_patchEnabled && (DateTime.UtcNow - _lastPatchScan).TotalHours >= _patchIntervalHours)
-                        SendPatchScan();
+                    // Windows Update on startup + every configured interval and report. The
+                    // COM search can take minutes, so it runs off the heartbeat thread.
+                    if (_patchEnabled && PeriodicScanDue(_state.PatchLastScanAtUtc, _patchIntervalHours, DateTime.UtcNow))
+                        StartPatchScan();
 
                     // Third-party app scan (Phase 3, winget): same cadence model as the WU scan.
-                    if (_wingetEnabled && (DateTime.UtcNow - _lastWingetScan).TotalHours >= _wingetIntervalHours)
-                        SendWingetScan();
+                    if (_wingetEnabled && PeriodicScanDue(_state.WingetLastScanAtUtc, _wingetIntervalHours, DateTime.UtcNow))
+                        StartWingetScan();
 
                     // LAN discovery (Phase 5): same directive-gated cadence as the patch/winget
                     // scans, but a subnet sweep can take minutes — it runs on a BACKGROUND
@@ -542,7 +543,10 @@ namespace EightWest.Agent
             "rustdesk_remote_in",
             "service_monitoring",
             "patch_scan",
+            "action_patch_install",
+            "action_patch_reboot",
             "winget_scan",
+            "action_winget_install",
             "lan_scan",
             "self_update_signed",
             "realtime_ws",
@@ -712,6 +716,8 @@ namespace EightWest.Agent
                 if (type == "patch_scan" || type == "patch_install" || type == "patch_rollback")
                 {
                     if (id != 0) _state.MarkJobSeen(id);
+                    _state.PatchLastScanAtUtc = DateTime.UtcNow.ToString("o");
+                    SaveStateQuiet();
                     if (type == "patch_install" || type == "patch_rollback")
                     {
                         int jobId = id; string kb = payload; string ptype = type;
@@ -719,15 +725,10 @@ namespace EightWest.Agent
                         {
                             JobResult pr;
                             JobRunner.ExecGate.Wait();
-                            try { pr = new JobResult { Success = true, ExitCode = 0, Output = ptype == "patch_rollback" ? PatchManager.Rollback(kb) : PatchManager.Install(kb) }; }
+                            try { pr = ptype == "patch_rollback" ? PatchManager.Rollback(kb) : PatchManager.Install(kb); }
                             catch (Exception ex) { pr = new JobResult { Success = false, ExitCode = -1, Output = ptype + " error: " + ex.Message }; }
                             finally { JobRunner.ExecGate.Release(); }
-                            try
-                            {
-                                new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
-                                { ["job_id"] = jobId, ["status"] = pr.Success ? "done" : "error", ["exit_code"] = pr.ExitCode, ["output"] = pr.Output });
-                            }
-                            catch (Exception ex) { Log.Warn(ptype + " result report failed: " + ex.Message); }
+                            CompletePolledJob(jobId, pr, ptype);
                         })
                         { IsBackground = true, Name = "PatchOp" }.Start();
                         Log.Info($"{type} job {id} started (background thread).");
@@ -736,11 +737,10 @@ namespace EightWest.Agent
                     {
                         JobResult pr;
                         JobRunner.ExecGate.Wait();
-                        try { pr = new JobResult { Success = true, ExitCode = 0, Output = PatchManager.ScanAndReport() }; }
+                        try { pr = PatchManager.ScanAndReport(); }
                         catch (Exception ex) { pr = new JobResult { Success = false, ExitCode = -1, Output = "Scan error: " + ex.Message }; }
                         finally { JobRunner.ExecGate.Release(); }
-                        _api.Post("/api/jobs.php", new Dictionary<string, object>
-                        { ["job_id"] = id, ["status"] = pr.Success ? "done" : "error", ["exit_code"] = pr.ExitCode, ["output"] = pr.Output });
+                        CompletePolledJob(id, pr, type);
                     }
                     continue;
                 }
@@ -750,6 +750,8 @@ namespace EightWest.Agent
                 if (type == "winget_scan" || type == "winget_install")
                 {
                     if (id != 0) _state.MarkJobSeen(id);
+                    _state.WingetLastScanAtUtc = DateTime.UtcNow.ToString("o");
+                    SaveStateQuiet();
                     if (type == "winget_install")
                     {
                         int jobId = id; string ids = payload;
@@ -757,15 +759,10 @@ namespace EightWest.Agent
                         {
                             JobResult wr;
                             JobRunner.ExecGate.Wait();
-                            try { wr = new JobResult { Success = true, ExitCode = 0, Output = WingetManager.Install(ids) }; }
+                            try { wr = WingetManager.Install(ids); }
                             catch (Exception ex) { wr = new JobResult { Success = false, ExitCode = -1, Output = "winget install error: " + ex.Message }; }
                             finally { JobRunner.ExecGate.Release(); }
-                            try
-                            {
-                                new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
-                                { ["job_id"] = jobId, ["status"] = wr.Success ? "done" : "error", ["exit_code"] = wr.ExitCode, ["output"] = wr.Output });
-                            }
-                            catch (Exception ex) { Log.Warn("winget_install result report failed: " + ex.Message); }
+                            CompletePolledJob(jobId, wr, "winget_install");
                         })
                         { IsBackground = true, Name = "WingetInstall" }.Start();
                         Log.Info($"winget_install job {id} started (background thread).");
@@ -774,11 +771,10 @@ namespace EightWest.Agent
                     {
                         JobResult wr;
                         JobRunner.ExecGate.Wait();
-                        try { wr = new JobResult { Success = true, ExitCode = 0, Output = WingetManager.ScanAndReport() }; }
+                        try { wr = WingetManager.ScanAndReport(); }
                         catch (Exception ex) { wr = new JobResult { Success = false, ExitCode = -1, Output = "winget scan error: " + ex.Message }; }
                         finally { JobRunner.ExecGate.Release(); }
-                        _api.Post("/api/jobs.php", new Dictionary<string, object>
-                        { ["job_id"] = id, ["status"] = wr.Success ? "done" : "error", ["exit_code"] = wr.ExitCode, ["output"] = wr.Output });
+                        CompletePolledJob(id, wr, type);
                     }
                     continue;
                 }
@@ -1293,26 +1289,98 @@ namespace EightWest.Agent
             catch (Exception ex) { Log.Warn("Inventory upload failed: " + ex.Message); }
         }
 
-        private void SendPatchScan()
+        private void StartPatchScan()
         {
-            try
+            if (_patchScanBusy) return;
+            _patchScanBusy = true;
+            _state.PatchLastScanAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();
+            new Thread(() =>
             {
-                PatchManager.ScanAndReport();
-                _lastPatchScan = DateTime.UtcNow;
-                Log.Info("Patch scan reported.");
-            }
-            catch (Exception ex) { Log.Warn("Patch scan/report failed: " + ex.Message); }
+                JobRunner.ExecGate.Wait();
+                try
+                {
+                    var result = PatchManager.ScanAndReport();
+                    if (result.Success) Log.Info(result.Output);
+                    else Log.Warn(result.Output);
+                }
+                catch (Exception ex) { Log.Warn("Patch scan/report failed: " + ex.Message); }
+                finally { JobRunner.ExecGate.Release(); _patchScanBusy = false; }
+            }) { IsBackground = true, Name = "PatchScan" }.Start();
         }
 
-        private void SendWingetScan()
+        private void StartWingetScan()
+        {
+            if (_wingetScanBusy) return;
+            _wingetScanBusy = true;
+            _state.WingetLastScanAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();
+            new Thread(() =>
+            {
+                JobRunner.ExecGate.Wait();
+                try
+                {
+                    var result = WingetManager.ScanAndReport();
+                    if (result.Success) Log.Info(result.Output);
+                    else Log.Warn(result.Output);
+                }
+                catch (Exception ex) { Log.Warn("winget scan/report failed: " + ex.Message); }
+                finally { JobRunner.ExecGate.Release(); _wingetScanBusy = false; }
+            }) { IsBackground = true, Name = "WingetScan" }.Start();
+        }
+
+        private void CompletePolledJob(int jobId, JobResult result, string operation)
+        {
+            var pending = new PendingResult
+            {
+                JobId = jobId,
+                Status = result.Success ? "done" : "error",
+                ExitCode = result.ExitCode,
+                Output = result.Output ?? "",
+                ProducedTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            };
+            _state.EnqueueResult(pending);
+            if (TryWriteResultViaRest(pending)) _state.RemoveResult(jobId);
+            else Log.Warn(operation + " result is saved locally and will be retried.");
+        }
+
+        private bool TryWriteResultViaRest(PendingResult result)
         {
             try
             {
-                WingetManager.ScanAndReport();
-                _lastWingetScan = DateTime.UtcNow;
-                Log.Info("winget scan reported.");
+                new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
+                {
+                    ["job_id"] = result.JobId,
+                    ["status"] = result.Status,
+                    ["exit_code"] = result.ExitCode,
+                    ["output"] = result.Output ?? "",
+                });
+                return true;
             }
-            catch (Exception ex) { Log.Warn("winget scan/report failed: " + ex.Message); }
+            catch (ApiException ex)
+            {
+                if (ex.StatusCode >= 400 && ex.StatusCode < 500 && ex.StatusCode != 401) return true;
+                Log.Warn("REST job result delivery failed: " + ex.Message);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("REST job result delivery failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        private void DrainResultOutboxViaRest()
+        {
+            foreach (var result in _state.SnapshotOutbox())
+                if (TryWriteResultViaRest(result)) _state.RemoveResult(result.JobId);
+        }
+
+        public static bool PeriodicScanDue(string lastAtUtc, int intervalHours, DateTime nowUtc)
+        {
+            if (!DateTime.TryParse(lastAtUtc, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var last)) return true;
+            return (nowUtc.ToUniversalTime() - last.ToUniversalTime()).TotalHours >= Math.Max(1, intervalHours);
         }
 
         /// <summary>True when the periodic LAN scan is due (absent/unparseable marker =&gt; due now).</summary>

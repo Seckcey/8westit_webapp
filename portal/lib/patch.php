@@ -11,6 +11,8 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-SR: fleet-wide patch reads must be tenant-scoped
 require_once __DIR__ . '/policy.php';   // effective_policy_for_agent() for patch_settings (2b)
 require_once __DIR__ . '/winget.php';   // winget_status() for the rollout's winget track (one-way dep)
+require_once __DIR__ . '/capabilities.php';
+require_once __DIR__ . '/patch_schedule.php';
 
 function patch_enabled(): bool
 {
@@ -261,6 +263,7 @@ function patch_auto_approve_kbs(int $agentId): array
  */
 function winget_auto_upgrade_ids(int $agentId): array
 {
+    if (!winget_enabled()) return [];
     $w = patch_settings_for_agent($agentId)['winget'] ?? [];
     if (empty($w['auto_upgrade'])) return [];
     $st = winget_status($agentId);
@@ -281,6 +284,15 @@ function winget_auto_upgrade_ids(int $agentId): array
     return $ids;
 }
 
+/** Tenant-bounded capability check used before any automated patch action is minted. */
+function patch_agent_supports_action(PDO $pdo, int $agentId, string $capability): bool
+{
+    $st = $pdo->prepare('SELECT capabilities_json FROM agents WHERE id=? AND tenant_id=? AND is_archived=0');
+    $st->execute([$agentId, tenant_require()]);
+    $row = $st->fetch();
+    return is_array($row) && mp_agent_has_capability($row, $capability);
+}
+
 /* ── Rollout reads (used by the UI + cron) ─────────────────────────────────────────────────────── */
 
 function patch_rollouts_list(): array
@@ -289,6 +301,19 @@ function patch_rollouts_list(): array
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no rollouts"
     catch (Throwable $e) { return []; }
 }
+
+/** Recurring patch-plan templates for the bound tenant. Pre-migration tolerant for the UI. */
+function patch_rollout_schedules_list(): array
+{
+    try {
+        return tenant_query(db(),
+            'SELECT * FROM patch_rollout_schedules WHERE tenant_id=? ORDER BY name,id',
+            [tenant_require()]
+        )->fetchAll();
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { return []; }
+}
+
 
 function patch_rollout_get(int $id): ?array
 {

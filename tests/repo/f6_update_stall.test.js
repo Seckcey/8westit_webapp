@@ -76,5 +76,5 @@ test('the portal makes the stall an operator-visible WARNING that auto-resolves'
 });
 
 test('the version pin moved with the release', () => {
-  assert.match(CSPROJ, /<Version>1\.15\.0<\/Version>/, 'agent 1.15.0 (moved 1.13.2 -> 1.14.0 with the F6 slice -> 1.15.0 with the 6.2b slice, deliberately)');
+  assert.match(CSPROJ, /<Version>1\.16\.0<\/Version>/, 'agent 1.16.0 (truthful automated patch actions)');
 });

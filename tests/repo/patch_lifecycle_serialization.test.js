@@ -56,15 +56,15 @@ test('rollout and target transitions cannot overwrite lifecycle terminal states'
   assert.match(TICK, /SELECT \* FROM patch_rollout_targets WHERE rollout_id=\? AND ring=\? FOR UPDATE/,
     'target stepping must use current locked rows, not the initial snapshot');
 
-  assert.equal((TARGET.match(/UPDATE patch_rollout_targets/g) || []).length, 10,
-    'the reviewed target step has ten target-state writes');
-  assert.equal((TARGET.match(/WHERE id=\? AND state=/g) || []).length, 10,
+  assert.equal((TARGET.match(/UPDATE patch_rollout_targets/g) || []).length, 20,
+    'the reviewed target step has twenty guarded target writes after bounded restart verification');
+  assert.equal((TARGET.match(/WHERE id=\? AND state=/g) || []).length, 20,
     'every target write must require the exact predecessor state');
   assert.match(TARGET, /reboot_job_id IS NULL OR reboot_job_id=0/,
     'a stale installed row cannot mint a second reboot association');
 });
 
-test('create, status, delete, and rollback actions all use the active-tenant transaction', () => {
+test('rollout and recurring schedule actions all use the active-tenant transaction', () => {
   assert.match(ACTIONS, /\$activeTenantWrite\s*=\s*static function[\s\S]*mp_active_tenant_write\(\$pdo, tenant_require\(\), \$write\)/,
     'the page must delegate rollout mutations to the central lifecycle lock');
   assert.match(ACTIONS, /catch \(TenantLifecycleInvalid \$e\)[\s\S]*json_err\('Not accepted', 409\)/,
@@ -74,7 +74,10 @@ test('create, status, delete, and rollback actions all use the active-tenant tra
 
   for (const [name, next] of [
     ['rollout_create', 'rollout_status'],
-    ['rollout_status', 'rollout_delete'],
+    ['rollout_status', 'schedule_create'],
+    ['schedule_create', 'schedule_toggle'],
+    ['schedule_toggle', 'schedule_delete'],
+    ['schedule_delete', 'rollout_delete'],
     ['rollout_delete', 'rollout_rollback'],
     ['rollout_rollback', 'prule_save'],
   ]) {
@@ -91,11 +94,17 @@ test('actions recheck mutable authority and state only after taking the lifecycl
   assert.ok(create.indexOf('INSERT INTO patch_rollouts', createLock) > createLock,
     'a rollout can only be created after the active lock');
 
-  const status = actionBlock(ACTIONS, 'rollout_status', 'rollout_delete');
+  const status = actionBlock(ACTIONS, 'rollout_status', 'schedule_create');
   assert.match(status, /SELECT status FROM patch_rollouts WHERE id=\? AND tenant_id=\? FOR UPDATE/,
     'status actions must lock and re-read current state');
   assert.match(status, /UPDATE patch_rollouts SET status=\? WHERE id=\? AND tenant_id=\? AND status=\?/,
     'restart/pause/halt must retain a compare-and-set state predicate');
+
+  const toggle = actionBlock(ACTIONS, 'schedule_toggle', 'schedule_delete');
+  assert.match(toggle, /SELECT is_enabled FROM patch_rollout_schedules WHERE id=\? AND tenant_id=\? FOR UPDATE/,
+    'schedule toggles must lock and re-read the tenant-owned schedule');
+  assert.match(toggle, /UPDATE patch_rollout_schedules[\s\S]*SET is_enabled=\?, enabled_at=CASE WHEN \?=1 THEN UTC_TIMESTAMP\(\) ELSE NULL END[\s\S]*WHERE id=\? AND tenant_id=\?/,
+    'schedule toggles must retain the tenant predicate and establish a no-catch-up activation boundary');
 
   const rollback = actionBlock(ACTIONS, 'rollout_rollback', 'prule_save');
   assert.match(rollback, /SELECT current_ring FROM patch_rollouts WHERE id=\? AND tenant_id=\? FOR UPDATE/,
