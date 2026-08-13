@@ -1,10 +1,12 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
 **Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented;
-the protected migration and default-off portal runtime are deployed at
-`6b239f440a9f81ad795c23b0cdec1a017e8e40bd`. The production credential master key is configured, and
-agent 1.17.0 is production-signed and preserved outside the served installer path. No SNMP feature
-activation, live SNMP packet, topology/metric/alert collection, pilot, or 1.17.0 agent rollout has occurred.**
+the protected migration and default-off portal runtime are deployed. The production credential master key
+is configured. Signed agent 1.17.0 is published through the immutable installer path and the exact-version
+canary interlock is deployed at `b4b0b33efd739edcc604ee792e7eb7e044172312`. RPM-DC1 (agent 10) is the
+only 1.17.0 canary: it upgraded, reconnected, consumed its one-shot target, and advertises
+`snmp_collector`. Discovery, polling, and v2c remain off; no SNMP credential/profile/assignment, live SNMP
+packet, or topology/metric/alert collection has occurred.**
 
 ## Outcome
 
@@ -101,8 +103,8 @@ system identity and persists neither the credential envelope nor its decrypted m
 
 ## Still required before any approved pilot or monitoring rollout
 
-- activate the signed 1.17.0 artifacts through the immutable installer path only after the targeted-update
-  resolver requires an endpoint's stored canary target to match the exact published version;
+- provision the approved RPM SNMPv3 credential/profile/collector through the protected, disabled-by-default
+  owner path; then separately activate one `/32` discovery run while polling and v2c remain off;
 - pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
 - reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
 - separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
@@ -118,9 +120,11 @@ system identity and persists neither the credential envelope nor its decrypted m
   `/srv/8west/apps/milepost/deploy-state/agent-releases/1.17.0-4e1067680e6b205f8e89ea4d57a19c3cccb553b3`.
   Post-upload SHA-256 verification recorded `0a84be8421f144a4d68ffaf5eff2d09483bbd8cf1bbcccb75af0f86a89e15d4d`
   for lite and `033530ad20761212a093228ce8fb88fa06445edc7c0d08a9937f3d2e5789eb4a` for full.
-- The served updater remains pinned to signed 1.16.1 with `fleet_wide=false`. Three offline RPM endpoints
-  retain older 1.16.0 one-shot targets, so 1.17.0 must not replace the live artifacts until exact-version
-  canary authorization is deployed. This is a rollout interlock, not SNMP activation approval.
+- PR #328 deployed the exact-version canary interlock, then the verified 1.17.0 templates/evidence replaced
+  the served 1.16.1 release with `.bak-1.16.1` rollback copies. `fleet_wide=false`; the three offline RPM
+  endpoints' older 1.16.0 targets cannot authorize 1.17.0. Only RPM-DC1 was set to 1.17.0, and it reconnected
+  on that version with the target cleared and `snmp_collector` advertised. This is agent compatibility
+  evidence, not SNMP activation or live-hardware acceptance.
 
 ## Release gates
 
