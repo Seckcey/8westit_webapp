@@ -1,8 +1,9 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
-**Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented.
-No migration application, feature activation, live SNMP packet, topology/metric/alert collection,
-deployment, signing, pilot, or agent rollout is authorized or performed by this slice.**
+**Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented;
+the protected migration and default-off portal runtime are deployed at
+`6b239f440a9f81ad795c23b0cdec1a017e8e40bd`. No feature activation, credential-key provisioning,
+live SNMP packet, topology/metric/alert collection, signing, pilot, or agent rollout has occurred.**
 
 ## Outcome
 
@@ -99,7 +100,6 @@ system identity and persists neither the credential envelope nor its decrypted m
 
 ## Still required before any approved pilot or monitoring rollout
 
-- merge and apply the protected migration through its audited workflow with backup evidence;
 - provision a dedicated production credential master key without exposing it in source or logs;
 - separately sign and publish agent 1.17.0 through the approved release workflow;
 - pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
@@ -117,3 +117,13 @@ The migration artifact is not permission to apply it. Before any production appl
 5. ship and sign the collector agent separately;
 6. pilot with an approved client/site and representative SNMPv3 equipment;
 7. keep discovery, polling, and v2c off until their separate owner approvals.
+
+Gates 1–4 completed on 2026-08-13. Push CI `31673601525` passed; protected plan-only audit
+`31674531262` verified the pinned package and exact live baseline without a database connection; protected
+deploy `31674682480` created and verified logical backup
+`milepost-dbbackup-20260813T064036Z-6b239f440a9f81ad795c23b0cdec1a017e8e40bd.sql`
+(41,619,297 bytes; SHA-256 `f3aa22eda722619d3dca761a38f0dc7cf83e64fc7be3271a572080db064d462f`),
+applied the six-table migration, verified every table exact and empty, and deployed eight portal files with
+zero deletions. Independent post-deploy checks confirmed `schema_ok=true`, zero rows in all six tables,
+no `network_snmp` production config block or credential key, all three gates false, login HTTP 200, and
+unauthenticated POSTs to heartbeat/collector/report refused with HTTP 401. Gates 5–7 remain open.
