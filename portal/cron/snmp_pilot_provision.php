@@ -5,6 +5,9 @@
  * Dry run performs bounded reads only. Apply requires the exact confirmation phrase plus a real TTY;
  * it reads the same password twice with terminal echo disabled and never accepts secret material in
  * argv or environment variables.
+ *
+ * This is never scheduled. The owner invokes the deployed copy interactively at
+ * /srv/8west/apps/milepost/current/cron/snmp_pilot_provision.php with `sudo php` and an SSH TTY.
  */
 declare(strict_types=1);
 
