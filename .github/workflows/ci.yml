@@ -444,6 +444,15 @@ jobs:
           set -euo pipefail
           php portal/tests/lan_discovery_test.php
 
+      # Phase 7.3 SNMP foundation: strict default-off gates, private-CIDR budgets, credential
+      # metadata and AES-GCM context binding, and durable device identity. Pure only: no config.php,
+      # database, credentials, SNMP packets, DNS, or other network access.
+      - name: Run SNMP foundation tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/snmp_foundation_test.php
+
       # LAN push deployment: credential envelope encryption (fail-closed on tamper/rotation), the
       # client-match guard on stored credentials, payload build/validation, and node deployability.
       - name: Run LAN push deployment tests (PHP, DB-free)
@@ -509,6 +518,7 @@ jobs:
           php portal/tests/tenancy_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
+          php tools/deploy/tests/snmp_foundation_migration_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
