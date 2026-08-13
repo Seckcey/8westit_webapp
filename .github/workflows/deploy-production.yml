@@ -51,9 +51,10 @@ on:
           - tenant_provision_requests
           - onboarding_tutorial_state
           - phase3_recurring_patching
+          - phase7_3_snmp_foundation
         default: none
       migration_confirmation:
-        description: "Exact phrase per selection: tenant_provision_requests → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding_tutorial_state → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION"
+        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION"
         required: false
         type: string
       migration_server_tooling_confirmation:

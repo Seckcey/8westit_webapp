@@ -354,12 +354,18 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the automatic tenant-provisioning migration must be a fixed selection');
   assert.ok(/-\s*phase3_recurring_patching/.test(wf),
     'the recurring-patching migration must be a fixed selection');
+  assert.ok(/-\s*phase7_3_snmp_foundation/.test(wf),
+    'the SNMP foundation migration must be a fixed selection');
   // Each migration is gated by its OWN phrase in confirm_migration.sh; the workflow must name the
   // new selection's exact phrase and keep it distinct from the portal deploy phrase.
   assert.ok(/APPLY MILEPOST TENANT PROVISIONING MIGRATION/.test(wf),
     'tenant provisioning migration must require its distinct phrase');
   assert.match(read('tools/deploy/confirm_migration.sh'), /SYNCED MILEPOST RECURRING PATCHING TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'recurring patching must require a target-SHA-bound server-tool sync attestation');
+  assert.match(read('tools/deploy/confirm_migration.sh'), /SYNCED MILEPOST SNMP FOUNDATION TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'SNMP foundation must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION/.test(wf),
+    'SNMP foundation migration must name its distinct phrase');
   assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
   // Delegated entirely to the dedicated, pinned migration tooling.
   assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),

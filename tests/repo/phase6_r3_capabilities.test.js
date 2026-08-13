@@ -50,13 +50,16 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 19 rows, the planned 6.1 sensor, exactly 9 recorded minimums', () => {
+test('the registry is the closed universe: 20 rows, planned zero-support rows, exactly 9 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
-  assert.equal(rows.length, 19, `registry must hold exactly 19 capability rows (found ${rows.length})`);
+  // Phase 7.3 foundation adds the deliberately unadvertised snmp_collector row (19 -> 20).
+  assert.equal(rows.length, 20, `registry must hold exactly 20 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
+  assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3, planned\)'[^\n]*'min_version' => null/,
+    'the planned SNMP collector must remain a zero-support row with no invented minimum');
   assert.match(LIB, /'sensor_rw_canary' => \['label' => '[^']*\(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => '1\.12\.0'\]/,
     'the 6.1b canary row records its 1.12.0 minimum (moved null -> 1.12.0 DELIBERATELY in the b2 PR)');
   // 6.1c: the governed-isolation capability ships in the registry (count moved 13 -> 14 in i1);

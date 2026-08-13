@@ -43,6 +43,9 @@ function mp_capabilities_registry(): array
         'action_winget_install' => ['label' => 'App patching install (winget)', 'platforms' => ['windows'],     'min_version' => '1.16.0'],
         // 1.7.0 = api/heartbeat.php documents "1.7.0+ agents" for the lan_scan directive.
         'lan_scan'           => ['label' => 'LAN discovery (5.x)',           'platforms' => ['windows'],        'min_version' => '1.7.0'],
+        // Phase 7.3 foundation reserves the honest zero-support row. No agent advertises this key
+        // until a signed collector implementation exists; null means no minimum has been recorded.
+        'snmp_collector'     => ['label' => 'SNMP network collector (7.3, planned)', 'platforms' => ['windows'], 'min_version' => null],
         'self_update_signed' => ['label' => 'Signed self-update (1.3)',      'platforms' => ['windows'],        'min_version' => null],
         'realtime_ws'        => ['label' => 'Real-time channel',             'platforms' => ['windows'],        'min_version' => null],
         // 1.10.0 = the first agent build shipping the 6.1a sampler (Worker.AdvertisedCapabilities

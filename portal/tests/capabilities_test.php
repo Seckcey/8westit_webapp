@@ -19,6 +19,9 @@ function check(bool $cond, string $name): void {
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
 check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exists (zero-support honesty)');
+check(isset($reg['snmp_collector']) && $reg['snmp_collector']['min_version'] === null
+      && $reg['snmp_collector']['platforms'] === ['windows'],
+      'A2b the planned SNMP collector row exists with honest zero-support metadata');
 check($reg['rustdesk_remote_in']['min_version'] === '1.6.0', 'A3 rustdesk min matches rustdesk_agent_min_version()');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
@@ -96,6 +99,8 @@ check($snap['agents_total'] === 4 && $snap['agents_reporting'] === 3, 'E1 fleet 
 check($r['lan_scan']['advertised'] === 1, 'E2 lan_scan advertised by exactly the 1.9.0 device');
 check($r['lan_scan']['not_reported'] === 1, 'E3 lan_scan not_reported counts the NULL-set windows device');
 check($r['lan_scan']['below_min'] === 1, 'E4 the 1.5.0 device is below lan_scan\'s 1.7.0 minimum');
+check($r['snmp_collector']['advertised'] === 0 && $r['snmp_collector']['below_min'] === 0,
+      'E4b SNMP collector remains an honest zero-support row with no invented minimum');
 check($r['rustdesk_remote_in']['below_min'] === 1, 'E5 the 1.5.0 device is below rustdesk\'s 1.6.0 minimum');
 check($r['sensor_script_signals']['advertised'] === 0 && $r['sensor_script_signals']['not_reported'] === 1
       && $r['sensor_script_signals']['below_min'] === 0,

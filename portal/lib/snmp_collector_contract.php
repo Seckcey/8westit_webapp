@@ -1,0 +1,364 @@
+<?php
+/**
+ * Milepost Phase 7.3 collector assignment and lease contract.
+ *
+ * This is a server-only coordination boundary. It does not expose an HTTP endpoint, decrypt or
+ * return an SNMP secret, open a socket, create a scan run, or add agent polling. A later signed
+ * agent release may call these functions only after bearer authentication has produced the exact
+ * agents.id passed here. Tenant/client/site identifiers are derived from that row, never trusted
+ * from a request.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/snmp_foundation.php';
+require_once __DIR__ . '/tenancy.php';
+require_once __DIR__ . '/capabilities.php';
+
+const MP_SNMP_COLLECTOR_CAPABILITY = 'snmp_collector';
+
+/** @return array{discovery_enabled:bool,polling_enabled:bool,allow_v2c:bool,max_profile_hosts:int,collector_lease_sec:int,collector_stale_after_sec:int} */
+function snmp_collector_settings(?array $raw = null): array
+{
+    return snmp_foundation_settings($raw);
+}
+
+function snmp_collector_now(?DateTimeImmutable $now = null): DateTimeImmutable
+{
+    return ($now ?? new DateTimeImmutable('now', new DateTimeZone('UTC')))
+        ->setTimezone(new DateTimeZone('UTC'));
+}
+
+function snmp_collector_db_time(DateTimeImmutable $time): string
+{
+    return $time->format('Y-m-d H:i:s');
+}
+
+/** 32 random bytes, base64url without padding (43 ASCII characters). */
+function snmp_collector_token_issue(): string
+{
+    return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+}
+
+function snmp_collector_token_valid(string $token): bool
+{
+    return preg_match('/^[A-Za-z0-9_-]{43}$/D', $token) === 1;
+}
+
+/** Primary wins; then lower configured priority; then lower immutable agent id. */
+function snmp_collector_candidate_compare(array $a, array $b): int
+{
+    $ar = (($a['collector_role'] ?? '') === 'primary') ? 0 : 1;
+    $br = (($b['collector_role'] ?? '') === 'primary') ? 0 : 1;
+    return ($ar <=> $br)
+        ?: ((int)($a['priority_rank'] ?? PHP_INT_MAX) <=> (int)($b['priority_rank'] ?? PHP_INT_MAX))
+        ?: ((int)($a['agent_id'] ?? PHP_INT_MAX) <=> (int)($b['agent_id'] ?? PHP_INT_MAX));
+}
+
+/**
+ * @param list<array<string,mixed>> $rows
+ * @return list<array<string,mixed>> fresh Windows agents that explicitly advertised the capability
+ */
+function snmp_collector_eligible_candidates(array $rows, DateTimeImmutable $freshAfter): array
+{
+    $out = [];
+    foreach ($rows as $row) {
+        $seen = (string)($row['last_seen_at'] ?? '');
+        if ($seen === '' || $seen < snmp_collector_db_time($freshAfter)) continue;
+        if ((int)($row['is_archived'] ?? 1) !== 0) continue;
+        if (mp_agent_platform($row) !== 'windows') continue;
+        if (!mp_agent_has_capability($row, MP_SNMP_COLLECTOR_CAPABILITY)) continue;
+        $out[] = $row;
+    }
+    usort($out, 'snmp_collector_candidate_compare');
+    return $out;
+}
+
+/** @return array<string,mixed> exact authenticated agent ownership context, locked for the lease transaction */
+function snmp_collector_agent_context(PDO $pdo, int $authenticatedAgentId, bool $requireActiveTenant = true): array
+{
+    if ($authenticatedAgentId <= 0) throw new InvalidArgumentException('invalid authenticated agent');
+    /* Resolve tentatively, then take the same tenant-first lock order as lifecycle transitions and
+       re-read the agent under that owner. A concurrent reclaim can only win before this lock (and the
+       re-read refuses) or after this transaction commits; it cannot cross the lease write. */
+    $resolve=$pdo->prepare('SELECT tenant_id FROM agents WHERE id = ?');
+    $resolve->execute([$authenticatedAgentId]);
+    $tenantId=(int)($resolve->fetchColumn() ?: 0);
+    if ($tenantId<=0) throw new RuntimeException('collector agent is unavailable');
+    $tenant=$pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+    $tenant->execute([$tenantId]);
+    $tenantStatus=(string)($tenant->fetchColumn() ?: '');
+    if ($tenantStatus==='' || ($requireActiveTenant && $tenantStatus!=='active')) {
+        throw new RuntimeException('collector tenant is not active');
+    }
+    $st=$pdo->prepare(
+        'SELECT id, tenant_id, client_id, site_id, is_archived, os_name, last_seen_at, capabilities_json
+           FROM agents WHERE id = ? AND tenant_id = ? FOR UPDATE'
+    );
+    $st->execute([$authenticatedAgentId,$tenantId]); $row=$st->fetch();
+    if (!is_array($row) || (int)($row['is_archived'] ?? 1) !== 0
+        || (int)($row['tenant_id'] ?? 0) <= 0 || (int)($row['client_id'] ?? 0) <= 0) {
+        throw new RuntimeException('collector agent is unavailable');
+    }
+    $row['tenant_status']=$tenantStatus;
+    return $row;
+}
+
+/** @return list<array<string,mixed>> */
+function snmp_collector_profile_candidates(PDO $pdo, int $tenantId, int $profileId): array
+{
+    $st = tenant_prepare($pdo,
+        "SELECT nc.agent_id, nc.collector_role, nc.priority_rank,
+                a.is_archived, a.os_name, a.last_seen_at, a.capabilities_json
+           FROM network_collectors nc
+           JOIN agents a ON a.id = nc.agent_id AND a.tenant_id = ?
+          WHERE nc.tenant_id = ? AND nc.profile_id = ? AND nc.is_enabled = 1
+          ORDER BY nc.agent_id
+          FOR UPDATE",
+        $tenantId
+    );
+    $st->execute([$tenantId, $tenantId, $profileId]);
+    $rows = $st->fetchAll();
+    return is_array($rows) ? $rows : [];
+}
+
+/** @return array{status:string,lease?:array<string,mixed>} */
+function snmp_collector_claim(
+    PDO $pdo,
+    int $authenticatedAgentId,
+    ?DateTimeImmutable $now = null,
+    ?array $rawSettings = null
+): array {
+    $settings = snmp_collector_settings($rawSettings);
+    if (!$settings['discovery_enabled']) return ['status' => 'disabled'];
+    if ($pdo->inTransaction()) throw new RuntimeException('collector claim requires a standalone transaction');
+    if (!$pdo->beginTransaction()) throw new RuntimeException('collector claim could not start transaction');
+
+    try {
+        $clock = snmp_collector_now($now);
+        $agent = snmp_collector_agent_context($pdo, $authenticatedAgentId, true);
+        if (mp_agent_platform($agent) !== 'windows'
+            || !mp_agent_has_capability($agent, MP_SNMP_COLLECTOR_CAPABILITY)) {
+            $pdo->rollBack();
+            return ['status' => 'unsupported'];
+        }
+        $tenantId = (int)$agent['tenant_id'];
+        $clientId = (int)$agent['client_id'];
+
+        /* Lock all of this agent's enabled profile assignments in deterministic profile order. */
+        $st = tenant_prepare($pdo,
+            "SELECT p.id, p.tenant_id, p.client_id, p.site_id, p.credential_id, p.cidrs_json,
+                    p.protocol_policy, p.discovery_interval_min, p.polling_interval_sec, p.max_hosts,
+                    p.lease_owner_agent_id, p.lease_generation, p.lease_expires_at,
+                    nc.collector_role, nc.priority_rank, cr.protocol_version
+               FROM network_collectors nc
+               JOIN network_scan_profiles p
+                 ON p.id = nc.profile_id AND p.tenant_id = nc.tenant_id
+               JOIN network_credentials cr
+                 ON cr.id = p.credential_id AND cr.client_id = p.client_id AND cr.tenant_id = p.tenant_id
+              WHERE nc.agent_id = ? AND nc.tenant_id = ? AND p.tenant_id = ? AND cr.tenant_id = ?
+                AND p.client_id = ? AND p.is_enabled = 1 AND nc.is_enabled = 1 AND cr.is_active = 1
+              ORDER BY p.id
+              FOR UPDATE",
+            $tenantId
+        );
+        $st->execute([$authenticatedAgentId, $tenantId, $tenantId, $tenantId, $clientId]);
+        $profiles = $st->fetchAll();
+
+        foreach (is_array($profiles) ? $profiles : [] as $profile) {
+            $siteId = $profile['site_id'] === null ? null : (int)$profile['site_id'];
+            if ($siteId !== null && (int)($agent['site_id'] ?? 0) !== $siteId) continue;
+            if ((string)$profile['protocol_version'] === 'v2c' && !$settings['allow_v2c']) continue;
+
+            $decoded = json_decode((string)$profile['cidrs_json'], true);
+            $cidrs = snmp_profile_cidrs_sanitize($decoded, min((int)$profile['max_hosts'], $settings['max_profile_hosts']));
+            if ($cidrs === null) continue;
+
+            $expires = (string)($profile['lease_expires_at'] ?? '');
+            $owner = (int)($profile['lease_owner_agent_id'] ?? 0);
+            if ($owner > 0 && $owner !== $authenticatedAgentId
+                && $expires > snmp_collector_db_time($clock)) continue;
+
+            $freshAfter = $clock->modify('-' . $settings['collector_stale_after_sec'] . ' seconds');
+            $candidates = snmp_collector_eligible_candidates(
+                snmp_collector_profile_candidates($pdo, $tenantId, (int)$profile['id']),
+                $freshAfter
+            );
+            if ($candidates === [] || (int)$candidates[0]['agent_id'] !== $authenticatedAgentId) continue;
+
+            $token = snmp_collector_token_issue();
+            $hash = hash('sha256', $token);
+            $generation = (int)$profile['lease_generation'] + 1;
+            if ($generation < 1) throw new RuntimeException('collector lease generation overflow');
+            $expiry = $clock->modify('+' . $settings['collector_lease_sec'] . ' seconds');
+            $update = tenant_prepare($pdo,
+                'UPDATE network_scan_profiles
+                    SET lease_owner_agent_id = ?, lease_token_hash = ?, lease_generation = ?,
+                        lease_acquired_at = ?, lease_renewed_at = ?, lease_expires_at = ?
+                  WHERE tenant_id = ? AND id = ?',
+                $tenantId
+            );
+            $update->execute([
+                $authenticatedAgentId, $hash, $generation, snmp_collector_db_time($clock),
+                snmp_collector_db_time($clock), snmp_collector_db_time($expiry), $tenantId, (int)$profile['id'],
+            ]);
+            if ($update->rowCount() !== 1) throw new RuntimeException('collector lease write failed');
+            if (!$pdo->commit()) throw new RuntimeException('collector lease commit failed');
+
+            return ['status' => 'assigned', 'lease' => [
+                'profile_id' => (int)$profile['id'],
+                'tenant_id' => $tenantId,
+                'client_id' => $clientId,
+                'site_id' => $siteId,
+                'credential_id' => (int)$profile['credential_id'],
+                'credential_protocol' => (string)$profile['protocol_version'],
+                'cidrs' => $cidrs,
+                'protocol_policy' => (string)$profile['protocol_policy'],
+                'discovery_interval_min' => (int)$profile['discovery_interval_min'],
+                'polling_interval_sec' => (int)$profile['polling_interval_sec'],
+                'polling_enabled' => $settings['polling_enabled'],
+                'collector_role' => (string)$profile['collector_role'],
+                'generation' => $generation,
+                'lease_token' => $token,
+                'expires_at' => snmp_collector_db_time($expiry),
+            ]];
+        }
+
+        $pdo->rollBack();
+        return ['status' => 'no_assignment'];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/** @return array{status:string,expires_at?:string,generation?:int} */
+function snmp_collector_renew(
+    PDO $pdo,
+    int $authenticatedAgentId,
+    string $leaseToken,
+    ?DateTimeImmutable $now = null,
+    ?array $rawSettings = null
+): array {
+    $settings = snmp_collector_settings($rawSettings);
+    if (!$settings['discovery_enabled']) return ['status' => 'disabled'];
+    if (!snmp_collector_token_valid($leaseToken)) return ['status' => 'invalid_lease'];
+    if ($pdo->inTransaction()) throw new RuntimeException('collector renewal requires a standalone transaction');
+    if (!$pdo->beginTransaction()) throw new RuntimeException('collector renewal could not start transaction');
+
+    try {
+        $clock = snmp_collector_now($now);
+        $agent = snmp_collector_agent_context($pdo, $authenticatedAgentId, true);
+        if (mp_agent_platform($agent) !== 'windows'
+            || !mp_agent_has_capability($agent, MP_SNMP_COLLECTOR_CAPABILITY)) {
+            $pdo->rollBack();
+            return ['status' => 'unsupported'];
+        }
+        $tenantId = (int)$agent['tenant_id'];
+        $hash = hash('sha256', $leaseToken);
+        $st = tenant_prepare($pdo,
+            "SELECT p.id, p.client_id, p.site_id, p.cidrs_json, p.max_hosts,
+                    p.lease_generation, p.lease_expires_at, cr.protocol_version
+               FROM network_scan_profiles p
+               JOIN network_collectors nc
+                 ON nc.profile_id = p.id AND nc.tenant_id = p.tenant_id
+               JOIN network_credentials cr
+                 ON cr.id = p.credential_id AND cr.client_id = p.client_id AND cr.tenant_id = p.tenant_id
+              WHERE p.tenant_id = ? AND nc.tenant_id = ? AND cr.tenant_id = ?
+                AND p.lease_owner_agent_id = ? AND p.lease_token_hash = ?
+                AND p.is_enabled = 1 AND nc.agent_id = ? AND nc.is_enabled = 1 AND cr.is_active = 1
+              FOR UPDATE",
+            $tenantId
+        );
+        $st->execute([$tenantId, $tenantId, $tenantId, $authenticatedAgentId, $hash, $authenticatedAgentId]);
+        $profile = $st->fetch();
+        if (!is_array($profile)) {
+            $pdo->rollBack();
+            return ['status' => 'invalid_lease'];
+        }
+        if ((int)$profile['client_id'] !== (int)$agent['client_id']
+            || ($profile['site_id'] !== null && (int)$profile['site_id'] !== (int)($agent['site_id'] ?? 0))) {
+            $pdo->rollBack();
+            return ['status' => 'superseded'];
+        }
+        $decoded=json_decode((string)$profile['cidrs_json'],true);
+        if (snmp_profile_cidrs_sanitize($decoded,min((int)$profile['max_hosts'],$settings['max_profile_hosts']))===null
+            || ((string)$profile['protocol_version']==='v2c'&&!$settings['allow_v2c'])) {
+            $pdo->rollBack();
+            return ['status' => 'superseded'];
+        }
+        if ((string)$profile['lease_expires_at'] <= snmp_collector_db_time($clock)) {
+            $pdo->rollBack();
+            return ['status' => 'expired'];
+        }
+        $freshAfter = $clock->modify('-' . $settings['collector_stale_after_sec'] . ' seconds');
+        $candidates = snmp_collector_eligible_candidates(
+            snmp_collector_profile_candidates($pdo, $tenantId, (int)$profile['id']),
+            $freshAfter
+        );
+        if ($candidates === [] || (int)$candidates[0]['agent_id'] !== $authenticatedAgentId) {
+            $pdo->rollBack();
+            return ['status' => 'superseded'];
+        }
+
+        $expiry = $clock->modify('+' . $settings['collector_lease_sec'] . ' seconds');
+        $update = tenant_prepare($pdo,
+            'UPDATE network_scan_profiles
+                SET lease_renewed_at = ?, lease_expires_at = ?
+              WHERE tenant_id = ? AND id = ? AND lease_owner_agent_id = ? AND lease_token_hash = ?
+                AND lease_expires_at > ?',
+            $tenantId
+        );
+        $update->execute([
+            snmp_collector_db_time($clock), snmp_collector_db_time($expiry), $tenantId,
+            (int)$profile['id'], $authenticatedAgentId, $hash, snmp_collector_db_time($clock),
+        ]);
+        if ($update->rowCount() !== 1) throw new RuntimeException('collector renewal lost lease');
+        if (!$pdo->commit()) throw new RuntimeException('collector renewal commit failed');
+        return [
+            'status' => 'renewed',
+            'expires_at' => snmp_collector_db_time($expiry),
+            'generation' => (int)$profile['lease_generation'],
+        ];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/** Release is deliberately independent of the discovery gate so a shutdown can relinquish safely. */
+function snmp_collector_release(PDO $pdo, int $authenticatedAgentId, string $leaseToken): array
+{
+    if (!snmp_collector_token_valid($leaseToken)) return ['status' => 'invalid_lease'];
+    if ($pdo->inTransaction()) throw new RuntimeException('collector release requires a standalone transaction');
+    if (!$pdo->beginTransaction()) throw new RuntimeException('collector release could not start transaction');
+    try {
+        $agent = snmp_collector_agent_context($pdo, $authenticatedAgentId, false);
+        $tenantId = (int)$agent['tenant_id'];
+        $hash = hash('sha256', $leaseToken);
+        $st = tenant_prepare($pdo,
+            'SELECT id FROM network_scan_profiles
+              WHERE tenant_id = ? AND lease_owner_agent_id = ? AND lease_token_hash = ?
+              FOR UPDATE',
+            $tenantId
+        );
+        $st->execute([$tenantId, $authenticatedAgentId, $hash]);
+        $profileId = (int)($st->fetchColumn() ?: 0);
+        if ($profileId <= 0) {
+            $pdo->rollBack();
+            return ['status' => 'invalid_lease'];
+        }
+        $update = tenant_prepare($pdo,
+            'UPDATE network_scan_profiles
+                SET lease_owner_agent_id = NULL, lease_token_hash = NULL,
+                    lease_acquired_at = NULL, lease_renewed_at = NULL, lease_expires_at = NULL
+              WHERE tenant_id = ? AND id = ? AND lease_owner_agent_id = ? AND lease_token_hash = ?',
+            $tenantId
+        );
+        $update->execute([$tenantId, $profileId, $authenticatedAgentId, $hash]);
+        if ($update->rowCount() !== 1) throw new RuntimeException('collector release lost lease');
+        if (!$pdo->commit()) throw new RuntimeException('collector release commit failed');
+        return ['status' => 'released'];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}

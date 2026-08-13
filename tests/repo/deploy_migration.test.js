@@ -10,9 +10,10 @@
  *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
  *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED nine-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *   3. the mechanism is a FIXED ten-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
- *      tenant_provision_requests + onboarding_tutorial_state + phase3_recurring_patching) with a
+ *      tenant_provision_requests + onboarding_tutorial_state + phase3_recurring_patching +
+ *      phase7_3_snmp_foundation) with a
  *      DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
  *      never prints credentials.
  */
@@ -55,6 +56,9 @@ const PINPROV_EXEC = 'd7a594f691123ca86739611c3f3819afddab29d01f619a6dd3c6c193cf
 const MIGPATCH_REL = 'portal/db/migrations/2026-08-12_phase3_recurring_patch_plans.sql';
 const PINPATCH_FULL = 'e152e81fec1898f6d1255939f63bf3a9c85faf902ab75cf0cb084db5bfa44837';
 const PINPATCH_EXEC = '243d5d1fe69f5c3b4c31663ad14e062ffa5f69b32dcc8b6d116914d3283f2f82';
+const MIGSNMP_REL = 'portal/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql';
+const PINSNMP_FULL = 'fdab0bce7aa617b9b0363afcb3ab4cd5322d777b628b224298977c8300c6ebb6';
+const PINSNMP_EXEC = 'f0509656b08e0bbc790b40c37a7a0b46eb53bdf5f414bcd66ecd2dade91344b3';
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -65,6 +69,7 @@ const PHPA7T2 = readN('tools/deploy/apply_phase7_t2_tenancy_migration.php');
 const PHPA7T6 = readN('tools/deploy/apply_phase7_t6_tenant_settings_migration.php');
 const PHPAPROV = readN('tools/deploy/apply_tenant_provision_requests_migration.php');
 const PHPAPATCH = readN('tools/deploy/apply_phase3_recurring_patching_migration.php');
+const PHPASNMP = readN('tools/deploy/apply_snmp_foundation_migration.php');
 const REMOTE = readN('tools/deploy/remote_migrate.sh');
 const RECEIVER = readN('tools/deploy/receiver.sh');
 const CONFIRM = readN('tools/deploy/confirm_migration.sh');
@@ -465,17 +470,43 @@ test('php -l passes on the recurring-patching applier', (t) => {
   }
 });
 
-test('the catalog is a fixed nine-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY nine migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the SNMP foundation migration and both pin authorities match exactly', () => {
+  const bytes = Buffer.from(readN(MIGSNMP_REL), 'utf8');
+  assert.equal(sha256(bytes), PINSNMP_FULL, 'SNMP foundation full SHA-256 drift');
+  const marker = Buffer.from('SET NAMES utf8mb4;');
+  const idx = bytes.indexOf(marker);
+  assert.ok(idx >= 0, 'SNMP foundation migration must retain its executable section');
+  assert.equal(sha256(bytes.subarray(idx)), PINSNMP_EXEC, 'SNMP foundation executable SHA-256 drift');
+  assert.ok(LIBM.includes(`MPM_FULL_SHA256_PHASE7_3_SNMP="${PINSNMP_FULL}"`));
+  assert.ok(LIBM.includes(`MPM_EXEC_SHA256_PHASE7_3_SNMP="${PINSNMP_EXEC}"`));
+  assert.ok(LIBM.includes(`MPM_REPO_PATH_PHASE7_3_SNMP="${MIGSNMP_REL}"`));
+  assert.ok(PHPASNMP.includes(`const MP_MIG_FULL_SHA256 = '${PINSNMP_FULL}'`));
+  assert.ok(PHPASNMP.includes(`const MP_MIG_EXEC_SHA256 = '${PINSNMP_EXEC}'`));
+  assert.match(REMOTE, /"\$MPM_ID_PHASE7_3_SNMP"\) APPLIER="\$HERE\/apply_snmp_foundation_migration\.php"/);
+  assert.match(PHPASNMP, /function mp_snmp_expected_fks/);
+  assert.match(PHPASNMP, /function mp_snmp_expected_checks/);
+  assert.match(PHPASNMP, /partial_create_ok/);
+});
+
+test('php -l passes on the SNMP foundation applier', (t) => {
+  try { execFileSync('php', ['-l', 'tools/deploy/apply_snmp_foundation_migration.php'], { cwd: REPO_ROOT }); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') { if (IN_CI) assert.fail('php unavailable in CI'); t.skip('php not available'); return; }
+    assert.fail(`php -l failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+});
+
+test('the catalog is a fixed ten-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY ten migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
   // the sixth follows the same ruling in endgame Slice C, the seventh is the automated provisioning
-  // receipt table, the eighth is per-user onboarding presentation state, and the ninth is recurring
-  // patch scheduling with rollout/restart verification linkage). The guard
+  // receipt table, the eighth is per-user onboarding presentation state, the ninth is recurring
+  // patch scheduling, and the tenth is the empty/default-off SNMP foundation). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
-  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE3_PATCHING" \]\]/.test(LIBM),
-    'mpm_is_known_id must accept exactly the nine pinned identifiers (and nothing else)');
+  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE3_PATCHING" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP" \]\]/.test(LIBM),
+    'mpm_is_known_id must accept exactly the ten pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
@@ -485,16 +516,17 @@ test('the catalog is a fixed nine-id selection with no arbitrary path/SQL/comman
   assert.ok(LIBM.includes('MPM_ID_TENANT_PROVISION="tenant_provision_requests"'), 'the provisioning migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_ONBOARDING_TUTORIAL="onboarding_tutorial_state"'), 'the onboarding tutorial migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE3_PATCHING="phase3_recurring_patching"'), 'the recurring-patching migration id must be pinned');
-  // Exactly nine catalog ids exist; growth requires this guard to change intentionally.
+  assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP="phase7_3_snmp_foundation"'), 'the SNMP foundation migration id must be pinned');
+  // Exactly ten catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
-    'the catalog must contain EXACTLY the nine pinned migration ids');
+    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
+    'the catalog must contain EXACTLY the ten pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 9, 'mpm_field must branch explicitly on all nine ids');
+  assert.equal([...new Set(fieldIds)].length, 10, 'mpm_field must branch explicitly on all ten ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
@@ -515,6 +547,8 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM, /onboarding_tutorial_state\)/, 'the gate must branch on the onboarding tutorial selection');
   assert.match(CONFIRM, /APPLY MILEPOST RECURRING PATCHING MIGRATION/, 'recurring patching must require its distinct phrase');
   assert.match(CONFIRM, /phase3_recurring_patching\)/, 'the gate must branch on recurring patching');
+  assert.match(CONFIRM, /APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION/, 'SNMP foundation must require its distinct phrase');
+  assert.match(CONFIRM, /phase7_3_snmp_foundation\)/, 'the gate must branch on the SNMP foundation selection');
   // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
   assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
   assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');

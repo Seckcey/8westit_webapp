@@ -334,6 +334,22 @@ return [
         'scan_interval_hours' => 6,      // how often a supporting agent scans its subnet(s) (1..72)
     ],
 
+    // --- Network SNMP discovery + monitoring (Phase 7.3 foundation) ---
+    // THREE INDEPENDENT HARD GATES — ALL DEFAULT OFF. This foundation ships no collector and
+    // performs no network traffic. A future signed agent must advertise snmp_collector before the
+    // portal may assign work. Discovery is the parent gate; polling cannot run unless discovery is
+    // also on. SNMPv2c is a separate explicit legacy exception: v3 authPriv remains the default.
+    // Credentials live only in the encrypted database envelope; never put a community, auth secret,
+    // or privacy secret in config.php.
+    'network_snmp' => [
+        'discovery_enabled' => false,
+        'polling_enabled'   => false,
+        'allow_v2c'         => false,
+        'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
+        'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
+        'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment
+    ],
+
     // --- LAN push-deploy (PR 2: silent agent install on discovered Windows machines) ---
     // HARD KILL-SWITCH — DEFAULT OFF, INDEPENDENT of lan_discovery. While 'enabled' is false:
     // the Network page hides all Deploy controls and installer_patched.php refuses every request
