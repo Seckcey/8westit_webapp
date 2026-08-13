@@ -10,10 +10,12 @@ Keeping a second status ledger is how the recorded production SHA fell two deplo
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
 **Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-12.
+The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
+[`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
 are deployed; the disposable two-tenant drill is GO. **Production runs in `tenancy.mode = 'pool'`
-at `e72cad03df9656903f3bb7998e8f3d914f7c9685` (PR #320; protected audit `31585753803`;
-protected deploy `31585818642`).** That live baseline includes the atomic lifecycle/reclaim release
+at `51fbe533dc2eb249bbc3ff87b90647a705f7e19e` (PR #324; protected deploy `31666208949`;
+post-deploy audit `31666847978`).** That live baseline includes the atomic lifecycle/reclaim release
 first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` and the earlier per-tenant cron and metrics
 containment deployed at `2d6a5f7`. Automatic provisioning is live and has created
 the first external tenant through its signed request and durable receipt. The former one-slug browser
