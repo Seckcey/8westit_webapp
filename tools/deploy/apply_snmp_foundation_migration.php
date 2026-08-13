@@ -22,6 +22,12 @@ function mp_snmp_norm_type(string $type): string {
 function mp_snmp_norm_default($value): ?string {
     return $value === null ? null : strtolower(trim((string)$value, '()'));
 }
+function mp_snmp_norm_check(string $clause): string {
+    $clause=strtolower(str_replace("\\'","'",$clause));
+    $clause=(string)preg_replace('/_[a-z0-9]+(?=\')/','',$clause);
+    $clause=(string)preg_replace('/[\s`]+/','',trim($clause));
+    return str_replace('octet_length(','length(',$clause);
+}
 function mp_snmp_column_matches(?array $actual, array $expected): bool {
     if ($actual === null) return false;
     if (isset($expected['type']) && mp_snmp_norm_type((string)($actual['column_type'] ?? '')) !== mp_snmp_norm_type((string)$expected['type'])) return false;
@@ -337,13 +343,11 @@ function mp_snmp_checks(PDO $pdo,string $schema,string $table): array {
     $st=$pdo->prepare("SELECT tc.CONSTRAINT_NAME AS constraint_name,cc.CHECK_CLAUSE AS check_clause FROM information_schema.TABLE_CONSTRAINTS tc
         JOIN information_schema.CHECK_CONSTRAINTS cc
           ON cc.CONSTRAINT_SCHEMA=tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME=tc.CONSTRAINT_NAME
-        WHERE tc.CONSTRAINT_SCHEMA=? AND tc.TABLE_NAME=? AND tc.CONSTRAINT_TYPE='CHECK'
+        WHERE tc.CONSTRAINT_SCHEMA=? AND tc.TABLE_NAME=? AND tc.CONSTRAINT_TYPE='CHECK' AND tc.ENFORCED='YES'
         ORDER BY tc.CONSTRAINT_NAME");
     $st->execute([$schema,$table]); $out=[];
     foreach ($st->fetchAll() as $row) {
-        $clause=strtolower((string)$row['check_clause']);
-        $clause=(string)preg_replace('/_[a-z0-9]+(?=\')/','',$clause);
-        $out[(string)$row['constraint_name']]=(string)preg_replace('/[\s`]+/','',trim($clause));
+        $out[(string)$row['constraint_name']]=mp_snmp_norm_check((string)$row['check_clause']);
     }
     return $out;
 }
@@ -380,7 +384,7 @@ function mp_snmp_snapshot(PDO $pdo,string $schema): array {
         $checks=mp_snmp_checks($pdo,$schema,$table); $wantChecks=$expectedChecks[$table];
         if (array_keys($checks)!==array_keys($wantChecks)) { $ok=false; $m[]="$table check constraint set mismatch"; }
         foreach ($wantChecks as $name=>$fragments) foreach ($fragments as $fragment)
-            if (!isset($checks[$name]) || !str_contains($checks[$name],(string)preg_replace('/[\s`]+/','',strtolower($fragment)))) {
+            if (!isset($checks[$name]) || !str_contains($checks[$name],mp_snmp_norm_check($fragment))) {
                 $actual=$checks[$name]??'<missing>';
                 $ok=false; $m[]="$table check constraint $name mismatch: actual=$actual"; break;
             }
