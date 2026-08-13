@@ -381,7 +381,8 @@ function mp_snmp_snapshot(PDO $pdo,string $schema): array {
         if (array_keys($checks)!==array_keys($wantChecks)) { $ok=false; $m[]="$table check constraint set mismatch"; }
         foreach ($wantChecks as $name=>$fragments) foreach ($fragments as $fragment)
             if (!isset($checks[$name]) || !str_contains($checks[$name],(string)preg_replace('/[\s`]+/','',strtolower($fragment)))) {
-                $ok=false; $m[]="$table check constraint $name mismatch"; break;
+                $actual=$checks[$name]??'<missing>';
+                $ok=false; $m[]="$table check constraint $name mismatch: actual=$actual"; break;
             }
         $exact[$table]=$ok;
     }
