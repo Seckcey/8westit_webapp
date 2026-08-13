@@ -164,6 +164,8 @@ $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'lite', 'fl
 t('canary default: not opted in => null', resolve_agent_update($agentOld) === null);
 t('canary: per-device opt-in => directive',
     is_array(resolve_agent_update(['agent_version' => '1.0.0', 'target_version' => '2.0.0'])));
+t('canary: stale per-device target does not authorize a newer global release',
+    resolve_agent_update(['agent_version' => '1.0.0', 'target_version' => '1.16.0']) === null);
 $setAu(['enabled' => true, 'target_version' => '2.0.0', 'variant' => 'bogus', 'fleet_wide' => true,
         'expected_sha256' => ['lite' => $liteHash, 'full' => '']]);
 $d = resolve_agent_update($agentOld);
