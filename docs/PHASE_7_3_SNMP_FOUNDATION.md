@@ -1,13 +1,13 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
-**Status: protected migration verifier and server-only collector assignment/lease contract implemented.
-No endpoint, migration application, feature activation, credential delivery, SNMP packet, topology,
-metric, alert, deployment, agent polling, or agent rollout is authorized or performed by this slice.**
+**Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented.
+No migration application, feature activation, live SNMP packet, topology/metric/alert collection,
+deployment, signing, pilot, or agent rollout is authorized or performed by this slice.**
 
 ## Outcome
 
-This slice establishes the security and ownership contracts needed before Milepost can safely poll a
-customer network. It does not extend the current ICMP/ARP `/24` scanner yet.
+This slice implements the first default-off, outbound-only SNMP discovery path. It is limited to
+system identity and does not replace or extend the current ICMP/ARP `/24` scanner.
 
 The foundation provides:
 
@@ -19,13 +19,22 @@ The foundation provides:
 - one server-issued, token-hashed, generation-fenced lease per profile, with deterministic primary/
   standby election and stale-agent exclusion;
 - durable scan-run evidence and network-device identity independent of an enrolled endpoint;
-- a zero-support `snmp_collector` capability row that no agent advertises yet;
+- an agent 1.17.0 `snmp_collector` capability and heartbeat directive that remains off by omission;
+- authenticated claim/renew/release and report endpoints with tenant ownership derived from the bearer;
+- a short-lived bearer-bound credential envelope decrypted only into agent memory for one lease;
+- a pinned SharpSnmpLib 12.5.7 collector using a seven-scalar GET allowlist, bounded concurrency,
+  timeouts, one retry, cancellation, a 90-second cycle deadline, and a 512-device report ceiling;
+- idempotent, generation-fenced ingestion of system identity into `network_devices` and addresses;
 - a checksum-pinned protected migration catalog entry/applier that verifies the exact six-table schema,
   refuses drift, and resumes only an exact empty contiguous prefix with verified pre-DDL evidence;
-- pure tests for gates, CIDR budgets, credential envelopes, device identity, lease tokens and election;
+- pure tests for gates, CIDR budgets, credential envelopes, device identity, lease tokens, election,
+  OID scope, HKDF compatibility, tamper/expiry refusal, and agent limits;
 - a throwaway MySQL 8 execution proof for the empty/default-off schema, internal owner agreement,
   constraint enforcement, single-active-primary rule, two-tenant overlapping-CIDR isolation, lease
   fencing, expiry takeover, release, and concurrent primary/standby claims.
+
+`discovery_enabled` alone governs this system-identity cycle. `polling_enabled` remains reserved and
+default-off for later metric polling after its own schema, retention, alerting, and approval review.
 
 ## Hard decisions
 
@@ -36,8 +45,8 @@ The foundation provides:
 3. **SNMPv3 is the default.** `authPriv` with SHA-256/AES-128 is the preferred profile. `authNoPriv` and
    SHA-1 are explicit compatibility choices. SNMPv2c requires its own deployment-level exception plus a
    profile choice. SNMPv1 is outside the closed vocabulary.
-4. **Read-only means no SNMP SET.** The product will use GET/GETNEXT/GETBULK only. Device configuration,
-   firmware changes, and write communities are outside Phase 7.3.
+4. **Read-only means no SNMP SET.** This first slice uses GET only against seven fixed scalar OIDs.
+   Device configuration, firmware changes, write communities, walks, and caller-selected OIDs are outside it.
 5. **Polling comes before traps.** Traps require customer-side inbound UDP, source-authentication and NAT
    decisions. The first implementation remains outbound-only through an enrolled collector.
 6. **Credentials never cross clients.** Ciphertext is AES-256-GCM with associated data binding tenant,
@@ -46,9 +55,9 @@ The foundation provides:
    most 4,096 total addresses. No public, loopback, link-local, multicast, IPv6, or unbounded range.
 8. **Identity is strongest-first.** Engine ID → LLDP chassis ID → serial plus sysObjectID → base MAC →
    profile-bound provisional IP. The durable hash includes the client boundary.
-9. **Assignment is derived, never requested.** The lease contract accepts only the authenticated agent
-   id, derives tenant/client/site from that locked row, and returns an opaque credential reference rather
-   than encrypted or plaintext credential material.
+9. **Assignment is derived, never requested.** The endpoint accepts only the authenticated agent id,
+   derives tenant/client/site from locked rows, and wraps one credential to the agent bearer plus lease
+   profile/generation/expiry. It never accepts ownership scope or a credential id from the request.
 10. **Lease ownership is fenced.** Only one profile row can hold a lease; tokens are returned once and
     stored only as SHA-256, generation increases on every claim/takeover, a fresh primary outranks every
     standby, and an unexpired lease prevents overlap even if its owner becomes stale.
@@ -67,29 +76,35 @@ The additive migration creates six empty table families:
 | `network_device_addresses` | Address history without making IP the permanent resource identity. |
 
 Interfaces, LLDP neighbors, inventory snapshots, metric latest/history/rollups, network alert targets,
-credential rotation receipts, and scan-result ingestion belong to later reviewed migrations.
+credential rotation receipts, and trap ingestion belong to later reviewed migrations.
 
-## Implemented collector contract boundary
+## Implemented collector and polling boundary
 
-`portal/lib/snmp_collector_contract.php` now defines claim, renew and release operations for future
-authenticated agent endpoints. It deliberately has no route or caller. The contract enforces:
+`portal/lib/snmp_collector_contract.php` defines claim, renew and release operations used by the
+authenticated collector route. `portal/lib/snmp_polling.php` materializes one lease and ingests one
+bounded report. Together they enforce:
 
 - server-issued assignments derived from the authenticated agent, never a request tenant/client ID;
 - capability, active-tenant, client, site, profile, enabled-assignment and active-credential agreement;
-- an opaque credential id/protocol reference only; it does not decrypt or release a credential;
+- a dedicated at-rest credential key and a short-lived bearer/lease-bound delivery envelope;
 - one active lease per profile, standby takeover and overlap protection;
 - deterministic election, bounded lease/freshness windows, token hashing and generation fencing;
 - a default-off discovery refusal and release even after the gate is switched off;
-- two-tenant tests with overlapping CIDRs, forged tokens, expiry takeover and concurrent claims.
+- two-tenant tests with overlapping CIDRs, forged tokens, expiry takeover and concurrent claims;
+- exact run/profile/generation/token agreement, private-CIDR report scope, and idempotent terminal retries.
 
-## Still required before actual agent polling
+The Windows collector advertises only in 1.17.0+, is started only by the heartbeat directive, and
+releases its lease when the directive is omitted or the service stops. It sends GET requests only for
+system identity and persists neither the credential envelope nor its decrypted material.
 
-- an authenticated claim/renew/release endpoint with a signed-agent version floor;
-- a narrowly scoped, short-lived credential delivery envelope with no persistence in agent state/logs;
-- a reviewed Windows SNMP library and GET/GETNEXT/GETBULK-only OID allowlist;
-- bounded concurrency, timeout, retry/backoff, cancellation and report-size ceilings;
-- a sanitized scan-result endpoint and idempotent ingestion contract;
-- separately signed agent code, pilot hardware acceptance, rollout and activation approvals.
+## Still required before any approved pilot or monitoring rollout
+
+- merge and apply the protected migration through its audited workflow with backup evidence;
+- provision a dedicated production credential master key without exposing it in source or logs;
+- separately sign and publish agent 1.17.0 through the approved release workflow;
+- pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
+- reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
+- separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
 
 ## Release gates
 

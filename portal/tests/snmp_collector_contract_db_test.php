@@ -38,7 +38,7 @@ try{
     $pdo->exec("CREATE TABLE agents(
         id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,site_id INT UNSIGNED NULL,
         is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,
-        capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+        agent_version VARCHAR(32) NOT NULL DEFAULT '',capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
 
     define('MP_SNMP_APPLIER_PURE_TESTS',true);
     require_once dirname(__DIR__,2).'/tools/deploy/apply_snmp_foundation_migration.php';
@@ -64,10 +64,10 @@ try{
     $pdo->exec('INSERT INTO users(id,tenant_id) VALUES(1,1),(2,2)');
     $pdo->exec('INSERT INTO clients(id,tenant_id) VALUES(11,1),(21,2)');
     $pdo->exec('INSERT INTO sites(id,client_id) VALUES(111,11),(211,21)');
-    $pdo->exec("INSERT INTO agents(id,tenant_id,client_id,site_id,is_archived,os_name,last_seen_at,capabilities_json) VALUES
-        (101,1,11,111,0,'Microsoft Windows Server 2022','2026-08-13 11:59:50','[\"snmp_collector\"]'),
-        (102,1,11,111,0,'Microsoft Windows 11','2026-08-13 11:59:50','[\"snmp_collector\"]'),
-        (201,2,21,211,0,'Microsoft Windows Server 2022','2026-08-13 11:59:50','[\"snmp_collector\"]')");
+    $pdo->exec("INSERT INTO agents(id,tenant_id,client_id,site_id,is_archived,os_name,last_seen_at,agent_version,capabilities_json) VALUES
+        (101,1,11,111,0,'Microsoft Windows Server 2022','2026-08-13 11:59:50','1.17.0','[\"snmp_collector\"]'),
+        (102,1,11,111,0,'Microsoft Windows 11','2026-08-13 11:59:50','1.17.0','[\"snmp_collector\"]'),
+        (201,2,21,211,0,'Microsoft Windows Server 2022','2026-08-13 11:59:50','1.17.0','[\"snmp_collector\"]')");
     $pdo->exec("INSERT INTO network_credentials(id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,is_active) VALUES
         (10,1,11,'t1-v3','v3','auth_priv','poller','sha256','aes128',REPEAT(0x41,29),1),
         (20,2,21,'t2-v3','v3','auth_priv','poller','sha256','aes128',REPEAT(0x42,29),1)");
@@ -87,6 +87,9 @@ try{
     snmp_contract_db_t('assignment returns only a credential reference, never the encrypted or plaintext secret',isset($claim1['lease']['credential_id'])&&!isset($claim1['lease']['secret_enc'])&&!str_contains(json_encode($claim1),'AAAAAAAA'));
     $stored=$pdo->query('SELECT lease_token_hash,lease_generation FROM network_scan_profiles WHERE id=100')->fetch();
     snmp_contract_db_t('database stores only the token hash and first fencing generation',is_array($stored)&&$stored['lease_token_hash']===hash('sha256',$token1)&&$stored['lease_token_hash']!==$token1&&(int)$stored['lease_generation']===1);
+    $selfRetry=snmp_collector_claim($pdo,101,$at->modify('+1 second'));
+    $selfRetryGeneration=(int)$pdo->query('SELECT lease_generation FROM network_scan_profiles WHERE id=100')->fetchColumn();
+    snmp_contract_db_t('a retried claim cannot replace its own live lease or mint another generation',($selfRetry['status']??'')==='no_assignment'&&$selfRetryGeneration===1);
 
     $standby=snmp_collector_claim($pdo,102,$at->modify('+5 seconds'));
     snmp_contract_db_t('standby cannot overlap an active primary lease',($standby['status']??'')==='no_assignment');

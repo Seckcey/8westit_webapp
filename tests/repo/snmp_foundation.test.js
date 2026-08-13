@@ -1,9 +1,8 @@
 'use strict';
 
 /**
- * Phase 7.3 SNMP foundation repository guard. Files only: no DB, network, or runtime action.
- * It pins the deliberate boundary that this slice is inert control-plane groundwork, not a
- * collector hidden behind a nominally disabled switch.
+ * Phase 7.3 SNMP foundation + bounded polling repository guard. Files only: no DB, network,
+ * deployment, or runtime action. It pins the default-off gates and the collector's closed surface.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -15,11 +14,16 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace
 const migration = read('portal/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql');
 const helper = read('portal/lib/snmp_foundation.php');
 const collector = read('portal/lib/snmp_collector_contract.php');
+const polling = read('portal/lib/snmp_polling.php');
+const collectorEndpoint = read('portal/public/api/snmp_collector.php');
+const reportEndpoint = read('portal/public/api/snmp_report.php');
 const config = read('portal/config/config.sample.php');
 const capabilities = read('portal/lib/capabilities.php');
 const tenancy = read('portal/lib/tenancy.php');
 const worker = read('agent/EightWestAgent/Worker.cs');
 const agentProject = read('agent/EightWestAgent/EightWestAgent.csproj');
+const agentCollector = read('agent/EightWestAgent/SnmpCollector.cs');
+const installer = read('agent/installer/Product.wxs');
 const workflow = read('.github/workflows/ci.yml');
 const design = read('docs/PHASE_7_3_SNMP_FOUNDATION.md');
 
@@ -68,10 +72,11 @@ test('configuration has three strict gates and no credential value', () => {
   assert.match(block, /'max_profile_hosts'\s*=>\s*4096/);
   assert.match(block, /'collector_lease_sec'\s*=>\s*180/);
   assert.match(block, /'collector_stale_after_sec'\s*=>\s*180/);
+  assert.match(block, /'credential_master_key_b64'\s*=>\s*''/);
   assert.doesNotMatch(block, /(?:community|auth_secret|privacy_secret)\s*=>/i);
 });
 
-test('collector contract is server-only, authenticated-agent-derived, and lease fenced', () => {
+test('collector contract is authenticated-agent-derived and lease fenced', () => {
   assert.match(collector, /function snmp_collector_claim\(\s*PDO \$pdo,\s*int \$authenticatedAgentId/);
   assert.match(collector, /function snmp_collector_renew\(/);
   assert.match(collector, /function snmp_collector_release\(/);
@@ -81,7 +86,7 @@ test('collector contract is server-only, authenticated-agent-derived, and lease 
   assert.match(collector, /MP_SNMP_COLLECTOR_CAPABILITY/);
   assert.doesNotMatch(collector, /\b(?:snmpget|snmpwalk|snmp2_|snmp3_|fsockopen|stream_socket_client|curl_exec|UdpClient|new\s+Socket)\b/i);
   assert.doesNotMatch(collector, /secret_enc\s*(?:=>|,)/i);
-  assert.doesNotMatch(collector, /api\//i);
+  assert.match(collector, /MP_SNMP_COLLECTOR_MIN_VERSION\s*=\s*'1\.17\.0'/);
 });
 
 test('foundation helper is pure and enforces closed security vocabulary', () => {
@@ -97,12 +102,29 @@ test('foundation helper is pure and enforces closed security vocabulary', () => 
   assert.doesNotMatch(helper, /\b(?:db|tenant_query|tenant_prepare)\s*\(/);
 });
 
-test('capability is registered but no shipped agent advertises or depends on SNMP', () => {
-  assert.match(capabilities, /'snmp_collector'\s*=>[\s\S]*?'min_version'\s*=>\s*null/);
+test('agent 1.17.0 advertises the registered collector and pins the reviewed dependency', () => {
+  assert.match(capabilities, /'snmp_collector'\s*=>[^\n]*'min_version'\s*=>\s*'1\.17\.0'/);
   const start = worker.indexOf('AdvertisedCapabilities');
   const advertised = worker.slice(start, worker.indexOf('};', start));
-  assert.doesNotMatch(advertised, /snmp_collector/i);
-  assert.doesNotMatch(agentProject, /snmp/i);
+  assert.match(advertised, /snmp_collector/i);
+  assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
+  assert.match(agentProject, /<Version>1\.17\.0<\/Version>/);
+  assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
+});
+
+test('HTTP and agent polling surfaces are authenticated, bounded, GET-only, and default-off', () => {
+  for (const endpoint of [collectorEndpoint, reportEndpoint]) {
+    assert.match(endpoint, /require_agent\(\)/);
+    assert.match(endpoint, /tenant_bind\(tenant_of_agent\(\$agent\)\)/);
+  }
+  assert.match(polling, /A256CBC-HS256-HKDF/);
+  assert.match(polling, /MP_SNMP_MAX_REPORT_DEVICES\s*=\s*512/);
+  assert.match(agentCollector, /HardMaxHosts\s*=\s*4096/);
+  assert.match(agentCollector, /HardMaxConcurrency\s*=\s*32/);
+  assert.match(agentCollector, /Messenger\.Get\(/);
+  assert.match(agentCollector, /new GetRequestMessage\(/);
+  assert.doesNotMatch(agentCollector, /SetRequestMessage|Messenger\.Set|SnmpType\.SetRequestPdu/);
+  assert.match(worker, /SnmpCollector\.SetEnabled\(_snmpCollectorEnabled\)/);
 });
 
 test('new resource family is inside the tenancy closed world', () => {
@@ -111,17 +133,19 @@ test('new resource family is inside the tenancy closed world', () => {
   for (const name of tables) assert.match(block, new RegExp(`'${name}'`), `${name} is tenant scoped`);
 });
 
-test('CI executes both pure contract tests and the repository guard', () => {
+test('CI executes foundation and polling pure/DB contracts plus the repository guard', () => {
   assert.match(workflow, /php portal\/tests\/snmp_foundation_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_collector_contract_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_polling_test\.php/);
   assert.match(workflow, /php tools\/deploy\/tests\/snmp_foundation_migration_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_collector_contract_db_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_polling_db_test\.php/);
   assert.match(workflow, /node --test "tests\/repo\/\*\.test\.js"/);
 });
 
-test('design record states the inert boundary and future release gates', () => {
-  assert.match(design, /server-only collector assignment\/lease contract implemented/i);
-  assert.match(design, /No endpoint, migration application, feature activation/i);
+test('design record states the implemented polling boundary and future release gates', () => {
+  assert.match(design, /bounded agent polling slice implemented/i);
+  assert.match(design, /No migration application, feature activation/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
-  assert.match(design, /two-tenant tests with overlapping CIDRs, forged tokens/i);
+  assert.match(design, /pilot hardware acceptance/i);
 });

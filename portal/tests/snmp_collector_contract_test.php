@@ -43,11 +43,11 @@ snmp_contract_t('malformed lease tokens are refused',!snmp_collector_token_valid
 
 $now=new DateTimeImmutable('2026-08-13 12:00:00',new DateTimeZone('UTC'));
 $rows=[
-    ['agent_id'=>30,'collector_role'=>'standby','priority_rank'=>1,'is_archived'=>0,'os_name'=>'Microsoft Windows 11','last_seen_at'=>'2026-08-13 11:59:30','capabilities_json'=>'["snmp_collector"]'],
-    ['agent_id'=>20,'collector_role'=>'primary','priority_rank'=>50,'is_archived'=>0,'os_name'=>'Microsoft Windows Server 2022','last_seen_at'=>'2026-08-13 11:59:45','capabilities_json'=>'["snmp_collector"]'],
-    ['agent_id'=>10,'collector_role'=>'primary','priority_rank'=>10,'is_archived'=>0,'os_name'=>'Microsoft Windows 11','last_seen_at'=>'2026-08-13 11:40:00','capabilities_json'=>'["snmp_collector"]'],
-    ['agent_id'=>5,'collector_role'=>'primary','priority_rank'=>1,'is_archived'=>0,'os_name'=>'macOS','last_seen_at'=>'2026-08-13 11:59:59','capabilities_json'=>'["snmp_collector"]'],
-    ['agent_id'=>4,'collector_role'=>'primary','priority_rank'=>1,'is_archived'=>0,'os_name'=>'Microsoft Windows 11','last_seen_at'=>'2026-08-13 11:59:59','capabilities_json'=>'[]'],
+    ['agent_id'=>30,'collector_role'=>'standby','priority_rank'=>1,'is_archived'=>0,'os_name'=>'Microsoft Windows 11','agent_version'=>'1.17.0','last_seen_at'=>'2026-08-13 11:59:30','capabilities_json'=>'["snmp_collector"]'],
+    ['agent_id'=>20,'collector_role'=>'primary','priority_rank'=>50,'is_archived'=>0,'os_name'=>'Microsoft Windows Server 2022','agent_version'=>'1.17.0','last_seen_at'=>'2026-08-13 11:59:45','capabilities_json'=>'["snmp_collector"]'],
+    ['agent_id'=>10,'collector_role'=>'primary','priority_rank'=>10,'is_archived'=>0,'os_name'=>'Microsoft Windows 11','agent_version'=>'1.17.0','last_seen_at'=>'2026-08-13 11:40:00','capabilities_json'=>'["snmp_collector"]'],
+    ['agent_id'=>5,'collector_role'=>'primary','priority_rank'=>1,'is_archived'=>0,'os_name'=>'macOS','agent_version'=>'1.17.0','last_seen_at'=>'2026-08-13 11:59:59','capabilities_json'=>'["snmp_collector"]'],
+    ['agent_id'=>4,'collector_role'=>'primary','priority_rank'=>1,'is_archived'=>0,'os_name'=>'Microsoft Windows 11','agent_version'=>'1.17.0','last_seen_at'=>'2026-08-13 11:59:59','capabilities_json'=>'[]'],
 ];
 $eligible=snmp_collector_eligible_candidates($rows,$now->modify('-180 seconds'));
 snmp_contract_t('only fresh Windows capability reporters are eligible',array_column($eligible,'agent_id')===[20,30]);

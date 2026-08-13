@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.16.1";
+            return "1.17.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -80,6 +80,10 @@ namespace EightWest.Agent
         // concurrently, never stall the heartbeat loop). On-demand lan_scan jobs run
         // through JobRunner.ExecGate like the other long jobs.
         private volatile bool _lanScanBusy = false;
+        // --- SNMP discovery polling (Phase 7.3) ---
+        // No durable credential/lease state lives here. The dedicated collector owns one
+        // background cycle and is stopped within one heartbeat when the directive disappears.
+        private bool _snmpCollectorEnabled = false;
         private bool _rustConfigured = false;
         private DateTime _lastRustAttempt = DateTime.MinValue;
         // Guards the background RustDesk setup thread (install + verified provisioning can
@@ -130,6 +134,7 @@ namespace EightWest.Agent
         public void Stop()
         {
             _stop.Set();
+            try { SnmpCollector.Stop(); } catch { }
             try { _rt?.Stop(); } catch { }
             _thread?.Join(TimeSpan.FromSeconds(10));
         }
@@ -144,6 +149,7 @@ namespace EightWest.Agent
                 PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                 WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
                 LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
+                SnmpCollector.Init(_cfg.PortalUrl, () => _state.AuthToken); // lease-fenced SNMP cycles
                 LanDeployer.Init(_cfg.PortalUrl, () => _state.AuthToken);    // lan_deploy: msi_url host pin (token deliberately unused)
                 Log.Info($"Agent {Version} starting. Portal={_cfg.PortalUrl}");
 
@@ -410,6 +416,10 @@ namespace EightWest.Agent
                     // thread so a dead segment never holds the heartbeat loop hostage.
                     if (_lanEnabled && LanScanDue()) StartLanScan();
 
+                    // Phase 7.3: claim is cheap/no-op when no profile is due. All network work is
+                    // on the collector background thread and remains independently lease-fenced.
+                    if (_snmpCollectorEnabled) SnmpCollector.MaybeStart();
+
                     // Install + configure RustDesk in the background, retrying every 10 min
                     // until it's ready (first run downloads + silently installs it).
                     if (!_rustConfigured && (DateTime.UtcNow - _lastRustAttempt).TotalMinutes >= 10)
@@ -486,6 +496,12 @@ namespace EightWest.Agent
             var lan = resp.ContainsKey("lan_scan") ? resp["lan_scan"] as Dictionary<string, object> : null;
             _lanEnabled = lan != null && lan.ContainsKey("enabled") && Convert.ToBoolean(lan["enabled"]);
             if (lan != null) _lanIntervalHours = Math.Max(1, (int)Num(lan, "interval_hours", 6));
+
+            // Phase 7.3: omission is the kill switch. SetEnabled(false) cancels the active scan
+            // and best-effort releases its in-memory lease; no credential is persisted.
+            var snmp = resp.ContainsKey("snmp_collector") ? resp["snmp_collector"] as Dictionary<string, object> : null;
+            _snmpCollectorEnabled = snmp != null && snmp.ContainsKey("enabled") && Convert.ToBoolean(snmp["enabled"]);
+            SnmpCollector.SetEnabled(_snmpCollectorEnabled);
 
             // Phase 2.1: "monitor_services" directive — policy-driven Windows-service watch list.
             // Overwritten every cycle (absent => empty), so removing a policy stops the sampling
@@ -606,6 +622,7 @@ namespace EightWest.Agent
             "winget_scan",
             "action_winget_install",
             "lan_scan",
+            "snmp_collector",
             "self_update_signed",
             "realtime_ws",
             "sensor_av_posture",

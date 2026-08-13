@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using EightWest.Agent;
 
 namespace EightWest.Agent.Tests
@@ -19,6 +21,38 @@ namespace EightWest.Agent.Tests
         {
             if (cond) { _passed++; Console.WriteLine("  ok  " + name); }
             else { _failed++; Console.WriteLine("FAIL  " + name); }
+        }
+
+        private static string B64Url(byte[] value)
+            => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+        private static Dictionary<string, object> CredentialEnvelope(
+            string json, string bearer, int profileId, int generation, DateTime expiresAt)
+        {
+            var expires = expiresAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss");
+            var aad = $"milepost:snmp-agent:v1|profile={profileId}|generation={generation}|expires={expires}";
+            var salt = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
+            var iv = Enumerable.Range(17, 16).Select(i => (byte)i).ToArray();
+            var keys = SnmpCollector.Hkdf(Encoding.UTF8.GetBytes(bearer), salt, Encoding.UTF8.GetBytes(aad), 64);
+            byte[] ciphertext;
+            using (var aes = Aes.Create())
+            {
+                aes.KeySize = 256; aes.Mode = CipherMode.CBC; aes.Padding = PaddingMode.PKCS7;
+                aes.Key = keys.Take(32).ToArray(); aes.IV = iv;
+                using (var encryptor = aes.CreateEncryptor())
+                {
+                    var plain = Encoding.UTF8.GetBytes(json);
+                    ciphertext = encryptor.TransformFinalBlock(plain, 0, plain.Length);
+                }
+            }
+            byte[] mac;
+            var signed = Encoding.UTF8.GetBytes(aad).Concat(salt).Concat(iv).Concat(ciphertext).ToArray();
+            using (var hmac = new HMACSHA256(keys.Skip(32).Take(32).ToArray())) mac = hmac.ComputeHash(signed);
+            return new Dictionary<string, object>
+            {
+                ["algorithm"] = "A256CBC-HS256-HKDF", ["salt"] = B64Url(salt), ["iv"] = B64Url(iv),
+                ["ciphertext"] = B64Url(ciphertext), ["mac"] = B64Url(mac), ["expires_at"] = expires,
+            };
         }
 
         private static int Main()
@@ -967,9 +1001,63 @@ namespace EightWest.Agent.Tests
             Assert(LanDeployer.AuthFailedDetail(true, true, true, false) == "auth failed (identity+creds+prompt creds)",
                 "auth line: every rung exhausted");
 
+            Console.WriteLine("== Phase 7.3 SNMP collector: fixed surface, bounded scope, credential envelope ==");
+            Assert(SnmpCollector.AllowedOids.Length == 7,
+                "the discovery request has exactly seven fixed scalar OIDs");
+            Assert(SnmpCollector.AllowedOids.All(SnmpCollector.IsAllowedOid),
+                "every requested OID is in the compile-time allowlist");
+            Assert(!SnmpCollector.IsAllowedOid("1.3.6.1.2.1.1.6.0"),
+                "an arbitrary system OID is refused (no caller-selected request surface)");
+            Assert(SnmpCollector.ExpandCidrs(new[] { "10.0.0.0/30" }).SequenceEqual(
+                    new[] { "10.0.0.0", "10.0.0.1", "10.0.0.2", "10.0.0.3" }),
+                "a private /30 expands deterministically inside its exact scope");
+            Assert(SnmpCollector.ExpandCidrs(new[] { "192.168.5.9/32" }).Single() == "192.168.5.9",
+                "a private /32 remains one exact target");
+            Assert(SnmpCollector.ExpandCidrs(new[] { "8.8.8.8/32" }).Count == 0,
+                "public IPv4 is refused");
+            Assert(SnmpCollector.ExpandCidrs(new[] { "10.0.0.0/15" }).Count == 0,
+                "ranges broader than /16 are refused");
+            Assert(SnmpCollector.ExpandCidrs(new[] { "10.0.0.0/24" }, 100).Count == 0,
+                "a profile exceeding its assignment host ceiling fails closed");
+            Assert(SnmpCollector.SafeText(" switch\u0000\r\nname ", 8) == "switchna",
+                "reported text strips controls and obeys its length ceiling");
+            var hkdf = SnmpCollector.Hkdf(Enumerable.Repeat((byte)0x0b, 22).ToArray(),
+                Enumerable.Range(0, 13).Select(i => (byte)i).ToArray(),
+                Enumerable.Range(0xf0, 10).Select(i => (byte)i).ToArray(), 42);
+            Assert(BitConverter.ToString(hkdf).Replace("-", "").ToLowerInvariant()
+                    == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+                "HKDF-SHA256 matches the RFC 5869 test vector");
+            Assert(SnmpCollector.Credential.Parse(new Dictionary<string, object>
+                { ["protocol"]="v3",["security_level"]="auth_priv",["username"]="poller",["auth_protocol"]="sha256",["privacy_protocol"]="aes128",["auth_secret"]="fixture-auth",["privacy_secret"]="fixture-privacy" }) != null,
+                "canonical SNMPv3 authPriv material is accepted");
+            Assert(SnmpCollector.Credential.Parse(new Dictionary<string, object>
+                { ["protocol"]="v3",["security_level"]="auth_priv",["username"]="poller",["auth_protocol"]="sha256",["privacy_protocol"]="aes128",["auth_secret"]="fixture-auth" }) == null,
+                "SNMPv3 authPriv without a privacy secret fails closed");
+            Assert(SnmpCollector.Credential.Parse(new Dictionary<string, object>
+                { ["protocol"]="v2c",["security_level"]="community",["community"]="fixture-community" }) != null,
+                "canonical compatibility-mode v2c material is accepted");
+            Assert(SnmpCollector.Credential.Parse(new Dictionary<string, object>
+                { ["protocol"]="v2c",["security_level"]="community",["community"]="short" }) == null,
+                "short v2c community material fails closed");
+            var bearer = new string('B', 43);
+            var envelope = CredentialEnvelope("{\"protocol\":\"v3\",\"security_level\":\"auth_priv\",\"username\":\"poller\",\"auth_protocol\":\"sha256\",\"privacy_protocol\":\"aes128\",\"auth_secret\":\"fixture-auth\",\"privacy_secret\":\"fixture-privacy\"}",
+                bearer, 100, 7, DateTime.UtcNow.AddMinutes(2));
+            Assert(SnmpCollector.TryOpenCredentialEnvelope(envelope, bearer, 100, 7, out var openedCredential)
+                    && openedCredential.AuthSecret == "fixture-auth",
+                "a lease-bound credential envelope opens in memory");
+            Assert(!SnmpCollector.TryOpenCredentialEnvelope(envelope, new string('C', 43), 100, 7, out _),
+                "the envelope refuses a different agent bearer");
+            var tamperedEnvelope = new Dictionary<string, object>(envelope) { ["mac"] = new string('A', 43) };
+            Assert(!SnmpCollector.TryOpenCredentialEnvelope(tamperedEnvelope, bearer, 100, 7, out _),
+                "the envelope refuses a modified authenticator");
+            var expiredEnvelope = CredentialEnvelope("{\"protocol\":\"v2c\",\"security_level\":\"community\",\"community\":\"fixture-community\"}",
+                bearer, 100, 7, DateTime.UtcNow.AddMinutes(-1));
+            Assert(!SnmpCollector.TryOpenCredentialEnvelope(expiredEnvelope, bearer, 100, 7, out _),
+                "an expired credential envelope fails closed");
+
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 18, "exactly 18 capabilities advertised (15 existing + install, app, and controlled-restart actions)");
+            Assert(caps.Length == 19, "exactly 19 capabilities advertised (the prior 18 plus the SNMP collector)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -990,6 +1078,8 @@ namespace EightWest.Agent.Tests
                 "truthful third-party app installation is advertised (1.16.0+)");
             Assert(caps.Contains("action_patch_reboot"),
                 "controlled post-patch restart is advertised (1.16.0+)");
+            Assert(caps.Contains("snmp_collector"),
+                "the default-off, lease-fenced SNMP collector is advertised (1.17.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 
