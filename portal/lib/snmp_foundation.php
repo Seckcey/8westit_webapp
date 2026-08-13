@@ -10,7 +10,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 
-/** @return array{discovery_enabled:bool,polling_enabled:bool,allow_v2c:bool,max_profile_hosts:int} */
+/** @return array{discovery_enabled:bool,polling_enabled:bool,allow_v2c:bool,max_profile_hosts:int,collector_lease_sec:int,collector_stale_after_sec:int} */
 function snmp_foundation_settings(?array $raw = null): array
 {
     if ($raw === null) {
@@ -20,12 +20,20 @@ function snmp_foundation_settings(?array $raw = null): array
     $max = $raw['max_profile_hosts'] ?? 4096;
     $max = is_int($max) ? $max : (is_string($max) && ctype_digit($max) ? (int)$max : 4096);
     $max = max(1, min(4096, $max));
+    $lease = $raw['collector_lease_sec'] ?? 180;
+    $lease = is_int($lease) ? $lease : (is_string($lease) && ctype_digit($lease) ? (int)$lease : 180);
+    $lease = max(60, min(600, $lease));
+    $stale = $raw['collector_stale_after_sec'] ?? 180;
+    $stale = is_int($stale) ? $stale : (is_string($stale) && ctype_digit($stale) ? (int)$stale : 180);
+    $stale = max(60, min(900, $stale));
     $discovery = ($raw['discovery_enabled'] ?? false) === true;
     return [
         'discovery_enabled' => $discovery,
         'polling_enabled'   => $discovery && ($raw['polling_enabled'] ?? false) === true,
         'allow_v2c'         => $discovery && ($raw['allow_v2c'] ?? false) === true,
         'max_profile_hosts' => $max,
+        'collector_lease_sec'       => $lease,
+        'collector_stale_after_sec' => $stale,
     ];
 }
 

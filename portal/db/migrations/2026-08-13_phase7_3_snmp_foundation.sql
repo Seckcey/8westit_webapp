@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS network_scan_profiles (
   polling_interval_sec   INT UNSIGNED NOT NULL DEFAULT 300,
   max_hosts          INT UNSIGNED NOT NULL DEFAULT 4096,
   is_enabled         TINYINT(1) NOT NULL DEFAULT 0,
+  lease_owner_agent_id INT UNSIGNED NULL,
+  lease_token_hash   CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  lease_generation   BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  lease_acquired_at  DATETIME NULL,
+  lease_renewed_at   DATETIME NULL,
+  lease_expires_at   DATETIME NULL,
   created_by         INT UNSIGNED NULL,
   created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -87,6 +93,8 @@ CREATE TABLE IF NOT EXISTS network_scan_profiles (
   KEY fk_netprof_client (client_id),
   KEY fk_netprof_site (site_id),
   KEY fk_netprof_cred (tenant_id, client_id, credential_id),
+  KEY idx_netprof_lease_owner (tenant_id, lease_owner_agent_id, lease_token_hash),
+  KEY idx_netprof_lease_expiry (lease_expires_at, lease_owner_agent_id),
   KEY fk_netprof_user (created_by),
   CONSTRAINT ck_netprof_bounds CHECK (
     max_hosts BETWEEN 1 AND 4096
@@ -94,11 +102,21 @@ CREATE TABLE IF NOT EXISTS network_scan_profiles (
     AND polling_interval_sec BETWEEN 30 AND 86400
   ),
   CONSTRAINT ck_netprof_enabled_cred CHECK (is_enabled = 0 OR credential_id IS NOT NULL),
+  CONSTRAINT ck_netprof_lease_state CHECK (
+    (lease_owner_agent_id IS NULL AND lease_token_hash IS NULL
+      AND lease_acquired_at IS NULL AND lease_renewed_at IS NULL AND lease_expires_at IS NULL)
+    OR
+    (lease_owner_agent_id IS NOT NULL AND lease_token_hash IS NOT NULL AND lease_generation >= 1
+      AND lease_acquired_at IS NOT NULL AND lease_renewed_at IS NOT NULL
+      AND lease_expires_at IS NOT NULL AND lease_expires_at > lease_acquired_at)
+  ),
   CONSTRAINT fk_netprof_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT,
   CONSTRAINT fk_netprof_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE RESTRICT,
   CONSTRAINT fk_netprof_site FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE RESTRICT,
   CONSTRAINT fk_netprof_cred FOREIGN KEY (tenant_id, client_id, credential_id)
     REFERENCES network_credentials(tenant_id, client_id, id) ON DELETE RESTRICT,
+  CONSTRAINT fk_netprof_lease_agent FOREIGN KEY (lease_owner_agent_id)
+    REFERENCES agents(id) ON DELETE RESTRICT,
   CONSTRAINT fk_netprof_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

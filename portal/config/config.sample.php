@@ -346,6 +346,8 @@ return [
         'polling_enabled'   => false,
         'allow_v2c'         => false,
         'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
+        'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
+        'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment
     ],
 
     // --- LAN push-deploy (PR 2: silent agent install on discovered Windows machines) ---

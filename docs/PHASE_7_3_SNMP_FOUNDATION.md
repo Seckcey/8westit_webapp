@@ -1,8 +1,8 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
-**Status: implementation foundation only. No collector, endpoint, migration application, feature
-activation, credential, SNMP packet, topology, metric, alert, deployment, or agent rollout is authorized
-or performed by this slice.**
+**Status: protected migration verifier and server-only collector assignment/lease contract implemented.
+No endpoint, migration application, feature activation, credential delivery, SNMP packet, topology,
+metric, alert, deployment, agent polling, or agent rollout is authorized or performed by this slice.**
 
 ## Outcome
 
@@ -16,11 +16,16 @@ The foundation provides:
 - per-client encrypted credential records, inactive by default;
 - bounded private-IPv4 scan profiles, disabled by default;
 - explicit primary/standby collector assignments, disabled by default;
+- one server-issued, token-hashed, generation-fenced lease per profile, with deterministic primary/
+  standby election and stale-agent exclusion;
 - durable scan-run evidence and network-device identity independent of an enrolled endpoint;
 - a zero-support `snmp_collector` capability row that no agent advertises yet;
-- pure tests for gates, CIDR budgets, credential envelopes, and device identity;
+- a checksum-pinned protected migration catalog entry/applier that verifies the exact six-table schema,
+  refuses drift, and resumes only an exact empty contiguous prefix with verified pre-DDL evidence;
+- pure tests for gates, CIDR budgets, credential envelopes, device identity, lease tokens and election;
 - a throwaway MySQL 8 execution proof for the empty/default-off schema, internal owner agreement,
-  constraint enforcement, and single-active-primary rule.
+  constraint enforcement, single-active-primary rule, two-tenant overlapping-CIDR isolation, lease
+  fencing, expiry takeover, release, and concurrent primary/standby claims.
 
 ## Hard decisions
 
@@ -41,6 +46,12 @@ The foundation provides:
    most 4,096 total addresses. No public, loopback, link-local, multicast, IPv6, or unbounded range.
 8. **Identity is strongest-first.** Engine ID → LLDP chassis ID → serial plus sysObjectID → base MAC →
    profile-bound provisional IP. The durable hash includes the client boundary.
+9. **Assignment is derived, never requested.** The lease contract accepts only the authenticated agent
+   id, derives tenant/client/site from that locked row, and returns an opaque credential reference rather
+   than encrypted or plaintext credential material.
+10. **Lease ownership is fenced.** Only one profile row can hold a lease; tokens are returned once and
+    stored only as SHA-256, generation increases on every claim/takeover, a fresh primary outranks every
+    standby, and an unexpired lease prevents overlap even if its owner becomes stale.
 
 ## Schema boundary
 
@@ -49,35 +60,42 @@ The additive migration creates six empty table families:
 | Table | Purpose |
 |---|---|
 | `network_credentials` | Non-secret metadata plus an encrypted secret envelope; inactive by default. |
-| `network_scan_profiles` | Client/site CIDR scope, protocol policy and intervals; disabled by default. |
+| `network_scan_profiles` | Client/site CIDR scope, protocol policy, intervals and the single fenced collector lease; disabled by default. |
 | `network_collectors` | Explicit profile-to-agent primary/standby candidates; disabled by default. |
 | `network_scan_runs` | Honest queued/running/completed/partial/failed/cancelled evidence. |
 | `network_devices` | Durable device identity and latest bounded system inventory. |
 | `network_device_addresses` | Address history without making IP the permanent resource identity. |
 
 Interfaces, LLDP neighbors, inventory snapshots, metric latest/history/rollups, network alert targets,
-credential rotation receipts, and collector leases belong to later reviewed migrations.
+credential rotation receipts, and scan-result ingestion belong to later reviewed migrations.
 
-## Next slice: collector contract
+## Implemented collector contract boundary
 
-The next slice may add a signed Windows collector only after it defines and tests:
+`portal/lib/snmp_collector_contract.php` now defines claim, renew and release operations for future
+authenticated agent endpoints. It deliberately has no route or caller. The contract enforces:
 
 - server-issued assignments derived from the authenticated agent, never a request tenant/client ID;
-- capability, tenant, client, site and profile agreement before any credential is released;
-- a short-lived, one-profile credential envelope and no credential persistence in agent state/logs;
+- capability, active-tenant, client, site, profile, enabled-assignment and active-credential agreement;
+- an opaque credential id/protocol reference only; it does not decrypt or release a credential;
 - one active lease per profile, standby takeover and overlap protection;
+- deterministic election, bounded lease/freshness windows, token hashing and generation fencing;
+- a default-off discovery refusal and release even after the gate is switched off;
+- two-tenant tests with overlapping CIDRs, forged tokens, expiry takeover and concurrent claims.
+
+## Still required before actual agent polling
+
+- an authenticated claim/renew/release endpoint with a signed-agent version floor;
+- a narrowly scoped, short-lived credential delivery envelope with no persistence in agent state/logs;
+- a reviewed Windows SNMP library and GET/GETNEXT/GETBULK-only OID allowlist;
 - bounded concurrency, timeout, retry/backoff, cancellation and report-size ceilings;
-- GET/GETNEXT/GETBULK only and a closed initial OID allowlist;
-- accept-but-ignore behavior while the discovery gate is off;
-- a sanitized report endpoint registered in the control-plane contract;
-- two-tenant tests with overlapping CIDRs and forged foreign identifiers.
+- a sanitized scan-result endpoint and idempotent ingestion contract;
+- separately signed agent code, pilot hardware acceptance, rollout and activation approvals.
 
 ## Release gates
 
 The migration artifact is not permission to apply it. Before any production application or activation:
 
-1. retain the passing throwaway MySQL 8 proof, then build the protected checksum-pinned migration
-   applier/verifier;
+1. retain the passing protected-applier and throwaway MySQL 8 proofs;
 2. run the full tenancy guards and executed two-tenant database suite;
 3. audit and apply through the protected workflow with a verified backup and exact target SHA;
 4. verify all six tables are empty and every enable flag is zero;

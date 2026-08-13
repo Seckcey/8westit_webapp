@@ -68,6 +68,10 @@ snmp_t('explicit discovery and polling enables both', snmp_polling_enabled(['dis
 snmp_t('explicit discovery and v2c enables legacy gate', snmp_v2c_allowed(['discovery_enabled'=>true,'allow_v2c'=>true]));
 snmp_t('host ceiling clamps low', snmp_foundation_settings(['max_profile_hosts'=>0])['max_profile_hosts'] === 1);
 snmp_t('host ceiling clamps high', snmp_foundation_settings(['max_profile_hosts'=>99999])['max_profile_hosts'] === 4096);
+snmp_t('collector lease duration clamps to reviewed bounds', snmp_foundation_settings(['collector_lease_sec'=>1])['collector_lease_sec'] === 60
+    && snmp_foundation_settings(['collector_lease_sec'=>99999])['collector_lease_sec'] === 600);
+snmp_t('collector freshness duration clamps to reviewed bounds', snmp_foundation_settings(['collector_stale_after_sec'=>1])['collector_stale_after_sec'] === 60
+    && snmp_foundation_settings(['collector_stale_after_sec'=>99999])['collector_stale_after_sec'] === 900);
 
 /* Private IPv4 profile bounds. */
 snmp_t('CIDR canonicalizes', snmp_profile_cidrs_sanitize(['192.168.4.91/24']) === ['192.168.4.0/24']);

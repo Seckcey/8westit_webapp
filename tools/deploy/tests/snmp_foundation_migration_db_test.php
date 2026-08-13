@@ -46,13 +46,16 @@ try {
     $pdo->exec('CREATE TABLE sites (id INT UNSIGNED NOT NULL, client_id INT UNSIGNED NOT NULL, PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     $pdo->exec('CREATE TABLE agents (id INT UNSIGNED NOT NULL, tenant_id INT UNSIGNED NOT NULL, client_id INT UNSIGNED NULL, PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
 
+    define('MP_SNMP_APPLIER_PURE_TESTS', true);
+    require_once __DIR__ . '/../apply_snmp_foundation_migration.php';
     $migration = file_get_contents(__DIR__ . '/../../../portal/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql');
     if (!is_string($migration)) throw new RuntimeException('could not read real SNMP migration');
-    $executable = preg_replace('/\/\*[\s\S]*?\*\//', '', str_replace(["\r\n","\r"], "\n", $migration));
-    if (!is_string($executable)) throw new RuntimeException('could not normalize migration');
-    $statements = array_values(array_filter(array_map('trim', explode(';', $executable)), static fn(string $s): bool => $s !== ''));
-    snmp_db_t('migration is exactly two session statements plus six CREATEs', count($statements) === 8);
+    $statements = mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"], "\n", $migration)));
+    snmp_db_t('migration is exactly the protected two-session plus six-CREATE shape', mp_snmp_payload_shape_valid($statements));
     foreach ($statements as $statement) $pdo->exec($statement);
+    $protected = mp_snmp_snapshot($pdo, $schema);
+    snmp_db_t('protected verifier accepts the exact empty post-state', !empty($protected['schema_ok'])
+        && empty($protected['drift']) && (int)$protected['row_count'] === 0);
 
     $found = $pdo->query("SELECT table_name FROM information_schema.tables WHERE table_schema=" . $pdo->quote($schema)
         . " AND table_name LIKE 'network_%' ORDER BY table_name")->fetchAll(PDO::FETCH_COLUMN);
@@ -95,6 +98,9 @@ try {
     $pdo->exec("INSERT INTO network_scan_profiles
       (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json)
       VALUES (100,1,11,111,10,'site-a',JSON_ARRAY('10.0.0.0/24'))");
+    snmp_db_t('partial lease state is rejected', snmp_db_rejects(static function () use ($pdo): void {
+        $pdo->exec("UPDATE network_scan_profiles SET lease_owner_agent_id=101 WHERE id=100");
+    }));
     snmp_db_t('enabled profile without a credential is rejected', snmp_db_rejects(static function () use ($pdo): void {
         $pdo->exec("INSERT INTO network_scan_profiles
           (tenant_id,client_id,name,cidrs_json,credential_id,is_enabled)
