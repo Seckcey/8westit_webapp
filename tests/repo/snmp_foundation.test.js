@@ -104,14 +104,25 @@ test('foundation helper is pure and enforces closed security vocabulary', () => 
   assert.doesNotMatch(helper, /\b(?:db|tenant_query|tenant_prepare)\s*\(/);
 });
 
-test('agent 1.17.0 advertises the registered collector and pins the reviewed dependency', () => {
+test('agent 1.17.1 advertises the registered collector and pins the reviewed dependency', () => {
   assert.match(capabilities, /'snmp_collector'\s*=>[^\n]*'min_version'\s*=>\s*'1\.17\.0'/);
   const start = worker.indexOf('AdvertisedCapabilities');
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
-  assert.match(agentProject, /<Version>1\.17\.0<\/Version>/);
+  assert.match(agentProject, /<Version>1\.17\.1<\/Version>/);
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
+});
+
+test('agent 1.17.1 reports only fixed non-sensitive SNMP diagnostic categories', () => {
+  for (const code of ['timeout', 'auth_report_rejected', 'transport_error', 'protocol_error']) {
+    assert.match(agentCollector, new RegExp(`Failure[A-Za-z]+\\s*=\\s*"${code}"`));
+    assert.match(polling, new RegExp(`['"]${code}['"]`));
+  }
+  assert.match(agentCollector, /DetermineScanStatus\(deadlineHit, attempted, identified\)/);
+  assert.match(agentCollector, /attempted\s*>\s*0\s*&&\s*identified\s*==\s*0\s*\?\s*"failed"/);
+  assert.match(polling, /foreach\(array_keys\(\$raw\)as\$key\)/);
+  assert.doesNotMatch(agentCollector, /FailureCode\s*=\s*ex\.(?:Message|ToString\(\))/);
 });
 
 test('HTTP and agent polling surfaces are authenticated, bounded, GET-only, and default-off', () => {
@@ -168,9 +179,12 @@ test('design record states the implemented polling boundary and future release g
   assert.match(design, /production credential master key is configured/i);
   assert.match(design, /release is preserved outside the application and served-installer trees/i);
   assert.match(design, /RPM-DC1 \(agent 10\) is the[\s\S]*only 1\.17\.0 canary/i);
-  assert.match(design, /Discovery, polling, and v2c remain off/i);
-  assert.match(design, /no SNMP credential\/profile\/assignment, live SNMP[\s\S]*packet/i);
-  assert.match(design, /Gates 5–7 remain open/i);
+  assert.match(design, /192\.168\.0\.1\/32[\s\S]*zero hosts answered[\s\S]*zero devices/i);
+  assert.match(design, /discovery, polling, v2c, the credential, profile, and[\s\S]*collector are all off/i);
+  assert.match(design, /1\.17\.1[\s\S]*unsigned diagnostic release candidate/i);
+  assert.match(design, /Gates 1–5 are now complete/i);
+  assert.match(design, /Gate 6[\s\S]*zero-response[\s\S]*remains open/i);
+  assert.match(design, /Gate 7 remains open[\s\S]*discovery, polling, and v2c disabled/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
   assert.match(design, /pilot hardware acceptance/i);
 });

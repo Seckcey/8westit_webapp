@@ -55,6 +55,25 @@ try{
  $changed=$report;$changed['hosts_attempted']=3;try{snmp_polling_ingest_report($pdo,101,$changed,$settings);$changedAccepted=true;}catch(RuntimeException$e){$changedAccepted=false;}
  snmp_poll_db_t('different terminal summary is not accepted as an idempotent retry',!$changedAccepted);
  $notDue=snmp_collector_profile_due($pdo,1,100,360,$now->modify('+1 minute'));snmp_poll_db_t('completed profile is not immediately due again',!$notDue);
+ $pdo->exec("INSERT INTO network_scan_profiles(id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,is_enabled)VALUES(102,1,11,111,10,'diagnostic',JSON_ARRAY('10.0.2.9/32'),1)");
+ $pdo->exec("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,102,101,'primary',1,1)");
+ $diagnosticClaim=snmp_collector_claim($pdo,101,$now->modify('+2 minutes'),$settings);$diagnosticLease=$diagnosticClaim['lease']??[];
+ $diagnosticMaterial=snmp_polling_materialize_assignment($pdo,101,$bearer,$diagnosticLease,$settings);$diagnosticRun=(int)($diagnosticMaterial['run_id']??0);
+ $diagnosticReport=['run_id'=>$diagnosticRun,'profile_id'=>102,'generation'=>(int)($diagnosticLease['generation']??0),
+  'lease_token'=>(string)($diagnosticLease['lease_token']??''),'status'=>'failed','failure_code'=>'auth_report_rejected',
+  'hosts_attempted'=>1,'hosts_reachable'=>0,'devices_identified'=>0,'is_truncated'=>false,'devices'=>[]];
+ $diagnosticStored=snmp_polling_ingest_report($pdo,101,$diagnosticReport,$settings);
+ $diagnosticRow=$pdo->query("SELECT run_status,failure_code,hosts_attempted,hosts_reachable,devices_identified FROM network_scan_runs WHERE id=$diagnosticRun")->fetch();
+ $diagnosticSuccess=$pdo->query("SELECT last_success_at FROM network_collectors WHERE tenant_id=1 AND profile_id=102 AND agent_id=101")->fetch();
+ snmp_poll_db_t('safe diagnostic category is stored without inventing reachability or collector success',
+  ($diagnosticStored['status']??'')==='stored'&&is_array($diagnosticRow)&&$diagnosticRow['run_status']==='failed'
+  &&$diagnosticRow['failure_code']==='auth_report_rejected'&&(int)$diagnosticRow['hosts_attempted']===1
+  &&(int)$diagnosticRow['hosts_reachable']===0&&(int)$diagnosticRow['devices_identified']===0
+  &&is_array($diagnosticSuccess)&&$diagnosticSuccess['last_success_at']===null
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_devices')->fetchColumn()===1);
+ snmp_collector_release($pdo,101,(string)$diagnosticLease['lease_token'],(int)$diagnosticLease['generation']);
+ $pdo->exec("UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND profile_id=102 AND agent_id=101");
+ $pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=102");
  $pdo->exec("INSERT INTO network_scan_profiles(id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,is_enabled)VALUES(101,1,11,111,10,'cancel',JSON_ARRAY('10.0.1.0/24'),1)");
  $pdo->exec("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,101,101,'primary',1,1)");
  $cancelClaim=snmp_collector_claim($pdo,101,$now->modify('+2 minutes'),$settings);$cancelLease=$cancelClaim['lease']??[];

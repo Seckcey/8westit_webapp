@@ -5,15 +5,19 @@ status. Status prose does not live in `CLAUDE.md` (which holds only permanent ru
 here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-08-13 — **The default-off Phase 7.3 SNMP foundation is deployed; one bounded agent
-canary is complete, while every SNMP runtime feature remains off.** PRs #323 and #326 added the protected six-table schema, tenant-safe collector
+canary and one bounded UDM Pro discovery attempt are complete, while every SNMP runtime feature remains off.** PRs #323 and #326 added the protected six-table schema, tenant-safe collector
 lease contract, bounded polling implementation, and agent 1.17.0 source. Protected audit `31674531262`
 and migration/deploy `31674682480` succeeded with a verified 41,619,297-byte logical backup; all six
 tables are exact and empty. The protected production credential master key is now configured, and protected
 signing run `31676012468` produced verified 1.17.0 EXE/lite/full artifacts from commit `4e106768…`.
 PR #328 deployed the exact-version canary interlock; the immutable updater was then re-pinned to those
 1.17.0 artifacts with `fleet_wide=false`, and only RPM-DC1 (agent 10) received a matching one-shot target.
-It upgraded, reconnected, cleared that target, and advertised `snmp_collector`. Discovery, polling, and v2c
-are all still off, and no SNMP credential/profile/assignment or packet exists yet. **RPM-DC1 RustDesk recovery
+It upgraded, reconnected, cleared that target, and advertised `snmp_collector`. The protected RPM
+credential/profile/collector were then provisioned and enabled only long enough for one approved
+`192.168.0.1/32` UDM Pro cycle. It attempted one host, received no SNMP response, identified no device,
+and was immediately disabled with its lease cleared; polling and v2c never enabled. Agent 1.17.1 is the
+unsigned diagnostic candidate that replaces this ambiguous zero-response `completed` result with one of
+four fixed, non-sensitive failure categories and never sends exception text or packet data. **RPM-DC1 RustDesk recovery
 remains accepted.** PR #324 permanently persists
 private-relay settings across ordinary agent restarts and repeats
 the relay directive through heartbeat. The signed build and one-device canary passed an actual
