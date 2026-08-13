@@ -112,6 +112,16 @@ This is diagnostic discovery evidence only; it does not enable recurring metric 
 ## Still required before any approved pilot or monitoring rollout
 
 - pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
+- a tenant-scoped, client-owned **SNMP credentials** surface. Privileged users must be able to create,
+  replace/rotate, disable, and bind an SNMPv3 credential to that client's sites and profiles without
+  ever reading the stored password back. The page must show only non-secret metadata, bound profiles,
+  active state, and bounded test/rotation receipts; require password confirmation, explicit permission,
+  CSRF protection, direct tenant/client ownership checks, and secret-free audit records; and never reuse
+  the unrelated LAN push-deploy credential store;
+- a protected no-echo verification and rotation contract for owner-operated pilots. Verification must
+  compare an operator-entered candidate to the tenant/client-bound encrypted credential without printing,
+  logging, or returning either secret. A one-target credential test must remain separate from enabling
+  discovery or ongoing polling, and may report only the reviewed safe diagnostic categories;
 - reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
 - separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
 
