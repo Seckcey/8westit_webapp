@@ -119,49 +119,51 @@ function mp_snmp_expected_critical_columns(): array {
     ];
 }
 
-/** @return array<string,array<string,array{0:list<string>,1:bool}>> */
+/** @return array<string,array<string,array{columns:list<string>,unique:bool}>> */
 function mp_snmp_expected_indexes(): array {
+    $one = static fn(array $columns, bool $unique): array =>
+        ['columns'=>$columns, 'unique'=>$unique];
     return [
         'network_credentials'=>[
-            'PRIMARY'=>[['id'],true], 'fk_netcred_client'=>[['client_id'],false],
-            'fk_netcred_user'=>[['created_by'],false],
-            'uq_netcred_owner_id'=>[['tenant_id','client_id','id'],true],
-            'uq_netcred_tenant_client_label'=>[['tenant_id','client_id','label'],true],
+            'PRIMARY'=>$one(['id'],true), 'fk_netcred_client'=>$one(['client_id'],false),
+            'fk_netcred_user'=>$one(['created_by'],false),
+            'uq_netcred_owner_id'=>$one(['tenant_id','client_id','id'],true),
+            'uq_netcred_tenant_client_label'=>$one(['tenant_id','client_id','label'],true),
         ],
         'network_scan_profiles'=>[
-            'PRIMARY'=>[['id'],true], 'fk_netprof_client'=>[['client_id'],false],
-            'fk_netprof_cred'=>[['tenant_id','client_id','credential_id'],false],
-            'fk_netprof_lease_agent'=>[['lease_owner_agent_id'],false],
-            'fk_netprof_site'=>[['site_id'],false], 'fk_netprof_user'=>[['created_by'],false],
-            'idx_netprof_lease_expiry'=>[['lease_expires_at','lease_owner_agent_id'],false],
-            'idx_netprof_lease_owner'=>[['tenant_id','lease_owner_agent_id','lease_token_hash'],false],
-            'uq_netprof_owner_id'=>[['tenant_id','client_id','id'],true],
-            'uq_netprof_tenant_client_name'=>[['tenant_id','client_id','name'],true],
-            'uq_netprof_tenant_id'=>[['tenant_id','id'],true],
+            'PRIMARY'=>$one(['id'],true), 'fk_netprof_client'=>$one(['client_id'],false),
+            'fk_netprof_cred'=>$one(['tenant_id','client_id','credential_id'],false),
+            'fk_netprof_lease_agent'=>$one(['lease_owner_agent_id'],false),
+            'fk_netprof_site'=>$one(['site_id'],false), 'fk_netprof_user'=>$one(['created_by'],false),
+            'idx_netprof_lease_expiry'=>$one(['lease_expires_at','lease_owner_agent_id'],false),
+            'idx_netprof_lease_owner'=>$one(['tenant_id','lease_owner_agent_id','lease_token_hash'],false),
+            'uq_netprof_owner_id'=>$one(['tenant_id','client_id','id'],true),
+            'uq_netprof_tenant_client_name'=>$one(['tenant_id','client_id','name'],true),
+            'uq_netprof_tenant_id'=>$one(['tenant_id','id'],true),
         ],
         'network_collectors'=>[
-            'PRIMARY'=>[['id'],true], 'fk_netcollector_agent'=>[['agent_id'],false],
-            'idx_netcollector_election'=>[['tenant_id','profile_id','is_enabled','collector_role','priority_rank'],false],
-            'uq_netcollector_one_primary'=>[['tenant_id','active_primary_profile_id'],true],
-            'uq_netcollector_profile_agent'=>[['profile_id','agent_id'],true],
+            'PRIMARY'=>$one(['id'],true), 'fk_netcollector_agent'=>$one(['agent_id'],false),
+            'idx_netcollector_election'=>$one(['tenant_id','profile_id','is_enabled','collector_role','priority_rank'],false),
+            'uq_netcollector_one_primary'=>$one(['tenant_id','active_primary_profile_id'],true),
+            'uq_netcollector_profile_agent'=>$one(['profile_id','agent_id'],true),
         ],
         'network_scan_runs'=>[
-            'PRIMARY'=>[['id'],true], 'fk_netscan_agent'=>[['collector_agent_id'],false],
-            'idx_netscan_profile_time'=>[['tenant_id','profile_id','queued_at'],false],
-            'idx_netscan_status'=>[['tenant_id','run_status','queued_at'],false],
+            'PRIMARY'=>$one(['id'],true), 'fk_netscan_agent'=>$one(['collector_agent_id'],false),
+            'idx_netscan_profile_time'=>$one(['tenant_id','profile_id','queued_at'],false),
+            'idx_netscan_status'=>$one(['tenant_id','run_status','queued_at'],false),
         ],
         'network_devices'=>[
-            'PRIMARY'=>[['id'],true], 'fk_netdev_client'=>[['client_id'],false],
-            'fk_netdev_profile'=>[['tenant_id','client_id','discovery_profile_id'],false],
-            'fk_netdev_site'=>[['site_id'],false],
-            'idx_netdev_health'=>[['tenant_id','client_id','device_status','last_seen_at'],false],
-            'uq_netdev_tenant_client_key'=>[['tenant_id','client_id','durable_key'],true],
-            'uq_netdev_tenant_id'=>[['tenant_id','id'],true],
+            'PRIMARY'=>$one(['id'],true), 'fk_netdev_client'=>$one(['client_id'],false),
+            'fk_netdev_profile'=>$one(['tenant_id','client_id','discovery_profile_id'],false),
+            'fk_netdev_site'=>$one(['site_id'],false),
+            'idx_netdev_health'=>$one(['tenant_id','client_id','device_status','last_seen_at'],false),
+            'uq_netdev_tenant_client_key'=>$one(['tenant_id','client_id','durable_key'],true),
+            'uq_netdev_tenant_id'=>$one(['tenant_id','id'],true),
         ],
         'network_device_addresses'=>[
-            'PRIMARY'=>[['id'],true], 'fk_netaddr_device'=>[['tenant_id','device_id'],false],
-            'idx_netaddr_tenant_ip'=>[['tenant_id','ip_address'],false],
-            'uq_netaddr_device_ip'=>[['device_id','ip_address'],true],
+            'PRIMARY'=>$one(['id'],true), 'fk_netaddr_device'=>$one(['tenant_id','device_id'],false),
+            'idx_netaddr_tenant_ip'=>$one(['tenant_id','ip_address'],false),
+            'uq_netaddr_device_ip'=>$one(['device_id','ip_address'],true),
         ],
     ];
 }
@@ -340,7 +342,8 @@ function mp_snmp_checks(PDO $pdo,string $schema,string $table): array {
     $st->execute([$schema,$table]); $out=[];
     foreach ($st->fetchAll() as $row) {
         $clause=strtolower((string)$row['check_clause']);
-        $out[(string)$row['constraint_name']]=(string)preg_replace('/\s+/',' ',trim($clause));
+        $clause=(string)preg_replace('/_[a-z0-9]+(?=\')/','',$clause);
+        $out[(string)$row['constraint_name']]=(string)preg_replace('/[\s`]+/','',trim($clause));
     }
     return $out;
 }
@@ -377,7 +380,7 @@ function mp_snmp_snapshot(PDO $pdo,string $schema): array {
         $checks=mp_snmp_checks($pdo,$schema,$table); $wantChecks=$expectedChecks[$table];
         if (array_keys($checks)!==array_keys($wantChecks)) { $ok=false; $m[]="$table check constraint set mismatch"; }
         foreach ($wantChecks as $name=>$fragments) foreach ($fragments as $fragment)
-            if (!isset($checks[$name]) || !str_contains($checks[$name],$fragment)) {
+            if (!isset($checks[$name]) || !str_contains($checks[$name],(string)preg_replace('/[\s`]+/','',strtolower($fragment)))) {
                 $ok=false; $m[]="$table check constraint $name mismatch"; break;
             }
         $exact[$table]=$ok;
