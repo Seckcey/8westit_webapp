@@ -50,6 +50,18 @@ $outside=$base;$outside['devices'][0]['ip']='10.1.0.5';snmp_poll_t('out-of-profi
 $dishonest=$base;$dishonest['hosts_reachable']=0;snmp_poll_t('dishonest counters are refused',snmp_polling_report_sanitize($dishonest,11,$cidrs)===null);
 $failed=$base;$failed['status']='failed';$failed['failure_code']='collector_error';$failed['devices']=[];$failed['hosts_attempted']=0;$failed['hosts_reachable']=0;$failed['devices_identified']=0;
 snmp_poll_t('closed failure vocabulary admits an empty failed run',snmp_polling_report_sanitize($failed,11,$cidrs)!==null);
+$diagnostic=$failed;$diagnostic['failure_code']='timeout';$diagnostic['hosts_attempted']=1;
+snmp_poll_t('fixed timeout diagnostic admits one attempted zero-response target',snmp_polling_report_sanitize($diagnostic,11,$cidrs)!==null);
+$diagnostic['failure_code']='auth_report_rejected';
+snmp_poll_t('fixed authentication report rejection is accepted without detail',snmp_polling_report_sanitize($diagnostic,11,$cidrs)!==null);
+$diagnostic['failure_code']='transport_error';
+snmp_poll_t('fixed transport diagnostic is accepted without detail',snmp_polling_report_sanitize($diagnostic,11,$cidrs)!==null);
+$diagnostic['failure_code']='protocol_error';
+snmp_poll_t('fixed protocol diagnostic is accepted without detail',snmp_polling_report_sanitize($diagnostic,11,$cidrs)!==null);
+$diagnostic['error_detail']='credential-like fixture';
+snmp_poll_t('extra diagnostic text or packet fields are refused',snmp_polling_report_sanitize($diagnostic,11,$cidrs)===null);
+unset($diagnostic['error_detail']);$diagnostic['hosts_reachable']=1;
+snmp_poll_t('a diagnostic failure cannot claim a reachable host',snmp_polling_report_sanitize($diagnostic,11,$cidrs)===null);
 $failed['failure_code']='secret text';snmp_poll_t('invented failure detail is refused',snmp_polling_report_sanitize($failed,11,$cidrs)===null);
 $badPartial=$base;$badPartial['status']='partial';$badPartial['failure_code']='deadline';
 snmp_poll_t('partial status requires an honest truncation marker',snmp_polling_report_sanitize($badPartial,11,$cidrs)===null);

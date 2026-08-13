@@ -5,8 +5,11 @@ the protected migration and default-off portal runtime are deployed. The product
 is configured. Signed agent 1.17.0 is published through the immutable installer path and the exact-version
 canary interlock is deployed at `b4b0b33efd739edcc604ee792e7eb7e044172312`. RPM-DC1 (agent 10) is the
 only 1.17.0 canary: it upgraded, reconnected, consumed its one-shot target, and advertises
-`snmp_collector`. Discovery, polling, and v2c remain off; no SNMP credential/profile/assignment, live SNMP
-packet, or topology/metric/alert collection has occurred.**
+`snmp_collector`. The protected RPM credential/profile/collector were provisioned and one approved
+`192.168.0.1/32` discovery cycle attempted exactly one UDM Pro: zero hosts answered and zero devices were
+identified. The pilot was immediately disabled; discovery, polling, v2c, the credential, profile, and
+collector are all off with no lease. Agent 1.17.1 source is an unsigned diagnostic release candidate until
+the separate signing and one-device rollout gates succeed.**
 
 ## Outcome
 
@@ -29,6 +32,8 @@ The foundation provides:
 - a pinned SharpSnmpLib 12.5.7 collector using a seven-scalar GET allowlist, bounded concurrency,
   timeouts, one retry, cancellation, a 90-second cycle deadline, and a 512-device report ceiling;
 - idempotent, generation-fenced ingestion of system identity into `network_devices` and addresses;
+- fixed, non-sensitive failure categories (`timeout`, `auth_report_rejected`, `transport_error`, and
+  `protocol_error`) for a zero-response diagnostic cycle, with no exception text or packet content;
 - a checksum-pinned protected migration catalog entry/applier that verifies the exact six-table schema,
   refuses drift, and resumes only an exact empty contiguous prefix with verified pre-DDL evidence;
 - pure tests for gates, CIDR budgets, credential envelopes, device identity, lease tokens, election,
@@ -101,10 +106,16 @@ The Windows collector advertises only in 1.17.0+, is started only by the heartbe
 releases its lease when the directive is omitted or the service stops. It sends GET requests only for
 system identity and persists neither the credential envelope nor its decrypted material.
 
+The 1.17.1 diagnostic candidate corrects the 1.17.0 zero-response ambiguity. A cycle that attempts at
+least one host and identifies none is `failed`, not `completed`. Poll exceptions collapse locally into
+exactly four fixed categories; exception messages are discarded. The portal accepts those categories
+only with attempted > 0, reachable = 0, identified = 0, an empty device list, and no extra report fields.
+This is diagnostic discovery evidence only; it does not enable recurring metric polling.
+
 ## Still required before any approved pilot or monitoring rollout
 
-- provision the approved RPM SNMPv3 credential/profile/collector through the protected, disabled-by-default
-  owner path; then separately activate one `/32` discovery run while polling and v2c remain off;
+- sign and roll the 1.17.1 diagnostic candidate only to RPM-DC1, then repeat one approved `/32` cycle while
+  polling and v2c remain off;
 - pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
 - reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
 - separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
@@ -145,5 +156,7 @@ deploy `31674682480` created and verified logical backup
 (41,619,297 bytes; SHA-256 `f3aa22eda722619d3dca761a38f0dc7cf83e64fc7be3271a572080db064d462f`),
 applied the six-table migration, verified every table exact and empty, and deployed eight portal files with
 zero deletions. Independent post-deploy checks confirmed `schema_ok=true`, zero rows in all six tables,
-no `network_snmp` production config block or credential key, all three gates false, login HTTP 200, and
-unauthenticated POSTs to heartbeat/collector/report refused with HTTP 401. Gates 5–7 remain open.
+no `network_snmp` production config block or credential key at that historical migration point, all three
+gates false, login HTTP 200, and unauthenticated POSTs to heartbeat/collector/report refused with HTTP 401.
+Gates 1–5 are now complete. Gate 6 produced a bounded zero-response result and remains open for diagnostic
+hardware compatibility acceptance; Gate 7 remains open, with discovery, polling, and v2c disabled.

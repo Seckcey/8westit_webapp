@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using EightWest.Agent;
+using Lextm.SharpSnmpLib;
 
 namespace EightWest.Agent.Tests
 {
@@ -1054,6 +1056,34 @@ namespace EightWest.Agent.Tests
                 bearer, 100, 7, DateTime.UtcNow.AddMinutes(-1));
             Assert(!SnmpCollector.TryOpenCredentialEnvelope(expiredEnvelope, bearer, 100, 7, out _),
                 "an expired credential envelope fails closed");
+            Assert(SnmpCollector.ClassifyFailure(new Lextm.SharpSnmpLib.Messaging.TimeoutException())
+                    == SnmpCollector.FailureTimeout,
+                "SNMP timeout exceptions become only the fixed timeout category");
+            Assert(SnmpCollector.ClassifyFailure(new SnmpCollector.AuthenticationReportRejectedException())
+                    == SnmpCollector.FailureAuthReportRejected,
+                "SNMPv3 report rejection becomes only the fixed authentication/report category");
+            Assert(SnmpCollector.ClassifyFailure(new SocketException((int)SocketError.NetworkUnreachable))
+                    == SnmpCollector.FailureTransportError
+                    && SnmpCollector.ClassifyFailure(new SnmpException("wrapper",
+                        new SocketException((int)SocketError.NetworkUnreachable))) == SnmpCollector.FailureTransportError,
+                "direct or wrapped socket exceptions become only the fixed transport category");
+            Assert(SnmpCollector.ClassifyFailure(new SnmpException("fixture detail that must not escape"))
+                    == SnmpCollector.FailureProtocolError,
+                "SNMP exceptions discard their message and become only the fixed protocol category");
+            Assert(SnmpCollector.ClassifyFailure(new InvalidOperationException("fixture secret-like text"))
+                    == SnmpCollector.FailureProtocolError,
+                "unknown exceptions fail closed without reporting exception text");
+            Assert(SnmpCollector.SelectFailureCategory(new[] { SnmpCollector.FailureTimeout,
+                    SnmpCollector.FailureAuthReportRejected }) == SnmpCollector.FailureAuthReportRejected,
+                "authentication/report rejection wins deterministic multi-host diagnosis");
+            Assert(new[] { SnmpCollector.FailureTimeout, SnmpCollector.FailureAuthReportRejected,
+                    SnmpCollector.FailureTransportError, SnmpCollector.FailureProtocolError }.Distinct().Count() == 4,
+                "the collector exposes exactly four non-sensitive SNMP diagnostic categories");
+            Assert(SnmpCollector.DetermineScanStatus(false, 1, 0) == "failed",
+                "one attempted host with zero SNMP responses is a failed run, never completed");
+            Assert(SnmpCollector.DetermineScanStatus(false, 1, 1) == "completed"
+                    && SnmpCollector.DetermineScanStatus(true, 1, 0) == "partial",
+                "identified and deadline outcomes retain their honest terminal states");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

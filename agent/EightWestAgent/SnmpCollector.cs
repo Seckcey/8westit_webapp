@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -29,6 +30,10 @@ namespace EightWest.Agent
         public const int HardMaxRetries = 1;
         public const int HardMaxDeadlineSec = 150;
         public const int HardMaxReportDevices = 512;
+        public const string FailureTimeout = "timeout";
+        public const string FailureAuthReportRejected = "auth_report_rejected";
+        public const string FailureTransportError = "transport_error";
+        public const string FailureProtocolError = "protocol_error";
 
         public static readonly string[] AllowedOids =
         {
@@ -146,6 +151,7 @@ namespace EightWest.Agent
         {
             var targets = ExpandCidrs(assignment.Cidrs, assignment.MaxHosts);
             var devices = new ConcurrentBag<Dictionary<string, object>>();
+            var failures = new ConcurrentBag<string>();
             int attempted = 0, reachable = 0, identified = 0;
             bool deadlineHit = false;
             var started = DateTime.UtcNow;
@@ -157,17 +163,18 @@ namespace EightWest.Agent
                     deadlineHit = true; state.Stop(); return;
                 }
                 Interlocked.Increment(ref attempted);
-                var node = PollOne(ip, credential, assignment.TimeoutMs, assignment.Retries);
-                if (node == null) return;
+                var outcome = PollOne(ip, credential, assignment.TimeoutMs, assignment.Retries);
+                if (outcome.Device == null) { failures.Add(outcome.FailureCode); return; }
                 Interlocked.Increment(ref reachable);
                 if (devices.Count >= assignment.MaxReportDevices) { deadlineHit = true; return; }
-                devices.Add(node); Interlocked.Increment(ref identified);
+                devices.Add(outcome.Device); Interlocked.Increment(ref identified);
             });
-            var status = deadlineHit ? "partial" : "completed";
+            var status = DetermineScanStatus(deadlineHit, attempted, identified);
+            var failureCode = deadlineHit ? "deadline" : status == "failed" ? SelectFailureCategory(failures) : "";
             return new ScanResult
             {
                 Status = status,
-                FailureCode = deadlineHit ? "deadline" : "",
+                FailureCode = failureCode,
                 HostsAttempted = attempted,
                 HostsReachable = reachable,
                 DevicesIdentified = Math.Min(identified, assignment.MaxReportDevices),
@@ -176,8 +183,9 @@ namespace EightWest.Agent
             };
         }
 
-        private static Dictionary<string, object> PollOne(string ip, Credential credential, int timeoutMs, int retries)
+        private static PollOutcome PollOne(string ip, Credential credential, int timeoutMs, int retries)
         {
+            string lastFailure = FailureProtocolError;
             for (var attempt = 0; attempt <= retries && !_cancel; attempt++)
             {
                 try
@@ -187,11 +195,15 @@ namespace EightWest.Agent
                     IList<Variable> response = credential.Protocol == "v2c"
                         ? Messenger.Get(VersionCode.V2, endpoint, new OctetString(credential.Community), variables, timeoutMs)
                         : GetV3(endpoint, variables, credential, timeoutMs);
-                    return BuildDevice(ip, response);
+                    return PollOutcome.Reachable(BuildDevice(ip, response));
                 }
-                catch { if (attempt >= retries) return null; }
+                catch (Exception ex)
+                {
+                    lastFailure = ClassifyFailure(ex);
+                    if (attempt >= retries) return PollOutcome.Failed(lastFailure);
+                }
             }
-            return null;
+            return PollOutcome.Failed(lastFailure);
         }
 
         private static IList<Variable> GetV3(IPEndPoint endpoint, IList<Variable> variables, Credential credential, int timeoutMs)
@@ -212,9 +224,44 @@ namespace EightWest.Agent
                     new OctetString(credential.Username), new OctetString(""), variables, privacy, Messenger.MaxMessageSize, reply);
                 reply = request.GetResponse(timeoutMs, endpoint);
             }
-            if (reply is ReportMessage || reply.Pdu().ErrorStatus.ToInt32() != 0) throw new InvalidOperationException("SNMP v3 response refused");
+            if (reply is ReportMessage) throw new AuthenticationReportRejectedException();
+            if (reply.Pdu().ErrorStatus.ToInt32() != 0) throw new ProtocolResponseException();
             return reply.Pdu().Variables;
         }
+
+        /// <summary>Maps every poll exception to one fixed, non-sensitive diagnostic category.</summary>
+        public static string ClassifyFailure(Exception exception)
+        {
+            var sawTimeout = false;
+            var sawTransport = false;
+            var sawProtocol = false;
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is AuthenticationReportRejectedException) return FailureAuthReportRejected;
+                if (current is Lextm.SharpSnmpLib.Messaging.TimeoutException || current is System.TimeoutException)
+                    sawTimeout = true;
+                else if (current is SocketException) sawTransport = true;
+                else if (current is ProtocolResponseException || current is SnmpException) sawProtocol = true;
+            }
+            if (sawTimeout) return FailureTimeout;
+            if (sawTransport) return FailureTransportError;
+            if (sawProtocol) return FailureProtocolError;
+            return FailureProtocolError;
+        }
+
+        /// <summary>Deterministic strongest-signal selection; unknown values collapse to protocol_error.</summary>
+        public static string SelectFailureCategory(IEnumerable<string> categories)
+        {
+            var values = new HashSet<string>(categories ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            if (values.Contains(FailureAuthReportRejected)) return FailureAuthReportRejected;
+            if (values.Contains(FailureProtocolError)) return FailureProtocolError;
+            if (values.Contains(FailureTransportError)) return FailureTransportError;
+            if (values.Contains(FailureTimeout)) return FailureTimeout;
+            return FailureProtocolError;
+        }
+
+        public static string DetermineScanStatus(bool deadlineHit, int attempted, int identified)
+            => deadlineHit ? "partial" : attempted > 0 && identified == 0 ? "failed" : "completed";
 
         private static Dictionary<string, object> BuildDevice(string ip, IList<Variable> variables)
         {
@@ -259,6 +306,19 @@ namespace EightWest.Agent
         }
 
         public static bool IsAllowedOid(string oid) => AllowedOids.Contains(oid ?? "", StringComparer.Ordinal);
+
+        public sealed class AuthenticationReportRejectedException : Exception { }
+        private sealed class ProtocolResponseException : Exception { }
+
+        private sealed class PollOutcome
+        {
+            public Dictionary<string, object> Device;
+            public string FailureCode = FailureProtocolError;
+            public static PollOutcome Reachable(Dictionary<string, object> device)
+                => new PollOutcome { Device = device };
+            public static PollOutcome Failed(string failureCode)
+                => new PollOutcome { FailureCode = SelectFailureCategory(new[] { failureCode }) };
+        }
 
         public static List<string> ExpandCidrs(IEnumerable<string> cidrs, int maxHosts = HardMaxHosts)
         {

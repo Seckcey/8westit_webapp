@@ -169,7 +169,8 @@ function snmp_polling_report_sanitize($raw, int $clientId, array $cidrs): ?array
     $token=(string)($raw['lease_token']??''); if(!snmp_collector_token_valid($token))return null;
     $status=(string)($raw['status']??''); if(!in_array($status,['completed','partial','failed'],true))return null;
     $failure=(string)($raw['failure_code']??'');
-    $allowedFailures=['','deadline','collector_error','credential_unavailable','lease_lost'];
+    $diagnosticFailures=['timeout','auth_report_rejected','transport_error','protocol_error'];
+    $allowedFailures=array_merge(['','deadline','collector_error','credential_unavailable','lease_lost'],$diagnosticFailures);
     if(!in_array($failure,$allowedFailures,true)||($status==='failed'&&$failure==='')||($status!=='failed'&&$failure!=='deadline'&&$failure!==''))return null;
     $attempted=(int)$raw['hosts_attempted'];$reachable=(int)$raw['hosts_reachable'];$identified=(int)$raw['devices_identified'];
     if($attempted>4096||$reachable>$attempted||$identified>$reachable||$identified>MP_SNMP_MAX_REPORT_DEVICES)return null;
@@ -179,6 +180,11 @@ function snmp_polling_report_sanitize($raw, int $clientId, array $cidrs): ?array
     if(($status==='completed'&&($failure!==''||$truncated))
         ||($status==='partial'&&($failure!=='deadline'||!$truncated)))return null;
     if($status==='failed'&&$nodes!==[])return null;
+    if(in_array($failure,$diagnosticFailures,true)
+        &&($attempted<1||$reachable!==0||$identified!==0||$truncated))return null;
+    $reportKeys=['run_id','profile_id','generation','lease_token','status','failure_code',
+        'hosts_attempted','hosts_reachable','devices_identified','is_truncated','devices'];
+    foreach(array_keys($raw)as$key)if(!is_string($key)||!in_array($key,$reportKeys,true))return null;
     $clean=[];$seen=[];
     foreach($nodes as$node){
         if(!is_array($node))return null;$ip=trim((string)($node['ip']??''));

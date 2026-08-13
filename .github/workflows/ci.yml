@@ -621,8 +621,11 @@ jobs:
           # 14 -> 15 for sensor_usb_storage).
           # 486 -> 505 with Phase 7.3 polling (18 bounded SNMP/envelope pins plus the
           # advertised-set membership pin for the new default-off 1.17.0 collector).
-          if (-not ($output -match 'ALL 505 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 505 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 505 -> 514 with the 1.17.1 diagnostic canary (nine pins: the four fixed safe
+          # failure categories, exception-message suppression, deterministic precedence,
+          # and truthful zero-response/deadline terminal states).
+          if (-not ($output -match 'ALL 514 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 514 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
