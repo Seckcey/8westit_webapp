@@ -71,8 +71,13 @@ try{
  $firstTarget=$pdo->prepare("INSERT INTO network_poll_run_targets
   (tenant_id,poll_run_id,device_id,target_ordinal,ip_address,target_status,assigned_at)
   VALUES(1,?,1000,1,'192.168.0.51','pending',NOW())");$firstTarget->execute([$firstRunId]);
- $renewed=snmp_health_pilot_renew($pdo,101,(string)$lease['lease_token'],(int)$lease['generation'],$clock->modify('+30 seconds'),$polling,$state);
- snmp_pilot_db_t('renew before expiry is capped at the same hard deadline',($renewed['status']??'')==='renewed'&&($renewed['expires_at']??'')===snmp_collector_db_time($deadline));
+ $renewed=snmp_health_pilot_renew($pdo,101,(string)$lease['lease_token'],(int)$lease['generation'],$clock,$polling,$state);
+ snmp_pilot_db_t('same-second health renewal is idempotent and capped at the hard deadline',($renewed['status']??'')==='renewed'&&($renewed['expires_at']??'')===snmp_collector_db_time($deadline));
+ $changedClock=$clock->modify('+30 seconds');
+ $changedRenewal=snmp_health_pilot_renew($pdo,101,(string)$lease['lease_token'],(int)$lease['generation'],$changedClock,$polling,$state);
+ $persistedRenewal=$pdo->query('SELECT lease_renewed_at FROM network_scan_profiles WHERE tenant_id=1 AND id=100')->fetchColumn();
+ snmp_pilot_db_t('later health renewal persists the new fenced timestamp',($changedRenewal['status']??'')==='renewed'
+  &&($changedRenewal['expires_at']??'')===snmp_collector_db_time($deadline)&&$persistedRenewal===snmp_collector_db_time($changedClock));
  $gateOff=snmp_health_pilot_renew($pdo,101,(string)$lease['lease_token'],(int)$lease['generation'],$clock->modify('+31 seconds'),$settings,$state);
  $firstRunStateSt=$pdo->prepare('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100 AND lease_generation=?');
  $firstRunStateSt->execute([$firstGeneration]);$firstRunState=$firstRunStateSt->fetchColumn();
