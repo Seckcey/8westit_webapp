@@ -297,7 +297,11 @@ function snmp_health_pilot_renew(PDO$pdo,int$agentId,string$token,int$generation
             WHERE tenant_id=? AND id=? AND lease_owner_agent_id=? AND lease_token_hash=? AND lease_generation=?',$tenantId);
         $at=snmp_collector_db_time($clock);$until=snmp_collector_db_time($expiry);
         $up->execute([$at,$until,$tenantId,$profileId,$agentId,$hash,$generation]);
-        if($up->rowCount()!==1)throw new RuntimeException('health renewal lost ownership');
+        /* MySQL reports changed rows rather than matched rows. A fast one-target poll can claim and
+           renew within the same DATETIME second while the hard pilot deadline also leaves the
+           expiry unchanged. The locked profile and every ownership predicate above still prove the
+           exact lease, so zero changed rows is an idempotent renewal; more than one is impossible. */
+        if($up->rowCount()>1)throw new RuntimeException('health renewal matched multiple leases');
         $pdo->commit();return['matched'=>true,'status'=>'renewed','expires_at'=>$until];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }
