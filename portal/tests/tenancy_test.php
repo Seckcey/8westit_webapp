@@ -80,7 +80,8 @@ t('scoped list has no duplicates', count($scoped) === count(array_unique($scoped
 t('scoped list is sorted (stable diffs)', $scoped === (function ($a) { sort($a); return $a; })($scoped));
 foreach (['clients','users','policies','policy_assignments','script_schedules','automations',
           'automation_approval_decisions','maintenance_windows','patch_rollouts','patch_rollout_schedules','software_licenses',
-          'alert_deliveries','svc_outbox','scripts','tool_actions','network_collectors','network_credentials',
+          'alert_deliveries','svc_outbox','scripts','tool_actions','network_collectors','network_credential_receipts',
+          'network_credential_tests','network_credentials',
           'network_device_addresses','network_devices','network_scan_profiles','network_scan_runs'] as $must) {
     t("scoped world contains $must", in_array($must, $scoped, true));
 }

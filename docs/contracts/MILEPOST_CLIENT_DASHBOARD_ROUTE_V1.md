@@ -30,10 +30,14 @@ command payloads, raw exceptions, or unrestricted diagnostics.
 
 ## Login return boundary
 
-An unauthenticated request may retain only the exact relative route
-`client.php?id=<positive-client-id>` through login. Absolute URLs, protocol-relative URLs, traversal,
-fragments, encoded route syntax, duplicate or extra query fields, and arbitrary redirect targets fail
-closed to the normal login destination.
+An unauthenticated request may retain only one of these exact relative routes through login:
+
+- `client.php?id=<positive-client-id>`
+- `network_integrations.php?id=<positive-client-id>`
+
+Absolute URLs, protocol-relative URLs, traversal, fragments, encoded route syntax, duplicate or extra
+query fields, and arbitrary redirect targets fail closed to the normal login destination. The network
+integrations destination performs its own admin authorization and tenant/client lookup after login.
 
 The page includes a visible, keyboard-operable return to the full Milepost dashboard and uses the existing
 responsive table and mobile-navigation styles.

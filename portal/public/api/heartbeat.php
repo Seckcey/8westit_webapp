@@ -25,7 +25,7 @@ require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monito
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
 require_once __DIR__ . '/../../lib/isolation.php';      // 6.1c: measured isolation state + events (pure)
 require_once __DIR__ . '/../../lib/alerts.php';         // 6.1c: latched alerts for agent-reported isolation events
-require_once __DIR__ . '/../../lib/snmp_polling.php';   // 7.3: default-off collector claim directive
+require_once __DIR__ . '/../../lib/snmp_client_secrets.php'; // 7.3: recurring gate + explicit one-target tests
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -263,7 +263,7 @@ if (lan_enabled()) {
 // Phase 7.3: this directive authorizes only a claim attempt. The separate agent endpoint rechecks
 // the version floor, advertised capability, active ownership, assignment, credential, and
 // lease election before returning any work. Missing key/gate => omitted => capable agents stop.
-if (snmp_polling_runtime_ready()) {
+if (snmp_polling_runtime_ready() || snmp_credential_test_pending_for_agent(db(), (int)$agent['id'], $heartbeatTenantId)) {
     $resp['snmp_collector'] = ['enabled' => true];
 }
 

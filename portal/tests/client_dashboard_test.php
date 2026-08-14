@@ -167,6 +167,8 @@ $threw = false;
 try { client_dashboard_return_path(0); } catch (InvalidArgumentException $exception) { $threw = true; }
 check($threw, 'nonpositive return path cannot be generated');
 check(safe_login_return_path('client.php?id=7') === 'client.php?id=7', 'approved relative return accepted');
+check(network_integrations_return_path(7) === 'network_integrations.php?id=7', 'canonical network integrations return path generated');
+check(safe_login_return_path('network_integrations.php?id=7') === 'network_integrations.php?id=7', 'approved network integrations return accepted');
 $badReturns = [
     '', '/client.php?id=7', '//evil.example/client.php?id=7', 'https://evil.example/client.php?id=7',
     'client.php?id=07', 'client.php?id=0', 'client.php?id=-1', 'client.php?id=7&next=x',
@@ -179,6 +181,10 @@ foreach ($badReturns as $index => $candidate) {
 check(
     client_dashboard_login_location('client.php?id=7') === 'login.php?return=client.php%3Fid%3D7',
     'authenticated route is retained through login as one encoded relative destination'
+);
+check(
+    client_dashboard_login_location('network_integrations.php?id=7') === 'login.php?return=network_integrations.php%3Fid%3D7',
+    'network integrations route is retained through login as one encoded relative destination'
 );
 foreach ($badReturns as $index => $candidate) {
     check(client_dashboard_login_location($candidate) === 'login.php', 'unsafe return cannot alter login location #' . ($index + 1));
@@ -300,6 +306,16 @@ check(substr_count($renderedHtml, '<th>') === 7, 'desktop table exposes the seve
 check(str_contains($renderedHtml, 'aria-label="Client computer summary"'), 'summary has an accessible name');
 check(str_contains($renderedHtml, 'Back to full dashboard'), 'valid view includes the accessible return link');
 check(str_contains($renderedHtml, 'href="remote.php?id=11"'), 'existing allowed Remote In action is retained');
+check(!str_contains($renderedHtml, 'Network Integrations &amp; Secrets'), 'non-admin client view does not expose network secret management');
+
+ob_start();
+render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], [], 0, 0, false, true);
+$adminHtml = (string)ob_get_clean();
+check(
+    str_contains($adminHtml, 'href="network_integrations.php?id=7"')
+        && str_contains($adminHtml, 'Network Integrations &amp; Secrets'),
+    'admin client view links to the exact client-owned network integrations page'
+);
 
 ob_start();
 render_client_dashboard_content(['name' => 'Empty'], [], 0, 0, false);

@@ -48,6 +48,12 @@ function client_dashboard_return_path(int $clientId): string
     return 'client.php?id=' . $clientId;
 }
 
+function network_integrations_return_path(int $clientId): string
+{
+    if ($clientId < 1) throw new InvalidArgumentException('Client ID must be positive.');
+    return 'network_integrations.php?id=' . $clientId;
+}
+
 /**
  * Allow-list a same-directory relative login destination. Absolute, protocol-relative,
  * encoded, traversing, fragmented, duplicate, and free-form destinations all fail closed.
@@ -55,10 +61,11 @@ function client_dashboard_return_path(int $clientId): string
 function safe_login_return_path($candidate): ?string
 {
     if (!is_string($candidate) || strlen($candidate) > 64) return null;
-    if (!preg_match('/^client\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
+    if (!preg_match('/^(client|network_integrations)\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
 
-    $id = client_dashboard_positive_id($match[1]);
-    return $id === null ? null : client_dashboard_return_path($id);
+    $id = client_dashboard_positive_id($match[2]);
+    if ($id === null) return null;
+    return $match[1] === 'client' ? client_dashboard_return_path($id) : network_integrations_return_path($id);
 }
 
 /** Build the only login location that may retain a client-dashboard destination. */
@@ -156,7 +163,8 @@ function render_client_dashboard_content(
     array $groups,
     int $online,
     int $total,
-    bool $patchActive
+    bool $patchActive,
+    bool $canManageNetworks = false
 ): void {
     $offline = max(0, $total - $online);
     ?>
@@ -165,7 +173,10 @@ function render_client_dashboard_content(
         <p class="muted small">Client dashboard</p>
         <h2><?= e((string)($client['name'] ?? '')) ?></h2>
       </div>
-      <a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a>
+      <div class="client-dashboard-actions">
+        <?php if ($canManageNetworks): ?><a class="btn-ghost" href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network Integrations &amp; Secrets</a><?php endif; ?>
+        <a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a>
+      </div>
     </div>
 
     <div class="stat-pills" aria-label="Client computer summary">

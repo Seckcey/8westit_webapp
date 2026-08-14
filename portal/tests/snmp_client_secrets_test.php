@@ -1,0 +1,77 @@
+<?php
+/** DB-free contract tests for client-scoped SNMPv3 secrets and one-target diagnostics. */
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+$tmpParent=realpath(sys_get_temp_dir());if($tmpParent===false)exit(2);$prefix='mp-snmp-client-secrets-';$root=$tmpParent.DIRECTORY_SEPARATOR.$prefix.bin2hex(random_bytes(9));
+$cleanup=static function(string$dir)use($tmpParent,$prefix):void{if($dir===''||is_link($dir))return;$real=realpath($dir);if($real===false)return;$rn=str_replace('\\','/',$real);$pn=str_replace('\\','/',$tmpParent);if(strpos($rn,$pn.'/')!==0||strncmp(basename($rn),$prefix,strlen($prefix))!==0)return;$it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($real,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);foreach($it as$p){$path=$p->getPathname();if(is_link($path)||$p->isFile())@unlink($path);elseif($p->isDir())@rmdir($path);}@rmdir($real);};
+register_shutdown_function(static function()use($cleanup,$root):void{$cleanup($root);});
+if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))exit(2);$portal=dirname(__DIR__);
+foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_client_secrets.php']as$file)if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))exit(2);
+$config=['network_snmp'=>['credential_master_key_b64'=>base64_encode(str_repeat('K',32))]];
+if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)exit(2);
+if(!function_exists('mb_internal_encoding')){function mb_internal_encoding($encoding=null){return true;}function mb_substr($s,$start,$len=null,$enc=null){return substr((string)$s,(int)$start,$len===null?null:(int)$len);}function mb_strlen($s,$enc=null){return strlen((string)$s);}}
+require_once $root.'/portal/lib/snmp_client_secrets.php';
+$pass=0;$fail=0;function snmp_secret_t(string$name,bool$ok):void{global$pass,$fail;if($ok){$pass++;echo"ok $name\n";}else{$fail++;echo"FAIL $name\n";}}
+
+snmp_secret_t('plain private IPv4 canonicalizes to an exact /32',snmp_client_secret_target('192.168.0.1')==='192.168.0.1/32');
+snmp_secret_t('an explicit exact private /32 is retained',snmp_client_secret_target('10.2.3.4/32')==='10.2.3.4/32');
+snmp_secret_t('broad, public, loopback, and malformed targets are refused',snmp_client_secret_target('192.168.0.0/24')===null
+    &&snmp_client_secret_target('8.8.8.8')===null&&snmp_client_secret_target('127.0.0.1')===null&&snmp_client_secret_target('secret')===null);
+$cidrs=snmp_client_secret_cidrs("192.168.2.9/24, 10.5.0.0/24");
+snmp_secret_t('disabled profile scope accepts and canonicalizes bounded private CIDRs',$cidrs===['192.168.2.0/24','10.5.0.0/24']);
+snmp_secret_t('overlap and public profile scope fail closed',snmp_client_secret_cidrs('10.0.0.0/24 10.0.0.1/32')===null&&snmp_client_secret_cidrs('1.1.1.0/24')===null);
+snmp_secret_t('credential label rejects control text and overflow',snmp_client_secret_label(' Router ')==='Router'
+    &&snmp_client_secret_label("bad\nlabel")===null&&snmp_client_secret_label(str_repeat('x',65))===null);
+$meta=snmp_credential_metadata_sanitize(['protocol'=>'v3','security_level'=>'auth_priv','username'=>'milepost_ro','auth_protocol'=>'sha1','privacy_protocol'=>'aes128'],false);
+$payload=is_array($meta)?snmp_client_secret_payload('password-value','password-value',$meta):null;
+$decoded=is_string($payload)?json_decode($payload,true):null;
+snmp_secret_t('one confirmed authPriv password becomes only the two expected in-memory fields',is_array($decoded)
+    &&array_keys($decoded)===['auth_secret','privacy_secret']&&$decoded['auth_secret']==='password-value'&&$decoded['privacy_secret']==='password-value');
+snmp_secret_t('password mismatch and short password are refused',is_array($meta)&&snmp_client_secret_payload('password-value','different',$meta)===null
+    &&snmp_client_secret_payload('short','short',$meta)===null);
+snmp_secret_t('safe result labels are a closed human vocabulary',snmp_client_secret_result_label('passed')==='Connected'
+    &&snmp_client_secret_result_label('timeout')==='No response (timeout)'
+    &&snmp_client_secret_result_label('auth_report_rejected')==='Authentication/report rejected'
+    &&snmp_client_secret_result_label('invented secret detail')==='Not tested');
+
+$repo=dirname(__DIR__,2);define('MP_SNMP_CLIENT_APPLIER_PURE_TESTS',true);require_once $repo.'/tools/deploy/apply_snmp_client_secrets_migration.php';
+$migration=file_get_contents($repo.'/portal/db/migrations/2026-08-13_phase7_3_snmp_client_secrets.sql')?:'';
+$lib=file_get_contents($repo.'/portal/lib/snmp_client_secrets.php')?:'';$page=file_get_contents($repo.'/portal/public/network_integrations.php')?:'';
+$heartbeat=file_get_contents($repo.'/portal/public/api/heartbeat.php')?:'';$collector=file_get_contents($repo.'/portal/public/api/snmp_collector.php')?:'';
+$report=file_get_contents($repo.'/portal/public/api/snmp_report.php')?:'';$tenancy=file_get_contents($repo.'/portal/lib/tenancy.php')?:'';
+snmp_secret_t('verifier normalizes MySQL charset introducers without corrupting enum literals',
+    mp_snmp_client_norm_check("event_type = _utf8mb4'test_completed'")==="event_type='test_completed'");
+$expectedIndexes=mp_snmp_client_expected_indexes();
+snmp_secret_t('verifier includes MySQL foreign-key backing indexes for both client columns',
+    isset($expectedIndexes['network_credential_tests']['fk_netcredtest_client'])
+    &&isset($expectedIndexes['network_credential_receipts']['fk_netcredreceipt_client']));
+snmp_secret_t('migration adds direct-owned test and immutable-receipt tables',str_contains($migration,'CREATE TABLE IF NOT EXISTS network_credential_tests')
+    &&str_contains($migration,'CREATE TABLE IF NOT EXISTS network_credential_receipts')
+    &&substr_count($migration,'tenant_id          INT UNSIGNED NOT NULL')===2&&substr_count($migration,'client_id          INT UNSIGNED NOT NULL')===2);
+snmp_secret_t('persisted test outcome is limited to reviewed categories',str_contains($migration,"ENUM('none','passed','timeout','auth_report_rejected','transport_error','protocol_error')")
+    &&!str_contains($migration,'error_detail')&&!str_contains($migration,'raw_packet'));
+snmp_secret_t('active test uniqueness fences one agent at a time',str_contains($migration,'active_agent_id')&&str_contains($migration,'uq_netcredtest_one_active_agent'));
+snmp_secret_t('receipts expose fixed columns with no free-form detail',str_contains($migration,'network_credential_receipts')
+    &&!preg_match('/network_credential_receipts[\s\S]*?\b(detail|message|payload|password)\b/i',$migration));
+snmp_secret_t('new direct-owned tables are inside the tenancy closed world',str_contains($tenancy,"'network_credential_receipts'")&&str_contains($tenancy,"'network_credential_tests'"));
+$pageDataStart=strpos($lib,'function snmp_client_secret_page_data');$pageDataEnd=strpos($lib,'function snmp_credential_test_pending_for_agent',$pageDataStart?:0);
+$pageDataSource=$pageDataStart!==false&&$pageDataEnd!==false?substr($lib,$pageDataStart,$pageDataEnd-$pageDataStart):'';
+snmp_secret_t('credential reads select metadata but never encrypted material',str_contains($pageDataSource,'last_test_status,last_test_code,last_tested_at')
+    &&!preg_match('/SELECT[^;]*\bsecret_enc\b/i',$pageDataSource));
+$authPos=strpos($page,'$user=require_admin($returnTo);');$lookupPos=strpos($page,'client_dashboard_find_client(db(),$clientId)');
+snmp_secret_t('page authenticates and authorizes before client lookup',$authPos!==false&&$lookupPos!==false&&$authPos<$lookupPos);
+snmp_secret_t('every page mutation uses CSRF and PRG',str_contains($page,'csrf_check();')&&str_contains($page,"header('Location: '.network_integrations_return_path(\$clientId))"));
+snmp_secret_t('password inputs are never rendered with a value attribute',preg_match('/type="password"[^>]*\bvalue=/i',$page)!==1
+    &&str_contains($page,"sodium_memzero(\$_POST['password'])"));
+snmp_secret_t('page promises no enable action and offers no v1 or v2c form value',!str_contains($page,"action==='enable")
+    &&!preg_match('/value="v(?:1|2c)"/i',$page)&&str_contains($page,'Discovery and recurring polling remain disabled'));
+snmp_secret_t('heartbeat advertises a collector for exact pending tests without changing the recurring gate',str_contains($heartbeat,'snmp_polling_runtime_ready() || snmp_credential_test_pending_for_agent'));
+snmp_secret_t('claim checks explicit diagnostic work before recurring discovery',strpos($collector,'snmp_credential_test_claim')<strpos($collector,'snmp_polling_runtime_ready()'));
+snmp_secret_t('rebinding a profile is refused while any one-target test owns it',str_contains($lib,'snmp_client_secret_assert_profile_no_active_test($tx,$tenantId,$clientId,$profileId)'));
+snmp_secret_t('test reports route before the discovery kill switch',strpos($report,'snmp_credential_test_ingest_report')<strpos($report,'if(!snmp_discovery_enabled())'));
+snmp_secret_t('test completion stores zero inventory devices',str_contains($lib,"return ['status'=>'stored','devices'=>0]")
+    &&!preg_match('/snmp_credential_test_ingest_report[\s\S]*?INSERT INTO network_devices/i',$lib));
+snmp_secret_t('receipts are append-only in application code',str_contains($lib,'INSERT INTO network_credential_receipts')
+    &&!preg_match('/(?:UPDATE|DELETE FROM)\s+network_credential_receipts/i',$lib));
+
+echo"ALL $pass CHECKS PASSED; FAIL=$fail\n";exit($fail===0?0:1);

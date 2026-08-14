@@ -58,7 +58,7 @@ test('session rehydrate, SSO, local login, and enrollment validate mode before a
   const current = between(AUTH, 'function current_user()', 'function suite_sso_claims()');
   ordered(current, ['tenant_mode()', 'logout()', 'throw $e', "tenant_resolve_by('user_id'"], 'current_user');
 
-  const sso = between(AUTH, 'function suite_sso_attempt()', 'function require_admin()');
+  const sso = between(AUTH, 'function suite_sso_attempt()', 'function require_admin(?string $returnTo = null)');
   ordered(sso, ['$runtimeMode = tenant_mode()', "tenant_resolve_by('suite_subject'", 'session_start_secure()', "$_SESSION['uid']"], 'suite_sso_attempt');
 
   const local = between(AUTH, 'function login_attempt(', 'function logout()');
