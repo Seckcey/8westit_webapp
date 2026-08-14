@@ -10,12 +10,17 @@ foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php',
     copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
 copy($portal.'/cron/snmp_health_pilot.php',$tmp.'/portal/cron/snmp_health_pilot.php');
 $key=base64_encode(str_repeat('C',32));
-file_put_contents($tmp.'/portal/config/config.php',"<?php\nreturn ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>'$key']];\n");
+file_put_contents($tmp.'/portal/config/config.php',"<?php\nreturn array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>'$key'));\n");
 require$tmp.'/portal/lib/snmp_health_pilot.php';define('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS',true);
 require$tmp.'/portal/cron/snmp_health_pilot.php';
 $pass=0;$fail=0;
 function snmp_controller_t(string$name,bool$ok):void{global$pass,$fail;if($ok){$pass++;echo"ok $name\n";}else{$fail++;echo"FAIL $name\n";}}
 function snmp_controller_throws(callable$fn):bool{try{$fn();}catch(Throwable$ignored){return true;}return false;}
+
+$productionStyleConfig=file_get_contents($tmp.'/portal/config/config.php');
+$productionStyleOn=is_string($productionStyleConfig)?snmp_health_pilot_config_transition($productionStyleConfig,false,true):null;
+snmp_controller_t('controller accepts production long-array config with an exact reversible gate transition',
+ is_string($productionStyleOn)&&snmp_health_pilot_config_transition($productionStyleOn,true,false)===$productionStyleConfig);
 
 $request='stop-123-'.str_repeat('a',24);$payload=snmp_health_pilot_stop_marker_payload($request);
 snmp_controller_t('stop marker path and shared deploy operation lock are fixed',
