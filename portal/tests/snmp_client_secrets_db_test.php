@@ -18,7 +18,7 @@ try{
  $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  $pdo->exec("CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,username VARCHAR(64) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  $pdo->exec("CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
- $pdo->exec("CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+ $pdo->exec("CREATE TABLE sites(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,hostname VARCHAR(128) NOT NULL DEFAULT '',display_name VARCHAR(128) NOT NULL DEFAULT '',os_name VARCHAR(128) NOT NULL DEFAULT '',agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  define('MP_SNMP_APPLIER_PURE_TESTS',true);require_once dirname(__DIR__,2).'/tools/deploy/apply_snmp_foundation_migration.php';
  foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql']as$file){$sql=file_get_contents(dirname(__DIR__).'/db/migrations/'.$file);if(!is_string($sql))throw new RuntimeException("migration missing: $file");$statements=mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"],"\n",$sql)));foreach($statements as$statement)$pdo->exec($statement);}
@@ -29,7 +29,7 @@ try{
  if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)throw new RuntimeException('fixture config failed');
  require_once $root.'/portal/lib/snmp_client_secrets.php';
  $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active'),(2,'active')");$pdo->exec("INSERT INTO users(id,tenant_id,username)VALUES(1,1,'admin-one'),(2,2,'admin-two')");
- $pdo->exec("INSERT INTO clients(id,tenant_id,name)VALUES(11,1,'One'),(21,2,'Two')");$pdo->exec("INSERT INTO sites(id,client_id,name)VALUES(111,11,'One Site'),(211,21,'Two Site')");
+ $pdo->exec("INSERT INTO clients(id,tenant_id,name)VALUES(11,1,'One'),(21,2,'Two')");$pdo->exec("INSERT INTO sites(id,tenant_id,client_id,name)VALUES(111,1,11,'One Site'),(211,2,21,'Two Site')");
  $pdo->exec("INSERT INTO agents(id,tenant_id,client_id,site_id,hostname,os_name,agent_version,last_seen_at,capabilities_json)VALUES
   (101,1,11,111,'ONE-DC','Microsoft Windows 11','1.17.1',NOW(),'[\"snmp_collector\"]'),
   (201,2,21,211,'TWO-DC','Microsoft Windows 11','1.17.1',NOW(),'[\"snmp_collector\"]')");
@@ -78,9 +78,17 @@ try{
  snmp_client_db_t('authentication rejection persists only its fixed safe category',is_array($failed)&&$failed['last_test_status']==='failed'&&$failed['last_test_code']==='auth_report_rejected');
  $receipts=$pdo->query("SELECT event_type,outcome_code,target_cidr FROM network_credential_receipts WHERE tenant_id=1 AND client_id=11 ORDER BY id")->fetchAll();
  snmp_client_db_t('lifecycle and terminal test receipts are direct-owned and fixed-shape',count($receipts)>=6&&array_reduce($receipts,static fn(bool$ok,array$r):bool=>$ok&&in_array($r['outcome_code'],['none','passed','auth_report_rejected'],true),true));
+ $pdo->exec("INSERT INTO network_devices(tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name,sys_description,device_status)VALUES
+  (1,11,111,$profile,'".str_repeat('1',64)."','engine_id','OneAP','UniFi access point','reachable'),
+  (2,21,211,$otherProfile,'".str_repeat('2',64)."','engine_id','TwoAP','Other tenant access point','reachable')");
+ $oneDevice=(int)$pdo->query("SELECT id FROM network_devices WHERE tenant_id=1")->fetchColumn();$twoDevice=(int)$pdo->query("SELECT id FROM network_devices WHERE tenant_id=2")->fetchColumn();
+ $pdo->exec("INSERT INTO network_device_addresses(tenant_id,device_id,ip_address,prefix_length,is_primary)VALUES
+  (1,$oneDevice,'192.168.0.145',32,1),(2,$twoDevice,'192.168.0.145',32,1)");
  $dataOne=snmp_client_secret_page_data($pdo,1,11);$dataTwo=snmp_client_secret_page_data($pdo,2,21);
  snmp_client_db_t('client page models do not cross tenants with overlapping addresses',count($dataOne['credentials'])===1&&$dataOne['credentials'][0]['label']==='One v3'
-  &&count($dataTwo['credentials'])===1&&$dataTwo['credentials'][0]['label']==='Two v3');
+  &&count($dataTwo['credentials'])===1&&$dataTwo['credentials'][0]['label']==='Two v3'
+  &&count($dataOne['devices'])===1&&$dataOne['devices'][0]['sys_name']==='OneAP'&&$dataOne['devices'][0]['ip_address']==='192.168.0.145'
+  &&count($dataTwo['devices'])===1&&$dataTwo['devices'][0]['sys_name']==='TwoAP');
  snmp_client_credential_disable($pdo,1,11,$credential,1);$state=$pdo->query("SELECT is_active FROM network_credentials WHERE id=$credential")->fetchColumn();
  snmp_client_db_t('explicit disable closes future test advertisement without enabling anything',(int)$state===0&&!snmp_credential_test_pending_for_agent($pdo,101,1)
   &&(int)$pdo->query('SELECT SUM(is_enabled) FROM network_scan_profiles')->fetchColumn()===0&&(int)$pdo->query('SELECT SUM(is_enabled) FROM network_collectors')->fetchColumn()===0);

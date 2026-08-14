@@ -306,15 +306,15 @@ check(substr_count($renderedHtml, '<th>') === 7, 'desktop table exposes the seve
 check(str_contains($renderedHtml, 'aria-label="Client computer summary"'), 'summary has an accessible name');
 check(str_contains($renderedHtml, 'Back to full dashboard'), 'valid view includes the accessible return link');
 check(str_contains($renderedHtml, 'href="remote.php?id=11"'), 'existing allowed Remote In action is retained');
-check(!str_contains($renderedHtml, 'Network Integrations &amp; Secrets'), 'non-admin client view does not expose network secret management');
+check(!str_contains($renderedHtml, 'Network monitoring'), 'non-admin client view does not expose network monitoring setup');
 
 ob_start();
 render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], [], 0, 0, false, true);
 $adminHtml = (string)ob_get_clean();
 check(
     str_contains($adminHtml, 'href="network_integrations.php?id=7"')
-        && str_contains($adminHtml, 'Network Integrations &amp; Secrets'),
-    'admin client view links to the exact client-owned network integrations page'
+        && str_contains($adminHtml, 'Network monitoring'),
+    'admin client view links to the exact client-owned network monitoring page'
 );
 
 ob_start();

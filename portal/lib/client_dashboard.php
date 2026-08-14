@@ -174,7 +174,7 @@ function render_client_dashboard_content(
         <h2><?= e((string)($client['name'] ?? '')) ?></h2>
       </div>
       <div class="client-dashboard-actions">
-        <?php if ($canManageNetworks): ?><a class="btn-ghost" href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network Integrations &amp; Secrets</a><?php endif; ?>
+        <?php if ($canManageNetworks): ?><a class="btn-ghost" href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network monitoring</a><?php endif; ?>
         <a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a>
       </div>
     </div>
