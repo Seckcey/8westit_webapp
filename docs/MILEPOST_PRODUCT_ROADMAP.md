@@ -4,9 +4,25 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-13 — **The default-off Phase 7.3 SNMP foundation and the bounded 1.17.1 diagnostic
+Last revised: 2026-08-14 — **Client-scoped SNMPv3 setup and plain-language network presentation are
+deployed at `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`, with every ongoing runtime gate still off.**
+PRs #333–#336 added protected per-client SNMPv3 login management, device/profile setup, safe one-device
+connection tests, saved-device presentation, and the production site-ownership query repair found by signed-in
+acceptance. Main push CI `31784396995`, protected audit `31784583811`, deploy `31784634070`, and post-deploy
+audit `31784681133` all passed. The receiver preserved rollback material at
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260814T083728Z-252a25d789f1ed3d5de8930b398cde1f7a8a9bfa.AvrWYL`
+and reported the protected `config.php` unchanged. Signed-in production acceptance showed two approved RPM
+access points saved and responding, one SNMPv3 login ready, all three configured checks marked **Not
+monitoring**, and ongoing monitoring **Off**. A direct password-free production configuration check confirmed
+`discovery_enabled=false`, `polling_enabled=false`, and `allow_v2c=false`; the UDM Pro compatibility attempt
+remains a bounded no-response result, not a monitoring failure. **Current accepted production SHA
+`252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`; next
+`expected_current_sha=252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`.**
+
+Previous revision 2026-08-13 — **The default-off Phase 7.3 SNMP foundation and the bounded 1.17.1 diagnostic
 canary are deployed; the UDM Pro attempt is classified safely as `timeout`, while every SNMP runtime feature
-is off.** PRs #323 and #326 added the protected six-table schema, tenant-safe collector lease contract,
+is off.** The foundation first deployed at `6b239f440a9f81ad795c23b0cdec1a017e8e40bd`.
+PRs #323 and #326 added the protected six-table schema, tenant-safe collector lease contract,
 bounded polling implementation, and agent 1.17.0 source. Protected audit `31674531262` and
 migration/deploy `31674682480` succeeded with a verified 41,619,297-byte logical backup. PR #330 added the
 closed four-category diagnostic contract and deployed at `1e29f460…` through audit `31736157163`, deploy
@@ -28,9 +44,7 @@ atomic lifecycle/reclaim are deployed, and production runs in `tenancy.mode = 'p
 two remediation rounds, and the final T-SR GO remain the engineering base. The tenant-loop
 containment first released at `2d6a5f7`; lifecycle/reclaim first released at
 `55d6575987c6e36871aa7e82bc0709cee709331f` (push CI `31460510241`, protected deploy
-`31460685148`, successful post-deploy audit `31460737023`). **Current accepted production SHA
-`6b239f440a9f81ad795c23b0cdec1a017e8e40bd`; next
-`expected_current_sha=6b239f440a9f81ad795c23b0cdec1a017e8e40bd`.** PR #320 connected Milepost to the
+`31460685148`, successful post-deploy audit `31460737023`). PR #320 connected Milepost to the
 suite-wide shared Westy v1 layout (push CI `31585538096`, protected audit `31585753803`, protected
 deploy `31585818642`, `migration=none`). Westy now supports shared drag, resize, persistence, and
 mobile-sheet behavior while Milepost retains its local chat engine, permissions, data, and onboarding

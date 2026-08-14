@@ -28,10 +28,11 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '6b239f440a9f81ad795c23b0cdec1a017e8e40bd';
+const CURRENT_PRODUCTION_SHA = '252a25d789f1ed3d5de8930b398cde1f7a8a9bfa';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '6b239f440a9f81ad795c23b0cdec1a017e8e40bd',  // Default-off SNMP foundation PRs #323/#326 (superseded by the client presentation release and hotfix, 2026-08-14)
   '51fbe533dc2eb249bbc3ff87b90647a705f7e19e',  // RustDesk relay lifecycle release PR #324 (superseded by the default-off SNMP foundation release, 2026-08-13)
   '3e2cb75d469a5388b3c96d30ab2fee052d66301b',  // Automated OS and third-party patching PR #322 (superseded by the RustDesk relay lifecycle release PR #324, 2026-08-12)
   'e72cad03df9656903f3bb7998e8f3d914f7c9685',  // Shared Westy layout release PR #320 (superseded by automated patching PR #322, 2026-08-12)
