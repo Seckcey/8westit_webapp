@@ -9,18 +9,19 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-13.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-14.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
-are deployed; the disposable two-tenant drill is GO. **Production runs in `tenancy.mode = 'pool'`
-at `6b239f440a9f81ad795c23b0cdec1a017e8e40bd` (Phase 7.3 SNMP foundation; protected audit
-`31674531262`, protected migration/deploy `31674682480`; all SNMP gates remain off).** That live
-baseline includes the atomic lifecycle/reclaim release
-first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` and the earlier per-tenant cron and metrics
-containment deployed at `2d6a5f7`. Automatic provisioning is live and has created
-the first external tenant through its signed request and durable receipt. The former one-slug browser
-admission switch is retired; the readiness/acceptance/rollback contract is
+are deployed; the disposable two-tenant drill is GO, and production runs in `tenancy.mode = 'pool'`.
+Historical milestones retained here for the queue's safety context are the atomic lifecycle/reclaim release
+first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` (deploy `31460685148`, post-audit
+`31460737023`) and the per-tenant cron and metrics containment release at `2d6a5f7`. Signed automatic
+provisioning is live as the only supported customer-creation path, with receipt-bound Westy onboarding.
+The former one-slug manual admission doorway is retired and must not return. Because non-house ownership
+exists, rollback to `single` is forbidden. The authoritative roadmap records the mutable production identity
+and runtime gates so this queue does not become a second, stale status ledger. The
+readiness/acceptance/rollback contract is
 [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 
 > **Note (2026-08-08):** scheduled automation **is** running in production — 6 approved schedules dispatching ~90 jobs/day across the fleet since 2026-07-30, all properly approved. The roadmap said otherwise until today. See the automation record-correction section in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).

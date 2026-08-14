@@ -150,17 +150,26 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
-> `6b239f440a9f81ad795c23b0cdec1a017e8e40bd` (PRs #323 + #326 — default-off Phase 7.3 SNMP
-> foundation and lease-fenced agent polling) advanced production on 2026-08-13. Push-to-main CI
-> `31673601525`, read-only migration/deploy audit `31674531262`, and protected migration/deploy
-> `31674682480` all succeeded. The verified logical DB backup is
+> `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa` (PR #335 client SNMP presentation plus PR #336
+> production site-lineage hotfix) advanced production on 2026-08-14. Push-to-main CI `31784396995`,
+> read-only audit `31784583811`, protected deploy `31784634070`, and post-deploy audit `31784681133`
+> all succeeded with `migration=none`. The receiver preserved rollback material at
+> `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260814T083728Z-252a25d789f1ed3d5de8930b398cde1f7a8a9bfa.AvrWYL`
+> and reported `config.php` unchanged. Signed-in production acceptance executed the changed page and
+> showed two saved RPM access points responding, one SNMPv3 login ready, all configured checks marked
+> **Not monitoring**, and ongoing monitoring **Off**. A direct password-free configuration check confirmed
+> `discovery_enabled=false`, `polling_enabled=false`, and `allow_v2c=false`.
+>
+> Earlier Phase 7.3 foundation release, now historical:
+> `6b239f440a9f81ad795c23b0cdec1a017e8e40bd` (PRs #323 + #326 — default-off SNMP foundation and
+> lease-fenced agent polling; push CI `31673601525`, audit `31674531262`, protected migration/deploy
+> `31674682480`). Its verified logical DB backup is
 > `milepost-dbbackup-20260813T064036Z-6b239f440a9f81ad795c23b0cdec1a017e8e40bd.sql`
 > (41,619,297 bytes; SHA-256 `f3aa22eda722619d3dca761a38f0dc7cf83e64fc7be3271a572080db064d462f`).
-> All six additive SNMP tables verified exact and empty; the release changed eight portal files and
-> deleted none. Production has no `network_snmp` config block or credential key, so discovery, polling,
-> and v2c remain off. No agent was signed, published, or rolled out.
+> All six additive SNMP tables verified exact and empty at that release; no agent was signed, published,
+> or rolled out as part of it.
 >
-> Immediate predecessor, now historical: `51fbe533dc2eb249bbc3ff87b90647a705f7e19e`
+> Earlier historical predecessor: `51fbe533dc2eb249bbc3ff87b90647a705f7e19e`
 > (PR #324 — durable RustDesk relay lifecycle and heartbeat repair; push CI `31665960428`, read-only
 > audit `31666103338`, protected deployment `31666208949`, post-deploy audit `31666847978`; agent
 > 1.16.1 signed and accepted on RPM-DC1). Full record:
@@ -210,7 +219,7 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=6b239f440a9f81ad795c23b0cdec1a017e8e40bd`.**
+> **Next `expected_current_sha=252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in
