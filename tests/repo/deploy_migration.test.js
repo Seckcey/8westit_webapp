@@ -83,6 +83,7 @@ const BUILDM = readN('tools/deploy/build_migration.sh');
 /* ── 1. Hermetic scenarios (bash). ───────────────────────────────────────────────────────────────────── */
 
 const SCENARIOS = [
+  'snmp_client_audit',
   'migrate_audit',
   'migrate_apply_success',
   'failed_backup',

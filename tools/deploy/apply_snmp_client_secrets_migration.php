@@ -96,7 +96,19 @@ function mp_snmp_client_unlock(PDO$pdo):void{try{$st=$pdo->prepare('SELECT RELEA
 if(defined('MP_SNMP_CLIENT_APPLIER_PURE_TESTS'))return;
 $argv=$_SERVER['argv']??[];$sub=$argv[1]??'';
 if($sub==='introspect'){$portal=mp_snmp_client_arg($argv,'--portal-root');if($portal===null||$portal==='')mp_snmp_client_fail('--portal-root is required');$db=mp_snmp_client_db_config($portal);$pdo=mp_snmp_client_connect($db);mp_snmp_client_emit(['action'=>'introspect']+mp_snmp_client_snapshot($pdo,(string)$db['name']));}
-if($sub==='validate-manifest'){$path=mp_snmp_client_arg($argv,'--manifest');if($path===null||!is_file($path))mp_snmp_client_fail('--manifest is required');try{$manifest=json_decode((string)file_get_contents($path),true,32,JSON_THROW_ON_ERROR);}catch(Throwable$e){mp_snmp_client_fail('manifest is not valid JSON');}$keys=['schemaVersion','migrationId','repoPath','migrationSha256','migrationExecSha256','mode','targetSha'];if(!is_array($manifest)||array_keys($manifest)!==$keys)mp_snmp_client_fail('manifest key set or order mismatch');if($manifest['schemaVersion']!=='1.0.0'||$manifest['migrationId']!==MP_SNMP_CLIENT_MIG_ID||$manifest['repoPath']!==MP_SNMP_CLIENT_MIG_REPO_PATH||$manifest['migrationSha256']!==MP_SNMP_CLIENT_MIG_FULL_SHA256||$manifest['migrationExecSha256']!==MP_SNMP_CLIENT_MIG_EXEC_SHA256||$manifest['mode']!==MP_SNMP_CLIENT_MIG_MODE||!is_string($manifest['targetSha'])||preg_match('/^[0-9a-f]{40}$/D',$manifest['targetSha'])!==1)mp_snmp_client_fail('manifest values mismatch');echo$manifest['targetSha'],"\n";exit(0);}
+if($sub==='validate-manifest'){
+ $path=mp_snmp_client_arg($argv,'--manifest');if($path===null||!is_file($path))mp_snmp_client_fail('--manifest is required');
+ try{$manifest=json_decode((string)file_get_contents($path),true,32,JSON_THROW_ON_ERROR);}catch(Throwable$e){mp_snmp_client_fail('manifest is not valid JSON');}
+ $keys=['kind','schemaVersion','migrationId','targetSha','repoPath','fileName','fullSha256','execSha256','mode','sizeBytes'];
+ if(!is_array($manifest)||array_keys($manifest)!==$keys)mp_snmp_client_fail('manifest key set or order mismatch');
+ if($manifest['kind']!=='milepost-migration-package'||$manifest['schemaVersion']!=='1.0.0'
+  ||$manifest['migrationId']!==MP_SNMP_CLIENT_MIG_ID||$manifest['repoPath']!==MP_SNMP_CLIENT_MIG_REPO_PATH
+  ||$manifest['fileName']!==basename(MP_SNMP_CLIENT_MIG_REPO_PATH)
+  ||$manifest['fullSha256']!==MP_SNMP_CLIENT_MIG_FULL_SHA256||$manifest['execSha256']!==MP_SNMP_CLIENT_MIG_EXEC_SHA256
+  ||$manifest['mode']!==MP_SNMP_CLIENT_MIG_MODE||!is_int($manifest['sizeBytes'])||$manifest['sizeBytes']<=0
+  ||!is_string($manifest['targetSha'])||preg_match('/^[0-9a-f]{40}$/D',$manifest['targetSha'])!==1)mp_snmp_client_fail('manifest values mismatch');
+ echo$manifest['targetSha'],"\n";exit(0);
+}
 if($sub==='backup-defaults'){
  $portal=mp_snmp_client_arg($argv,'--portal-root');$out=mp_snmp_client_arg($argv,'--out');
  if($portal===null||$out===null||$out===''||is_file($out)||is_link($out))mp_snmp_client_fail('backup defaults arguments are invalid');

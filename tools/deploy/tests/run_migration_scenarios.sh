@@ -51,6 +51,13 @@ bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" tenant_p
   || { echo "  [FAIL] could not build the tenant-provisioning migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
 ARCHIVEPROV="$PKGPROV/milepost-migration.tar.gz"
 
+# SNMP client-secrets package — its audit scenario exercises the real packager manifest against the real
+# applier validator. This is the release boundary used by production before any database connection.
+PKGSNMPCLIENT="$WORK/pkgsnmpclient"; mkdir -p "$PKGSNMPCLIENT"
+bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase7_3_snmp_client_secrets "$PKGSNMPCLIENT" >/dev/null 2>&1 \
+  || { echo "  [FAIL] could not build the SNMP client-secrets migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+ARCHIVESNMPCLIENT="$PKGSNMPCLIENT/milepost-migration.tar.gz"
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -145,6 +152,16 @@ JSON
 }
 
 case "$SCEN" in
+
+  snmp_client_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVESNMPCLIENT" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "SNMP client-secrets audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "SNMP client-secrets audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" || fail "SNMP client-secrets audit did not state it does not connect"
+    grep -qi "network_credential_tests" <<<"$OUT" || fail "SNMP client-secrets audit did not name the target table"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "SNMP client-secrets audit wrote under the backup root"
+    finish ;;
 
   migrate_audit)
     # audit uses REAL php (DB-free) — override MP_PHP to real php for this read-only plan.
