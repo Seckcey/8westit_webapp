@@ -18,7 +18,7 @@ try{
  $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  $pdo->exec("CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,username VARCHAR(64) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  $pdo->exec("CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
- $pdo->exec("CREATE TABLE sites(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+ $pdo->exec("CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,hostname VARCHAR(128) NOT NULL DEFAULT '',display_name VARCHAR(128) NOT NULL DEFAULT '',os_name VARCHAR(128) NOT NULL DEFAULT '',agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  define('MP_SNMP_APPLIER_PURE_TESTS',true);require_once dirname(__DIR__,2).'/tools/deploy/apply_snmp_foundation_migration.php';
  foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql']as$file){$sql=file_get_contents(dirname(__DIR__).'/db/migrations/'.$file);if(!is_string($sql))throw new RuntimeException("migration missing: $file");$statements=mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"],"\n",$sql)));foreach($statements as$statement)$pdo->exec($statement);}
@@ -29,7 +29,7 @@ try{
  if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)throw new RuntimeException('fixture config failed');
  require_once $root.'/portal/lib/snmp_client_secrets.php';
  $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active'),(2,'active')");$pdo->exec("INSERT INTO users(id,tenant_id,username)VALUES(1,1,'admin-one'),(2,2,'admin-two')");
- $pdo->exec("INSERT INTO clients(id,tenant_id,name)VALUES(11,1,'One'),(21,2,'Two')");$pdo->exec("INSERT INTO sites(id,tenant_id,client_id,name)VALUES(111,1,11,'One Site'),(211,2,21,'Two Site')");
+ $pdo->exec("INSERT INTO clients(id,tenant_id,name)VALUES(11,1,'One'),(21,2,'Two')");$pdo->exec("INSERT INTO sites(id,client_id,name)VALUES(111,11,'One Site'),(211,21,'Two Site')");
  $pdo->exec("INSERT INTO agents(id,tenant_id,client_id,site_id,hostname,os_name,agent_version,last_seen_at,capabilities_json)VALUES
   (101,1,11,111,'ONE-DC','Microsoft Windows 11','1.17.1',NOW(),'[\"snmp_collector\"]'),
   (201,2,21,211,'TWO-DC','Microsoft Windows 11','1.17.1',NOW(),'[\"snmp_collector\"]')");
