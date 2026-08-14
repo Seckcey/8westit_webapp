@@ -166,45 +166,51 @@ function snmp_health_pilot_config_literals(string $source): ?array
         return substr($text,1,-1);
     };
     $pairs=['['=>']','('=>')','{'=>'}'];$closers=[']'=>true,')'=>true,'}'=>true];
-    $container=static function(int$start)use($tokens,$next,$pairs,$closers):?array{
+    $opener=static function(array$token)use($pairs):?string{
+        if($token['id']===null&&isset($pairs[$token['text']]))return$pairs[$token['text']];
+        if(in_array($token['id'],[T_CURLY_OPEN,T_DOLLAR_OPEN_CURLY_BRACES],true))return'}';
+        if(defined('T_ATTRIBUTE')&&$token['id']===T_ATTRIBUTE)return']';
+        return null;
+    };
+    $container=static function(int$start)use($tokens,$next,$opener,$closers):?array{
         $open=$start;
         if(($tokens[$start]['id']??null)===T_ARRAY){
-            $open=$next($start);if($open===null||$tokens[$open]['text']!=='(')return null;
-        }elseif(($tokens[$start]['text']??null)!=='[')return null;
+            $open=$next($start);if($open===null||$tokens[$open]['id']!==null||$tokens[$open]['text']!=='(')return null;
+        }elseif($tokens[$start]['id']!==null||$tokens[$start]['text']!=='[')return null;
         $stack=[];$close=null;
         for($i=$open;$i<count($tokens);$i++){
-            $text=$tokens[$i]['text'];
-            if(isset($pairs[$text])){$stack[]=$pairs[$text];continue;}
-            if(isset($closers[$text])){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
                 if($stack===[]||array_pop($stack)!==$text)return null;
                 if($stack===[]){$close=$i;break;}
             }
         }
         return$close===null?null:['start'=>$start,'open'=>$open,'close'=>$close];
     };
-    $members=static function(int$open,int$close)use($tokens,$pairs,$closers):?array{
+    $members=static function(int$open,int$close)use($tokens,$opener,$closers):?array{
         $ranges=[];$start=$open+1;$stack=[];
         for($i=$start;$i<$close;$i++){
-            $text=$tokens[$i]['text'];
-            if(isset($pairs[$text])){$stack[]=$pairs[$text];continue;}
-            if(isset($closers[$text])){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
                 if($stack===[]||array_pop($stack)!==$text)return null;continue;
             }
-            if($text===','&&$stack===[]){$ranges[]=[$start,$i-1];$start=$i+1;}
+            if($token['id']===null&&$text===','&&$stack===[]){$ranges[]=[$start,$i-1];$start=$i+1;}
         }
         if($stack!==[])return null;$ranges[]=[$start,$close-1];return$ranges;
     };
-    $member=static function(array$range)use($tokens,$skip,$significant,$literalKey,$pairs,$closers):?array{
+    $member=static function(array$range)use($tokens,$significant,$literalKey,$opener,$closers):?array{
         [$start,$end]=$range;$indices=$significant($start,$end);if($indices===[])return[];
         $stack=[];$arrow=null;
         foreach($indices as$i){
-            $text=$tokens[$i]['text'];
-            if(isset($pairs[$text])){$stack[]=$pairs[$text];continue;}
-            if(isset($closers[$text])){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
                 if($stack===[]||array_pop($stack)!==$text)return null;continue;
             }
-            if($tokens[$i]['id']===T_ELLIPSIS&&$stack===[])return null;
-            if($tokens[$i]['id']===T_DOUBLE_ARROW&&$stack===[]){$arrow=$i;break;}
+            if($token['id']===T_ELLIPSIS&&$stack===[])return null;
+            if($token['id']===T_DOUBLE_ARROW&&$stack===[]){$arrow=$i;break;}
         }
         if($arrow===null)return null;$keyTokens=$significant($start,$arrow-1);
         $valueTokens=$significant($arrow+1,$end);
@@ -216,17 +222,17 @@ function snmp_health_pilot_config_literals(string $source): ?array
 
     $stack=[];$returns=[];
     foreach($tokens as$i=>$token){
-        $text=$token['text'];
+        $text=$token['text'];$expected=$opener($token);
         if($token['id']===T_RETURN&&$stack===[])$returns[]=$i;
-        if(isset($pairs[$text])){$stack[]=$pairs[$text];continue;}
-        if(isset($closers[$text])){
+        if($expected!==null){$stack[]=$expected;continue;}
+        if($token['id']===null&&isset($closers[$text])){
             if($stack===[]||array_pop($stack)!==$text)return null;
         }
     }
     if($stack!==[]||count($returns)!==1)return null;
     $rootStart=$next($returns[0]);if($rootStart===null)return null;$root=$container($rootStart);
     if($root===null)return null;$rootEnd=$next($root['close']);
-    if($rootEnd===null||$tokens[$rootEnd]['text']!==';')return null;
+    if($rootEnd===null||$tokens[$rootEnd]['id']!==null||$tokens[$rootEnd]['text']!==';')return null;
     $rootMembers=$members($root['open'],$root['close']);if($rootMembers===null)return null;
     $network=null;
     foreach($rootMembers as$range){

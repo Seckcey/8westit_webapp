@@ -100,6 +100,21 @@ snmp_pilot_t('only one exact direct returned network block is accepted',
  &&snmp_health_pilot_config_transition($rootExpression,false,true)===null
  &&snmp_health_pilot_config_transition($rootConditional,false,true)===null
  &&snmp_health_pilot_config_kill_polling(str_replace("'polling_enabled'=>false","'polling_enabled'=>true",$rootConditional))===null);
+$interpolatedBracketSpoof=<<<'PHP'
+<?php
+$name='fixture';
+return ['network_snmp'=>[
+ 'discovery_enabled'=>false,
+ 'polling_enabled'=>false,
+ 'open'=>"{$name}[",
+ 'polling_enabled'=>true,
+ 'close'=>"{$name}]",
+ 'allow_v2c'=>false,
+]];
+PHP;
+snmp_pilot_t('interpolated bracket text cannot hide a duplicate direct polling gate',
+ snmp_health_pilot_config_transition($interpolatedBracketSpoof,false,true)===null
+ &&snmp_health_pilot_config_kill_polling($interpolatedBracketSpoof)===null);
 $crlfMultibyte=str_replace("\n","\r\n",str_replace("'unchanged'=>'VALUE'","'unchanged'=>'Mañana'",$legacyConfig));
 $crlfOn=snmp_health_pilot_config_transition($crlfMultibyte,false,true);
 snmp_pilot_t('byte offsets remain exact across CRLF and multibyte text',
