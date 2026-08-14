@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/snmp_client_secrets.php';
 require_once __DIR__ . '/../lib/snmp_client_presentation.php';
+require_once __DIR__ . '/../lib/snmp_health_assignment.php';
 enforce_https();
 
 $rawQuery=array_key_exists('QUERY_STRING',$_SERVER)?(string)$_SERVER['QUERY_STRING']:null;
@@ -67,9 +68,14 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
     $redirect();
 }
 
-$schemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[]];
+$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[]];
 try{$data=snmp_client_secret_page_data(db(),tenant_require(),$clientId);}catch(Throwable$e){if(snmp_client_secret_schema_missing($e))$schemaReady=false;else throw$e;}
+if($schemaReady){
+    try{$data['health_states']=snmp_health_client_states(db(),tenant_require(),$clientId);}
+    catch(Throwable$e){if(snmp_client_secret_schema_missing($e))$healthSchemaReady=false;else throw$e;}
+}
+$data['monitoring_ready']=snmp_health_runtime_ready(null,db());
 $csrf=csrf_token();
 layout_header('Network monitoring - '.(string)$client['name'],$user,false);
-render_snmp_client_page($client,$clientId,$data,$csrf,$schemaReady,$flash);
+render_snmp_client_page($client,$clientId,$data,$csrf,$schemaReady,$flash,$healthSchemaReady);
 layout_footer();

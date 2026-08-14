@@ -52,13 +52,24 @@ try{
 
     if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');
     $portal=dirname(__DIR__);
-    foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php']as$file)
+    foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
+        'snmp_polling.php','snmp_health_monitoring.php','snmp_health_assignment.php']as$file)
         if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException("fixture copy failed: $file");
     $config=['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],
         'network_snmp'=>['discovery_enabled'=>true,'polling_enabled'=>false,'allow_v2c'=>false,'max_profile_hosts'=>4096,'collector_lease_sec'=>180,'collector_stale_after_sec'=>180]];
     $configText="<?php\nreturn ".var_export($config,true).";\n";
     if(file_put_contents($root.'/portal/config/config.php',$configText)===false)throw new RuntimeException('fixture config failed');
     require_once $root.'/portal/lib/snmp_collector_contract.php';
+    require_once $root.'/portal/lib/snmp_health_assignment.php';
+    $healthSettings=['polling_enabled'=>true,'credential_master_key_b64'=>base64_encode(str_repeat('K',32))];
+    snmp_contract_db_t('mixed deploy detects that recurring-health tables are not installed',
+        !snmp_collector_health_runs_available($pdo)&&!snmp_collector_health_schema_available($pdo)
+        &&!snmp_health_runtime_ready($healthSettings,$pdo));
+    $pdo->exec('CREATE TABLE network_poll_runs(id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB');
+    snmp_contract_db_t('a partial migration prefix cannot advertise recurring health work',
+        snmp_collector_health_runs_available($pdo)&&!snmp_collector_health_schema_available($pdo)
+        &&!snmp_health_runtime_ready($healthSettings,$pdo));
+    $pdo->exec('DROP TABLE network_poll_runs');
 
     $pdo->exec("INSERT INTO tenants(id,status) VALUES(1,'active'),(2,'active')");
     $pdo->exec('INSERT INTO users(id,tenant_id) VALUES(1,1),(2,2)');
@@ -138,6 +149,35 @@ try{
     $statuses=array_map(static fn($r)=>(string)($r['status']??''),$race);sort($statuses);
     $owner=(int)$pdo->query('SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=101')->fetchColumn();
     snmp_contract_db_t('concurrent primary/standby claims create exactly one primary-owned lease',$statuses===['assigned','no_assignment']&&$owner===101);
+
+    /* Terminal cadence is profile-local and independent of lease state. Success keeps the configured
+       discovery interval; failed/cancelled attempts receive a bounded retry schedule. */
+    $pdo->exec("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,finished_at)
+        VALUES(1,100,101,'completed','2026-08-13 12:00:00','2026-08-13 12:00:00')");
+    snmp_contract_db_t('completed discovery honors the full configured interval',
+        !snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 17:59:59',new DateTimeZone('UTC')))
+        && snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 18:00:00',new DateTimeZone('UTC'))));
+    $pdo->exec("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,failure_code,queued_at,finished_at)
+        VALUES(1,100,101,'failed','timeout','2026-08-13 18:00:00','2026-08-13 18:00:00')");
+    snmp_contract_db_t('first failed attempt cannot hot-loop and becomes due after one minute',
+        !snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 18:00:59',new DateTimeZone('UTC')))
+        && snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 18:01:00',new DateTimeZone('UTC'))));
+    $pdo->exec("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,failure_code,queued_at,finished_at)
+        VALUES(1,100,101,'cancelled','lease_released','2026-08-13 18:01:00','2026-08-13 18:01:00')");
+    snmp_contract_db_t('second failed or cancelled attempt waits five minutes',
+        !snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 18:05:59',new DateTimeZone('UTC')))
+        && snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 18:06:00',new DateTimeZone('UTC'))));
+    $pdo->exec("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,failure_code,queued_at,finished_at)
+        VALUES(1,100,101,'failed','transport_error','2026-08-13 18:06:00','2026-08-13 18:06:00'),
+              (1,100,101,'failed','transport_error','2026-08-13 18:21:00','2026-08-13 18:21:00')");
+    snmp_contract_db_t('third and later terminal failures cap at fifteen minutes',
+        !snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 18:35:59',new DateTimeZone('UTC')))
+        && snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-13 18:36:00',new DateTimeZone('UTC'))));
+    $pdo->exec("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,finished_at)
+        VALUES(1,100,101,'partial','2026-08-13 18:36:00','2026-08-13 18:36:00')");
+    snmp_contract_db_t('partial success resets retry backoff and restores discovery cadence',
+        !snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-14 00:35:59',new DateTimeZone('UTC')))
+        && snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-14 00:36:00',new DateTimeZone('UTC'))));
 
     $afterRows=mp_snmp_snapshot($pdo,$schema);
     snmp_contract_db_t('protected verifier accepts exact schema after legitimate runtime rows exist',!empty($afterRows['schema_ok'])&&empty($afterRows['drift']));

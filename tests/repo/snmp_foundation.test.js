@@ -12,9 +12,13 @@ const { REPO_ROOT } = require('./_helpers');
 
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const migration = read('portal/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql');
+const healthMigration = read('portal/db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql');
 const helper = read('portal/lib/snmp_foundation.php');
 const collector = read('portal/lib/snmp_collector_contract.php');
 const polling = read('portal/lib/snmp_polling.php');
+const health = read('portal/lib/snmp_health_monitoring.php');
+const healthAssignment = read('portal/lib/snmp_health_assignment.php');
+const healthRollup = read('portal/cron/snmp_health_rollup.php');
 const provisioning = read('portal/lib/snmp_provisioning.php');
 const provisionCli = read('portal/cron/snmp_pilot_provision.php');
 const collectorEndpoint = read('portal/public/api/snmp_collector.php');
@@ -36,6 +40,13 @@ const tables = [
   'network_scan_runs',
   'network_devices',
   'network_device_addresses',
+];
+const healthTables = [
+  'network_poll_runs',
+  'network_poll_run_targets',
+  'network_device_poll_state',
+  'network_device_metric_samples',
+  'network_device_metric_rollups',
 ];
 
 test('migration is additive, empty, directly tenant-owned, and default-disabled', () => {
@@ -64,6 +75,31 @@ test('migration is additive, empty, directly tenant-owned, and default-disabled'
   assert.doesNotMatch(migration, /\b(?:network_interfaces|network_neighbors|network_metrics|network_alerts|network_traps)\b/i);
 });
 
+test('health migration is additive, empty, tenant-owned, bounded, and activation-free', () => {
+  const created = [...healthMigration.matchAll(/CREATE TABLE IF NOT EXISTS\s+([a-z_]+)/gi)].map((m) => m[1]);
+  const executable = healthMigration.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.deepStrictEqual(created, healthTables);
+  assert.doesNotMatch(executable, /(?:^|;)\s*(?:INSERT|REPLACE|UPDATE|DELETE)\b/i);
+
+  for (const name of healthTables) {
+    const start = healthMigration.indexOf(`CREATE TABLE IF NOT EXISTS ${name}`);
+    assert.notStrictEqual(start, -1, `${name} exists`);
+    const end = healthMigration.indexOf(';', start);
+    const block = healthMigration.slice(start, end);
+    assert.match(block, /\btenant_id\s+INT UNSIGNED NOT NULL\b/, `${name} has direct tenant ownership`);
+    assert.match(block, new RegExp(`CONSTRAINT\\s+fk_[a-z_]+_tenant\\s+FOREIGN KEY \\(tenant_id\\)\\s+REFERENCES tenants\\(id\\)`, 'i'), `${name} tenant FK`);
+    assert.match(block, /DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin/i, `${name} binary UTF-8 collation`);
+  }
+
+  assert.match(healthMigration, /targets_attempted\s+<=\s+128/i);
+  assert.match(healthMigration, /sys_uptime_ticks[^;]+4294967295/is);
+  assert.match(healthMigration, /response_ms[^;]+60000/is);
+  assert.match(healthMigration, /current_status\s*=\s*'unreachable'[^;]+consecutive_failures\s*>=\s*3/is);
+  assert.match(healthMigration, /idx_netmetricsample_prune\s*\(tenant_id, observed_at, id\)/i);
+  assert.match(healthMigration, /idx_netpollrun_retention\s*\(tenant_id, run_status, finished_at, id\)/i);
+  assert.doesNotMatch(healthMigration, /\b(?:is_enabled|polling_enabled|discovery_enabled|allow_v2c)\b\s+(?:TINYINT|BOOLEAN)/i);
+});
+
 test('configuration has three strict gates and no credential value', () => {
   const start = config.indexOf("'network_snmp' => [");
   assert.notStrictEqual(start, -1);
@@ -74,6 +110,9 @@ test('configuration has three strict gates and no credential value', () => {
   assert.match(block, /'max_profile_hosts'\s*=>\s*4096/);
   assert.match(block, /'collector_lease_sec'\s*=>\s*180/);
   assert.match(block, /'collector_stale_after_sec'\s*=>\s*180/);
+  assert.match(block, /'health_raw_days'\s*=>\s*30/);
+  assert.match(block, /'health_hour_days'\s*=>\s*180/);
+  assert.match(block, /'health_day_days'\s*=>\s*730/);
   assert.match(block, /'credential_master_key_b64'\s*=>\s*''/);
   assert.doesNotMatch(block, /(?:community|auth_secret|privacy_secret)\s*=>/i);
 });
@@ -104,17 +143,17 @@ test('foundation helper is pure and enforces closed security vocabulary', () => 
   assert.doesNotMatch(helper, /\b(?:db|tenant_query|tenant_prepare)\s*\(/);
 });
 
-test('agent 1.17.1 advertises the registered collector and pins the reviewed dependency', () => {
+test('agent 1.18.0 advertises the registered collector and pins the reviewed dependency', () => {
   assert.match(capabilities, /'snmp_collector'\s*=>[^\n]*'min_version'\s*=>\s*'1\.17\.0'/);
   const start = worker.indexOf('AdvertisedCapabilities');
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
-  assert.match(agentProject, /<Version>1\.17\.1<\/Version>/);
+  assert.match(agentProject, /<Version>1\.18\.0<\/Version>/);
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
 });
 
-test('agent 1.17.1 reports only fixed non-sensitive SNMP diagnostic categories', () => {
+test('agent 1.18.0 retains fixed non-sensitive SNMP diagnostic categories', () => {
   for (const code of ['timeout', 'auth_report_rejected', 'transport_error', 'protocol_error']) {
     assert.match(agentCollector, new RegExp(`Failure[A-Za-z]+\\s*=\\s*"${code}"`));
     assert.match(polling, new RegExp(`['"]${code}['"]`));
@@ -123,6 +162,46 @@ test('agent 1.17.1 reports only fixed non-sensitive SNMP diagnostic categories',
   assert.match(agentCollector, /attempted\s*>\s*0\s*&&\s*identified\s*==\s*0\s*\?\s*"failed"/);
   assert.match(polling, /foreach\(array_keys\(\$raw\)as\$key\)/);
   assert.doesNotMatch(agentCollector, /FailureCode\s*=\s*ex\.(?:Message|ToString\(\))/);
+});
+
+test('health polling is exact-device, fixed-OID, bounded, and independently gated', () => {
+  assert.match(healthAssignment, /'operation'=>'health_poll'/);
+  assert.match(collector, /function snmp_collector_health_schema_available\(PDO \$pdo\):bool/);
+  assert.match(healthAssignment, /snmp_collector_health_schema_available\(\$pdo\)/);
+  assert.match(read('portal/public/network_integrations.php'), /monitoring_ready'\]=snmp_health_runtime_ready\(null,db\(\)\)/);
+  assert.match(healthAssignment, /MP_SNMP_HEALTH_MAX_TARGETS/);
+  assert.match(healthAssignment, /d\.device_status<>'retired'/);
+  assert.match(healthAssignment, /d\.client_id=\? AND d\.discovery_profile_id=\?/);
+  assert.doesNotMatch(healthAssignment, /ExpandCidrs|cidrs_json|caller[_-]?oid/i);
+
+  assert.match(agentCollector, /HealthMaxTargets\s*=\s*128/);
+  assert.match(agentCollector, /HealthMaxConcurrency\s*=\s*8/);
+  assert.match(agentCollector, /HealthTimeoutMs\s*=\s*1500/);
+  assert.match(agentCollector, /HealthRetries\s*=\s*1/);
+  assert.match(agentCollector, /HealthDeadlineSec\s*=\s*60/);
+  assert.match(agentCollector, /HealthUptimeOid\s*=\s*"1\.3\.6\.1\.2\.1\.1\.3\.0"/);
+  assert.match(agentCollector, /HealthPollOids\s*=\s*\{\s*HealthUptimeOid\s*\}/);
+  assert.match(agentCollector, /public long DeviceId/);
+  assert.match(agentCollector, /public long ProfileId,RunId,Generation/);
+  assert.match(agentCollector, /TryPositiveLong/);
+  assert.match(agentCollector, /if\s*\(assignment\.Operation\s*==\s*OperationHealthPoll\)/);
+  assert.match(agentCollector, /"response_ms"\]\s*=\s*validReachable[\s\S]+:\s*null/);
+
+  assert.match(health, /MP_SNMP_HEALTH_UNREACHABLE_AFTER\s*=\s*3/);
+  assert.match(health, /if\(!\$settings\['polling_enabled'\]\)return\['status'=>'disabled'/);
+  assert.match(health, /device_status<>'retired'/);
+  assert.match(health, /already_reported/);
+});
+
+test('health maintenance is explicit, incremental, and batch bounded', () => {
+  assert.match(healthRollup, /--dry-run/);
+  assert.match(healthRollup, /--apply/);
+  assert.match(healthRollup, /LIMIT 1000/);
+  assert.match(healthRollup, /LIMIT 5000/);
+  assert.match(healthRollup, /one complete UTC hour/i);
+  assert.match(healthRollup, /one complete UTC day/i);
+  assert.match(healthRollup, /more_work=/);
+  assert.doesNotMatch(healthRollup, /polling_enabled\s*=|discovery_enabled\s*=|allow_v2c\s*=/i);
 });
 
 test('HTTP and agent polling surfaces are authenticated, bounded, GET-only, and default-off', () => {
@@ -143,7 +222,9 @@ test('HTTP and agent polling surfaces are authenticated, bounded, GET-only, and 
 test('new resource family is inside the tenancy closed world', () => {
   const start = tenancy.indexOf('function tenant_scoped_tables');
   const block = tenancy.slice(start, tenancy.indexOf('];', start));
-  for (const name of tables) assert.match(block, new RegExp(`'${name}'`), `${name} is tenant scoped`);
+  for (const name of [...tables, ...healthTables]) {
+    assert.match(block, new RegExp(`'${name}'`), `${name} is tenant scoped`);
+  }
 });
 
 test('owner provisioner is no-echo, exact-scope, encrypted, and disabled by construction', () => {
@@ -165,26 +246,36 @@ test('CI executes foundation and polling pure/DB contracts plus the repository g
   assert.match(workflow, /php portal\/tests\/snmp_foundation_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_collector_contract_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_polling_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_health_monitoring_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_health_assignment_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_provisioning_test\.php/);
   assert.match(workflow, /php tools\/deploy\/tests\/snmp_foundation_migration_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_collector_contract_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_polling_db_test\.php/);
+  assert.match(workflow, /php tools\/deploy\/tests\/snmp_health_monitoring_migration_db_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_health_monitoring_db_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_health_rollup_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_provisioning_db_test\.php/);
   assert.match(workflow, /node --test "tests\/repo\/\*\.test\.js"/);
 });
 
-test('design record states the implemented polling boundary and future release gates', () => {
-  assert.match(design, /bounded agent polling slice implemented/i);
-  assert.match(design, /safe 1\.17\.1 diagnostic contract is also implemented and deployed/i);
+test('design record separates deployed discovery from unreleased recurring health and future work', () => {
+  assert.match(design, /Production status:[\s\S]*safe 1\.17\.1 diagnostic collector/i);
+  assert.match(design, /Current release slice:[\s\S]*default-off recurring device-health monitoring/i);
+  assert.match(design, /protected five-table health\/history migration/i);
+  assert.match(design, /agent 1\.18\.0 source/i);
+  assert.match(design, /does[\s\S]*not apply the migration, schedule maintenance, sign or publish 1\.18\.0/i);
   assert.match(design, /production credential master key is configured/i);
   assert.match(design, /release is preserved outside the application and served-installer trees/i);
-  assert.match(design, /Signed agent 1\.17\.1 is published[\s\S]*RPM-DC1 \(agent 10\)[\s\S]*only[\s\S]*one-shot target/i);
-  assert.match(design, /192\.168\.0\.1\/32[\s\S]*failed\/timeout[\s\S]*zero reachable[\s\S]*zero identified/i);
-  assert.match(design, /discovery, polling, v2c, the credential, profile, and[\s\S]*collector are all off/i);
+  assert.match(design, /only RPM-DC1 received 1\.17\.1/i);
+  assert.match(design, /192\.168\.0\.1\/32/);
+  assert.match(design, /failed\/timeout/);
+  assert.match(design, /attempted 1, reachable 0, identified 0/i);
+  assert.match(design, /Discovery, recurring polling, and SNMPv1\/v2c are all off/i);
   assert.match(design, /Signing run `31736381658`[\s\S]*independently[\s\S]*verified the 1\.17\.1 EXE and both MSIs/i);
-  assert.match(design, /Gates 1–5 and the bounded diagnostic-classification canary are complete/i);
-  assert.match(design, /Gate 6 remains open for positive[\s\S]*SNMPv3 hardware compatibility acceptance/i);
-  assert.match(design, /Gate 7 remains open[\s\S]*discovery, polling, and v2c disabled/i);
+  assert.match(design, /Gates 1–5 and the bounded diagnostic-classification canary were complete at that point/i);
+  assert.match(design, /two RPM access points respond to bounded SNMPv3 discovery/i);
+  assert.match(design, /broader vendor and[\s\S]*device-family acceptance remains open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
-  assert.match(design, /pilot hardware acceptance/i);
+  assert.match(design, /separately review interfaces, LLDP\/topology, network alerts, and traps/i);
 });

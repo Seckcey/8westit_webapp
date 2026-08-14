@@ -58,6 +58,13 @@ bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase7_3
   || { echo "  [FAIL] could not build the SNMP client-secrets migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
 ARCHIVESNMPCLIENT="$PKGSNMPCLIENT/milepost-migration.tar.gz"
 
+# SNMP health-monitoring package — its audit scenario proves the fixed catalog entry and manifest pins
+# against the real applier validator before any database connection.
+PKGSNMPHEALTH="$WORK/pkgsnmphealth"; mkdir -p "$PKGSNMPHEALTH"
+bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase7_3_snmp_health_monitoring "$PKGSNMPHEALTH" >/dev/null 2>&1 \
+  || { echo "  [FAIL] could not build the SNMP health-monitoring migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+ARCHIVESNMPHEALTH="$PKGSNMPHEALTH/milepost-migration.tar.gz"
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -161,6 +168,17 @@ case "$SCEN" in
     grep -q "no database connection" <<<"$OUT" || fail "SNMP client-secrets audit did not state it does not connect"
     grep -qi "network_credential_tests" <<<"$OUT" || fail "SNMP client-secrets audit did not name the target table"
     [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "SNMP client-secrets audit wrote under the backup root"
+    finish ;;
+
+  snmp_health_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVESNMPHEALTH" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "SNMP health-monitoring audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "SNMP health-monitoring audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" || fail "SNMP health-monitoring audit did not state it does not connect"
+    grep -qi "network_poll_runs" <<<"$OUT" || fail "SNMP health-monitoring audit did not name the target table"
+    grep -qi "polling.*off" <<<"$OUT" || fail "SNMP health-monitoring audit did not state polling remains off"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "SNMP health-monitoring audit wrote under the backup root"
     finish ;;
 
   migrate_audit)

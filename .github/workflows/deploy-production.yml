@@ -53,9 +53,10 @@ on:
           - phase3_recurring_patching
           - phase7_3_snmp_foundation
           - phase7_3_snmp_client_secrets
+          - phase7_3_snmp_health_monitoring
         default: none
       migration_confirmation:
-        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION"
+        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION; SNMP health → APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION"
         required: false
         type: string
       migration_server_tooling_confirmation:

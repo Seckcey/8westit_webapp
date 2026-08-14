@@ -2,23 +2,77 @@
 /** Plain-language presentation for a client's SNMPv3 setup and discovered devices. */
 declare(strict_types=1);
 
-/** @param array<string,mixed> $device */
-function render_snmp_client_device(array $device): void
+function snmp_client_uptime_label($ticks):string
 {
-    $status=(string)($device['device_status']??'discovered');
-    $responding=$status==='reachable';
+    if(filter_var($ticks,FILTER_VALIDATE_INT)===false||(int)$ticks<0)return'Not reported';
+    $seconds=intdiv((int)$ticks,100);$days=intdiv($seconds,86400);$hours=intdiv($seconds%86400,3600);
+    $minutes=intdiv($seconds%3600,60);
+    if($days>0)return$days.'d'.($hours>0?' '.$hours.'h':'');
+    if($hours>0)return$hours.'h'.($minutes>0?' '.$minutes.'m':'');
+    return$minutes>0?$minutes.'m':'Less than 1m';
+}
+
+function snmp_client_monitoring_overdue(?array$state,?DateTimeImmutable$now=null):bool
+{
+    if($state===null)return false;
+    $attempt=trim((string)($state['last_attempt_at']??''));$due=trim((string)($state['next_poll_at']??''));
+    if($attempt===''||$due==='')return false;
+    try{$zone=new DateTimeZone('UTC');$attemptAt=new DateTimeImmutable($attempt,$zone);$dueAt=new DateTimeImmutable($due,$zone);
+        $clock=$now??new DateTimeImmutable('now',$zone);}catch(Throwable$e){return false;}
+    $cadence=$dueAt->getTimestamp()-$attemptAt->getTimestamp();if($cadence<1)return false;
+    $grace=max(300,min(86400,$cadence*2));
+    return$clock->getTimestamp()>$dueAt->getTimestamp()+$grace;
+}
+
+/** @return array{label:string,class:string,online:bool} */
+function snmp_client_monitoring_label(bool$pollingOn,bool$profileOn,?array$state,?DateTimeImmutable$now=null):array
+{
+    if(!$pollingOn)return['label'=>'Monitoring off','class'=>'network-status-muted','online'=>false];
+    if(!$profileOn)return['label'=>'Not monitored','class'=>'network-status-muted','online'=>false];
+    if($state===null||($state['current_status']??'never')==='never')
+        return['label'=>'Waiting for first check','class'=>'network-status-muted','online'=>false];
+    if(snmp_client_monitoring_overdue($state,$now))
+        return['label'=>'Check overdue','class'=>'network-status-warn','online'=>false];
+    $status=(string)($state['current_status']??'');
+    if($status==='reachable')return['label'=>'Responding','class'=>'network-status-ok','online'=>true];
+    if($status==='unreachable')return['label'=>'Not responding','class'=>'network-status-bad','online'=>false];
+    $misses=max(1,min(2,(int)($state['consecutive_failures']??1)));
+    return['label'=>$misses===1?'Missed 1 check':'Missed 2 checks','class'=>'network-status-warn','online'=>false];
+}
+
+/** A retired inventory record can retain historical poll state, but it must never look live. */
+function snmp_client_device_monitoring_label(
+    array$device,bool$pollingOn,bool$profileOn,?array$state,?DateTimeImmutable$now=null
+):array {
+    if(($device['device_status']??'')==='retired')
+        return['label'=>'Retired','class'=>'network-status-muted','online'=>false];
+    return snmp_client_monitoring_label($pollingOn,$profileOn,$state,$now);
+}
+
+function snmp_client_profile_monitoring_on(bool$runtimeReady,array$profile):bool
+{
+    return$runtimeReady&&(int)($profile['is_enabled']??0)===1&&(int)($profile['collector_enabled']??0)===1;
+}
+
+/** @param array<string,mixed> $device */
+function render_snmp_client_device(array$device,?array$healthState,bool$pollingOn,bool$profileOn):void
+{
+    $monitoring=snmp_client_device_monitoring_label($device,$pollingOn,$profileOn,$healthState);
     $ip=trim((string)($device['ip_address']??''));
     ?>
     <article class="network-device-row">
       <div class="network-device-main">
-        <span class="network-device-dot<?= $responding?' is-online':'' ?>" aria-hidden="true"></span>
+        <span class="network-device-dot<?= $monitoring['online']?' is-online':($monitoring['class']==='network-status-bad'?' is-offline':'') ?>" aria-hidden="true"></span>
         <div><strong><?= e(snmp_client_device_name($device)) ?></strong><span><?= e(snmp_client_device_description($device)) ?></span></div>
       </div>
       <dl class="network-device-facts">
         <div><dt>IP address</dt><dd><?= e($ip!==''?$ip:'Not reported') ?></dd></div>
         <div><dt>Site</dt><dd><?= e((string)($device['site_name']??'All client sites')) ?></dd></div>
-        <div><dt>Last checked</dt><dd><?php if(!empty($device['last_seen_at'])):?><time datetime="<?= e((string)$device['last_seen_at']) ?>Z"><?= e(time_ago((string)$device['last_seen_at'])) ?></time><?php else:?>Not yet<?php endif;?></dd></div>
-        <div><dt>Status</dt><dd class="<?= $responding?'network-status-ok':'network-status-muted' ?>"><?= e(snmp_client_device_status_label($status)) ?></dd></div>
+        <div><dt>Monitoring</dt><dd class="<?= e($monitoring['class']) ?>"><?= e($monitoring['label']) ?></dd></div>
+        <div><dt>Last monitoring check</dt><dd><?php if(!empty($healthState['last_attempt_at'])):?><time datetime="<?= e((string)$healthState['last_attempt_at']) ?>Z"><?= e(time_ago((string)$healthState['last_attempt_at'])) ?></time><?php else:?>Not yet<?php endif;?></dd></div>
+        <div><dt>Last found by scan</dt><dd><?php if(!empty($device['last_seen_at'])):?><time datetime="<?= e((string)$device['last_seen_at']) ?>Z"><?= e(time_ago((string)$device['last_seen_at'])) ?></time><?php else:?>Not yet<?php endif;?></dd></div>
+        <div><dt>Last known uptime</dt><dd><?= e(snmp_client_uptime_label($healthState['sys_uptime_ticks']??null)) ?></dd></div>
+        <div><dt>Last response time</dt><dd><?= isset($healthState['response_ms'])&&$healthState['response_ms']!==null?e((string)(int)$healthState['response_ms']).' ms':'Not reported' ?></dd></div>
       </dl>
     </article>
     <?php
@@ -29,7 +83,7 @@ function render_snmp_client_device(array $device): void
  * @param array<string,mixed> $data
  * @param array{0:string,1:string}|null $flash
  */
-function render_snmp_client_page(array $client,int $clientId,array $data,string $csrf,bool $schemaReady,?array $flash):void
+function render_snmp_client_page(array$client,int$clientId,array$data,string$csrf,bool$schemaReady,?array$flash,bool$healthSchemaReady=true):void
 {
     $credentials=is_array($data['credentials']??null)?$data['credentials']:[];
     $profiles=is_array($data['profiles']??null)?$data['profiles']:[];
@@ -38,6 +92,10 @@ function render_snmp_client_page(array $client,int $clientId,array $data,string 
     $tests=is_array($data['tests']??null)?$data['tests']:[];
     $receipts=is_array($data['receipts']??null)?$data['receipts']:[];
     $devices=is_array($data['devices']??null)?$data['devices']:[];
+    $healthStates=is_array($data['health_states']??null)?$data['health_states']:[];
+    $monitoringReady=($data['monitoring_ready']??false)===true;
+    $activeProfiles=[];foreach($profiles as$p)if(snmp_client_profile_monitoring_on($monitoringReady,$p))$activeProfiles[(int)$p['id']]=true;
+    $activeChecks=count($activeProfiles);
     $readyLogins=count(array_filter($credentials,static fn(array$c):bool=>(int)($c['is_active']??0)===1));
     $hasActiveTest=false;foreach($tests as$t)if(in_array((string)($t['request_status']??''),['queued','running'],true))$hasActiveTest=true;
     ?>
@@ -51,13 +109,14 @@ function render_snmp_client_page(array $client,int $clientId,array $data,string 
     <div class="network-summary" aria-label="Network monitoring summary">
       <div><strong><?= count($devices) ?></strong><span><?= count($devices)===1?'network device saved':'network devices saved' ?></span></div>
       <div><strong><?= $readyLogins ?></strong><span><?= $readyLogins===1?'saved login ready':'saved logins ready' ?></span></div>
-      <div><strong>Off</strong><span>ongoing monitoring</span></div>
+      <div><strong><?= $activeChecks>0?'On':'Off' ?></strong><span><?= $activeChecks>0?e($activeChecks===1?'1 ongoing check':$activeChecks.' ongoing checks'):'ongoing monitoring' ?></span></div>
     </div>
 
     <section class="card network-devices-card" aria-labelledby="network-devices-title">
-      <div class="card-head"><div><h3 id="network-devices-title">Saved network devices</h3><p class="muted small">Devices Milepost saved from a completed network scan.</p></div></div>
+      <div class="card-head"><div><h3 id="network-devices-title">Saved network devices</h3><p class="muted small">A saved device is not automatically monitored. “Last found by scan” and “Last monitoring check” are separate.</p></div></div>
+      <?php if(!$healthSchemaReady):?><div class="alert">Monitoring history is not ready yet. An administrator must finish the protected database update first.</div><?php endif;?>
       <?php if($devices):?>
-        <div class="network-device-list"><?php foreach($devices as$device)render_snmp_client_device($device);?></div>
+        <div class="network-device-list"><?php foreach($devices as$device){$profileId=(int)($device['discovery_profile_id']??0);$deviceId=(int)($device['id']??0);render_snmp_client_device($device,$healthStates[$deviceId]??null,$monitoringReady,isset($activeProfiles[$profileId]));}?></div>
       <?php else:?>
         <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128268;</span>No network devices have been saved yet.<br><span class="small">A successful connection test confirms the login. A separately approved network scan saves the device here.</span></div>
       <?php endif;?>
@@ -69,6 +128,7 @@ function render_snmp_client_page(array $client,int $clientId,array $data,string 
         <li><span>1</span><div><strong>Save the SNMP login</strong><p>Enter the username and password configured on the network device.</p></div></li>
         <li><span>2</span><div><strong>Add the device or network</strong><p>Choose which client site and computer will run the check.</p></div></li>
         <li><span>3</span><div><strong>Test the connection</strong><p>Milepost checks one device and reports only whether it connected.</p></div></li>
+        <li><span>4</span><div><strong>Turn on ongoing checks</strong><p>An administrator enables the approved devices after setup and testing are complete.</p></div></li>
       </ol>
       <p class="network-safety-note"><strong>Important:</strong> This is not an SSH login or a vendor cloud account. Only SNMPv3 is supported on this page.</p>
     </section>
@@ -117,10 +177,10 @@ function render_snmp_client_page(array $client,int $clientId,array $data,string 
     <section class="card" aria-labelledby="targets-title">
       <div class="card-head"><div><h3 id="targets-title">Devices and networks to check</h3><p class="muted small">Each item stays off until monitoring is approved separately.</p></div></div>
       <?php if($profiles):?><div class="network-target-list">
-      <?php foreach($profiles as$p):$bound=array_values(array_filter($credentials,static fn($c)=>(int)$c['id']===(int)$p['credential_id']));$scope=json_decode((string)$p['cidrs_json'],true)?:[];$isOff=(int)$p['is_enabled']===0&&(int)($p['collector_enabled']??0)===0;?>
+      <?php foreach($profiles as$p):$bound=array_values(array_filter($credentials,static fn($c)=>(int)$c['id']===(int)$p['credential_id']));$scope=json_decode((string)$p['cidrs_json'],true)?:[];$isOn=snmp_client_profile_monitoring_on($monitoringReady,$p);$assigned=trim((string)($p['enabled_agent_names']??''));?>
         <article class="network-target">
-          <div class="network-target-head"><div><strong><?= e((string)$p['name']) ?></strong><span><?= e((string)($p['site_name']??'All client sites')) ?></span></div><span class="pill<?= $isOff?'':' pill-off' ?>"><?= $isOff?'Not monitoring':'Managed elsewhere' ?></span></div>
-          <dl class="network-target-facts"><div><dt>Address</dt><dd><?= e(implode(', ',array_map('snmp_client_secret_scope_label',$scope))) ?></dd></div><div><dt>SNMP login</dt><dd><?= e((string)($bound[0]['label']??'Not selected')) ?></dd></div><div><dt>Checked by</dt><dd><?= e((string)($p['agent_hostname']??'Not selected')) ?></dd></div></dl>
+          <div class="network-target-head"><div><strong><?= e((string)$p['name']) ?></strong><span><?= e((string)($p['site_name']??'All client sites')) ?></span></div><span class="pill<?= $isOn?' pill-on':' pill-off' ?>"><?= $isOn?'Monitoring enabled':'Not monitoring' ?></span></div>
+          <dl class="network-target-facts"><div><dt>Address</dt><dd><?= e(implode(', ',array_map('snmp_client_secret_scope_label',$scope))) ?></dd></div><div><dt>SNMP login</dt><dd><?= e((string)($bound[0]['label']??'Not selected')) ?></dd></div><div><dt>Computers assigned</dt><dd><?= e($assigned!==''?$assigned:(string)($p['agent_hostname']??'Not selected')) ?></dd></div></dl>
           <?php if((int)$p['is_enabled']===0):?><details class="mp-adv"><summary>Change setup or test connection</summary><div class="network-target-actions">
             <form method="post" class="inline-form">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="bind_profile"><input type="hidden" name="profile_id" value="<?= (int)$p['id'] ?>">

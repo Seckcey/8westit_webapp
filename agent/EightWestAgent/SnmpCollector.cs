@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -30,6 +31,15 @@ namespace EightWest.Agent
         public const int HardMaxRetries = 1;
         public const int HardMaxDeadlineSec = 150;
         public const int HardMaxReportDevices = 512;
+        public const int HealthMaxTargets = 128;
+        public const int HealthMaxConcurrency = 8;
+        public const int HealthTimeoutMs = 1500;
+        public const int HealthRetries = 1;
+        public const int HealthDeadlineSec = 60;
+        public const string OperationDiscovery = "discovery";
+        public const string OperationHealthPoll = "health_poll";
+        public const string HealthReportKind = "milepost-snmp-health-report-v1";
+        public const string HealthUptimeOid = "1.3.6.1.2.1.1.3.0";
         public const string FailureTimeout = "timeout";
         public const string FailureAuthReportRejected = "auth_report_rejected";
         public const string FailureTransportError = "transport_error";
@@ -46,6 +56,10 @@ namespace EightWest.Agent
             "1.0.8802.1.1.2.1.3.2.0",  // lldpLocChassisId.0
         };
 
+        // Health polling intentionally has a separate, smaller request surface. It is never
+        // populated from an assignment and cannot be widened by a caller.
+        public static readonly string[] HealthPollOids = { HealthUptimeOid };
+
         private static readonly object Gate = new object();
         private static string _portalUrl = "";
         private static Func<string> _token = () => "";
@@ -53,7 +67,7 @@ namespace EightWest.Agent
         private static volatile bool _busy;
         private static volatile bool _cancel;
         private static string _leaseToken = "";
-        private static int _leaseGeneration;
+        private static long _leaseGeneration;
 
         public static void Init(string portalUrl, Func<string> token)
         {
@@ -87,21 +101,22 @@ namespace EightWest.Agent
         private static void CancelAndRelease()
         {
             _cancel = true;
-            string token; int generation;
+            string token; long generation;
             lock (Gate) { token = _leaseToken; generation = _leaseGeneration; }
             if (!string.IsNullOrEmpty(token) && generation > 0) ReleaseQuiet(token, generation);
         }
 
         private static void RunCycle()
         {
-            string leaseToken = ""; int generation = 0;
+            string leaseToken = ""; long generation = 0;
             try
             {
                 var claim = Client().Post("/api/snmp_collector.php", new Dictionary<string, object> { ["action"] = "claim" });
                 if (!IsOk(claim) || !string.Equals(Str(claim, "status"), "assigned", StringComparison.Ordinal)) return;
                 var lease = Dict(claim, "lease");
                 leaseToken = Str(lease, "lease_token");
-                generation = (int)Num(lease, "generation", 0);
+                if (lease != null && lease.ContainsKey("generation"))
+                    TryPositiveLong(lease["generation"], out generation);
                 if (!TryParseAssignment(lease, _token(), out var assignment, out var credential))
                 {
                     Log.Warn("SNMP assignment was refused by the local contract.");
@@ -123,19 +138,36 @@ namespace EightWest.Agent
                 }) { IsBackground = true, Name = "SnmpLeaseRenew" };
                 renewer.Start();
 
-                ScanResult result;
-                try { result = Scan(assignment, credential); }
+                Dictionary<string, object> reportBody = null;
+                try
+                {
+                    if (assignment.Operation == OperationHealthPoll)
+                    {
+                        var health = HealthPoll(assignment, credential);
+                        if (health != null) reportBody = health.ToReport(assignment);
+                    }
+                    else
+                    {
+                        reportBody = Scan(assignment, credential).ToReport(assignment);
+                    }
+                }
                 catch (Exception ex)
                 {
-                    Log.Warn("SNMP collector cycle failed: " + SafeFailure(ex));
-                    result = ScanResult.Failed("collector_error");
+                    if (assignment.Operation == OperationHealthPoll)
+                        Log.Warn("SNMP health poll aborted before a complete report was available.");
+                    else
+                    {
+                        Log.Warn("SNMP collector cycle failed: " + SafeFailure(ex));
+                        reportBody = ScanResult.Failed("collector_error").ToReport(assignment);
+                    }
                 }
                 finally { credential.Clear(); }
 
                 renewDone.Set();
                 renewer.Join(TimeSpan.FromSeconds(3));
+                if (reportBody == null) return;
                 if (_cancel || !leaseAlive || !string.Equals(Renew(leaseToken, generation), "renewed", StringComparison.Ordinal)) return;
-                ReportWithRetry(assignment, result);
+                ReportWithRetry(reportBody);
             }
             catch (ApiException ex) when (ex.StatusCode == 401) { Log.Warn("SNMP collector token rejected; heartbeat will re-enroll."); }
             catch (Exception ex) { Log.Warn("SNMP collector unavailable: " + SafeFailure(ex)); }
@@ -181,6 +213,74 @@ namespace EightWest.Agent
                 Truncated = deadlineHit || identified > assignment.MaxReportDevices,
                 Devices = devices.Take(assignment.MaxReportDevices).ToList(),
             };
+        }
+
+        private static HealthPollResult HealthPoll(Assignment assignment, Credential credential)
+        {
+            if (assignment.HealthTargets == null || assignment.HealthTargets.Count < 1
+                || assignment.HealthTargets.Count > HealthMaxTargets) return null;
+
+            var results = new Dictionary<string, object>[assignment.HealthTargets.Count];
+            var cycle = Stopwatch.StartNew();
+            var aborted = 0;
+            var options = new ParallelOptions { MaxDegreeOfParallelism = HealthMaxConcurrency };
+            Parallel.For(0, assignment.HealthTargets.Count, options, (index, state) =>
+            {
+                if (_cancel || cycle.Elapsed >= TimeSpan.FromSeconds(HealthDeadlineSec))
+                {
+                    Interlocked.Exchange(ref aborted, 1);
+                    state.Stop();
+                    return;
+                }
+
+                var target = assignment.HealthTargets[index];
+                results[index] = PollHealthOne(target, credential);
+                if (_cancel || cycle.Elapsed > TimeSpan.FromSeconds(HealthDeadlineSec))
+                {
+                    Interlocked.Exchange(ref aborted, 1);
+                    state.Stop();
+                }
+            });
+            cycle.Stop();
+
+            // Health reports are all-or-nothing so a partial target list can never be mistaken
+            // for a complete availability sample. The finally block releases the lease.
+            if (aborted != 0 || _cancel || cycle.Elapsed > TimeSpan.FromSeconds(HealthDeadlineSec)
+                || results.Any(result => result == null)) return null;
+            return new HealthPollResult(results.ToList());
+        }
+
+        private static Dictionary<string, object> PollHealthOne(HealthTarget target, Credential credential)
+        {
+            var timer = Stopwatch.StartNew();
+            string lastFailure = FailureProtocolError;
+            for (var attempt = 0; attempt <= HealthRetries && !_cancel; attempt++)
+            {
+                try
+                {
+                    var endpoint = new IPEndPoint(IPAddress.Parse(target.Ip), 161);
+                    var variables = new List<Variable> { new Variable(new ObjectIdentifier(HealthUptimeOid)) };
+                    IList<Variable> response = credential.Protocol == "v2c"
+                        ? Messenger.Get(VersionCode.V2, endpoint, new OctetString(credential.Community), variables, HealthTimeoutMs)
+                        : GetV3(endpoint, variables, credential, HealthTimeoutMs);
+                    if (!TryReadUptime(response, out var uptime)) throw new ProtocolResponseException();
+                    timer.Stop();
+                    return BuildHealthResult(target.DeviceId, target.Ip, true, FailureProtocolError,
+                        uptime, timer.ElapsedMilliseconds);
+                }
+                catch (Exception ex)
+                {
+                    lastFailure = ClassifyFailure(ex);
+                    if (attempt >= HealthRetries)
+                    {
+                        timer.Stop();
+                        return BuildHealthResult(target.DeviceId, target.Ip, false, lastFailure,
+                            null, timer.ElapsedMilliseconds);
+                    }
+                }
+            }
+            timer.Stop();
+            return BuildHealthResult(target.DeviceId, target.Ip, false, lastFailure, null, timer.ElapsedMilliseconds);
         }
 
         private static PollOutcome PollOne(string ip, Credential credential, int timeoutMs, int retries)
@@ -307,6 +407,122 @@ namespace EightWest.Agent
 
         public static bool IsAllowedOid(string oid) => AllowedOids.Contains(oid ?? "", StringComparer.Ordinal);
 
+        public static bool IsHealthPollOid(string oid)
+            => string.Equals(oid, HealthUptimeOid, StringComparison.Ordinal);
+
+        private static bool TryReadUptime(IList<Variable> variables, out uint uptime)
+        {
+            uptime = 0;
+            if (variables == null || variables.Count != 1
+                || !string.Equals(variables[0].Id.ToString(), HealthUptimeOid, StringComparison.Ordinal)
+                || !(variables[0].Data is TimeTicks ticks)) return false;
+            uptime = ticks.ToUInt32();
+            return true;
+        }
+
+        public static Dictionary<string, object> BuildHealthResult(long deviceId, string ip, bool reachable,
+            string failureCode, uint? uptime, long responseMs)
+        {
+            var validReachable = reachable && uptime.HasValue;
+            var safeFailure = validReachable ? "none" : SelectFailureCategory(new[] { failureCode });
+            return new Dictionary<string, object>
+            {
+                ["device_id"] = deviceId,
+                ["ip"] = ip ?? "",
+                ["status"] = validReachable ? "reachable" : "failed",
+                ["failure_code"] = safeFailure,
+                ["sys_uptime_ticks"] = validReachable ? (object)uptime.Value : null,
+                ["response_ms"] = validReachable
+                    ? (object)(int)Math.Min(60000L, Math.Max(0L, responseMs))
+                    : null,
+            };
+        }
+
+        public static Dictionary<string, object> BuildHealthReport(long runId, long profileId, long generation,
+            string leaseToken, IList<Dictionary<string, object>> results)
+        {
+            var safeResults = (results ?? new List<Dictionary<string, object>>()).ToList();
+            var reachable = safeResults.Count(result => string.Equals(
+                Convert.ToString(result["status"]), "reachable", StringComparison.Ordinal));
+            var status = safeResults.Count > 0 && reachable == safeResults.Count ? "completed"
+                : reachable == 0 ? "failed" : "partial";
+            return new Dictionary<string, object>
+            {
+                ["kind"] = HealthReportKind,
+                ["run_id"] = runId,
+                ["profile_id"] = profileId,
+                ["generation"] = generation,
+                ["lease_token"] = leaseToken ?? "",
+                ["status"] = status,
+                ["targets_attempted"] = safeResults.Count,
+                ["targets_reachable"] = reachable,
+                ["is_truncated"] = false,
+                ["results"] = safeResults,
+            };
+        }
+
+        public sealed class HealthTarget
+        {
+            public long DeviceId { get; }
+            public string Ip { get; }
+
+            public HealthTarget(long deviceId, string ip)
+            {
+                DeviceId = deviceId;
+                Ip = ip;
+            }
+        }
+
+        public static List<HealthTarget> ParseHealthTargets(object value)
+        {
+            var items = value as IEnumerable;
+            if (items == null || value is string) return new List<HealthTarget>();
+            var output = new List<HealthTarget>();
+            var deviceIds = new HashSet<long>();
+            var ips = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                if (!(item is Dictionary<string, object> target) || target.Count != 2
+                    || !target.ContainsKey("device_id") || !target.ContainsKey("ip")
+                    || !TryPositiveLong(target["device_id"], out var deviceId)
+                    || !(target["ip"] is string ip) || !IsPrivateIpv4(ip)
+                    || !deviceIds.Add(deviceId) || !ips.Add(ip)) return new List<HealthTarget>();
+                output.Add(new HealthTarget(deviceId, ip));
+                if (output.Count > HealthMaxTargets) return new List<HealthTarget>();
+            }
+            return output;
+        }
+
+        public static string NormalizeOperation(string operation)
+        {
+            if (string.IsNullOrWhiteSpace(operation)) return OperationDiscovery;
+            return operation == OperationDiscovery || operation == OperationHealthPoll ? operation : "";
+        }
+
+        private static bool TryPositiveLong(object value, out long result)
+        {
+            result = 0;
+            if (value == null || value is bool || value is string) return false;
+            try
+            {
+                var numeric = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                if (numeric != decimal.Truncate(numeric) || numeric < 1 || numeric > long.MaxValue) return false;
+                result = decimal.ToInt64(numeric);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static bool IsPrivateIpv4(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Split('.').Length != 4
+                || !IPAddress.TryParse(value, out var ip)
+                || ip.AddressFamily != AddressFamily.InterNetwork
+                || !string.Equals(ip.ToString(), value, StringComparison.Ordinal)) return false;
+            var numeric = ToUInt32(ip);
+            return IsPrivateRange(numeric, numeric);
+        }
+
         public sealed class AuthenticationReportRejectedException : Exception { }
         private sealed class ProtocolResponseException : Exception { }
 
@@ -360,7 +576,7 @@ namespace EightWest.Agent
         private static IPAddress FromUInt32(uint value)
             => new IPAddress(new[] { (byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value });
 
-        public static bool TryOpenCredentialEnvelope(Dictionary<string, object> envelope, string bearer, int profileId, int generation, out Credential credential)
+        public static bool TryOpenCredentialEnvelope(Dictionary<string, object> envelope, string bearer, long profileId, long generation, out Credential credential)
         {
             credential = null;
             try
@@ -441,9 +657,8 @@ namespace EightWest.Agent
             assignment = candidate; return true;
         }
 
-        private static void ReportWithRetry(Assignment assignment, ScanResult result)
+        private static void ReportWithRetry(Dictionary<string, object> body)
         {
-            var body = result.ToReport(assignment);
             for (var i = 0; i < 3 && !_cancel; i++)
             {
                 try { Client().Post("/api/snmp_report.php", body); return; }
@@ -452,7 +667,7 @@ namespace EightWest.Agent
             Log.Warn("SNMP report could not be delivered before lease release.");
         }
 
-        private static string Renew(string token, int generation)
+        private static string Renew(string token, long generation)
         {
             try
             {
@@ -463,7 +678,7 @@ namespace EightWest.Agent
             catch { return "unavailable"; }
         }
 
-        private static void ReleaseQuiet(string token, int generation)
+        private static void ReleaseQuiet(string token, long generation)
         {
             try { Client().Post("/api/snmp_collector.php", new Dictionary<string, object>
                 { ["action"] = "release", ["lease_token"] = token, ["generation"] = generation }); }
@@ -500,14 +715,22 @@ namespace EightWest.Agent
 
         private sealed class Assignment
         {
-            public int ProfileId,RunId,Generation,MaxHosts,MaxConcurrency,TimeoutMs,Retries,DeadlineSec,MaxReportDevices;
-            public string LeaseToken="";public List<string>Cidrs=new List<string>();
+            public long ProfileId,RunId,Generation;
+            public int MaxHosts,MaxConcurrency,TimeoutMs,Retries,DeadlineSec,MaxReportDevices;
+            public string LeaseToken="",Operation=OperationDiscovery;public List<string>Cidrs=new List<string>();
+            public List<HealthTarget>HealthTargets=new List<HealthTarget>();
             public static Assignment Parse(Dictionary<string, object> lease)
             {
-                if(lease==null)return null;var limits=Dict(lease,"limits");var a=new Assignment
+                if(lease==null
+                    || !lease.ContainsKey("profile_id") || !TryPositiveLong(lease["profile_id"],out var profileId)
+                    || !lease.ContainsKey("run_id") || !TryPositiveLong(lease["run_id"],out var runId)
+                    || !lease.ContainsKey("generation") || !TryPositiveLong(lease["generation"],out var generation))return null;
+                var limits=Dict(lease,"limits");var a=new Assignment
                 {
-                    ProfileId=(int)Num(lease,"profile_id",0),RunId=(int)Num(lease,"run_id",0),Generation=(int)Num(lease,"generation",0),
-                    LeaseToken=Str(lease,"lease_token"),Cidrs=Strings(lease.ContainsKey("cidrs")?lease["cidrs"]:null),
+                    ProfileId=profileId,RunId=runId,Generation=generation,
+                    LeaseToken=Str(lease,"lease_token"),Operation=NormalizeOperation(Str(lease,"operation")),
+                    Cidrs=Strings(lease.ContainsKey("cidrs")?lease["cidrs"]:null),
+                    HealthTargets=ParseHealthTargets(lease.ContainsKey("targets")?lease["targets"]:null),
                     MaxHosts=Math.Min(HardMaxHosts,Math.Max(1,(int)Num(limits,"max_hosts",HardMaxHosts))),
                     MaxConcurrency=Math.Min(HardMaxConcurrency,Math.Max(1,(int)Num(limits,"max_concurrency",16))),
                     TimeoutMs=Math.Min(HardMaxTimeoutMs,Math.Max(250,(int)Num(limits,"timeout_ms",1000))),
@@ -515,8 +738,24 @@ namespace EightWest.Agent
                     DeadlineSec=Math.Min(HardMaxDeadlineSec,Math.Max(30,(int)Num(limits,"deadline_sec",120))),
                     MaxReportDevices=Math.Min(HardMaxReportDevices,Math.Max(1,(int)Num(limits,"max_report_devices",HardMaxReportDevices))),
                 };
-                return a.ProfileId>0&&a.RunId>0&&a.Generation>0&&a.LeaseToken.Length==43&&ExpandCidrs(a.Cidrs,a.MaxHosts).Count>0?a:null;
+                if(a.ProfileId<=0||a.RunId<=0||a.Generation<=0||a.LeaseToken.Length!=43||a.Operation.Length==0)return null;
+                if(a.Operation==OperationHealthPoll)return a.HealthTargets.Count>0?a:null;
+                return ExpandCidrs(a.Cidrs,a.MaxHosts).Count>0?a:null;
             }
+        }
+
+        private sealed class HealthPollResult
+        {
+            private readonly List<Dictionary<string, object>> _results;
+
+            public HealthPollResult(List<Dictionary<string, object>> results)
+            {
+                _results = results;
+            }
+
+            public Dictionary<string, object> ToReport(Assignment assignment)
+                => BuildHealthReport(assignment.RunId, assignment.ProfileId, assignment.Generation,
+                    assignment.LeaseToken, _results);
         }
 
         private sealed class ScanResult

@@ -1,14 +1,15 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
-**Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented;
-the safe 1.17.1 diagnostic contract is also implemented and deployed. The production credential master key is configured.
-Signed agent 1.17.1 is published through the immutable installer path, and RPM-DC1 (agent 10) was its only
-matching one-shot target: it upgraded, reconnected, consumed the target, and retained `snmp_collector`.
-One approved `192.168.0.1/32` cycle attempted exactly one UDM Pro and stored only `failed/timeout`, with
-zero reachable, zero identified, no truncation, and no device/address rows. The pilot was immediately
-disabled; discovery, polling, v2c, the credential, profile, and collector are all off with no lease.
-The client-owned Network Integrations & Secrets surface and its protected additive migration are
-implemented on an isolated branch but are not migrated or deployed.**
+**Production status:** the protected discovery foundation, safe 1.17.1 diagnostic collector, per-client
+Network Integrations & Secrets page, and plain-language saved-device presentation are deployed. RPM has
+two saved and responding access points. The earlier UDM Pro compatibility test remains a bounded
+`failed/timeout` result. Discovery, recurring polling, and SNMPv1/v2c are all off.
+
+**Current release slice:** this change set adds default-off recurring device-health monitoring: an
+independent polling lease/report operation, a protected five-table health/history migration, bounded
+retention and hour/day rollups, monitoring status on the client page, and agent 1.18.0 source. It does
+not apply the migration, schedule maintenance, sign or publish 1.18.0, assign it to a client, or enable
+any runtime gate.
 
 ## Outcome
 
@@ -46,8 +47,23 @@ The foundation provides:
   constraint enforcement, single-active-primary rule, two-tenant overlapping-CIDR isolation, lease
   fencing, expiry takeover, release, and concurrent primary/standby claims.
 
-`discovery_enabled` alone governs this system-identity cycle. `polling_enabled` remains reserved and
-default-off for later metric polling after its own schema, retention, alerting, and approval review.
+The current recurring-health release slice additionally provides:
+
+- a `health_poll` operation controlled only by the independent `polling_enabled` gate;
+- assignments containing at most 128 exact saved device IDs and private primary addresses, never a
+  CIDR to expand and never caller-selected OIDs;
+- agent 1.18.0 source that reads only `sysUpTime.0`, with eight workers, a 1.5-second request timeout,
+  one retry, and a 60-second all-or-nothing cycle deadline;
+- one latest health row per device, generation-fenced poll-run and target evidence, raw reachability/
+  uptime/response samples, and hourly/daily rollups;
+- a three-miss threshold before a device is shown as not responding, with one or two missed checks
+  shown as degraded rather than as an outage;
+- bounded failure backoff, stale-run cleanup, incremental rollups, and batched retention; and
+- executed two-tenant MySQL tests for assignment, ingest, replay, retirement races, gate isolation,
+  rollups, retention, and migration drift refusal.
+
+`discovery_enabled` governs only subnet identity discovery. `polling_enabled` governs only exact saved-
+device health checks. Neither implies the other, and `allow_v2c` remains a separate legacy exception.
 
 ## Hard decisions
 
@@ -88,10 +104,20 @@ The additive migration creates six empty table families:
 | `network_devices` | Durable device identity and latest bounded system inventory. |
 | `network_device_addresses` | Address history without making IP the permanent resource identity. |
 
-Interfaces, LLDP neighbors, inventory snapshots, metric latest/history/rollups, network alert targets,
-and trap ingestion belong to later reviewed migrations.
+The recurring-health migration adds five empty, directly tenant-owned tables:
 
-## Implemented collector and polling boundary
+| Table | Purpose |
+|---|---|
+| `network_poll_runs` | Generation-fenced exact-device poll-run evidence. |
+| `network_poll_run_targets` | The saved device and address assigned to each run, plus its safe result. |
+| `network_device_poll_state` | Latest reachable/degraded/unreachable state and next due time. |
+| `network_device_metric_samples` | Bounded raw reachability, uptime, and response-time samples. |
+| `network_device_metric_rollups` | Hourly and daily aggregates used before raw history is pruned. |
+
+The migration creates no rows and changes no enable flag. Interfaces, LLDP neighbors/topology, richer
+inventory snapshots, network alert rules/targets, and trap ingestion remain later reviewed work.
+
+## Deployed discovery collector boundary
 
 `portal/lib/snmp_collector_contract.php` defines claim, renew and release operations used by the
 authenticated collector route. `portal/lib/snmp_polling.php` materializes one lease and ingests one
@@ -116,6 +142,29 @@ exactly four fixed categories; exception messages are discarded. The portal acce
 only with attempted > 0, reachable = 0, identified = 0, an empty device list, and no extra report fields.
 This is diagnostic discovery evidence only; it does not enable recurring metric polling.
 
+## Recurring device-health boundary in this release slice
+
+`portal/lib/snmp_health_assignment.php` claims a separate `health_poll` operation only when recurring
+polling is explicitly enabled. The server chooses exact saved devices that belong to the authenticated
+collector's tenant, client, site, and profile. It sends device IDs and private primary addresses only;
+the agent cannot expand a subnet or request another OID. Discovery and health renewals each obey their
+own gate, while release remains possible after an emergency stop.
+
+Agent 1.18.0 source performs one read-only SNMPv3 GET for `sysUpTime.0` per exact target and reports only
+reachable/failed state, uptime ticks, response milliseconds, or one safe failure category. The server
+rejects forged, changed, duplicate, public, cross-tenant, cross-profile, stale-generation, or oversized
+targets. A late result cannot revive a retired device, and an identical terminal replay is idempotent.
+
+The latest-state rule is intentionally conservative: one or two consecutive failures show **Missed 1
+check** or **Missed 2 checks**; the third consecutive failure shows **Not responding**. A later successful
+check immediately restores **Responding**. The page separately labels the latest monitoring check and the
+last discovery scan so users do not mistake saved inventory for active monitoring.
+
+`portal/cron/snmp_health_rollup.php` is an operator-run maintenance command, not an installed schedule.
+Each invocation advances at most one complete UTC hour and one complete UTC day, never aggregates the
+current partial bucket, closes only provably stale generations, and prunes in fixed batches after the
+required rollup exists. It requires an explicit `--dry-run` or `--apply` argument and changes no SNMP gate.
+
 ## Client-owned secret management boundary
 
 The additive client-secrets extension adds one fixed diagnostic-status column and two directly
@@ -132,11 +181,15 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
 
 ## Still required before any monitoring rollout
 
-- merge review, protected migration audit/application, and signed-in browser acceptance of the new
-  per-client surface;
-- extend pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
-- reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
-- separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
+- merge review and green CI for this default-off recurring-health slice;
+- protected health-migration audit and application after a verified backup, followed by a default-off
+  portal deploy and signed-in browser acceptance against the migrated schema;
+- sign and publish agent 1.18.0, then approve and assign it client-by-client;
+- approve one named client/site/profile/collector and exact saved-device canary, schedule the retention
+  command, and observe real recurring cycles before any broader rollout;
+- extend hardware acceptance across representative SNMPv3 vendors and failure modes; and
+- separately review interfaces, LLDP/topology, network alerts, and traps. Discovery expansion, recurring
+  polling, any v2c exception, and every broader rollout remain separate owner decisions.
 
 ## Production prerequisite progress — 2026-08-13
 
@@ -171,7 +224,7 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
   zero. This proves safe failure reporting, not SNMPv3 hardware compatibility; the timeout could still be
   reachability, firewall, service, or credential-related without exposing which raw failure occurred.
 
-## Release gates
+## Historical discovery-foundation release gates
 
 The migration artifact is not permission to apply it. Before any production application or activation:
 
@@ -192,5 +245,6 @@ applied the six-table migration, verified every table exact and empty, and deplo
 zero deletions. Independent post-deploy checks confirmed `schema_ok=true`, zero rows in all six tables,
 no `network_snmp` production config block or credential key at that historical migration point, all three
 gates false, login HTTP 200, and unauthenticated POSTs to heartbeat/collector/report refused with HTTP 401.
-Gates 1–5 and the bounded diagnostic-classification canary are complete. Gate 6 remains open for positive
-SNMPv3 hardware compatibility acceptance; Gate 7 remains open, with discovery, polling, and v2c disabled.
+Gates 1–5 and the bounded diagnostic-classification canary were complete at that point. Subsequent
+signed-in acceptance proved two RPM access points respond to bounded SNMPv3 discovery; broader vendor and
+device-family acceptance remains open. Discovery, recurring polling, and v2c remain disabled.

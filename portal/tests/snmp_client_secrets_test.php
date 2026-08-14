@@ -91,12 +91,51 @@ render_snmp_client_page(
 );
 $rendered=(string)ob_get_clean();
 snmp_secret_t('rendered page presents saved devices before setup instructions',strpos($rendered,'Saved network devices')<strpos($rendered,'How setup works')
-    &&str_contains($rendered,'192.168.0.51')&&str_contains($rendered,'Responding'));
+    &&str_contains($rendered,'192.168.0.51')&&str_contains($rendered,'Monitoring off'));
 snmp_secret_t('rendered device and client text is escaped',str_contains($rendered,'RPM &amp; Partners')
     &&str_contains($rendered,'&lt;script&gt;router()&lt;/script&gt;')&&str_contains($rendered,'Closet &amp; Shop')&&!str_contains($rendered,'<script>router()'));
 snmp_secret_t('rendered password fields are blank and safety state remains visible',preg_match('/type="password"[^>]*\bvalue=/i',$rendered)!==1
     &&str_contains($rendered,'ongoing monitoring')&&str_contains($rendered,'This is not an SSH login or a vendor cloud account'));
-snmp_secret_t('heartbeat advertises a collector for exact pending tests without changing the recurring gate',str_contains($heartbeat,'snmp_polling_runtime_ready() || snmp_credential_test_pending_for_agent'));
+ob_start();
+render_snmp_client_page(
+    ['id'=>1,'name'=>'RPM'],1,
+    ['credentials'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],
+        'profiles'=>[['id'=>7,'name'=>'Shop AP','site_id'=>null,'credential_id'=>0,'cidrs_json'=>'["192.168.0.51/32"]','is_enabled'=>1,'collector_enabled'=>1]],
+        'devices'=>[['id'=>8,'discovery_profile_id'=>7,'sys_name'=>'Shop AP','vendor'=>'Ubiquiti','model'=>'AC Pro',
+            'ip_address'=>'192.168.0.51','device_status'=>'reachable','last_seen_at'=>'2026-08-14 07:00:00']],
+        'health_states'=>[8=>['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 08:00:00',
+            'sys_uptime_ticks'=>9000,'response_ms'=>12]],'monitoring_ready'=>true],
+    'csrf-token',true,null
+);
+$monitored=(string)ob_get_clean();
+snmp_secret_t('rendered device health separates recurring status from discovery evidence',str_contains($monitored,'Responding')
+    &&str_contains($monitored,'Last monitoring check')&&str_contains($monitored,'Last found by scan')
+    &&str_contains($monitored,'Monitoring enabled')&&str_contains($monitored,'1m')&&str_contains($monitored,'12 ms'));
+ob_start();
+render_snmp_client_page(
+    ['id'=>1,'name'=>'RPM'],1,
+    ['credentials'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],
+        'profiles'=>[['id'=>7,'name'=>'Shop AP','site_id'=>null,'credential_id'=>0,'cidrs_json'=>'["192.168.0.51/32"]','is_enabled'=>1,'collector_enabled'=>1]],
+        'devices'=>[['id'=>8,'discovery_profile_id'=>7,'sys_name'=>'Shop AP','ip_address'=>'192.168.0.51','device_status'=>'reachable']],
+        'health_states'=>[8=>['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 08:00:00']],
+        'monitoring_ready'=>false],
+    'csrf-token',true,null
+);
+$runtimeOff=(string)ob_get_clean();
+snmp_secret_t('configured rows never claim monitoring when the runtime gate is unavailable',
+    str_contains($runtimeOff,'Monitoring off')&&str_contains($runtimeOff,'Not monitoring')
+    &&str_contains($runtimeOff,'<strong>Off</strong>')&&!str_contains($runtimeOff,'Monitoring enabled'));
+snmp_secret_t('plain health labels explain the multi-miss threshold',snmp_client_monitoring_label(true,true,['current_status'=>'degraded','consecutive_failures'=>1])['label']==='Missed 1 check'
+    &&snmp_client_monitoring_label(true,true,['current_status'=>'unreachable','consecutive_failures'=>3])['label']==='Not responding');
+snmp_secret_t('retirement wins over retained green health history',snmp_client_device_monitoring_label(
+    ['device_status'=>'retired'],true,true,['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 11:55:00'])['label']==='Retired');
+$statusClock=new DateTimeImmutable('2026-08-14 12:00:00',new DateTimeZone('UTC'));
+snmp_secret_t('old health evidence never stays green after checks stop',snmp_client_monitoring_label(true,true,
+    ['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 10:00:00','next_poll_at'=>'2026-08-14 10:05:00'],$statusClock)['label']==='Check overdue'
+    &&snmp_client_monitoring_label(true,true,
+        ['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 11:55:00','next_poll_at'=>'2026-08-14 12:00:00'],$statusClock)['label']==='Responding');
+snmp_secret_t('heartbeat advertises a collector for health, discovery, or an exact pending test',str_contains($heartbeat,'snmp_health_runtime_ready(null, db())')
+    &&str_contains($heartbeat,'snmp_polling_runtime_ready()')&&str_contains($heartbeat,'snmp_credential_test_pending_for_agent'));
 snmp_secret_t('claim checks explicit diagnostic work before recurring discovery',strpos($collector,'snmp_credential_test_claim')<strpos($collector,'snmp_polling_runtime_ready()'));
 snmp_secret_t('rebinding a profile is refused while any one-target test owns it',str_contains($lib,'snmp_client_secret_assert_profile_no_active_test($tx,$tenantId,$clientId,$profileId)'));
 snmp_secret_t('test reports route before the discovery kill switch',strpos($report,'snmp_credential_test_ingest_report')<strpos($report,'if(!snmp_discovery_enabled())'));

@@ -133,7 +133,12 @@ function tenant_scoped_tables(): array
         'network_credential_tests',
         'network_credentials',
         'network_device_addresses',
+        'network_device_metric_rollups',
+        'network_device_metric_samples',
+        'network_device_poll_state',
         'network_devices',
+        'network_poll_run_targets',
+        'network_poll_runs',
         'network_scan_profiles',
         'network_scan_runs',
         'onboarding_tutorial_state',
@@ -1318,8 +1323,18 @@ function mp_tenant_preflight_global_counts(PDO $pdo): array
     }
 
     $ownerTables = mp_tenant_preflight_owner_tables();
+    $placeholders = implode(',', array_fill(0, count($ownerTables), '?'));
+    $present = $pdo->prepare("SELECT table_name FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_name IN ($placeholders)");
+    $present->execute($ownerTables);
+    $presentTables = array_fill_keys(array_map('strtolower', $present->fetchAll(PDO::FETCH_COLUMN)), true);
     $foreignOwnerRows = 0;
+    $ownerTablesChecked = 0;
     foreach ($ownerTables as $table) {
+        // Additive migrations can intentionally lag a code deploy. Missing owner tables make the
+        // preflight incomplete (and therefore NO-GO) without turning the read-only audit into a fatal.
+        if (!isset($presentTables[$table])) continue;
+        $ownerTablesChecked++;
         // $table comes only from the closed constant-returning function above.
         $foreignOwnerRows += (int)$pdo->query(
             "SELECT COUNT(*) FROM $table WHERE tenant_id IS NOT NULL AND tenant_id <> 1"
@@ -1327,7 +1342,7 @@ function mp_tenant_preflight_global_counts(PDO $pdo): array
     }
 
     return [
-        'owner_tables_checked' => count($ownerTables),
+        'owner_tables_checked' => $ownerTablesChecked,
         'foreign_owner_rows' => $foreignOwnerRows,
         'agent_client_mismatches' => (int)$pdo->query(
             'SELECT COUNT(*) FROM agents a LEFT JOIN clients c ON c.id = a.client_id

@@ -197,6 +197,16 @@ $ddl = [
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_device_addresses (id INT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_poll_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_poll_run_targets (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_device_poll_state (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_device_metric_samples (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_device_metric_rollups (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE audit_log (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
         action VARCHAR(64) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
@@ -256,6 +266,13 @@ $pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (1,'8west','8 We
 $houseSnapshot = mp_pool_preflight_snapshot($pdo);
 t('pool preflight SQL: an empty house-only schema is GO before activation',
     mp_pool_preflight_decide($houseSnapshot, 'single')['ok'] === true);
+$pdo->exec('DROP TABLE network_device_metric_rollups');
+$partialOwnerSnapshot = mp_pool_house_snapshot($pdo);
+t('pool preflight SQL: a code-first additive migration prefix is a safe NO-GO, not a fatal',
+    mp_pool_house_decide($partialOwnerSnapshot)['ok'] === false
+    && $partialOwnerSnapshot['owner_tables_checked'] === count(mp_pool_preflight_owner_tables()) - 1);
+$pdo->exec("CREATE TABLE network_device_metric_rollups (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB");
 $CONFIG['tenancy'] = ['mode' => 'definitely-invalid'];
 $malformedModeRefused = false;
 try { tenant_mode($pdo); } catch (TenantModeInvalid $e) { $malformedModeRefused = true; }

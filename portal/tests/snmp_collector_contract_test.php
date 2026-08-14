@@ -40,6 +40,12 @@ snmp_contract_t('freshness duration clamps to safe range',snmp_collector_setting
 $token=snmp_collector_token_issue();
 snmp_contract_t('lease token is opaque 256-bit base64url',strlen($token)===43&&snmp_collector_token_valid($token));
 snmp_contract_t('malformed lease tokens are refused',!snmp_collector_token_valid('short')&&!snmp_collector_token_valid(str_repeat('a',42).'='));
+snmp_contract_t('terminal retry backoff progresses 1, 5, then caps at 15 minutes',
+    snmp_collector_retry_backoff_minutes(0)===1
+    && snmp_collector_retry_backoff_minutes(1)===1
+    && snmp_collector_retry_backoff_minutes(2)===5
+    && snmp_collector_retry_backoff_minutes(3)===15
+    && snmp_collector_retry_backoff_minutes(99)===15);
 
 $now=new DateTimeImmutable('2026-08-13 12:00:00',new DateTimeZone('UTC'));
 $rows=[

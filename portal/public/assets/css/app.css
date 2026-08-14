@@ -764,13 +764,15 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .network-device-main span{font-size:.82rem;color:var(--slate);margin-top:2px}
 .network-device-dot{width:12px;height:12px;flex:0 0 auto;border-radius:50%;background:var(--slate);box-shadow:0 0 0 4px var(--surface-2)}
 .network-device-dot.is-online{background:var(--green);box-shadow:0 0 0 4px rgba(31,170,89,.14)}
+.network-device-dot.is-offline{background:var(--red);box-shadow:0 0 0 4px rgba(214,47,47,.12)}
 .network-device-facts,.network-target-facts{display:grid;margin:0;gap:14px}
-.network-device-facts{grid-template-columns:repeat(4,minmax(0,1fr))}
+.network-device-facts{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
 .network-device-facts div,.network-target-facts div{min-width:0}
 .network-device-facts dt,.network-target-facts dt{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--slate)}
 .network-device-facts dd,.network-target-facts dd{margin:3px 0 0;font-size:.88rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .network-status-ok{color:var(--green)!important}.network-status-muted{color:var(--slate)!important}
-.network-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin:16px 0;padding:0;list-style:none}
+.network-status-warn{color:var(--amber)!important}.network-status-bad{color:var(--red)!important}
+.network-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;margin:16px 0;padding:0;list-style:none}
 .network-steps li{display:flex;gap:12px;align-items:flex-start}
 .network-steps li>span{display:grid;place-items:center;width:28px;height:28px;flex:0 0 auto;border-radius:50%;background:var(--navy-900);color:#fff;font-size:.78rem;font-weight:800}
 .network-steps strong{display:block;color:var(--ink)}
@@ -802,6 +804,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 @media(max-width:900px){
   .network-device-row{grid-template-columns:1fr;gap:14px}
   .network-device-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .network-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:780px){
   .network-summary,.network-steps{grid-template-columns:1fr}
