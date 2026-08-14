@@ -7,7 +7,8 @@ name: Milepost Release Signing
 #
 #   - workflow_dispatch ONLY. There is intentionally NO push, pull_request, pull_request_target,
 #     schedule, release, or workflow_run trigger: a release is never signed automatically.
-#   - Runs only from refs/heads/main, only for the exact current main-tip SHA, and only with the
+#   - Runs only from refs/heads/main, only for the exact current main-tip SHA, only for an exact
+#     numeric x.y.z agent version confirmed against source + built artifacts, and only with the
 #     literal confirmation phrase.
 #   - CREDENTIAL-FREE: Azure OIDC federation (job-scoped id-token) through the `milepost-signing`
 #     environment. The six identifiers (tenant/client/subscription + endpoint/account/profile) are
@@ -26,6 +27,10 @@ on:
     inputs:
       expected_sha:
         description: 'Exact 40-hex commit to sign. MUST equal the current main tip.'
+        required: true
+        type: string
+      expected_version:
+        description: 'Exact agent version to sign in numeric x.y.z form (for example, 1.18.0).'
         required: true
         type: string
       confirmation:
@@ -56,12 +61,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_REF -ne 'refs/heads/main') { throw "REFUSED: this workflow may run only from refs/heads/main (got $env:GITHUB_REF)." }
           if ($env:CONFIRMATION -cne 'SIGN MILEPOST RELEASE') { throw 'REFUSED: confirmation phrase mismatch. Type exactly: SIGN MILEPOST RELEASE' }
           if ($env:EXPECTED_SHA -notmatch '^[0-9a-f]{40}$') { throw 'REFUSED: expected_sha must be exactly 40 lowercase hex characters.' }
+          if ($env:EXPECTED_VERSION -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'REFUSED: expected_version must be exactly numeric x.y.z with no leading zeroes.' }
           $r = Invoke-RestMethod -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           $tip = $r.object.sha
           if ($tip -ne $env:EXPECTED_SHA) { throw "REFUSED: expected_sha $env:EXPECTED_SHA is not the current main tip ($tip)." }
@@ -92,8 +99,56 @@ jobs:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
 
+      - name: Fail-closed version interlock (source declarations)
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = $env:EXPECTED_VERSION
+          $expectedMsi = "$expected.0"
+
+          [xml]$project = Get-Content 'agent/EightWestAgent/EightWestAgent.csproj' -Raw
+          $projectVersions = @($project.Project.PropertyGroup | ForEach-Object { [string]$_.Version } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+          if ($projectVersions.Count -ne 1) {
+            throw "REFUSED: expected exactly one csproj Version declaration; found $($projectVersions.Count)."
+          }
+          $csprojVersion = $projectVersions[0].Trim()
+
+          $workerSource = Get-Content 'agent/EightWestAgent/Worker.cs' -Raw
+          $versionDeclarations = [regex]::Matches($workerSource,
+            '(?m)^[ \t]*public[ \t]+static[ \t]+readonly[ \t]+string[ \t]+Version[ \t]*=[ \t]*ResolveRunningVersion\([ \t]*\)[ \t]*;[ \t]*\r?$')
+          if ($versionDeclarations.Count -ne 1) {
+            throw "REFUSED: expected exactly one Worker Version declaration bound to ResolveRunningVersion; found $($versionDeclarations.Count)."
+          }
+          $resolverMatches = [regex]::Matches($workerSource,
+            '(?ms)^(?<indent>[ \t]*)private[ \t]+static[ \t]+string[ \t]+ResolveRunningVersion[ \t]*\([ \t]*\)[ \t]*\r?\n\k<indent>\{[ \t]*\r?\n(?<body>.*?)^\k<indent>\}[ \t]*\r?$')
+          if ($resolverMatches.Count -ne 1) {
+            throw "REFUSED: expected exactly one ResolveRunningVersion method; found $($resolverMatches.Count)."
+          }
+          $workerMatches = [regex]::Matches($resolverMatches[0].Groups['body'].Value,
+            '(?m)^[ \t]*return[ \t]+"(?<version>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))";[ \t]*\r?$')
+          if ($workerMatches.Count -ne 1) {
+            throw "REFUSED: expected exactly one numeric fallback inside ResolveRunningVersion; found $($workerMatches.Count)."
+          }
+          $workerVersion = $workerMatches[0].Groups['version'].Value
+
+          $wixSource = Get-Content 'agent/installer/Product.wxs' -Raw
+          $wixMatches = [regex]::Matches($wixSource,
+            '(?m)^\s*<\?define\s+AgentVersion\s*=\s*"(?<version>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.0)"\s*\?>\s*$')
+          if ($wixMatches.Count -ne 1) {
+            throw "REFUSED: expected exactly one numeric MSI AgentVersion fallback; found $($wixMatches.Count)."
+          }
+          $wixVersion = $wixMatches[0].Groups['version'].Value
+
+          if ($csprojVersion -cne $expected) { throw "REFUSED: csproj Version '$csprojVersion' does not equal expected_version '$expected'." }
+          if ($workerVersion -cne $expected) { throw "REFUSED: Worker version '$workerVersion' does not equal expected_version '$expected'." }
+          if ($wixVersion -cne $expectedMsi) { throw "REFUSED: MSI fallback '$wixVersion' does not equal expected '$expectedMsi'." }
+          Write-Host "VERSION SOURCE OK - csproj=$csprojVersion worker=$workerVersion msi-fallback=$wixVersion"
+
       - name: Azure OIDC login (federated token only - no secret exists)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -154,6 +209,52 @@ jobs:
             -TimestampUrl 'http://timestamp.acs.microsoft.com' `
             -ReceiptDir agent/dist/receipts -BuildCommitSha $env:EXPECTED_SHA
 
+      - name: Fail-closed version interlock (built EXE + signed MSIs)
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = $env:EXPECTED_VERSION
+          $expectedMsi = "$expected.0"
+          $exe = (Resolve-Path 'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe').Path
+
+          $productVersion = ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -split '\+')[0].Trim()
+          if ($productVersion -cne $expected) {
+            throw "REFUSED: built EXE ProductVersion '$productVersion' does not equal expected_version '$expected'."
+          }
+
+          # Worker.Version derives this exact x.y.z value from the executing assembly metadata.
+          $assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName($exe).Version
+          $workerReportedVersion = "$($assemblyVersion.Major).$($assemblyVersion.Minor).$([Math]::Max(0, $assemblyVersion.Build))"
+          if ($workerReportedVersion -cne $expected) {
+            throw "REFUSED: built Worker reported version '$workerReportedVersion' does not equal expected_version '$expected'."
+          }
+
+          $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
+          function Get-MsiProductVersion([string]$Path) {
+            $resolved = (Resolve-Path -LiteralPath $Path).Path
+            $database = $windowsInstaller.GetType().InvokeMember(
+              'OpenDatabase', 'InvokeMethod', $null, $windowsInstaller, @($resolved, 0))
+            $view = $database.GetType().InvokeMember(
+              'OpenView', 'InvokeMethod', $null, $database,
+              @("SELECT Value FROM Property WHERE Property='ProductVersion'"))
+            $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if ($null -eq $record) { throw "REFUSED: MSI ProductVersion is missing from $Path." }
+            return [string]$record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
+          }
+
+          foreach ($msi in @('agent/dist/templates/agent-template-lite.msi',
+                              'agent/dist/templates/agent-template-full.msi')) {
+            $msiVersion = Get-MsiProductVersion $msi
+            if ($msiVersion -cne $expectedMsi) {
+              throw "REFUSED: $msi ProductVersion '$msiVersion' does not equal expected '$expectedMsi'."
+            }
+            Write-Host "    version verified: $msi ProductVersion=$msiVersion"
+          }
+          Write-Host "VERSION ARTIFACT OK - exe=$productVersion worker=$workerReportedVersion msi=$expectedMsi"
+
       - name: Independent verify pass (signtool verify /pa /all /v on every artifact)
         shell: pwsh
         run: |
@@ -188,7 +289,7 @@ jobs:
           Write-Host 'only, and the wider-rollout gate stays CLOSED.'
 
       - name: Upload signed artifacts + receipts + evidence (workflow artifact only)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: milepost-signed-release-${{ inputs.expected_sha }}
           if-no-files-found: error

@@ -9,8 +9,30 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/snmp_polling.php';
+require_once __DIR__ . '/snmp_health_pilot.php';
 
 const MP_SNMP_TEST_RESULTS = ['passed','timeout','auth_report_rejected','transport_error','protocol_error'];
+
+/**
+ * The fixed stop marker and any persistent pilot window own the whole SNMP work lane. An invalid,
+ * expired, or otherwise unreadable window object remains blocking until verified stop cleanup
+ * removes it. The optional observation is an explicit pure-test seam; production callers omit it.
+ */
+function snmp_credential_test_activation_fenced(bool$stopRequested,bool$stateObjectPresent):bool
+{
+    return$stopRequested||$stateObjectPresent;
+}
+
+function snmp_credential_test_activation_blocked(?bool$observed=null,?DateTimeImmutable$now=null):bool
+{
+    if($observed!==null&&PHP_SAPI==='cli'&&defined('MP_SNMP_CLIENT_SECRETS_TEST_MODE')
+        &&constant('MP_SNMP_CLIENT_SECRETS_TEST_MODE')===true)return$observed;
+    $stopRequested=snmp_health_pilot_stop_marker_present();
+    $activeWindow=!$stopRequested&&snmp_health_pilot_window_load($now,false)!==null;
+    clearstatcache(true,MP_SNMP_HEALTH_PILOT_STATE_PATH);
+    $stateObject=$activeWindow||file_exists(MP_SNMP_HEALTH_PILOT_STATE_PATH)||is_link(MP_SNMP_HEALTH_PILOT_STATE_PATH);
+    return snmp_credential_test_activation_fenced($stopRequested,$stateObject);
+}
 
 function snmp_client_secret_schema_missing(Throwable $e): bool
 {
@@ -316,12 +338,17 @@ function snmp_client_profile_bind(PDO$pdo,int$tenantId,int$clientId,int$profileI
 }
 
 function snmp_client_credential_test_queue(PDO$pdo,int$tenantId,int$clientId,int$profileId,int$credentialId,
-                                           int$agentId,int$userId,$target):int
+                                           int$agentId,int$userId,$target,?bool$runtimeBlocked=null):int
 {
     $targetCidr=snmp_client_secret_target($target);if($targetCidr===null)throw new DomainException('Enter one private IPv4 address or exact /32 target.');
-    return mp_active_tenant_write($pdo,$tenantId,static function(PDO$tx)use(
-        $tenantId,$clientId,$profileId,$credentialId,$agentId,$userId,$targetCidr
-    ):int{
+    if($pdo->inTransaction())throw new RuntimeException('SNMP test queue transaction already active');
+    if(!snmp_health_pilot_lock($pdo))throw new DomainException('Connection tests are temporarily unavailable.');
+    try{
+        if(snmp_credential_test_activation_blocked($runtimeBlocked))
+            throw new DomainException('Connection tests are unavailable while network monitoring changes are in progress.');
+        return mp_active_tenant_write($pdo,$tenantId,static function(PDO$tx)use(
+            $tenantId,$clientId,$profileId,$credentialId,$agentId,$userId,$targetCidr,$runtimeBlocked
+        ):int{
         snmp_client_secret_assert_client($tx,$tenantId,$clientId);
         $p=tenant_prepare($tx,"SELECT p.id,p.site_id,p.cidrs_json,p.is_enabled,p.credential_id
             FROM network_scan_profiles p WHERE p.tenant_id=? AND p.client_id=? AND p.id=? FOR UPDATE",$tenantId);
@@ -341,13 +368,16 @@ function snmp_client_credential_test_queue(PDO$pdo,int$tenantId,int$clientId,int
             ||($profile['site_id']!==null&&(int)$profile['site_id']!==(int)($agent['site_id']??0)))throw new DomainException('The selected disabled collector assignment is unavailable.');
         $fresh=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('-10 minutes')->format('Y-m-d H:i:s');
         if((string)($agent['last_seen_at']??'')<$fresh)throw new DomainException('The collector computer must be online before a test can be queued.');
+        if(snmp_credential_test_activation_blocked($runtimeBlocked))
+            throw new DomainException('Connection tests are unavailable while network monitoring changes are in progress.');
         $q=tenant_prepare($tx,'INSERT INTO network_credential_tests
             (tenant_id,client_id,credential_id,profile_id,agent_id,target_cidr,requested_by)
             VALUES(?,?,?,?,?,?,?)',$tenantId);$q->execute([$tenantId,$clientId,$credentialId,$profileId,$agentId,$targetCidr,$userId]);
         $testId=(int)$tx->lastInsertId();if($testId<=0)throw new RuntimeException('SNMP credential test was not queued');
         snmp_client_secret_receipt($tx,$tenantId,$clientId,$credentialId,'test_requested',$profileId,$agentId,$testId,$targetCidr,'none',$userId);
         return $testId;
-    });
+        });
+    }finally{snmp_health_pilot_unlock($pdo);}
 }
 
 function snmp_client_credential_test_cancel(PDO$pdo,int$tenantId,int$clientId,int$testId,int$userId):void
@@ -416,9 +446,10 @@ function snmp_client_secret_page_data(PDO$pdo,int$tenantId,int$clientId):array
         'receipts'=>$receipts,'devices'=>$devices];
 }
 
-function snmp_credential_test_pending_for_agent(PDO$pdo,int$agentId,int$tenantId):bool
+function snmp_credential_test_pending_for_agent(PDO$pdo,int$agentId,int$tenantId,?bool$runtimeBlocked=null):bool
 {
-    if(snmp_polling_master_secret()===null||$agentId<=0||$tenantId<=0)return false;
+    if(snmp_credential_test_activation_blocked($runtimeBlocked)
+        ||snmp_polling_master_secret()===null||$agentId<=0||$tenantId<=0)return false;
     try{
         $st=tenant_prepare($pdo,"SELECT t.id FROM network_credential_tests t
             JOIN agents a ON a.id=t.agent_id AND a.tenant_id=t.tenant_id AND a.client_id=t.client_id AND a.is_archived=0
@@ -433,9 +464,11 @@ function snmp_credential_test_pending_for_agent(PDO$pdo,int$agentId,int$tenantId
 }
 
 /** @return array{status:string,lease?:array<string,mixed>} */
-function snmp_credential_test_claim(PDO$pdo,int$agentId,?DateTimeImmutable$now=null,?array$rawSettings=null):array
+function snmp_credential_test_claim(PDO$pdo,int$agentId,?DateTimeImmutable$now=null,?array$rawSettings=null,
+                                    ?bool$runtimeBlocked=null):array
 {
-    if(snmp_polling_master_secret($rawSettings)===null)return ['status'=>'disabled'];
+    if(snmp_credential_test_activation_blocked($runtimeBlocked,$now)
+        ||snmp_polling_master_secret($rawSettings)===null)return ['status'=>'disabled'];
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('SNMP test claim transaction unavailable');
     try{
         $clock=snmp_collector_now($now);$agent=snmp_collector_agent_context($pdo,$agentId,true);
@@ -453,6 +486,7 @@ function snmp_credential_test_claim(PDO$pdo,int$agentId,?DateTimeImmutable$now=n
         $st->execute([$tenantId,$clientId,$agentId]);$row=$st->fetch();
         if(!is_array($row)){$pdo->rollBack();return ['status'=>'no_assignment'];}
         if($row['site_id']!==null&&(int)$row['site_id']!==(int)($agent['site_id']??0)){$pdo->rollBack();return ['status'=>'no_assignment'];}
+        if(snmp_credential_test_activation_blocked($runtimeBlocked,$clock)){$pdo->rollBack();return ['status'=>'disabled'];}
         $target=snmp_client_secret_target($row['target_cidr']);if($target===null)throw new RuntimeException('invalid queued SNMP test target');
         $token=snmp_collector_token_issue();$hash=hash('sha256',$token);$generation=(int)$row['lease_generation']+1;
         $settings=snmp_foundation_settings($rawSettings);$expiry=$clock->modify('+'.$settings['collector_lease_sec'].' seconds');
@@ -461,6 +495,7 @@ function snmp_credential_test_claim(PDO$pdo,int$agentId,?DateTimeImmutable$now=n
             WHERE tenant_id=? AND client_id=? AND id=? AND request_status='queued'",$tenantId);
         $time=snmp_collector_db_time($clock);$up->execute([$hash,$generation,$time,$time,snmp_collector_db_time($expiry),$time,
             $tenantId,$clientId,(int)$row['id']]);if($up->rowCount()!==1)throw new RuntimeException('SNMP test claim lost ownership');
+        if(snmp_credential_test_activation_blocked($runtimeBlocked,$clock)){$pdo->rollBack();return ['status'=>'disabled'];}
         if(!$pdo->commit())throw new RuntimeException('SNMP test claim commit failed');
         return ['status'=>'assigned','lease'=>['test_id'=>(int)$row['id'],'profile_id'=>(int)$row['profile_id'],
             'tenant_id'=>$tenantId,'client_id'=>$clientId,'site_id'=>$row['site_id']===null?null:(int)$row['site_id'],
@@ -472,10 +507,17 @@ function snmp_credential_test_claim(PDO$pdo,int$agentId,?DateTimeImmutable$now=n
 }
 
 /** @return array{run_id:int,credential:array<string,string>} */
-function snmp_credential_test_materialize(PDO$pdo,int$agentId,string$agentBearer,array$lease,?array$rawSettings=null):array
+function snmp_credential_test_materialize(PDO$pdo,int$agentId,string$agentBearer,array$lease,?array$rawSettings=null,
+                                          ?bool$runtimeBlocked=null):array
 {
-    $master=snmp_polling_master_secret($rawSettings);$testId=(int)($lease['test_id']??0);$profileId=(int)($lease['profile_id']??0);
+    $testId=(int)($lease['test_id']??0);$profileId=(int)($lease['profile_id']??0);
     $generation=(int)($lease['generation']??0);$token=(string)($lease['lease_token']??'');
+    if(snmp_credential_test_activation_blocked($runtimeBlocked)){
+        if($agentId>0&&$generation>0&&snmp_collector_token_valid($token))
+            try{snmp_credential_test_release($pdo,$agentId,$token,$generation);}catch(Throwable$ignored){}
+        throw new RuntimeException('SNMP test materialization stopped');
+    }
+    $master=snmp_polling_master_secret($rawSettings);
     if($master===null||$testId<=0||$profileId<=0||$generation<=0||!snmp_collector_token_valid($token))throw new InvalidArgumentException('invalid SNMP test lease');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('SNMP test materialization transaction unavailable');
     try{
@@ -492,6 +534,10 @@ function snmp_credential_test_materialize(PDO$pdo,int$agentId,string$agentBearer
               AND c.protocol_version='v3' AND c.is_active=1 AND p.is_enabled=0 AND n.is_enabled=0 FOR UPDATE",$tenantId);
         $st->execute([$tenantId,$clientId,$testId,$profileId,$agentId,hash('sha256',$token),$generation]);$row=$st->fetch();
         if(!is_array($row)||($row['site_id']!==null&&(int)$row['site_id']!==(int)($agent['site_id']??0)))throw new RuntimeException('SNMP test lease is not materializable');
+        if(snmp_credential_test_activation_blocked($runtimeBlocked)){
+            $pdo->rollBack();try{snmp_credential_test_release($pdo,$agentId,$token,$generation);}catch(Throwable$ignored){}
+            throw new RuntimeException('SNMP test materialization stopped');
+        }
         $secret=snmp_secret_decrypt((string)$row['secret_enc'],$master,$tenantId,$clientId,'v3',(int)$row['key_version']);
         $payload=$secret===null?null:snmp_polling_credential_payload($row,$secret,false);if($payload===null)throw new RuntimeException('SNMP test credential is unavailable');
         $leaseExpiry=new DateTimeImmutable((string)$row['lease_expires_at'],new DateTimeZone('UTC'));
@@ -499,6 +545,10 @@ function snmp_credential_test_materialize(PDO$pdo,int$agentId,string$agentBearer
         $expiresAt=snmp_collector_db_time($ttl<$leaseExpiry?$ttl:$leaseExpiry);$json=json_encode($payload,JSON_UNESCAPED_SLASHES);
         if(!is_string($json))throw new RuntimeException('SNMP test credential encoding failed');
         $envelope=snmp_polling_envelope_seal($json,$agentBearer,$profileId,$generation,$expiresAt);
+        if(snmp_credential_test_activation_blocked($runtimeBlocked)){
+            $pdo->rollBack();try{snmp_credential_test_release($pdo,$agentId,$token,$generation);}catch(Throwable$ignored){}
+            throw new RuntimeException('SNMP test materialization stopped');
+        }
         if(!$pdo->commit())throw new RuntimeException('SNMP test materialization commit failed');
         return ['run_id'=>$testId,'credential'=>$envelope];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
@@ -506,9 +556,15 @@ function snmp_credential_test_materialize(PDO$pdo,int$agentId,string$agentBearer
 
 /** @return array{matched:bool,status?:string,expires_at?:string,generation?:int} */
 function snmp_credential_test_renew(PDO$pdo,int$agentId,string$token,int$generation,?DateTimeImmutable$now=null,
-                                   ?array$rawSettings=null):array
+                                   ?array$rawSettings=null,?bool$runtimeBlocked=null):array
 {
     if(!snmp_collector_token_valid($token)||$generation<=0)return ['matched'=>false];
+    if(snmp_credential_test_activation_blocked($runtimeBlocked,$now)){
+        $released=snmp_credential_test_release($pdo,$agentId,$token,$generation);
+        if(empty($released['matched']))return ['matched'=>false];
+        if(($released['status']??'')==='superseded')return ['matched'=>true,'status'=>'superseded'];
+        return ['matched'=>true,'status'=>'expired'];
+    }
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('SNMP test renewal transaction unavailable');
     try{
         $clock=snmp_collector_now($now);$agent=snmp_collector_agent_context($pdo,$agentId,true);$tenantId=(int)$agent['tenant_id'];
@@ -518,6 +574,10 @@ function snmp_credential_test_renew(PDO$pdo,int$agentId,string$token,int$generat
         if(!is_array($row)){$pdo->rollBack();return ['matched'=>false];}
         if((int)$row['lease_generation']!==$generation){$pdo->rollBack();return ['matched'=>true,'status'=>'superseded'];}
         if((string)$row['lease_expires_at']<=snmp_collector_db_time($clock)){$pdo->rollBack();return ['matched'=>true,'status'=>'expired'];}
+        if(snmp_credential_test_activation_blocked($runtimeBlocked,$clock)){
+            $pdo->rollBack();$released=snmp_credential_test_release($pdo,$agentId,$token,$generation);
+            return empty($released['matched'])?['matched'=>false]:['matched'=>true,'status'=>'expired'];
+        }
         $settings=snmp_foundation_settings($rawSettings);$expiry=$clock->modify('+'.$settings['collector_lease_sec'].' seconds');
         $up=tenant_prepare($pdo,"UPDATE network_credential_tests SET lease_renewed_at=?,lease_expires_at=?
             WHERE tenant_id=? AND id=? AND agent_id=? AND lease_token_hash=? AND request_status='running' AND lease_expires_at>?",$tenantId);
@@ -526,6 +586,10 @@ function snmp_credential_test_renew(PDO$pdo,int$agentId,string$token,int$generat
         /* MySQL reports changed rather than matched rows. A one-host test can claim, poll, and
            renew inside one DATETIME second, so zero is a valid idempotent renewal under this lock. */
         if($up->rowCount()>1)throw new RuntimeException('SNMP test renewal matched multiple leases');
+        if(snmp_credential_test_activation_blocked($runtimeBlocked,$clock)){
+            $pdo->rollBack();$released=snmp_credential_test_release($pdo,$agentId,$token,$generation);
+            return empty($released['matched'])?['matched'=>false]:['matched'=>true,'status'=>'expired'];
+        }
         if(!$pdo->commit())throw new RuntimeException('SNMP test renewal commit failed');
         return ['matched'=>true,'status'=>'renewed','expires_at'=>snmp_collector_db_time($expiry),'generation'=>$generation];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();if(snmp_client_secret_schema_missing($e))return ['matched'=>false];throw$e;}
@@ -544,7 +608,8 @@ function snmp_credential_test_release(PDO$pdo,int$agentId,string$token,int$gener
         if(!is_array($row)){$pdo->rollBack();return ['matched'=>false];}
         if((int)$row['lease_generation']!==$generation){$pdo->rollBack();return ['matched'=>true,'status'=>'superseded'];}
         if((string)$row['request_status']==='running'){
-            $up=tenant_prepare($pdo,"UPDATE network_credential_tests SET request_status='cancelled',result_code='none',finished_at=NOW()
+            $up=tenant_prepare($pdo,"UPDATE network_credential_tests SET request_status='cancelled',result_code='none',finished_at=NOW(),
+                    lease_token_hash=NULL,lease_generation=0,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL
                 WHERE tenant_id=? AND id=? AND request_status='running'",$tenantId);$up->execute([$tenantId,(int)$row['id']]);
             snmp_client_secret_receipt($pdo,$tenantId,(int)$row['client_id'],(int)$row['credential_id'],'test_cancelled',
                 (int)$row['profile_id'],$agentId,(int)$row['id'],(string)$row['target_cidr'],'cancelled',
@@ -553,6 +618,52 @@ function snmp_credential_test_release(PDO$pdo,int$agentId,string$token,int$gener
         if(!$pdo->commit())throw new RuntimeException('SNMP test release commit failed');
         return ['matched'=>true,'status'=>'released'];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();if(snmp_client_secret_schema_missing($e))return ['matched'=>false];throw$e;}
+}
+
+/**
+ * Cancel one tenant's queued/running credential tests inside the caller's transaction. This core is
+ * separated so the MySQL fixture can prove row fencing without pretending to own root-only files.
+ */
+function snmp_credential_tests_emergency_cancel_transaction(PDO$pdo,int$tenantId):int
+{
+    if($tenantId<=0||!$pdo->inTransaction())throw new RuntimeException('SNMP test emergency transaction refused');
+    $st=tenant_prepare($pdo,"SELECT id,client_id,credential_id,profile_id,agent_id,target_cidr,requested_by
+        FROM network_credential_tests WHERE tenant_id=? AND request_status IN ('queued','running') ORDER BY id FOR UPDATE",$tenantId);
+    $st->execute([$tenantId]);$rows=$st->fetchAll();$cancelled=0;
+    foreach($rows as$row){
+        $up=tenant_prepare($pdo,"UPDATE network_credential_tests SET request_status='cancelled',result_code='none',finished_at=NOW(),
+                lease_token_hash=NULL,lease_generation=0,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL
+            WHERE tenant_id=? AND id=? AND request_status IN ('queued','running')",$tenantId);
+        $up->execute([$tenantId,(int)$row['id']]);if($up->rowCount()!==1)throw new RuntimeException('SNMP test emergency cancellation lost ownership');
+        snmp_client_secret_receipt($pdo,$tenantId,(int)$row['client_id'],(int)$row['credential_id'],'test_cancelled',
+            (int)$row['profile_id'],(int)$row['agent_id'],(int)$row['id'],(string)$row['target_cidr'],'cancelled',
+            $row['requested_by']===null?null:(int)$row['requested_by']);
+        $cancelled++;
+    }
+    return$cancelled;
+}
+
+/**
+ * Root controller hook. The controller enumerates every tenant while holding its global DB lock and
+ * calls this once per tenant before it may clear the stop marker.
+ * @return array{tenant_id:int,tests_cancelled:int}
+ */
+function snmp_credential_tests_emergency_cancel(PDO$pdo,int$tenantId,string$stopRequestToken,
+                                                string$operationLockToken):array
+{
+    if($tenantId<=0||$pdo->inTransaction()||!snmp_health_pilot_stop_marker_valid($stopRequestToken)
+        ||!snmp_health_pilot_operation_lock_owned($operationLockToken))
+        throw new RuntimeException('SNMP test emergency fence refused');
+    $pdo->exec('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+    if(!$pdo->beginTransaction())throw new RuntimeException('SNMP test emergency transaction unavailable');
+    try{
+        $cancelled=snmp_credential_tests_emergency_cancel_transaction($pdo,$tenantId);
+        if(!snmp_health_pilot_stop_marker_valid($stopRequestToken)
+            ||!snmp_health_pilot_operation_lock_owned($operationLockToken))
+            throw new RuntimeException('SNMP test emergency ownership lost');
+        if(!$pdo->commit())throw new RuntimeException('SNMP test emergency commit failed');
+        return['tenant_id'=>$tenantId,'tests_cancelled'=>$cancelled];
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }
 
 function snmp_credential_test_outcome(array$report):string

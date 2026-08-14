@@ -6,7 +6,7 @@
  * `.github/workflows/sign-release.yml` is the ONLY place production Authenticode signing happens.
  * These guards pin its posture so a drive-by edit cannot quietly turn it into something else:
  *   - manual dispatch ONLY (no push/PR/schedule/release/workflow_run trigger), main-only, exact
- *     main-tip SHA equality, and the literal confirmation phrase;
+ *     main-tip SHA equality, exact expected-version interlocks, and the literal confirmation phrase;
  *   - the `milepost-signing` environment with OIDC (job-scoped id-token) and ZERO `secrets.`
  *     references — the six identifiers are non-secret environment VARIABLES;
  *   - it signs through the existing Phase 1C pipeline (build-templates → Invoke-MilepostAuthenticode)
@@ -33,6 +33,73 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace
 // would trip a naive scan of the raw text (same rationale as stripPsComments in the readiness guard).
 const stripYamlComments = (s) => s.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 const stripPsComments = (s) => s.replace(/<#[\s\S]*?#>/g, ' ').replace(/(^|\s)#.*$/gm, '$1');
+
+const executableUses = (workflow) => workflow.split('\n').flatMap((line, index) => {
+  if (/^\s*#/.test(line)) return [];
+  const match = /^\s*uses\s*:\s*(.*?)\s*$/.exec(line);
+  if (!match) return [];
+  let value = match[1].replace(/\s+#.*$/, '').trim();
+  if ((value.startsWith("'") && value.endsWith("'")) ||
+      (value.startsWith('"') && value.endsWith('"'))) {
+    value = value.slice(1, -1);
+  }
+  return [{ line: index + 1, value }];
+});
+
+const APPROVED_SIGNING_ACTIONS = new Map([
+  ['actions/checkout', '9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0'], // v7.0.0
+  ['azure/login', 'a457da9ea143d694b1b9c7c869ebb04ebe844ef5'], // v2.3.0
+  ['actions/upload-artifact', 'ea165f8d65b6e75b540449e92b4886f43607fa02'], // v4.6.2
+]);
+
+const assertOnlyApprovedSigningActions = (workflow) => {
+  const entries = executableUses(workflow);
+  for (const [action, sha] of APPROVED_SIGNING_ACTIONS) {
+    const prefix = `${action}@`;
+    const matches = entries.filter(({ value }) => value.toLowerCase().startsWith(prefix));
+    assert.strictEqual(matches.length, 1,
+      `${action} must have exactly one executable uses entry (found ${matches.length})`);
+    assert.strictEqual(matches[0].value, `${action}@${sha}`,
+      `${action} must use only the reviewed immutable commit SHA`);
+  }
+  const expected = [...APPROVED_SIGNING_ACTIONS].map(([action, sha]) => `${action}@${sha}`).sort();
+  const actual = entries.map(({ value }) => value).sort();
+  assert.deepStrictEqual(actual, expected,
+    'sign-release.yml must contain no executable uses entry outside the reviewed action allowlist');
+};
+
+const stepRunScript = (workflow, stepName) => {
+  const lines = workflow.split('\n');
+  const nameLine = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
+  assert.notStrictEqual(nameLine, -1, `missing workflow step: ${stepName}`);
+  const stepIndent = lines[nameLine].match(/^\s*/)[0].length;
+  let stepEnd = lines.length;
+  for (let i = nameLine + 1; i < lines.length; i += 1) {
+    const match = /^(\s*)- name:/.exec(lines[i]);
+    if (match && match[1].length === stepIndent) {
+      stepEnd = i;
+      break;
+    }
+  }
+  const runLine = lines.slice(nameLine + 1, stepEnd)
+    .findIndex((line) => /^\s*run:\s*\|\s*$/.test(line));
+  assert.notStrictEqual(runLine, -1, `missing run block for workflow step: ${stepName}`);
+  const absoluteRunLine = nameLine + 1 + runLine;
+  const runIndent = lines[absoluteRunLine].match(/^\s*/)[0].length;
+  return lines.slice(absoluteRunLine + 1, stepEnd)
+    .map((line) => line.slice(Math.min(line.length, runIndent + 2)))
+    .join('\n');
+};
+
+const compactExecutablePs = (script) => stripPsComments(script).replace(/\s+/g, ' ').trim();
+
+const assertRefusalContract = (script, checks) => {
+  const executable = compactExecutablePs(script);
+  for (const { label, condition, refusal } of checks) {
+    const required = `if (${condition}) { throw ${refusal} }`;
+    assert.ok(executable.includes(required), `${label} must fail closed with its pinned REFUSED check`);
+  }
+};
 
 const WF_REL = '.github/workflows/sign-release.yml';
 const WF = read(WF_REL);
@@ -63,6 +130,112 @@ test('the gate: main-only, 40-hex expected_sha equal to the live main tip, liter
     'the run SHA must equal expected_sha (a race with a new push must refuse)');
 });
 
+test('release version is explicit, strict x.y.z, and checked against source + built artifacts', () => {
+  assert.ok(/^\s{6}expected_version:\s*\n(?:\s{8}.+\n)*?\s{8}required:\s*true\s*$/m.test(WF),
+    'workflow_dispatch must require expected_version');
+  const gate = compactExecutablePs(stepRunScript(WF,
+    'Fail-closed gate (branch, confirmation phrase, exact main tip)'));
+  const exactVersionGate = "if ($env:EXPECTED_VERSION -notmatch '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$') { throw 'REFUSED: expected_version must be exactly numeric x.y.z with no leading zeroes.' }";
+  assert.ok(gate.includes(exactVersionGate), 'expected_version must be validated as strict numeric x.y.z');
+
+  const source = stepRunScript(WF, 'Fail-closed version interlock (source declarations)');
+  const sourceExecutable = compactExecutablePs(source);
+  for (const marker of [
+    "Get-Content 'agent/EightWestAgent/EightWestAgent.csproj' -Raw",
+    "Get-Content 'agent/EightWestAgent/Worker.cs' -Raw",
+    "Get-Content 'agent/installer/Product.wxs' -Raw",
+    "$resolverMatches[0].Groups['body'].Value",
+    'VERSION SOURCE OK',
+  ]) {
+    assert.ok(sourceExecutable.includes(marker), `source interlock must execute ${marker}`);
+  }
+  assertRefusalContract(source, [
+    {
+      label: 'csproj declaration cardinality',
+      condition: '$projectVersions.Count -ne 1',
+      refusal: '"REFUSED: expected exactly one csproj Version declaration; found $($projectVersions.Count)."',
+    },
+    {
+      label: 'Worker Version binding cardinality',
+      condition: '$versionDeclarations.Count -ne 1',
+      refusal: '"REFUSED: expected exactly one Worker Version declaration bound to ResolveRunningVersion; found $($versionDeclarations.Count)."',
+    },
+    {
+      label: 'ResolveRunningVersion cardinality',
+      condition: '$resolverMatches.Count -ne 1',
+      refusal: '"REFUSED: expected exactly one ResolveRunningVersion method; found $($resolverMatches.Count)."',
+    },
+    {
+      label: 'scoped Worker fallback cardinality',
+      condition: '$workerMatches.Count -ne 1',
+      refusal: '"REFUSED: expected exactly one numeric fallback inside ResolveRunningVersion; found $($workerMatches.Count)."',
+    },
+    {
+      label: 'MSI fallback cardinality',
+      condition: '$wixMatches.Count -ne 1',
+      refusal: '"REFUSED: expected exactly one numeric MSI AgentVersion fallback; found $($wixMatches.Count)."',
+    },
+    {
+      label: 'csproj equality',
+      condition: '$csprojVersion -cne $expected',
+      refusal: '"REFUSED: csproj Version \'$csprojVersion\' does not equal expected_version \'$expected\'."',
+    },
+    {
+      label: 'Worker equality',
+      condition: '$workerVersion -cne $expected',
+      refusal: '"REFUSED: Worker version \'$workerVersion\' does not equal expected_version \'$expected\'."',
+    },
+    {
+      label: 'MSI fallback equality',
+      condition: '$wixVersion -cne $expectedMsi',
+      refusal: '"REFUSED: MSI fallback \'$wixVersion\' does not equal expected \'$expectedMsi\'."',
+    },
+  ]);
+
+  const artifacts = stepRunScript(WF, 'Fail-closed version interlock (built EXE + signed MSIs)');
+  const artifactExecutable = compactExecutablePs(artifacts);
+  for (const marker of [
+    "Resolve-Path 'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe'",
+    '[Reflection.AssemblyName]::GetAssemblyName($exe).Version',
+    'New-Object -ComObject WindowsInstaller.Installer',
+    'agent/dist/templates/agent-template-lite.msi',
+    'agent/dist/templates/agent-template-full.msi',
+    "Property='ProductVersion'",
+    'VERSION ARTIFACT OK',
+  ]) {
+    assert.ok(artifactExecutable.includes(marker), `artifact interlock must execute ${marker}`);
+  }
+  assertRefusalContract(artifacts, [
+    {
+      label: 'built EXE ProductVersion equality',
+      condition: '$productVersion -cne $expected',
+      refusal: '"REFUSED: built EXE ProductVersion \'$productVersion\' does not equal expected_version \'$expected\'."',
+    },
+    {
+      label: 'built Worker reported-version equality',
+      condition: '$workerReportedVersion -cne $expected',
+      refusal: '"REFUSED: built Worker reported version \'$workerReportedVersion\' does not equal expected_version \'$expected\'."',
+    },
+    {
+      label: 'missing MSI ProductVersion',
+      condition: '$null -eq $record',
+      refusal: '"REFUSED: MSI ProductVersion is missing from $Path."',
+    },
+    {
+      label: 'built MSI ProductVersion equality',
+      condition: '$msiVersion -cne $expectedMsi',
+      refusal: '"REFUSED: $msi ProductVersion \'$msiVersion\' does not equal expected \'$expectedMsi\'."',
+    },
+  ]);
+
+  assert.ok(WF.indexOf('Fail-closed version interlock (source declarations)') > WF.indexOf('Checkout the approved commit'),
+    'source version checks must run after exact-SHA checkout');
+  assert.ok(WF.indexOf('Fail-closed version interlock (built EXE + signed MSIs)') > WF.indexOf('Build + sign'),
+    'artifact version checks must run after the signed build');
+  assert.ok(WF.indexOf('Fail-closed version interlock (built EXE + signed MSIs)') < WF.indexOf('Upload signed artifacts'),
+    'artifact version checks must pass before upload');
+});
+
 test('credential-free: OIDC + environment variables; NO secrets reference anywhere', () => {
   assert.ok(/environment:\s*milepost-signing/.test(WF), 'the sign job must run in the milepost-signing environment');
   assert.ok(/id-token:\s*write/.test(WF), 'OIDC federation (id-token: write) must be the credential mechanism');
@@ -75,6 +248,26 @@ test('credential-free: OIDC + environment variables; NO secrets reference anywhe
   // No PFX / key-material path can appear in EXECUTABLE content (the header prose may name them
   // to say they do not exist).
   assert.ok(!/pfx|p12|BEGIN [A-Z ]*PRIVATE KEY|client[-_]?secret/i.test(WFX), 'no key-material or client-secret surface');
+});
+
+test('every executable action use is exactly once and pinned to its reviewed immutable commit', () => {
+  assertOnlyApprovedSigningActions(WF);
+
+  const azurePin = 'uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0';
+  const commentBypass = WF.replace(azurePin,
+    '# uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5\n        uses: azure/login@v2');
+  assert.notStrictEqual(commentBypass, WF, 'action-refusal fixture must replace the Azure Login pin');
+  assert.throws(() => assertOnlyApprovedSigningActions(commentBypass),
+    /must use only the reviewed immutable commit SHA/,
+    'a reviewed SHA present only in a comment must not excuse a mutable executable ref');
+
+  const uploadPin = 'uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2';
+  const duplicateRef = WF.replace(uploadPin,
+    `${uploadPin}\n        uses: actions/upload-artifact@v4`);
+  assert.notStrictEqual(duplicateRef, WF, 'action-refusal fixture must duplicate upload-artifact');
+  assert.throws(() => assertOnlyApprovedSigningActions(duplicateRef),
+    /must have exactly one executable uses entry/,
+    'an approved invocation alongside a second unapproved invocation must fail closed');
 });
 
 test('it signs through the existing pipeline, in the required order, with an independent verify', () => {

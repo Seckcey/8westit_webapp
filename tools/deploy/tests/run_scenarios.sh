@@ -1602,6 +1602,53 @@ STUB
     apply_expect_reject audit "$O/milepost-release.tar.gz" "lock"
     pass ;;
 
+  pilot_window_refuses_deploy)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    pilot_root="$(dirname "$LIVE")"; pilot_lock="$(dirname "$BACKUP")/.snmp-health-pilot-operation.lock"
+    printf '%s\n' '{"kind":"test-active-window"}' > "$pilot_root/snmp-health-pilot-window.json"
+    before="$(cat "$LIVE/public/b.php")"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "pilot window is present"
+    [[ "$(cat "$LIVE/public/b.php")" == "$before" ]] || fail "deploy changed live code despite active pilot window"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "deploy advanced state despite active pilot window"
+    [[ -f "$pilot_root/snmp-health-pilot-window.json" ]] || fail "deploy removed the pilot window"
+    [[ ! -e "$pilot_lock" ]] || fail "deploy stranded its pilot-operation lock after refusal"
+    pass ;;
+
+  pilot_stop_marker_refuses_deploy)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    pilot_root="$(dirname "$LIVE")"; pilot_lock="$(dirname "$BACKUP")/.snmp-health-pilot-operation.lock"
+    printf '%s\n' '{"kind":"test-stop"}' > "$pilot_root/snmp-health-pilot-stop-requested"
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "pilot stop is in progress"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "deploy advanced state despite pilot stop marker"
+    [[ -f "$pilot_root/snmp-health-pilot-stop-requested" ]] || fail "deploy removed the pilot stop marker"
+    [[ ! -e "$pilot_lock" ]] || fail "deploy stranded its pilot-operation lock after stop refusal"
+    pass ;;
+
+  pilot_lock_contention_refuses_deploy)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    pilot_lock="$(dirname "$BACKUP")/.snmp-health-pilot-operation.lock"; foreign='lock-999-0123456789abcdef01234567'
+    (umask 077; mkdir "$pilot_lock"; printf '%s\n' "$foreign" > "$pilot_lock/owner")
+    apply_expect_reject deploy "$O/milepost-release.tar.gz" "pilot operation lock is held"
+    [[ "$(cat "$pilot_lock/owner")" == "$foreign" ]] || fail "deploy changed a foreign pilot lock owner"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "deploy advanced state despite pilot lock contention"
+    pass ;;
+
+  pilot_audit_ignores_control_state)
+    setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+    printf '%s\n' "$C0" > "$STATE"
+    pilot_root="$(dirname "$LIVE")"; pilot_lock="$(dirname "$BACKUP")/.snmp-health-pilot-operation.lock"
+    printf '%s\n' '{"kind":"test-active-window"}' > "$pilot_root/snmp-health-pilot-window.json"
+    printf '%s\n' '{"kind":"test-stop"}' > "$pilot_root/snmp-health-pilot-stop-requested"
+    out="$(apply audit "$O/milepost-release.tar.gz" 2>&1)" || fail "read-only audit was blocked by pilot control state: $out"
+    echo "$out" | grep -q "AUDIT OK" || fail "audit did not report success"
+    [[ -f "$pilot_root/snmp-health-pilot-window.json" && -f "$pilot_root/snmp-health-pilot-stop-requested" ]] \
+      || fail "audit changed pilot control state"
+    [[ ! -e "$pilot_lock" ]] || fail "audit created the pilot-operation lock"
+    pass ;;
+
   forced_command_allow)
     setup_common; O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"; printf '%s\n' "$C0" > "$STATE"
     install_receiver

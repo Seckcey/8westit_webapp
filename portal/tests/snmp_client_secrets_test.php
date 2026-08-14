@@ -6,10 +6,13 @@ $tmpParent=realpath(sys_get_temp_dir());if($tmpParent===false)exit(2);$prefix='m
 $cleanup=static function(string$dir)use($tmpParent,$prefix):void{if($dir===''||is_link($dir))return;$real=realpath($dir);if($real===false)return;$rn=str_replace('\\','/',$real);$pn=str_replace('\\','/',$tmpParent);if(strpos($rn,$pn.'/')!==0||strncmp(basename($rn),$prefix,strlen($prefix))!==0)return;$it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($real,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);foreach($it as$p){$path=$p->getPathname();if(is_link($path)||$p->isFile())@unlink($path);elseif($p->isDir())@rmdir($path);}@rmdir($real);};
 register_shutdown_function(static function()use($cleanup,$root):void{$cleanup($root);});
 if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))exit(2);$portal=dirname(__DIR__);
-foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_client_secrets.php']as$file)if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))exit(2);
+foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
+    'snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_client_secrets.php']as$file)
+    if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))exit(2);
 $config=['network_snmp'=>['credential_master_key_b64'=>base64_encode(str_repeat('K',32))]];
 if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)exit(2);
 if(!function_exists('mb_internal_encoding')){function mb_internal_encoding($encoding=null){return true;}function mb_substr($s,$start,$len=null,$enc=null){return substr((string)$s,(int)$start,$len===null?null:(int)$len);}function mb_strlen($s,$enc=null){return strlen((string)$s);}}
+define('MP_SNMP_CLIENT_SECRETS_TEST_MODE',true);
 require_once $root.'/portal/lib/snmp_client_secrets.php';
 if(!function_exists('time_ago')){function time_ago(?string $utc):string{return $utc===null||$utc===''?'never':'recently';}}
 require_once $portal.'/lib/snmp_client_presentation.php';
@@ -38,6 +41,10 @@ snmp_secret_t('safe result labels are a closed human vocabulary',snmp_client_sec
     &&snmp_client_secret_result_label('transport_error')==='Network connection failed'
     &&snmp_client_secret_result_label('protocol_error')==='SNMP settings did not match'
     &&snmp_client_secret_result_label('invented secret detail')==='Not tested');
+snmp_secret_t('explicit stop or active-pilot observations close the credential-test lane',
+    snmp_credential_test_activation_fenced(true,false)&&snmp_credential_test_activation_fenced(false,true)
+    &&snmp_credential_test_activation_fenced(true,true)&&!snmp_credential_test_activation_fenced(false,false)
+    &&snmp_credential_test_activation_blocked(true)&&!snmp_credential_test_activation_blocked(false));
 
 $repo=dirname(__DIR__,2);define('MP_SNMP_CLIENT_APPLIER_PURE_TESTS',true);require_once $repo.'/tools/deploy/apply_snmp_client_secrets_migration.php';
 $migration=file_get_contents($repo.'/portal/db/migrations/2026-08-13_phase7_3_snmp_client_secrets.sql')?:'';
@@ -134,11 +141,47 @@ snmp_secret_t('old health evidence never stays green after checks stop',snmp_cli
     ['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 10:00:00','next_poll_at'=>'2026-08-14 10:05:00'],$statusClock)['label']==='Check overdue'
     &&snmp_client_monitoring_label(true,true,
         ['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 11:55:00','next_poll_at'=>'2026-08-14 12:00:00'],$statusClock)['label']==='Responding');
-snmp_secret_t('heartbeat advertises a collector for health, discovery, or an exact pending test',str_contains($heartbeat,'snmp_health_runtime_ready(null, db())')
+snmp_secret_t('heartbeat advertises pilot health only to the exact window-owned canary identity',
+    str_contains($heartbeat,'if(snmp_health_pilot_agent_exact($healthAgent))')
+    &&str_contains($heartbeat,'$healthWindow=snmp_health_pilot_window_load($healthClock,false)')
+    &&str_contains($heartbeat,'snmp_health_pilot_window_allows_agent(')
+    &&str_contains($heartbeat,'snmp_health_runtime_ready(null,db(),$healthWindow,$healthClock)')
     &&str_contains($heartbeat,'snmp_polling_runtime_ready()')&&str_contains($heartbeat,'snmp_credential_test_pending_for_agent'));
 snmp_secret_t('claim checks explicit diagnostic work before recurring discovery',strpos($collector,'snmp_credential_test_claim')<strpos($collector,'snmp_polling_runtime_ready()'));
 snmp_secret_t('rebinding a profile is refused while any one-target test owns it',str_contains($lib,'snmp_client_secret_assert_profile_no_active_test($tx,$tenantId,$clientId,$profileId)'));
+$queueStart=strpos($lib,'function snmp_client_credential_test_queue');$pendingStart=strpos($lib,'function snmp_credential_test_pending_for_agent');
+$claimStart=strpos($lib,'function snmp_credential_test_claim');$materialStart=strpos($lib,'function snmp_credential_test_materialize');
+$renewStart=strpos($lib,'function snmp_credential_test_renew');$releaseStart=strpos($lib,'function snmp_credential_test_release');
+$cancelStart=strpos($lib,'function snmp_credential_tests_emergency_cancel_transaction');$outcomeStart=strpos($lib,'function snmp_credential_test_outcome');
+$ingestStart=strpos($lib,'function snmp_credential_test_ingest_report');
+$queueSource=substr($lib,$queueStart,$pendingStart-$queueStart);$pendingSource=substr($lib,$pendingStart,$claimStart-$pendingStart);
+$claimSource=substr($lib,$claimStart,$materialStart-$claimStart);$materialSource=substr($lib,$materialStart,$renewStart-$materialStart);
+$renewSource=substr($lib,$renewStart,$releaseStart-$renewStart);$releaseSource=substr($lib,$releaseStart,$cancelStart-$releaseStart);
+$cancelSource=substr($lib,$cancelStart,$outcomeStart-$cancelStart);$ingestSource=substr($lib,$ingestStart);
+snmp_secret_t('every new-traffic diagnostic path is fenced by stop or any pilot-state object',
+    str_contains($lib,'snmp_health_pilot_stop_marker_present()')&&str_contains($lib,'snmp_health_pilot_window_load($now,false)')
+    &&str_contains($lib,'file_exists(MP_SNMP_HEALTH_PILOT_STATE_PATH)||is_link(MP_SNMP_HEALTH_PILOT_STATE_PATH)')
+    &&str_contains($pendingSource,'snmp_credential_test_activation_blocked')
+    &&substr_count($claimSource,'snmp_credential_test_activation_blocked')>=3
+    &&substr_count($materialSource,'snmp_credential_test_activation_blocked')>=3
+    &&substr_count($renewSource,'snmp_credential_test_activation_blocked')>=3);
+snmp_secret_t('queueing serializes with pilot activation and rechecks the fence before insertion',
+    str_contains($queueSource,'snmp_health_pilot_lock($pdo)')&&str_contains($queueSource,'finally{snmp_health_pilot_unlock($pdo);}')
+    &&substr_count($queueSource,'snmp_credential_test_activation_blocked($runtimeBlocked)')===2
+    &&strpos($queueSource,'snmp_credential_test_activation_blocked($runtimeBlocked)')<strpos($queueSource,'INSERT INTO network_credential_tests'));
+snmp_secret_t('release remains gate-independent and clears bearer state',
+    !str_contains($releaseSource,'snmp_credential_test_activation_blocked')
+    &&str_contains($releaseSource,'lease_token_hash=NULL')&&str_contains($collector,"if(\$action==='release')"));
+snmp_secret_t('root emergency cleanup is ownership-fenced, tenant-scoped, and terminal',
+    str_contains($cancelSource,'snmp_health_pilot_stop_marker_valid($stopRequestToken)')
+    &&str_contains($cancelSource,'snmp_health_pilot_operation_lock_owned($operationLockToken)')
+    &&str_contains($cancelSource,"WHERE tenant_id=? AND request_status IN ('queued','running')")
+    &&str_contains($cancelSource,"request_status='cancelled'")&&str_contains($cancelSource,'lease_token_hash=NULL'));
 snmp_secret_t('test reports route before the discovery kill switch',strpos($report,'snmp_credential_test_ingest_report')<strpos($report,'if(!snmp_discovery_enabled())'));
+snmp_secret_t('a fenced in-flight terminal report remains idempotent and creates no new work',
+    !str_contains($ingestSource,'snmp_credential_test_activation_blocked')
+    &&strpos($ingestSource,"request_status']==='completed'")<strpos($ingestSource,"request_status']!=='running'")
+    &&str_contains($ingestSource,"return ['status'=>'already_reported','devices'=>0]"));
 snmp_secret_t('test completion stores zero inventory devices',str_contains($lib,"return ['status'=>'stored','devices'=>0]")
     &&!preg_match('/snmp_credential_test_ingest_report[\s\S]*?INSERT INTO network_devices/i',$lib));
 snmp_secret_t('receipts are append-only in application code',str_contains($lib,'INSERT INTO network_credential_receipts')

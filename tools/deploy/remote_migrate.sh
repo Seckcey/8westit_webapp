@@ -52,6 +52,20 @@ mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" "" "" "$MP_BACKUP_ROOT" "$
 CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$CONFIG_PORTAL/config/config.php" ]] || mp_die "portal config.php not found under MP_PORTAL_ROOT"
 
+# A migration can change the exact schema required by the bounded SNMP health pilot. Coordinate with the
+# owner-only controller through fixed paths derived from the approved production roots; receiver input
+# cannot redirect them.
+MP_SNMP_HEALTH_PILOT_ROOT="$(mp_canon "$(dirname -- "$MP_PORTAL_ROOT")")"
+MP_SNMP_HEALTH_PILOT_WINDOW="$MP_SNMP_HEALTH_PILOT_ROOT/snmp-health-pilot-window.json"
+MP_SNMP_HEALTH_PILOT_STOP_MARKER="$MP_SNMP_HEALTH_PILOT_ROOT/snmp-health-pilot-stop-requested"
+MP_SNMP_HEALTH_PILOT_OPERATION_LOCK="$(mp_canon "$(dirname -- "$MP_BACKUP_ROOT")")/.snmp-health-pilot-operation.lock"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_WINDOW")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot window path resolves inside the application root; refusing"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_STOP_MARKER")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot stop-marker path resolves inside the application root; refusing"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot operation lock resolves inside the application root; refusing"
+
 # The applier is selected per pinned migration id AFTER the package's payload basename identifies it
 # (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php /
 # apply_phase6_1c_jobs_enum_migration.php / apply_phase7_t2_tenancy_migration.php /
@@ -78,6 +92,8 @@ umask 077
 STAGING="$(mktemp -d)"
 LOCK_HELD=0
 LOCK_TOKEN=""
+PILOT_LOCK_HELD=0
+PILOT_LOCK_TOKEN=""
 DEFAULTS_FILE=""
 INTENT_TMP=""
 # shellcheck disable=SC2329  # invoked indirectly via the EXIT/INT/TERM trap below
@@ -86,6 +102,9 @@ cleanup() {
   if [[ -n "$DEFAULTS_FILE" && -f "$DEFAULTS_FILE" ]]; then rm -f "$DEFAULTS_FILE" 2>/dev/null || true; fi
   if [[ -n "$INTENT_TMP" && -f "$INTENT_TMP" ]]; then rm -f "$INTENT_TMP" 2>/dev/null || true; fi
   rm -rf "$STAGING" 2>/dev/null || true
+  if [[ "$PILOT_LOCK_HELD" == "1" ]]; then
+    mp_lock_release "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$PILOT_LOCK_TOKEN"
+  fi
   if [[ "$LOCK_HELD" == "1" ]]; then mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"; fi
   return "$rc"
 }
@@ -139,6 +158,34 @@ mp_require_sha "$TARGET_SHA"
 TABLE="$(mpm_field "$MIG_ID" table)"
 
 # ── AUDIT: verify + print the plan; never connect to the database. ───────────────────────────────────────
+acquire_pilot_lock() {
+  local token
+  if ! (umask 077; mkdir "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>/dev/null); then
+    mp_die "SNMP health pilot operation lock is held; migration apply refused"
+  fi
+  token="lock-$$-$(mp_nonce)"
+  if ! (umask 077; printf '%s\n' "$token" > "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner") \
+     || ! chmod 0700 "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" \
+     || ! chmod 0600 "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner"; then
+    rm -f "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner" 2>/dev/null || true
+    rmdir "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>/dev/null || true
+    mp_die "SNMP health pilot operation lock could not be secured; migration apply refused"
+  fi
+  PILOT_LOCK_TOKEN="$token"
+  PILOT_LOCK_HELD=1
+}
+
+refuse_active_pilot_under_lock() {
+  [[ "$PILOT_LOCK_HELD" == "1" ]] \
+    || mp_die "internal error: SNMP pilot guard requires the operation lock"
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" || -L "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" ]]; then
+    mp_die "migration apply refused: SNMP health pilot stop is in progress; complete verified cleanup first"
+  fi
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_WINDOW" || -L "$MP_SNMP_HEALTH_PILOT_WINDOW" ]]; then
+    mp_die "migration apply refused: SNMP health pilot window is present; stop the pilot and verify cleanup first"
+  fi
+}
+
 if [[ "$MODE" == "audit" ]]; then
   mp_log "MIGRATION AUDIT (plan only — no database connection, no changes)"
   mp_log "  migration id : $MIG_ID"
@@ -177,6 +224,8 @@ fi
 
 # ── APPLY ────────────────────────────────────────────────────────────────────────────────────────────────
 LOCK_TOKEN="$(mp_lock_acquire "$MP_LOCK_FILE")"; LOCK_HELD=1
+acquire_pilot_lock
+refuse_active_pilot_under_lock
 
 # Pre-state introspection (read-only). Used for idempotency and the unexpected-existing-table guard.
 PRE_JSON="$("$MP_PHP" "$APPLIER" introspect --portal-root "$CONFIG_PORTAL")" \

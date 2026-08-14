@@ -92,6 +92,10 @@ const SCENARIOS = [
   'snmp_health_audit',
   'migrate_audit',
   'migrate_apply_success',
+  'pilot_window_refuses_apply',
+  'pilot_stop_marker_refuses_apply',
+  'pilot_lock_contention_refuses_apply',
+  'pilot_audit_ignores_control_state',
   'failed_backup',
   'checksum_mismatch',
   'unexpected_existing_table',
@@ -647,6 +651,29 @@ test('the receiver allow-lists the deploy + migration commands and dispatches mi
   assert.match(RECEIVER, /\*\)\s*echo "rejected/, 'receiver must reject every other command');
   assert.match(RECEIVER, /migrate\)\s*RUNNER_SCRIPT="remote_migrate\.sh"/, 'migration dispatches to remote_migrate.sh');
   assert.match(RUNREMOTE, /migrate-apply\)\s*RCMD=milepost-migrate\b/, 'run_remote maps migrate-apply to milepost-migrate');
+});
+
+test('migration apply is serialized with the bounded SNMP pilot while audit stays read-only', () => {
+  assert.match(REMOTE, /snmp-health-pilot-window\.json/, 'migration apply must check the fixed pilot window');
+  assert.match(REMOTE, /snmp-health-pilot-stop-requested/, 'migration apply must check the fixed stop marker');
+  assert.match(REMOTE, /\.snmp-health-pilot-operation\.lock/, 'migration apply must use the shared operation lock');
+  assert.match(REMOTE, /umask 077; mkdir "\$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>\/dev\/null/,
+    'pilot lock directory must be private when it becomes visible');
+  assert.match(REMOTE, /chmod 0600 "\$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK\/owner"/,
+    'pilot lock owner token must remain private');
+
+  const pilotLockAssignment = ['LOCK_', 'TOKEN=', '"$(mp_lock_acquire'].join('');
+  const audit = REMOTE.slice(REMOTE.indexOf('if [[ "$MODE" == "audit" ]]'), REMOTE.indexOf(pilotLockAssignment));
+  assert.doesNotMatch(audit, /acquire_pilot_lock|refuse_active_pilot_under_lock/,
+    'read-only migration audit must not acquire or mutate pilot control state');
+  const apply = REMOTE.slice(REMOTE.indexOf(pilotLockAssignment));
+  const acquire = apply.indexOf('acquire_pilot_lock');
+  const refuse = apply.indexOf('refuse_active_pilot_under_lock');
+  const introspect = apply.indexOf('introspect --portal-root');
+  assert.ok(acquire >= 0 && refuse > acquire && introspect > refuse,
+    'migration apply must acquire the pilot lock and refuse control state before database introspection or writes');
+  assert.match(REMOTE, /PILOT_LOCK_HELD[\s\S]*mp_lock_release "\$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK"/,
+    'migration cleanup must release only the owned pilot-operation lock');
 });
 
 test('the migration runner executes no arbitrary SQL and never prints credentials', () => {

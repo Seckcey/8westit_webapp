@@ -585,6 +585,30 @@ test('the deploy bounces the PHP runtime after the tree goes live and before acc
   assert.ok(/for _v in[\s\S]*?MP_RELOAD_CMD/.test(code), 'MP_RELOAD_CMD must be exported to remote_apply');
 });
 
+test('deploy is serialized with the bounded SNMP pilot and refuses active control state', () => {
+  const apply = read(APPLY);
+  assert.match(apply, /snmp-health-pilot-window\.json/, 'deploy must check the fixed pilot window');
+  assert.match(apply, /snmp-health-pilot-stop-requested/, 'deploy must check the fixed stop marker');
+  assert.match(apply, /\.snmp-health-pilot-operation\.lock/, 'deploy must use the shared pilot-operation lock');
+  assert.match(apply, /umask 077; mkdir "\$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>\/dev\/null/,
+    'pilot lock directory must be private when it becomes visible');
+  assert.match(apply, /chmod 0600 "\$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK\/owner"/,
+    'pilot lock owner token must remain private');
+
+  const deploy = apply.slice(apply.indexOf('# C3 step 2:'));
+  const acquire = deploy.indexOf('acquire_pilot_lock');
+  const refuse = deploy.indexOf('refuse_active_pilot_under_lock');
+  const snapshot = deploy.indexOf('snapshot_config_under_lock');
+  assert.ok(acquire >= 0 && refuse > acquire && snapshot > refuse,
+    'deploy must acquire the pilot lock and refuse control state before observing or changing production');
+  assert.match(deploy, /release_pilot_lock[\s\S]*release_lock/,
+    'deploy failure/finalization paths must release the pilot lock before the deploy lock');
+
+  const audit = apply.slice(apply.indexOf('if [[ "$MODE" == "audit" ]]'), apply.indexOf('# =========================== ADOPT'));
+  assert.doesNotMatch(audit, /acquire_pilot_lock|refuse_active_pilot_under_lock/,
+    'read-only audit must not acquire or mutate pilot control state');
+});
+
 /* ── private-repo main-tip hotfix: REST lookup, no git fetch, persist-credentials false ────────── */
 
 test('the main tip is resolved via the read-only REST API, never git fetch or persisted credentials', () => {

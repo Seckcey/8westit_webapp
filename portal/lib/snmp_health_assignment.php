@@ -3,10 +3,14 @@
 declare(strict_types=1);
 require_once __DIR__.'/snmp_health_monitoring.php';
 require_once __DIR__.'/snmp_polling.php';
+require_once __DIR__.'/snmp_health_pilot.php';
 
-function snmp_health_runtime_ready(?array $raw=null,?PDO$pdo=null):bool
+function snmp_health_runtime_ready(?array $raw=null,?PDO$pdo=null,?array$pilotState=null,?DateTimeImmutable$now=null):bool
 {
-    if(!snmp_polling_enabled($raw)||snmp_polling_master_secret($raw)===null)return false;
+    $settings=snmp_foundation_settings($raw);
+    if(!snmp_health_gates_exact($settings)||snmp_polling_master_secret($raw)===null)return false;
+    $state=$pilotState??snmp_health_pilot_window_load($now,false);
+    if($state===null||snmp_health_pilot_window_sanitize($state,$now,false)===null)return false;
     return$pdo===null||snmp_collector_health_schema_available($pdo);
 }
 
@@ -31,7 +35,7 @@ function snmp_health_targets_sanitize($raw):?array
 function snmp_health_eligible_candidates(array$rows,DateTimeImmutable$freshAfter):array
 {
     $eligible=snmp_collector_eligible_candidates($rows,$freshAfter);
-    $eligible=array_values(array_filter($eligible,'snmp_health_agent_supported'));
+    $eligible=array_values(array_filter($eligible,'snmp_health_pilot_agent_exact'));
     usort($eligible,'snmp_collector_candidate_compare');
     return$eligible;
 }
@@ -63,13 +67,16 @@ function snmp_health_due_targets(PDO$pdo,int$tenantId,int$clientId,int$profileId
 }
 
 /** @return array{status:string,lease?:array<string,mixed>} */
-function snmp_health_claim(PDO$pdo,int$authenticatedAgentId,?DateTimeImmutable$now=null,?array$rawSettings=null):array
+function snmp_health_claim(PDO$pdo,int$authenticatedAgentId,?DateTimeImmutable$now=null,?array$rawSettings=null,
+    ?array$pilotState=null):array
 {
-    $settings=snmp_foundation_settings($rawSettings);if(!$settings['polling_enabled'])return['status'=>'disabled'];
+    $settings=snmp_foundation_settings($rawSettings);if(!snmp_health_gates_exact($settings))return['status'=>'disabled'];
+    $clock=snmp_collector_now($now);$window=$pilotState??snmp_health_pilot_window_load($clock,false);
+    if($window===null||snmp_health_pilot_window_sanitize($window,$clock,false)===null)return['status'=>'disabled'];
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('health claim transaction unavailable');
     try{
-        $clock=snmp_collector_now($now);$agent=snmp_collector_agent_context($pdo,$authenticatedAgentId,true);
-        if(!snmp_health_agent_supported($agent)){$pdo->rollBack();return['status'=>'unsupported'];}
+        $agent=snmp_collector_agent_context($pdo,$authenticatedAgentId,true);
+        if(!snmp_health_pilot_agent_exact($agent)){$pdo->rollBack();return['status'=>'unsupported'];}
         $tenantId=(int)$agent['tenant_id'];$clientId=(int)$agent['client_id'];
         $st=tenant_prepare($pdo,"SELECT p.id,p.tenant_id,p.client_id,p.site_id,p.credential_id,p.polling_interval_sec,
                 p.lease_owner_agent_id,p.lease_generation,p.lease_expires_at,nc.collector_role,nc.priority_rank,
@@ -82,6 +89,12 @@ function snmp_health_claim(PDO$pdo,int$authenticatedAgentId,?DateTimeImmutable$n
             ORDER BY p.id FOR UPDATE",$tenantId);
         $st->execute([$tenantId,$tenantId,$tenantId,$authenticatedAgentId,$clientId]);$profiles=$st->fetchAll();
         foreach(is_array($profiles)?$profiles:[]as$profile){
+            $profileId=(int)$profile['id'];
+            $contract=snmp_health_pilot_window_contract($window,$tenantId,$clientId,$authenticatedAgentId,$profileId,$clock);
+            if($contract===null)continue;
+            $contractRow=snmp_health_pilot_runtime_contract_row($pdo,$tenantId,$clientId,$authenticatedAgentId,$contract);
+            $agentSite=$agent['site_id']===null?null:(int)$agent['site_id'];
+            if($contractRow===null||!snmp_health_pilot_runtime_contract_matches($contract,$contractRow,$authenticatedAgentId,$agentSite))continue;
             $siteId=$profile['site_id']===null?null:(int)$profile['site_id'];
             if($siteId!==null&&$siteId!==(int)($agent['site_id']??0))continue;
             if((string)$profile['protocol_version']==='v2c'&&!$settings['allow_v2c'])continue;
@@ -89,24 +102,28 @@ function snmp_health_claim(PDO$pdo,int$authenticatedAgentId,?DateTimeImmutable$n
             if($owner>0&&$expires>snmp_collector_db_time($clock))continue;
             $freshAfter=$clock->modify('-'.$settings['collector_stale_after_sec'].' seconds');
             $candidates=snmp_health_eligible_candidates(
-                snmp_collector_profile_candidates($pdo,$tenantId,(int)$profile['id']),$freshAfter);
+                snmp_collector_profile_candidates($pdo,$tenantId,$profileId),$freshAfter);
             if($candidates===[]||(int)$candidates[0]['agent_id']!==$authenticatedAgentId)continue;
-            $targets=snmp_health_due_targets($pdo,$tenantId,$clientId,(int)$profile['id'],$clock);
-            if($targets===[])continue;
+            $targets=snmp_health_due_targets($pdo,$tenantId,$clientId,$profileId,$clock);
+            $windowTargets=snmp_health_pilot_window_targets($window,$tenantId,$clientId,$authenticatedAgentId,$profileId,$clock);
+            if($targets===[]||$windowTargets===null||$targets!==$windowTargets)continue;
             $token=snmp_collector_token_issue();$generation=(int)$profile['lease_generation']+1;
             if($generation<1)throw new RuntimeException('health lease generation overflow');
             $expiry=$clock->modify('+'.$settings['collector_lease_sec'].' seconds');
+            $deadline=snmp_health_pilot_window_deadline($window,$clock);
+            if($deadline===null){$pdo->rollBack();return['status'=>'disabled'];}
+            if($deadline<$expiry)$expiry=$deadline;
             $update=tenant_prepare($pdo,'UPDATE network_scan_profiles SET lease_owner_agent_id=?,lease_token_hash=?,
                     lease_generation=?,lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=?
                 WHERE tenant_id=? AND id=?',$tenantId);
             $at=snmp_collector_db_time($clock);$update->execute([$authenticatedAgentId,hash('sha256',$token),
-                $generation,$at,$at,snmp_collector_db_time($expiry),$tenantId,(int)$profile['id']]);
+                $generation,$at,$at,snmp_collector_db_time($expiry),$tenantId,$profileId]);
             if($update->rowCount()!==1)throw new RuntimeException('health lease write failed');
             if(!$pdo->commit())throw new RuntimeException('health claim commit failed');
-            return['status'=>'assigned','lease'=>['operation'=>'health_poll','profile_id'=>(int)$profile['id'],
+            return['status'=>'assigned','lease'=>['operation'=>'health_poll','profile_id'=>$profileId,
                 'tenant_id'=>$tenantId,'client_id'=>$clientId,'site_id'=>$siteId,
-                'credential_id'=>(int)$profile['credential_id'],'credential_protocol'=>(string)$profile['protocol_version'],
-                'polling_interval_sec'=>(int)$profile['polling_interval_sec'],'collector_role'=>(string)$profile['collector_role'],
+                'credential_id'=>$contract['credential_id'],'credential_protocol'=>$contract['protocol_version'],
+                'polling_interval_sec'=>$contract['polling_interval_sec'],'collector_role'=>(string)$profile['collector_role'],
                 'generation'=>$generation,'lease_token'=>$token,'expires_at'=>snmp_collector_db_time($expiry),
                 'targets'=>$targets]];
         }
@@ -115,19 +132,30 @@ function snmp_health_claim(PDO$pdo,int$authenticatedAgentId,?DateTimeImmutable$n
 }
 
 /** @return array{run_id:int,credential:array<string,string>,targets:list<array{device_id:int,ip:string}>} */
-function snmp_health_materialize_assignment(PDO$pdo,int$agentId,string$agentBearer,array$lease,?array$rawSettings=null):array
+function snmp_health_materialize_assignment(PDO$pdo,int$agentId,string$agentBearer,array$lease,?array$rawSettings=null,
+    ?array$pilotState=null):array
 {
     $settings=snmp_foundation_settings($rawSettings);$master=snmp_polling_master_secret($rawSettings);
-    if(!$settings['polling_enabled']||$master===null)throw new RuntimeException('SNMP health polling is unavailable');
+    if(!snmp_health_gates_exact($settings)||$master===null)throw new RuntimeException('SNMP health polling is unavailable');
     $profileId=(int)($lease['profile_id']??0);$generation=(int)($lease['generation']??0);
     $token=(string)($lease['lease_token']??'');$targets=snmp_health_targets_sanitize($lease['targets']??null);
     if(($lease['operation']??null)!=='health_poll'||$profileId<=0||$generation<=0
         ||!snmp_collector_token_valid($token)||$targets===null)throw new InvalidArgumentException('invalid health lease');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('health assignment transaction unavailable');
     try{
-        $agent=snmp_collector_agent_context($pdo,$agentId,true);if(!snmp_health_agent_supported($agent))throw new RuntimeException('unsupported health collector');
+        $agent=snmp_collector_agent_context($pdo,$agentId,true);if(!snmp_health_pilot_agent_exact($agent))throw new RuntimeException('unsupported health collector');
         $tenantId=(int)$agent['tenant_id'];$clientId=(int)$agent['client_id'];$hash=hash('sha256',$token);
+        $clock=snmp_collector_now();$window=$pilotState??snmp_health_pilot_window_load($clock,false);
+        $contract=$window===null?null:snmp_health_pilot_window_contract($window,$tenantId,$clientId,$agentId,$profileId,$clock);
+        if($contract===null)throw new RuntimeException('health pilot window is closed');
+        $windowTargets=snmp_health_pilot_window_targets($window,$tenantId,$clientId,$agentId,$profileId,$clock);
+        if($windowTargets===null||$windowTargets!==$targets)throw new RuntimeException('health pilot target scope changed');
+        $contractRow=snmp_health_pilot_runtime_contract_row($pdo,$tenantId,$clientId,$agentId,$contract);
+        $agentSite=($agent['site_id']??null)===null?null:(int)$agent['site_id'];
+        if($contractRow===null||!snmp_health_pilot_runtime_contract_matches($contract,$contractRow,$agentId,$agentSite))
+            throw new RuntimeException('health pilot contract changed');
         $st=tenant_prepare($pdo,"SELECT p.id,p.lease_generation,p.lease_expires_at,p.client_id,p.site_id,
+                p.credential_id,p.polling_interval_sec,nc.id AS collector_id,
                 cr.protocol_version,cr.security_level,cr.username,cr.auth_protocol,cr.privacy_protocol,
                 cr.secret_enc,cr.key_version
             FROM network_scan_profiles p
@@ -135,10 +163,15 @@ function snmp_health_materialize_assignment(PDO$pdo,int$agentId,string$agentBear
             JOIN network_collectors nc ON nc.tenant_id=p.tenant_id AND nc.profile_id=p.id
             WHERE p.tenant_id=? AND cr.tenant_id=? AND p.id=? AND p.client_id=? AND p.lease_owner_agent_id=?
               AND p.lease_token_hash=? AND p.lease_generation=? AND p.lease_expires_at>NOW()
-              AND p.is_enabled=1 AND cr.is_active=1 AND nc.agent_id=? AND nc.is_enabled=1 FOR UPDATE",$tenantId);
-        $st->execute([$tenantId,$tenantId,$profileId,$clientId,$agentId,$hash,$generation,$agentId]);$row=$st->fetch();
+              AND p.is_enabled=1 AND cr.is_active=1 AND nc.agent_id=? AND nc.id=? AND nc.is_enabled=1 FOR UPDATE",$tenantId);
+        $st->execute([$tenantId,$tenantId,$profileId,$clientId,$agentId,$hash,$generation,$agentId,$contract['collector_id']]);$row=$st->fetch();
         if(!is_array($row)||($row['site_id']!==null&&(int)$row['site_id']!==(int)($agent['site_id']??0))
-            ||((string)$row['protocol_version']==='v2c'&&!$settings['allow_v2c']))
+            ||(int)$row['credential_id']!==$contract['credential_id']
+            ||(int)$row['polling_interval_sec']!==$contract['polling_interval_sec']
+            ||(string)$row['protocol_version']!==$contract['protocol_version']
+            ||(string)$row['security_level']!==$contract['security_level']
+            ||(string)$row['auth_protocol']!==$contract['auth_protocol']
+            ||(string)$row['privacy_protocol']!==$contract['privacy_protocol'])
             throw new RuntimeException('health lease is not materializable');
         $ids=array_column($targets,'device_id');$marks=implode(',',array_fill(0,count($ids),'?'));
         $verify=tenant_prepare($pdo,"SELECT d.id AS device_id,a.ip_address FROM network_devices d
@@ -185,11 +218,86 @@ function snmp_health_materialize_assignment(PDO$pdo,int$agentId,string$agentBear
             foreach($targets as$index=>$target)$targetInsert->execute([$tenantId,$runId,$target['device_id'],$index+1,$target['ip']]);
         }
         $leaseExpiry=new DateTimeImmutable((string)$row['lease_expires_at'],new DateTimeZone('UTC'));
-        $ttl=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+'.MP_SNMP_CREDENTIAL_TTL_SEC.' seconds');
-        $expiresAt=snmp_collector_db_time($ttl<$leaseExpiry?$ttl:$leaseExpiry);
+        $ttl=$clock->modify('+'.MP_SNMP_CREDENTIAL_TTL_SEC.' seconds');
+        $deadline=snmp_health_pilot_window_deadline($window,$clock);
+        if($deadline===null)throw new RuntimeException('health pilot window is closed');
+        $envelopeExpiry=$ttl<$leaseExpiry?$ttl:$leaseExpiry;if($deadline<$envelopeExpiry)$envelopeExpiry=$deadline;
+        $expiresAt=snmp_collector_db_time($envelopeExpiry);
         $json=json_encode($payload,JSON_UNESCAPED_SLASHES);if(!is_string($json))throw new RuntimeException('health credential encoding failed');
         $envelope=snmp_polling_envelope_seal($json,$agentBearer,$profileId,$generation,$expiresAt);
         if(!$pdo->commit())throw new RuntimeException('health assignment commit failed');
         return['run_id'=>$runId,'credential'=>$envelope,'targets'=>$targets];
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * Intercept health-only renewals before the generic discovery renewer. Missing, invalid or expired
+ * state clears the matching lease; a valid renewal is capped at the persistent hard deadline.
+ * @return array{matched:bool,status:string,expires_at?:string}
+ */
+function snmp_health_pilot_renew(PDO$pdo,int$agentId,string$token,int$generation,
+    ?DateTimeImmutable$now=null,?array$rawSettings=null,?array$pilotState=null):array
+{
+    if($agentId<=0||$generation<=0||!snmp_collector_token_valid($token))throw new InvalidArgumentException('invalid health renewal');
+    $configured=$rawSettings;
+    if($configured===null){$value=cfg('network_snmp',[]);$configured=is_array($value)?$value:[];}
+    $settings=snmp_foundation_settings($configured);
+    if(!snmp_collector_health_runs_available($pdo))return['matched'=>false,'status'=>'no_assignment'];
+    $safeGates=snmp_health_gates_exact($settings);
+    $clock=snmp_collector_now($now);$hash=hash('sha256',$token);
+    if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('health renewal transaction unavailable');
+    try{
+        $agent=snmp_collector_agent_context($pdo,$agentId,true);$tenantId=(int)$agent['tenant_id'];$clientId=(int)$agent['client_id'];
+        $st=tenant_prepare($pdo,'SELECT id,lease_generation,lease_expires_at FROM network_scan_profiles
+            WHERE tenant_id=? AND client_id=? AND lease_owner_agent_id=? AND lease_token_hash=? FOR UPDATE',$tenantId);
+        $st->execute([$tenantId,$clientId,$agentId,$hash]);$profile=$st->fetch();
+        if(!is_array($profile)){$pdo->rollBack();return['matched'=>false,'status'=>'no_assignment'];}
+        $profileId=(int)$profile['id'];
+        $run=tenant_prepare($pdo,'SELECT id,run_status FROM network_poll_runs
+            WHERE tenant_id=? AND profile_id=? AND collector_agent_id=? AND lease_generation=? FOR UPDATE',$tenantId);
+        $run->execute([$tenantId,$profileId,$agentId,$generation]);$healthRuns=$run->fetchAll();
+        if(!is_array($healthRuns)||$healthRuns===[]){$pdo->rollBack();return['matched'=>false,'status'=>'no_assignment'];}
+        if(count($healthRuns)!==1)throw new RuntimeException('health renewal matched multiple runs');
+        $healthRun=$healthRuns[0];
+        if((int)$profile['lease_generation']!==$generation){$pdo->rollBack();return['matched'=>true,'status'=>'superseded'];}
+        $window=$pilotState??snmp_health_pilot_window_load($clock,false);
+        $contract=$window===null?null:snmp_health_pilot_window_contract($window,$tenantId,$clientId,$agentId,$profileId,$clock);
+        $contractRow=$contract===null?null:snmp_health_pilot_runtime_contract_row($pdo,$tenantId,$clientId,$agentId,$contract);
+        $agentSite=($agent['site_id']??null)===null?null:(int)$agent['site_id'];
+        $binding=$contract!==null&&$contractRow!==null
+            &&snmp_health_pilot_runtime_contract_matches($contract,$contractRow,$agentId,$agentSite);
+        $assigned=tenant_prepare($pdo,'SELECT device_id,ip_address FROM network_poll_run_targets
+            WHERE tenant_id=? AND poll_run_id=? ORDER BY target_ordinal FOR UPDATE',$tenantId);
+        $assigned->execute([$tenantId,(int)$healthRun['id']]);$persisted=[];
+        foreach($assigned->fetchAll()as$item)$persisted[]=['device_id'=>(int)$item['device_id'],'ip'=>(string)$item['ip_address']];
+        $runScope=$contract!==null&&$persisted===[['device_id'=>$contract['device_id'],'ip'=>$contract['ip']]];
+        $allowed=$safeGates&&snmp_health_pilot_agent_exact($agent)
+            &&$binding&&$runScope
+            &&in_array((string)$healthRun['run_status'],['queued','running'],true)
+            &&(string)$profile['lease_expires_at']>snmp_collector_db_time($clock);
+        $deadline=$allowed?snmp_health_pilot_window_deadline($window,$clock):null;
+        if(!$allowed||$deadline===null){
+            /* Once this lease is cleared, the agent's best-effort release can no longer identify
+               its health run. Cancel the exact fenced generation first so an expired window,
+               unsafe gate drift, or a lost transient timer cannot strand running work. */
+            $cancel=tenant_prepare($pdo,"UPDATE network_poll_runs SET run_status='cancelled',failure_code='',
+                    targets_attempted=0,targets_reachable=0,targets_failed=0,is_truncated=0,finished_at=NOW()
+                WHERE tenant_id=? AND profile_id=? AND collector_agent_id=? AND lease_generation=?
+                  AND run_status IN ('queued','running')",$tenantId);
+            $cancel->execute([$tenantId,$profileId,$agentId,$generation]);
+            if($cancel->rowCount()>1)throw new RuntimeException('health renewal matched multiple runs');
+            $clear=tenant_prepare($pdo,'UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,
+                    lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL
+                WHERE tenant_id=? AND id=? AND lease_owner_agent_id=? AND lease_token_hash=? AND lease_generation=?',$tenantId);
+            $clear->execute([$tenantId,$profileId,$agentId,$hash,$generation]);$pdo->commit();
+            return['matched'=>true,'status'=>'expired'];
+        }
+        $expiry=$clock->modify('+'.$settings['collector_lease_sec'].' seconds');if($deadline<$expiry)$expiry=$deadline;
+        $up=tenant_prepare($pdo,'UPDATE network_scan_profiles SET lease_renewed_at=?,lease_expires_at=?
+            WHERE tenant_id=? AND id=? AND lease_owner_agent_id=? AND lease_token_hash=? AND lease_generation=?',$tenantId);
+        $at=snmp_collector_db_time($clock);$until=snmp_collector_db_time($expiry);
+        $up->execute([$at,$until,$tenantId,$profileId,$agentId,$hash,$generation]);
+        if($up->rowCount()!==1)throw new RuntimeException('health renewal lost ownership');
+        $pdo->commit();return['matched'=>true,'status'=>'renewed','expires_at'=>$until];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }
