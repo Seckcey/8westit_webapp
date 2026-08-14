@@ -43,6 +43,10 @@ function snmp_client_secret_cidrs($value): ?array
 {
     if (!is_string($value)) return null;
     $parts = preg_split('/[\s,]+/', trim($value), -1, PREG_SPLIT_NO_EMPTY);
+    if (is_array($parts)) {
+        foreach ($parts as &$part) if (strpos($part, '/') === false) $part .= '/32';
+        unset($part);
+    }
     return is_array($parts) ? snmp_profile_cidrs_sanitize(array_values($parts), 4096) : null;
 }
 
@@ -50,11 +54,60 @@ function snmp_client_secret_result_label(string $code): string
 {
     return match ($code) {
         'passed' => 'Connected',
-        'timeout' => 'No response (timeout)',
-        'auth_report_rejected' => 'Authentication/report rejected',
-        'transport_error' => 'Transport error',
-        'protocol_error' => 'Protocol error',
+        'timeout' => 'No response',
+        'auth_report_rejected' => 'Login rejected',
+        'transport_error' => 'Network connection failed',
+        'protocol_error' => 'SNMP settings did not match',
         default => 'Not tested',
+    };
+}
+
+function snmp_client_secret_event_label(string $event): string
+{
+    return match ($event) {
+        'created' => 'Login saved',
+        'rotated' => 'Password changed',
+        'disabled' => 'Login disabled',
+        'bound' => 'Setup changed',
+        'test_requested' => 'Connection test started',
+        'test_completed' => 'Connection test finished',
+        'test_cancelled' => 'Connection test cancelled',
+        default => 'Setup activity',
+    };
+}
+
+function snmp_client_secret_scope_label(string $cidr): string
+{
+    $cidr = trim($cidr);
+    return str_ends_with($cidr, '/32') ? substr($cidr, 0, -3) : $cidr;
+}
+
+/** @param array<string,mixed> $device */
+function snmp_client_device_name(array $device): string
+{
+    foreach (['sys_name','model'] as $key) {
+        $value = trim((string)($device[$key] ?? ''));
+        if ($value !== '') return $value;
+    }
+    return 'Network device';
+}
+
+/** @param array<string,mixed> $device */
+function snmp_client_device_description(array $device): string
+{
+    $vendor = trim((string)($device['vendor'] ?? ''));
+    $model = trim((string)($device['model'] ?? ''));
+    $description = trim($vendor . ' ' . $model);
+    return $description !== '' ? $description : 'SNMPv3 network device';
+}
+
+function snmp_client_device_status_label(string $status): string
+{
+    return match ($status) {
+        'reachable' => 'Responding',
+        'unreachable' => 'Not responding',
+        'retired' => 'Retired',
+        default => 'Found',
     };
 }
 
@@ -343,7 +396,16 @@ function snmp_client_secret_page_data(PDO$pdo,int$tenantId,int$clientId):array
         LEFT JOIN agents a ON a.id=r.agent_id AND a.tenant_id=r.tenant_id AND a.client_id=r.client_id
         LEFT JOIN users u ON u.id=r.actor_user_id AND u.tenant_id=r.tenant_id
         WHERE r.tenant_id=? AND r.client_id=? ORDER BY r.id DESC LIMIT 50',[$tenantId,$clientId],$tenantId)->fetchAll();
-    return ['credentials'=>$credentials,'profiles'=>$profiles,'sites'=>$sites,'agents'=>$agents,'tests'=>$tests,'receipts'=>$receipts];
+    $devices=tenant_query($pdo,'SELECT d.id,d.site_id,d.discovery_profile_id,d.identity_source,d.sys_name,d.sys_description,
+        d.vendor,d.model,d.device_status,d.first_seen_at,d.last_seen_at,s.name AS site_name,
+        na.ip_address,na.prefix_length
+        FROM network_devices d
+        LEFT JOIN sites s ON s.id=d.site_id AND s.tenant_id=d.tenant_id AND s.client_id=d.client_id
+        LEFT JOIN network_device_addresses na ON na.tenant_id=d.tenant_id AND na.device_id=d.id AND na.is_primary=1
+        WHERE d.tenant_id=? AND d.client_id=?
+        ORDER BY d.last_seen_at DESC,d.id',[$tenantId,$clientId],$tenantId)->fetchAll();
+    return ['credentials'=>$credentials,'profiles'=>$profiles,'sites'=>$sites,'agents'=>$agents,'tests'=>$tests,
+        'receipts'=>$receipts,'devices'=>$devices];
 }
 
 function snmp_credential_test_pending_for_agent(PDO$pdo,int$agentId,int$tenantId):bool

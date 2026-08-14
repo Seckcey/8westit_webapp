@@ -11,6 +11,8 @@ $config=['network_snmp'=>['credential_master_key_b64'=>base64_encode(str_repeat(
 if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)exit(2);
 if(!function_exists('mb_internal_encoding')){function mb_internal_encoding($encoding=null){return true;}function mb_substr($s,$start,$len=null,$enc=null){return substr((string)$s,(int)$start,$len===null?null:(int)$len);}function mb_strlen($s,$enc=null){return strlen((string)$s);}}
 require_once $root.'/portal/lib/snmp_client_secrets.php';
+if(!function_exists('time_ago')){function time_ago(?string $utc):string{return $utc===null||$utc===''?'never':'recently';}}
+require_once $portal.'/lib/snmp_client_presentation.php';
 $pass=0;$fail=0;function snmp_secret_t(string$name,bool$ok):void{global$pass,$fail;if($ok){$pass++;echo"ok $name\n";}else{$fail++;echo"FAIL $name\n";}}
 
 snmp_secret_t('plain private IPv4 canonicalizes to an exact /32',snmp_client_secret_target('192.168.0.1')==='192.168.0.1/32');
@@ -19,6 +21,7 @@ snmp_secret_t('broad, public, loopback, and malformed targets are refused',snmp_
     &&snmp_client_secret_target('8.8.8.8')===null&&snmp_client_secret_target('127.0.0.1')===null&&snmp_client_secret_target('secret')===null);
 $cidrs=snmp_client_secret_cidrs("192.168.2.9/24, 10.5.0.0/24");
 snmp_secret_t('disabled profile scope accepts and canonicalizes bounded private CIDRs',$cidrs===['192.168.2.0/24','10.5.0.0/24']);
+snmp_secret_t('plain private device address becomes a one-device profile',snmp_client_secret_cidrs('192.168.2.9')===['192.168.2.9/32']);
 snmp_secret_t('overlap and public profile scope fail closed',snmp_client_secret_cidrs('10.0.0.0/24 10.0.0.1/32')===null&&snmp_client_secret_cidrs('1.1.1.0/24')===null);
 snmp_secret_t('credential label rejects control text and overflow',snmp_client_secret_label(' Router ')==='Router'
     &&snmp_client_secret_label("bad\nlabel")===null&&snmp_client_secret_label(str_repeat('x',65))===null);
@@ -30,13 +33,16 @@ snmp_secret_t('one confirmed authPriv password becomes only the two expected in-
 snmp_secret_t('password mismatch and short password are refused',is_array($meta)&&snmp_client_secret_payload('password-value','different',$meta)===null
     &&snmp_client_secret_payload('short','short',$meta)===null);
 snmp_secret_t('safe result labels are a closed human vocabulary',snmp_client_secret_result_label('passed')==='Connected'
-    &&snmp_client_secret_result_label('timeout')==='No response (timeout)'
-    &&snmp_client_secret_result_label('auth_report_rejected')==='Authentication/report rejected'
+    &&snmp_client_secret_result_label('timeout')==='No response'
+    &&snmp_client_secret_result_label('auth_report_rejected')==='Login rejected'
+    &&snmp_client_secret_result_label('transport_error')==='Network connection failed'
+    &&snmp_client_secret_result_label('protocol_error')==='SNMP settings did not match'
     &&snmp_client_secret_result_label('invented secret detail')==='Not tested');
 
 $repo=dirname(__DIR__,2);define('MP_SNMP_CLIENT_APPLIER_PURE_TESTS',true);require_once $repo.'/tools/deploy/apply_snmp_client_secrets_migration.php';
 $migration=file_get_contents($repo.'/portal/db/migrations/2026-08-13_phase7_3_snmp_client_secrets.sql')?:'';
 $lib=file_get_contents($repo.'/portal/lib/snmp_client_secrets.php')?:'';$page=file_get_contents($repo.'/portal/public/network_integrations.php')?:'';
+$presentation=file_get_contents($repo.'/portal/lib/snmp_client_presentation.php')?:'';$surface=$page.$presentation;
 $heartbeat=file_get_contents($repo.'/portal/public/api/heartbeat.php')?:'';$collector=file_get_contents($repo.'/portal/public/api/snmp_collector.php')?:'';
 $report=file_get_contents($repo.'/portal/public/api/snmp_report.php')?:'';$tenancy=file_get_contents($repo.'/portal/lib/tenancy.php')?:'';
 snmp_secret_t('verifier normalizes MySQL charset introducers without corrupting enum literals',
@@ -58,13 +64,35 @@ $pageDataStart=strpos($lib,'function snmp_client_secret_page_data');$pageDataEnd
 $pageDataSource=$pageDataStart!==false&&$pageDataEnd!==false?substr($lib,$pageDataStart,$pageDataEnd-$pageDataStart):'';
 snmp_secret_t('credential reads select metadata but never encrypted material',str_contains($pageDataSource,'last_test_status,last_test_code,last_tested_at')
     &&!preg_match('/SELECT[^;]*\bsecret_enc\b/i',$pageDataSource));
+snmp_secret_t('device inventory read is tenant and client scoped',str_contains($pageDataSource,'FROM network_devices d')
+    &&str_contains($pageDataSource,'WHERE d.tenant_id=? AND d.client_id=?')&&str_contains($pageDataSource,"'devices'=>\$devices"));
 $authPos=strpos($page,'$user=require_admin($returnTo);');$lookupPos=strpos($page,'client_dashboard_find_client(db(),$clientId)');
 snmp_secret_t('page authenticates and authorizes before client lookup',$authPos!==false&&$lookupPos!==false&&$authPos<$lookupPos);
 snmp_secret_t('every page mutation uses CSRF and PRG',str_contains($page,'csrf_check();')&&str_contains($page,"header('Location: '.network_integrations_return_path(\$clientId))"));
-snmp_secret_t('password inputs are never rendered with a value attribute',preg_match('/type="password"[^>]*\bvalue=/i',$page)!==1
+snmp_secret_t('password inputs are never rendered with a value attribute',preg_match('/type="password"[^>]*\bvalue=/i',$surface)!==1
     &&str_contains($page,"sodium_memzero(\$_POST['password'])"));
-snmp_secret_t('page promises no enable action and offers no v1 or v2c form value',!str_contains($page,"action==='enable")
-    &&!preg_match('/value="v(?:1|2c)"/i',$page)&&str_contains($page,'Discovery and recurring polling remain disabled'));
+snmp_secret_t('page offers no enable action and no v1 or v2c form value',!str_contains($surface,"action==='enable")
+    &&!preg_match('/value="v(?:1|2c)"/i',$surface)&&str_contains($surface,'Ongoing monitoring is still off'));
+snmp_secret_t('presentation leads with saved devices and plain setup language',str_contains($presentation,'Saved network devices')
+    &&str_contains($presentation,'How setup works')&&str_contains($presentation,'Test connection')
+    &&str_contains($presentation,'This is not an SSH login or a vendor cloud account'));
+snmp_secret_t('presentation removes internal operator terms from visible headings and controls',!preg_match('/<(?:h[1-6]|summary|button|label|th)[^>]*>[^<]*\b(?:credential|collector|scope|receipt)\b/i',$presentation)
+    &&!str_contains($presentation,'One private target (/32)'));
+ob_start();
+render_snmp_client_page(
+    ['id'=>1,'name'=>'RPM & Partners'],1,
+    ['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],
+        'devices'=>[['identity_hostname'=>'','sys_name'=>'<script>router()</script>','vendor'=>'Ubiquiti','model'=>'AC Pro',
+            'ip_address'=>'192.168.0.51','site_name'=>'Closet & Shop','device_status'=>'reachable','last_seen_at'=>'2026-08-14 07:00:00']]],
+    'csrf-token',true,null
+);
+$rendered=(string)ob_get_clean();
+snmp_secret_t('rendered page presents saved devices before setup instructions',strpos($rendered,'Saved network devices')<strpos($rendered,'How setup works')
+    &&str_contains($rendered,'192.168.0.51')&&str_contains($rendered,'Responding'));
+snmp_secret_t('rendered device and client text is escaped',str_contains($rendered,'RPM &amp; Partners')
+    &&str_contains($rendered,'&lt;script&gt;router()&lt;/script&gt;')&&str_contains($rendered,'Closet &amp; Shop')&&!str_contains($rendered,'<script>router()'));
+snmp_secret_t('rendered password fields are blank and safety state remains visible',preg_match('/type="password"[^>]*\bvalue=/i',$rendered)!==1
+    &&str_contains($rendered,'ongoing monitoring')&&str_contains($rendered,'This is not an SSH login or a vendor cloud account'));
 snmp_secret_t('heartbeat advertises a collector for exact pending tests without changing the recurring gate',str_contains($heartbeat,'snmp_polling_runtime_ready() || snmp_credential_test_pending_for_agent'));
 snmp_secret_t('claim checks explicit diagnostic work before recurring discovery',strpos($collector,'snmp_credential_test_claim')<strpos($collector,'snmp_polling_runtime_ready()'));
 snmp_secret_t('rebinding a profile is refused while any one-target test owns it',str_contains($lib,'snmp_client_secret_assert_profile_no_active_test($tx,$tenantId,$clientId,$profileId)'));
