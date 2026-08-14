@@ -65,6 +65,9 @@ $pageDataSource=$pageDataStart!==false&&$pageDataEnd!==false?substr($lib,$pageDa
 snmp_secret_t('credential reads select metadata but never encrypted material',str_contains($pageDataSource,'last_test_status,last_test_code,last_tested_at')
     &&!preg_match('/SELECT[^;]*\bsecret_enc\b/i',$pageDataSource));
 snmp_secret_t('device inventory read is tenant and client scoped',str_contains($pageDataSource,'FROM network_devices d')
+    &&str_contains($pageDataSource,'LEFT JOIN clients dc ON dc.id=d.client_id AND dc.tenant_id=d.tenant_id')
+    &&str_contains($pageDataSource,'LEFT JOIN sites s ON s.id=d.site_id AND s.client_id=dc.id')
+    &&!str_contains($pageDataSource,'s.tenant_id')
     &&str_contains($pageDataSource,'WHERE d.tenant_id=? AND d.client_id=?')&&str_contains($pageDataSource,"'devices'=>\$devices"));
 $authPos=strpos($page,'$user=require_admin($returnTo);');$lookupPos=strpos($page,'client_dashboard_find_client(db(),$clientId)');
 snmp_secret_t('page authenticates and authorizes before client lookup',$authPos!==false&&$lookupPos!==false&&$authPos<$lookupPos);

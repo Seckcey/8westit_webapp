@@ -400,7 +400,8 @@ function snmp_client_secret_page_data(PDO$pdo,int$tenantId,int$clientId):array
         d.vendor,d.model,d.device_status,d.first_seen_at,d.last_seen_at,s.name AS site_name,
         na.ip_address,na.prefix_length
         FROM network_devices d
-        LEFT JOIN sites s ON s.id=d.site_id AND s.tenant_id=d.tenant_id AND s.client_id=d.client_id
+        LEFT JOIN clients dc ON dc.id=d.client_id AND dc.tenant_id=d.tenant_id
+        LEFT JOIN sites s ON s.id=d.site_id AND s.client_id=dc.id
         LEFT JOIN network_device_addresses na ON na.tenant_id=d.tenant_id AND na.device_id=d.id AND na.is_primary=1
         WHERE d.tenant_id=? AND d.client_id=?
         ORDER BY d.last_seen_at DESC,d.id',[$tenantId,$clientId],$tenantId)->fetchAll();
