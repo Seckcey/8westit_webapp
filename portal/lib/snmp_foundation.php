@@ -27,10 +27,11 @@ function snmp_foundation_settings(?array $raw = null): array
     $stale = is_int($stale) ? $stale : (is_string($stale) && ctype_digit($stale) ? (int)$stale : 180);
     $stale = max(60, min(900, $stale));
     $discovery = ($raw['discovery_enabled'] ?? false) === true;
+    $polling = ($raw['polling_enabled'] ?? false) === true;
     return [
         'discovery_enabled' => $discovery,
-        'polling_enabled'   => $discovery && ($raw['polling_enabled'] ?? false) === true,
-        'allow_v2c'         => $discovery && ($raw['allow_v2c'] ?? false) === true,
+        'polling_enabled'   => $polling,
+        'allow_v2c'         => ($discovery || $polling) && ($raw['allow_v2c'] ?? false) === true,
         'max_profile_hosts' => $max,
         'collector_lease_sec'       => $lease,
         'collector_stale_after_sec' => $stale,

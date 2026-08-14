@@ -336,11 +336,10 @@ return [
     ],
 
     // --- Network SNMP discovery + monitoring (Phase 7.3 foundation) ---
-    // THREE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector must
-    // advertise snmp_collector before the portal may assign any work. Discovery is outbound-only
-    // and is the parent gate. polling_enabled is reserved for later metric polling; this first
-    // system-identity cycle uses discovery_enabled only. SNMPv2c is a separate explicit legacy
-    // exception: v3 authPriv remains the default.
+    // THREE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
+    // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+.
+    // discovery_enabled and polling_enabled are independent emergency stops. SNMPv2c is a separate
+    // explicit legacy exception: v3 authPriv remains the default.
     // Credentials live only in the encrypted database envelope; never put a community, auth secret,
     // or privacy secret in config.php.
     'network_snmp' => [
@@ -350,6 +349,9 @@ return [
         'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
         'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
         'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment
+        'health_raw_days'  => 30,  // exact health samples; bounded 2..90
+        'health_hour_days' => 180, // hourly rollups; bounded 31..366
+        'health_day_days'  => 730, // daily rollups; bounded 181..1825
         // Dedicated 32-byte random key, standard Base64. Required before the runtime directive is
         // emitted. Keep only in ignored config.php; never reuse app_secret/service_secret.
         'credential_master_key_b64' => '',

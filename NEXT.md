@@ -183,6 +183,7 @@ onboarding pipeline.
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
+| **7.3 — SNMP network monitoring** | Finish the default-off recurring-health release gate, then validate a named-client canary. Later slices: network alerts, interface traffic/errors, LLDP topology, traps, and broader-vendor acceptance. |
 | **8 — Service operations** | Largely unbuilt |
 | **9 — AI copilot** | Largely unbuilt; the governed-action scaffolding is groundwork, not the capability |
 
@@ -216,6 +217,9 @@ These are real release or product decisions; no document or green test silently 
   [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 - **Agent rollout remains client-by-client.** The Authenticode gate is OPEN client-by-client, but
   approval for one named MSP grants nothing for another; this is separate from tenant provisioning.
+- **Every SNMP activation is separate.** A merged migration or signed agent does not authorize discovery,
+  recurring polling, SNMPv2c, profile/collector enablement, a named-client canary, or a broader rollout.
+  Each must keep its own explicit operator decision; SNMPv1 remains unsupported.
 - **Reverting to `single` is forbidden.** Single mode's device
   compatibility branch treats every agent as tenant 1 and tolerates claim-less service traffic.
   Once any non-house tenant data exists, rollback to `single` is also categorically forbidden.
@@ -231,6 +235,11 @@ These are real release or product decisions; no document or green test silently 
 ## Engineering-ready follow-ups
 
 These need no new product ruling, but their production effects still follow the normal release gate.
+
+- **Complete the default-off recurring SNMP health release.** Land the protected health schema,
+  exact-device lease/report contract, agent 1.18.0 source, bounded rollup/retention command, and plain
+  client status. Keep the migration unapplied, the command unscheduled, the agent unsigned/unassigned,
+  and polling off until the corresponding human gates are completed.
 
 - **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads
   `CLOSED`, which now looks stale — but it was left untouched **on purpose**: the guard around it is

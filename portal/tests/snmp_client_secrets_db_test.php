@@ -84,11 +84,20 @@ try{
  $oneDevice=(int)$pdo->query("SELECT id FROM network_devices WHERE tenant_id=1")->fetchColumn();$twoDevice=(int)$pdo->query("SELECT id FROM network_devices WHERE tenant_id=2")->fetchColumn();
  $pdo->exec("INSERT INTO network_device_addresses(tenant_id,device_id,ip_address,prefix_length,is_primary)VALUES
   (1,$oneDevice,'192.168.0.145',32,1),(2,$twoDevice,'192.168.0.145',32,1)");
+ $pdo->exec("UPDATE network_scan_profiles SET is_enabled=1 WHERE tenant_id=1 AND id=$profile");
+ $pdo->exec("UPDATE network_collectors SET collector_role='standby',is_enabled=1
+  WHERE tenant_id=1 AND profile_id=$profile AND agent_id=101");
  $dataOne=snmp_client_secret_page_data($pdo,1,11);$dataTwo=snmp_client_secret_page_data($pdo,2,21);
  snmp_client_db_t('client page models do not cross tenants with overlapping addresses',count($dataOne['credentials'])===1&&$dataOne['credentials'][0]['label']==='One v3'
   &&count($dataTwo['credentials'])===1&&$dataTwo['credentials'][0]['label']==='Two v3'
   &&count($dataOne['devices'])===1&&$dataOne['devices'][0]['sys_name']==='OneAP'&&$dataOne['devices'][0]['ip_address']==='192.168.0.145'
   &&count($dataTwo['devices'])===1&&$dataTwo['devices'][0]['sys_name']==='TwoAP');
+ snmp_client_db_t('an enabled standby binding is presented as active monitoring',
+  count($dataOne['profiles'])===1&&(int)$dataOne['profiles'][0]['is_enabled']===1
+  &&(int)$dataOne['profiles'][0]['collector_enabled']===1
+  &&(string)$dataOne['profiles'][0]['enabled_agent_names']==='ONE-DC');
+ $pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=$profile");
+ $pdo->exec("UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND profile_id=$profile AND agent_id=101");
  snmp_client_credential_disable($pdo,1,11,$credential,1);$state=$pdo->query("SELECT is_active FROM network_credentials WHERE id=$credential")->fetchColumn();
  snmp_client_db_t('explicit disable closes future test advertisement without enabling anything',(int)$state===0&&!snmp_credential_test_pending_for_agent($pdo,101,1)
   &&(int)$pdo->query('SELECT SUM(is_enabled) FROM network_scan_profiles')->fetchColumn()===0&&(int)$pdo->query('SELECT SUM(is_enabled) FROM network_collectors')->fetchColumn()===0);

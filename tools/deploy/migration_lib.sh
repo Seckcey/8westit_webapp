@@ -170,9 +170,20 @@ MPM_MODE_PHASE7_3_SNMP_CLIENT="100644"
 MPM_MAX_BYTES_PHASE7_3_SNMP_CLIENT="65536"
 MPM_TABLE_PHASE7_3_SNMP_CLIENT="network_credential_tests"
 
+# Phase 7.3 recurring SNMP health monitoring: five additive, tenant-owned evidence tables for exact
+# saved-device assignments, fenced poll runs, latest state, raw metrics and bounded rollups. The migration
+# inserts no rows and enables no profile, collector, global polling gate, discovery gate, v1 or v2c path.
+MPM_ID_PHASE7_3_SNMP_HEALTH="phase7_3_snmp_health_monitoring"
+MPM_REPO_PATH_PHASE7_3_SNMP_HEALTH="portal/db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql"
+MPM_FULL_SHA256_PHASE7_3_SNMP_HEALTH="7447276990f6231fbd203fa3963745ce2a0c0cc59b46dd31b4e4927232822bea"
+MPM_EXEC_SHA256_PHASE7_3_SNMP_HEALTH="210011bb52be491bdb58378cfa21f121cb1f22692517f09294b2a74334581556"
+MPM_MODE_PHASE7_3_SNMP_HEALTH="100644"
+MPM_MAX_BYTES_PHASE7_3_SNMP_HEALTH="65536"
+MPM_TABLE_PHASE7_3_SNMP_HEALTH="network_poll_runs"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -214,6 +225,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" ]]; then
     path="$MPM_REPO_PATH_PHASE7_3_SNMP_CLIENT"; full="$MPM_FULL_SHA256_PHASE7_3_SNMP_CLIENT"; esha="$MPM_EXEC_SHA256_PHASE7_3_SNMP_CLIENT"
     mode="$MPM_MODE_PHASE7_3_SNMP_CLIENT"; cap="$MPM_MAX_BYTES_PHASE7_3_SNMP_CLIENT"; table="$MPM_TABLE_PHASE7_3_SNMP_CLIENT"
+  elif [[ "$id" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" ]]; then
+    path="$MPM_REPO_PATH_PHASE7_3_SNMP_HEALTH"; full="$MPM_FULL_SHA256_PHASE7_3_SNMP_HEALTH"; esha="$MPM_EXEC_SHA256_PHASE7_3_SNMP_HEALTH"
+    mode="$MPM_MODE_PHASE7_3_SNMP_HEALTH"; cap="$MPM_MAX_BYTES_PHASE7_3_SNMP_HEALTH"; table="$MPM_TABLE_PHASE7_3_SNMP_HEALTH"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -240,7 +254,7 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
@@ -252,6 +266,7 @@ mpm_migration_entry_ok() {
   basepatch="$(basename "$MPM_REPO_PATH_PHASE3_PATCHING")"
   basesnmp="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP")"
   basesnmpclient="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_CLIENT")"
+  basesnmphealth="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_HEALTH")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -263,7 +278,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -283,6 +298,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE3_PATCHING")" ]]; then printf '%s\n' "$MPM_ID_PHASE3_PATCHING"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_CLIENT")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_CLIENT"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_HEALTH")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_HEALTH"; return 0; fi
   return 1
 }
 

@@ -62,7 +62,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `compliance_export.php` | session-page-admin | Compliance evidence pack CSV export (read-only; per client; every control area emitted, including those Milepost cannot evidence). |
 | `compliance_pack.php` | session-page-admin | Per-client compliance evidence pack (read-only; print-friendly; framework-mapped evidence for human review, never a compliance claim). |
 | `email_test.php` | session-page-admin | Outbound-email delivery check: non-secret SMTP config summary + send one test message via mailer_send() (CSRF, PRG, audited; changes no config, flips no switch). |
-| `network_integrations.php` | session-page-admin | Per-client SNMPv3 credentials, disabled profile bindings, and explicit one-target compatibility tests. Secrets are write-only; discovery and ongoing polling remain unavailable here. |
+| `network_integrations.php` | session-page-admin | Per-client SNMPv3 credentials, disabled profile bindings, explicit one-target compatibility tests, saved-device discovery evidence, and recurring-health status when that separately gated system is available. Secrets are write-only. The page cannot enable discovery, polling, a profile, a collector, SNMPv1, or SNMPv2c. |
 | `password_reset.php` | public-special | Self-service password reset (necessarily unauthenticated). Stateless single-use HMAC tokens bound to the account's current password_hash (nothing stored; any password change voids all outstanding tokens); 30-min expiry; constant-time compare; no account-existence disclosure (identical generic response always); coarse global rate cap via the audit log; CSRF on POST; audited outcomes only. Inert until the 2026-07-22 user-email migration is applied and a user has an email set. |
 | `policies.php` | session-page-admin | Policy & device-group authoring (Phase 1F.2). |
 | `policy_preview.php` | session-page-admin | Read-only effective-policy preview (Phase 1F.1). |
@@ -110,8 +110,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
 | `api/lan_report.php` | agent | LAN discovery scan reports (gated by `lan_discovery.enabled`; sanitized in lib/lan.php). |
 | `api/patch_report.php` | agent | Windows Update scan results. |
-| `api/snmp_collector.php` | agent | Default-off, version-floored SNMP profile claim/renew/release; assignments are derived from the authenticated agent and generation-fenced. |
-| `api/snmp_report.php` | agent | Default-off, lease-bound bounded SNMP system-identity reports; tenant/client/site ownership is derived server-side. |
+| `api/snmp_collector.php` | agent | Default-off, version-floored SNMP claim/renew/release. `discovery` assignments carry a bounded server-owned profile; `health_poll` assignments carry at most 128 exact saved device IDs/private addresses. Both are derived from the authenticated agent and generation-fenced behind independent gates. |
+| `api/snmp_report.php` | agent | Default-off, lease-bound reports. Discovery accepts bounded system identity. Health polling accepts only exact assigned device results containing reachable/failed state, optional `sysUpTime.0` ticks and response milliseconds, or one closed safe failure category. Tenant/client/site ownership is derived server-side. |
 | `api/winget_report.php` | agent | winget scan results. |
 
 ### Service-signed endpoints (backend-only)

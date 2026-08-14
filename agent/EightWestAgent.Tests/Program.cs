@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using EightWest.Agent;
@@ -29,7 +30,7 @@ namespace EightWest.Agent.Tests
             => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
         private static Dictionary<string, object> CredentialEnvelope(
-            string json, string bearer, int profileId, int generation, DateTime expiresAt)
+            string json, string bearer, long profileId, long generation, DateTime expiresAt)
         {
             var expires = expiresAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss");
             var aad = $"milepost:snmp-agent:v1|profile={profileId}|generation={generation}|expires={expires}";
@@ -1084,6 +1085,125 @@ namespace EightWest.Agent.Tests
             Assert(SnmpCollector.DetermineScanStatus(false, 1, 1) == "completed"
                     && SnmpCollector.DetermineScanStatus(true, 1, 0) == "partial",
                 "identified and deadline outcomes retain their honest terminal states");
+
+            Console.WriteLine("== Phase 7.3 SNMP health polling: exact targets, one OID, complete reports ==");
+            Assert(SnmpCollector.NormalizeOperation(null) == SnmpCollector.OperationDiscovery
+                    && SnmpCollector.NormalizeOperation("") == SnmpCollector.OperationDiscovery
+                    && SnmpCollector.NormalizeOperation(SnmpCollector.OperationHealthPoll) == SnmpCollector.OperationHealthPoll
+                    && SnmpCollector.NormalizeOperation("inventory_walk") == "",
+                "operation defaults to discovery and refuses any unknown polling mode");
+            Assert(SnmpCollector.HealthPollOids.Length == 1
+                    && SnmpCollector.HealthPollOids[0] == SnmpCollector.HealthUptimeOid
+                    && SnmpCollector.IsHealthPollOid("1.3.6.1.2.1.1.3.0")
+                    && !SnmpCollector.IsHealthPollOid("1.3.6.1.2.1.1.5.0"),
+                "health polling has exactly one compile-time GET OID: sysUpTime.0");
+            Assert(SnmpCollector.HealthMaxTargets == 128
+                    && SnmpCollector.HealthMaxConcurrency == 8
+                    && SnmpCollector.HealthTimeoutMs == 1500
+                    && SnmpCollector.HealthRetries == 1
+                    && SnmpCollector.HealthDeadlineSec == 60,
+                "health polling hard limits are pinned independently of assignment input");
+            var largeDeviceId = long.MaxValue - 3;
+            var largeRunId = long.MaxValue - 2;
+            var largeProfileId = long.MaxValue - 1;
+            var largeGeneration = long.MaxValue;
+            var healthTargets = SnmpCollector.ParseHealthTargets(new object[]
+            {
+                new Dictionary<string, object> { ["device_id"] = 7, ["ip"] = "192.168.0.51" },
+                new Dictionary<string, object> { ["device_id"] = largeDeviceId, ["ip"] = "10.4.5.6" },
+            });
+            Assert(healthTargets.Count == 2 && healthTargets[0].DeviceId == 7
+                    && healthTargets[0].Ip == "192.168.0.51" && healthTargets[1].DeviceId == largeDeviceId,
+                "health targets preserve positive Int64 device IDs and private IPv4 addresses without narrowing");
+            Assert(SnmpCollector.ParseHealthTargets(new object[]
+                { new Dictionary<string, object> { ["device_id"] = 1, ["ip"] = "8.8.8.8" } }).Count == 0,
+                "a public health target is refused");
+            Assert(SnmpCollector.ParseHealthTargets(new object[]
+                { new Dictionary<string, object> { ["device_id"] = 1, ["ip"] = "192.168.0.1/32" } }).Count == 0,
+                "health polling refuses CIDRs instead of expanding them");
+            Assert(SnmpCollector.ParseHealthTargets(new object[]
+                { new Dictionary<string, object> { ["device_id"] = 0, ["ip"] = "192.168.0.1" } }).Count == 0,
+                "a non-positive device ID is refused");
+            Assert(SnmpCollector.ParseHealthTargets(new object[]
+                { new Dictionary<string, object> { ["device_id"] = (decimal)long.MaxValue + 1m, ["ip"] = "192.168.0.1" } }).Count == 0,
+                "a device ID above signed Int64 fails closed instead of overflowing");
+            Assert(SnmpCollector.ParseHealthTargets(new object[]
+                { new Dictionary<string, object> { ["device_id"] = 1, ["ip"] = "192.168.0.1", ["oid"] = "fixture" } }).Count == 0,
+                "a health target with any caller-selected field is refused");
+            Assert(SnmpCollector.ParseHealthTargets(Enumerable.Range(1, 129).Select(i => (object)
+                new Dictionary<string, object> { ["device_id"] = i, ["ip"] = "10.0.0." + i }).ToArray()).Count == 0,
+                "more than 128 health targets fails closed");
+
+            var reachableHealth = SnmpCollector.BuildHealthResult(largeDeviceId, "192.168.0.51", true,
+                SnmpCollector.FailureProtocolError, 4294967295u, 70001);
+            var failedHealth = SnmpCollector.BuildHealthResult(largeDeviceId - 1, "10.4.5.6", false,
+                SnmpCollector.FailureAuthReportRejected, null, -1);
+            var healthResultKeys = new HashSet<string>(new[]
+                { "device_id", "ip", "status", "failure_code", "sys_uptime_ticks", "response_ms" }, StringComparer.Ordinal);
+            Assert(healthResultKeys.SetEquals(reachableHealth.Keys)
+                    && (string)reachableHealth["status"] == "reachable"
+                    && (string)reachableHealth["failure_code"] == "none"
+                    && (long)reachableHealth["device_id"] == largeDeviceId
+                    && (uint)reachableHealth["sys_uptime_ticks"] == uint.MaxValue
+                    && (int)reachableHealth["response_ms"] == 60000,
+                "a reachable target has the exact safe result shape, uint32 uptime, and bounded response time");
+            Assert(healthResultKeys.SetEquals(failedHealth.Keys)
+                    && (string)failedHealth["status"] == "failed"
+                    && (string)failedHealth["failure_code"] == SnmpCollector.FailureAuthReportRejected
+                    && failedHealth["sys_uptime_ticks"] == null
+                    && failedHealth["response_ms"] == null,
+                "a failed target reports only a fixed failure category, with no uptime or timing");
+
+            var healthReport = SnmpCollector.BuildHealthReport(largeRunId, largeProfileId, largeGeneration,
+                new string('L', 43),
+                new[] { reachableHealth, failedHealth });
+            var healthReportKeys = new HashSet<string>(new[]
+                { "kind", "run_id", "profile_id", "generation", "lease_token", "status",
+                  "targets_attempted", "targets_reachable", "is_truncated", "results" }, StringComparer.Ordinal);
+            Assert(healthReportKeys.SetEquals(healthReport.Keys)
+                    && (string)healthReport["kind"] == SnmpCollector.HealthReportKind
+                    && (long)healthReport["run_id"] == largeRunId
+                    && (long)healthReport["profile_id"] == largeProfileId
+                    && (long)healthReport["generation"] == largeGeneration
+                    && (string)healthReport["status"] == "partial"
+                    && (int)healthReport["targets_attempted"] == 2
+                    && (int)healthReport["targets_reachable"] == 1
+                    && !(bool)healthReport["is_truncated"],
+                "a health report preserves Int64 wire IDs and has only the v1 contract keys with honest target counts");
+            var largeAssignmentEnvelope = CredentialEnvelope(
+                "{\"protocol\":\"v3\",\"security_level\":\"auth_priv\",\"username\":\"poller\",\"auth_protocol\":\"sha256\",\"privacy_protocol\":\"aes128\",\"auth_secret\":\"fixture-auth\",\"privacy_secret\":\"fixture-privacy\"}",
+                bearer, largeProfileId, largeGeneration, DateTime.UtcNow.AddMinutes(2));
+            var largeAssignmentLease = new Dictionary<string, object>
+            {
+                ["profile_id"] = largeProfileId,
+                ["run_id"] = largeRunId,
+                ["generation"] = largeGeneration,
+                ["lease_token"] = new string('L', 43),
+                ["operation"] = SnmpCollector.OperationHealthPoll,
+                ["targets"] = new object[]
+                {
+                    new Dictionary<string, object> { ["device_id"] = largeDeviceId, ["ip"] = "192.168.0.51" },
+                },
+                ["credential"] = largeAssignmentEnvelope,
+            };
+            var parseAssignment = typeof(SnmpCollector).GetMethod("TryParseAssignment",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            var parseArguments = new object[] { largeAssignmentLease, bearer, null, null };
+            var assignmentParsed = parseAssignment != null && (bool)parseAssignment.Invoke(null, parseArguments);
+            var parsedAssignment = parseArguments[2];
+            Assert(assignmentParsed && parsedAssignment != null
+                    && (long)parsedAssignment.GetType().GetField("RunId").GetValue(parsedAssignment) == largeRunId
+                    && (long)parsedAssignment.GetType().GetField("ProfileId").GetValue(parsedAssignment) == largeProfileId
+                    && (long)parsedAssignment.GetType().GetField("Generation").GetValue(parsedAssignment) == largeGeneration,
+                "a complete health lease parses and stores run, profile, and generation through signed Int64 max");
+            if (parseArguments[3] is SnmpCollector.Credential parsedAssignmentCredential)
+                parsedAssignmentCredential.Clear();
+            Assert((string)SnmpCollector.BuildHealthReport(20, 10, 3, new string('L', 43),
+                       new[] { reachableHealth })["status"] == "completed"
+                    && (string)SnmpCollector.BuildHealthReport(20, 10, 3, new string('L', 43),
+                       new[] { failedHealth })["status"] == "failed",
+                "all-reachable and all-failed health reports use honest terminal states");
+            Assert(Worker.Version == "1.18.0", "the health-polling agent reports version 1.18.0");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

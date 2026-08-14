@@ -373,7 +373,14 @@ function snmp_client_secret_page_data(PDO$pdo,int$tenantId,int$clientId):array
         is_active,last_test_status,last_test_code,last_tested_at,rotated_at,created_at
         FROM network_credentials WHERE tenant_id=? AND client_id=? ORDER BY label,id',[$tenantId,$clientId],$tenantId)->fetchAll();
     $profiles=tenant_query($pdo,'SELECT p.id,p.site_id,p.credential_id,p.name,p.cidrs_json,p.protocol_policy,p.is_enabled,
-        s.name AS site_name,nc.agent_id,a.hostname AS agent_hostname,nc.is_enabled AS collector_enabled
+        s.name AS site_name,nc.agent_id,a.hostname AS agent_hostname,
+        EXISTS(SELECT 1 FROM network_collectors ne
+            WHERE ne.tenant_id=p.tenant_id AND ne.profile_id=p.id AND ne.is_enabled=1) AS collector_enabled,
+        (SELECT GROUP_CONCAT(COALESCE(NULLIF(ae.display_name,\'\'),ae.hostname)
+                    ORDER BY CASE WHEN ne.collector_role=\'primary\' THEN 0 ELSE 1 END,ne.priority_rank,ne.agent_id SEPARATOR \', \')
+           FROM network_collectors ne
+           JOIN agents ae ON ae.id=ne.agent_id AND ae.tenant_id=p.tenant_id AND ae.client_id=p.client_id
+          WHERE ne.tenant_id=p.tenant_id AND ne.profile_id=p.id AND ne.is_enabled=1 AND ae.is_archived=0) AS enabled_agent_names
         FROM network_scan_profiles p LEFT JOIN sites s ON s.id=p.site_id AND s.client_id=p.client_id
         LEFT JOIN network_collectors nc ON nc.tenant_id=p.tenant_id AND nc.id=(SELECT MIN(n2.id) FROM network_collectors n2
             WHERE n2.tenant_id=p.tenant_id AND n2.profile_id=p.id AND n2.collector_role=\'primary\')

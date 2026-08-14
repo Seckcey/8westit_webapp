@@ -14,6 +14,7 @@ require_once __DIR__ . '/capabilities.php';
 
 const MP_SNMP_COLLECTOR_CAPABILITY = 'snmp_collector';
 const MP_SNMP_COLLECTOR_MIN_VERSION = '1.17.0';
+const MP_SNMP_HEALTH_MIN_VERSION = '1.18.0';
 
 function snmp_collector_agent_version_supported(array $agent):bool
 {
@@ -128,15 +129,93 @@ function snmp_collector_profile_candidates(PDO $pdo, int $tenantId, int $profile
     return is_array($rows) ? $rows : [];
 }
 
-/** A completed/partial discovery run suppresses another claim until the profile cadence is due. */
+/** Pure bounded retry schedule for consecutive failed/cancelled discovery attempts. */
+function snmp_collector_retry_backoff_minutes(int $consecutiveFailures): int
+{
+    if ($consecutiveFailures <= 1) return 1;
+    if ($consecutiveFailures === 2) return 5;
+    return 15;
+}
+
+/** Health polling has a stricter agent contract than identity discovery. */
+function snmp_collector_health_candidates(array $rows,DateTimeImmutable $freshAfter):array
+{
+    $eligible=snmp_collector_eligible_candidates($rows,$freshAfter);
+    $eligible=array_values(array_filter($eligible,static function(array$row):bool{
+        $version=trim((string)($row['agent_version']??''));
+        return preg_match('/^\d+(?:\.\d+){2,3}$/D',$version)===1
+            &&version_compare($version,MP_SNMP_HEALTH_MIN_VERSION,'>=');
+    }));
+    usort($eligible,'snmp_collector_candidate_compare');
+    return$eligible;
+}
+
+/** The health migration is additive and can legitimately precede or follow a mixed-host deploy. */
+function snmp_collector_health_runs_available(PDO $pdo):bool
+{
+    $st=$pdo->prepare("SELECT 1 FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name='network_poll_runs' LIMIT 1");
+    $st->execute();
+    return $st->fetchColumn()!==false;
+}
+
+/** All five tables are required before heartbeat or claim may advertise recurring health work. */
+function snmp_collector_health_schema_available(PDO $pdo):bool
+{
+    $st=$pdo->prepare("SELECT COUNT(DISTINCT table_name) FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name IN (
+            'network_poll_runs','network_poll_run_targets','network_device_poll_state',
+            'network_device_metric_samples','network_device_metric_rollups'
+        )");
+    $st->execute();
+    return (int)$st->fetchColumn()===5;
+}
+
+/** Identify a health operation from its persisted fenced run, never from caller-supplied mode. */
+function snmp_collector_active_health_generation(
+    PDO $pdo,int $tenantId,int $profileId,int $agentId,int $generation
+):bool {
+    if(!snmp_collector_health_runs_available($pdo))return false;
+    $st=tenant_prepare($pdo,"SELECT 1 FROM network_poll_runs
+        WHERE tenant_id=? AND profile_id=? AND collector_agent_id=? AND lease_generation=?
+          AND run_status IN ('queued','running') LIMIT 1",$tenantId);
+    $st->execute([$tenantId,$profileId,$agentId,$generation]);
+    return $st->fetchColumn()!==false;
+}
+
+/**
+ * A terminal discovery run suppresses another claim until its applicable delay is due.
+ * Completed/partial runs use the configured discovery cadence. Consecutive failed/cancelled
+ * attempts use a short 1/5/15-minute retry schedule so a broken target cannot hot-loop claims.
+ */
 function snmp_collector_profile_due(PDO $pdo,int $tenantId,int $profileId,int $intervalMinutes,DateTimeImmutable $now):bool
 {
-    $st=tenant_prepare($pdo,"SELECT MAX(COALESCE(finished_at,queued_at)) FROM network_scan_runs
-        WHERE tenant_id=? AND profile_id=? AND run_status IN ('completed','partial')",$tenantId);
-    $st->execute([$tenantId,$profileId]);$last=(string)($st->fetchColumn()?:'');
-    if($last==='')return true;
-    try{$lastAt=new DateTimeImmutable($last,new DateTimeZone('UTC'));}catch(Throwable$e){return false;}
-    return $lastAt->modify('+'.max(5,min(10080,$intervalMinutes)).' minutes')<=$now;
+    $st=tenant_prepare($pdo,"SELECT id, run_status, COALESCE(finished_at,queued_at) AS terminal_at
+        FROM network_scan_runs
+        WHERE tenant_id=? AND profile_id=?
+          AND run_status IN ('completed','partial','failed','cancelled')
+        ORDER BY COALESCE(finished_at,queued_at) DESC, id DESC
+        LIMIT 3",$tenantId);
+    $st->execute([$tenantId,$profileId]);
+    $runs=$st->fetchAll();
+    if(!is_array($runs)||$runs===[])return true;
+    $latest=$runs[0];
+    try{$lastAt=new DateTimeImmutable((string)$latest['terminal_at'],new DateTimeZone('UTC'));}
+    catch(Throwable$e){return false;}
+
+    $status=(string)$latest['run_status'];
+    if($status==='completed'||$status==='partial'){
+        $delayMinutes=max(5,min(10080,$intervalMinutes));
+    }else{
+        $consecutiveFailures=0;
+        foreach($runs as $run){
+            $runStatus=(string)($run['run_status']??'');
+            if($runStatus==='completed'||$runStatus==='partial')break;
+            $consecutiveFailures++;
+        }
+        $delayMinutes=snmp_collector_retry_backoff_minutes($consecutiveFailures);
+    }
+    return $lastAt->modify('+'.$delayMinutes.' minutes')<=$now;
 }
 
 /** @return array{status:string,lease?:array<string,mixed>} */
@@ -263,7 +342,7 @@ function snmp_collector_renew(
     ?int $expectedGeneration = null
 ): array {
     $settings = snmp_collector_settings($rawSettings);
-    if (!$settings['discovery_enabled']) return ['status' => 'disabled'];
+    if (!$settings['discovery_enabled'] && !$settings['polling_enabled']) return ['status' => 'disabled'];
     if (!snmp_collector_token_valid($leaseToken)) return ['status' => 'invalid_lease'];
     if ($pdo->inTransaction()) throw new RuntimeException('collector renewal requires a standalone transaction');
     if (!$pdo->beginTransaction()) throw new RuntimeException('collector renewal could not start transaction');
@@ -303,6 +382,13 @@ function snmp_collector_renew(
             $pdo->rollBack();
             return ['status' => 'superseded'];
         }
+        $isHealth=snmp_collector_active_health_generation(
+            $pdo,$tenantId,(int)$profile['id'],$authenticatedAgentId,(int)$profile['lease_generation']
+        );
+        if(($isHealth&&!$settings['polling_enabled'])||(!$isHealth&&!$settings['discovery_enabled'])){
+            $pdo->rollBack();
+            return ['status'=>'disabled'];
+        }
         if ((int)$profile['client_id'] !== (int)$agent['client_id']
             || ($profile['site_id'] !== null && (int)$profile['site_id'] !== (int)($agent['site_id'] ?? 0))) {
             $pdo->rollBack();
@@ -319,10 +405,10 @@ function snmp_collector_renew(
             return ['status' => 'expired'];
         }
         $freshAfter = $clock->modify('-' . $settings['collector_stale_after_sec'] . ' seconds');
-        $candidates = snmp_collector_eligible_candidates(
-            snmp_collector_profile_candidates($pdo, $tenantId, (int)$profile['id']),
-            $freshAfter
-        );
+        $candidateRows=snmp_collector_profile_candidates($pdo,$tenantId,(int)$profile['id']);
+        $candidates=$isHealth
+            ?snmp_collector_health_candidates($candidateRows,$freshAfter)
+            :snmp_collector_eligible_candidates($candidateRows,$freshAfter);
         if ($candidates === [] || (int)$candidates[0]['agent_id'] !== $authenticatedAgentId) {
             $pdo->rollBack();
             return ['status' => 'superseded'];
@@ -392,6 +478,15 @@ function snmp_collector_release(PDO $pdo,int $authenticatedAgentId,string $lease
             $tenantId
         );
         $cancel->execute([$tenantId, $profileId, $authenticatedAgentId]);
+        /* Release is an emergency-stop path and must not depend on a runtime gate. The additive
+           table probe keeps a mixed-version deployment safe before this migration is present. */
+        if(snmp_collector_health_runs_available($pdo)){
+            $cancelHealth=tenant_prepare($pdo,"UPDATE network_poll_runs
+                SET run_status='cancelled',failure_code='',finished_at=NOW()
+                WHERE tenant_id=? AND profile_id=? AND collector_agent_id=?
+                  AND lease_generation=? AND run_status IN ('queued','running')",$tenantId);
+            $cancelHealth->execute([$tenantId,$profileId,$authenticatedAgentId,(int)$profile['lease_generation']]);
+        }
         $update = tenant_prepare($pdo,
             'UPDATE network_scan_profiles
                 SET lease_owner_agent_id = NULL, lease_token_hash = NULL,

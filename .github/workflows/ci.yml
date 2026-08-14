@@ -463,6 +463,8 @@ jobs:
           php portal/tests/snmp_foundation_test.php
           php portal/tests/snmp_collector_contract_test.php
           php portal/tests/snmp_polling_test.php
+          php portal/tests/snmp_health_monitoring_test.php
+          php portal/tests/snmp_health_assignment_test.php
           php portal/tests/snmp_provisioning_test.php
           php portal/tests/snmp_client_secrets_test.php
 
@@ -533,10 +535,13 @@ jobs:
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
           php tools/deploy/tests/snmp_client_secrets_migration_db_test.php
+          php tools/deploy/tests/snmp_health_monitoring_migration_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php
           php portal/tests/snmp_client_secrets_db_test.php
+          php portal/tests/snmp_health_monitoring_db_test.php
+          php portal/tests/snmp_health_rollup_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
@@ -627,8 +632,9 @@ jobs:
           # 505 -> 514 with the 1.17.1 diagnostic canary (nine pins: the four fixed safe
           # failure categories, exception-message suppression, deterministic precedence,
           # and truthful zero-response/deadline terminal states).
-          if (-not ($output -match 'ALL 514 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 514 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 514 -> 530 with the 1.18.0 exact-device health-poll contract and 64-bit wire-ID boundaries.
+          if (-not ($output -match 'ALL 530 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 530 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

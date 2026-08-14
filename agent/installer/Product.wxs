@@ -33,7 +33,7 @@
        (7 on FRANKIE_DESKTOP). Stamping the real version makes the next update a true major
        upgrade that sweeps every stale entry in one pass. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.17.1.0" ?>
+  <?define AgentVersion = "1.18.0.0" ?>
   <?endif?>
 
   <Package Name="Milepost Agent"
