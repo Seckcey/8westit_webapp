@@ -9,8 +9,7 @@ enforce_https();
 $rawQuery=array_key_exists('QUERY_STRING',$_SERVER)?(string)$_SERVER['QUERY_STRING']:null;
 $clientId=client_dashboard_requested_id($_GET,$rawQuery);
 $returnTo=$clientId===null?null:network_integrations_return_path($clientId);
-$user=require_login($returnTo);
-if(($user['role']??'')!=='admin'){http_response_code(403);exit('This page is for administrators only.');}
+$user=require_admin($returnTo);
 
 function network_integrations_unavailable(array$user):void
 {

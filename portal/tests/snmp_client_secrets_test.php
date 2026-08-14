@@ -51,8 +51,8 @@ $pageDataStart=strpos($lib,'function snmp_client_secret_page_data');$pageDataEnd
 $pageDataSource=$pageDataStart!==false&&$pageDataEnd!==false?substr($lib,$pageDataStart,$pageDataEnd-$pageDataStart):'';
 snmp_secret_t('credential reads select metadata but never encrypted material',str_contains($pageDataSource,'last_test_status,last_test_code,last_tested_at')
     &&!preg_match('/SELECT[^;]*\bsecret_enc\b/i',$pageDataSource));
-$authPos=strpos($page,'$user=require_login($returnTo);');$rolePos=strpos($page,"(\$user['role']??'')!=='admin'");$lookupPos=strpos($page,'client_dashboard_find_client(db(),$clientId)');
-snmp_secret_t('page authenticates and authorizes before client lookup',$authPos!==false&&$rolePos!==false&&$lookupPos!==false&&$authPos<$rolePos&&$rolePos<$lookupPos);
+$authPos=strpos($page,'$user=require_admin($returnTo);');$lookupPos=strpos($page,'client_dashboard_find_client(db(),$clientId)');
+snmp_secret_t('page authenticates and authorizes before client lookup',$authPos!==false&&$lookupPos!==false&&$authPos<$lookupPos);
 snmp_secret_t('every page mutation uses CSRF and PRG',str_contains($page,'csrf_check();')&&str_contains($page,"header('Location: '.network_integrations_return_path(\$clientId))"));
 snmp_secret_t('password inputs are never rendered with a value attribute',preg_match('/type="password"[^>]*\bvalue=/i',$page)!==1
     &&str_contains($page,"sodium_memzero(\$_POST['password'])"));

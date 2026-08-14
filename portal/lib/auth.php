@@ -731,9 +731,9 @@ function suite_sso_attempt(): bool
 }
 
 /** Require an authenticated admin; 403 for techs. */
-function require_admin(): array
+function require_admin(?string $returnTo = null): array
 {
-    $u = require_login();
+    $u = require_login($returnTo);
     if (($u['role'] ?? '') !== 'admin') {
         http_response_code(403);
         exit('This page is for administrators only.');
