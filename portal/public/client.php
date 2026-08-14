@@ -48,5 +48,5 @@ foreach ($groups as &$agents) {
 }
 unset($agents);
 layout_header((string)$client['name'], $user, false);
-render_client_dashboard_content($client, $groups, $online, $total, $patchActive);
+render_client_dashboard_content($client, $groups, $online, $total, $patchActive, ($user['role'] ?? '') === 'admin');
 layout_footer();

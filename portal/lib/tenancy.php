@@ -129,6 +129,8 @@ function tenant_scoped_tables(): array
         'clients',
         'maintenance_windows',
         'network_collectors',
+        'network_credential_receipts',
+        'network_credential_tests',
         'network_credentials',
         'network_device_addresses',
         'network_devices',

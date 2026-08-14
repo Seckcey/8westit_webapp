@@ -6,7 +6,9 @@ Signed agent 1.17.1 is published through the immutable installer path, and RPM-D
 matching one-shot target: it upgraded, reconnected, consumed the target, and retained `snmp_collector`.
 One approved `192.168.0.1/32` cycle attempted exactly one UDM Pro and stored only `failed/timeout`, with
 zero reachable, zero identified, no truncation, and no device/address rows. The pilot was immediately
-disabled; discovery, polling, v2c, the credential, profile, and collector are all off with no lease.**
+disabled; discovery, polling, v2c, the credential, profile, and collector are all off with no lease.
+The client-owned Network Integrations & Secrets surface and its protected additive migration are
+implemented on an isolated branch but are not migrated or deployed.**
 
 ## Outcome
 
@@ -31,6 +33,11 @@ The foundation provides:
 - idempotent, generation-fenced ingestion of system identity into `network_devices` and addresses;
 - fixed, non-sensitive failure categories (`timeout`, `auth_report_rejected`, `transport_error`, and
   `protocol_error`) for a zero-response diagnostic cycle, with no exception text or packet content;
+- an admin-only, exact-client **Network Integrations & Secrets** page that can create, rotate, and disable
+  SNMPv3 credentials; create and bind disabled profiles/collectors; and queue or cancel one exact private
+  `/32` compatibility test without enabling discovery or recurring polling;
+- non-secret per-credential connection state (`Never tested`, `Connected`, or one reviewed safe failure
+  category) plus fixed-shape, append-only lifecycle/test receipts;
 - a checksum-pinned protected migration catalog entry/applier that verifies the exact six-table schema,
   refuses drift, and resumes only an exact empty contiguous prefix with verified pre-DDL evidence;
 - pure tests for gates, CIDR budgets, credential envelopes, device identity, lease tokens, election,
@@ -82,7 +89,7 @@ The additive migration creates six empty table families:
 | `network_device_addresses` | Address history without making IP the permanent resource identity. |
 
 Interfaces, LLDP neighbors, inventory snapshots, metric latest/history/rollups, network alert targets,
-credential rotation receipts, and trap ingestion belong to later reviewed migrations.
+and trap ingestion belong to later reviewed migrations.
 
 ## Implemented collector and polling boundary
 
@@ -109,19 +116,25 @@ exactly four fixed categories; exception messages are discarded. The portal acce
 only with attempted > 0, reachable = 0, identified = 0, an empty device list, and no extra report fields.
 This is diagnostic discovery evidence only; it does not enable recurring metric polling.
 
-## Still required before any approved pilot or monitoring rollout
+## Client-owned secret management boundary
 
-- pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
-- a tenant-scoped, client-owned **SNMP credentials** surface. Privileged users must be able to create,
-  replace/rotate, disable, and bind an SNMPv3 credential to that client's sites and profiles without
-  ever reading the stored password back. The page must show only non-secret metadata, bound profiles,
-  active state, and bounded test/rotation receipts; require password confirmation, explicit permission,
-  CSRF protection, direct tenant/client ownership checks, and secret-free audit records; and never reuse
-  the unrelated LAN push-deploy credential store;
-- a protected no-echo verification and rotation contract for owner-operated pilots. Verification must
-  compare an operator-entered candidate to the tenant/client-bound encrypted credential without printing,
-  logging, or returning either secret. A one-target credential test must remain separate from enabling
-  discovery or ongoing polling, and may report only the reviewed safe diagnostic categories;
+The additive client-secrets extension adds one fixed diagnostic-status column and two directly
+tenant/client-owned tables: `network_credential_tests` for explicit one-target work and
+`network_credential_receipts` for immutable, secret-free lifecycle evidence. The page never reads a
+stored password back. Create and rotation require matching password entry, encrypt before persistence,
+and record only metadata. A test can run while the global discovery gate is off, but it is constrained to
+one exact private `/32`, one selected eligible collector, and the closed result vocabulary. Successful
+tests update credential connection status but deliberately write no network inventory or scan-run rows.
+
+Creating a credential makes only that encrypted credential available for an explicit test. Profiles and
+collector assignments created or bound by this page remain disabled. The extension contains no action to
+enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
+
+## Still required before any monitoring rollout
+
+- merge review, protected migration audit/application, and signed-in browser acceptance of the new
+  per-client surface;
+- extend pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
 - reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
 - separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
 

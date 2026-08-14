@@ -464,6 +464,7 @@ jobs:
           php portal/tests/snmp_collector_contract_test.php
           php portal/tests/snmp_polling_test.php
           php portal/tests/snmp_provisioning_test.php
+          php portal/tests/snmp_client_secrets_test.php
 
       # LAN push deployment: credential envelope encryption (fail-closed on tamper/rotation), the
       # client-match guard on stored credentials, payload build/validation, and node deployability.
@@ -531,9 +532,11 @@ jobs:
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
+          php tools/deploy/tests/snmp_client_secrets_migration_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php
+          php portal/tests/snmp_client_secrets_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
