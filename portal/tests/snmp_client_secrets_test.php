@@ -34,10 +34,17 @@ snmp_secret_t('safe result labels are a closed human vocabulary',snmp_client_sec
     &&snmp_client_secret_result_label('auth_report_rejected')==='Authentication/report rejected'
     &&snmp_client_secret_result_label('invented secret detail')==='Not tested');
 
-$repo=dirname(__DIR__,2);$migration=file_get_contents($repo.'/portal/db/migrations/2026-08-13_phase7_3_snmp_client_secrets.sql')?:'';
+$repo=dirname(__DIR__,2);define('MP_SNMP_CLIENT_APPLIER_PURE_TESTS',true);require_once $repo.'/tools/deploy/apply_snmp_client_secrets_migration.php';
+$migration=file_get_contents($repo.'/portal/db/migrations/2026-08-13_phase7_3_snmp_client_secrets.sql')?:'';
 $lib=file_get_contents($repo.'/portal/lib/snmp_client_secrets.php')?:'';$page=file_get_contents($repo.'/portal/public/network_integrations.php')?:'';
 $heartbeat=file_get_contents($repo.'/portal/public/api/heartbeat.php')?:'';$collector=file_get_contents($repo.'/portal/public/api/snmp_collector.php')?:'';
 $report=file_get_contents($repo.'/portal/public/api/snmp_report.php')?:'';$tenancy=file_get_contents($repo.'/portal/lib/tenancy.php')?:'';
+snmp_secret_t('verifier normalizes MySQL charset introducers without corrupting enum literals',
+    mp_snmp_client_norm_check("event_type = _utf8mb4'test_completed'")==="event_type='test_completed'");
+$expectedIndexes=mp_snmp_client_expected_indexes();
+snmp_secret_t('verifier includes MySQL foreign-key backing indexes for both client columns',
+    isset($expectedIndexes['network_credential_tests']['fk_netcredtest_client'])
+    &&isset($expectedIndexes['network_credential_receipts']['fk_netcredreceipt_client']));
 snmp_secret_t('migration adds direct-owned test and immutable-receipt tables',str_contains($migration,'CREATE TABLE IF NOT EXISTS network_credential_tests')
     &&str_contains($migration,'CREATE TABLE IF NOT EXISTS network_credential_receipts')
     &&substr_count($migration,'tenant_id          INT UNSIGNED NOT NULL')===2&&substr_count($migration,'client_id          INT UNSIGNED NOT NULL')===2);
