@@ -87,6 +87,8 @@ try{
     snmp_contract_db_t('assignment returns only a credential reference, never the encrypted or plaintext secret',isset($claim1['lease']['credential_id'])&&!isset($claim1['lease']['secret_enc'])&&!str_contains(json_encode($claim1),'AAAAAAAA'));
     $stored=$pdo->query('SELECT lease_token_hash,lease_generation FROM network_scan_profiles WHERE id=100')->fetch();
     snmp_contract_db_t('database stores only the token hash and first fencing generation',is_array($stored)&&$stored['lease_token_hash']===hash('sha256',$token1)&&$stored['lease_token_hash']!==$token1&&(int)$stored['lease_generation']===1);
+    $sameSecond=snmp_collector_renew($pdo,101,$token1,$at);
+    snmp_contract_db_t('same-second renewal is idempotent when MySQL reports zero changed rows',($sameSecond['status']??'')==='renewed'&&($sameSecond['generation']??0)===1&&($sameSecond['expires_at']??'')==='2026-08-13 12:03:00');
     $selfRetry=snmp_collector_claim($pdo,101,$at->modify('+1 second'));
     $selfRetryGeneration=(int)$pdo->query('SELECT lease_generation FROM network_scan_profiles WHERE id=100')->fetchColumn();
     snmp_contract_db_t('a retried claim cannot replace its own live lease or mint another generation',($selfRetry['status']??'')==='no_assignment'&&$selfRetryGeneration===1);

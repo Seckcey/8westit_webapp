@@ -340,7 +340,12 @@ function snmp_collector_renew(
             snmp_collector_db_time($clock), snmp_collector_db_time($expiry), $tenantId,
             (int)$profile['id'], $authenticatedAgentId, $hash, snmp_collector_db_time($clock),
         ]);
-        if ($update->rowCount() !== 1) throw new RuntimeException('collector renewal lost lease');
+        // MySQL reports changed rows, not matched rows. A fast collector can claim, poll, and
+        // renew inside one DATETIME second, leaving both timestamps byte-identical and therefore
+        // returning rowCount() === 0. The profile is still locked from the SELECT ... FOR UPDATE
+        // above and every lease predicate was verified under that lock, so zero is a valid
+        // idempotent renewal; more than one match remains impossible for the profile primary key.
+        if ($update->rowCount() > 1) throw new RuntimeException('collector renewal matched multiple leases');
         if (!$pdo->commit()) throw new RuntimeException('collector renewal commit failed');
         return [
             'status' => 'renewed',
