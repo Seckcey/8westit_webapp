@@ -5,6 +5,11 @@ parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. It does not authorize an agent rollout,
 production deployment, or activation of a new capability. Each implementation slice needs its own branch,
 tests, dogfood evidence, and approval gate.
 
+The current managed-Mac and remote-transport decision is recorded in
+[`MACOS_JAMF_REMOTE_ACCESS_DECISION.md`](MACOS_JAMF_REMOTE_ACCESS_DECISION.md). It selects Jamf Pro for a
+controlled MSP/trial evaluation and Jamf-managed RustDesk as the leading production Remote In candidate,
+with Jamf Remote Assist tested alongside it. That decision does not authorize a purchase or rollout.
+
 ## Executive decision
 
 Milepost should not try to bypass macOS security controls. There is no supportable bypass. The product
@@ -214,9 +219,9 @@ those PRs settle and the overlap tests stay green.
 ## Decision gates before implementation
 
 1. Pick the supported macOS versions and obtain/confirm the 8 West Apple Developer ID signing identity.
-2. Pick the Mac management path for pilot customers: unmanaged guided consent, an existing customer MDM,
-   or an approved MDM integration. Do not select an MDM from an old recommendation without a fresh product,
-   security, and cost evaluation.
+2. Run the no-customer-data Jamf Pro/MSP and remote-transport pilot defined in
+   `MACOS_JAMF_REMOTE_ACCESS_DECISION.md`. Do not purchase, enroll customer Macs, or add a Jamf runtime/API
+   dependency until its commercial, tenant-isolation, consent, locked-Mac, and support-session gates pass.
 3. Inventory the first Linux pilot systems to confirm distro, version, architecture, desktop/headless use,
    and whether remote desktop is actually required.
 4. Approve M1 and L1 as separate implementation PRs. Keep Mac jobs and Linux jobs out until their telemetry
