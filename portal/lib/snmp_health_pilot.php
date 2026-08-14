@@ -137,14 +137,15 @@ function snmp_health_pilot_spec_sanitize($raw, bool $requireDuration=false): ?ar
 }
 
 /**
- * Locate literal booleans inside the one top-level network_snmp array without evaluating source.
+ * Locate literal booleans inside the one direct network_snmp member of the returned root array.
  * Returned offsets allow the caller to change only the polling token and preserve every other byte.
  * @return array<string,array{value:bool,start:int,length:int}>|null
  */
 function snmp_health_pilot_config_literals(string $source): ?array
 {
     if ($source==='' || strlen($source)>2*1024*1024) return null;
-    $raw=token_get_all($source); $tokens=[]; $offset=0;
+    try{$raw=token_get_all($source,TOKEN_PARSE);}catch(ParseError$ignored){return null;}
+    $tokens=[]; $offset=0;
     foreach ($raw as $token) {
         $text=is_array($token)?$token[1]:$token;
         $tokens[]=['id'=>is_array($token)?$token[0]:null,'text'=>$text,'start'=>$offset];
@@ -154,32 +155,100 @@ function snmp_health_pilot_config_literals(string $source): ?array
     $next=static function(int $i)use($tokens,$skip):?int{
         for($j=$i+1;$j<count($tokens);$j++)if(!$skip($tokens[$j]))return$j; return null;
     };
-    $blocks=[];
-    foreach($tokens as$i=>$token){
-        if($token['id']!==T_CONSTANT_ENCAPSED_STRING)continue;
-        $literal=$token['text'];
-        if(strlen($literal)<2||substr($literal,1,-1)!=='network_snmp')continue;
-        $arrow=$next($i);$open=$arrow===null?null:$next($arrow);
-        if($arrow===null||$open===null||$tokens[$arrow]['id']!==T_DOUBLE_ARROW||$tokens[$open]['text']!=='[')continue;
-        $depth=0;$close=null;
-        for($j=$open;$j<count($tokens);$j++){
-            if($tokens[$j]['text']==='[')$depth++;
-            elseif($tokens[$j]['text']===']'&&--$depth===0){$close=$j;break;}
+    $significant=static function(int$start,int$end)use($tokens,$skip):array{
+        $out=[];for($i=$start;$i<=$end;$i++)if(!$skip($tokens[$i]))$out[]=$i;return$out;
+    };
+    $literalKey=static function(int$i)use($tokens):?string{
+        if(($tokens[$i]['id']??null)!==T_CONSTANT_ENCAPSED_STRING)return null;
+        $text=$tokens[$i]['text'];$quote=$text[0]??'';
+        if(strlen($text)<2||!in_array($quote,["'",'"'],true)||substr($text,-1)!==$quote
+            ||str_contains(substr($text,1,-1),'\\'))return null;
+        return substr($text,1,-1);
+    };
+    $pairs=['['=>']','('=>')','{'=>'}'];$closers=[']'=>true,')'=>true,'}'=>true];
+    $opener=static function(array$token)use($pairs):?string{
+        if($token['id']===null&&isset($pairs[$token['text']]))return$pairs[$token['text']];
+        if(in_array($token['id'],[T_CURLY_OPEN,T_DOLLAR_OPEN_CURLY_BRACES],true))return'}';
+        if(defined('T_ATTRIBUTE')&&$token['id']===T_ATTRIBUTE)return']';
+        return null;
+    };
+    $container=static function(int$start)use($tokens,$next,$opener,$closers):?array{
+        $open=$start;
+        if(($tokens[$start]['id']??null)===T_ARRAY){
+            $open=$next($start);if($open===null||$tokens[$open]['id']!==null||$tokens[$open]['text']!=='(')return null;
+        }elseif($tokens[$start]['id']!==null||$tokens[$start]['text']!=='[')return null;
+        $stack=[];$close=null;
+        for($i=$open;$i<count($tokens);$i++){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
+                if($stack===[]||array_pop($stack)!==$text)return null;
+                if($stack===[]){$close=$i;break;}
+            }
         }
-        if($close!==null)$blocks[]=[$open,$close];
+        return$close===null?null:['start'=>$start,'open'=>$open,'close'=>$close];
+    };
+    $members=static function(int$open,int$close)use($tokens,$opener,$closers):?array{
+        $ranges=[];$start=$open+1;$stack=[];
+        for($i=$start;$i<$close;$i++){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
+                if($stack===[]||array_pop($stack)!==$text)return null;continue;
+            }
+            if($token['id']===null&&$text===','&&$stack===[]){$ranges[]=[$start,$i-1];$start=$i+1;}
+        }
+        if($stack!==[])return null;$ranges[]=[$start,$close-1];return$ranges;
+    };
+    $member=static function(array$range)use($tokens,$significant,$literalKey,$opener,$closers):?array{
+        [$start,$end]=$range;$indices=$significant($start,$end);if($indices===[])return[];
+        $stack=[];$arrow=null;
+        foreach($indices as$i){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
+                if($stack===[]||array_pop($stack)!==$text)return null;continue;
+            }
+            if($token['id']===T_ELLIPSIS&&$stack===[])return null;
+            if($token['id']===T_DOUBLE_ARROW&&$stack===[]){$arrow=$i;break;}
+        }
+        if($arrow===null)return null;$keyTokens=$significant($start,$arrow-1);
+        $valueTokens=$significant($arrow+1,$end);
+        if(count($keyTokens)!==1||$valueTokens===[])return null;
+        $key=$literalKey($keyTokens[0]);if($key===null)return null;
+        return['key'=>$key,'value_start'=>$valueTokens[0],'value_end'=>$valueTokens[count($valueTokens)-1],
+            'value_tokens'=>$valueTokens];
+    };
+
+    $stack=[];$returns=[];
+    foreach($tokens as$i=>$token){
+        $text=$token['text'];$expected=$opener($token);
+        if($token['id']===T_RETURN&&$stack===[])$returns[]=$i;
+        if($expected!==null){$stack[]=$expected;continue;}
+        if($token['id']===null&&isset($closers[$text])){
+            if($stack===[]||array_pop($stack)!==$text)return null;
+        }
     }
-    if(count($blocks)!==1)return null;
-    [$open,$close]=$blocks[0];$found=[];$depth=1;
-    for($i=$open+1;$i<$close;$i++){
-        if($tokens[$i]['text']==='['){$depth++;continue;}
-        if($tokens[$i]['text']===']'){$depth--;continue;}
-        if($depth!==1||$tokens[$i]['id']!==T_CONSTANT_ENCAPSED_STRING)continue;
-        $literal=$tokens[$i]['text'];$key=substr($literal,1,-1);
+    if($stack!==[]||count($returns)!==1)return null;
+    $rootStart=$next($returns[0]);if($rootStart===null)return null;$root=$container($rootStart);
+    if($root===null)return null;$rootEnd=$next($root['close']);
+    if($rootEnd===null||$tokens[$rootEnd]['id']!==null||$tokens[$rootEnd]['text']!==';')return null;
+    $rootMembers=$members($root['open'],$root['close']);if($rootMembers===null)return null;
+    $network=null;
+    foreach($rootMembers as$range){
+        $part=$member($range);if($part===null)return null;if($part===[])continue;
+        if($part['key']!=='network_snmp')continue;
+        if($network!==null)return null;$value=$container($part['value_start']);
+        if($value===null||$value['close']!==$part['value_end'])return null;$network=$value;
+    }
+    if($network===null)return null;$networkMembers=$members($network['open'],$network['close']);
+    if($networkMembers===null)return null;$found=[];
+    foreach($networkMembers as$range){
+        $part=$member($range);if($part===null)return null;if($part===[])continue;$key=$part['key'];
         if(!in_array($key,['discovery_enabled','polling_enabled','allow_v2c'],true))continue;
-        $arrow=$next($i);$value=$arrow===null?null:$next($arrow);
-        if($arrow===null||$value===null||$value>=$close||$tokens[$arrow]['id']!==T_DOUBLE_ARROW)return null;
+        if(isset($found[$key])||count($part['value_tokens'])!==1)return null;$value=$part['value_tokens'][0];
         $word=strtolower($tokens[$value]['text']);
-        if(!in_array($word,['true','false'],true)||isset($found[$key]))return null;
+        if($tokens[$value]['id']!==T_STRING||!in_array($word,['true','false'],true))return null;
         $found[$key]=['value'=>$word==='true','start'=>$tokens[$value]['start'],'length'=>strlen($tokens[$value]['text'])];
     }
     return count($found)===3?$found:null;

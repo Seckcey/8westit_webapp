@@ -38,6 +38,93 @@ $config="<?php\nreturn [\n 'unchanged'=>'VALUE',\n 'network_snmp'=>[\n  'discove
 $on=snmp_health_pilot_config_transition($config,false,true);$off=is_string($on)?snmp_health_pilot_config_transition($on,true,false):null;
 snmp_pilot_t('config transition changes one literal and round-trips every other byte',
  is_string($on)&&$off===$config&&substr_count($on,'polling_enabled')===1&&strlen($config)-strlen($on)===1);
+$legacyConfig="<?php\nreturn array(\n 'unchanged'=>'VALUE',\n 'network_snmp'=>array(\n  'discovery_enabled'=>false,\n  'polling_enabled'   => false, // only this token changes\n  'allow_v2c'=>false,\n  'nested'=>array('polling_enabled'=>true),\n  'short_nested'=>['allow_v2c'=>true],\n  'credential_master_key_b64'=>'not-touched',\n ),\n);\n";
+$legacyOn=snmp_health_pilot_config_transition($legacyConfig,false,true);
+$legacyOff=is_string($legacyOn)?snmp_health_pilot_config_transition($legacyOn,true,false):null;
+snmp_pilot_t('legacy array syntax changes only the direct polling literal and round-trips exactly',
+ is_string($legacyOn)&&$legacyOff===$legacyConfig
+ &&$legacyOn===str_replace("'polling_enabled'   => false","'polling_enabled'   => true",$legacyConfig)
+ &&str_contains($legacyOn,"'short_nested'=>['allow_v2c'=>true]"));
+snmp_pilot_t('legacy array syntax still refuses duplicate direct gates and malformed nesting',
+ snmp_health_pilot_config_transition(str_replace("'allow_v2c'=>false,","'allow_v2c'=>false,'allow_v2c'=>false,",$legacyConfig),false,true)===null
+ &&snmp_health_pilot_config_transition(str_replace("'nested'=>array('polling_enabled'=>true),","'nested'=>array('polling_enabled'=>true],",$legacyConfig),false,true)===null);
+snmp_pilot_t('long-array parsing tolerates trivia and ignores nested calls and parenthesized values',
+ ($triviaOn=snmp_health_pilot_config_transition(str_replace("'network_snmp'=>array(","'network_snmp'=>array /* trivia */ (",$legacyConfig),false,true))!==null
+ &&str_contains($triviaOn,"'polling_enabled'   => true")
+ &&snmp_health_pilot_config_transition(str_replace("'nested'=>array('polling_enabled'=>true),","'nested'=>wrapper(array('polling_enabled'=>true)),",$legacyConfig),false,true)!==null);
+snmp_pilot_t('mixed duplicate blocks and non-literal gate values remain refused',
+ snmp_health_pilot_config_transition($config.$legacyConfig,false,true)===null
+ &&snmp_health_pilot_config_transition(str_replace("'polling_enabled'   => false","'polling_enabled'   => getenv('POLLING')",$legacyConfig),false,true)===null
+ &&snmp_health_pilot_config_transition(str_replace("'polling_enabled'   => false","'polling_enabled'   => 0",$legacyConfig),false,true)===null);
+$unsafeGateValues=['false || true','false && strlen("x")','false ? true : false','false ?? true','(false)',
+ '$flag','0','"false"','null','getenv("POLLING")'];$unsafeGateValuesRefused=true;
+foreach($unsafeGateValues as$unsafeValue)$unsafeGateValuesRefused=$unsafeGateValuesRefused
+ &&snmp_health_pilot_config_transition(str_replace("'polling_enabled'   => false","'polling_enabled'   => ".$unsafeValue,$legacyConfig),false,true)===null;
+snmp_pilot_t('gate values must be one literal boolean token with no expression tail',$unsafeGateValuesRefused);
+$mixedLongShort="<?php\nreturn array('network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false]);\n";
+$mixedShortLong="<?php\nreturn ['network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false)];\n";
+$mixedLongShortOn=snmp_health_pilot_config_transition($mixedLongShort,false,true);
+$mixedShortLongOn=snmp_health_pilot_config_transition($mixedShortLong,false,true);
+snmp_pilot_t('root and network arrays may independently use either PHP array syntax',
+ is_string($mixedLongShortOn)&&snmp_health_pilot_config_transition($mixedLongShortOn,true,false)===$mixedLongShort
+ &&is_string($mixedShortLongOn)&&snmp_health_pilot_config_transition($mixedShortLongOn,true,false)===$mixedShortLong);
+$duplicateMixed="<?php return ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false],"
+ ."'network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false)];";
+$unpackedRoot="<?php return [...['network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false)]];";
+$unpackedNetwork="<?php return array('network_snmp'=>array(...array('polling_enabled'=>true),"
+ ."'discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false));";
+$computedRoot="<?php return array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false),"
+ ."('network_'.'snmp')=>array('discovery_enabled'=>true,'polling_enabled'=>true,'allow_v2c'=>true));";
+$computedGate="<?php return array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,"
+ ."('polling_'.'enabled')=>true,'allow_v2c'=>false));";
+$escapedAlias='<?php return array(\'network_snmp\'=>array(\'discovery_enabled\'=>false,\'polling_enabled\'=>false,"polling_\\x65nabled"=>true,\'allow_v2c\'=>false));';
+snmp_pilot_t('duplicate, computed, escaped and unpacked keys cannot override the exact gate block',
+ snmp_health_pilot_config_transition($duplicateMixed,false,true)===null
+ &&snmp_health_pilot_config_transition($unpackedRoot,false,true)===null
+ &&snmp_health_pilot_config_transition($unpackedNetwork,false,true)===null
+ &&snmp_health_pilot_config_transition($computedRoot,false,true)===null
+ &&snmp_health_pilot_config_transition($computedGate,false,true)===null
+ &&snmp_health_pilot_config_transition($escapedAlias,false,true)===null);
+$nestedOnly="<?php return ['decoy'=>['network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false]]];";
+$missingDirect=str_replace("  'allow_v2c'=>false,\n",'',$legacyConfig);
+$expressionBlock=str_replace("),\n);",") + array('polling_enabled'=>true),\n);",$legacyConfig);
+$rootExpression="<?php return array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false))"
+ ." + array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>true,'allow_v2c'=>false));";
+$rootConditional="<?php return array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false))"
+ ." == array() ? array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false))"
+ ." : array('network_snmp'=>array('discovery_enabled'=>true,'polling_enabled'=>true,'allow_v2c'=>true));";
+snmp_pilot_t('only one exact direct returned network block is accepted',
+ snmp_health_pilot_config_transition($nestedOnly,false,true)===null
+ &&snmp_health_pilot_config_transition($missingDirect,false,true)===null
+ &&snmp_health_pilot_config_transition($expressionBlock,false,true)===null
+ &&snmp_health_pilot_config_transition($rootExpression,false,true)===null
+ &&snmp_health_pilot_config_transition($rootConditional,false,true)===null
+ &&snmp_health_pilot_config_kill_polling(str_replace("'polling_enabled'=>false","'polling_enabled'=>true",$rootConditional))===null);
+$interpolatedBracketSpoof=<<<'PHP'
+<?php
+$name='fixture';
+return ['network_snmp'=>[
+ 'discovery_enabled'=>false,
+ 'polling_enabled'=>false,
+ 'open'=>"{$name}[",
+ 'polling_enabled'=>true,
+ 'close'=>"{$name}]",
+ 'allow_v2c'=>false,
+]];
+PHP;
+snmp_pilot_t('interpolated bracket text cannot hide a duplicate direct polling gate',
+ snmp_health_pilot_config_transition($interpolatedBracketSpoof,false,true)===null
+ &&snmp_health_pilot_config_kill_polling($interpolatedBracketSpoof)===null);
+$crlfMultibyte=str_replace("\n","\r\n",str_replace("'unchanged'=>'VALUE'","'unchanged'=>'Mañana'",$legacyConfig));
+$crlfOn=snmp_health_pilot_config_transition($crlfMultibyte,false,true);
+snmp_pilot_t('byte offsets remain exact across CRLF and multibyte text',
+ is_string($crlfOn)&&snmp_health_pilot_config_transition($crlfOn,true,false)===$crlfMultibyte);
+$legacyDrifted=str_replace(["'discovery_enabled'=>false","'allow_v2c'=>false","'polling_enabled'   => false"],
+ ["'discovery_enabled'=>true","'allow_v2c'=>true","'polling_enabled'   => true"],$legacyConfig);
+$legacyKilled=snmp_health_pilot_config_kill_polling($legacyDrifted);
+snmp_pilot_t('emergency kill preserves a legacy config except for its direct polling token',
+ is_string($legacyKilled)
+ &&$legacyKilled===str_replace("'polling_enabled'   => true","'polling_enabled'   => false",$legacyDrifted));
 snmp_pilot_t('config transition refuses discovery, v2c, wrong state and duplicate blocks',
  snmp_health_pilot_config_transition(str_replace("'discovery_enabled'=>false","'discovery_enabled'=>true",$config),false,true)===null
  &&snmp_health_pilot_config_transition(str_replace("'allow_v2c'=>false","'allow_v2c'=>true",$config),false,true)===null
