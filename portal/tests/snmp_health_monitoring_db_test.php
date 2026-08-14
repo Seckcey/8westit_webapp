@@ -190,7 +190,7 @@ try {
     foreach ([
         'bootstrap.php', 'snmp_foundation.php', 'tenancy.php', 'capabilities.php',
         'snmp_collector_contract.php', 'snmp_polling.php', 'snmp_health_monitoring.php',
-        'snmp_health_assignment.php',
+        'snmp_health_pilot_stop.php', 'snmp_health_pilot.php', 'snmp_health_assignment.php',
     ] as $file) {
         if (!@copy($portal . '/lib/' . $file, $fixtureRoot . '/portal/lib/' . $file)) {
             throw new RuntimeException("SNMP health fixture copy failed: $file");
@@ -209,6 +209,7 @@ try {
     $discoveryOnly = $baseSettings + ['discovery_enabled'=>true, 'polling_enabled'=>false];
     $bothOff = $baseSettings + ['discovery_enabled'=>false, 'polling_enabled'=>false];
     $bothOn = $baseSettings + ['discovery_enabled'=>true, 'polling_enabled'=>true];
+    $v2cDrift = array_replace($pollOnly, ['allow_v2c'=>true]);
     $config = [
         'db' => ['host'=>$host, 'port'=>$port, 'name'=>$schema, 'user'=>$user, 'pass'=>$pass, 'charset'=>'utf8mb4'],
         'network_snmp' => $bothOff,
@@ -218,17 +219,30 @@ try {
         "<?php\nreturn " . var_export($config, true) . ";\n"
     ) === false) throw new RuntimeException('SNMP health fixture config failed');
     require_once $fixtureRoot . '/portal/lib/snmp_health_assignment.php';
+    $clock = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('+10 seconds');
+    $pilotStarted=$clock->modify('-1 hour');$pilotExpires=$pilotStarted->modify('+24 hours');
+    $pilotState=['kind'=>MP_SNMP_HEALTH_PILOT_KIND,'status'=>'active','tenant_id'=>1,'client_id'=>11,'agent_id'=>102,
+        'duration_hours'=>24,'started_at'=>$pilotStarted->format('Y-m-d\TH:i:s\Z'),
+        'expires_at'=>$pilotExpires->format('Y-m-d\TH:i:s\Z'),'targets'=>[
+            ['profile_id'=>100,'collector_id'=>2,'device_id'=>1001,'ip'=>'192.168.0.51','credential_id'=>10,
+                'protocol_version'=>'v3','security_level'=>'auth_priv','auth_protocol'=>'sha256','privacy_protocol'=>'aes128',
+                'polling_interval_sec'=>30],
+            ['profile_id'=>101,'collector_id'=>4,'device_id'=>1002,'ip'=>'192.168.0.145','credential_id'=>10,
+                'protocol_version'=>'v3','security_level'=>'auth_priv','auth_protocol'=>'sha256','privacy_protocol'=>'aes128',
+                'polling_interval_sec'=>30],
+        ]];
     snmp_health_db_t('full schema plus the polling gate and key make health runtime ready',
-        snmp_health_runtime_ready($pollOnly,$pdo)
-        &&!snmp_health_runtime_ready(array_replace($pollOnly,['credential_master_key_b64'=>'']),$pdo)
-        &&!snmp_health_runtime_ready($discoveryOnly,$pdo));
+        snmp_health_runtime_ready($pollOnly,$pdo,$pilotState,$clock)
+        &&!snmp_health_runtime_ready(array_replace($pollOnly,['credential_master_key_b64'=>'']),$pdo,$pilotState,$clock)
+        &&!snmp_health_runtime_ready($discoveryOnly,$pdo,$pilotState,$clock)
+        &&!snmp_health_runtime_ready($bothOn,$pdo,$pilotState,$clock)
+        &&!snmp_health_runtime_ready($v2cDrift,$pdo,$pilotState,$clock));
 
     $pdo->exec("INSERT INTO tenants(id,status) VALUES(1,'active'),(2,'active')");
     $pdo->exec('INSERT INTO users(id,tenant_id) VALUES(1,1),(2,2)');
     $pdo->exec('INSERT INTO clients(id,tenant_id) VALUES(11,1),(21,2)');
     $pdo->exec('INSERT INTO sites(id,client_id) VALUES(111,11),(211,21)');
 
-    $clock = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('+10 seconds');
     $seenAt = snmp_collector_db_time($clock);
     $agents = $pdo->prepare("INSERT INTO agents
         (id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)
@@ -261,12 +275,16 @@ try {
         (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,
          discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
         VALUES
-        (100,1,11,111,10,'tenant-one-profile',JSON_ARRAY('192.168.0.0/24'),'v3_only',360,30,256,1),
+        (100,1,11,111,10,'tenant-one-profile',JSON_ARRAY('192.168.0.51/32'),'v3_only',360,30,1,1),
+        (101,1,11,111,10,'tenant-one-profile-two',JSON_ARRAY('192.168.0.145/32'),'v3_only',360,30,1,1),
+        (102,1,11,111,10,'tenant-one-noise',JSON_ARRAY('192.168.0.0/24'),'v3_only',360,30,256,1),
         (200,2,21,211,20,'tenant-two-profile',JSON_ARRAY('192.168.0.0/24'),'v3_only',360,30,256,1)");
     $pdo->exec("INSERT INTO network_collectors
         (tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled) VALUES
-        (1,100,101,'primary',1,1),
+        (1,100,101,'primary',1,0),
         (1,100,102,'standby',2,1),
+        (1,101,101,'primary',1,0),
+        (1,101,102,'standby',2,1),
         (2,200,201,'primary',1,1)");
 
     $device = $pdo->prepare("INSERT INTO network_devices
@@ -274,12 +292,12 @@ try {
          sys_name,device_status)
         VALUES(?,?,?,?,?,?,'provisional_ip',?,?)");
     $device->execute([1001,1,11,111,100,str_repeat('1',64),'ap-one','discovered']);
-    $device->execute([1002,1,11,111,100,str_repeat('2',64),'ap-two','discovered']);
-    $device->execute([1003,1,11,111,100,str_repeat('3',64),'public-fixture','discovered']);
+    $device->execute([1002,1,11,111,101,str_repeat('2',64),'ap-two','discovered']);
+    $device->execute([1003,1,11,111,102,str_repeat('3',64),'public-fixture','discovered']);
     $device->execute([1004,1,11,111,100,str_repeat('4',64),'retired-fixture','retired']);
     $device->execute([2001,2,21,211,200,str_repeat('5',64),'foreign-ap','discovered']);
-    $device->execute([1005,1,11,111,100,str_repeat('6',64),'duplicate-ip-a','discovered']);
-    $device->execute([1006,1,11,111,100,str_repeat('7',64),'duplicate-ip-b','discovered']);
+    $device->execute([1005,1,11,111,102,str_repeat('6',64),'duplicate-ip-a','discovered']);
+    $device->execute([1006,1,11,111,102,str_repeat('7',64),'duplicate-ip-b','discovered']);
     $address = $pdo->prepare("INSERT INTO network_device_addresses
         (tenant_id,device_id,ip_address,prefix_length,is_primary) VALUES(?,?,?,?,?)");
     $address->execute([1,1001,'192.168.0.51',32,1]);
@@ -296,26 +314,35 @@ try {
     snmp_health_db_t('discovery claim stays disabled when only health polling is enabled',
         snmp_collector_claim($pdo, 102, $clock, $pollOnly)['status'] === 'disabled');
     snmp_health_db_t('health claim stays disabled when only discovery is enabled',
-        snmp_health_claim($pdo, 102, $clock, $discoveryOnly)['status'] === 'disabled');
+        snmp_health_claim($pdo, 102, $clock, $discoveryOnly,$pilotState)['status'] === 'disabled');
+    snmp_health_db_t('health claim fails closed when discovery or SNMPv2c drifts on',
+        snmp_health_claim($pdo, 102, $clock, $bothOn,$pilotState)['status'] === 'disabled'
+        && snmp_health_claim($pdo, 102, $clock, $v2cDrift,$pilotState)['status'] === 'disabled');
     snmp_health_db_t('the old discovery primary is not accepted as a health collector',
-        snmp_health_claim($pdo, 101, $clock, $pollOnly)['status'] === 'unsupported');
+        snmp_health_claim($pdo, 101, $clock, $pollOnly,$pilotState)['status'] === 'unsupported');
 
     $tenantTwoTargets = snmp_health_due_targets($pdo, 2, 21, 200, $clock);
     snmp_health_db_t('due-device lookup stays inside its explicit tenant',
         $tenantTwoTargets === [['device_id'=>2001,'ip'=>'192.168.0.145']]);
-    snmp_health_db_t('ambiguous duplicate primary IPs are skipped without blocking other due devices',
-        snmp_health_due_targets($pdo,1,11,100,$clock) === [
-            ['device_id'=>1001,'ip'=>'192.168.0.51'],
-            ['device_id'=>1002,'ip'=>'192.168.0.145'],
-        ]);
+    snmp_health_db_t('public and ambiguous duplicate addresses are skipped without blocking exact pilot devices',
+        snmp_health_due_targets($pdo,1,11,100,$clock) === [['device_id'=>1001,'ip'=>'192.168.0.51']]
+        && snmp_health_due_targets($pdo,1,11,101,$clock) === [['device_id'=>1002,'ip'=>'192.168.0.145']]
+        && snmp_health_due_targets($pdo,1,11,102,$clock) === []);
 
-    $firstClaim = snmp_health_claim($pdo, 102, $clock, $pollOnly);
+    $singlePilotState=array_replace($pilotState,['targets'=>[$pilotState['targets'][0]]]);
+    $pdo->exec('UPDATE network_scan_profiles SET polling_interval_sec=31 WHERE tenant_id=1 AND id=100');
+    $intervalDriftClaim=snmp_health_claim($pdo,102,$clock,$pollOnly,$singlePilotState);
+    $pdo->exec('UPDATE network_scan_profiles SET polling_interval_sec=30 WHERE tenant_id=1 AND id=100');
+    $pdo->exec("UPDATE network_credentials SET auth_protocol='sha1' WHERE tenant_id=1 AND id=10");
+    $securityDriftClaim=snmp_health_claim($pdo,102,$clock,$pollOnly,$pilotState);
+    $pdo->exec("UPDATE network_credentials SET auth_protocol='sha256' WHERE tenant_id=1 AND id=10");
+    snmp_health_db_t('claim refuses polling cadence or credential-security drift from the persistent contract',
+        ($intervalDriftClaim['status']??'')==='no_assignment'&&($securityDriftClaim['status']??'')==='no_assignment');
+
+    $firstClaim = snmp_health_claim($pdo, 102, $clock, $pollOnly,$pilotState);
     $firstLease = $firstClaim['lease'] ?? [];
-    $expectedTargets = [
-        ['device_id'=>1001,'ip'=>'192.168.0.51'],
-        ['device_id'=>1002,'ip'=>'192.168.0.145'],
-    ];
-    snmp_health_db_t('health-capable standby wins when the configured primary is too old',
+    $expectedTargets = [['device_id'=>1001,'ip'=>'192.168.0.51']];
+    snmp_health_db_t('the exact enabled pilot collector receives the assignment',
         ($firstClaim['status'] ?? '') === 'assigned'
         && ($firstLease['collector_role'] ?? '') === 'standby'
         && ($firstLease['operation'] ?? '') === 'health_poll');
@@ -324,22 +351,34 @@ try {
         && !in_array('192.168.0.0/24', array_column($firstLease['targets'] ?? [], 'ip'), true));
 
     $bearer = str_repeat('B', 43);
+    $pdo->exec("UPDATE agents SET agent_version='1.18.1' WHERE tenant_id=1 AND id=102");
+    snmp_health_db_t('materialization requires the exact pilot canary version',
+        snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
+            $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['pollOnly'],$GLOBALS['pilotState']
+        ))
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 0);
+    $pdo->exec("UPDATE agents SET agent_version='1.18.0' WHERE tenant_id=1 AND id=102");
+    snmp_health_db_t('materialization refuses SNMPv2c gate drift before decrypting a credential',
+        snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
+            $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['v2cDrift'],$GLOBALS['pilotState']
+        ))
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 0);
     $pdo->exec("UPDATE network_collectors SET is_enabled=0
         WHERE tenant_id=1 AND profile_id=100 AND agent_id=102");
     snmp_health_db_t('a collector disabled after claim cannot receive the credential or create a run',
         snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
-            $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['pollOnly']
+            $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['pollOnly'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 0);
     $pdo->exec("UPDATE network_collectors SET is_enabled=1
         WHERE tenant_id=1 AND profile_id=100 AND agent_id=102");
-    $firstMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $firstLease, $pollOnly);
-    $firstRetry = snmp_health_materialize_assignment($pdo, 102, $bearer, $firstLease, $pollOnly);
+    $firstMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $firstLease, $pollOnly,$pilotState);
+    $firstRetry = snmp_health_materialize_assignment($pdo, 102, $bearer, $firstLease, $pollOnly,$pilotState);
     snmp_health_db_t('materialization retry reuses the exact generation and run',
         (int)$firstMaterial['run_id'] > 0
         && (int)$firstRetry['run_id'] === (int)$firstMaterial['run_id']
         && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 1
-        && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_run_targets WHERE tenant_id=1')->fetchColumn() === 2);
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_run_targets WHERE tenant_id=1')->fetchColumn() === 1);
     $opened = snmp_polling_envelope_open(
         $firstMaterial['credential'] ?? [], $bearer, 100, (int)$firstLease['generation']
     );
@@ -352,7 +391,7 @@ try {
     $changedLease['targets'][0]['ip'] = '192.168.0.99';
     snmp_health_db_t('materialization rejects a caller-mutated exact target without adding a run',
         snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
-            $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['changedLease'], $GLOBALS['pollOnly']
+            $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['changedLease'], $GLOBALS['pollOnly'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 1);
 
@@ -402,70 +441,87 @@ try {
         ]);
 
     $reportClock = $clock->modify('+20 seconds');
-    $claim = snmp_health_claim($pdo, 102, $reportClock, $pollOnly);
+    $claim = snmp_health_claim($pdo, 102, $reportClock, $pollOnly,$pilotState);
     $lease = $claim['lease'] ?? [];
-    $material = snmp_health_materialize_assignment($pdo, 102, $bearer, $lease, $pollOnly);
+    $material = snmp_health_materialize_assignment($pdo, 102, $bearer, $lease, $pollOnly,$pilotState);
     $successResults = snmp_health_db_success_results($material['targets'] ?? []);
     $successReport = snmp_health_db_report($material, $lease, $successResults);
 
-    $disabledIngest = snmp_health_ingest_report($pdo, 102, $successReport, $discoveryOnly, $reportClock);
-    snmp_health_db_t('health ingestion is independently inert while polling is disabled',
+    $disabledIngest = snmp_health_ingest_report($pdo, 102, $successReport, $discoveryOnly, $reportClock,$pilotState);
+    $driftedDiscoveryIngest = snmp_health_ingest_report($pdo, 102, $successReport, $bothOn, $reportClock,$pilotState);
+    $driftedV2cIngest = snmp_health_ingest_report($pdo, 102, $successReport, $v2cDrift, $reportClock,$pilotState);
+    snmp_health_db_t('health ingestion is inert unless every pilot gate is exact',
         $disabledIngest === ['status'=>'disabled','targets'=>0]
+        && $driftedDiscoveryIngest === ['status'=>'disabled','targets'=>0]
+        && $driftedV2cIngest === ['status'=>'disabled','targets'=>0]
         && (int)$pdo->query("SELECT COUNT(*) FROM network_poll_run_targets
             WHERE tenant_id=1 AND target_status<>'pending'")->fetchColumn() === 0);
+    $closedPilot=array_replace($pilotState,['status'=>'closed']);
+    snmp_health_db_t('health ingestion requires the live exact pilot window',
+        snmp_health_db_throws(static fn() => snmp_health_ingest_report(
+            $GLOBALS['pdo'],102,$GLOBALS['successReport'],$GLOBALS['pollOnly'],$GLOBALS['reportClock'],$GLOBALS['closedPilot']
+        ))
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn()===0);
     snmp_health_db_t('foreign tenant agent cannot submit another tenant health lease',
         snmp_health_db_throws(static fn() => snmp_health_ingest_report(
-            $GLOBALS['pdo'], 201, $GLOBALS['successReport'], $GLOBALS['pollOnly'], $GLOBALS['reportClock']
+            $GLOBALS['pdo'], 201, $GLOBALS['successReport'], $GLOBALS['pollOnly'], $GLOBALS['reportClock'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn() === 0);
 
     $forgedTarget = $successReport;
-    $forgedTarget['results'][1]['device_id'] = 2001;
+    $forgedTarget['results'][0]['device_id'] = 2001;
     snmp_health_db_t('foreign device id is rejected even when its address text matches',
         snmp_health_db_throws(static fn() => snmp_health_ingest_report(
-            $GLOBALS['pdo'], 102, $GLOBALS['forgedTarget'], $GLOBALS['pollOnly'], $GLOBALS['reportClock']
+            $GLOBALS['pdo'], 102, $GLOBALS['forgedTarget'], $GLOBALS['pollOnly'], $GLOBALS['reportClock'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn() === 0);
     $forgedIp = $successReport;
     $forgedIp['results'][0]['ip'] = '192.168.0.99';
     snmp_health_db_t('unassigned private address is rejected with the run still untouched',
         snmp_health_db_throws(static fn() => snmp_health_ingest_report(
-            $GLOBALS['pdo'], 102, $GLOBALS['forgedIp'], $GLOBALS['pollOnly'], $GLOBALS['reportClock']
+            $GLOBALS['pdo'], 102, $GLOBALS['forgedIp'], $GLOBALS['pollOnly'], $GLOBALS['reportClock'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query("SELECT COUNT(*) FROM network_poll_run_targets
             WHERE tenant_id=1 AND target_status<>'pending'")->fetchColumn() === 0);
 
-    $stored = snmp_health_ingest_report($pdo, 102, $successReport, $pollOnly, $reportClock);
+    $pdo->exec("UPDATE agents SET agent_version='1.18.1' WHERE tenant_id=1 AND id=102");
+    snmp_health_db_t('report ingestion requires the exact pilot canary version',
+        snmp_health_db_throws(static fn() => snmp_health_ingest_report(
+            $GLOBALS['pdo'], 102, $GLOBALS['successReport'], $GLOBALS['pollOnly'], $GLOBALS['reportClock'],$GLOBALS['pilotState']
+        ))
+        && $pdo->query('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id='.(int)$material['run_id'])->fetchColumn()==='running'
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn()===0);
+    $pdo->exec("UPDATE agents SET agent_version='1.18.0' WHERE tenant_id=1 AND id=102");
+    $stored = snmp_health_ingest_report($pdo, 102, $successReport, $pollOnly, $reportClock,$pilotState);
     $states = $pdo->query("SELECT device_id,current_status,consecutive_failures,last_failure_code,
             sys_uptime_ticks,response_ms FROM network_device_poll_state
         WHERE tenant_id=1 ORDER BY device_id")->fetchAll();
     $run = $pdo->query('SELECT run_status,targets_attempted,targets_reachable,targets_failed
         FROM network_poll_runs WHERE tenant_id=1 AND id=' . (int)$material['run_id'])->fetch();
     snmp_health_db_t('successful report stores exact run counters and reachable latest state',
-        $stored === ['status'=>'stored','targets'=>2]
-        && $run === ['run_status'=>'completed','targets_attempted'=>2,'targets_reachable'=>2,'targets_failed'=>0]
-        && count($states) === 2
+        $stored === ['status'=>'stored','targets'=>1]
+        && $run === ['run_status'=>'completed','targets_attempted'=>1,'targets_reachable'=>1,'targets_failed'=>0]
+        && count($states) === 1
         && $states[0]['current_status'] === 'reachable'
-        && $states[1]['current_status'] === 'reachable'
         && (int)$states[0]['consecutive_failures'] === 0);
     snmp_health_db_t('health success does not rewrite the separate discovery timestamp',
         (int)$pdo->query("SELECT COUNT(*) FROM network_devices
-            WHERE tenant_id=1 AND id IN (1001,1002) AND last_seen_at='2026-08-01 12:00:00'")->fetchColumn() === 2);
+            WHERE tenant_id=1 AND id=1001 AND last_seen_at='2026-08-01 12:00:00'")->fetchColumn() === 1);
     $metricKeys = $pdo->query("SELECT DISTINCT metric_key FROM network_device_metric_samples
         WHERE tenant_id=1")->fetchAll(PDO::FETCH_COLUMN);
     sort($metricKeys);
     snmp_health_db_t('successful report emits only the three closed metrics per assigned device',
-        (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn() === 6
+        (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn() === 3
         && $metricKeys === ['reachability','response_ms','sys_uptime_ticks']);
-    $replayed = snmp_health_ingest_report($pdo, 102, $successReport, $pollOnly, $reportClock);
+    $replayed = snmp_health_ingest_report($pdo, 102, $successReport, $pollOnly, $reportClock,$pilotState);
     snmp_health_db_t('exact terminal replay is idempotent and creates no duplicate samples',
-        $replayed === ['status'=>'already_reported','targets'=>2]
-        && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn() === 6);
+        $replayed === ['status'=>'already_reported','targets'=>1]
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn() === 3);
     $changedReplay = $successReport;
     $changedReplay['results'][0]['response_ms']++;
     snmp_health_db_t('changed terminal replay is rejected',
         snmp_health_db_throws(static fn() => snmp_health_ingest_report(
-            $GLOBALS['pdo'], 102, $GLOBALS['changedReplay'], $GLOBALS['pollOnly'], $GLOBALS['reportClock']
+            $GLOBALS['pdo'], 102, $GLOBALS['changedReplay'], $GLOBALS['pollOnly'], $GLOBALS['reportClock'],$GLOBALS['pilotState']
         )));
     snmp_collector_release($pdo, 102, (string)$lease['lease_token'], (int)$lease['generation']);
 
@@ -473,20 +529,20 @@ try {
     for ($miss = 1; $miss <= 3; $miss++) {
         $delay = $miss === 1 ? 31 : ($miss === 2 ? 61 : 121);
         $failureClock = $failureClock->modify("+$delay seconds");
-        $failureClaim = snmp_health_claim($pdo, 102, $failureClock, $pollOnly);
+        $failureClaim = snmp_health_claim($pdo, 102, $failureClock, $pollOnly,$pilotState);
         $failureLease = $failureClaim['lease'] ?? [];
-        $failureMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $failureLease, $pollOnly);
+        $failureMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $failureLease, $pollOnly,$pilotState);
         $failureReport = snmp_health_db_report(
             $failureMaterial,
             $failureLease,
             snmp_health_db_failure_results($failureMaterial['targets'] ?? [], 'timeout')
         );
-        $failureStored = snmp_health_ingest_report($pdo, 102, $failureReport, $pollOnly, $failureClock);
+        $failureStored = snmp_health_ingest_report($pdo, 102, $failureReport, $pollOnly, $failureClock,$pilotState);
         $failureState = $pdo->query("SELECT current_status,consecutive_failures,last_failure_code
             FROM network_device_poll_state WHERE tenant_id=1 AND device_id=1001")->fetch();
         $expectedStatus = $miss < 3 ? 'degraded' : 'unreachable';
         snmp_health_db_t("safe timeout miss $miss advances the bounded device state",
-            $failureStored === ['status'=>'stored','targets'=>2]
+            $failureStored === ['status'=>'stored','targets'=>1]
             && $failureState === [
                 'current_status'=>$expectedStatus,
                 'consecutive_failures'=>$miss,
@@ -498,30 +554,35 @@ try {
     }
     snmp_health_db_t('three misses mark devices unreachable without inventing failed metrics',
         (int)$pdo->query("SELECT COUNT(*) FROM network_devices
-            WHERE tenant_id=1 AND id IN (1001,1002) AND device_status='unreachable'")->fetchColumn() === 2
+            WHERE tenant_id=1 AND id=1001 AND device_status='unreachable'")->fetchColumn() === 1
         && (int)$pdo->query("SELECT COUNT(*) FROM network_device_metric_samples
-            WHERE tenant_id=1 AND metric_key IN ('sys_uptime_ticks','response_ms')")->fetchColumn() === 4);
+            WHERE tenant_id=1 AND metric_key IN ('sys_uptime_ticks','response_ms')")->fetchColumn() === 2);
 
     $raceClock = $failureClock->modify('+121 seconds');
-    $raceClaim = snmp_health_claim($pdo, 102, $raceClock, $pollOnly);
+    $raceClaim = snmp_health_claim($pdo, 102, $raceClock, $pollOnly,$pilotState);
     $raceLease = $raceClaim['lease'] ?? [];
-    $raceMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $raceLease, $pollOnly);
+    $raceMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $raceLease, $pollOnly,$pilotState);
     $pdo->exec("UPDATE network_devices SET device_status='retired' WHERE tenant_id=1 AND id=1001");
     $raceReport = snmp_health_db_report(
         $raceMaterial, $raceLease, snmp_health_db_success_results($raceMaterial['targets'] ?? [], 9000)
     );
-    snmp_health_ingest_report($pdo, 102, $raceReport, $pollOnly, $raceClock);
+    $raceRejected=snmp_health_db_throws(static fn()=>snmp_health_ingest_report(
+        $GLOBALS['pdo'],102,$GLOBALS['raceReport'],$GLOBALS['pollOnly'],$GLOBALS['raceClock'],$GLOBALS['pilotState']
+    ));
     $raceDevice = $pdo->query("SELECT device_status FROM network_devices
         WHERE tenant_id=1 AND id=1001")->fetchColumn();
     $raceState = $pdo->query("SELECT current_status,consecutive_failures FROM network_device_poll_state
         WHERE tenant_id=1 AND device_id=1001")->fetch();
-    snmp_health_db_t('device retired after assignment is never resurrected by a successful report',
-        $raceDevice === 'retired'
-        && $raceState === ['current_status'=>'reachable','consecutive_failures'=>0]);
+    $raceRun=$pdo->query('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id='.(int)$raceMaterial['run_id'])->fetchColumn();
+    snmp_health_db_t('report rejects a device mapping retired after assignment without changing stored health',
+        $raceRejected&&$raceDevice==='retired'&&$raceRun==='running'
+        &&$raceState===['current_status'=>'unreachable','consecutive_failures'=>3]);
     snmp_collector_release(
         $pdo, 102, (string)$raceLease['lease_token'], (int)$raceLease['generation']
     );
 
+    $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND profile_id=100');
+    $pdo->exec("UPDATE network_collectors SET is_enabled=1 WHERE tenant_id=1 AND profile_id=100 AND agent_id=101");
     $discoveryClock = $raceClock->modify('+10 seconds');
     $discoveryClaim = snmp_collector_claim($pdo, 101, $discoveryClock, $discoveryOnly);
     $discoveryLease = $discoveryClaim['lease'] ?? [];

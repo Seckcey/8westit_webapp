@@ -56,11 +56,26 @@ mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" \
 
 CONFIG_PHP="$MP_PORTAL_ROOT/config/config.php"
 
+# A deploy can replace the live SNMP pilot enforcement code. These fixed paths are derived from the
+# approved production roots and intentionally cannot be overridden by receiver input.
+MP_SNMP_HEALTH_PILOT_ROOT="$(mp_canon "$(dirname -- "$MP_PORTAL_ROOT")")"
+MP_SNMP_HEALTH_PILOT_WINDOW="$MP_SNMP_HEALTH_PILOT_ROOT/snmp-health-pilot-window.json"
+MP_SNMP_HEALTH_PILOT_STOP_MARKER="$MP_SNMP_HEALTH_PILOT_ROOT/snmp-health-pilot-stop-requested"
+MP_SNMP_HEALTH_PILOT_OPERATION_LOCK="$(mp_canon "$(dirname -- "$MP_BACKUP_ROOT")")/.snmp-health-pilot-operation.lock"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_WINDOW")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot window path resolves inside the application root; refusing"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_STOP_MARKER")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot stop-marker path resolves inside the application root; refusing"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot operation lock resolves inside the application root; refusing"
+
 # --- C1/C11: inspect + safely extract the archive (both modes) ------------------------------------
 STAGING="$(mktemp -d)"
 CLEANUP_DIRS=("$STAGING")     # the LOCK is NOT in here (C16: only its owner may remove it)
 LOCK_HELD=0
 LOCK_TOKEN=""
+PILOT_LOCK_HELD=0
+PILOT_LOCK_TOKEN=""
 DEPLOY_STARTED=0
 POST_STATE=0
 ABORTING=0
@@ -73,6 +88,7 @@ CUR_TMP=""
 cleanup() {
   set +e
   local d; for d in "${CLEANUP_DIRS[@]:-}"; do [[ -n "${d:-}" && -e "$d" ]] && rm -rf "$d" 2>/dev/null; done
+  [[ "${PILOT_LOCK_HELD:-0}" == "1" ]] && mp_lock_release "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$PILOT_LOCK_TOKEN"
   [[ "${LOCK_HELD:-0}" == "1" ]] && mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"
   return 0
 }
@@ -150,6 +166,41 @@ compare_baseline_to_live() {
 # --- C16: lock (ownership token) ------------------------------------------------------------------
 acquire_lock() { LOCK_TOKEN="$(mp_lock_acquire "$MP_LOCK_FILE")"; LOCK_HELD=1; }
 release_lock() { [[ "${LOCK_HELD:-0}" == "1" ]] && mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"; LOCK_HELD=0; return 0; }
+
+# Same mkdir+owner contract as the PHP pilot controller, but with modes fixed before any token bytes are
+# written. A foreign/stale directory is never removed or adopted.
+acquire_pilot_lock() {
+  local token
+  if ! (umask 077; mkdir "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>/dev/null); then
+    mp_die "SNMP health pilot operation lock is held; deploy refused"
+  fi
+  token="lock-$$-$(mp_nonce)"
+  if ! (umask 077; printf '%s\n' "$token" > "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner") \
+     || ! chmod 0700 "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" \
+     || ! chmod 0600 "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner"; then
+    rm -f "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner" 2>/dev/null || true
+    rmdir "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>/dev/null || true
+    mp_die "SNMP health pilot operation lock could not be secured; deploy refused"
+  fi
+  PILOT_LOCK_TOKEN="$token"
+  PILOT_LOCK_HELD=1
+}
+release_pilot_lock() {
+  [[ "${PILOT_LOCK_HELD:-0}" == "1" ]] \
+    && mp_lock_release "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$PILOT_LOCK_TOKEN"
+  PILOT_LOCK_HELD=0
+  return 0
+}
+refuse_active_pilot_under_lock() {
+  [[ "${PILOT_LOCK_HELD:-0}" == "1" ]] \
+    || mp_die "internal error: SNMP pilot guard requires the operation lock"
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" || -L "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" ]]; then
+    mp_die "deploy refused: SNMP health pilot stop is in progress; complete verified cleanup first"
+  fi
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_WINDOW" || -L "$MP_SNMP_HEALTH_PILOT_WINDOW" ]]; then
+    mp_die "deploy refused: SNMP health pilot window is present; stop the pilot and verify cleanup first"
+  fi
+}
 
 # config.php is never read or printed — only its sha256 is observed. The snapshot MUST happen while
 # this process owns the same server-side lock used by every approved config release. Taking it before
@@ -256,8 +307,11 @@ while IFS=$'\t' read -r path _sha _size _mode; do
   "$MP_PHP" -l "$FILES/$path" >/dev/null 2>&1 || mp_die "php -l failed for changed file: $path"
 done < "$CHANGED"
 
-# C3 step 2: acquire the exclusive lock BEFORE the state/baseline gate (race-free).
+# C3 step 2: acquire the deploy lock, then the shared pilot-operation lock, BEFORE the state/baseline
+# gate. Both stay held through finalization so pilot start/stop and code replacement cannot overlap.
 acquire_lock
+acquire_pilot_lock
+refuse_active_pilot_under_lock
 snapshot_config_under_lock
 
 # rollback / abort machinery (defined before the trap; used only once DEPLOY_STARTED=1) --------------
@@ -342,6 +396,7 @@ abort() { # [message]
     # The state was already advanced atomically; do NOT roll back into a mixed state.
     mp_err "Failure AFTER the state was advanced. The deploy likely applied; finalization checks did not complete."
     mp_err "MANUAL VERIFICATION REQUIRED. Backup preserved at: ${BACKUP_DIR:-<none>}"
+    release_pilot_lock
     release_lock
     (( rc == 0 )) && rc=1
     exit "$rc"
@@ -352,10 +407,12 @@ abort() { # [message]
       mp_err "ROLLBACK INCOMPLETE — the live portal may be in a mixed state."
       mp_err "Backup preserved at: ${BACKUP_DIR:-<none>}"
       mp_err "MANUAL RECOVERY: copy files from \$BACKUP_DIR/replaced and \$BACKUP_DIR/deleted back into $MP_PORTAL_ROOT, remove every path listed in \$BACKUP_DIR/created.list, delete any *.mp-tmp.* siblings, ensure the state file reads $CUR_SHA (or is absent if it never existed), and DO NOT advance the state. Investigate the cause before retrying."
+      release_pilot_lock
       release_lock
       exit 3
     fi
   fi
+  release_pilot_lock
   release_lock
   (( rc == 0 )) && rc=1
   exit "$rc"
@@ -485,7 +542,11 @@ POST_STATE=1
 grep -q '"targetSha": "'"$TGT_SHA"'"' "$RECEIPT" || fail_deploy "receipt did not verify after state write"
 
 # 9. Release the lock by its owner, then confirm release + no temp remains — all still under the trap.
+release_pilot_lock
 release_lock
+{ [[ ! -d "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" ]] \
+  || [[ "$(cat "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner" 2>/dev/null || true)" != "$PILOT_LOCK_TOKEN" ]]; } \
+  || fail_deploy "SNMP pilot operation lock not released by owner"
 { [[ ! -d "$MP_LOCK_FILE" ]] || [[ "$(cat "$MP_LOCK_FILE/owner" 2>/dev/null || true)" != "$LOCK_TOKEN" ]]; } || fail_deploy "lock not released by owner"
 [[ -z "$(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print -quit 2>/dev/null || true)" ]] || fail_deploy "a deployment temporary remained after finalization"
 

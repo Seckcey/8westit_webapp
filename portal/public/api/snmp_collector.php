@@ -56,6 +56,8 @@ try{
     if($action==='renew'){
         $test=snmp_credential_test_renew(db(),(int)$agent['id'],$token,$generation);
         if(!empty($test['matched'])){unset($test['matched']);json_out(['ok'=>true]+$test);}
+        $health=snmp_health_pilot_renew(db(),(int)$agent['id'],$token,$generation);
+        if(!empty($health['matched'])){unset($health['matched']);json_out(['ok'=>true]+$health);}
         json_out(['ok'=>true]+snmp_collector_renew(db(),(int)$agent['id'],$token,null,null,$generation));
     }
     if($action==='release'){

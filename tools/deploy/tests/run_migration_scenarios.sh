@@ -202,6 +202,52 @@ case "$SCEN" in
     [[ -n "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "no receipt written"
     # the transient defaults file must be gone.
     [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] || fail "the backup credentials file was left behind"
+    [[ ! -e "$(dirname "$BK")/.snmp-health-pilot-operation.lock" ]] || fail "migration stranded the pilot-operation lock"
+    finish ;;
+
+  pilot_window_refuses_apply)
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
+    pilot_root="$(dirname "$PORTAL")"; pilot_lock="$(dirname "$BK")/.snmp-health-pilot-operation.lock"
+    printf '%s\n' '{"kind":"test-active-window"}' > "$pilot_root/snmp-health-pilot-window.json"
+    run_migrate apply
+    (( RC != 0 )) || fail "migration apply should refuse an active pilot window"
+    grep -qi "pilot window is present" <<<"$OUT" || fail "active pilot refusal was not reported: $OUT"
+    [[ -f "$pilot_root/snmp-health-pilot-window.json" ]] || fail "migration removed the pilot window"
+    [[ ! -e "$pilot_lock" ]] || fail "migration stranded its pilot-operation lock after refusal"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] || fail "migration backed up after pilot refusal"
+    finish ;;
+
+  pilot_stop_marker_refuses_apply)
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
+    pilot_root="$(dirname "$PORTAL")"; pilot_lock="$(dirname "$BK")/.snmp-health-pilot-operation.lock"
+    printf '%s\n' '{"kind":"test-stop"}' > "$pilot_root/snmp-health-pilot-stop-requested"
+    run_migrate apply
+    (( RC != 0 )) || fail "migration apply should refuse the pilot stop marker"
+    grep -qi "pilot stop is in progress" <<<"$OUT" || fail "pilot stop refusal was not reported: $OUT"
+    [[ -f "$pilot_root/snmp-health-pilot-stop-requested" ]] || fail "migration removed the pilot stop marker"
+    [[ ! -e "$pilot_lock" ]] || fail "migration stranded its pilot-operation lock after stop refusal"
+    finish ;;
+
+  pilot_lock_contention_refuses_apply)
+    printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
+    pilot_lock="$(dirname "$BK")/.snmp-health-pilot-operation.lock"; foreign='lock-999-0123456789abcdef01234567'
+    (umask 077; mkdir "$pilot_lock"; printf '%s\n' "$foreign" > "$pilot_lock/owner")
+    run_migrate apply
+    (( RC != 0 )) || fail "migration apply should refuse pilot lock contention"
+    grep -qi "pilot operation lock is held" <<<"$OUT" || fail "pilot lock contention was not reported: $OUT"
+    [[ "$(cat "$pilot_lock/owner")" == "$foreign" ]] || fail "migration changed a foreign pilot lock owner"
+    finish ;;
+
+  pilot_audit_ignores_control_state)
+    pilot_root="$(dirname "$PORTAL")"; pilot_lock="$(dirname "$BK")/.snmp-health-pilot-operation.lock"
+    printf '%s\n' '{"kind":"test-active-window"}' > "$pilot_root/snmp-health-pilot-window.json"
+    printf '%s\n' '{"kind":"test-stop"}' > "$pilot_root/snmp-health-pilot-stop-requested"
+    run_migrate audit
+    (( RC == 0 )) || fail "read-only migration audit was blocked by pilot control state: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "migration audit did not report its plan"
+    [[ -f "$pilot_root/snmp-health-pilot-window.json" && -f "$pilot_root/snmp-health-pilot-stop-requested" ]] \
+      || fail "migration audit changed pilot control state"
+    [[ ! -e "$pilot_lock" ]] || fail "migration audit created the pilot-operation lock"
     finish ;;
 
   failed_backup)

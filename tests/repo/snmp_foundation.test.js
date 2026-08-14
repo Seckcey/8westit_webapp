@@ -18,11 +18,15 @@ const collector = read('portal/lib/snmp_collector_contract.php');
 const polling = read('portal/lib/snmp_polling.php');
 const health = read('portal/lib/snmp_health_monitoring.php');
 const healthAssignment = read('portal/lib/snmp_health_assignment.php');
+const healthPilot = read('portal/lib/snmp_health_pilot.php');
+const healthPilotStop = read('portal/lib/snmp_health_pilot_stop.php');
+const healthPilotCli = read('portal/cron/snmp_health_pilot.php');
 const healthRollup = read('portal/cron/snmp_health_rollup.php');
 const provisioning = read('portal/lib/snmp_provisioning.php');
 const provisionCli = read('portal/cron/snmp_pilot_provision.php');
 const collectorEndpoint = read('portal/public/api/snmp_collector.php');
 const reportEndpoint = read('portal/public/api/snmp_report.php');
+const heartbeatEndpoint = read('portal/public/api/heartbeat.php');
 const config = read('portal/config/config.sample.php');
 const capabilities = read('portal/lib/capabilities.php');
 const tenancy = read('portal/lib/tenancy.php');
@@ -188,7 +192,11 @@ test('health polling is exact-device, fixed-OID, bounded, and independently gate
   assert.match(agentCollector, /"response_ms"\]\s*=\s*validReachable[\s\S]+:\s*null/);
 
   assert.match(health, /MP_SNMP_HEALTH_UNREACHABLE_AFTER\s*=\s*3/);
-  assert.match(health, /if\(!\$settings\['polling_enabled'\]\)return\['status'=>'disabled'/);
+  assert.match(health, /if\(!snmp_health_gates_exact\(\$settings\)\)return\['status'=>'disabled'/);
+  assert.match(health, /snmp_health_pilot_window_contract/);
+  assert.match(health, /snmp_health_pilot_runtime_contract_matches/);
+  assert.match(health, /snmp_health_next_delay_seconds\(\$contract\['polling_interval_sec'\]/);
+  assert.match(health, /snmp_health_pilot_agent_exact/);
   assert.match(health, /device_status<>'retired'/);
   assert.match(health, /already_reported/);
 });
@@ -248,6 +256,8 @@ test('CI executes foundation and polling pure/DB contracts plus the repository g
   assert.match(workflow, /php portal\/tests\/snmp_polling_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_health_monitoring_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_health_assignment_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_health_pilot_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_health_pilot_controller_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_provisioning_test\.php/);
   assert.match(workflow, /php tools\/deploy\/tests\/snmp_foundation_migration_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_collector_contract_db_test\.php/);
@@ -255,8 +265,60 @@ test('CI executes foundation and polling pure/DB contracts plus the repository g
   assert.match(workflow, /php tools\/deploy\/tests\/snmp_health_monitoring_migration_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_health_monitoring_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_health_rollup_db_test\.php/);
+  assert.match(workflow, /php portal\/tests\/snmp_health_pilot_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_provisioning_db_test\.php/);
   assert.match(workflow, /node --test "tests\/repo\/\*\.test\.js"/);
+});
+
+test('bounded health pilot has a persistent hard deadline plus verified cleanup', () => {
+  assert.match(healthPilot, /snmp-health-pilot-window\.json/);
+  assert.match(healthPilot, /root:www-data 0640 under root:www-data 0755/);
+  assert.match(healthPilot, /snmp_health_pilot_window_load/);
+  assert.match(helper, /snmp_health_pilot_stop_marker_present\(\)/);
+  assert.match(helper, /snmp_foundation_effective_gates\([\s\S]*\$stopRequested,\$windowReady/);
+  assert.match(helper, /if\(!\$stopRequested&&\$polling\)[\s\S]*snmp_health_pilot_window_load\(\)/);
+  assert.match(healthAssignment, /snmp_health_pilot_window_contract/);
+  assert.match(healthAssignment, /snmp_health_pilot_window_targets/);
+  assert.match(healthAssignment, /snmp_health_pilot_window_deadline/);
+  assert.match(healthPilot, /credential_id/);
+  assert.match(healthPilot, /security_level/);
+  assert.match(healthPilot, /polling_interval_sec/);
+  assert.match(healthPilot, /NOT EXISTS\(SELECT 1 FROM network_device_addresses a2/);
+  assert.match(healthPilot, /NOT EXISTS\(SELECT 1 FROM network_devices d2/);
+  assert.match(healthPilotCli, /'targets'=>\$database\['contract_targets'\]/);
+  assert.match(heartbeatEndpoint, /snmp_health_pilot_window_allows_agent\([\s\S]*\$heartbeatTenantId,[\s\S]*\$healthClientId,[\s\S]*\(int\)\$agent\['id'\]/);
+  assert.match(healthAssignment, /function snmp_health_pilot_renew/);
+  assert.match(collectorEndpoint, /snmp_health_pilot_renew/);
+  assert.match(healthPilot, /\/usr\/bin\/systemd-run','--collect'/);
+  assert.match(healthPilotCli, /Transient=yes/);
+  assert.match(healthPilotCli, /Type=oneshot/);
+  assert.match(healthPilotCli, /auto_stop_command_sha256/);
+});
+
+test('pilot controller is exact-scope, gate-first, compensating and secret-free', () => {
+  assert.match(healthPilotCli, /START_BOUNDED_SNMPV3_HEALTH_PILOT/);
+  assert.match(healthPilotCli, /\['audit','start','stop'\]/);
+  assert.match(healthPilotCli, /snmp_health_pilot_config_kill_polling/);
+  assert.match(healthPilotCli, /Emergency stop is gate-first/);
+  assert.ok(healthPilotCli.indexOf("if($parsed['mode']==='stop')") < healthPilotCli.lastIndexOf('snmp_health_pilot_schema_check()'));
+  assert.ok(healthPilotCli.indexOf('snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH')
+    < healthPilotCli.indexOf('snmp_health_pilot_timer_arm($spec)'));
+  assert.ok(healthPilotCli.indexOf('snmp_health_pilot_timer_arm($spec)')
+    < healthPilotCli.indexOf('snmp_health_pilot_db_start($pdo'));
+  assert.ok(healthPilotCli.indexOf('snmp_health_pilot_db_start($pdo')
+    < healthPilotCli.indexOf('snmp_health_pilot_config_write(false,true,$operationToken)'));
+  const stopFlow = healthPilotCli.slice(healthPilotCli.indexOf("if($parsed['mode']==='stop')"),
+    healthPilotCli.indexOf("$operationToken=snmp_health_pilot_operation_lock_acquire(0)"));
+  assert.ok(stopFlow.indexOf('snmp_health_pilot_stop_marker_create()')
+    < stopFlow.indexOf('snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff)'));
+  assert.ok(stopFlow.indexOf('snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff)')
+    < stopFlow.indexOf('snmp_health_pilot_operation_lock_acquire(30000)'));
+  assert.match(healthPilotStop, /snmp-health-pilot-stop-requested/);
+  assert.match(healthPilotStop, /deploy-state\/\.snmp-health-pilot-operation\.lock/);
+  assert.match(healthPilotCli, /if\(\$stateCreationStarted\)[\s\S]*snmp_health_pilot_stop_marker_create\(\)[\s\S]*if\(\$configAttempted\)/);
+  assert.match(healthPilotCli, /catch\(Throwable\$e\)\{[\s\S]*\$receipt\['ok'\]=false;\$receipt\['error'\]='pilot_refused'/);
+  assert.doesNotMatch(healthPilotCli, /--(?:password|community|secret)|getenv\(/i);
+  assert.doesNotMatch(healthPilot, /SELECT[^;]*secret_enc/i);
 });
 
 test('design record separates deployed discovery from unreleased recurring health and future work', () => {

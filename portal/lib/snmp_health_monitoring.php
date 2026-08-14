@@ -202,19 +202,39 @@ function snmp_health_ingest_report(
     int $authenticatedAgentId,
     array $raw,
     ?array $rawSettings = null,
-    ?DateTimeImmutable $now = null
+    ?DateTimeImmutable $now = null,
+    ?array $pilotState = null
 ): array {
     $settings=snmp_foundation_settings($rawSettings);
-    if(!$settings['polling_enabled'])return['status'=>'disabled','targets'=>0];
+    if(!snmp_health_gates_exact($settings))return['status'=>'disabled','targets'=>0];
     $report=snmp_health_report_sanitize($raw);
     if($report===null)throw new InvalidArgumentException('invalid health report');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('SNMP health report transaction unavailable');
     try{
         $clock=snmp_collector_now($now);$at=snmp_collector_db_time($clock);
         $agent=snmp_collector_agent_context($pdo,$authenticatedAgentId,true);
-        if(!snmp_health_agent_supported($agent))throw new RuntimeException('unsupported health collector');
+        if(!function_exists('snmp_health_pilot_agent_exact'))require_once __DIR__.'/snmp_health_pilot.php';
+        if(!snmp_health_pilot_agent_exact($agent))throw new RuntimeException('unsupported health collector');
         $tenantId=(int)$agent['tenant_id'];$clientId=(int)$agent['client_id'];
         $profileId=$report['profile_id'];$runId=$report['run_id'];$generation=$report['generation'];
+        $window=$pilotState??snmp_health_pilot_window_load($clock,false);
+        $contract=$window===null?null:snmp_health_pilot_window_contract(
+            $window,$tenantId,$clientId,$authenticatedAgentId,$profileId,$clock
+        );
+        if($contract===null)throw new RuntimeException('health pilot window is closed');
+        $windowTargets=snmp_health_pilot_window_targets(
+            $window,$tenantId,$clientId,$authenticatedAgentId,$profileId,$clock
+        );
+        $reportedTargets=array_map(static fn(array$result):array=>[
+            'device_id'=>$result['device_id'],'ip'=>$result['ip'],
+        ],$report['results']);
+        if($windowTargets===null||$windowTargets!==$reportedTargets)
+            throw new RuntimeException('health report target is outside pilot scope');
+        $contractRow=snmp_health_pilot_runtime_contract_row($pdo,$tenantId,$clientId,$authenticatedAgentId,$contract);
+        $agentSite=($agent['site_id']??null)===null?null:(int)$agent['site_id'];
+        if($contractRow===null||!snmp_health_pilot_runtime_contract_matches(
+            $contract,$contractRow,$authenticatedAgentId,$agentSite
+        ))throw new RuntimeException('health pilot contract changed');
         $tokenHash=hash('sha256',$report['lease_token']);
         $st=tenant_prepare($pdo,"SELECT p.id,p.client_id,p.site_id,p.polling_interval_sec,p.lease_generation,
                     p.lease_expires_at,r.run_status,r.failure_code,r.targets_attempted,r.targets_reachable,
@@ -274,7 +294,7 @@ function snmp_health_ingest_report(
                 WHERE tenant_id=? AND device_id=? FOR UPDATE',$tenantId);
             $prior->execute([$tenantId,$deviceId]);$old=$prior->fetch();$previousFailures=(int)($old['consecutive_failures']??0);
             $state=snmp_health_state_after_result($reachable,$previousFailures);
-            $delay=snmp_health_next_delay_seconds((int)$run['polling_interval_sec'],$state['consecutive_failures']);
+            $delay=snmp_health_next_delay_seconds($contract['polling_interval_sec'],$state['consecutive_failures']);
             $next=snmp_collector_db_time($clock->modify('+'.$delay.' seconds'));
             $failure=$reachable?'none':$result['failure_code'];
             $lastSuccess=$reachable?$at:($old['last_success_at']??null);
@@ -325,8 +345,8 @@ function snmp_health_ingest_report(
         if($finish->rowCount()!==1)throw new RuntimeException('health poll completion lost ownership');
         if($report['targets_reachable']>0){
             $collector=tenant_prepare($pdo,'UPDATE network_collectors SET last_success_at=?
-                WHERE tenant_id=? AND profile_id=? AND agent_id=?',$tenantId);
-            $collector->execute([$at,$tenantId,$profileId,$authenticatedAgentId]);
+                WHERE tenant_id=? AND profile_id=? AND agent_id=? AND id=?',$tenantId);
+            $collector->execute([$at,$tenantId,$profileId,$authenticatedAgentId,$contract['collector_id']]);
         }
         if(!$pdo->commit())throw new RuntimeException('SNMP health report commit failed');
         return['status'=>'stored','targets'=>$report['targets_attempted']];
