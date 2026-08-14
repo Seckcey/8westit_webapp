@@ -5,7 +5,8 @@
  *   php portal/tests/lan_deploy_test.php
  *
  * DB-free, web-server-free, fully ISOLATED FROM THE CHECKOUT (private temp tree; copies the
- * ACTUAL bootstrap.php + lan.php + lan_deploy.php; fixture config inside that tree). Covers the
+ * ACTUAL bootstrap.php + capabilities.php + lan.php + lan_deploy.php; fixture config inside that
+ * tree). Covers the
  * credential crypto (round-trip, tamper, wrong-key), the gate, payload build/redact, and the
  * deployable-node rule. The PDO plumbing (ld_cred_* rows, claim injection) is thin by design;
  * its security invariant — decryption only into the claim response, client-matched — lives in
@@ -50,7 +51,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'lan.php', 'lan_deploy.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'lan.php', 'lan_deploy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $fixture = "<?php\nreturn " . var_export([

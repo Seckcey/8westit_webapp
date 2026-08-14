@@ -42,21 +42,88 @@ if ($method === 'GET') {
            AND picked_at < (NOW() - INTERVAL 15 MINUTE)'
     )->execute([$agent['id']]);
 
+    // Closed-world claim contract. Re-read and lock the active tenant + authenticated agent before
+    // authorizing from platform/capabilities, then lock/claim the job in that same transaction.
+    // Heartbeat, re-enrollment, lifecycle changes, and another poll therefore cannot invalidate the
+    // snapshot between authorization and claim. No payload or LAN credential is exposed first.
+    $claimAgent = null;
+    $job = null;
+    $refusedCount = 0;
+    try {
+        if ($pdo->inTransaction() || !$pdo->beginTransaction() || !$pdo->inTransaction()) {
+            throw new RuntimeException('job claim transaction unavailable');
+        }
+        $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
+        $tenant->execute([tenant_require()]);
+        if ($tenant->fetchColumn() !== 'active') {
+            $pdo->rollBack();
+            json_out(['ok' => true, 'job' => null]);
+        }
+
+        $current = $pdo->prepare(
+            'SELECT id, os_name, capabilities_json, client_id
+               FROM agents
+              WHERE id=? AND tenant_id=? AND is_archived=0 AND auth_token_hash=? FOR UPDATE'
+        );
+        $current->execute([(int)$agent['id'], tenant_require(), (string)$agent['auth_token_hash']]);
+        $claimAgent = $current->fetch();
+        if (!is_array($claimAgent)) {
+            $pdo->rollBack();
+            json_err('Unauthorized', 401);
+        }
+
+        $allowedJobTypes = mp_agent_allowed_job_types($claimAgent);
+        if ($allowedJobTypes === []) {
+            $refuse = $pdo->prepare(
+                'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
+                  WHERE agent_id=? AND status="queued"'
+            );
+            $refuse->execute(['Refused by the agent platform and capability contract.', $claimAgent['id']]);
+        } else {
+            $marks = implode(',', array_fill(0, count($allowedJobTypes), '?'));
+            $refuse = $pdo->prepare(
+                'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
+                  WHERE agent_id=? AND status="queued" AND job_type NOT IN (' . $marks . ')'
+            );
+            $refuse->execute(array_merge(
+                ['Refused by the agent platform and capability contract.', $claimAgent['id']],
+                $allowedJobTypes
+            ));
+        }
+        $refusedCount = $refuse->rowCount();
+
+        if ($allowedJobTypes !== []) {
+            $marks = implode(',', array_fill(0, count($allowedJobTypes), '?'));
+            $stmt = $pdo->prepare(
+                'SELECT id, job_type, payload FROM jobs
+                 WHERE agent_id=? AND status="queued" AND job_type IN (' . $marks . ')
+                 ORDER BY id ASC LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute(array_merge([$claimAgent['id']], $allowedJobTypes));
+            $candidate = $stmt->fetch();
+            if (is_array($candidate)) {
+                $upd = $pdo->prepare(
+                    'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"'
+                );
+                $upd->execute([$candidate['id']]);
+                if ($upd->rowCount() > 0) $job = $candidate;
+            }
+        }
+        if (!$pdo->commit()) throw new RuntimeException('job claim commit failed');
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        json_err('Could not claim job', 503);
+    }
+
+    if ($refusedCount > 0) {
+        audit(null, (int)$claimAgent['id'], 'job_contract_refuse',
+            'platform=' . mp_agent_platform($claimAgent) . ' count=' . $refusedCount);
+    }
+
     // Close any governed-tool invocation whose linked job just expired (else it stays 'dispatched').
-    tool_close_expired_invocations((int)$agent['id']);
-
-    $stmt = $pdo->prepare(
-        'SELECT id, job_type, payload FROM jobs
-         WHERE agent_id=? AND status="queued" ORDER BY id ASC LIMIT 1'
-    );
-    $stmt->execute([$agent['id']]);
-    $job = $stmt->fetch();
-
-    if (!$job) json_out(['ok' => true, 'job' => null]);
-
-    $upd = $pdo->prepare('UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"');
-    $upd->execute([$job['id']]);
-    if ($upd->rowCount() === 0) json_out(['ok' => true, 'job' => null]); // raced; try next poll
+    tool_close_expired_invocations((int)$claimAgent['id']);
+    if (!is_array($job)) json_out(['ok' => true, 'job' => null]);
+    $agent = $claimAgent;
 
     // lan_deploy (PR 2): decrypt the referenced deploy credential INTO the claim response —
     // in-memory only; the jobs row persists just the cred_ref id, never a password. The cred's

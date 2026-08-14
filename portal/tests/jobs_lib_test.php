@@ -55,8 +55,17 @@ final class CaptureStmt extends PDOStatement
         if (stripos($this->rec['sql'], 'SELECT status FROM tenants') !== false) {
             return $this->pdo->tenantStatus;
         }
-        if (stripos($this->rec['sql'], 'SELECT id FROM agents') !== false) {
-            return $this->pdo->agentFound ? ($this->rec['params'][0] ?? 1) : false;
+        return false;
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        if (stripos($this->rec['sql'], 'FROM agents') !== false && $this->pdo->agentFound) {
+            return [
+                'id' => $this->rec['params'][0] ?? 1,
+                'os_name' => $this->pdo->agentOsName,
+                'capabilities_json' => $this->pdo->agentCapabilities,
+            ];
         }
         return false;
     }
@@ -68,6 +77,8 @@ final class CapturePdo extends PDO
     public array $executed = [];
     public string|false $tenantStatus = 'active';
     public bool $agentFound = true;
+    public string $agentOsName = 'Microsoft Windows 11 Pro';
+    public string $agentCapabilities = '["powershell_jobs","action_patch_install"]';
     public bool $failInsert = false;
     public bool $failCommit = false;
     public string $insertId = '77';
@@ -149,7 +160,7 @@ t('A: tenant lock, agent lock, then INSERT are the only statements', count($pdo-
 t('A: tenant is locked first', sqlnorm($pdo->executed[0]['sql']) === 'SELECT status FROM tenants WHERE id = ? FOR UPDATE'
     && $pdo->executed[0]['params'] === [7]);
 t('A: current non-archived ownership is locked second',
-    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id, os_name, capabilities_json FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
     && $pdo->executed[1]['params'] === [12, 7]);
 t('A: plain SQL is the historical four-column INSERT', $insert !== null
     && sqlnorm($insert['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
@@ -218,6 +229,7 @@ t('H: unknown option key refused', invalid_throws(fn() => mp_job_insert($pdo, 1,
 t('H: status outside vocabulary refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['status' => 'done'])));
 t('H: delivered_via outside vocabulary refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['delivered_via' => 'carrier_pigeon'])));
 t('H: empty tool_action_id refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'cmd', '', ['tool_action_id' => ''])));
+t('H: unknown job type refused', invalid_throws(fn() => mp_job_insert($pdo, 1, 1, 'future_job', '')));
 t('H: rejected calls performed no DB or transaction work', $pdo->executed === []
     && $pdo->begins === 0 && $pdo->commits === 0 && $pdo->rollbacks === 0);
 
@@ -237,6 +249,21 @@ t('J: moved or archived agent is refused', runtime_throws(fn() => mp_job_insert(
 t('J: tenant and agent locks ran, but no INSERT did', count($pdo->executed) === 2
     && first_record($pdo, 'INSERT INTO jobs') === null);
 t('J: owned transaction rolled back', $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+/* J2. Platform and capability refusals happen under the ownership lock but before INSERT. */
+$pdo = new CapturePdo();
+$pdo->agentOsName = 'Ubuntu 24.04 LTS';
+$pdo->agentCapabilities = '["powershell_jobs"]';
+t('J2: Linux cannot inherit a forged Windows execution capability',
+    runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'powershell', 'whoami')));
+t('J2: Linux refusal happens before INSERT and rolls back', first_record($pdo, 'INSERT INTO jobs') === null
+    && $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+$pdo = new CapturePdo();
+$pdo->agentCapabilities = '[]';
+t('J2: Windows without the required capability is refused',
+    runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'powershell', 'whoami')));
+t('J2: missing-capability refusal happens before INSERT', first_record($pdo, 'INSERT INTO jobs') === null);
 
 /* K. Caller-owned transactions remain caller-owned on success and failure. */
 $pdo = new CapturePdo();

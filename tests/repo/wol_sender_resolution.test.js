@@ -79,18 +79,21 @@ test('the discovered-node fallback trusts only explicitly matched nodes', () => 
     'lan_agent_node() must not match nodes by MAC equality — the link is matched_agent_id alone');
 });
 
-test('a Mac agent can never be chosen as the wake sender', () => {
+test('only a platform/capability-authorized agent can be chosen as the wake sender', () => {
   const i = LAN_CODE.indexOf('function lan_pick_wol_sender');
   assert.ok(i > 0, 'lan_pick_wol_sender() must exist');
   const body = LAN_CODE.slice(i, LAN_CODE.indexOf('\n}\n', i));
-  assert.match(body, /stripos\(.*os_name.*'mac'\)/,
-    'the Mac exclusion must survive: a Mac agent heartbeats but runs no jobs, so a wake queued to '
-    + 'one would sit unclaimed forever');
+  assert.match(body, /mp_agent_job_decision\(\$c,\s*'wol_send'\)/,
+    'sender selection must share the closed job contract so Mac, Linux, unknown, and stale-capability '
+    + 'rows cannot be selected before the mint boundary');
+  assert.match(LAN_CODE, /SELECT a\.id, a\.hostname, a\.os_name, a\.capabilities_json/,
+    'the sender query must fetch the capability snapshot used by the closed contract');
 });
 
 test('the device page resolves the wake target through lan_wake_target, not raw local_ip', () => {
-  const handler = AGENT_PAGE.slice(AGENT_PAGE.indexOf("'wol_send'"));
-  assert.ok(handler.length > 0, "agent.php must still handle the 'wol_send' action");
+  const handlerStart = AGENT_PAGE.indexOf("elseif ($action === 'wol_send')");
+  assert.ok(handlerStart > 0, "agent.php must still handle the 'wol_send' action");
+  const handler = AGENT_PAGE.slice(handlerStart);
   const scope = handler.slice(0, 2000);
   assert.match(scope, /lan_wake_target\s*\(/,
     'the wol_send handler must resolve address + MAC through lan_wake_target()');

@@ -8,8 +8,10 @@ Sprint: R3 of the Phase 6 readiness gate (`docs/PHASE_6_KICKOFF.md` §2). Comple
 ## Intent
 
 Phase 6 sensors (6.1/6.2) will ship as agent capabilities. Before any sensor exists, the fleet must be
-able to *prove coverage*: which agents report which capabilities, at which agent version. This slice is
-**visibility only** — no rollout, no enablement, no enforcement, no new action surface.
+able to *prove coverage*: which agents report which capabilities, at which agent version. The original
+R3 slice was **visibility only**. The 2026-08-14 macOS/Linux foundation now also reuses the same closed
+registry in a pure platform/job authorization contract; that later enforcement does not add a new job
+surface to either platform.
 
 ## Design (every seam copies an already-reviewed pattern)
 
@@ -27,8 +29,10 @@ able to *prove coverage*: which agents report which capabilities, at which agent
 
 3. **Store.** New column `agents.capabilities_json TEXT NULL` (migration
    `portal/db/migrations/2026-07-30_agent_capabilities.sql`). `NULL`/`''` = *never reported* (older
-   agent, or agent too old to know the key) — the CASE-guard keeps the prior stored set on an absent
-   report, exactly like `rustdesk_status_json`. The heartbeat carries the **42S22 pre-migration
+   agent, or agent too old to know the key); valid JSON `[]` = the current build explicitly reports no
+   capabilities. The CASE-guard keeps the prior stored set only when the key is absent, exactly like
+   `rustdesk_status_json`. Re-attachment clears the prior build's set until its first heartbeat. The
+   heartbeat carries the **42S22 pre-migration
    fallback** both ways: new code on a pre-migration schema stores the legacy field set and never
    500s the fleet's heartbeats (deploy-order-slip tolerance).
 
@@ -45,14 +49,15 @@ able to *prove coverage*: which agents report which capabilities, at which agent
    A capability that **zero** agents advertise is rendered as `0` — never hidden. The registry ships
    one such row on purpose (`sensor_script_signals`, the planned Phase 6.1 sensor) so the honesty
    path is exercised from day one.
-   The card has no POST handler, no controls, and links nowhere — visibility is not authorization.
+   The card has no POST handler, no controls, and links nowhere. The card remains visibility; the
+   separately tested job contract consumes the registry as authorization.
 
 ## Capability registry (v1)
 
 | key                     | label                                  | platforms     | min_version |
 |-------------------------|----------------------------------------|---------------|-------------|
-| `heartbeat_presence`    | Heartbeat + presence                   | windows, mac  | — (base)    |
-| `inventory`             | Hardware/software inventory            | windows, mac  | —           |
+| `heartbeat_presence`    | Heartbeat + presence                   | windows, macos, linux | — (base) |
+| `inventory`             | Hardware/software inventory            | windows, macos, linux | —        |
 | `powershell_jobs`       | Job polling + PowerShell execution     | windows       | —           |
 | `metrics_stream`        | Metric series streaming                | windows       | —           |
 | `rustdesk_remote_in`    | Remote-in (RustDesk)                   | windows       | 1.6.0       |
@@ -62,7 +67,7 @@ able to *prove coverage*: which agents report which capabilities, at which agent
 | `lan_scan`              | LAN discovery (Phase 5)                | windows       | 1.7.0       |
 | `self_update_signed`    | Signed self-update (Phase 1.3)         | windows       | —           |
 | `realtime_ws`           | Real-time channel                      | windows       | —           |
-| `sensor_script_signals` | Script-signal sensor (Phase 6.1, planned) | windows, mac | —        |
+| `sensor_script_signals` | Script-signal sensor (Phase 6.1, planned) | windows, macos | —      |
 
 `min_version` is recorded **only where the codebase already documents it** (`rustdesk_remote_in` ←
 `rustdesk_agent_min_version()` = 1.6.0; `lan_scan` ← heartbeat.php's "1.7.0+ agents" comment). Every
@@ -80,7 +85,7 @@ Advertised sets:
 
 ## Files
 
-- `portal/lib/capabilities.php` — registry + `mp_capabilities_sanitize()` + `noc_capability_snapshot()` (pure).
+- `portal/lib/capabilities.php` — registry + sanitization/snapshot + closed platform/job decisions (pure).
 - `portal/public/api/heartbeat.php` — accept/sanitize/store `capabilities`; 42S22 fallback.
 - `portal/db/migrations/2026-07-30_agent_capabilities.sql` — additive column.
 - `portal/public/noc.php` — the read-only card.

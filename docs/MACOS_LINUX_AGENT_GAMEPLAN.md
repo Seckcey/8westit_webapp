@@ -1,0 +1,223 @@
+# macOS and Linux agent game plan
+
+**Status (2026-08-14): planning and safety foundation only.** This document supersedes the forward-looking
+parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. It does not authorize an agent rollout, a database migration, a
+production deployment, or activation of a new capability. Each implementation slice needs its own branch,
+tests, dogfood evidence, and approval gate.
+
+## Executive decision
+
+Milepost should not try to bypass macOS security controls. There is no supportable bypass. The product
+should make Apple's consent boundary visible and easy to complete, use MDM where it legitimately helps,
+and refuse to advertise remote readiness until the complete path has been verified.
+
+The recommended order is:
+
+1. Land the portal-side closed platform/capability contract in this branch. It prevents a Mac, Linux host,
+   re-enrolled device, or ambiguous OS label from receiving any of today's Windows-only jobs.
+2. Recover macOS Remote In end to end before expanding Mac automation. Fix both endpoint readiness and the
+   technician-side RustDesk relay/key setup, and expose one honest readiness checklist in Milepost.
+3. Make the Mac package fleet-grade: stable identity, Developer ID signing, notarization, signed updates,
+   and OS-aware MDM payloads plus guided consent.
+4. Extract the reusable Go protocol/runtime core from `agent-mac` and add a Linux system service with
+   native packages, presence, inventory, and health telemetry.
+5. Add platform-native Mac and Linux actions only as new job types with new capabilities. Never map a
+   non-Windows agent onto an existing PowerShell, WinGet, Windows Update, LAN-deploy, or isolation job.
+
+## What exists today
+
+- `agent-mac` already enrolls, heartbeats, uploads inventory, provisions a pinned RustDesk build, and reports
+  RustDesk state. It runs as a root LaunchDaemon and advertises only `heartbeat_presence` and `inventory`.
+- The portal already has a Mac Remote In path using the reported RustDesk ID and password. The current
+  operator report is that a usable session cannot be established, so the feature is not acceptance-proven.
+- The technician-side link opens `rustdesk://<device-id>`, but the portal cannot prove that the local
+  technician client has the correct 8 West relay and public key. The older Mac plan records that as the last
+  observed dogfood blocker; it must be re-tested rather than assumed current.
+- The Mac agent has no job runner, patching, metrics stream, or self-update. No Linux agent exists.
+- The database has `os_name`, not a protected canonical platform field. This first safety slice therefore
+  derives a closed `windows | macos | linux | unknown` value conservatively and quarantines `unknown`.
+
+## macOS findings
+
+### Apple permissions are a product workflow, not a code obstacle
+
+RustDesk's own deployment guide says its auto-start service setup does **not** grant Screen Recording,
+Accessibility, or Input Monitoring; without them, remote control does not work correctly. Those permissions
+must be handled separately through System Settings or device management. See the
+[RustDesk macOS service/MDM guide](https://github.com/rustdesk/rustdesk/wiki/macOS-Auto%E2%80%90Start-Service-Setup-%28for-Remote---MDM-Deployment%29).
+
+Apple's current legacy PPPC contract is narrower than the old Milepost plan claimed:
+
+- A PPPC profile cannot grant Screen Capture; it can deny it, or use
+  `AllowStandardUserToSetSystemService` so a standard user can make the choice. See Apple's
+  [PPPC services](https://developer.apple.com/documentation/devicemanagement/privacypreferencespolicycontrol/services-data.dictionary)
+  and [identity authorization values](https://developer.apple.com/documentation/devicemanagement/privacypreferencespolicycontrol/services-data.dictionary/identity).
+- The legacy PPPC ability to grant Accessibility is deprecated as of macOS 26.2 and removed in macOS 27.
+  Apple directs MDM vendors to the declarative app-settings Privacy configuration instead.
+- Apple's macOS 27 declarative Privacy API can set an Accessibility default for a signature-matched app,
+  but it is beta documentation and requires organization-justification text shown in the user's consent
+  prompt. It must be tested against final OS releases, not treated as a silent evergreen grant. See
+  [AppSettings privacy](https://developer.apple.com/documentation/devicemanagement/appsettingsprivacyobject)
+  and [per-app privacy defaults](https://developer.apple.com/documentation/devicemanagement/appsettingsappdictionaryobject).
+
+Therefore, Milepost should promise **guided and managed consent**, not “zero-click permission bypass.” MDM
+is still valuable: it can install the package, register services, pin the exact signed app identity, reduce
+which users need admin rights, deliver the correct OS-generation payload, and make compliance visible.
+
+### Distribution identity is load-bearing
+
+The production Mac artifacts need a stable bundle/package identity, Developer ID signatures, hardened
+runtime where applicable, notarization, and stapling. The signature/designated requirement used by any MDM
+privacy payload must be generated from the exact shipped artifact and verified in CI. Apple's supported
+distribution path is documented in
+[Notarizing macOS software before distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+
+RustDesk remains a third-party artifact and must retain its vendor signature. Milepost may hash-pin and
+verify it, but must not re-sign it as an 8 West binary. If an MDM payload targets RustDesk, the build/release
+record must capture and validate its bundle ID, Team ID/designated requirement, architecture, version, and
+hash before widening rollout.
+
+## Recommended Mac architecture
+
+Keep the existing Go daemon, but make remote access a two-context subsystem:
+
+- **System daemon (root):** enrollment, heartbeat, inventory, update verification, RustDesk service state,
+  and durable machine state.
+- **Signed user-session helper:** launches only in an interactive console session; presents the permission
+  and unattended-access setup, opens the exact System Settings panes, and returns explicit completion state
+  to the daemon. It must never scrape or modify the TCC database.
+- **Portal readiness model:** report separate facts for agent installed, daemon healthy, RustDesk installed,
+  vendor signature/hash valid, relay host/key matched, service active, console helper active, device ID
+  present, unattended credential verified, Screen Recording consent, Accessibility consent, and last remote
+  session result. “Remote In ready” is true only when every required fact is true for that OS version.
+- **Technician-side bootstrap:** distribute or configure the supported RustDesk client with the 8 West
+  relay and key, then add a local preflight so the portal does not merely open a URI and hope the operator
+  client is configured. Never put the unattended password or private material in the URI.
+
+### Mac implementation slices
+
+#### M1 — Remote-session recovery and readiness
+
+- Freeze one supported RustDesk version per architecture and reproduce the failure on a controlled Mac and
+  technician workstation.
+- Prove relay reachability, exact relay/key configuration on both ends, daemon/session process state,
+  permission state, unattended-password state, and a real attended then unattended session.
+- Replace generic warning strings with structured readiness fields and an operator checklist.
+- Keep the existing Remote In link available, but label it not ready until the checklist passes.
+
+Acceptance: Intel and Apple Silicon dogfood Macs can be remotely viewed and controlled after reboot and
+user login; a missing permission, credential, relay key, or session helper is identified correctly; no
+credential is logged or embedded in a link.
+
+#### M2 — Fleet-grade package and permission flow
+
+- Ship a Developer ID-signed and notarized `.pkg` with an immutable version manifest and rollback receipt.
+- Install the root daemon and signed login helper with stable identities; verify launchd ownership,
+  permissions, and upgrade behavior.
+- Provide two install tracks: guided local consent for unmanaged Macs and MDM templates for managed Macs.
+- Generate separate legacy-PPPC and declarative-app-settings payloads from the shipped signatures. The
+  portal must select by measured OS capability and never claim a profile can silently grant Screen Capture.
+- Add signed, hash-pinned, monotonic self-update only after anti-brick and rollback tests.
+
+Acceptance: clean install, upgrade, reboot, user switch, no-user-at-login, uninstall, and re-enrollment pass
+on the supported macOS matrix; Gatekeeper/notarization and MDM signature matching are proven from release
+artifacts; the portal accurately reports permission readiness.
+
+#### M3 — Useful Mac management
+
+Add read-only telemetry first: CPU, memory, per-volume disk, uptime, process/service health, FileVault state,
+OS update availability, and richer software inventory. Then add narrowly scoped native actions as new job
+types, for example `macos_restart`, `macos_message`, `macos_update_scan`, and a curated signed-script action.
+Each action gets a Mac-specific capability, schema, timeout, idempotency rule, audit trail, and UI gate.
+
+Do not add a generic root shell until the policy, approval, payload-signing, output-redaction, duplicate-run,
+and rollback threat model has been reviewed separately.
+
+## Recommended Linux architecture
+
+Extract protocol, enrollment, state, scheduling, HTTP, and inventory-model code from `agent-mac` into a small
+shared Go module. Keep OS integrations behind adapters. The Windows C# agent does not need to be rewritten.
+
+The Linux process should run as a dedicated, hardened `systemd` service with only the privileges needed by
+the enabled capability set. Native packaging should own the service lifecycle; Debian policy expects
+service packages to include a systemd unit. See the
+[Debian service-package policy](https://www.debian.org/doc/debian-policy/ch-opersys.html#starting-system-services).
+
+### Initial support matrix
+
+- Primary: Ubuntu 24.04 LTS and 26.04 LTS; Debian 13; `amd64` and `arm64`.
+- Compatibility lane if customer inventory requires it: Ubuntu 22.04 LTS and Debian 12.
+- Defer RPM-family packaging until the `.deb` path and shared contract are acceptance-proven.
+
+These versions reflect the current upstream support windows: Canonical lists 24.04 and 26.04 as supported
+LTS releases, while Debian 13 is current stable and Debian 12 is oldstable. See the
+[Ubuntu release cycle](https://ubuntu.com/about/release-cycle) and
+[Debian releases](https://www.debian.org/releases/).
+
+### Linux implementation slices
+
+#### L1 — Presence, inventory, and health
+
+- Reuse the existing enrollment/heartbeat/inventory API and advertise only implemented capabilities.
+- Report `/etc/os-release`, kernel, architecture, uptime, logged-in sessions, CPU, memory, mounts, disks,
+  network interfaces, package inventory, service state, and reboot-required/update counts.
+- Produce versioned `.deb` packages, signed apt-repository metadata, a hardened systemd unit, root-only
+  state, log rotation/journald guidance, and uninstall/purge semantics.
+- Add CPU/memory/disk time series only after the portal registry deliberately permits a Linux telemetry
+  capability; do not inherit today's Windows-only `metrics_stream` advertisement by renaming the OS.
+
+Acceptance: clean install, upgrade, reboot, network loss, token reset/re-enrollment, and uninstall pass on
+every primary OS/architecture; inventory renders without Windows labels; zero jobs are claimable.
+
+#### L2 — Governed operations
+
+Add explicit job types and capabilities for Linux operations—package scan/install, service restart, reboot,
+message, and curated signed scripts—one family at a time. Use distro-native tools and structured payloads;
+never send a PowerShell/WinGet/Windows Update job. Package operations need locking awareness, dry-run/readiness
+checks, bounded output, reboot reporting, and idempotency tests.
+
+#### L3 — Remote access
+
+Treat desktop remote as an optional capability, not a requirement for server monitoring. RustDesk recommends
+native distro packages, but its current Linux documentation says Wayland support is experimental and remote
+access to the login screen still requires X11. See the
+[RustDesk Linux guide](https://rustdesk.com/docs/en/client/linux/).
+
+The portal should therefore report `x11`, `wayland`, `headless`, or `no_graphical_session` and show Remote In
+only when that measured stack is supported. Do not silently disable Wayland across customer machines merely
+to make a remote tool work. Evaluate a separate audited SSH/terminal path for headless servers.
+
+## Cross-platform acceptance and security gates
+
+Every new agent release must prove:
+
+- canonical platform and capabilities are reported from the binary and revalidated at job mint, real-time
+  delivery, poll claim, and requeue;
+- a missing, empty, malformed, stale, conflicting, or newly cleared capability report fails closed;
+- tenant suspension, archival, reassignment, token reset, and re-enrollment cannot race a job into execution;
+- packages and updates are signed, hash-verified, version-increasing, rollback-safe, and reproducible enough
+  to tie portal policy to a specific artifact;
+- duplicate delivery cannot run an action twice, and late results cannot resurrect a refused action;
+- secrets never appear in URLs, command lines, audit detail, logs, crash output, or test fixtures;
+- a real endpoint on every supported OS/architecture proves install, online status, inventory, upgrade,
+  reboot recovery, failure diagnosis, and uninstall before any wider rollout.
+
+## Branch and worktree discipline
+
+This foundation is isolated in `codex/macos-linux-agent-foundation`. Subsequent slices should each start from
+the then-current `origin/main` in their own branch and worktree—for example `codex/macos-remote-readiness`,
+`codex/macos-signed-package`, and `codex/linux-agent-l1`. A developer must not reuse another developer's
+working directory, branch, index, or uncommitted changes. The active SNMP branches remain independent and
+must be merged through their own PRs; future agent work rebases or merges the resulting `main` only after
+those PRs settle and the overlap tests stay green.
+
+## Decision gates before implementation
+
+1. Pick the supported macOS versions and obtain/confirm the 8 West Apple Developer ID signing identity.
+2. Pick the Mac management path for pilot customers: unmanaged guided consent, an existing customer MDM,
+   or an approved MDM integration. Do not select an MDM from an old recommendation without a fresh product,
+   security, and cost evaluation.
+3. Inventory the first Linux pilot systems to confirm distro, version, architecture, desktop/headless use,
+   and whether remote desktop is actually required.
+4. Approve M1 and L1 as separate implementation PRs. Keep Mac jobs and Linux jobs out until their telemetry
+   and lifecycle foundations are acceptance-proven.

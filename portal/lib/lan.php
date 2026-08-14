@@ -19,6 +19,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/capabilities.php';
 
 /** Master kill-switch (config lan_discovery.enabled). */
 function lan_enabled(): bool
@@ -317,9 +318,9 @@ function lan_pick_wol_sender(array $candidates, string $s24, callable $isOnline)
     if ($s24 === '') return null;
     foreach ($candidates as $c) {
         if (!is_array($c)) continue;
-        // A Mac agent heartbeats but never runs jobs (no execution surface) — a wake queued to one
-        // would sit unclaimed forever, so only Windows (job-capable) agents can send.
-        if (stripos((string)($c['os_name'] ?? ''), 'mac') !== false) continue;
+        // Use the same closed contract as mint/claim. Platform labels, including a future Linux
+        // agent or an ambiguous/unknown row, can never make a candidate job-capable by omission.
+        if (!mp_agent_job_decision($c, 'wol_send')['ok']) continue;
         $ip = lan_effective_ip($c);
         if ($ip === '' || lan_subnet24($ip) !== $s24) continue;
         if ($isOnline($c)) return $c;
@@ -343,7 +344,8 @@ function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip): ?array
     // pushed into SQL against local_ip alone — that is the filter that hid every blank-local_ip
     // agent from this lookup. One client's non-archived fleet is a small set.
     $cand = $pdo->prepare(
-        'SELECT a.id, a.hostname, a.os_name, a.last_seen_at, a.heartbeat_secs, a.local_ip,
+        'SELECT a.id, a.hostname, a.os_name, a.capabilities_json,
+                a.last_seen_at, a.heartbeat_secs, a.local_ip,
                 (SELECT n.ip FROM lan_nodes n
                   WHERE n.matched_agent_id = a.id AND n.client_id <=> a.client_id
                   ORDER BY n.last_seen_at DESC LIMIT 1) AS discovered_ip

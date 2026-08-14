@@ -448,7 +448,7 @@ test('no cmd_result_ack is sent when the portal write fails (the REST fallback m
         e.code = 'NETWORK_ERROR';
         throw e;
       }
-      return { ok: true };
+      return endpoint === 'job_requeue' ? { ok: true, requeued: true } : { ok: true };
     },
   };
 

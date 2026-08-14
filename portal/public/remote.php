@@ -15,6 +15,14 @@ $stmt->execute([tenant_require(), $id]);
 $agent = $stmt->fetch();
 if (!$agent) { http_response_code(404); exit('Agent not found.'); }
 
+// Remote In currently has accepted Windows and macOS implementations. A stale/forged RustDesk
+// field on Linux, an unsupported OS, or an ambiguous label must never expose stored credentials.
+$remotePlatform = mp_agent_platform($agent);
+if (!in_array($remotePlatform, ['windows', 'macos'], true)) {
+    http_response_code(404);
+    exit('Remote access is not available for this device.');
+}
+
 if (!$agent['rustdesk_id']) {
     layout_header('Connect', $user);
     echo '<div class="alert alert-info">Remote access is still being set up on this computer — '
@@ -45,11 +53,21 @@ layout_header('Connect · ' . ($agent['display_name'] ?: $agent['hostname']), $u
   <div class="alert alert-warning">Remote-access credential setup <b>failed</b> on this endpoint —
     the password shown below may not work.
     <span class="muted small"><?= e((string)($rdStatus['provision_detail'] ?? '')) ?></span>
+    <?php if ($remotePlatform === 'windows'): ?>
     Use “Repair remote-access credentials” on the <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
+    <?php else: ?>
+    Review the setup detail on the <a href="agent.php?id=<?= $id ?>">device page</a>, then complete
+    RustDesk setup locally on the Mac.</div>
+    <?php endif; ?>
 <?php elseif ($rdProv === 'legacy'): ?>
   <div class="alert alert-info">This password was stored by an older agent before apply-verification
-    existed. If the remote-desktop app says “Wrong password”, run “Repair remote-access credentials”
-    on the <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
+    existed.
+    <?php if ($remotePlatform === 'windows'): ?>
+    If the remote-desktop app says “Wrong password”, run “Repair remote-access credentials” on the
+    <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
+    <?php else: ?>
+    Confirm the unattended password in RustDesk on the Mac before relying on it.</div>
+    <?php endif; ?>
 <?php endif; ?>
 <div class="page-head">
   <h2>Connect · <?= e($agent['display_name'] ?: $agent['hostname']) ?></h2>

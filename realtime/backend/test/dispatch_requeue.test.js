@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { bootBackend, MockAgent, signedRequest } = require('./helpers');
+const { Dispatcher } = require('../src/dispatch');
 
 const GOOD = {
   ok: true, agent_id: 42, client_id: 7, site_id: 3, site: 'HQ',
@@ -14,7 +15,7 @@ test('a refused command (cmd_ack accepted:false) is requeued to poll', async () 
   const ctx = await bootBackend({
     portalHandlers: {
       verify_agent: () => ({ ...GOOD }),
-      job_requeue: (p) => { requeues.push(p); return { ok: true }; },
+      job_requeue: (p) => { requeues.push(p); return { ok: true, requeued: true }; },
     },
   });
   try {
@@ -41,7 +42,7 @@ test('an in-flight command is requeued when the agent disconnects', async () => 
   const ctx = await bootBackend({
     portalHandlers: {
       verify_agent: () => ({ ...GOOD }),
-      job_requeue: (p) => { requeues.push(p); return { ok: true }; },
+      job_requeue: (p) => { requeues.push(p); return { ok: true, requeued: true }; },
     },
   });
   try {
@@ -70,7 +71,7 @@ test('a result that arrives clears the outbox (no requeue on later disconnect)',
     portalHandlers: {
       verify_agent: () => ({ ...GOOD }),
       job_result: () => ({ ok: true, already: false }),
-      job_requeue: (p) => { requeues.push(p); return { ok: true }; },
+      job_requeue: (p) => { requeues.push(p); return { ok: true, requeued: true }; },
     },
   });
   try {
@@ -90,4 +91,34 @@ test('a result that arrives clears the outbox (no requeue on later disconnect)',
   } finally {
     await ctx.close();
   }
+});
+
+test('requeue response distinguishes poll fallback, contract refusal, and a terminal race', async () => {
+  const responses = [
+    { ok: true, requeued: true, refused: false },
+    { ok: true, requeued: false, refused: true },
+    { ok: true, requeued: false, refused: false },
+  ];
+  const calls = [];
+  const messages = [];
+  const dispatcher = new Dispatcher(
+    { post: async (endpoint, payload) => { calls.push({ endpoint, payload }); return responses.shift(); } },
+    {},
+    { info: (message) => messages.push(message), warn() {} }
+  );
+
+  await dispatcher._requeue(42, 101, 7);
+  await dispatcher._requeue(42, 102, 7);
+  await dispatcher._requeue(42, 103, 7);
+
+  assert.deepStrictEqual(messages, [
+    'job requeued to poll',
+    'job requeue refused by portal contract',
+    'job requeue no longer applicable',
+  ]);
+  assert.deepStrictEqual(calls.map((call) => call.payload), [
+    { agent_id: 42, job_id: 101, tenant_id: 7 },
+    { agent_id: 42, job_id: 102, tenant_id: 7 },
+    { agent_id: 42, job_id: 103, tenant_id: 7 },
+  ]);
 });

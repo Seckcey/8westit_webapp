@@ -135,7 +135,7 @@ test('a refused cmd_ack requeues with the tenant claim attached', async () => {
   const ctx = await bootBackend({
     portalHandlers: {
       verify_agent: () => ({ ...GOOD_T1 }),
-      job_requeue: () => ({ ok: true }),
+      job_requeue: () => ({ ok: true, requeued: true }),
     },
   });
   try {

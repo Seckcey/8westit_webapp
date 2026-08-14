@@ -42,6 +42,9 @@ final class CaptureStmt extends PDOStatement
     {
         $this->rec['params'] = $params;
         $this->pdo->executed[] = $this->rec;
+        if (stripos($this->rec['sql'], 'INSERT INTO jobs') !== false) {
+            $this->pdo->jobType = (string)($params[2] ?? '');
+        }
         return true;
     }
 
@@ -50,11 +53,20 @@ final class CaptureStmt extends PDOStatement
         if (stripos($this->rec['sql'], 'SELECT status FROM tenants') !== false) {
             return $this->pdo->tenantStatus;
         }
-        if (stripos($this->rec['sql'], 'SELECT id FROM agents') !== false) {
-            return $this->pdo->agentFound ? ($this->rec['params'][0] ?? 1) : false;
+        return false;
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        if (stripos($this->rec['sql'], 'FROM agents') !== false && $this->pdo->agentFound) {
+            return [
+                'id' => $this->rec['params'][0] ?? 1,
+                'os_name' => $this->pdo->agentOsName,
+                'capabilities_json' => $this->pdo->agentCapabilities,
+            ];
         }
-        if (stripos($this->rec['sql'], 'SELECT id FROM jobs') !== false) {
-            return $this->pdo->jobFound ? ($this->rec['params'][0] ?? 1) : false;
+        if (stripos($this->rec['sql'], 'FROM jobs') !== false && $this->pdo->jobFound) {
+            return ['id' => $this->rec['params'][0] ?? 1, 'job_type' => $this->pdo->jobType];
         }
         return false;
     }
@@ -67,7 +79,11 @@ final class CapturePdo extends PDO
     public string|false $tenantStatus = 'active';
     public bool $agentFound = true;
     public bool $jobFound = true;
+    public string $agentOsName = 'Microsoft Windows 11 Pro';
+    public string $agentCapabilities = '["powershell_jobs"]';
+    public string $jobType = '';
     public bool $suspendAfterFirstCommit = false;
+    public bool $removeCapabilitiesAfterFirstCommit = false;
     public string $insertId = '55';
     public int $begins = 0;
     public int $commits = 0;
@@ -94,6 +110,9 @@ final class CapturePdo extends PDO
         $this->transaction = false;
         if ($this->suspendAfterFirstCommit && $this->commits === 1) {
             $this->tenantStatus = 'suspended';
+        }
+        if ($this->removeCapabilitiesAfterFirstCommit && $this->commits === 1) {
+            $this->agentCapabilities = '[]';
         }
         return true;
     }
@@ -135,11 +154,11 @@ t('A: result is realtime', $r === ['job_id' => 55, 'via' => 'realtime', 'path' =
 t('A: mint and pre-push recheck both lock tenant/agent; job is locked before side effect', count($pdo->executed) === 6
     && stripos($pdo->executed[0]['sql'], 'SELECT status FROM tenants') !== false
     && $pdo->executed[0]['params'] === [7]
-    && stripos($pdo->executed[1]['sql'], 'SELECT id FROM agents') !== false
+    && stripos($pdo->executed[1]['sql'], 'FROM agents') !== false
     && $pdo->executed[1]['params'] === [7, 7]
     && stripos($pdo->executed[3]['sql'], 'SELECT status FROM tenants') !== false
-    && stripos($pdo->executed[4]['sql'], 'SELECT id FROM agents') !== false
-    && stripos($pdo->executed[5]['sql'], 'SELECT id FROM jobs') !== false
+    && stripos($pdo->executed[4]['sql'], 'FROM agents') !== false
+    && stripos($pdo->executed[5]['sql'], 'FROM jobs') !== false
     && $pdo->executed[5]['params'] === [55, 7]
     && $insert !== null);
 t('A: mint is pre-claimed RT', $insert !== null
@@ -224,6 +243,26 @@ t('H: committed job is visible, but no RT push occurs after suspension wins',
     first_record($pdo, 'INSERT INTO jobs') !== null && !$delivered);
 t('H: the pre-push transaction rolls back and releases its lifecycle lock',
     $pdo->begins === 2 && $pdo->commits === 1 && $pdo->rollbacks === 1 && !$pdo->inTransaction());
+
+/* I. A capability loss in the post-mint/pre-push gap expires the row and suppresses delivery. */
+$pdo = new CapturePdo();
+$pdo->removeCapabilitiesAfterFirstCommit = true;
+$delivered = false;
+$contractRefused = false;
+try {
+    mp_job_dispatch_rt(
+        $pdo, 7, 3, 'powershell', 'whoami', [], $online,
+        static function () use (&$delivered) { $delivered = true; return ['delivered' => true]; }
+    );
+} catch (MpJobContractRefused $e) {
+    $contractRefused = true;
+}
+$expired = first_record($pdo, "UPDATE jobs SET status='expired'");
+t('I: capability loss raises the typed contract refusal and never pushes', $contractRefused && !$delivered);
+t('I: the running row is terminalized instead of returned to polling', $expired !== null
+    && $expired['params'] === ['Refused by the agent platform and capability contract.', 55, 7]);
+t('I: the terminal refusal commits under the second lock transaction', $pdo->begins === 2
+    && $pdo->commits === 2 && $pdo->rollbacks === 0 && !$pdo->inTransaction());
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6.3 DISPATCH TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
