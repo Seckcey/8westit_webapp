@@ -123,10 +123,10 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.18\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is 1.18.0 with bounded SNMP health polling');
+  assert.match(CSPROJ, /<Version>1\.19\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is 1.19.0 with bounded SNMP interface polling');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
-  assert.match(HARNESS, /caps\.Length == 19/, 'the harness pins the advertised set at 19 after adding the SNMP collector');
+  assert.match(HARNESS, /caps\.Length == 20/, 'the harness pins the advertised set at 20 after adding SNMP interface polling');
 });
 
 test('the Mac agent is untouched (6.1a is Windows-only)', () => {
@@ -141,7 +141,7 @@ test('the Mac agent is untouched (6.1a is Windows-only)', () => {
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {
   assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 530 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 530 after SNMP health-poll coverage');
+  assert.match(CI, /ALL 580 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 580 after bounded SNMP interface discontinuity coverage');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
   for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);

@@ -4,7 +4,8 @@ declare(strict_types=1);
 $fixture=sys_get_temp_dir().'/mp-snmp-health-'.bin2hex(random_bytes(4));
 mkdir($fixture.'/lib',0700,true);
 file_put_contents($fixture.'/lib/bootstrap.php',"<?php\nfunction cfg(string \$key, \$fallback=null){return \$fallback;}\n");
-foreach(['snmp_foundation.php','snmp_collector_contract.php','snmp_health_monitoring.php','tenancy.php','capabilities.php']as$file){
+foreach(['snmp_foundation.php','snmp_collector_contract.php','snmp_network_alerts.php',
+    'snmp_health_monitoring.php','tenancy.php','capabilities.php']as$file){
     copy(dirname(__DIR__).'/lib/'.$file,$fixture.'/lib/'.$file);
 }
 require $fixture.'/lib/snmp_health_monitoring.php';

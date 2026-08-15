@@ -13,7 +13,7 @@ require_once __DIR__ . '/snmp_health_pilot_stop.php';
 const MP_SNMP_HEALTH_PILOT_KIND = 'milepost-snmp-health-pilot-v1';
 const MP_SNMP_HEALTH_PILOT_CONFIRM = 'START_BOUNDED_SNMPV3_HEALTH_PILOT';
 const MP_SNMP_HEALTH_PILOT_LOCK = 'milepost:snmp-health-pilot';
-const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.18.0';
+const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.19.0';
 const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
 if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
     '/srv/8west/apps/milepost/snmp-health-pilot-window.json');
@@ -283,15 +283,18 @@ function snmp_health_pilot_config_kill_polling(string$source):?string
     return$updated;
 }
 
-/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,key_ready:bool} */
+/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,key_ready:bool} */
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
     $polling=($raw['polling_enabled']??null)===$expectedPolling;
     $v2c=($raw['allow_v2c']??null)===false;
+    /* Interface collection is a later, separately approved gate. Absence is its documented false
+       default; a true value must never hitchhike on the health controller's polling transition. */
+    $interfaces=($raw['interfaces_enabled']??false)===false;
     $key=snmp_polling_master_secret($raw)!==null;
-    return['ok'=>$discovery&&$polling&&$v2c&&$key,'discovery_off'=>$discovery,
-        'polling_expected'=>$polling,'v2c_off'=>$v2c,'key_ready'=>$key];
+    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$key,'discovery_off'=>$discovery,
+        'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,'key_ready'=>$key];
 }
 
 function snmp_health_pilot_utc(string$value):?DateTimeImmutable
@@ -520,6 +523,11 @@ function snmp_health_pilot_active_ids(PDO$pdo,int$tenantId,string$kind):array
         $statement=tenant_prepare($pdo,"SELECT id FROM network_scan_runs WHERE tenant_id=? AND run_status IN ('queued','running') ORDER BY id",$tenantId);
     elseif($kind==='health_runs')
         $statement=tenant_prepare($pdo,"SELECT id FROM network_poll_runs WHERE tenant_id=? AND run_status IN ('queued','running') ORDER BY id",$tenantId);
+    elseif($kind==='interface_runs'){
+        if(!snmp_collector_interface_runs_available($pdo))return[];
+        $statement=tenant_prepare($pdo,"SELECT id FROM network_interface_runs
+            WHERE tenant_id=? AND run_status='running' ORDER BY id",$tenantId);
+    }
     else throw new InvalidArgumentException('invalid fixed active query');
     $statement->execute([$tenantId]);$rows=$statement->fetchAll(PDO::FETCH_COLUMN);
     return array_map('intval',is_array($rows)?$rows:[]);
@@ -539,7 +547,8 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
     $clock=snmp_collector_now($now);$settings=snmp_foundation_settings($rawSettings);
     $checks=['tenant_active'=>false,'client_match'=>false,'agent_match'=>false,'agent_exact_version'=>false,
         'agent_fresh_capable'=>false,'all_profiles_off'=>false,'all_collectors_off'=>false,'all_leases_clear'=>false,
-        'no_credential_tests'=>false,'no_discovery_work'=>false,'no_health_work'=>false,'exact_targets'=>false];
+        'no_credential_tests'=>false,'no_discovery_work'=>false,'no_health_work'=>false,
+        'no_interface_work'=>false,'exact_targets'=>false];
     $tenant=tenant_prepare($pdo,'SELECT t.status,c.id AS client_id FROM tenants t JOIN clients c ON c.tenant_id=t.id WHERE t.id=? AND c.tenant_id=? AND c.id=?',$safe['tenant_id']);
     $tenant->execute([$safe['tenant_id'],$safe['tenant_id'],$safe['client_id']]);$owner=$tenant->fetch();
     $checks['tenant_active']=is_array($owner)&&(string)$owner['status']==='active';
@@ -558,6 +567,9 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
     $checks['no_credential_tests']=snmp_health_pilot_global_quiet($pdo,'credential_tests');
     $checks['no_discovery_work']=snmp_health_pilot_global_quiet($pdo,'discovery_runs');
     $checks['no_health_work']=snmp_health_pilot_global_quiet($pdo,'health_runs');
+    /* Code may precede the additive interface migration; the fixed probe makes absence quiet while
+       any present running interface generation blocks a new pilot start. */
+    $checks['no_interface_work']=snmp_health_pilot_global_quiet($pdo,'interface_runs');
 
     $observed=[];$contracts=[];$exact=true;
     foreach($safe['targets']as$target){
@@ -642,9 +654,21 @@ function snmp_health_pilot_db_stop(PDO$pdo,array$spec,bool$stateScopeMatched=fal
 {
     $safe=snmp_health_pilot_spec_sanitize($spec,false);if($safe===null)throw new InvalidArgumentException('invalid pilot spec');
     if($pdo->inTransaction())throw new RuntimeException('pilot transaction already active');
-    $profileIds=array_values(array_unique(array_column($safe['targets'],'profile_id')));$marks=implode(',',array_fill(0,count($profileIds),'?'));
+    $profileIds=array_values(array_unique(array_map('intval',array_column($safe['targets'],'profile_id'))));
+    sort($profileIds,SORT_NUMERIC);$marks=implode(',',array_fill(0,count($profileIds),'?'));
     $pdo->beginTransaction();
     try{
+        /* Producers take the tenant registry row before agent/profile locks. Stop must use that
+           same order so an in-flight claim/materializer either finishes before this cancellation
+           sweep or starts only after the profiles have been disabled and their leases cleared. */
+        $tenantLock=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
+        $tenantLock->execute([$safe['tenant_id']]);
+        if((string)($tenantLock->fetchColumn()?:'')==='')throw new DomainException('pilot stop tenant fence refused');
+        $profileLock=tenant_prepare($pdo,"SELECT id FROM network_scan_profiles
+            WHERE tenant_id=? AND client_id=? AND id IN ($marks) ORDER BY id FOR UPDATE",$safe['tenant_id']);
+        $profileLock->execute(array_merge([$safe['tenant_id'],$safe['client_id']],$profileIds));
+        $lockedProfileIds=array_map('intval',$profileLock->fetchAll(PDO::FETCH_COLUMN));
+        if($lockedProfileIds!==$profileIds)throw new DomainException('pilot stop profile fence refused');
         $mappingDrift=[];
         foreach($safe['targets']as$t){
             $fence=tenant_prepare($pdo,'SELECT COUNT(*) FROM network_scan_profiles p
@@ -665,9 +689,28 @@ function snmp_health_pilot_db_stop(PDO$pdo,array$spec,bool$stateScopeMatched=fal
             }
         }
         $cancel=tenant_prepare($pdo,"UPDATE network_poll_runs SET run_status='cancelled',failure_code='',targets_attempted=0,
-                targets_reachable=0,targets_failed=0,is_truncated=0,finished_at=NOW()
+                targets_reachable=0,targets_failed=0,is_truncated=0,
+                finished_at=GREATEST(COALESCE(started_at,scheduled_at),NOW())
             WHERE tenant_id=? AND profile_id IN ($marks) AND run_status IN ('queued','running')",$safe['tenant_id']);
         $cancel->execute(array_merge([$safe['tenant_id']],$profileIds));$cancelled=$cancel->rowCount();
+        $interfacesCancelled=0;
+        if(snmp_collector_interface_runs_available($pdo)){
+            if(snmp_collector_interface_state_available($pdo)){
+                $at=snmp_collector_db_time(snmp_collector_now());
+                $quietInterfaces=tenant_prepare($pdo,"UPDATE network_interfaces i
+                    JOIN network_interface_runs r ON r.tenant_id=i.tenant_id AND r.device_id=i.device_id
+                    SET i.rate_state='unavailable',i.in_bps=NULL,i.out_bps=NULL,
+                        i.updated_at=GREATEST(i.updated_at,?)
+                    WHERE r.tenant_id=? AND r.profile_id IN ($marks) AND r.run_status='running'",$safe['tenant_id']);
+                $quietInterfaces->execute(array_merge([$at,$safe['tenant_id']],$profileIds));
+            }
+            $cancelInterfaces=tenant_prepare($pdo,"UPDATE network_interface_runs
+                SET run_status='cancelled',failure_code='',interface_count=0,sys_uptime_ticks=NULL,
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running'",$safe['tenant_id']);
+            $cancelInterfaces->execute(array_merge([$safe['tenant_id']],$profileIds));
+            $interfacesCancelled=$cancelInterfaces->rowCount();
+        }
         $disabled=[];foreach($safe['targets']as$t){
             if(isset($disabled[$t['profile_id']]))continue;$disabled[$t['profile_id']]=true;
             $c=tenant_prepare($pdo,'UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=? AND id=? AND profile_id=? AND agent_id=?',$safe['tenant_id']);
@@ -684,7 +727,8 @@ function snmp_health_pilot_db_stop(PDO$pdo,array$spec,bool$stateScopeMatched=fal
                 OR p.lease_acquired_at IS NOT NULL OR p.lease_renewed_at IS NOT NULL OR p.lease_expires_at IS NOT NULL)",$safe['tenant_id']);
         $verify->execute(array_merge([$safe['tenant_id'],$safe['client_id']],$profileIds));
         if((int)$verify->fetchColumn()!==0)throw new RuntimeException('pilot stop verification refused');
-        $pdo->commit();return['runs_cancelled'=>$cancelled,'profiles_disabled'=>count($profileIds),
+        $pdo->commit();return['runs_cancelled'=>$cancelled,'interface_runs_cancelled'=>$interfacesCancelled,
+            'profiles_disabled'=>count($profileIds),
             'leases_cleared'=>count($profileIds),'target_mapping_drift'=>$mappingDrift];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }

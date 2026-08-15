@@ -120,6 +120,26 @@ function t(string $name, bool $cond): void
     else { $FAIL++; echo "FAIL  $name\n"; }
 }
 
+/** Real connection with one narrowly injectable metadata failure for lifecycle rollback proof. */
+final class TenancyLifecycleProbeFailurePdo extends PDO
+{
+    public bool $failLifecycleMetadataQuery = false;
+
+    public function query(
+        string $query,
+        ?int $fetchMode = null,
+        mixed ...$fetchModeArgs
+    ): PDOStatement|false {
+        if ($this->failLifecycleMetadataQuery
+            && stripos($query, 'information_schema.tables') !== false) {
+            throw new RuntimeException('injected lifecycle metadata failure');
+        }
+        return $fetchMode === null
+            ? parent::query($query)
+            : parent::query($query, $fetchMode, ...$fetchModeArgs);
+    }
+}
+
 $pdo = db();
 $comSelect = static function (PDO $connection): int {
     $row = $connection->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch(PDO::FETCH_NUM);
@@ -188,17 +208,30 @@ $ddl = [
     "CREATE TABLE network_credential_tests (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_scan_profiles (id INT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+        tenant_id INT NOT NULL DEFAULT 1, lease_owner_agent_id INT NULL,
+        lease_token_hash CHAR(64) NULL, lease_acquired_at DATETIME NULL,
+        lease_renewed_at DATETIME NULL, lease_expires_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE network_collectors (id INT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_scan_runs (id INT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+        tenant_id INT NOT NULL DEFAULT 1, profile_id INT NOT NULL DEFAULT 0,
+        collector_agent_id INT NULL, run_status VARCHAR(16) NOT NULL DEFAULT 'queued',
+        failure_code VARCHAR(64) NOT NULL DEFAULT '', hosts_attempted INT NOT NULL DEFAULT 0,
+        hosts_reachable INT NOT NULL DEFAULT 0, devices_identified INT NOT NULL DEFAULT 0,
+        is_truncated TINYINT NOT NULL DEFAULT 0, queued_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        started_at DATETIME NULL, finished_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE network_devices (id INT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_device_addresses (id INT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_poll_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+        tenant_id INT NOT NULL DEFAULT 1, profile_id INT NOT NULL DEFAULT 0,
+        collector_agent_id INT NOT NULL DEFAULT 0, lease_generation BIGINT NOT NULL DEFAULT 1,
+        run_status VARCHAR(16) NOT NULL DEFAULT 'queued', failure_code VARCHAR(64) NOT NULL DEFAULT '',
+        targets_attempted INT NOT NULL DEFAULT 0, targets_reachable INT NOT NULL DEFAULT 0,
+        targets_failed INT NOT NULL DEFAULT 0, is_truncated TINYINT NOT NULL DEFAULT 0,
+        scheduled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at DATETIME NULL,
+        finished_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE network_poll_run_targets (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_device_poll_state (id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -207,6 +240,25 @@ $ddl = [
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_device_metric_rollups (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_interface_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, profile_id INT NOT NULL, device_id BIGINT NOT NULL,
+        run_status VARCHAR(16) NOT NULL DEFAULT 'running', failure_code VARCHAR(32) NOT NULL DEFAULT '',
+        interface_count INT NOT NULL DEFAULT 0, sys_uptime_ticks BIGINT NULL,
+        report_hash CHAR(64) NOT NULL DEFAULT '', observed_at DATETIME NULL,
+        started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at DATETIME NULL) ENGINE=InnoDB",
+    "CREATE TABLE network_interfaces (tenant_id INT NOT NULL DEFAULT 1, device_id BIGINT NOT NULL,
+        if_index INT NOT NULL, rate_state VARCHAR(16) NOT NULL DEFAULT 'learning',
+        in_bps DECIMAL(30,4) NULL, out_bps DECIMAL(30,4) NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (tenant_id,device_id,if_index)) ENGINE=InnoDB",
+    "CREATE TABLE network_alert_policies (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, device_id BIGINT NOT NULL,
+        is_enabled TINYINT NOT NULL DEFAULT 0, notifications_enabled TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+    "CREATE TABLE network_alerts (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, device_id BIGINT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE network_alert_deliveries (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, network_alert_id BIGINT NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'pending', last_error TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE audit_log (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
         action VARCHAR(64) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
@@ -887,6 +939,37 @@ $pdo->exec("INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active)
     (33,32,'life-active-b',REPEAT('c',64),1)");
 $pdo->exec("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status,last_error) VALUES
     (31,3,301,'pending',NULL),(32,3,302,'pending',NULL),(33,3,303,'sent',NULL)");
+$pdo->exec("INSERT INTO network_alert_policies
+    (id,tenant_id,device_id,is_enabled,notifications_enabled) VALUES
+    (31,3,3001,1,1),(32,3,3002,0,0)");
+$pdo->exec("INSERT INTO network_alerts (id,tenant_id,device_id) VALUES (31,3,3001)");
+$pdo->exec("INSERT INTO network_alert_deliveries
+    (id,tenant_id,network_alert_id,status,last_error) VALUES
+    (31,3,31,'pending',NULL),(32,3,31,'sent',NULL)");
+$pdo->exec("INSERT INTO network_scan_profiles
+    (id,tenant_id,lease_owner_agent_id,lease_token_hash,lease_acquired_at,lease_renewed_at,lease_expires_at) VALUES
+    (31,3,301,REPEAT('e',64),'2026-08-14 09:00:00','2026-08-14 09:01:00','2026-08-14 09:04:00'),
+    (32,3,NULL,NULL,NULL,NULL,NULL)");
+$pdo->exec("INSERT INTO network_poll_runs
+    (id,tenant_id,profile_id,collector_agent_id,lease_generation,run_status,failure_code,
+     targets_attempted,targets_reachable,targets_failed,is_truncated,scheduled_at,started_at,finished_at) VALUES
+    (31,3,31,301,1,'completed','',1,1,0,0,'2026-08-14 08:30:00','2026-08-14 08:30:01','2026-08-14 08:30:02'),
+    (32,3,31,301,2,'queued','',0,0,0,0,'2099-01-01 00:00:00',NULL,NULL),
+    (33,3,31,301,3,'running','',0,0,0,0,'2099-01-01 00:00:00','2099-01-01 00:01:00',NULL),
+    (34,2,21,201,1,'running','',0,0,0,0,'2099-01-01 00:00:00','2099-01-01 00:01:00',NULL)");
+$pdo->exec("INSERT INTO network_scan_runs
+    (id,tenant_id,profile_id,collector_agent_id,run_status,failure_code,hosts_attempted,
+     hosts_reachable,devices_identified,is_truncated,queued_at,started_at,finished_at) VALUES
+    (31,3,31,301,'completed','',1,1,1,0,'2026-08-14 08:15:00','2026-08-14 08:15:01','2026-08-14 08:15:02'),
+    (32,3,31,301,'queued','',0,0,0,0,'2099-01-01 00:00:00',NULL,NULL),
+    (33,3,31,301,'running','',0,0,0,0,'2099-01-01 00:00:00','2099-01-01 00:01:00',NULL),
+    (34,2,21,201,'running','',0,0,0,0,'2099-01-01 00:00:00','2099-01-01 00:01:00',NULL)");
+$pdo->exec("INSERT INTO network_interface_runs (id,tenant_id,profile_id,device_id,run_status,interface_count,
+    sys_uptime_ticks,report_hash,observed_at,started_at,finished_at) VALUES
+    (31,3,31,3001,'completed',1,9000,REPEAT('a',64),'2026-08-14 08:45:00','2026-08-14 08:45:00','2026-08-14 08:45:01'),
+    (32,3,31,3001,'running',0,NULL,'',NULL,'2099-01-01 00:01:00',NULL)");
+$pdo->exec("INSERT INTO network_interfaces (tenant_id,device_id,if_index,rate_state,in_bps,out_bps)
+    VALUES (3,3001,1,'current',12.0000,34.0000)");
 $pdo->exec("INSERT INTO svc_outbox
     (id,tenant_id,alert_id,attempts,max_attempts,next_attempt_at,delivered_at,last_error) VALUES
     (31,3,301,0,3,NULL,NULL,NULL),
@@ -938,6 +1021,16 @@ t('lifecycle collision: refusal rolls back status, ownership, hierarchy, key, wo
     && $pdo->query("SELECT status FROM tool_invocations WHERE id=31")->fetchColumn() === 'pending'
     && $pdo->query("SELECT state FROM patch_rollout_targets WHERE id=31")->fetchColumn() === 'pending'
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=31")->fetchColumn() === 'pending'
+    && $pdo->query("SELECT status FROM network_alert_deliveries WHERE id=31")->fetchColumn() === 'pending'
+    && (int)$pdo->query("SELECT is_enabled FROM network_alert_policies WHERE id=31")->fetchColumn() === 1
+    && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=32")->fetchColumn() === 'queued'
+    && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=33")->fetchColumn() === 'running'
+    && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=32")->fetchColumn() === 'queued'
+    && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=33")->fetchColumn() === 'running'
+    && $pdo->query("SELECT rate_state FROM network_interfaces
+        WHERE tenant_id=3 AND device_id=3001 AND if_index=1")->fetchColumn() === 'current'
+    && $pdo->query("SELECT run_status FROM network_interface_runs WHERE id=32")->fetchColumn() === 'running'
+    && (int)$pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=31")->fetchColumn() === 301
     && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=31")->fetchColumn() === 0
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 0
     && !$pdo->inTransaction());
@@ -958,6 +1051,12 @@ t('lifecycle suspend: every changed surface reports an exact nonzero count',
     $suspendResult['agents_reclaimed'] === 2
     && $suspendResult['enrollment_keys_disabled'] === 2
     && $suspendResult['alert_deliveries_skipped'] === 2
+    && $suspendResult['network_alert_deliveries_skipped'] === 1
+    && $suspendResult['network_alert_policies_disabled'] === 1
+    && $suspendResult['network_poll_runs_cancelled'] === 2
+    && $suspendResult['network_scan_runs_cancelled'] === 2
+    && $suspendResult['network_interface_runs_cancelled'] === 1
+    && $suspendResult['network_profile_leases_cleared'] === 1
     && $suspendResult['svc_outbox_dead_lettered'] === 1
     && $suspendResult['jobs_expired'] === 3
     && $suspendResult['tool_invocations_expired'] === 3
@@ -1026,6 +1125,39 @@ t('lifecycle suspend: pending alert deliveries are skipped; sent delivery stays 
     (int)$pdo->query("SELECT COUNT(*) FROM alert_deliveries WHERE id IN (31,32)
         AND status='skipped' AND last_error='Stopped by tenant lifecycle transition'")->fetchColumn() === 2
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=33")->fetchColumn() === 'sent');
+t('lifecycle suspend: network outbox is terminal and policy activation cannot silently return',
+    $pdo->query("SELECT status FROM network_alert_deliveries WHERE id=31")->fetchColumn() === 'skipped'
+    && $pdo->query("SELECT last_error FROM network_alert_deliveries WHERE id=31")->fetchColumn()
+        === 'Stopped by tenant lifecycle transition'
+    && $pdo->query("SELECT status FROM network_alert_deliveries WHERE id=32")->fetchColumn() === 'sent'
+    && (int)$pdo->query("SELECT COUNT(*) FROM network_alert_policies
+        WHERE tenant_id=3 AND (is_enabled<>0 OR notifications_enabled<>0)")->fetchColumn() === 0);
+t('lifecycle suspend: queued/running health work is terminal, clock-safe, and tenant-bounded',
+    (int)$pdo->query("SELECT COUNT(*) FROM network_poll_runs
+        WHERE tenant_id=3 AND id IN (32,33) AND run_status='cancelled' AND failure_code=''
+          AND targets_attempted=0 AND targets_reachable=0 AND targets_failed=0 AND is_truncated=0
+          AND finished_at>=COALESCE(started_at,scheduled_at)")->fetchColumn() === 2
+    && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=31")->fetchColumn() === 'completed'
+    && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=34")->fetchColumn() === 'running');
+t('lifecycle suspend: queued/running discovery work is terminal, clock-safe, and tenant-bounded',
+    (int)$pdo->query("SELECT COUNT(*) FROM network_scan_runs
+        WHERE tenant_id=3 AND id IN (32,33) AND run_status='cancelled' AND failure_code='lease_released'
+          AND hosts_attempted=0 AND hosts_reachable=0 AND devices_identified=0 AND is_truncated=0
+          AND finished_at>=COALESCE(started_at,queued_at)")->fetchColumn() === 2
+    && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=31")->fetchColumn() === 'completed'
+    && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=34")->fetchColumn() === 'running');
+t('lifecycle suspend: retained completed interface evidence stays owned but interrupted rates become unavailable',
+    (int)$pdo->query("SELECT COUNT(*) FROM network_interface_runs
+        WHERE id=31 AND tenant_id=3 AND device_id=3001 AND run_status='completed'")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM network_interfaces
+        WHERE tenant_id=3 AND device_id=3001 AND if_index=1 AND rate_state='unavailable'
+          AND in_bps IS NULL AND out_bps IS NULL")->fetchColumn() === 1);
+t('lifecycle suspend: running interface work is cancelled before every tenant profile lease is cleared',
+    (int)$pdo->query("SELECT COUNT(*) FROM network_interface_runs
+        WHERE id=32 AND tenant_id=3 AND run_status='cancelled' AND finished_at>=started_at")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM network_scan_profiles
+        WHERE tenant_id=3 AND lease_owner_agent_id IS NULL AND lease_token_hash IS NULL
+          AND lease_acquired_at IS NULL AND lease_renewed_at IS NULL AND lease_expires_at IS NULL")->fetchColumn() === 2);
 $svc31 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,last_error FROM svc_outbox WHERE id=31')->fetch();
 $svc32 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,last_error FROM svc_outbox WHERE id=32')->fetch();
 $svc33 = $pdo->query('SELECT attempts,max_attempts,next_attempt_at,delivered_at,last_error FROM svc_outbox WHERE id=33')->fetch();
@@ -1069,7 +1201,10 @@ $reactivateResult = mp_tenant_lifecycle_atomic(
     }
 );
 $zeroReactivationCounts = true;
-foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped','svc_outbox_dead_lettered',
+foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped',
+          'network_alert_deliveries_skipped','network_alert_policies_disabled','svc_outbox_dead_lettered',
+          'network_poll_runs_cancelled','network_scan_runs_cancelled',
+          'network_interface_runs_cancelled','network_profile_leases_cleared',
           'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted','patch_schedules_disabled'] as $countKey) {
     $zeroReactivationCounts = $zeroReactivationCounts && $reactivateResult[$countKey] === 0;
 }
@@ -1080,6 +1215,15 @@ t('lifecycle reactivate: only status changes; no device, key, or old work is res
     && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=31")->fetchColumn() === 0
     && $pdo->query("SELECT status FROM jobs WHERE id=31")->fetchColumn() === 'expired'
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=31")->fetchColumn() === 'skipped'
+    && $pdo->query("SELECT status FROM network_alert_deliveries WHERE id=31")->fetchColumn() === 'skipped'
+    && (int)$pdo->query("SELECT is_enabled FROM network_alert_policies WHERE id=31")->fetchColumn() === 0
+    && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=32")->fetchColumn() === 'cancelled'
+    && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=32")->fetchColumn() === 'cancelled'
+    && (int)$pdo->query("SELECT COUNT(*) FROM network_interfaces
+        WHERE tenant_id=3 AND device_id=3001 AND rate_state='unavailable'
+          AND in_bps IS NULL AND out_bps IS NULL")->fetchColumn() === 1
+    && $pdo->query("SELECT run_status FROM network_interface_runs WHERE id=32")->fetchColumn() === 'cancelled'
+    && $pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=31")->fetchColumn() === null
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetchColumn() === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_reactivate'")->fetchColumn() === 1
     && !$pdo->inTransaction());
@@ -1097,6 +1241,17 @@ $pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,site,site_id,gro
 $pdo->exec("INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active)
     VALUES (41,41,'rollback-key',REPEAT('d',64),1)");
 $pdo->exec("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status) VALUES (41,4,401,'pending')");
+$pdo->exec("INSERT INTO network_scan_profiles
+    (id,tenant_id,lease_owner_agent_id,lease_token_hash,lease_acquired_at,lease_renewed_at,lease_expires_at)
+    VALUES (41,4,401,REPEAT('f',64),'2026-08-14 10:00:00','2026-08-14 10:01:00','2026-08-14 10:04:00')");
+$pdo->exec("INSERT INTO network_poll_runs
+    (id,tenant_id,profile_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+    VALUES (41,4,41,401,1,'running','2099-01-01 00:00:00','2099-01-01 00:01:00')");
+$pdo->exec("INSERT INTO network_scan_runs
+    (id,tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at)
+    VALUES (41,4,41,401,'running','2099-01-01 00:00:00','2099-01-01 00:01:00')");
+$pdo->exec("INSERT INTO network_interface_runs (id,tenant_id,profile_id,device_id,run_status)
+    VALUES (41,4,41,4001,'running')");
 $pdo->exec("INSERT INTO svc_outbox (id,tenant_id,alert_id,attempts,max_attempts) VALUES (41,4,401,1,4)");
 $pdo->exec("INSERT INTO jobs (id,agent_id,status) VALUES (41,401,'running')");
 $pdo->exec("INSERT INTO tool_invocations (id,agent_id,status) VALUES (41,401,'approved')");
@@ -1137,6 +1292,12 @@ t('lifecycle rollback: job, tool, patch, alert, and svc cancellation all revert'
     && $pdo->query("SELECT status FROM patch_rollouts WHERE id=41")->fetchColumn() === 'running'
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=41")->fetchColumn() === 'pending'
     && $pdo->query("SELECT last_error FROM alert_deliveries WHERE id=41")->fetchColumn() === null
+    && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=41")->fetchColumn() === 'running'
+    && $pdo->query("SELECT finished_at FROM network_poll_runs WHERE id=41")->fetchColumn() === null
+    && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=41")->fetchColumn() === 'running'
+    && $pdo->query("SELECT finished_at FROM network_scan_runs WHERE id=41")->fetchColumn() === null
+    && $pdo->query("SELECT run_status FROM network_interface_runs WHERE id=41")->fetchColumn() === 'running'
+    && (int)$pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=41")->fetchColumn() === 401
     && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=41")->fetchColumn() === 1
     && $pdo->query("SELECT next_attempt_at FROM svc_outbox WHERE id=41")->fetchColumn() === null
     && $pdo->query("SELECT last_error FROM svc_outbox WHERE id=41")->fetchColumn() === null);
@@ -1189,6 +1350,65 @@ t('lifecycle invalid lineage: a clientless live device fails before audit or sta
     && $pdo->query("SELECT client_id FROM agents WHERE id=601")->fetchColumn() === null
     && $pdo->query("SELECT site FROM agents WHERE id=601")->fetchColumn() === 'Bad Site'
     && !$pdo->inTransaction());
+
+// A live optional family cannot be treated as absent when metadata access itself fails. Inject the
+// failure after the classic lifecycle mutations have run, then prove the outer transaction restores
+// every row and never writes its audit marker.
+$pdo->exec("INSERT INTO tenants (id,slug,name,status) VALUES (10,'probe-failure','Probe Failure MSP','active')");
+$pdo->exec("INSERT INTO clients (id,tenant_id,name,notes) VALUES (101,10,'Probe Failure Client','probe')");
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,site,site_id,group_id)
+    VALUES (1001,10,101,'PROBE-FAIL','Probe Site',101,101)");
+$pdo->exec("INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active)
+    VALUES (101,101,'probe-key',REPEAT('9',64),1)");
+$pdo->exec("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status,last_error)
+    VALUES (1001,10,10001,'pending',NULL)");
+$probePdo = new TenancyLifecycleProbeFailurePdo(
+    "mysql:host=$dbHost;port=$dbPort;dbname=$dbName;charset=utf8mb4",
+    $dbUser,
+    $dbPass,
+    [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]
+);
+$probePdo->exec("SET time_zone = '+00:00'");
+$probePdo->failLifecycleMetadataQuery = true;
+$probeAuditRan = false;
+$probeFailure = '';
+$probeFailureCause = '';
+try {
+    mp_tenant_lifecycle_atomic(
+        $probePdo,
+        10,
+        'suspend',
+        static function (array $tenant, string $action, array $counts, PDO $transactionPdo) use (&$probeAuditRan): void {
+            $probeAuditRan = true;
+            $transactionPdo->prepare('INSERT INTO audit_log (tenant_id,action) VALUES (?,?)')
+                ->execute([(int)$tenant['id'], 'tenant_' . $action]);
+        }
+    );
+} catch (TenantLifecycleInvalid $e) {
+    $probeFailure = $e->getMessage();
+    $probeFailureCause = $e->getPrevious()?->getMessage() ?? '';
+}
+$probeRollbackAgent = $pdo->query('SELECT tenant_id,client_id,site,site_id,group_id,origin_tenant_id,reclaimed_at
+    FROM agents WHERE id=1001')->fetch();
+t('lifecycle metadata failure: optional-schema probe fails closed and closes its transaction',
+    $probeFailure === 'tenant lifecycle schema probe failed'
+    && $probeFailureCause === 'injected lifecycle metadata failure'
+    && !$probeAuditRan && !$probePdo->inTransaction());
+t('lifecycle metadata failure: prior ownership, key, delivery, and status mutations roll back',
+    $pdo->query("SELECT status FROM tenants WHERE id=10")->fetchColumn() === 'active'
+    && (int)$probeRollbackAgent['tenant_id'] === 10 && (int)$probeRollbackAgent['client_id'] === 101
+    && $probeRollbackAgent['site'] === 'Probe Site' && (int)$probeRollbackAgent['site_id'] === 101
+    && (int)$probeRollbackAgent['group_id'] === 101 && $probeRollbackAgent['origin_tenant_id'] === null
+    && $probeRollbackAgent['reclaimed_at'] === null
+    && (int)$pdo->query('SELECT is_active FROM enrollment_keys WHERE id=101')->fetchColumn() === 1
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1001")->fetchColumn() === 'pending'
+    && $pdo->query("SELECT last_error FROM alert_deliveries WHERE id=1001")->fetchColumn() === null
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=10 AND action='tenant_suspend'")->fetchColumn() === 0);
+$probePdo = null;
 
 /* -- 22) Real InnoDB ordering: lifecycle versus outbox producers and drains. ------------------- */
 $racePdo = new PDO(
@@ -1576,6 +1796,75 @@ t('provision race: concurrent exact replay serializes to one tenant, receipt, an
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='tenant_create' AND tenant_id=(SELECT id FROM tenants WHERE slug='concurrent-msp')")->fetchColumn() === 1
     && !$pdo->inTransaction() && !$racePdo->inTransaction());
 $racePdo = null;
+
+// Code-first mixed deployment: a partially present optional family is drift and rolls back, while
+// a genuinely pre-SNMP schema remains operable and reports zero optional cleanup counts.
+$pdo->exec("INSERT INTO tenants (slug,name,status) VALUES ('legacy-schema','Legacy Schema MSP','active')");
+$legacyTenantId = (int)$pdo->lastInsertId();
+if ($legacyTenantId <= 0) throw new RuntimeException('legacy mixed-deploy tenant insert failed');
+$pdo->prepare("INSERT INTO clients (id,tenant_id,name,notes) VALUES (111,?,'Legacy Client','legacy')")
+    ->execute([$legacyTenantId]);
+$pdo->prepare("INSERT INTO agents (id,tenant_id,client_id,hostname,site,site_id,group_id)
+    VALUES (1101,?,111,'LEGACY-PC','Legacy Site',111,111)")->execute([$legacyTenantId]);
+$pdo->exec("INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active)
+    VALUES (111,111,'legacy-key',REPEAT('8',64),1)");
+$pdo->exec("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status,last_error)
+    VALUES (1101,11,11001,'pending',NULL)");
+$pdo->exec('DROP TABLE network_interfaces');
+$partialFamilyFailure = '';
+try {
+    mp_tenant_lifecycle_atomic($pdo, $legacyTenantId, 'suspend', static function (): void {});
+} catch (TenantLifecycleInvalid $e) {
+    $partialFamilyFailure = $e->getMessage();
+}
+t('lifecycle mixed deploy: a partially present optional family fails closed and rolls back',
+    $partialFamilyFailure === 'tenant lifecycle schema family is incomplete'
+    && $pdo->query("SELECT status FROM tenants WHERE id=$legacyTenantId")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT tenant_id FROM agents WHERE id=1101")->fetchColumn() === $legacyTenantId
+    && (int)$pdo->query("SELECT client_id FROM agents WHERE id=1101")->fetchColumn() === 111
+    && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=111")->fetchColumn() === 1
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1101")->fetchColumn() === 'pending'
+    && !$pdo->inTransaction());
+
+$legacyAbsentNetworkTables = [
+    'network_alert_deliveries', 'network_alerts', 'network_alert_policies',
+    'network_interface_runs', 'network_interfaces',
+    'network_device_metric_rollups', 'network_device_metric_samples', 'network_device_poll_state',
+    'network_poll_run_targets', 'network_poll_runs', 'network_device_addresses', 'network_devices',
+    'network_scan_runs', 'network_collectors', 'network_scan_profiles',
+    'network_credential_tests', 'network_credential_receipts', 'network_credentials',
+];
+foreach ($legacyAbsentNetworkTables as $networkTable) {
+    $pdo->exec("DROP TABLE IF EXISTS `$networkTable`");
+}
+$legacyResult = mp_tenant_lifecycle_atomic(
+    $pdo,
+    $legacyTenantId,
+    'suspend',
+    static function (array $tenant, string $action, array $counts, PDO $transactionPdo): void {
+        $transactionPdo->prepare('INSERT INTO audit_log (tenant_id,action) VALUES (?,?)')
+            ->execute([(int)$tenant['id'], 'tenant_' . $action]);
+    }
+);
+$legacyOptionalCountsZero = true;
+foreach ([
+    'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
+    'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
+    'network_interface_runs_cancelled', 'network_profile_leases_cleared',
+] as $countKey) {
+    $legacyOptionalCountsZero = $legacyOptionalCountsZero && $legacyResult[$countKey] === 0;
+}
+t('lifecycle mixed deploy: a genuinely pre-SNMP schema suspends with zero optional counts',
+    $legacyOptionalCountsZero && $legacyResult['status'] === 'suspended'
+    && $legacyResult['agents_reclaimed'] === 1 && $legacyResult['enrollment_keys_disabled'] === 1
+    && $legacyResult['alert_deliveries_skipped'] === 1
+    && $pdo->query("SELECT status FROM tenants WHERE id=$legacyTenantId")->fetchColumn() === 'suspended'
+    && (int)$pdo->query("SELECT tenant_id FROM agents WHERE id=1101")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=111")->fetchColumn() === 0
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1101")->fetchColumn() === 'skipped'
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log
+        WHERE tenant_id=$legacyTenantId AND action='tenant_suspend'")->fetchColumn() === 1
+    && !$pdo->inTransaction());
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

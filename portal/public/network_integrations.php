@@ -6,6 +6,8 @@ require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/snmp_client_secrets.php';
 require_once __DIR__ . '/../lib/snmp_client_presentation.php';
 require_once __DIR__ . '/../lib/snmp_health_assignment.php';
+require_once __DIR__ . '/../lib/snmp_network_alerts.php';
+require_once __DIR__ . '/../lib/snmp_interfaces.php';
 enforce_https();
 
 $rawQuery=array_key_exists('QUERY_STRING',$_SERVER)?(string)$_SERVER['QUERY_STRING']:null;
@@ -55,6 +57,13 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
         }elseif($action==='cancel_test'){
             $testId=(int)($_POST['test_id']??0);snmp_client_credential_test_cancel(db(),tenant_require(),$clientId,$testId,(int)$user['id']);
             $safeAudit="client#$clientId test#$testId";$_SESSION['mp_flash']=['ok','Connection test cancelled.'];
+        }elseif($action==='retire_device'){
+            $deviceId=(int)($_POST['device_id']??0);
+            $result=snmp_network_device_retire(db(),tenant_require(),$clientId,$deviceId);
+            $safeAudit="client#$clientId network-device#$deviceId alert_resolved=".($result['alert_resolved']?'1':'0');
+            $_SESSION['mp_flash']=['ok',$result['changed']
+                ?'Network device retired. Monitoring and availability alerts remain off; history was retained.'
+                :'That network device was already retired.'];
         }else throw new DomainException('Unknown action.');
         audit((int)$user['id'],null,'snmp_client_'.$action,$safeAudit);
     }catch(DomainException$e){$_SESSION['mp_flash']=['err',$e->getMessage()];}
@@ -68,12 +77,23 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
     $redirect();
 }
 
-$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[]];
+$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[],'network_alert_states'=>[],'interface_snapshot'=>['schema_available'=>false,'devices'=>[]]];
 try{$data=snmp_client_secret_page_data(db(),tenant_require(),$clientId);}catch(Throwable$e){if(snmp_client_secret_schema_missing($e))$schemaReady=false;else throw$e;}
 if($schemaReady){
     try{$data['health_states']=snmp_health_client_states(db(),tenant_require(),$clientId);}
     catch(Throwable$e){if(snmp_client_secret_schema_missing($e))$healthSchemaReady=false;else throw$e;}
 }
+$data['network_alert_schema_ready']=snmp_network_alerts_schema_available(db());
+$data['network_alert_runtime_on']=snmp_network_alerts_enabled();
+if($data['network_alert_schema_ready']){
+    $data['network_alert_states']=snmp_network_alert_client_states(db(),tenant_require(),$clientId);
+}
+$data['interface_snapshot']=$schemaReady
+    ?snmp_interface_client_snapshot(db(),tenant_require(),$clientId)
+    :['schema_available'=>false,'devices'=>[]];
+$data['interface_runtime_device_ids']=snmp_interface_client_runtime_device_ids(
+    db(),tenant_require(),$clientId
+);
 $data['monitoring_ready']=snmp_health_runtime_ready(null,db());
 $csrf=csrf_token();
 layout_header('Network monitoring - '.(string)$client['name'],$user,false);

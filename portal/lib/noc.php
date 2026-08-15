@@ -84,8 +84,35 @@ function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $pat
     foreach ($alerts as $al) {
         $sev = in_array($al['severity'] ?? '', ['critical', 'warning', 'info'], true) ? $al['severity'] : 'warning';
         $kpis['alerts_' . $sev]++;
-        // Per-client/site attribution only for agents in the (non-archived) fleet we were handed.
-        $loc = $agentSite[(int)($al['agent_id'] ?? 0)] ?? null;
+        // Endpoint alerts attribute through the handed-in fleet. Network-device alerts carry their
+        // own tenant-safe client/site labels and never inflate enrolled-computer device counts.
+        $loc = null;
+        if (($al['resource_kind'] ?? 'agent') === 'network_device') {
+            $cid = isset($al['client_id']) ? (int)$al['client_id'] : null;
+            $k = $ckey($cid);
+            $site = trim((string)($al['site_name'] ?? ''));
+            if ($site === '') $site = '(no site)';
+            if (!isset($clients[$k])) {
+                $clients[$k] = [
+                    'client_id'=>$cid,
+                    'name'=>$cid === null ? '(unassigned)' : (string)($al['client_name'] ?? ('Client #' . $cid)),
+                    'devices'=>0,'online'=>0,'offline'=>0,
+                    'alerts_critical'=>0,'alerts_warning'=>0,
+                    'patch_pending'=>0,'patch_critical'=>0,'reboot_pending'=>0,
+                    'health'=>'ok','sites'=>[],
+                ];
+            }
+            if (!isset($clients[$k]['sites'][$site])) {
+                $clients[$k]['sites'][$site] = [
+                    'site'=>$site,'devices'=>0,'online'=>0,'offline'=>0,
+                    'alerts_critical'=>0,'alerts_warning'=>0,
+                    'patch_pending'=>0,'patch_critical'=>0,'reboot_pending'=>0,'health'=>'ok',
+                ];
+            }
+            $loc = [$k, $site];
+        } else {
+            $loc = $agentSite[(int)($al['agent_id'] ?? 0)] ?? null;
+        }
         if ($loc !== null && $sev !== 'info') {
             $clients[$loc[0]]['alerts_' . $sev]++;
             $clients[$loc[0]]['sites'][$loc[1]]['alerts_' . $sev]++;
@@ -120,7 +147,7 @@ function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $pat
         return $r !== 0 ? $r : strcasecmp($a['name'], $b['name']);
     });
 
-    return ['kpis' => $kpis, 'clients' => $rows, 'empty' => $agents === []];
+    return ['kpis' => $kpis, 'clients' => $rows, 'empty' => $agents === [] && $alerts === []];
 }
 
 /**
@@ -155,12 +182,16 @@ function noc_top_alerts(array $alerts, int $nowTs, int $limit = 10): array
         $sev = in_array($al['severity'] ?? '', ['critical', 'warning', 'info'], true) ? (string)$al['severity'] : 'warning';
         $opened = (string)($al['opened_at'] ?? '');
         $openedTs = $opened !== '' ? strtotime($opened . ' UTC') : false;
-        $device = trim((string)($al['display_name'] ?? ''));
+        $device = trim((string)($al['device'] ?? ''));
+        if ($device === '') $device = trim((string)($al['display_name'] ?? ''));
         if ($device === '') $device = trim((string)($al['hostname'] ?? ''));
         if ($device === '') $device = 'agent#' . (int)($al['agent_id'] ?? 0);
         $rows[] = [
             'id'        => $id,
             'agent_id'  => (int)($al['agent_id'] ?? 0),
+            'resource_kind' => (string)($al['resource_kind'] ?? 'agent'),
+            'resource_url' => (string)($al['resource_url'] ?? ('agent.php?id=' . (int)($al['agent_id'] ?? 0))),
+            'ack_action' => (string)($al['ack_action'] ?? 'ack'),
             'device'    => $device,
             'severity'  => $sev,
             'status'    => $status,

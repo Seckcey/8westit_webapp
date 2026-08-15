@@ -113,6 +113,7 @@ function snmp_health_claim(PDO$pdo,int$authenticatedAgentId,?DateTimeImmutable$n
             $deadline=snmp_health_pilot_window_deadline($window,$clock);
             if($deadline===null){$pdo->rollBack();return['status'=>'disabled'];}
             if($deadline<$expiry)$expiry=$deadline;
+            snmp_collector_reclaim_profile_work($pdo,$tenantId,$profileId,$clock);
             $update=tenant_prepare($pdo,'UPDATE network_scan_profiles SET lease_owner_agent_id=?,lease_token_hash=?,
                     lease_generation=?,lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=?
                 WHERE tenant_id=? AND id=?',$tenantId);
@@ -203,7 +204,8 @@ function snmp_health_materialize_assignment(PDO$pdo,int$agentId,string$agentBear
             foreach($assigned->fetchAll()as$item)$persisted[]=['device_id'=>(int)$item['device_id'],'ip'=>(string)$item['ip_address']];
             if($persisted!==$targets)throw new RuntimeException('health poll generation target mismatch');
         }else{
-            $replace=tenant_prepare($pdo,"UPDATE network_poll_runs SET run_status='cancelled',failure_code='',finished_at=NOW()
+            $replace=tenant_prepare($pdo,"UPDATE network_poll_runs SET run_status='cancelled',failure_code='',
+                    finished_at=GREATEST(COALESCE(started_at,scheduled_at),NOW())
                 WHERE tenant_id=? AND profile_id=? AND lease_generation<>?
                   AND run_status IN ('queued','running')",$tenantId);
             $replace->execute([$tenantId,$profileId,$generation]);
@@ -281,7 +283,8 @@ function snmp_health_pilot_renew(PDO$pdo,int$agentId,string$token,int$generation
                its health run. Cancel the exact fenced generation first so an expired window,
                unsafe gate drift, or a lost transient timer cannot strand running work. */
             $cancel=tenant_prepare($pdo,"UPDATE network_poll_runs SET run_status='cancelled',failure_code='',
-                    targets_attempted=0,targets_reachable=0,targets_failed=0,is_truncated=0,finished_at=NOW()
+                    targets_attempted=0,targets_reachable=0,targets_failed=0,is_truncated=0,
+                    finished_at=GREATEST(COALESCE(started_at,scheduled_at),NOW())
                 WHERE tenant_id=? AND profile_id=? AND collector_agent_id=? AND lease_generation=?
                   AND run_status IN ('queued','running')",$tenantId);
             $cancel->execute([$tenantId,$profileId,$agentId,$generation]);

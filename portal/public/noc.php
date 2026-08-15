@@ -21,6 +21,7 @@ require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/noc.php';
 require_once __DIR__ . '/../lib/capabilities.php';   // R3: capability coverage fold
+require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 
 enforce_https();
 $user = require_login();
@@ -47,6 +48,24 @@ foreach ($agents as $i => $r) {
 $patchOn    = patch_enabled();
 $patchFleet = $patchOn ? patch_fleet() : [];
 $alerts     = alerts_list('active', 500);
+$networkAlertsReady = snmp_network_alerts_schema_available(db());
+if ($networkAlertsReady) {
+    foreach (snmp_network_alerts_list('active', 500) as $networkAlert) {
+        $device = trim((string)($networkAlert['sys_name'] ?? ''));
+        if ($device === '') $device = trim((string)($networkAlert['vendor'] ?? '') . ' ' . (string)($networkAlert['model'] ?? ''));
+        if ($device === '') $device = 'network-device#' . (int)$networkAlert['device_id'];
+        $alerts[] = [
+            'id'=>(int)$networkAlert['id'],'agent_id'=>0,'resource_kind'=>'network_device',
+            'resource_url'=>'network_integrations.php?id=' . (int)$networkAlert['client_id']
+                . '#network-device-' . (int)$networkAlert['device_id'],
+            'ack_action'=>'network_ack','device'=>$device,
+            'severity'=>(string)$networkAlert['severity'],'status'=>(string)$networkAlert['status'],
+            'message'=>(string)$networkAlert['message'],'opened_at'=>(string)$networkAlert['opened_at'],
+            'client_id'=>(int)$networkAlert['client_id'],'client_name'=>(string)$networkAlert['client_name'],
+            'site_name'=>(string)($networkAlert['site_name'] ?? ''),
+        ];
+    }
+}
 
 $snap = noc_snapshot($agents, $alerts, $patchFleet, $patchOn);
 $k = $snap['kpis'];
@@ -125,6 +144,7 @@ layout_header('NOC', $user);
 </div>
 <p class="page-sub">Fleet health at a glance — performance, per-client status, and who needs attention.</p>
 <p class="muted small">This board reads, links, and offers one action: acknowledging an alert (the same reviewed, audited action as the Alerts page). Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
+<?php if (!$networkAlertsReady): ?><div class="alert">Network availability alerts are not ready yet; computer health below is still current.</div><?php endif; ?>
 
 <?php if ($snap['empty']): ?>
   <div class="mp-panel is-info">
@@ -155,18 +175,18 @@ layout_header('NOC', $user);
     <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
   <?php else: ?>
   <table class="grid mini">
-    <thead><tr><th>Severity</th><th>Computer</th><th>Condition</th><th>Open for</th><th></th></tr></thead>
+    <thead><tr><th>Severity</th><th>Device</th><th>Condition</th><th>Open for</th><th></th></tr></thead>
     <tbody>
     <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
           foreach ($topAlerts['rows'] as $al): ?>
       <tr>
         <td><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e(ucfirst($al['severity'])) ?></span></td>
-        <td><a href="agent.php?id=<?= (int)$al['agent_id'] ?>"><?= e($al['device']) ?></a></td>
+        <td><a href="<?= e($al['resource_url']) ?>"><?= e($al['device']) ?></a></td>
         <td class="muted small"><?= e($al['message']) ?></td>
         <td class="muted small"><?= $al['age_min'] !== null ? e($al['age_min'] >= 60 ? intdiv($al['age_min'], 60) . 'h ' . ($al['age_min'] % 60) . 'm' : $al['age_min'] . 'm') : '(unknown)' ?></td>
         <td class="muted small">
           <?php if ($al['status'] === 'open'): ?>
-            <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>">Acknowledge</button>
+            <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">Acknowledge</button>
           <?php else: ?>
             acked
           <?php endif; ?>
@@ -330,7 +350,7 @@ layout_header('NOC', $user);
         const r = await fetch('alerts_action.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ action: 'ack', id: btn.dataset.ack, csrf: CSRF })
+          body: new URLSearchParams({ action: btn.dataset.ackAction || 'ack', id: btn.dataset.ack, csrf: CSRF })
         });
         ok = (await r.json().catch(() => ({ ok: false }))).ok === true;
       } catch (e) { ok = false; }

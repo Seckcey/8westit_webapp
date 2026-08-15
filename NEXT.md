@@ -183,7 +183,7 @@ onboarding pipeline.
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
-| **7.3 — SNMP network monitoring** | Finish the default-off recurring-health release gate, then validate a named-client canary. Later slices: network alerts, interface traffic/errors, LLDP topology, traps, and broader-vendor acceptance. |
+| **7.3 — SNMP network monitoring** | Finish the combined default-off health, availability-alert, and current-interface-rate release gate, then validate separately authorized named-client canaries. Later slices: interface errors/discards and history, LLDP topology, richer rules/inventory, traps, and broader-vendor acceptance. |
 | **8 — Service operations** | Largely unbuilt |
 | **9 — AI copilot** | Largely unbuilt; the governed-action scaffolding is groundwork, not the capability |
 
@@ -236,10 +236,12 @@ These are real release or product decisions; no document or green test silently 
 
 These need no new product ruling, but their production effects still follow the normal release gate.
 
-- **Complete the default-off recurring SNMP health release.** Land the protected health schema,
-  exact-device lease/report contract, agent 1.18.0 source, bounded rollup/retention command, and plain
-  client status. Keep the migration unapplied, the command unscheduled, the agent unsigned/unassigned,
-  and polling off until the corresponding human gates are completed.
+- **Finish the default-off SNMP health, availability-alert, and interface release gate.** Land the three
+  protected health, alert, and interface migrations; exact-device health and interface lease/report
+  contracts; combined agent 1.19.0 source; bounded rollup/retention command; and honest client status.
+  Keep all three migrations unapplied, the command unscheduled, the agent unsigned/unassigned, and every
+  new gate off until the corresponding human gates are completed. If 1.18.0 is separately released or
+  started first, stop and verify that named health canary before deploying the 1.19.0 controller/runtime.
 
 - **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads
   `CLOSED`, which now looks stale — but it was left untouched **on purpose**: the guard around it is

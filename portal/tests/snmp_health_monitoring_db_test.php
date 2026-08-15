@@ -174,6 +174,8 @@ try {
     foreach ([
         dirname(__DIR__) . '/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
+        dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql',
+        dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_network_alerts.sql',
     ] as $migrationPath) {
         $sql = file_get_contents($migrationPath);
         if (!is_string($sql)) throw new RuntimeException('SNMP migration fixture is unreadable');
@@ -189,7 +191,8 @@ try {
     $portal = dirname(__DIR__);
     foreach ([
         'bootstrap.php', 'snmp_foundation.php', 'tenancy.php', 'capabilities.php',
-        'snmp_collector_contract.php', 'snmp_polling.php', 'snmp_health_monitoring.php',
+        'snmp_collector_contract.php', 'snmp_polling.php', 'snmp_network_alerts.php',
+        'snmp_health_monitoring.php',
         'snmp_health_pilot_stop.php', 'snmp_health_pilot.php', 'snmp_health_assignment.php',
     ] as $file) {
         if (!@copy($portal . '/lib/' . $file, $fixtureRoot . '/portal/lib/' . $file)) {
@@ -206,13 +209,21 @@ try {
         'credential_master_key_b64' => base64_encode($master),
     ];
     $pollOnly = $baseSettings + ['discovery_enabled'=>false, 'polling_enabled'=>true];
+    $pollAlertsOn = array_replace($pollOnly, ['alerts_enabled'=>true]);
     $discoveryOnly = $baseSettings + ['discovery_enabled'=>true, 'polling_enabled'=>false];
     $bothOff = $baseSettings + ['discovery_enabled'=>false, 'polling_enabled'=>false];
     $bothOn = $baseSettings + ['discovery_enabled'=>true, 'polling_enabled'=>true];
     $v2cDrift = array_replace($pollOnly, ['allow_v2c'=>true]);
+    $alertEngineOn = ['enabled'=>true];
+    $alertEngineOff = ['enabled'=>false];
     $config = [
         'db' => ['host'=>$host, 'port'=>$port, 'name'=>$schema, 'user'=>$user, 'pass'=>$pass, 'charset'=>'utf8mb4'],
         'network_snmp' => $bothOff,
+        'alerts' => [
+            'enabled'=>true,
+            'email_to'=>['snmp-alert-test@example.invalid'],
+            'webhooks'=>[],
+        ],
     ];
     if (file_put_contents(
         $fixtureRoot . '/portal/config/config.php',
@@ -248,8 +259,8 @@ try {
         (id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)
         VALUES(?,?,?,?,0,'Microsoft Windows 11',?,?,?)");
     $agents->execute([101,1,11,111,'1.17.1',$seenAt,'["snmp_collector"]']);
-    $agents->execute([102,1,11,111,'1.18.0',$seenAt,'["snmp_collector"]']);
-    $agents->execute([201,2,21,211,'1.18.0',$seenAt,'["snmp_collector"]']);
+    $agents->execute([102,1,11,111,'1.19.0',$seenAt,'["snmp_collector"]']);
+    $agents->execute([201,2,21,211,'1.19.0',$seenAt,'["snmp_collector"]']);
 
     $sealed1 = snmp_secret_encrypt(
         json_encode([
@@ -339,25 +350,122 @@ try {
     snmp_health_db_t('claim refuses polling cadence or credential-security drift from the persistent contract',
         ($intervalDriftClaim['status']??'')==='no_assignment'&&($securityDriftClaim['status']??'')==='no_assignment');
 
+    $staleScheduled=snmp_collector_db_time($clock->modify('-5 minutes'));
+    $staleStarted=snmp_collector_db_time($clock->modify('-4 minutes'));
+    $staleObserved=snmp_collector_db_time($clock->modify('-3 minutes'));
+    $staleFinished=snmp_collector_db_time($clock->modify('-2 minutes'));
+    $seedStrandedProfileWork=static function(
+        int$tenantId,int$profileId,int$deviceId,int$agentId,string$reportHash,string$macAddress
+    )use($pdo,$staleScheduled,$staleStarted,$staleObserved,$staleFinished):array{
+        $discovery=$pdo->prepare("INSERT INTO network_scan_runs
+            (tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at)
+            VALUES(?,?,?,'running',?,?)");
+        $discovery->execute([$tenantId,$profileId,$agentId,$staleScheduled,$staleStarted]);
+        $discoveryRunId=(int)$pdo->lastInsertId();
+        $health=$pdo->prepare("INSERT INTO network_poll_runs
+            (tenant_id,profile_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+            VALUES(?,?,?,7,'running',?,?)");
+        $health->execute([$tenantId,$profileId,$agentId,$staleScheduled,$staleStarted]);
+        $healthRunId=(int)$pdo->lastInsertId();
+        $completed=$pdo->prepare("INSERT INTO network_interface_runs
+            (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,
+             interface_count,sys_uptime_ticks,report_hash,scheduled_at,started_at,observed_at,finished_at)
+            VALUES(?,?,?,?,6,'completed',1,1000,?,?,?,?,?)");
+        $completed->execute([$tenantId,$profileId,$deviceId,$agentId,$reportHash,
+            $staleScheduled,$staleStarted,$staleObserved,$staleFinished]);
+        $completedRunId=(int)$pdo->lastInsertId();
+        $running=$pdo->prepare("INSERT INTO network_interface_runs
+            (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+            VALUES(?,?,?,?,7,'running',?,?)");
+        $running->execute([$tenantId,$profileId,$deviceId,$agentId,$staleScheduled,$staleStarted]);
+        $interfaceRunId=(int)$pdo->lastInsertId();
+        $interface=$pdo->prepare("INSERT INTO network_interfaces
+            (tenant_id,device_id,if_index,last_interface_run_id,if_name,if_descr,if_alias,if_type,
+             admin_status,oper_status,high_speed_mbps,mac_address,in_octets,out_octets,
+             counter_discontinuity_ticks,sys_uptime_ticks,
+             counter_observed_at,rate_state,in_bps,out_bps,is_present,last_seen_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,'up','up',?,?,?,?,?,?,?,'current',?,?,1,?,?)");
+        $interface->execute([$tenantId,$deviceId,1,$completedRunId,'Ethernet 1','fixture interface','uplink',6,
+            1000,$macAddress,1000000,2000000,500,1000,$staleObserved,8000,16000,$staleObserved,$staleFinished]);
+        return['discovery'=>$discoveryRunId,'health'=>$healthRunId,'interface'=>$interfaceRunId];
+    };
+    $tenantOneStranded=$seedStrandedProfileWork(1,100,1001,101,str_repeat('c',64),'001122334455');
+    $tenantTwoStranded=$seedStrandedProfileWork(2,200,2001,201,str_repeat('d',64),'00aabbccddee');
+    $expiredLease=$pdo->prepare("UPDATE network_scan_profiles
+        SET lease_owner_agent_id=101,lease_token_hash=?,lease_generation=7,
+            lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=?
+        WHERE tenant_id=1 AND id=100");
+    $expiredLease->execute([str_repeat('e',64),snmp_collector_db_time($clock->modify('-10 minutes')),
+        $staleFinished,snmp_collector_db_time($clock->modify('-1 second'))]);
+
     $firstClaim = snmp_health_claim($pdo, 102, $clock, $pollOnly,$pilotState);
     $firstLease = $firstClaim['lease'] ?? [];
     $expectedTargets = [['device_id'=>1001,'ip'=>'192.168.0.51']];
     snmp_health_db_t('the exact enabled pilot collector receives the assignment',
         ($firstClaim['status'] ?? '') === 'assigned'
         && ($firstLease['collector_role'] ?? '') === 'standby'
-        && ($firstLease['operation'] ?? '') === 'health_poll');
+        && ($firstLease['operation'] ?? '') === 'health_poll'
+        && (int)($firstLease['generation'] ?? 0) === 8);
     snmp_health_db_t('assignment contains only saved private primary addresses, never the profile CIDR',
         ($firstLease['targets'] ?? null) === $expectedTargets
         && !in_array('192.168.0.0/24', array_column($firstLease['targets'] ?? [], 'ip'), true));
+    $tenantOneInterfaceRun=$pdo->query("SELECT run_status,failure_code,interface_count,sys_uptime_ticks,
+            report_hash,observed_at,started_at,finished_at
+        FROM network_interface_runs WHERE tenant_id=1 AND id=".(int)$tenantOneStranded['interface'])->fetch();
+    $tenantOneInterface=$pdo->query("SELECT rate_state,in_bps,out_bps
+        FROM network_interfaces WHERE tenant_id=1 AND device_id=1001 AND if_index=1")->fetch();
+    $tenantOneDiscovery=$pdo->query("SELECT run_status,failure_code,hosts_attempted,hosts_reachable,
+            devices_identified,is_truncated,started_at,finished_at
+        FROM network_scan_runs WHERE tenant_id=1 AND id=".(int)$tenantOneStranded['discovery'])->fetch();
+    $tenantOneHealth=$pdo->query("SELECT run_status,failure_code,targets_attempted,targets_reachable,
+            targets_failed,is_truncated,started_at,finished_at
+        FROM network_poll_runs WHERE tenant_id=1 AND id=".(int)$tenantOneStranded['health'])->fetch();
+    snmp_health_db_t('health takeover atomically cancels stranded shared-profile work and quiets retained rates',
+        is_array($tenantOneInterfaceRun)&&$tenantOneInterfaceRun['run_status']==='cancelled'
+        &&$tenantOneInterfaceRun['failure_code']===''&&(int)$tenantOneInterfaceRun['interface_count']===0
+        &&$tenantOneInterfaceRun['sys_uptime_ticks']===null&&$tenantOneInterfaceRun['report_hash']===''
+        &&$tenantOneInterfaceRun['observed_at']===null
+        &&(string)$tenantOneInterfaceRun['finished_at']>=(string)$tenantOneInterfaceRun['started_at']
+        &&$tenantOneInterface===['rate_state'=>'unavailable','in_bps'=>null,'out_bps'=>null]
+        &&is_array($tenantOneDiscovery)&&$tenantOneDiscovery['run_status']==='cancelled'
+        &&$tenantOneDiscovery['failure_code']==='lease_released'&&(int)$tenantOneDiscovery['hosts_attempted']===0
+        &&(int)$tenantOneDiscovery['hosts_reachable']===0&&(int)$tenantOneDiscovery['devices_identified']===0
+        &&(int)$tenantOneDiscovery['is_truncated']===0
+        &&(string)$tenantOneDiscovery['finished_at']>=(string)$tenantOneDiscovery['started_at']
+        &&is_array($tenantOneHealth)&&$tenantOneHealth['run_status']==='cancelled'
+        &&$tenantOneHealth['failure_code']===''&&(int)$tenantOneHealth['targets_attempted']===0
+        &&(int)$tenantOneHealth['targets_reachable']===0&&(int)$tenantOneHealth['targets_failed']===0
+        &&(int)$tenantOneHealth['is_truncated']===0
+        &&(string)$tenantOneHealth['finished_at']>=(string)$tenantOneHealth['started_at']);
+    $tenantTwoStatuses=[
+        $pdo->query("SELECT run_status FROM network_scan_runs WHERE tenant_id=2 AND id=".
+            (int)$tenantTwoStranded['discovery'])->fetchColumn(),
+        $pdo->query("SELECT run_status FROM network_poll_runs WHERE tenant_id=2 AND id=".
+            (int)$tenantTwoStranded['health'])->fetchColumn(),
+        $pdo->query("SELECT run_status FROM network_interface_runs WHERE tenant_id=2 AND id=".
+            (int)$tenantTwoStranded['interface'])->fetchColumn(),
+        $pdo->query("SELECT rate_state FROM network_interfaces
+            WHERE tenant_id=2 AND device_id=2001 AND if_index=1")->fetchColumn(),
+    ];
+    snmp_health_db_t('cross-operation reclaim remains directly tenant scoped',
+        $tenantTwoStatuses===['running','running','running','current']);
+    $pdo->exec('DELETE FROM network_interfaces WHERE tenant_id=2 AND device_id=2001');
+    $pdo->exec('DELETE FROM network_interface_runs WHERE tenant_id=2 AND profile_id=200');
+    $pdo->exec('DELETE FROM network_poll_runs WHERE tenant_id=2 AND profile_id=200');
+    $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=2 AND profile_id=200');
+    $pdo->exec('DELETE FROM network_interfaces WHERE tenant_id=1 AND device_id=1001');
+    $pdo->exec('DELETE FROM network_interface_runs WHERE tenant_id=1 AND profile_id=100');
+    $pdo->exec('DELETE FROM network_poll_runs WHERE tenant_id=1 AND id='.(int)$tenantOneStranded['health']);
+    $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=1 AND id='.(int)$tenantOneStranded['discovery']);
 
     $bearer = str_repeat('B', 43);
-    $pdo->exec("UPDATE agents SET agent_version='1.18.1' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.19.1' WHERE tenant_id=1 AND id=102");
     snmp_health_db_t('materialization requires the exact pilot canary version',
         snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
             $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['pollOnly'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 0);
-    $pdo->exec("UPDATE agents SET agent_version='1.18.0' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.19.0' WHERE tenant_id=1 AND id=102");
     snmp_health_db_t('materialization refuses SNMPv2c gate drift before decrypting a credential',
         snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
             $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['v2cDrift'],$GLOBALS['pilotState']
@@ -446,6 +554,7 @@ try {
     $material = snmp_health_materialize_assignment($pdo, 102, $bearer, $lease, $pollOnly,$pilotState);
     $successResults = snmp_health_db_success_results($material['targets'] ?? []);
     $successReport = snmp_health_db_report($material, $lease, $successResults);
+    tenant_bind(1);
 
     $disabledIngest = snmp_health_ingest_report($pdo, 102, $successReport, $discoveryOnly, $reportClock,$pilotState);
     $driftedDiscoveryIngest = snmp_health_ingest_report($pdo, 102, $successReport, $bothOn, $reportClock,$pilotState);
@@ -484,14 +593,14 @@ try {
         && (int)$pdo->query("SELECT COUNT(*) FROM network_poll_run_targets
             WHERE tenant_id=1 AND target_status<>'pending'")->fetchColumn() === 0);
 
-    $pdo->exec("UPDATE agents SET agent_version='1.18.1' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.19.1' WHERE tenant_id=1 AND id=102");
     snmp_health_db_t('report ingestion requires the exact pilot canary version',
         snmp_health_db_throws(static fn() => snmp_health_ingest_report(
             $GLOBALS['pdo'], 102, $GLOBALS['successReport'], $GLOBALS['pollOnly'], $GLOBALS['reportClock'],$GLOBALS['pilotState']
         ))
         && $pdo->query('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id='.(int)$material['run_id'])->fetchColumn()==='running'
         && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn()===0);
-    $pdo->exec("UPDATE agents SET agent_version='1.18.0' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.19.0' WHERE tenant_id=1 AND id=102");
     $stored = snmp_health_ingest_report($pdo, 102, $successReport, $pollOnly, $reportClock,$pilotState);
     $states = $pdo->query("SELECT device_id,current_status,consecutive_failures,last_failure_code,
             sys_uptime_ticks,response_ms FROM network_device_poll_state
@@ -557,6 +666,218 @@ try {
             WHERE tenant_id=1 AND id=1001 AND device_status='unreachable'")->fetchColumn() === 1
         && (int)$pdo->query("SELECT COUNT(*) FROM network_device_metric_samples
             WHERE tenant_id=1 AND metric_key IN ('sys_uptime_ticks','response_ms')")->fetchColumn() === 2);
+    snmp_health_db_t('schema presence alone creates no network incident or delivery',
+        (int)$pdo->query('SELECT COUNT(*) FROM network_alert_policies')->fetchColumn() === 0
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn() === 0
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries')->fetchColumn() === 0);
+
+    $pdo->exec("INSERT INTO network_alert_policies
+        (tenant_id,device_id,is_enabled,notifications_enabled) VALUES(1,1001,1,1)");
+    $alertResetClock = $failureClock->modify('+121 seconds');
+    $alertResetClaim = snmp_health_claim($pdo, 102, $alertResetClock, $pollAlertsOn,$pilotState);
+    $alertResetLease = $alertResetClaim['lease'] ?? [];
+    $alertResetMaterial = snmp_health_materialize_assignment(
+        $pdo, 102, $bearer, $alertResetLease, $pollAlertsOn,$pilotState
+    );
+    $alertResetReport = snmp_health_db_report(
+        $alertResetMaterial,
+        $alertResetLease,
+        snmp_health_db_success_results($alertResetMaterial['targets'] ?? [], 7000)
+    );
+    $alertResetStored = snmp_health_ingest_report(
+        $pdo, 102, $alertResetReport, $pollAlertsOn, $alertResetClock, $pilotState, $alertEngineOn
+    );
+    snmp_health_db_t('an enabled policy starts from a recovered device without inventing an incident',
+        $alertResetStored === ['status'=>'stored','targets'=>1]
+        && $pdo->query("SELECT current_status FROM network_device_poll_state
+            WHERE tenant_id=1 AND device_id=1001")->fetchColumn() === 'reachable'
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn() === 0);
+    snmp_collector_release(
+        $pdo, 102, (string)$alertResetLease['lease_token'], (int)$alertResetLease['generation']
+    );
+
+    $alertFailureClock = $alertResetClock;
+    for ($alertMiss = 1; $alertMiss <= 2; $alertMiss++) {
+        $alertDelay = $alertMiss === 1 ? 31 : 61;
+        $alertFailureClock = $alertFailureClock->modify("+$alertDelay seconds");
+        $alertFailureClaim = snmp_health_claim($pdo, 102, $alertFailureClock, $pollAlertsOn,$pilotState);
+        $alertFailureLease = $alertFailureClaim['lease'] ?? [];
+        $alertFailureMaterial = snmp_health_materialize_assignment(
+            $pdo, 102, $bearer, $alertFailureLease, $pollAlertsOn,$pilotState
+        );
+        $alertFailureReport = snmp_health_db_report(
+            $alertFailureMaterial,
+            $alertFailureLease,
+            snmp_health_db_failure_results($alertFailureMaterial['targets'] ?? [], 'timeout')
+        );
+        $alertFailureStored = snmp_health_ingest_report(
+            $pdo, 102, $alertFailureReport, $pollAlertsOn, $alertFailureClock, $pilotState, $alertEngineOn
+        );
+        $alertFailureState = $pdo->query("SELECT current_status,consecutive_failures
+            FROM network_device_poll_state WHERE tenant_id=1 AND device_id=1001")->fetch();
+        snmp_health_db_t("enabled network-alert policy remains quiet through miss $alertMiss",
+            $alertFailureStored === ['status'=>'stored','targets'=>1]
+            && $alertFailureState === [
+                'current_status'=>'degraded',
+                'consecutive_failures'=>$alertMiss,
+            ]
+            && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn() === 0
+            && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries')->fetchColumn() === 0);
+        snmp_collector_release(
+            $pdo, 102, (string)$alertFailureLease['lease_token'], (int)$alertFailureLease['generation']
+        );
+    }
+
+    $alertFailureClock = $alertFailureClock->modify('+121 seconds');
+    $thirdAlertClaim = snmp_health_claim($pdo, 102, $alertFailureClock, $pollAlertsOn,$pilotState);
+    $thirdAlertLease = $thirdAlertClaim['lease'] ?? [];
+    $thirdAlertMaterial = snmp_health_materialize_assignment(
+        $pdo, 102, $bearer, $thirdAlertLease, $pollAlertsOn,$pilotState
+    );
+    $thirdAlertReport = snmp_health_db_report(
+        $thirdAlertMaterial,
+        $thirdAlertLease,
+        snmp_health_db_failure_results($thirdAlertMaterial['targets'] ?? [], 'timeout')
+    );
+    $metricsBeforeAlertRollback = (int)$pdo->query(
+        'SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1'
+    )->fetchColumn();
+    $stateBeforeAlertRollback = $pdo->query("SELECT last_poll_run_id,current_status,consecutive_failures
+        FROM network_device_poll_state WHERE tenant_id=1 AND device_id=1001")->fetch();
+    $pdo->exec("CREATE TRIGGER mp_snmp_alert_delivery_fail
+        BEFORE INSERT ON network_alert_deliveries FOR EACH ROW
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='forced network alert delivery rollback'");
+    $alertRollbackObserved = snmp_health_db_throws(static fn() => snmp_health_ingest_report(
+        $GLOBALS['pdo'], 102, $GLOBALS['thirdAlertReport'], $GLOBALS['pollAlertsOn'],
+        $GLOBALS['alertFailureClock'], $GLOBALS['pilotState'], $GLOBALS['alertEngineOn']
+    ));
+    $pdo->exec('DROP TRIGGER IF EXISTS mp_snmp_alert_delivery_fail');
+    $thirdRunAfterRollback = $pdo->query('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id=' .
+        (int)$thirdAlertMaterial['run_id'])->fetchColumn();
+    $thirdTargetAfterRollback = $pdo->query('SELECT target_status FROM network_poll_run_targets
+        WHERE tenant_id=1 AND poll_run_id=' . (int)$thirdAlertMaterial['run_id'])->fetchColumn();
+    $stateAfterAlertRollback = $pdo->query("SELECT last_poll_run_id,current_status,consecutive_failures
+        FROM network_device_poll_state WHERE tenant_id=1 AND device_id=1001")->fetch();
+    snmp_health_db_t('delivery failure rolls the third miss, incident, samples, target, and run back together',
+        $alertRollbackObserved
+        && $thirdRunAfterRollback === 'running'
+        && $thirdTargetAfterRollback === 'pending'
+        && $stateAfterAlertRollback === $stateBeforeAlertRollback
+        && $pdo->query("SELECT device_status FROM network_devices
+            WHERE tenant_id=1 AND id=1001")->fetchColumn() === 'reachable'
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn()
+            === $metricsBeforeAlertRollback
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn() === 0
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries')->fetchColumn() === 0);
+
+    $thirdAlertStored = snmp_health_ingest_report(
+        $pdo, 102, $thirdAlertReport, $pollAlertsOn, $alertFailureClock, $pilotState, $alertEngineOn
+    );
+    $openedNetworkAlert = $pdo->query("SELECT id,status,severity,opened_poll_run_id,last_poll_run_id,
+            last_failure_code,last_consecutive_failures,notification_snapshot_enabled
+        FROM network_alerts WHERE tenant_id=1 AND device_id=1001")->fetch();
+    $thirdAlertState = $pdo->query("SELECT current_status,consecutive_failures
+        FROM network_device_poll_state WHERE tenant_id=1 AND device_id=1001")->fetch();
+    $openedDelivery = $pdo->query("SELECT event,channel,status,target
+        FROM network_alert_deliveries WHERE tenant_id=1 ORDER BY id")->fetch();
+    snmp_health_db_t('retrying the rolled-back third miss atomically opens one critical incident and delivery',
+        $thirdAlertStored === ['status'=>'stored','targets'=>1]
+        && is_array($openedNetworkAlert)
+        && $openedNetworkAlert['status'] === 'open'
+        && $openedNetworkAlert['severity'] === 'critical'
+        && (int)$openedNetworkAlert['opened_poll_run_id'] === (int)$thirdAlertMaterial['run_id']
+        && (int)$openedNetworkAlert['last_poll_run_id'] === (int)$thirdAlertMaterial['run_id']
+        && $openedNetworkAlert['last_failure_code'] === 'timeout'
+        && (int)$openedNetworkAlert['last_consecutive_failures'] === 3
+        && (int)$openedNetworkAlert['notification_snapshot_enabled'] === 1
+        && $thirdAlertState === ['current_status'=>'unreachable','consecutive_failures'=>3]
+        && $openedDelivery === [
+            'event'=>'open',
+            'channel'=>'email',
+            'status'=>'pending',
+            'target'=>'snmp-alert-test@example.invalid',
+        ]);
+    $alertReplay = snmp_health_ingest_report(
+        $pdo, 102, $thirdAlertReport, $pollAlertsOn, $alertFailureClock, $pilotState, $alertEngineOn
+    );
+    snmp_health_db_t('exact third-miss replay cannot duplicate the incident or its open delivery',
+        $alertReplay === ['status'=>'already_reported','targets'=>1]
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts WHERE tenant_id=1')->fetchColumn() === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries WHERE tenant_id=1')->fetchColumn() === 1);
+    snmp_collector_release(
+        $pdo, 102, (string)$thirdAlertLease['lease_token'], (int)$thirdAlertLease['generation']
+    );
+
+    $pdo->exec('UPDATE network_alert_policies SET is_enabled=0,notifications_enabled=0
+        WHERE tenant_id=1 AND device_id=1001');
+    $disabledRecoveryClock = $alertFailureClock->modify('+121 seconds');
+    $disabledRecoveryClaim = snmp_health_claim($pdo, 102, $disabledRecoveryClock, $pollOnly,$pilotState);
+    $disabledRecoveryLease = $disabledRecoveryClaim['lease'] ?? [];
+    $disabledRecoveryMaterial = snmp_health_materialize_assignment(
+        $pdo, 102, $bearer, $disabledRecoveryLease, $pollOnly,$pilotState
+    );
+    $disabledRecoveryReport = snmp_health_db_report(
+        $disabledRecoveryMaterial,
+        $disabledRecoveryLease,
+        snmp_health_db_success_results($disabledRecoveryMaterial['targets'] ?? [], 8000)
+    );
+    $disabledRecoveryStored = snmp_health_ingest_report(
+        $pdo, 102, $disabledRecoveryReport, $pollOnly, $disabledRecoveryClock, $pilotState, $alertEngineOff
+    );
+    $resolvedNetworkAlert = $pdo->query("SELECT status,resolution_reason,last_poll_run_id,
+            last_consecutive_failures,resolved_at,last_observed_at
+        FROM network_alerts WHERE tenant_id=1 AND device_id=1001")->fetch();
+    $deliveryStates = $pdo->query("SELECT event,status,last_error FROM network_alert_deliveries
+        WHERE tenant_id=1 ORDER BY id")->fetchAll();
+    snmp_health_db_t('a recovered device resolves its incident after both policy and global alert gates turn off',
+        $disabledRecoveryStored === ['status'=>'stored','targets'=>1]
+        && is_array($resolvedNetworkAlert)
+        && $resolvedNetworkAlert['status'] === 'resolved'
+        && $resolvedNetworkAlert['resolution_reason'] === 'recovered'
+        && (int)$resolvedNetworkAlert['last_poll_run_id'] === (int)$disabledRecoveryMaterial['run_id']
+        && (int)$resolvedNetworkAlert['last_consecutive_failures'] === 3
+        && $resolvedNetworkAlert['resolved_at'] === $resolvedNetworkAlert['last_observed_at']
+        && count($deliveryStates) === 2
+        && $deliveryStates[0]['event'] === 'open'
+        && $deliveryStates[0]['status'] === 'skipped'
+        && $deliveryStates[0]['last_error'] !== ''
+        && $deliveryStates[1]['event'] === 'resolve'
+        && $deliveryStates[1]['status'] === 'skipped'
+        && $deliveryStates[1]['last_error'] !== '');
+    $disabledRecoveryReplay = snmp_health_ingest_report(
+        $pdo, 102, $disabledRecoveryReport, $pollOnly, $disabledRecoveryClock, $pilotState, $alertEngineOff
+    );
+    snmp_health_db_t('exact disabled-gate recovery replay cannot duplicate the resolution delivery',
+        $disabledRecoveryReplay === ['status'=>'already_reported','targets'=>1]
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts WHERE tenant_id=1')->fetchColumn() === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries WHERE tenant_id=1')->fetchColumn() === 2);
+    snmp_collector_release(
+        $pdo, 102, (string)$disabledRecoveryLease['lease_token'], (int)$disabledRecoveryLease['generation']
+    );
+
+    // Re-establish the original three-miss precondition for the existing retirement-race proof.
+    $failureClock = $disabledRecoveryClock;
+    for ($resetMiss = 1; $resetMiss <= 3; $resetMiss++) {
+        $resetDelay = $resetMiss === 1 ? 31 : ($resetMiss === 2 ? 61 : 121);
+        $failureClock = $failureClock->modify("+$resetDelay seconds");
+        $resetClaim = snmp_health_claim($pdo, 102, $failureClock, $pollOnly,$pilotState);
+        $resetLease = $resetClaim['lease'] ?? [];
+        $resetMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $resetLease, $pollOnly,$pilotState);
+        $resetReport = snmp_health_db_report(
+            $resetMaterial,
+            $resetLease,
+            snmp_health_db_failure_results($resetMaterial['targets'] ?? [], 'timeout')
+        );
+        snmp_health_ingest_report(
+            $pdo, 102, $resetReport, $pollOnly, $failureClock, $pilotState, $alertEngineOff
+        );
+        snmp_collector_release($pdo, 102, (string)$resetLease['lease_token'], (int)$resetLease['generation']);
+    }
+    snmp_health_db_t('disabled alert gates do not reopen while restoring the retirement-race outage state',
+        $pdo->query("SELECT current_status FROM network_device_poll_state
+            WHERE tenant_id=1 AND device_id=1001")->fetchColumn() === 'unreachable'
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts WHERE tenant_id=1')->fetchColumn() === 1
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries WHERE tenant_id=1')->fetchColumn() === 2);
 
     $raceClock = $failureClock->modify('+121 seconds');
     $raceClaim = snmp_health_claim($pdo, 102, $raceClock, $pollOnly,$pilotState);
@@ -619,7 +940,10 @@ try {
         (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id<>1')->fetchColumn() === 0
         && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_run_targets WHERE tenant_id<>1')->fetchColumn() === 0
         && (int)$pdo->query('SELECT COUNT(*) FROM network_device_poll_state WHERE tenant_id<>1')->fetchColumn() === 0
-        && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id<>1')->fetchColumn() === 0);
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id<>1')->fetchColumn() === 0
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_policies WHERE tenant_id<>1')->fetchColumn() === 0
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts WHERE tenant_id<>1')->fetchColumn() === 0
+        && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries WHERE tenant_id<>1')->fetchColumn() === 0);
 } catch (Throwable $e) {
     fwrite(STDERR, 'SNMP health DB test error: ' . $e->getMessage() . "\n");
     $fails++;

@@ -10,6 +10,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/snmp_collector_contract.php';
+require_once __DIR__ . '/snmp_network_alerts.php';
 
 const MP_SNMP_HEALTH_REPORT_KIND = 'milepost-snmp-health-report-v1';
 const MP_SNMP_HEALTH_MAX_TARGETS = 128;
@@ -203,19 +204,30 @@ function snmp_health_ingest_report(
     array $raw,
     ?array $rawSettings = null,
     ?DateTimeImmutable $now = null,
-    ?array $pilotState = null
+    ?array $pilotState = null,
+    ?array $rawAlertSettings = null
 ): array {
     $settings=snmp_foundation_settings($rawSettings);
     if(!snmp_health_gates_exact($settings))return['status'=>'disabled','targets'=>0];
+    $networkAlertsOn=snmp_network_alerts_enabled($rawSettings,$rawAlertSettings);
     $report=snmp_health_report_sanitize($raw);
     if($report===null)throw new InvalidArgumentException('invalid health report');
+    $networkAlertsReady=snmp_network_alerts_schema_available($pdo);
+    if($networkAlertsOn&&!$networkAlertsReady)throw new RuntimeException('SNMP network alert schema is unavailable');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('SNMP health report transaction unavailable');
     try{
+        $boundTenantId=tenant_require();
+        if($networkAlertsReady){
+            // Tenant first, then agent/profile/device: the lifecycle transition uses the same lock
+            // order, so a stale producer can never enqueue after suspend/close terminalizes outboxes.
+            mp_active_tenant_write($pdo,$boundTenantId,static function(PDO $_pdo):void{});
+        }
         $clock=snmp_collector_now($now);$at=snmp_collector_db_time($clock);
         $agent=snmp_collector_agent_context($pdo,$authenticatedAgentId,true);
         if(!function_exists('snmp_health_pilot_agent_exact'))require_once __DIR__.'/snmp_health_pilot.php';
         if(!snmp_health_pilot_agent_exact($agent))throw new RuntimeException('unsupported health collector');
         $tenantId=(int)$agent['tenant_id'];$clientId=(int)$agent['client_id'];
+        if($tenantId!==$boundTenantId)throw new TenantLifecycleInvalid('health report tenant lineage changed');
         $profileId=$report['profile_id'];$runId=$report['run_id'];$generation=$report['generation'];
         $window=$pilotState??snmp_health_pilot_window_load($clock,false);
         $contract=$window===null?null:snmp_health_pilot_window_contract(
@@ -333,6 +345,12 @@ function snmp_health_ingest_report(
                 $device=tenant_prepare($pdo,"UPDATE network_devices SET device_status='unreachable',updated_at=?
                     WHERE tenant_id=? AND id=? AND device_status<>'retired'",$tenantId);
                 $device->execute([$at,$tenantId,$deviceId]);
+            }
+            if($networkAlertsReady){
+                snmp_network_alert_transition(
+                    $pdo,$tenantId,$profileId,$deviceId,$runId,(string)($old['current_status']??'never'),
+                    $state['status'],$state['consecutive_failures'],$failure,$at,$networkAlertsOn
+                );
             }
         }
         $finish=tenant_prepare($pdo,"UPDATE network_poll_runs SET run_status=?,failure_code=?,targets_attempted=?,

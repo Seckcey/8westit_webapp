@@ -73,7 +73,7 @@ test('authoring is strict, the allowlist is lockstep, and the alert defaults are
 });
 
 test('the CI harness pin moved with the new assertions (no silent coverage loss)', () => {
-  assert.match(CI, /ALL 530 ASSERTIONS PASSED/, 'ci.yml must pin the live count at 530 after SNMP health-poll coverage');
+  assert.match(CI, /ALL 580 ASSERTIONS PASSED/, 'ci.yml must pin the live count at 580 after bounded SNMP interface discontinuity coverage');
   assert.match(HARNESS, /ServiceWatch\.ParseNames/, 'the harness must exercise ServiceWatch');
   assert.match(HARNESS, /capped at MaxServices \(32\)/, 'the harness must prove the cap');
 });

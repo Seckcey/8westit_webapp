@@ -4,7 +4,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 $tmp=sys_get_temp_dir().'/mp-snmp-health-pilot-'.bin2hex(random_bytes(6));mkdir($tmp.'/portal/lib',0700,true);mkdir($tmp.'/portal/config',0700,true);mkdir($tmp.'/portal/cron',0700,true);
 $portal=dirname(__DIR__);
-foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php']as$file)copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
+foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php']as$file)copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
 copy($portal.'/cron/snmp_health_pilot.php',$tmp.'/portal/cron/snmp_health_pilot.php');
 $key=base64_encode(str_repeat('P',32));file_put_contents($tmp.'/portal/config/config.php',"<?php\nreturn ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>'$key']];\n");
 require$tmp.'/portal/lib/snmp_health_pilot.php';define('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS',true);require$tmp.'/portal/cron/snmp_health_pilot.php';
@@ -137,8 +137,11 @@ snmp_pilot_t('emergency kill turns polling off even when the other gates drifted
  &&str_contains($killed,"'discovery_enabled'=>true")&&str_contains($killed,"'allow_v2c'=>true")
  &&snmp_health_pilot_config_literals($killed)['polling_enabled']['value']===false);
 $runtime=snmp_health_pilot_runtime_preflight(['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>$key],false);
-snmp_pilot_t('raw runtime preflight requires all three exact gates and the key',
- $runtime['ok']&&!snmp_health_pilot_runtime_preflight(['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false],false)['ok']);
+snmp_pilot_t('raw runtime preflight requires exact health gates, interface-off isolation and the key',
+ $runtime['ok']
+ &&!snmp_health_pilot_runtime_preflight(['discovery_enabled'=>false,'polling_enabled'=>false,
+    'allow_v2c'=>false,'interfaces_enabled'=>true,'credential_master_key_b64'=>$key],false)['ok']
+ &&!snmp_health_pilot_runtime_preflight(['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false],false)['ok']);
 
 $clock=new DateTimeImmutable('2026-08-14T12:00:00Z');
 $contracts=[
@@ -173,10 +176,11 @@ snmp_pilot_t('expired, offset, wrong-duration and extra-key state fail closed',
  &&snmp_health_pilot_window_sanitize($state+['note'=>'x'],$clock)===null);
 snmp_pilot_t('window target projection contains only exact device and IP pairs',
  snmp_health_pilot_window_targets($state,1,1,10,2,$clock)===[['device_id'=>1,'ip'=>'192.168.0.145']]);
-$canary=['os_name'=>'Microsoft Windows 11','agent_version'=>'1.18.0','capabilities_json'=>'["snmp_collector"]'];
+$canary=['os_name'=>'Microsoft Windows 11','agent_version'=>'1.19.0','capabilities_json'=>'["snmp_collector","snmp_interface_polling"]'];
 snmp_pilot_t('pilot canary identity requires the exact agent version and capability',
  snmp_health_pilot_agent_exact($canary)
- &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.18.1']))
+ &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.19.1']))
+ &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.18.0']))
  &&!snmp_health_pilot_agent_exact(array_replace($canary,['capabilities_json'=>'[]'])));
 $opened=['dev'=>7,'ino'=>11,'uid'=>0,'gid'=>33,'mode'=>0100640,'nlink'=>1,'size'=>512,
  'mtime'=>123456,'ctime'=>123456];

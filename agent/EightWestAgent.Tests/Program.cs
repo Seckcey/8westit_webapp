@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using EightWest.Agent;
 using Lextm.SharpSnmpLib;
 
@@ -1203,11 +1204,847 @@ namespace EightWest.Agent.Tests
                     && (string)SnmpCollector.BuildHealthReport(20, 10, 3, new string('L', 43),
                        new[] { failedHealth })["status"] == "failed",
                 "all-reachable and all-failed health reports use honest terminal states");
-            Assert(Worker.Version == "1.18.0", "the health-polling agent reports version 1.18.0");
+            Console.WriteLine("== Phase 7.3 SNMP interface polling: bounded GET BULK pager, full snapshots ==");
+            Assert(SnmpCollector.NormalizeOperation(SnmpCollector.OperationInterfacePoll)
+                    == SnmpCollector.OperationInterfacePoll,
+                "the collector recognizes the distinct interface_poll operation");
+            var fixedInterfaceColumnOids = new[]
+            {
+                SnmpCollector.IfIndexOid,
+                SnmpCollector.IfDescrOid,
+                SnmpCollector.IfTypeOid,
+                SnmpCollector.IfPhysAddressOid,
+                SnmpCollector.IfAdminStatusOid,
+                SnmpCollector.IfOperStatusOid,
+                SnmpCollector.IfNameOid,
+                SnmpCollector.IfHcInOctetsOid,
+                SnmpCollector.IfHcOutOctetsOid,
+                SnmpCollector.IfHighSpeedOid,
+                SnmpCollector.IfAliasOid,
+                SnmpCollector.IfCounterDiscontinuityTimeOid,
+            };
+            Assert(SnmpCollector.InterfaceColumnOids.Length == 12
+                    && SnmpCollector.InterfaceColumnOids.Distinct().Count() == 12
+                    && SnmpCollector.InterfaceColumnOids.SequenceEqual(fixedInterfaceColumnOids)
+                    && SnmpCollector.InterfaceColumnOids.All(SnmpCollector.IsInterfacePollOid)
+                    && SnmpCollector.IsInterfacePollOid(SnmpCollector.HealthUptimeOid)
+                    && SnmpCollector.IfCounterDiscontinuityTimeOid
+                        == "1.3.6.1.2.1.31.1.1.1.19"
+                    && !SnmpCollector.IsInterfacePollOid("1.3.6.1.2.1.2.2.1.10")
+                    && !SnmpCollector.IsInterfacePollOid("1.3.6.1.2.1.2.2.1.16"),
+                "interface polling is fixed to sysUpTime and exactly twelve ordered reviewed columns, including ifCounterDiscontinuityTime and no Counter32 fallback OIDs");
+            Assert(SnmpCollector.InterfaceMaxInterfaces == 256
+                    && SnmpCollector.InterfaceTimeoutMs == 1500
+                    && SnmpCollector.InterfaceRetries == 1
+                    && SnmpCollector.InterfaceDeadlineSec == 60
+                    && SnmpCollector.InterfaceBulkMaxRepetitions == 16
+                    && SnmpCollector.InterfacePageCeiling == 64
+                    && SnmpCollector.IsInterfaceUptimeCoherent(100, 101)
+                    && !SnmpCollector.IsInterfaceUptimeCoherent(101, 100),
+                "interface polling pins its interface, timeout, retry, deadline, repetition, and page ceilings");
+
+            var pagerRoot = SnmpCollector.IfIndexOid;
+            var repeatedPage = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(root + ".1"), new Integer32(1)),
+                    new Variable(new ObjectIdentifier(root + ".1"), new Integer32(1)),
+                }),
+                () => false,
+                () => 60000,
+                out var repeatedValues,
+                out var repeatedFailure);
+            Assert(!repeatedPage && repeatedFailure == SnmpCollector.FailureProtocolError
+                    && repeatedValues.Count == 0,
+                "the injected pager rejects a repeated OID and exposes no partial column");
+
+            var backwardPage = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(root + ".2"), new Integer32(2)),
+                    new Variable(new ObjectIdentifier(root + ".1"), new Integer32(1)),
+                }),
+                () => false,
+                () => 60000,
+                out var backwardValues,
+                out var backwardFailure);
+            Assert(!backwardPage && backwardFailure == SnmpCollector.FailureProtocolError
+                    && backwardValues.Count == 0,
+                "the injected pager rejects a backward OID and exposes no partial column");
+
+            var malformedSubtree = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(root + ".1.2"), new Integer32(1)),
+                }),
+                () => false,
+                () => 60000,
+                out var malformedSubtreeValues,
+                out var malformedSubtreeFailure);
+            Assert(!malformedSubtree && malformedSubtreeFailure == SnmpCollector.FailureProtocolError
+                    && malformedSubtreeValues.Count == 0,
+                "a nested instance inside the fixed column subtree is malformed, not an end marker");
+
+            var foreignTimeout = 0;
+            var foreignEnded = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) =>
+                {
+                    foreignTimeout = timeout;
+                    return SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                    {
+                        new Variable(new ObjectIdentifier(root + ".1"), new Integer32(1)),
+                        new Variable(new ObjectIdentifier(SnmpCollector.IfDescrOid + ".1"),
+                            new OctetString("not copied")),
+                    });
+                },
+                () => false,
+                () => 800,
+                out var foreignValues,
+                out var foreignFailure);
+            Assert(foreignEnded && foreignFailure == "none" && foreignValues.Count == 1
+                    && foreignTimeout == 800,
+                "a strictly advancing foreign-subtree varbind ends the column and request timeout is capped to remaining budget");
+
+            var endMarker = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(cursor), new EndOfMibView()),
+                }),
+                () => false,
+                () => 60000,
+                out var endMarkerValues,
+                out var endMarkerFailure);
+            Assert(endMarker && endMarkerFailure == "none" && endMarkerValues.Count == 0,
+                "EndOfMibView terminates a fixed column without being treated as snapshot evidence");
+
+            var unsupportedDiscontinuity = SnmpCollector.TryPageInterfaceColumn(
+                SnmpCollector.IfCounterDiscontinuityTimeOid,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(cursor), new NoSuchObject()),
+                }),
+                () => false,
+                () => 60000,
+                out var unsupportedDiscontinuityValues,
+                out var unsupportedDiscontinuityFailure);
+            Assert(unsupportedDiscontinuity && unsupportedDiscontinuityFailure == "none"
+                    && unsupportedDiscontinuityValues.Count == 0,
+                "an unsupported ifCounterDiscontinuityTime object completes as an empty optional column without invented evidence");
+
+            var deadlineChecks = 0;
+            var deadlineMidColumn = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(root + ".1"), new Integer32(1)),
+                    new Variable(new ObjectIdentifier(root + ".2"), new Integer32(2)),
+                    new Variable(new ObjectIdentifier(root + ".3"), new Integer32(3)),
+                }),
+                () => false,
+                () => ++deadlineChecks < 3 ? 1000 : 0,
+                out var deadlineValues,
+                out var deadlineFailure);
+            Assert(!deadlineMidColumn && deadlineFailure == SnmpCollector.FailureDeadline
+                    && deadlineValues.Count == 0,
+                "deadline expiry while processing a page discards the partial column");
+
+            var cancelChecks = 0;
+            var cancelledMidColumn = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(root + ".1"), new Integer32(1)),
+                    new Variable(new ObjectIdentifier(root + ".2"), new Integer32(2)),
+                }),
+                () => ++cancelChecks >= 3,
+                () => 60000,
+                out var cancelledValues,
+                out var cancelledFailure);
+            Assert(!cancelledMidColumn && cancelledFailure == SnmpCollector.FailureCancelled
+                    && cancelledValues.Count == 0,
+                "cancellation while processing a page discards the partial column");
+
+            var exactPageNumber = 0;
+            var exactTimeoutsBounded = true;
+            var exact256 = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) =>
+                {
+                    exactTimeoutsBounded &= timeout > 0 && timeout <= SnmpCollector.InterfaceTimeoutMs;
+                    exactPageNumber++;
+                    if (exactPageNumber <= 16)
+                    {
+                        var first = (exactPageNumber - 1) * 16 + 1;
+                        return SnmpCollector.InterfaceBulkPage.Success(Enumerable.Range(first, 16)
+                            .Select(index => new Variable(new ObjectIdentifier(root + "." + index),
+                                new Integer32(index))).ToList());
+                    }
+                    return SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                    {
+                        new Variable(new ObjectIdentifier(cursor), new EndOfMibView()),
+                    });
+                },
+                () => false,
+                () => 60000,
+                out var exact256Values,
+                out var exact256Failure);
+            Assert(exact256 && exact256Failure == "none" && exact256Values.Count == 256
+                    && exactPageNumber == 17 && exactTimeoutsBounded,
+                "exactly 256 advancing items plus an explicit end marker completes across bounded pages");
+
+            var overflowPageNumber = 0;
+            var item257 = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) =>
+                {
+                    overflowPageNumber++;
+                    var first = (overflowPageNumber - 1) * 16 + 1;
+                    var count = overflowPageNumber <= 16 ? 16 : 1;
+                    return SnmpCollector.InterfaceBulkPage.Success(Enumerable.Range(first, count)
+                        .Select(index => new Variable(new ObjectIdentifier(root + "." + index),
+                            new Integer32(index))).ToList());
+                },
+                () => false,
+                () => 60000,
+                out var item257Values,
+                out var item257Failure);
+            Assert(!item257 && item257Failure == SnmpCollector.FailureInterfaceLimit
+                    && item257Values.Count == 0 && overflowPageNumber == 17,
+                "item 257 is rejected immediately and all previously paged evidence is discarded");
+
+            var pageCeilingCalls = 0;
+            var pageCeiling = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) =>
+                {
+                    pageCeilingCalls++;
+                    return SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                    {
+                        new Variable(new ObjectIdentifier(root + "." + pageCeilingCalls),
+                            new Integer32(pageCeilingCalls)),
+                    });
+                },
+                () => false,
+                () => 60000,
+                out var pageCeilingValues,
+                out var pageCeilingFailure);
+            Assert(!pageCeiling && pageCeilingFailure == SnmpCollector.FailureProtocolError
+                    && pageCeilingValues.Count == 0
+                    && pageCeilingCalls == SnmpCollector.InterfacePageCeiling,
+                "the explicit page ceiling stops a non-terminating responder without partial evidence");
+
+            var authReportPage = SnmpCollector.TryPageInterfaceColumn(
+                pagerRoot,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Failed(
+                    SnmpCollector.FailureAuthReportRejected),
+                () => false,
+                () => 60000,
+                out var authReportValues,
+                out var authReportFailure);
+            Assert(!authReportPage && authReportFailure == SnmpCollector.FailureAuthReportRejected
+                    && authReportValues.Count == 0,
+                "a v3 report/authentication rejection is terminal and cannot leak partial evidence");
+
+            var arbitraryRootFetched = false;
+            Assert(!SnmpCollector.TryPageInterfaceColumn(
+                        "1.3.6.1.4.1.99999",
+                        (root, cursor, timeout) =>
+                        {
+                            arbitraryRootFetched = true;
+                            return SnmpCollector.InterfaceBulkPage.Success(new List<Variable>());
+                        },
+                        () => false,
+                        () => 60000,
+                        out _,
+                        out _)
+                    && !arbitraryRootFetched,
+                "a caller-selected OID is refused before any page request");
+
+            var interfaceTarget = SnmpCollector.ParseInterfaceTarget(new Dictionary<string, object>
+                { ["device_id"] = largeDeviceId, ["ip"] = "192.168.0.51" });
+            Assert(interfaceTarget != null && interfaceTarget.DeviceId == largeDeviceId
+                    && interfaceTarget.Ip == "192.168.0.51",
+                "an exact saved-device assignment preserves a positive Int64 ID and private IPv4 address");
+            Assert(SnmpCollector.ParseInterfaceTarget(new Dictionary<string, object>
+                    { ["device_id"] = 1, ["ip"] = "8.8.8.8" }) == null
+                    && SnmpCollector.ParseInterfaceTarget(new Dictionary<string, object>
+                    { ["device_id"] = 1, ["ip"] = "192.168.0.1", ["oid"] = "caller-selected" }) == null
+                    && SnmpCollector.ParseInterfaceTarget(new object[]
+                    { new Dictionary<string, object> { ["device_id"] = 1, ["ip"] = "192.168.0.1" } }) == null,
+                "public, widened, and list-shaped interface targets fail closed");
+
+            var interfaceColumns = SnmpCollector.InterfaceColumnOids.ToDictionary(
+                oid => oid, oid => (IList<Variable>)new List<Variable>(), StringComparer.Ordinal);
+            interfaceColumns[SnmpCollector.IfIndexOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfIndexOid + ".2"), new Integer32(2)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfIndexOid + ".1"), new Integer32(1)),
+            };
+            interfaceColumns[SnmpCollector.IfDescrOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfDescrOid + ".1"), new OctetString("uplink")),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfDescrOid + ".2"), new OctetString("loopback")),
+            };
+            interfaceColumns[SnmpCollector.IfTypeOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfTypeOid + ".1"), new Integer32(6)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfTypeOid + ".2"), new Integer32(24)),
+            };
+            interfaceColumns[SnmpCollector.IfPhysAddressOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfPhysAddressOid + ".1"),
+                    new OctetString(new byte[] { 0x00, 0x11, 0x22, 0xaa, 0xbb, 0xcc })),
+            };
+            interfaceColumns[SnmpCollector.IfAdminStatusOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfAdminStatusOid + ".1"), new Integer32(1)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfAdminStatusOid + ".2"), new Integer32(1)),
+            };
+            interfaceColumns[SnmpCollector.IfOperStatusOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfOperStatusOid + ".1"), new Integer32(1)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfOperStatusOid + ".2"), new Integer32(2)),
+            };
+            interfaceColumns[SnmpCollector.IfNameOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfNameOid + ".1"), new OctetString("Gi0/1")),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfNameOid + ".2"), new OctetString("Lo0")),
+            };
+            interfaceColumns[SnmpCollector.IfHcInOctetsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfHcInOctetsOid + ".1"),
+                    new Counter64(ulong.MaxValue)),
+            };
+            interfaceColumns[SnmpCollector.IfHcOutOctetsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfHcOutOctetsOid + ".1"),
+                    new Counter64(42UL)),
+            };
+            interfaceColumns[SnmpCollector.IfHighSpeedOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfHighSpeedOid + ".1"), new Gauge32(1000U)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfHighSpeedOid + ".2"), new Gauge32(0U)),
+            };
+            interfaceColumns[SnmpCollector.IfAliasOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfAliasOid + ".1"), new OctetString("WAN")),
+            };
+            interfaceColumns[SnmpCollector.IfCounterDiscontinuityTimeOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfCounterDiscontinuityTimeOid + ".1"),
+                    new TimeTicks(0U)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfCounterDiscontinuityTimeOid + ".2"),
+                    new TimeTicks(uint.MaxValue)),
+            };
+            Assert(SnmpCollector.TryBuildInterfaceRows(interfaceColumns, out var interfaceRows,
+                        out var interfaceFailure)
+                    && interfaceFailure == "none" && interfaceRows.Count == 2
+                    && (int)interfaceRows[0]["if_index"] == 1
+                    && (string)interfaceRows[0]["mac_address"] == "001122aabbcc"
+                    && (string)interfaceRows[0]["in_octets"] == "18446744073709551615"
+                    && (string)interfaceRows[0]["out_octets"] == "42"
+                    && (string)interfaceRows[0]["admin_status"] == "up"
+                    && (string)interfaceRows[0]["oper_status"] == "up"
+                    && (string)interfaceRows[1]["oper_status"] == "down"
+                    && (uint)interfaceRows[0]["counter_discontinuity_ticks"] == 0U
+                    && (uint)interfaceRows[1]["counter_discontinuity_ticks"] == uint.MaxValue
+                    && interfaceRows[1]["in_octets"] == null
+                    && interfaceRows[1]["out_octets"] == null,
+                "full snapshots sort by ifIndex, preserve both UInt32 TimeTicks boundaries, canonically serialize UInt64 counters, and retain unavailable HC counters as null");
+
+            var missingDiscontinuityColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            missingDiscontinuityColumns[SnmpCollector.IfCounterDiscontinuityTimeOid]
+                = unsupportedDiscontinuityValues;
+            var missingDiscontinuityBuilt = SnmpCollector.TryBuildInterfaceRows(
+                missingDiscontinuityColumns, out var missingDiscontinuityRows,
+                out var missingDiscontinuityFailure);
+            var missingDiscontinuityReport = SnmpCollector.BuildInterfaceReport(
+                largeRunId, largeProfileId, largeDeviceId, largeGeneration, new string('L', 43),
+                "completed", "none", uint.MaxValue, missingDiscontinuityRows);
+            Assert(missingDiscontinuityBuilt && missingDiscontinuityFailure == "none"
+                    && missingDiscontinuityRows.Count == 2
+                    && missingDiscontinuityRows.All(
+                        row => row["counter_discontinuity_ticks"] == null)
+                    && (string)missingDiscontinuityReport["status"] == "completed"
+                    && ((IList<Dictionary<string, object>>)missingDiscontinuityReport["interfaces"])
+                        .All(row => row["counter_discontinuity_ticks"] == null),
+                "missing ifCounterDiscontinuityTime support keeps a complete wire snapshot but emits explicit null for every row");
+
+            var changedDiscontinuityColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            changedDiscontinuityColumns[SnmpCollector.IfCounterDiscontinuityTimeOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfCounterDiscontinuityTimeOid + ".1"),
+                    new TimeTicks(1U)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfCounterDiscontinuityTimeOid + ".2"),
+                    new TimeTicks(uint.MaxValue)),
+            };
+            Assert(SnmpCollector.TryBuildInterfaceRows(changedDiscontinuityColumns,
+                        out var changedDiscontinuityRows, out var changedDiscontinuityFailure)
+                    && changedDiscontinuityFailure == "none"
+                    && (uint)interfaceRows[0]["counter_discontinuity_ticks"] == 0U
+                    && (uint)changedDiscontinuityRows[0]["counter_discontinuity_ticks"] == 1U
+                    && (string)changedDiscontinuityRows[0]["in_octets"]
+                        == (string)interfaceRows[0]["in_octets"]
+                    && (string)changedDiscontinuityRows[0]["out_octets"]
+                        == (string)interfaceRows[0]["out_octets"],
+                "changed discontinuity evidence survives row assembly independently of unchanged traffic counters");
+
+            var wrongDiscontinuityTypeColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            wrongDiscontinuityTypeColumns[SnmpCollector.IfCounterDiscontinuityTimeOid]
+                = new List<Variable>
+                {
+                    new Variable(
+                        new ObjectIdentifier(SnmpCollector.IfCounterDiscontinuityTimeOid + ".1"),
+                        new Gauge32(1U)),
+                };
+            Assert(!SnmpCollector.TryBuildInterfaceRows(wrongDiscontinuityTypeColumns, out _,
+                        out var wrongDiscontinuityTypeFailure)
+                    && wrongDiscontinuityTypeFailure == SnmpCollector.FailureProtocolError,
+                "non-TimeTicks data in ifCounterDiscontinuityTime is rejected rather than retyped or invented");
+
+            var assemblyCancelChecks = 0;
+            Assert(!SnmpCollector.TryBuildInterfaceRows(
+                        interfaceColumns,
+                        () => ++assemblyCancelChecks >= 8,
+                        () => 60000,
+                        out var cancelledAssemblyRows,
+                        out var cancelledAssemblyFailure)
+                    && cancelledAssemblyFailure == SnmpCollector.FailureCancelled
+                    && cancelledAssemblyRows.Count == 0,
+                "cancellation during fixed-column assembly discards every working row");
+
+            var assemblyDeadlineChecks = 0;
+            Assert(!SnmpCollector.TryBuildInterfaceRows(
+                        interfaceColumns,
+                        () => false,
+                        () => ++assemblyDeadlineChecks >= 8 ? 0 : 60000,
+                        out var deadlineAssemblyRows,
+                        out var deadlineAssemblyFailure)
+                    && deadlineAssemblyFailure == SnmpCollector.FailureDeadline
+                    && deadlineAssemblyRows.Count == 0,
+                "deadline expiry during fixed-column assembly discards every working row");
+
+            var fullAssemblyBudgetChecks = 0;
+            Assert(SnmpCollector.TryBuildInterfaceRows(
+                        interfaceColumns,
+                        () => false,
+                        () => { fullAssemblyBudgetChecks++; return 60000; },
+                        out var budgetedInterfaceRows,
+                        out var budgetedInterfaceFailure)
+                    && budgetedInterfaceFailure == "none"
+                    && budgetedInterfaceRows.Count == 2
+                    && fullAssemblyBudgetChecks > 1,
+                "a fully budgeted assembly reaches its explicit final completion check");
+            var boundaryAssemblyChecks = 0;
+            Assert(!SnmpCollector.TryBuildInterfaceRows(
+                        interfaceColumns,
+                        () => false,
+                        () => ++boundaryAssemblyChecks >= fullAssemblyBudgetChecks ? 0 : 60000,
+                        out var boundaryAssemblyRows,
+                        out var boundaryAssemblyFailure)
+                    && boundaryAssemblyFailure == SnmpCollector.FailureDeadline
+                    && boundaryAssemblyRows.Count == 0
+                    && boundaryAssemblyChecks == fullAssemblyBudgetChecks,
+                "deadline expiry at the post-assembly boundary cannot expose a completed snapshot");
+
+            Assert(SnmpCollector.ReclassifyInterfaceFailureAfterException(
+                        SnmpCollector.FailureTimeout, () => false, () => 0)
+                        == SnmpCollector.FailureDeadline
+                    && SnmpCollector.ReclassifyInterfaceFailureAfterException(
+                        SnmpCollector.FailureTimeout, () => true, () => 60000)
+                        == SnmpCollector.FailureCancelled
+                    && SnmpCollector.ReclassifyInterfaceFailureAfterException(
+                        SnmpCollector.FailureTimeout, () => false, () => 1)
+                        == SnmpCollector.FailureTimeout,
+                "a request exception is rechecked against cancellation and the hard deadline before retry/report classification");
+
+            var statusColumns = SnmpCollector.InterfaceColumnOids.ToDictionary(
+                oid => oid, oid => (IList<Variable>)new List<Variable>(), StringComparer.Ordinal);
+            statusColumns[SnmpCollector.IfIndexOid] = Enumerable.Range(1, 7)
+                .Select(index => new Variable(new ObjectIdentifier(SnmpCollector.IfIndexOid + "." + index),
+                    new Integer32(index))).ToList();
+            statusColumns[SnmpCollector.IfDescrOid] = Enumerable.Range(1, 7)
+                .Select(index => new Variable(new ObjectIdentifier(SnmpCollector.IfDescrOid + "." + index),
+                    new OctetString("if" + index))).ToList();
+            statusColumns[SnmpCollector.IfTypeOid] = Enumerable.Range(1, 7)
+                .Select(index => new Variable(new ObjectIdentifier(SnmpCollector.IfTypeOid + "." + index),
+                    new Integer32(6))).ToList();
+            statusColumns[SnmpCollector.IfAdminStatusOid] = Enumerable.Range(1, 7)
+                .Select(index => new Variable(new ObjectIdentifier(SnmpCollector.IfAdminStatusOid + "." + index),
+                    new Integer32(((index - 1) % 3) + 1))).ToList();
+            statusColumns[SnmpCollector.IfOperStatusOid] = Enumerable.Range(1, 7)
+                .Select(index => new Variable(new ObjectIdentifier(SnmpCollector.IfOperStatusOid + "." + index),
+                    new Integer32(index))).ToList();
+            Assert(SnmpCollector.TryBuildInterfaceRows(statusColumns, out var statusRows,
+                        out var statusFailure)
+                    && statusFailure == "none"
+                    && statusRows.Select(row => (string)row["admin_status"]).SequenceEqual(
+                        new[] { "up", "down", "testing", "up", "down", "testing", "up" })
+                    && statusRows.Select(row => (string)row["oper_status"]).SequenceEqual(
+                        new[] { "up", "down", "testing", "unknown", "dormant", "not_present", "lower_layer_down" }),
+                "IF-MIB status integers map exactly to the portal enum wire values");
+
+            var missingBaseColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            missingBaseColumns[SnmpCollector.IfOperStatusOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfOperStatusOid + ".1"), new Integer32(1)),
+            };
+            Assert(!SnmpCollector.TryBuildInterfaceRows(missingBaseColumns, out _, out var missingBaseFailure)
+                    && missingBaseFailure == SnmpCollector.FailureProtocolError,
+                "a missing base IF-MIB value refuses the whole snapshot instead of emitting a portal-rejected null");
+
+            var nonEthernetMacColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            nonEthernetMacColumns[SnmpCollector.IfPhysAddressOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfPhysAddressOid + ".1"),
+                    new OctetString(new byte[] { 0x01, 0x02, 0x03, 0x04 })),
+            };
+            Assert(SnmpCollector.TryBuildInterfaceRows(nonEthernetMacColumns, out var nonEthernetMacRows,
+                        out var nonEthernetMacFailure)
+                    && nonEthernetMacFailure == "none"
+                    && (string)nonEthernetMacRows[0]["mac_address"] == "",
+                "a non-six-byte physical address is represented as unavailable, never malformed MAC text");
+
+            var longDescriptionColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            longDescriptionColumns[SnmpCollector.IfDescrOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfDescrOid + ".1"),
+                    new OctetString(new string('d', 300))),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfDescrOid + ".2"), new OctetString("loopback")),
+            };
+            Assert(SnmpCollector.TryBuildInterfaceRows(longDescriptionColumns, out var longDescriptionRows,
+                        out var longDescriptionFailure)
+                    && longDescriptionFailure == "none"
+                    && ((string)longDescriptionRows[0]["if_descr"]).Length == 255,
+                "ifDescr is sanitized to the portal schema's 255-character ceiling");
+
+            var counter32Columns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            counter32Columns[SnmpCollector.IfHcInOctetsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfHcInOctetsOid + ".1"),
+                    new Counter32(uint.MaxValue)),
+            };
+            Assert(!SnmpCollector.TryBuildInterfaceRows(counter32Columns, out _, out var counter32Failure)
+                    && counter32Failure == SnmpCollector.FailureProtocolError,
+                "Counter32 data is refused rather than used as a traffic-counter fallback");
+
+            var oversizedColumns = SnmpCollector.InterfaceColumnOids.ToDictionary(
+                oid => oid, oid => (IList<Variable>)new List<Variable>(), StringComparer.Ordinal);
+            oversizedColumns[SnmpCollector.IfIndexOid] = Enumerable.Range(1, 257)
+                .Select(index => new Variable(new ObjectIdentifier(SnmpCollector.IfIndexOid + "." + index),
+                    new Integer32(index))).ToList();
+            Assert(!SnmpCollector.TryBuildInterfaceRows(oversizedColumns, out _, out var oversizedFailure)
+                    && oversizedFailure == SnmpCollector.FailureInterfaceLimit,
+                "a device exposing more than 256 interfaces fails without emitting a truncated snapshot");
+
+            var interfaceReport = SnmpCollector.BuildInterfaceReport(largeRunId, largeProfileId,
+                largeDeviceId, largeGeneration, new string('L', 43), "completed", "none",
+                uint.MaxValue, interfaceRows);
+            var interfaceReportKeys = new HashSet<string>(new[]
+            {
+                "kind", "run_id", "profile_id", "device_id", "generation", "lease_token",
+                "status", "failure_code", "sys_uptime_ticks", "is_truncated", "interfaces",
+            }, StringComparer.Ordinal);
+            var interfaceRowKeys = new HashSet<string>(new[]
+            {
+                "if_index", "if_name", "if_descr", "if_alias", "if_type", "admin_status",
+                "oper_status", "high_speed_mbps", "mac_address", "in_octets", "out_octets",
+                "counter_discontinuity_ticks",
+            }, StringComparer.Ordinal);
+            Assert(interfaceReportKeys.SetEquals(interfaceReport.Keys)
+                    && interfaceRowKeys.SetEquals(interfaceRows[0].Keys)
+                    && (string)interfaceReport["kind"] == SnmpCollector.InterfaceReportKind
+                    && (string)interfaceReport["status"] == "completed"
+                    && (string)interfaceReport["failure_code"] == "none"
+                    && (string)((IList<Dictionary<string, object>>)interfaceReport["interfaces"])[0]["admin_status"] == "up"
+                    && (string)((IList<Dictionary<string, object>>)interfaceReport["interfaces"])[0]["oper_status"] == "up"
+                    && (long)interfaceReport["device_id"] == largeDeviceId
+                    && !(bool)interfaceReport["is_truncated"],
+                "a completed interface report has only the agreed v1 full-snapshot wire keys");
+
+            var wrongDiscontinuityWireRows = interfaceRows
+                .Select(row => new Dictionary<string, object>(row)).ToList();
+            wrongDiscontinuityWireRows[0]["counter_discontinuity_ticks"] = "0";
+            var wrongDiscontinuityWireReport = SnmpCollector.BuildInterfaceReport(
+                largeRunId, largeProfileId, largeDeviceId, largeGeneration, new string('L', 43),
+                "completed", "none", uint.MaxValue, wrongDiscontinuityWireRows);
+            Assert((string)wrongDiscontinuityWireReport["status"] == "failed"
+                    && (string)wrongDiscontinuityWireReport["failure_code"]
+                        == SnmpCollector.FailureProtocolError
+                    && ((IList<Dictionary<string, object>>)wrongDiscontinuityWireReport["interfaces"])
+                        .Count == 0,
+                "the report fence rejects stringified discontinuity ticks instead of weakening the exact nullable UInt32 wire type");
+
+            var fullReportBudgetChecks = 0;
+            Assert(SnmpCollector.TryBuildInterfaceReport(
+                        largeRunId,
+                        largeProfileId,
+                        largeDeviceId,
+                        largeGeneration,
+                        new string('L', 43),
+                        "completed",
+                        "none",
+                        uint.MaxValue,
+                        interfaceRows,
+                        () => false,
+                        () => { fullReportBudgetChecks++; return 60000; },
+                        out var budgetedInterfaceReport,
+                        out var budgetedReportFailure)
+                    && budgetedReportFailure == "none"
+                    && budgetedInterfaceReport != null
+                    && fullReportBudgetChecks > 1,
+                "a completed report passes budget checks through final wire assembly");
+            var cancelledReportChecks = 0;
+            Assert(!SnmpCollector.TryBuildInterfaceReport(
+                        largeRunId,
+                        largeProfileId,
+                        largeDeviceId,
+                        largeGeneration,
+                        new string('L', 43),
+                        "completed",
+                        "none",
+                        uint.MaxValue,
+                        interfaceRows,
+                        () => ++cancelledReportChecks >= 4,
+                        () => 60000,
+                        out var cancelledInterfaceReport,
+                        out var cancelledReportFailure)
+                    && cancelledReportFailure == SnmpCollector.FailureCancelled
+                    && cancelledInterfaceReport == null,
+                "cancellation during final report assembly suppresses the entire wire report");
+            var boundaryReportChecks = 0;
+            Assert(!SnmpCollector.TryBuildInterfaceReport(
+                        largeRunId,
+                        largeProfileId,
+                        largeDeviceId,
+                        largeGeneration,
+                        new string('L', 43),
+                        "completed",
+                        "none",
+                        uint.MaxValue,
+                        interfaceRows,
+                        () => false,
+                        () => ++boundaryReportChecks >= fullReportBudgetChecks ? 0 : 60000,
+                        out var boundaryInterfaceReport,
+                        out var boundaryReportFailure)
+                    && boundaryReportFailure == SnmpCollector.FailureDeadline
+                    && boundaryInterfaceReport == null
+                    && boundaryReportChecks == fullReportBudgetChecks,
+                "deadline expiry at the post-report-assembly boundary suppresses the entire wire report");
+
+            var preSendOperations = 0;
+            var preSendAborts = 0;
+            var preCancelledDelivery = ApiClient.TryRunBoundedOperation(
+                () => true,
+                () => 60000,
+                () =>
+                {
+                    Interlocked.Increment(ref preSendOperations);
+                    return new Dictionary<string, object>();
+                },
+                () => Interlocked.Increment(ref preSendAborts),
+                out var preCancelledResponse);
+            var preDeadlineDelivery = ApiClient.TryRunBoundedOperation(
+                () => false,
+                () => 0,
+                () =>
+                {
+                    Interlocked.Increment(ref preSendOperations);
+                    return new Dictionary<string, object>();
+                },
+                () => Interlocked.Increment(ref preSendAborts),
+                out var preDeadlineResponse);
+            Assert(!preCancelledDelivery && !preDeadlineDelivery
+                    && preCancelledResponse == null && preDeadlineResponse == null
+                    && preSendOperations == 0 && preSendAborts == 0,
+                "a closed cancellation or deadline fence refuses bounded report transport before serialization starts");
+
+            using (var cancelTransportStarted = new ManualResetEvent(false))
+            using (var cancelTransportAborted = new ManualResetEvent(false))
+            using (var cancelTransportFinished = new ManualResetEvent(false))
+            {
+                var cancelAbortCalls = 0;
+                var cancelledInFlight = ApiClient.TryRunBoundedOperation(
+                    () => cancelTransportStarted.WaitOne(0),
+                    () => 60000,
+                    () =>
+                    {
+                        cancelTransportStarted.Set();
+                        cancelTransportAborted.WaitOne(2000);
+                        cancelTransportFinished.Set();
+                        return new Dictionary<string, object> { ["ok"] = true };
+                    },
+                    () =>
+                    {
+                        Interlocked.Increment(ref cancelAbortCalls);
+                        cancelTransportAborted.Set();
+                    },
+                    out var cancelledInFlightResponse);
+                Assert(!cancelledInFlight && cancelledInFlightResponse == null
+                        && cancelAbortCalls == 1 && cancelTransportAborted.WaitOne(0)
+                        && cancelTransportFinished.WaitOne(2000),
+                    "in-flight cancellation aborts bounded serialization/write/response and exposes no report response");
+            }
+
+            using (var deadlineTransportStarted = new ManualResetEvent(false))
+            using (var deadlineTransportAborted = new ManualResetEvent(false))
+            using (var deadlineTransportFinished = new ManualResetEvent(false))
+            {
+                var deadlineAbortCalls = 0;
+                var deadlineInFlight = ApiClient.TryRunBoundedOperation(
+                    () => false,
+                    () => deadlineTransportStarted.WaitOne(0) ? 0 : 60000,
+                    () =>
+                    {
+                        deadlineTransportStarted.Set();
+                        deadlineTransportAborted.WaitOne(2000);
+                        deadlineTransportFinished.Set();
+                        return new Dictionary<string, object> { ["ok"] = true };
+                    },
+                    () =>
+                    {
+                        Interlocked.Increment(ref deadlineAbortCalls);
+                        deadlineTransportAborted.Set();
+                    },
+                    out var deadlineInFlightResponse);
+                Assert(!deadlineInFlight && deadlineInFlightResponse == null
+                        && deadlineAbortCalls == 1 && deadlineTransportAborted.WaitOne(0)
+                        && deadlineTransportFinished.WaitOne(2000),
+                    "in-flight deadline expiry aborts bounded serialization/write/response and exposes no report response");
+            }
+
+            var successfulAbortCalls = 0;
+            var boundedDelivery = ApiClient.TryRunBoundedOperation(
+                () => false,
+                () => 60000,
+                () => new Dictionary<string, object> { ["ok"] = true },
+                () => Interlocked.Increment(ref successfulAbortCalls),
+                out var boundedDeliveryResponse);
+            Assert(boundedDelivery && boundedDeliveryResponse != null
+                    && (bool)boundedDeliveryResponse["ok"] && successfulAbortCalls == 0,
+                "an open bounded transport fence returns the completed response without aborting");
+            var rawStatusRows = interfaceRows.Select(row => new Dictionary<string, object>(row)).ToList();
+            rawStatusRows[0]["admin_status"] = 1;
+            rawStatusRows[0]["oper_status"] = 1;
+            var rawStatusReport = SnmpCollector.BuildInterfaceReport(20, 10, 7, 3,
+                new string('L', 43), "completed", "none", 100, rawStatusRows);
+            Assert((string)rawStatusReport["status"] == "failed"
+                    && (string)rawStatusReport["failure_code"] == SnmpCollector.FailureProtocolError
+                    && ((IList<Dictionary<string, object>>)rawStatusReport["interfaces"]).Count == 0,
+                "raw IF-MIB status integers cannot escape onto the portal wire");
+            var failedInterfaceReport = SnmpCollector.BuildInterfaceReport(20, 10, 7, 3,
+                new string('L', 43), "failed", SnmpCollector.FailureTimeout, uint.MaxValue, interfaceRows);
+            Assert((string)failedInterfaceReport["status"] == "failed"
+                    && (string)failedInterfaceReport["failure_code"] == SnmpCollector.FailureTimeout
+                    && failedInterfaceReport["sys_uptime_ticks"] == null
+                    && ((IList<Dictionary<string, object>>)failedInterfaceReport["interfaces"]).Count == 0
+                    && !(bool)failedInterfaceReport["is_truncated"],
+                "a failed interface attempt cannot masquerade as a partial or availability-health report");
+
+            var cancelAfterParseCredential = SnmpCollector.Credential.Parse(
+                new Dictionary<string, object>
+                {
+                    ["protocol"] = "v3",
+                    ["security_level"] = "auth_priv",
+                    ["username"] = "fixture-user",
+                    ["auth_protocol"] = "sha256",
+                    ["privacy_protocol"] = "aes128",
+                    ["auth_secret"] = "fixture-auth",
+                    ["privacy_secret"] = "fixture-privacy",
+                });
+            var cancelledAfterParseCanProceed = true;
+            using (var credentialScope = new SnmpCollector.ParsedCredentialScope(
+                cancelAfterParseCredential))
+            {
+                cancelledAfterParseCanProceed = credentialScope.CanProceed(true, true);
+            }
+            Assert(!cancelledAfterParseCanProceed,
+                "the deterministic post-parse gate refuses work when cancellation races assignment parsing");
+            Assert(cancelAfterParseCredential.Username == ""
+                    && cancelAfterParseCredential.AuthSecret == ""
+                    && cancelAfterParseCredential.PrivacySecret == ""
+                    && cancelAfterParseCredential.Community == "",
+                "every post-parse exit clears the decrypted credential working copy");
+
+            var interfaceAssignmentEnvelope = CredentialEnvelope(
+                "{\"protocol\":\"v3\",\"security_level\":\"auth_priv\",\"username\":\"poller\",\"auth_protocol\":\"sha256\",\"privacy_protocol\":\"aes128\",\"auth_secret\":\"fixture-auth\",\"privacy_secret\":\"fixture-privacy\"}",
+                bearer, largeProfileId, largeGeneration, DateTime.UtcNow.AddMinutes(2));
+            var interfaceAssignmentLease = new Dictionary<string, object>
+            {
+                ["profile_id"] = largeProfileId,
+                ["run_id"] = largeRunId,
+                ["generation"] = largeGeneration,
+                ["lease_token"] = new string('L', 43),
+                ["operation"] = SnmpCollector.OperationInterfacePoll,
+                ["target"] = new Dictionary<string, object>
+                    { ["device_id"] = largeDeviceId, ["ip"] = "192.168.0.51" },
+                ["limits"] = new Dictionary<string, object>
+                    { ["max_interfaces"] = 256, ["deadline_sec"] = 60 },
+                ["credential"] = interfaceAssignmentEnvelope,
+            };
+            var interfaceParseArguments = new object[] { interfaceAssignmentLease, bearer, null, null };
+            var interfaceAssignmentParsed = parseAssignment != null
+                && (bool)parseAssignment.Invoke(null, interfaceParseArguments);
+            var parsedInterfaceAssignment = interfaceParseArguments[2];
+            Assert(interfaceAssignmentParsed && parsedInterfaceAssignment != null
+                    && (string)parsedInterfaceAssignment.GetType().GetField("Operation")
+                        .GetValue(parsedInterfaceAssignment) == SnmpCollector.OperationInterfacePoll
+                    && ((SnmpCollector.InterfaceTarget)parsedInterfaceAssignment.GetType()
+                        .GetField("InterfaceTarget").GetValue(parsedInterfaceAssignment)).DeviceId == largeDeviceId,
+                "a lease-bound interface assignment accepts exactly one server-selected saved device");
+            if (interfaceParseArguments[3] is SnmpCollector.Credential parsedInterfaceCredential)
+                parsedInterfaceCredential.Clear();
+
+            var interfaceV2Envelope = CredentialEnvelope(
+                "{\"protocol\":\"v2c\",\"security_level\":\"community\",\"community\":\"fixture-community\"}",
+                bearer, largeProfileId, largeGeneration, DateTime.UtcNow.AddMinutes(2));
+            var interfaceV2Lease = new Dictionary<string, object>(interfaceAssignmentLease)
+            {
+                ["credential"] = interfaceV2Envelope,
+            };
+            var interfaceV2Arguments = new object[] { interfaceV2Lease, bearer, null, null };
+            Assert(parseAssignment != null
+                    && !(bool)parseAssignment.Invoke(null, interfaceV2Arguments)
+                    && interfaceV2Arguments[2] == null && interfaceV2Arguments[3] == null,
+                "interface_poll rejects v2c after clearing the decrypted credential working copy");
+
+            var discoveryV2Lease = new Dictionary<string, object>
+            {
+                ["profile_id"] = largeProfileId,
+                ["run_id"] = largeRunId,
+                ["generation"] = largeGeneration,
+                ["lease_token"] = new string('L', 43),
+                ["operation"] = SnmpCollector.OperationDiscovery,
+                ["cidrs"] = new[] { "192.168.0.1/32" },
+                ["credential"] = interfaceV2Envelope,
+            };
+            var discoveryV2Arguments = new object[] { discoveryV2Lease, bearer, null, null };
+            var discoveryV2Parsed = parseAssignment != null
+                && (bool)parseAssignment.Invoke(null, discoveryV2Arguments);
+            Assert(discoveryV2Parsed
+                    && discoveryV2Arguments[3] is SnmpCollector.Credential discoveryV2Credential
+                    && discoveryV2Credential.Protocol == "v2c",
+                "the interface-only v3 rule preserves explicitly allowed v2c discovery assignments");
+            if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
+                parsedDiscoveryV2Credential.Clear();
+
+            Assert(Worker.Version == "1.19.0", "the interface-polling agent reports version 1.19.0");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 19, "exactly 19 capabilities advertised (the prior 18 plus the SNMP collector)");
+            Assert(caps.Length == 20, "exactly 20 capabilities advertised after interface polling ships");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -1230,6 +2067,8 @@ namespace EightWest.Agent.Tests
                 "controlled post-patch restart is advertised (1.16.0+)");
             Assert(caps.Contains("snmp_collector"),
                 "the default-off, lease-fenced SNMP collector is advertised (1.17.0+)");
+            Assert(caps.Contains("snmp_interface_polling"),
+                "the exact-device interface snapshot capability is advertised (1.19.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 

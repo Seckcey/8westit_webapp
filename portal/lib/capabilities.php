@@ -45,6 +45,8 @@ function mp_capabilities_registry(): array
         'lan_scan'           => ['label' => 'LAN discovery (5.x)',           'platforms' => ['windows'],        'min_version' => '1.7.0'],
         // 1.17.0 = the first build containing the fenced, read-only Phase 7.3 SNMP collector.
         'snmp_collector'     => ['label' => 'SNMP network collector (7.3)', 'platforms' => ['windows'], 'min_version' => '1.17.0'],
+        // 1.19.0 = the first build containing the bounded IF-MIB/IF-X-MIB snapshot operation.
+        'snmp_interface_polling' => ['label' => 'SNMP interface polling (7.3)', 'platforms' => ['windows'], 'min_version' => '1.19.0'],
         'self_update_signed' => ['label' => 'Signed self-update (1.3)',      'platforms' => ['windows'],        'min_version' => null],
         'realtime_ws'        => ['label' => 'Real-time channel',             'platforms' => ['windows'],        'min_version' => null],
         // 1.10.0 = the first agent build shipping the 6.1a sampler (Worker.AdvertisedCapabilities
