@@ -55,6 +55,22 @@ try{
  $changed=$report;$changed['hosts_attempted']=3;try{snmp_polling_ingest_report($pdo,101,$changed,$settings);$changedAccepted=true;}catch(RuntimeException$e){$changedAccepted=false;}
  snmp_poll_db_t('different terminal summary is not accepted as an idempotent retry',!$changedAccepted);
  $notDue=snmp_collector_profile_due($pdo,1,100,360,$now->modify('+1 minute'));snmp_poll_db_t('completed profile is not immediately due again',!$notDue);
+ snmp_collector_release($pdo,101,(string)$lease['lease_token'],(int)$lease['generation']);
+ $pdo->exec("UPDATE network_devices SET device_status='retired' WHERE tenant_id=1 AND client_id=11");
+ $pdo->exec("INSERT INTO network_scan_profiles(id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,is_enabled)VALUES(103,1,11,111,10,'rediscovery',JSON_ARRAY('10.0.0.5/32'),1)");
+ $pdo->exec("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,103,101,'primary',1,1)");
+ $rediscoveryClaim=snmp_collector_claim($pdo,101,$now->modify('+2 minutes'),$settings);$rediscoveryLease=$rediscoveryClaim['lease']??[];
+ $rediscoveryMaterial=snmp_polling_materialize_assignment($pdo,101,$bearer,$rediscoveryLease,$settings);$rediscoveryRun=(int)($rediscoveryMaterial['run_id']??0);
+ $rediscoveryReport=$report;$rediscoveryReport['run_id']=$rediscoveryRun;$rediscoveryReport['profile_id']=103;
+ $rediscoveryReport['generation']=(int)($rediscoveryLease['generation']??0);$rediscoveryReport['lease_token']=(string)($rediscoveryLease['lease_token']??'');
+ $rediscoveryStored=snmp_polling_ingest_report($pdo,101,$rediscoveryReport,$settings);
+ snmp_poll_db_t('rediscovery refreshes inventory without resurrecting a retired device',
+  ($rediscoveryClaim['status']??'')==='assigned'&&($rediscoveryLease['profile_id']??0)===103
+  &&($rediscoveryStored['status']??'')==='stored'
+  &&$pdo->query("SELECT device_status FROM network_devices WHERE tenant_id=1 AND client_id=11")->fetchColumn()==='retired');
+ snmp_collector_release($pdo,101,(string)$rediscoveryLease['lease_token'],(int)$rediscoveryLease['generation']);
+ $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND profile_id=103 AND agent_id=101');
+ $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=103');
  $pdo->exec("INSERT INTO network_scan_profiles(id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,is_enabled)VALUES(102,1,11,111,10,'diagnostic',JSON_ARRAY('10.0.2.9/32'),1)");
  $pdo->exec("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,102,101,'primary',1,1)");
  $diagnosticClaim=snmp_collector_claim($pdo,101,$now->modify('+2 minutes'),$settings);$diagnosticLease=$diagnosticClaim['lease']??[];

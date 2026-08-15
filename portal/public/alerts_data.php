@@ -6,6 +6,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';    // current_user() lives here (alerts.php alone does NOT pull it in)
 require_once __DIR__ . '/../lib/alerts.php';
+require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
@@ -23,6 +24,11 @@ foreach (alerts_list($status, 300) as $r) {
     $alerts[] = [
         'id'          => (int)$r['id'],
         'agent_id'    => (int)$r['agent_id'],
+        'resource_kind' => 'agent',
+        'resource_id' => (int)$r['agent_id'],
+        'resource_url' => 'agent.php?id=' . (int)$r['agent_id'],
+        'ack_action'  => 'ack',
+        'can_resolve' => true,
         'device'      => $device,
         'hostname'    => (string)$r['hostname'],
         'rule_key'    => (string)$r['rule_key'],
@@ -40,6 +46,48 @@ foreach (alerts_list($status, 300) as $r) {
         'resolved_at' => $r['resolved_at'],
     ];
 }
+
+$networkAlertsReady = snmp_network_alerts_schema_available(db());
+if ($networkAlertsReady) {
+    foreach (snmp_network_alerts_list($status, 300) as $r) {
+        $device = trim((string)($r['sys_name'] ?? ''));
+        if ($device === '') $device = trim((string)($r['vendor'] ?? '') . ' ' . (string)($r['model'] ?? ''));
+        if ($device === '') $device = 'network-device#' . (int)$r['device_id'];
+        $opened = !empty($r['opened_at']) ? strtotime((string)$r['opened_at'] . ' UTC') : null;
+        $alerts[] = [
+            'id'          => (int)$r['id'],
+            'agent_id'    => null,
+            'resource_kind' => 'network_device',
+            'resource_id' => (int)$r['device_id'],
+            'resource_url' => 'network_integrations.php?id=' . (int)$r['client_id']
+                . '#network-device-' . (int)$r['device_id'],
+            'ack_action'  => 'network_ack',
+            'can_resolve' => false,
+            'device'      => $device,
+            'hostname'    => (string)($r['ip_address'] ?? ''),
+            'rule_key'    => (string)$r['rule_key'],
+            'metric_key'  => 'snmp_availability',
+            'instance'    => (string)($r['ip_address'] ?? ''),
+            'severity'    => (string)$r['severity'],
+            'status'      => (string)$r['status'],
+            'threshold'   => 3.0,
+            'last_val'    => (float)$r['last_consecutive_failures'],
+            'message'     => (string)$r['message'],
+            'opened_at'   => (string)$r['opened_at'],
+            'age_secs'    => $opened !== null ? max(0, $now - $opened) : null,
+            'acked_at'    => $r['acked_at'],
+            'acked_by'    => $r['acked_by_name'],
+            'resolved_at' => $r['resolved_at'],
+        ];
+    }
+}
+usort($alerts, static function (array $a, array $b): int {
+    $activeRank = ['open'=>0,'acked'=>1,'resolved'=>2];
+    $statusOrder = ($activeRank[(string)$a['status']] ?? 3) <=> ($activeRank[(string)$b['status']] ?? 3);
+    if ($statusOrder !== 0) return $statusOrder;
+    return strcmp((string)$b['opened_at'], (string)$a['opened_at']);
+});
+$alerts = array_slice($alerts, 0, 300);
 
 // ── Scope options (tenant-bounded; small lists) ────────────────────────────────────────────────
 // T-7: each read is inline, seam-routed where it touches a scoped table, and tenant-bounded —
@@ -142,6 +190,7 @@ json_out([
     'ok'         => true,
     'status'     => $status,
     'open_count' => alerts_open_count(),
+    'network_alerts_ready' => $networkAlertsReady,
     'alerts'     => $alerts,
     'rules'      => $rules,
     'windows'    => $windows,

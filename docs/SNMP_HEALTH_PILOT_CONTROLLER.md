@@ -12,12 +12,16 @@ off until an owner runs the exact start command.
   one saved device. A profile, collector, device, or IP cannot be repeated in the pilot scope.
 - Every other SNMP profile and collector must be off. There can be no active discovery, credential
   test, health run, or lease when the pilot starts.
-- The collector must be online, advertise `snmp_collector`, and run exactly agent `1.18.0`.
+- The collector must be online, advertise `snmp_collector`, and run exactly agent `1.19.0`. Agent
+  1.19.0 supersedes the signed-but-unpublished and unassigned 1.18.0 workflow artifact by retaining the bounded health operation and adding
+  the separately gated interface-snapshot operation.
 - Every selected credential must already be active SNMPv3 authPriv. The controller never reads or
   prints the encrypted credential value.
 - The protected health-schema introspector must report the exact five-table schema with no drift.
 - The config edit changes only the literal `polling_enabled` boolean. Discovery and v2c must remain
-  false, and the credential key must already be ready. The controller accepts only the reviewed
+  false, `interfaces_enabled` must be absent or exactly false, and the credential key must already
+  be ready. Interface collection has its own later approval and cannot hitchhike on a health-pilot
+  start. The controller accepts only the reviewed
   `mpdeploy:www-data` config directory (`0750`) and regular, single-link config file (`0640`).
   Secret-bearing bytes are staged as `0600`; immediately before publication, the controller verifies
   that the directory, original file identity, ownership, mode, link count, size, and content hash have
@@ -27,6 +31,10 @@ Start and stop share the fixed operation lock at
 `/srv/8west/apps/milepost/deploy-state/.snmp-health-pilot-operation.lock` with deployment and
 migration tooling. Start holds that lock for the whole activation and refuses to proceed if a stop
 has been requested.
+
+If an operator separately releases and starts the earlier 1.18.0 health canary before the combined
+1.19.0 release ships, that pilot must be stopped and verified quiet before deploying this controller
+or updating the collector. This source change is not authorization to interrupt an active pilot.
 
 One-time SNMP login tests share the activation fence without becoming recurring monitoring. A new
 test takes the pilot's fixed database lock, so it either commits before pilot preflight sees it or is

@@ -114,6 +114,27 @@ test('lifecycle is one tenant-first transaction with audit before commit', () =>
     'lifecycle must never accidentally commit a caller-owned transaction');
 });
 
+test('optional lifecycle schema probes distinguish true absence from metadata failure or partial drift', () => {
+  const probeStart = SEAM.indexOf('function mp_lifecycle_optional_tables_present');
+  const probeEnd = SEAM.indexOf('function mp_network_alert_lifecycle_tables_present', probeStart);
+  const probe = SEAM.slice(probeStart, probeEnd);
+  assert.match(probe, /if \(\$present === 0\) return false;/,
+    'only a genuinely absent optional table family may preserve mixed-deploy compatibility');
+  assert.match(probe, /\$present !== \$expected[\s\S]*tenant lifecycle schema family is incomplete/,
+    'a partially present family is drift, not absence');
+  assert.match(probe, /catch \(Throwable \$e\)[\s\S]*tenant lifecycle schema probe failed/,
+    'metadata/query failures must abort lifecycle and trigger its outer rollback');
+
+  const families = SEAM.slice(probeEnd, SEAM.indexOf('function mp_tenant_lifecycle_atomic', probeEnd));
+  for (const table of [
+    'network_alert_policies', 'network_alerts', 'network_alert_deliveries',
+    'network_poll_runs', 'network_scan_runs', 'network_scan_profiles',
+    'network_interface_runs', 'network_interfaces',
+  ]) {
+    assert.ok(families.includes(`'${table}'`), `optional lifecycle probe must name ${table}`);
+  }
+});
+
 test('suspend/close effects are complete and reactivation cannot restore them implicitly', () => {
   assert.match(LIFECYCLE, /if \(\$action !== 'reactivate'\)/,
     'all reclaim/cancellation effects must be excluded from reactivation');
@@ -133,6 +154,38 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'recurring patch plans must turn off');
   assert.match(LIFECYCLE, /UPDATE jobs j[\s\S]*j\.status IN \('queued','running'\)/,
     'queued and running jobs must expire');
+  assert.match(LIFECYCLE, /UPDATE network_alert_deliveries[\s\S]*status = 'pending'/,
+    'pending network-alert deliveries must be terminalized');
+  assert.match(LIFECYCLE, /UPDATE network_alert_policies[\s\S]*is_enabled = 0[\s\S]*notifications_enabled = 0/,
+    'network-alert policies must remain off after reactivation');
+  const tenantLock = LIFECYCLE.indexOf('WHERE id IN (?, ?) ORDER BY id FOR UPDATE');
+  const healthCancel = LIFECYCLE.indexOf('UPDATE network_poll_runs');
+  const discoveryCancel = LIFECYCLE.indexOf('UPDATE network_scan_runs');
+  const interfaceRatesQuiet = LIFECYCLE.indexOf('UPDATE network_interfaces i');
+  const interfaceCancel = LIFECYCLE.indexOf('UPDATE network_interface_runs');
+  const profileProbe = LIFECYCLE.indexOf('mp_network_profile_lifecycle_table_present($pdo)');
+  const profileLeaseClear = LIFECYCLE.indexOf('UPDATE network_scan_profiles');
+  assert.ok(tenantLock >= 0 && healthCancel > tenantLock && discoveryCancel > healthCancel
+    && interfaceRatesQuiet > discoveryCancel && interfaceCancel > interfaceRatesQuiet
+    && profileProbe > interfaceCancel
+    && profileLeaseClear > profileProbe,
+  'tenant-first locking and every run-family terminal transition must precede shared profile lease clearing');
+  const healthShutdown = LIFECYCLE.slice(healthCancel, discoveryCancel);
+  const discoveryShutdown = LIFECYCLE.slice(discoveryCancel, interfaceCancel);
+  assert.match(healthShutdown, /run_status = 'cancelled'[\s\S]*failure_code = ''[\s\S]*targets_attempted = 0[\s\S]*targets_reachable = 0[\s\S]*targets_failed = 0[\s\S]*is_truncated = 0[\s\S]*finished_at = GREATEST\(COALESCE\(started_at, scheduled_at\), UTC_TIMESTAMP\(\)\)[\s\S]*tenant_id = \? AND run_status IN \('queued','running'\)/,
+    'queued/running health work must satisfy its cancelled terminal and clock invariants');
+  assert.match(discoveryShutdown, /run_status = 'cancelled'[\s\S]*failure_code = 'lease_released'[\s\S]*hosts_attempted = 0[\s\S]*hosts_reachable = 0[\s\S]*devices_identified = 0[\s\S]*is_truncated = 0[\s\S]*finished_at = GREATEST\(COALESCE\(started_at, queued_at\), UTC_TIMESTAMP\(\)\)[\s\S]*tenant_id = \? AND run_status IN \('queued','running'\)/,
+    'queued/running discovery work must satisfy its existing release terminal and clock invariants');
+  assert.match(LIFECYCLE, /UPDATE network_interface_runs[\s\S]*run_status = 'cancelled'[\s\S]*finished_at = GREATEST\(started_at, UTC_TIMESTAMP\(\)\)[\s\S]*run_status = 'running'/,
+    'running interface work must be cancelled with a rollback-safe terminal clock');
+  assert.match(LIFECYCLE, /UPDATE network_interfaces i[\s\S]*rate_state = 'unavailable'[\s\S]*in_bps = NULL[\s\S]*out_bps = NULL[\s\S]*r\.tenant_id = \? AND r\.run_status = 'running'/,
+    'cancelling running interface work must invalidate retained current-rate presentation first');
+  assert.match(LIFECYCLE, /UPDATE network_scan_profiles[\s\S]*lease_owner_agent_id = NULL[\s\S]*lease_token_hash = NULL[\s\S]*lease_expires_at = NULL/,
+    'all stale tenant profile lease authority must be cleared');
+  assert.doesNotMatch(LIFECYCLE, /UPDATE network_scan_profiles[\s\S]{0,300}is_enabled\s*=\s*0/,
+    'tenant lifecycle does not silently change SNMP profile enablement in this slice');
+  assert.doesNotMatch(LIFECYCLE, /UPDATE network_collectors/,
+    'tenant lifecycle does not silently change SNMP collector enablement in this slice');
   assert.match(LIFECYCLE, /origin_tenant_id = IF\(a\.reclaimed_at IS NULL, a\.tenant_id, a\.origin_tenant_id\)/,
     'first owner provenance must never be overwritten on a later reclaim');
   assert.match(LIFECYCLE, /origin_client_id = IF\(a\.reclaimed_at IS NULL, a\.client_id, a\.origin_client_id\)/);
@@ -141,6 +194,9 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'all old hierarchy placement must be cleared');
   for (const key of [
     'agents_reclaimed', 'enrollment_keys_disabled', 'alert_deliveries_skipped',
+    'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
+    'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
+    'network_interface_runs_cancelled', 'network_profile_leases_cleared',
     'svc_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
     'patch_targets_failed', 'patch_rollouts_halted', 'patch_schedules_disabled',
   ]) {
@@ -187,6 +243,16 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
     'only the house tenant may operate the tenant registry');
   assert.match(page, /mp_tenant_lifecycle_atomic\(/,
     'suspend/reactivate/close must delegate to the atomic helper');
+  assert.match(page, /network_interface_runs='\s*\.\s*\$counts\['network_interface_runs_cancelled'\]/,
+    'the lifecycle audit must report cancelled interface work');
+  assert.match(page, /network_poll_runs='\s*\.\s*\$counts\['network_poll_runs_cancelled'\]/,
+    'the lifecycle audit must report cancelled health work');
+  assert.match(page, /network_scan_runs='\s*\.\s*\$counts\['network_scan_runs_cancelled'\]/,
+    'the lifecycle audit must report cancelled discovery work');
+  assert.match(page, /network_profile_leases='\s*\.\s*\$counts\['network_profile_leases_cleared'\]/,
+    'the lifecycle audit must report cleared profile leases');
+  assert.match(page, /SNMP stopped: [\s\S]*\$snmpRunSummary/,
+    'suspend/close flash must surface health, discovery, and interface cancellation counts');
   assert.doesNotMatch(page, /UPDATE tenants SET status/,
     'the page must not bypass lifecycle locking with a direct status write');
   assert.doesNotMatch(page, /DELETE FROM tenants/,

@@ -159,6 +159,79 @@ function snmp_collector_health_runs_available(PDO $pdo):bool
     return $st->fetchColumn()!==false;
 }
 
+/** Mixed-deploy probe used only by the gate-independent generic emergency release path. */
+function snmp_collector_interface_runs_available(PDO $pdo):bool
+{
+    $st=$pdo->prepare("SELECT 1 FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name='network_interface_runs' LIMIT 1");
+    $st->execute();
+    return $st->fetchColumn()!==false;
+}
+
+/** Latest interface rows may be absent during a protected prefix-recovery deployment. */
+function snmp_collector_interface_state_available(PDO $pdo):bool
+{
+    $st=$pdo->prepare("SELECT 1 FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name='network_interfaces' LIMIT 1");
+    $st->execute();
+    return $st->fetchColumn()!==false;
+}
+
+/**
+ * Before a shared profile advances to another operation generation, retire every queued/running
+ * operation stranded behind its ownerless/expired lease. The caller already holds the exact
+ * tenant/profile row lock. Additive run families are probed independently for code-first and
+ * partial-prefix deploys; interface rates are quieted before their running evidence is cancelled
+ * so the device join remains exact.
+ *
+ * @return array{discovery_runs_cancelled:int,health_runs_cancelled:int,
+ *     interface_rates_quieted:int,interface_runs_cancelled:int}
+ */
+function snmp_collector_reclaim_profile_work(
+    PDO $pdo,int $tenantId,int $profileId,DateTimeImmutable $clock
+):array {
+    if($tenantId<=0||$profileId<=0)throw new InvalidArgumentException('invalid profile reclaim scope');
+    if(!$pdo->inTransaction())throw new RuntimeException('profile reclaim requires the locked claim transaction');
+    $counts=['discovery_runs_cancelled'=>0,'health_runs_cancelled'=>0,
+        'interface_rates_quieted'=>0,'interface_runs_cancelled'=>0];
+    $at=snmp_collector_db_time(snmp_collector_now($clock));
+    $cancelDiscovery=tenant_prepare($pdo,"UPDATE network_scan_runs
+        SET run_status='cancelled',failure_code='lease_released',hosts_attempted=0,hosts_reachable=0,
+            devices_identified=0,is_truncated=0,
+            finished_at=GREATEST(COALESCE(started_at,queued_at),?)
+        WHERE tenant_id=? AND profile_id=? AND run_status IN ('queued','running')",$tenantId);
+    $cancelDiscovery->execute([$at,$tenantId,$profileId]);
+    $counts['discovery_runs_cancelled']=$cancelDiscovery->rowCount();
+    if(snmp_collector_health_runs_available($pdo)){
+        $cancelHealth=tenant_prepare($pdo,"UPDATE network_poll_runs
+            SET run_status='cancelled',failure_code='',targets_attempted=0,targets_reachable=0,
+                targets_failed=0,is_truncated=0,
+                finished_at=GREATEST(COALESCE(started_at,scheduled_at),?)
+            WHERE tenant_id=? AND profile_id=? AND run_status IN ('queued','running')",$tenantId);
+        $cancelHealth->execute([$at,$tenantId,$profileId]);
+        $counts['health_runs_cancelled']=$cancelHealth->rowCount();
+    }
+    if(snmp_collector_interface_runs_available($pdo)){
+        if(snmp_collector_interface_state_available($pdo)){
+            $quiet=tenant_prepare($pdo,"UPDATE network_interfaces i
+                JOIN network_interface_runs r ON r.tenant_id=i.tenant_id AND r.device_id=i.device_id
+                SET i.rate_state='unavailable',i.in_bps=NULL,i.out_bps=NULL,
+                    i.updated_at=GREATEST(i.updated_at,?)
+                WHERE r.tenant_id=? AND r.profile_id=? AND r.run_status='running'
+                  AND r.id>i.last_interface_run_id",$tenantId);
+            $quiet->execute([$at,$tenantId,$profileId]);
+            $counts['interface_rates_quieted']=$quiet->rowCount();
+        }
+        $cancelInterfaces=tenant_prepare($pdo,"UPDATE network_interface_runs
+            SET run_status='cancelled',failure_code='',interface_count=0,sys_uptime_ticks=NULL,
+                report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,?)
+            WHERE tenant_id=? AND profile_id=? AND run_status='running'",$tenantId);
+        $cancelInterfaces->execute([$at,$tenantId,$profileId]);
+        $counts['interface_runs_cancelled']=$cancelInterfaces->rowCount();
+    }
+    return$counts;
+}
+
 /** All five tables are required before heartbeat or claim may advertise recurring health work. */
 function snmp_collector_health_schema_available(PDO $pdo):bool
 {
@@ -291,6 +364,7 @@ function snmp_collector_claim(
             $generation = (int)$profile['lease_generation'] + 1;
             if ($generation < 1) throw new RuntimeException('collector lease generation overflow');
             $expiry = $clock->modify('+' . $settings['collector_lease_sec'] . ' seconds');
+            snmp_collector_reclaim_profile_work($pdo,$tenantId,(int)$profile['id'],$clock);
             $update = tenant_prepare($pdo,
                 'UPDATE network_scan_profiles
                     SET lease_owner_agent_id = ?, lease_token_hash = ?, lease_generation = ?,
@@ -482,10 +556,31 @@ function snmp_collector_release(PDO $pdo,int $authenticatedAgentId,string $lease
            table probe keeps a mixed-version deployment safe before this migration is present. */
         if(snmp_collector_health_runs_available($pdo)){
             $cancelHealth=tenant_prepare($pdo,"UPDATE network_poll_runs
-                SET run_status='cancelled',failure_code='',finished_at=NOW()
+                SET run_status='cancelled',failure_code='',
+                    finished_at=GREATEST(COALESCE(started_at,scheduled_at),NOW())
                 WHERE tenant_id=? AND profile_id=? AND collector_agent_id=?
                   AND lease_generation=? AND run_status IN ('queued','running')",$tenantId);
             $cancelHealth->execute([$tenantId,$profileId,$authenticatedAgentId,(int)$profile['lease_generation']]);
+        }
+        if(snmp_collector_interface_runs_available($pdo)){
+            if(snmp_collector_interface_state_available($pdo)){
+                $at=snmp_collector_db_time(snmp_collector_now());
+                $quietInterfaces=tenant_prepare($pdo,"UPDATE network_interfaces i
+                    JOIN network_interface_runs r ON r.tenant_id=i.tenant_id AND r.device_id=i.device_id
+                    SET i.rate_state='unavailable',i.in_bps=NULL,i.out_bps=NULL,
+                        i.updated_at=GREATEST(i.updated_at,?)
+                    WHERE r.tenant_id=? AND r.profile_id=? AND r.collector_agent_id=?
+                      AND r.lease_generation=? AND r.run_status='running'
+                      AND r.id>i.last_interface_run_id",$tenantId);
+                $quietInterfaces->execute([$at,$tenantId,$profileId,$authenticatedAgentId,
+                    (int)$profile['lease_generation']]);
+            }
+            $cancelInterfaces=tenant_prepare($pdo,"UPDATE network_interface_runs
+                SET run_status='cancelled',failure_code='',interface_count=0,sys_uptime_ticks=NULL,
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id=? AND collector_agent_id=?
+                  AND lease_generation=? AND run_status='running'",$tenantId);
+            $cancelInterfaces->execute([$tenantId,$profileId,$authenticatedAgentId,(int)$profile['lease_generation']]);
         }
         $update = tenant_prepare($pdo,
             'UPDATE network_scan_profiles

@@ -19,11 +19,11 @@ using Lextm.SharpSnmpLib.Security;
 namespace EightWest.Agent
 {
     /// <summary>
-    /// Default-off, lease-fenced SNMP discovery collector. Credentials and lease material exist
-    /// only in memory for one cycle. The network surface is UDP/161 plus the fixed GET allowlist;
-    /// this class contains no SET request path.
+    /// Default-off, lease-fenced SNMP collector. Credentials and lease material exist only in
+    /// memory for one discovery, health, or interface cycle. The network surface is UDP/161 plus
+    /// fixed GET/GET BULK allowlists; this class contains no SET request path.
     /// </summary>
-    public static class SnmpCollector
+    public static partial class SnmpCollector
     {
         public const int HardMaxHosts = 4096;
         public const int HardMaxConcurrency = 32;
@@ -38,6 +38,7 @@ namespace EightWest.Agent
         public const int HealthDeadlineSec = 60;
         public const string OperationDiscovery = "discovery";
         public const string OperationHealthPoll = "health_poll";
+        public const string OperationInterfacePoll = "interface_poll";
         public const string HealthReportKind = "milepost-snmp-health-report-v1";
         public const string HealthUptimeOid = "1.3.6.1.2.1.1.3.0";
         public const string FailureTimeout = "timeout";
@@ -122,59 +123,95 @@ namespace EightWest.Agent
                     Log.Warn("SNMP assignment was refused by the local contract.");
                     return;
                 }
-                leaseToken = assignment.LeaseToken; generation = assignment.Generation;
-                lock (Gate) { _leaseToken = leaseToken; _leaseGeneration = generation; }
-                if (_cancel || !_enabled) return;
-
-                var renewDone = new ManualResetEvent(false);
-                var leaseAlive = true;
-                var renewer = new Thread(() =>
+                using (var credentialScope = new ParsedCredentialScope(credential))
                 {
-                    while (!renewDone.WaitOne(TimeSpan.FromSeconds(60)) && !_cancel)
+                    leaseToken = assignment.LeaseToken; generation = assignment.Generation;
+                    lock (Gate)
                     {
-                        var status = Renew(leaseToken, generation);
-                        if (!string.Equals(status, "renewed", StringComparison.Ordinal)) { leaseAlive = false; _cancel = true; break; }
+                        _leaseToken = leaseToken;
+                        _leaseGeneration = generation;
                     }
-                }) { IsBackground = true, Name = "SnmpLeaseRenew" };
-                renewer.Start();
+                    if (!credentialScope.CanProceed(_enabled, _cancel)) return;
 
-                Dictionary<string, object> reportBody = null;
-                try
-                {
-                    if (assignment.Operation == OperationHealthPoll)
+                    var renewDone = new ManualResetEvent(false);
+                    var leaseAlive = true;
+                    var renewer = new Thread(() =>
                     {
-                        var health = HealthPoll(assignment, credential);
-                        if (health != null) reportBody = health.ToReport(assignment);
-                    }
-                    else
+                        while (!renewDone.WaitOne(TimeSpan.FromSeconds(60)) && !_cancel)
+                        {
+                            var status = Renew(leaseToken, generation);
+                            if (!string.Equals(status, "renewed", StringComparison.Ordinal)) { leaseAlive = false; _cancel = true; break; }
+                        }
+                    }) { IsBackground = true, Name = "SnmpLeaseRenew" };
+                    renewer.Start();
+
+                    Dictionary<string, object> reportBody = null;
+                    Func<bool> reportAllowed = null;
+                    Func<bool> reportCancelled = null;
+                    Func<int> reportRemainingMilliseconds = null;
+                    try
                     {
-                        reportBody = Scan(assignment, credential).ToReport(assignment);
+                        if (assignment.Operation == OperationHealthPoll)
+                        {
+                            var health = HealthPoll(assignment, credential);
+                            if (health != null) reportBody = health.ToReport(assignment);
+                        }
+                        else if (assignment.Operation == OperationInterfacePoll)
+                        {
+                            var snapshot = InterfacePoll(assignment, credential);
+                            if (snapshot != null)
+                            {
+                                reportAllowed = snapshot.CanReport;
+                                reportCancelled = snapshot.IsCancelled;
+                                reportRemainingMilliseconds = snapshot.ReportRemainingMilliseconds;
+                                snapshot.TryToReport(assignment, out reportBody);
+                            }
+                        }
+                        else
+                        {
+                            reportBody = Scan(assignment, credential).ToReport(assignment);
+                        }
                     }
+                    catch (Exception ex)
+                    {
+                        if (assignment.Operation == OperationHealthPoll)
+                            Log.Warn("SNMP health poll aborted before a complete report was available.");
+                        else if (assignment.Operation == OperationInterfacePoll)
+                        {
+                            Log.Warn("SNMP interface poll failed before a complete snapshot was available.");
+                            reportBody = InterfacePollResult.Failed("collector_error").ToReport(assignment);
+                        }
+                        else
+                        {
+                            Log.Warn("SNMP collector cycle failed: " + SafeFailure(ex));
+                            reportBody = ScanResult.Failed("collector_error").ToReport(assignment);
+                        }
+                    }
+
+                    renewDone.Set();
+                    renewer.Join(TimeSpan.FromSeconds(3));
+                    if (reportBody == null || !ReportGuardAllows(reportAllowed)) return;
+                    if (_cancel || !leaseAlive || !string.Equals(Renew(leaseToken, generation), "renewed", StringComparison.Ordinal)) return;
+                    if (!ReportGuardAllows(reportAllowed)) return;
+                    ReportWithRetry(
+                        reportBody,
+                        reportAllowed,
+                        reportCancelled,
+                        reportRemainingMilliseconds,
+                        assignment.Operation == OperationInterfacePoll);
                 }
-                catch (Exception ex)
-                {
-                    if (assignment.Operation == OperationHealthPoll)
-                        Log.Warn("SNMP health poll aborted before a complete report was available.");
-                    else
-                    {
-                        Log.Warn("SNMP collector cycle failed: " + SafeFailure(ex));
-                        reportBody = ScanResult.Failed("collector_error").ToReport(assignment);
-                    }
-                }
-                finally { credential.Clear(); }
-
-                renewDone.Set();
-                renewer.Join(TimeSpan.FromSeconds(3));
-                if (reportBody == null) return;
-                if (_cancel || !leaseAlive || !string.Equals(Renew(leaseToken, generation), "renewed", StringComparison.Ordinal)) return;
-                ReportWithRetry(reportBody);
             }
             catch (ApiException ex) when (ex.StatusCode == 401) { Log.Warn("SNMP collector token rejected; heartbeat will re-enroll."); }
             catch (Exception ex) { Log.Warn("SNMP collector unavailable: " + SafeFailure(ex)); }
             finally
             {
                 if (!string.IsNullOrEmpty(leaseToken) && generation > 0) ReleaseQuiet(leaseToken, generation);
-                lock (Gate) { _leaseToken = ""; _leaseGeneration = 0; _busy = false; }
+                lock (Gate)
+                {
+                    _leaseToken = "";
+                    _leaseGeneration = 0;
+                    _busy = false;
+                }
                 _cancel = false;
             }
         }
@@ -496,7 +533,8 @@ namespace EightWest.Agent
         public static string NormalizeOperation(string operation)
         {
             if (string.IsNullOrWhiteSpace(operation)) return OperationDiscovery;
-            return operation == OperationDiscovery || operation == OperationHealthPoll ? operation : "";
+            return operation == OperationDiscovery || operation == OperationHealthPoll
+                || operation == OperationInterfacePoll ? operation : "";
         }
 
         private static bool TryPositiveLong(object value, out long result)
@@ -654,17 +692,59 @@ namespace EightWest.Agent
             assignment = null; credential = null; if (lease == null) return false;
             var candidate = Assignment.Parse(lease); if (candidate == null) return false;
             if (!TryOpenCredentialEnvelope(Dict(lease, "credential"), bearer, candidate.ProfileId, candidate.Generation, out credential)) return false;
+            if (candidate.Operation == OperationInterfacePoll && credential.Protocol != "v3")
+            {
+                credential.Clear(); credential = null; return false;
+            }
             assignment = candidate; return true;
         }
 
-        private static void ReportWithRetry(Dictionary<string, object> body)
+        private static bool ReportGuardAllows(Func<bool> reportAllowed)
         {
-            for (var i = 0; i < 3 && !_cancel; i++)
+            try { return reportAllowed == null || reportAllowed(); }
+            catch { return false; }
+        }
+
+        private static void ReportWithRetry(
+            Dictionary<string, object> body,
+            Func<bool> reportAllowed = null,
+            Func<bool> reportCancelled = null,
+            Func<int> reportRemainingMilliseconds = null,
+            bool boundedInterfaceReport = false)
+        {
+            // Interface results must retain the exact Stopwatch-backed fence created by their
+            // poll. If an exceptional path lacks that fence, fail closed instead of falling back
+            // to the generic fixed-timeout API behavior used by discovery and health reports.
+            if (boundedInterfaceReport
+                && (reportCancelled == null || reportRemainingMilliseconds == null)) return;
+            for (var i = 0; i < 3 && !_cancel && ReportGuardAllows(reportAllowed); i++)
             {
-                try { Client().Post("/api/snmp_report.php", body); return; }
-                catch { if (i < 2) Thread.Sleep(1000 * (i + 1)); }
+                try
+                {
+                    if (!ReportGuardAllows(reportAllowed)) return;
+                    if (boundedInterfaceReport)
+                    {
+                        if (!Client().TryPostBounded(
+                                "/api/snmp_report.php",
+                                body,
+                                reportCancelled,
+                                reportRemainingMilliseconds,
+                                out _)) return;
+                    }
+                    else
+                    {
+                        Client().Post("/api/snmp_report.php", body);
+                    }
+                    return;
+                }
+                catch
+                {
+                    if (!ReportGuardAllows(reportAllowed)) return;
+                    if (i < 2) Thread.Sleep(1000 * (i + 1));
+                }
             }
-            Log.Warn("SNMP report could not be delivered before lease release.");
+            if (ReportGuardAllows(reportAllowed))
+                Log.Warn("SNMP report could not be delivered before lease release.");
         }
 
         private static string Renew(string token, long generation)
@@ -713,12 +793,37 @@ namespace EightWest.Agent
             public void Clear(){AuthSecret="";PrivacySecret="";Community="";Username="";}
         }
 
+        /// <summary>
+        /// Owns the decrypted credential working copy immediately after assignment parsing.
+        /// Every return and exception through the scope clears secret and identity material.
+        /// </summary>
+        public sealed class ParsedCredentialScope : IDisposable
+        {
+            private Credential _credential;
+
+            public ParsedCredentialScope(Credential credential)
+            {
+                _credential = credential ?? throw new ArgumentNullException(nameof(credential));
+            }
+
+            public bool CanProceed(bool enabled, bool cancelled)
+                => _credential != null && enabled && !cancelled;
+
+            public void Dispose()
+            {
+                if (_credential == null) return;
+                _credential.Clear();
+                _credential = null;
+            }
+        }
+
         private sealed class Assignment
         {
             public long ProfileId,RunId,Generation;
             public int MaxHosts,MaxConcurrency,TimeoutMs,Retries,DeadlineSec,MaxReportDevices;
             public string LeaseToken="",Operation=OperationDiscovery;public List<string>Cidrs=new List<string>();
             public List<HealthTarget>HealthTargets=new List<HealthTarget>();
+            public InterfaceTarget InterfaceTarget;
             public static Assignment Parse(Dictionary<string, object> lease)
             {
                 if(lease==null
@@ -731,6 +836,7 @@ namespace EightWest.Agent
                     LeaseToken=Str(lease,"lease_token"),Operation=NormalizeOperation(Str(lease,"operation")),
                     Cidrs=Strings(lease.ContainsKey("cidrs")?lease["cidrs"]:null),
                     HealthTargets=ParseHealthTargets(lease.ContainsKey("targets")?lease["targets"]:null),
+                    InterfaceTarget=ParseInterfaceTarget(lease.ContainsKey("target")?lease["target"]:null),
                     MaxHosts=Math.Min(HardMaxHosts,Math.Max(1,(int)Num(limits,"max_hosts",HardMaxHosts))),
                     MaxConcurrency=Math.Min(HardMaxConcurrency,Math.Max(1,(int)Num(limits,"max_concurrency",16))),
                     TimeoutMs=Math.Min(HardMaxTimeoutMs,Math.Max(250,(int)Num(limits,"timeout_ms",1000))),
@@ -740,6 +846,7 @@ namespace EightWest.Agent
                 };
                 if(a.ProfileId<=0||a.RunId<=0||a.Generation<=0||a.LeaseToken.Length!=43||a.Operation.Length==0)return null;
                 if(a.Operation==OperationHealthPoll)return a.HealthTargets.Count>0?a:null;
+                if(a.Operation==OperationInterfacePoll)return a.InterfaceTarget!=null?a:null;
                 return ExpandCidrs(a.Cidrs,a.MaxHosts).Count>0?a:null;
             }
         }

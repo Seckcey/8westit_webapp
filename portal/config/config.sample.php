@@ -336,16 +336,21 @@ return [
     ],
 
     // --- Network SNMP discovery + monitoring (Phase 7.3 foundation) ---
-    // THREE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
-    // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+.
-    // discovery_enabled and polling_enabled are independent emergency stops. SNMPv2c is a separate
-    // explicit legacy exception: v3 authPriv remains the default.
+    // FIVE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
+    // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+; bounded
+    // interface snapshots require 1.19.0+. Discovery, health, interfaces, and availability incidents
+    // have independent emergency stops. SNMPv2c is a separate explicit legacy exception: v3 authPriv
+    // remains the default.
     // Credentials live only in the encrypted database envelope; never put a community, auth secret,
     // or privacy secret in config.php.
     'network_snmp' => [
         'discovery_enabled' => false,
         'polling_enabled'   => false,
+        // Read-only IF-MIB/IF-X-MIB snapshots for exact saved devices. No activation UI exists.
+        'interfaces_enabled'=> false,
         'allow_v2c'         => false,
+        // Server-side incident gate. Exact-device policies and alerts.enabled remain independent.
+        'alerts_enabled'    => false,
         'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
         'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
         'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment

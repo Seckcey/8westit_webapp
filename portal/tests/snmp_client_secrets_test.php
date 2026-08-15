@@ -7,7 +7,7 @@ $cleanup=static function(string$dir)use($tmpParent,$prefix):void{if($dir===''||i
 register_shutdown_function(static function()use($cleanup,$root):void{$cleanup($root);});
 if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))exit(2);$portal=dirname(__DIR__);
 foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
-    'snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_client_secrets.php']as$file)
+    'snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_client_secrets.php']as$file)
     if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))exit(2);
 $config=['network_snmp'=>['credential_master_key_b64'=>base64_encode(str_repeat('K',32))]];
 if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)exit(2);
@@ -121,6 +121,50 @@ snmp_secret_t('rendered device health separates recurring status from discovery 
 ob_start();
 render_snmp_client_page(
     ['id'=>1,'name'=>'RPM'],1,
+    ['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],
+        'devices'=>[['id'=>8,'discovery_profile_id'=>7,'sys_name'=>'Shop AP','ip_address'=>'192.168.0.51','device_status'=>'reachable']],
+        'interface_runtime_device_ids'=>[8],
+        'interface_snapshot'=>['schema_available'=>true,'devices'=>[8=>[
+            'run_status'=>'completed','observed_at'=>'2026-08-14 09:00:00','interfaces'=>[
+                ['if_index'=>1,'if_alias'=>'Uplink','if_name'=>'eth0','admin_status'=>'up','oper_status'=>'up','high_speed_mbps'=>1000,
+                    'rate_state'=>'current','in_bps'=>'125000000','out_bps'=>'10000000','is_present'=>1,'counter_observed_at'=>'2026-08-14 09:00:00'],
+                ['if_index'=>2,'if_name'=>'eth1','admin_status'=>'up','oper_status'=>'down','rate_state'=>'learning','is_present'=>1],
+                ['if_index'=>3,'if_name'=>'eth2','admin_status'=>'up','oper_status'=>'up','rate_state'=>'reset','is_present'=>1],
+                ['if_index'=>4,'if_name'=>'eth3','admin_status'=>'up','oper_status'=>'unknown','rate_state'=>'unavailable','is_present'=>1],
+                ['if_index'=>5,'if_name'=>'old-port','admin_status'=>'up','oper_status'=>'up','rate_state'=>'current','in_bps'=>'9999','out_bps'=>'9999','is_present'=>0],
+            ],
+        ]]]],
+    'csrf-token',true,null
+);
+$interfacesRendered=(string)ob_get_clean();
+snmp_secret_t('interface disclosure is nested per saved device and shows only per-interface latest state',
+    preg_match('/<article class="network-device-row"[\s\S]*<details class="network-interface-details"[\s\S]*Uplink[\s\S]*<\/article>/',$interfacesRendered)===1
+    &&str_contains($interfacesRendered,'125 Mbps')&&str_contains($interfacesRendered,'10 Mbps')
+    &&str_contains($interfacesRendered,'Learning')&&str_contains($interfacesRendered,'Reset detected')
+    &&str_contains($interfacesRendered,'Unavailable')&&str_contains($interfacesRendered,'Missing from latest snapshot')
+    &&!str_contains($interfacesRendered,'<canvas')&&!str_contains($interfacesRendered,'Total traffic'));
+ob_start();
+render_snmp_client_page(
+    ['id'=>1,'name'=>'RPM'],1,
+    ['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],
+        'devices'=>[
+            ['id'=>8,'discovery_profile_id'=>7,'sys_name'=>'Pilot AP','ip_address'=>'192.168.0.51','device_status'=>'reachable'],
+            ['id'=>9,'discovery_profile_id'=>8,'sys_name'=>'Other AP','ip_address'=>'192.168.0.52','device_status'=>'reachable'],
+        ],
+        'interface_runtime_device_ids'=>[8],
+        'interface_snapshot'=>['schema_available'=>true,'devices'=>[]]],
+    'csrf-token',true,null
+);
+$interfaceScopeRendered=(string)ob_get_clean();
+snmp_secret_t('only the exact pilot device claims it is waiting for interface collection',
+    substr_count($interfaceScopeRendered,'Waiting for the first interface check.')===1
+    &&substr_count($interfaceScopeRendered,'Interface collection is off.')===1);
+snmp_secret_t('absent interface schema is explicit instead of looking like an empty healthy snapshot',
+    str_contains($rendered,'Interface information is unavailable.')
+    &&str_contains($rendered,'protected interface database update is not installed.'));
+ob_start();
+render_snmp_client_page(
+    ['id'=>1,'name'=>'RPM'],1,
     ['credentials'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],
         'profiles'=>[['id'=>7,'name'=>'Shop AP','site_id'=>null,'credential_id'=>0,'cidrs_json'=>'["192.168.0.51/32"]','is_enabled'=>1,'collector_enabled'=>1]],
         'devices'=>[['id'=>8,'discovery_profile_id'=>7,'sys_name'=>'Shop AP','ip_address'=>'192.168.0.51','device_status'=>'reachable']],
@@ -134,6 +178,20 @@ snmp_secret_t('configured rows never claim monitoring when the runtime gate is u
     &&str_contains($runtimeOff,'<strong>Off</strong>')&&!str_contains($runtimeOff,'Monitoring enabled'));
 snmp_secret_t('plain health labels explain the multi-miss threshold',snmp_client_monitoring_label(true,true,['current_status'=>'degraded','consecutive_failures'=>1])['label']==='Missed 1 check'
     &&snmp_client_monitoring_label(true,true,['current_status'=>'unreachable','consecutive_failures'=>3])['label']==='Not responding');
+snmp_secret_t('network alert presentation distinguishes readiness policy and active lifecycle',
+    snmp_client_network_alert_label(false,false,null)['label']==='Not ready'
+    &&snmp_client_network_alert_label(true,true,null)['label']==='Off'
+    &&snmp_client_network_alert_label(true,false,['is_enabled'=>1])['label']==='Globally off'
+    &&snmp_client_network_alert_label(true,true,['is_enabled'=>1,'notifications_enabled'=>0])['label']==='On · in-app only'
+    &&snmp_client_network_alert_label(true,true,['alert_status'=>'open'])['label']==='Open critical alert'
+    &&snmp_client_network_alert_label(true,true,['alert_status'=>'acked'])['label']==='Acknowledged alert');
+snmp_secret_t('interface rate presentation keeps each fixed state distinct and never invents a value',
+    snmp_client_interface_rate_state(['is_present'=>1,'rate_state'=>'current'])['label']==='Current'
+    &&snmp_client_interface_rate_label('125000000',['is_present'=>1,'rate_state'=>'current'])==='125 Mbps'
+    &&snmp_client_interface_rate_label(null,['is_present'=>1,'rate_state'=>'learning'])==='Learning'
+    &&snmp_client_interface_rate_label('9000',['is_present'=>1,'rate_state'=>'reset'])==='Reset detected'
+    &&snmp_client_interface_rate_label('9000',['is_present'=>1,'rate_state'=>'unavailable'])==='Unavailable'
+    &&snmp_client_interface_rate_label('9000',['is_present'=>0,'rate_state'=>'current'])==='Missing');
 snmp_secret_t('retirement wins over retained green health history',snmp_client_device_monitoring_label(
     ['device_status'=>'retired'],true,true,['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 11:55:00'])['label']==='Retired');
 $statusClock=new DateTimeImmutable('2026-08-14 12:00:00',new DateTimeZone('UTC'));

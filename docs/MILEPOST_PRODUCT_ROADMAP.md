@@ -19,12 +19,19 @@ remains a bounded no-response result, not a monitoring failure. **Current accept
 `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`; next
 `expected_current_sha=252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`.**
 
-**Pending default-off release slice â€” not production:** the isolated recurring-health change set adds
-exact saved-device polling, a protected five-table health/history/rollup migration, bounded retention
-maintenance, monitoring status on the client page, and agent 1.18.0 source. The migration has not been
-applied, maintenance is not scheduled, and 1.18.0 is unsigned, unpublished, and unassigned. No SNMP gate
-is enabled by this work. Interface metrics, LLDP/topology, network alerts, traps, and broader-vendor
-acceptance remain outside this slice.
+**Pending default-off release slice — branch-ready, not production:** the isolated recurring-health change
+set adds exact saved-device polling, a protected five-table health/history/rollup migration, bounded
+retention maintenance, and monitoring status on the client page. The same branch adds a protected, directly
+tenant-owned three-table availability-alert migration, third-miss open/first-success recovery,
+acknowledgement on the existing Alerts and NOC surfaces, and optional open/recovery delivery through the
+existing alert dispatcher. The latest slice adds a protected two-table interface-snapshot migration,
+bounded `interface_poll` work, and current per-interface traffic rates fenced by Counter64, device-uptime,
+and IF-MIB counter-discontinuity evidence. Agent 1.19.0 supersedes the signed-but-unpublished and unassigned
+1.18.0 workflow artifact for the eventual combined release. None of the three migrations has been applied,
+maintenance is not scheduled, 1.19.0 is unsigned, unpublished, and unassigned, every new SNMP gate defaults
+off, and no alert policy row is created. No SNMP gate is enabled by this work, and it adds no activation UI,
+endpoint job, automation, service ticket, SNMP SET, or cron. LLDP/topology, interface history/charts, richer
+network thresholds, traps, and broader-vendor acceptance remain outside this slice.
 
 Previous revision 2026-08-13 — **The default-off Phase 7.3 SNMP foundation and the bounded 1.17.1 diagnostic
 canary are deployed; the UDM Pro attempt is classified safely as `timeout`, while every SNMP runtime feature
@@ -1007,7 +1014,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, saved-device presentation, and positive RPM access-point discovery are deployed with discovery, polling, and v2c off. The current default-off release slice adds exact-device health polling, retained uptime/reachability/response history, and agent 1.18.0 source, but it is not deployed or activated. Interfaces, LLDP/topology, network alerts, traps, and broader-vendor acceptance remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, saved-device presentation, and positive RPM access-point discovery are deployed with discovery, health polling, interface polling, and v2c off. The current default-off branch-ready release slice adds exact-device health polling, retained uptime/reachability/response history, separately tenant-owned availability incidents with acknowledgement and existing-dispatcher notifications, and latest per-interface state/current traffic rates fenced by device uptime plus IF-MIB counter-discontinuity evidence through agent 1.19.0 source. It is not deployed or activated: none of its three migrations is applied, 1.19.0 is not released, every new gate defaults off, and no alert policy row exists. LLDP/topology, interface history/charts, richer network thresholds, traps, and broader-vendor acceptance remain open. |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -1199,10 +1206,11 @@ zero-activation sentence true.
 
 ## Current priority order (authoritative)
 
-1. **Finish the default-off SNMP recurring-health release gate.** Review and merge the exact-device
-   polling foundation, apply its protected migration only after a verified backup, deploy with all SNMP
-   gates off, sign agent 1.18.0, and run one separately approved named-client canary before considering
-   alerts, interfaces, topology, or a broader rollout.
+1. **Finish the default-off SNMP health, availability-alert, and interface-snapshot release gate.** Review
+   and merge the exact-device foundations, apply all three protected migrations only after a verified
+   backup, deploy with every SNMP gate off, sign agent 1.19.0, and run one separately approved named-client
+   health canary before any separate alert-policy/notification or interface activation. If 1.18.0 is
+   separately released first, finish and verify that health canary before deploying the 1.19.0 runtime.
 2. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
    mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
    external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway

@@ -454,8 +454,8 @@ jobs:
           php portal/tests/lan_discovery_test.php
 
       # Phase 7.3 SNMP foundation: strict default-off gates, private-CIDR budgets, credential
-      # metadata and AES-GCM context binding, and durable device identity. Pure only: no config.php,
-      # database, credentials, SNMP packets, DNS, or other network access.
+      # metadata and AES-GCM context binding, durable device identity, and availability-alert lifecycle.
+      # Pure only: no config.php, database, credentials, SNMP packets, notification send, DNS, or network.
       - name: Run SNMP foundation tests (PHP, DB-free)
         shell: bash
         run: |
@@ -469,6 +469,10 @@ jobs:
           php portal/tests/snmp_health_pilot_controller_test.php
           php portal/tests/snmp_provisioning_test.php
           php portal/tests/snmp_client_secrets_test.php
+          php portal/tests/snmp_network_alerts_test.php
+          php portal/tests/snmp_interfaces_test.php
+          php tools/deploy/tests/snmp_network_alerts_verifier_test.php
+          php tools/deploy/tests/snmp_interfaces_verifier_test.php
 
       # LAN push deployment: credential envelope encryption (fail-closed on tamper/rotation), the
       # client-match guard on stored credentials, payload build/validation, and node deployability.
@@ -538,6 +542,8 @@ jobs:
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
           php tools/deploy/tests/snmp_client_secrets_migration_db_test.php
           php tools/deploy/tests/snmp_health_monitoring_migration_db_test.php
+          php tools/deploy/tests/snmp_network_alerts_migration_db_test.php
+          php tools/deploy/tests/snmp_interfaces_migration_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php
@@ -545,6 +551,8 @@ jobs:
           php portal/tests/snmp_health_monitoring_db_test.php
           php portal/tests/snmp_health_rollup_db_test.php
           php portal/tests/snmp_health_pilot_db_test.php
+          php portal/tests/snmp_network_alerts_db_test.php
+          php portal/tests/snmp_interfaces_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
@@ -636,8 +644,10 @@ jobs:
           # failure categories, exception-message suppression, deterministic precedence,
           # and truthful zero-response/deadline terminal states).
           # 514 -> 530 with the 1.18.0 exact-device health-poll contract and 64-bit wire-ID boundaries.
-          if (-not ($output -match 'ALL 530 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 530 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 530 -> 580 with the 1.19.0 bounded interface walk, discontinuity evidence, wire snapshot, credential-lifetime,
+          # hard-deadline, cancellation, and bounded-report-transport contracts.
+          if (-not ($output -match 'ALL 580 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 580 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

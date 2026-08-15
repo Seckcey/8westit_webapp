@@ -6,7 +6,7 @@ $tmp=sys_get_temp_dir().'/mp-snmp-health-controller-'.bin2hex(random_bytes(6));
 mkdir($tmp.'/portal/lib',0700,true);mkdir($tmp.'/portal/config',0700,true);mkdir($tmp.'/portal/cron',0700,true);
 $portal=dirname(__DIR__);
 foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
-    'snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php']as$file)
+    'snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php']as$file)
     copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
 copy($portal.'/cron/snmp_health_pilot.php',$tmp.'/portal/cron/snmp_health_pilot.php');
 $key=base64_encode(str_repeat('C',32));

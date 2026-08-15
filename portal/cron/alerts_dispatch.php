@@ -2,7 +2,7 @@
 /**
  * Milepost — alert delivery + offline sweep (Phase 2 Step 3).
  *
- * Two jobs, run every minute so MTTA stays low:
+ * Three jobs, run every minute so MTTA stays low:
  *   1) Offline sweep — open an 'offline' alert for any non-archived agent unseen for >= the
  *      configured window, and resolve it when the agent checks back in. (Threshold breaches are
  *      detected in real time inside metrics_snapshot.php; "offline" has no sample, so it is swept
@@ -10,9 +10,12 @@
  *   2) Drain the alert_deliveries outbox — send pending email notifications via lib/mailer.php,
  *      with exponential backoff and a per-delivery attempt cap. Detection only ENQUEUES; this is
  *      the only place mail is sent, so a slow mail server never touches the metrics hot path.
+ *   3) Drain the separate SNMP network-alert outbox when its independent exact gate is on. These
+ *      rows never inherit endpoint maintenance, reminder, dependency, automation, or ticket hooks.
  *
  * CLI-ONLY (refuses any web request) — it takes no auth and must never be reachable over HTTP.
- * Gated by config.php `alerts.enabled`: a no-op while alerting is off.
+ * Endpoint work is gated by config.php `alerts.enabled`; a disabled pass still terminalizes any
+ * pending network-alert deliveries before returning so re-enablement cannot release stale work.
  *
  * cPanel cron (every minute):
  *    * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/alerts_dispatch.php >/dev/null 2>&1
@@ -134,6 +137,102 @@ function mp_alert_dispatch_candidate(
     );
 }
 
+/** Lock, deliver, and update one SNMP network-alert outbox row under the tenant lifecycle lock. */
+function mp_network_alert_dispatch_candidate(
+    PDO $pdo,
+    int $tenantId,
+    array $candidate,
+    string $now,
+    int $maxTry,
+    string $base,
+    callable $webhookSender,
+    callable $mailSender
+): ?string {
+    $maxTry = max(1, min(1000, $maxTry));
+    return mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static function (PDO $transactionPdo) use (
+            $tenantId,$candidate,$now,$maxTry,$base,$webhookSender,$mailSender
+        ): ?string {
+            $lock = tenant_prepare(
+                $transactionPdo,
+                "SELECT d.id,d.attempts FROM network_alert_deliveries d
+                  WHERE d.id=? AND d.tenant_id=? AND d.status='pending'
+                    AND (d.next_try_at IS NULL OR d.next_try_at<=?) FOR UPDATE",
+                $tenantId
+            );
+            $lock->execute([(int)$candidate['id'],$tenantId,$now]);
+            $current=$lock->fetch();
+            if(!is_array($current))return null;
+
+            [$subject,$body]=snmp_network_alert_email_render($candidate,(string)$candidate['event'],$base);
+            $channel=(string)$candidate['channel'];$err=null;$ok=false;
+            try{
+                if($channel==='webhook'){
+                    $ok=$webhookSender((string)$candidate['target'],$subject,$body,$err);
+                }else{
+                    $to=array_values(array_filter(array_map('trim',explode(',',(string)$candidate['target'])),'strlen'));
+                    if($to===[]){
+                        $skip=tenant_prepare($transactionPdo,
+                            "UPDATE network_alert_deliveries d SET d.status='skipped',d.last_error=?
+                              WHERE d.id=? AND d.tenant_id=? AND d.status='pending'",$tenantId);
+                        $skip->execute(['no recipients',(int)$candidate['id'],$tenantId]);
+                        return'skipped';
+                    }
+                    $ok=$mailSender($to,$subject,$body,$err);
+                }
+            }catch(Throwable$e){$ok=false;$err=$e->getMessage();}
+
+            if($ok){
+                $mark=tenant_prepare($transactionPdo,
+                    "UPDATE network_alert_deliveries d
+                        SET d.status='sent',d.sent_at=?,d.attempts=LEAST(d.attempts+1,1000),d.last_error=''
+                      WHERE d.id=? AND d.tenant_id=? AND d.status='pending'",$tenantId);
+                $mark->execute([gmdate('Y-m-d H:i:s'),(int)$candidate['id'],$tenantId]);
+                return'sent';
+            }
+            $attempts=(int)$current['attempts']+1;
+            if($attempts>=$maxTry){
+                $mark=tenant_prepare($transactionPdo,
+                    "UPDATE network_alert_deliveries d
+                        SET d.status='failed',d.attempts=LEAST(d.attempts+1,1000),d.last_error=?
+                      WHERE d.id=? AND d.tenant_id=? AND d.status='pending'",$tenantId);
+                $mark->execute([mb_substr((string)$err,0,255),(int)$candidate['id'],$tenantId]);
+                return'failed';
+            }
+            $delay=min(1800,60*(2**min($attempts,5)));
+            $next=gmdate('Y-m-d H:i:s',time()+$delay);
+            $mark=tenant_prepare($transactionPdo,
+                "UPDATE network_alert_deliveries d
+                    SET d.attempts=LEAST(d.attempts+1,1000),d.last_error=?,d.next_try_at=?
+                  WHERE d.id=? AND d.tenant_id=? AND d.status='pending'",$tenantId);
+            $mark->execute([mb_substr((string)$err,0,255),$next,(int)$candidate['id'],$tenantId]);
+            return'retry';
+        }
+    );
+}
+
+/** Apply the independent SNMP-alert kill switch to already-enqueued network deliveries. */
+function mp_network_alert_dispatch_disabled_sweep(PDO $pdo, int $tenantId): int
+{
+    return mp_active_tenant_write(
+        $pdo,
+        $tenantId,
+        static function (PDO $transactionPdo) use ($tenantId): int {
+            $skip = tenant_prepare(
+                $transactionPdo,
+                "UPDATE network_alert_deliveries d
+                    SET d.status='skipped',d.last_error='Stopped because SNMP network alerts are disabled'
+                  WHERE d.tenant_id=? AND d.status='pending'",
+                $tenantId
+            );
+            $skip->execute([$tenantId]);
+            return $skip->rowCount();
+        }
+    );
+}
+
 if (defined('MP_ALERTS_DISPATCH_SEAM_ONLY') && MP_ALERTS_DISPATCH_SEAM_ONLY === true) return;
 
 require_once __DIR__ . '/../lib/alerts.php';
@@ -142,10 +241,14 @@ require_once __DIR__ . '/../lib/webhook.php';
 require_once __DIR__ . '/../lib/alert_reminders.php';   // pure reminder decisions (DEFAULT OFF)
 require_once __DIR__ . '/../lib/baseline.php';          // pure baseline statistics (Phase 2.3)
 require_once __DIR__ . '/../lib/baseline_alerts.php';   // pure baseline-alert decisions (DEFAULT OFF)
+require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
-if (!alerts_enabled()) { $line('alerts disabled — nothing to do.'); exit(0); }
+$alertsOn = alerts_enabled();
+if (!$alertsOn) {
+    $line('alerts disabled — endpoint work skipped; network outbox cleanup only.');
+}
 
 try {
     $pdo = db();
@@ -166,8 +269,22 @@ $nowTs = strtotime($now . ' UTC');
       reminder/baseline config) stays GLOBAL config; only recipients are per-tenant (resolved at
       enqueue time from the alert's lineage tenant — see mp_alert_recipients). ─────────────────── */
 try {
-$tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $a, $nowTs, $line): void {
+$tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $a, $nowTs, $line, $alertsOn): void {
 $tenantFailures = 0;
+$networkSchemaAvailable = snmp_network_alerts_schema_available($pdo);
+$networkAlertsOn = $networkSchemaAvailable && snmp_network_alerts_enabled();
+
+/* Apply the independent SNMP kill switch before endpoint work. A failure in the endpoint engine
+   must never leave disabled network deliveries eligible for a later send. */
+if ($networkSchemaAvailable && !$networkAlertsOn) {
+    $networkSkipped = mp_network_alert_dispatch_disabled_sweep($pdo, tenant_require());
+    $line("network outbox: disabled skipped={$networkSkipped}");
+}
+
+if (!$alertsOn) {
+    if (!$networkSchemaAvailable) $line('disabled cleanup: network schema unavailable');
+    return;
+}
 
 /* ── 1) Offline sweep. ───────────────────────────────────────────────────────────────────────── */
 try {
@@ -354,6 +471,47 @@ foreach ($rows as $candidate) {
 }
 $line("outbox: sent={$sent} retry={$retry} failed={$failed} held={$held} (scanned=" . count($rows) . ')');
 
+/* ── 2b) Drain the separate SNMP network-device delivery outbox. No agent maintenance,
+          dependency, automation, or service-ticket semantics are inherited here. ──────────── */
+if ($networkAlertsOn) {
+    $networkSel=tenant_prepare($pdo,
+        "SELECT d.id,d.network_alert_id,d.event,d.channel,d.target,d.attempts,
+                na.device_id,na.severity,na.message,na.opened_at,na.resolved_at,
+                nd.sys_name,nd.vendor,nd.model,c.name AS client_name,s.name AS site_name,
+                (SELECT nda.ip_address FROM network_device_addresses nda
+                  WHERE nda.tenant_id=d.tenant_id AND nda.device_id=na.device_id
+                  ORDER BY nda.is_primary DESC,nda.id LIMIT 1) AS ip_address
+           FROM network_alert_deliveries d
+           JOIN network_alerts na
+             ON na.tenant_id=d.tenant_id AND na.id=d.network_alert_id
+           JOIN network_devices nd
+             ON nd.tenant_id=d.tenant_id AND nd.id=na.device_id
+           JOIN clients c ON c.tenant_id=d.tenant_id AND c.id=nd.client_id
+           LEFT JOIN sites s ON s.id=nd.site_id AND s.client_id=c.id
+          WHERE d.tenant_id=? AND na.tenant_id=? AND nd.tenant_id=? AND c.tenant_id=?
+            AND d.status='pending' AND (d.next_try_at IS NULL OR d.next_try_at<=?)
+          ORDER BY d.id LIMIT 100",tenant_require());
+    $networkSel->execute([tenant_require(),tenant_require(),tenant_require(),tenant_require(),$now]);
+    $networkRows=$networkSel->fetchAll();
+    $networkSent=0;$networkFailed=0;$networkRetry=0;$networkSkipped=0;
+    foreach($networkRows as$networkCandidate){
+        $outcome=mp_network_alert_dispatch_candidate(
+            $pdo,tenant_require(),$networkCandidate,$now,$maxTry,$base,
+            static function(string$target,string$subject,string$body,?string&$err):bool{
+                return webhook_send($target,$subject,$body,$err);
+            },
+            static function(array$to,string$subject,string$body,?string&$err):bool{
+                return mailer_send($to,$subject,$body,$err);
+            }
+        );
+        if($outcome==='sent')$networkSent++;
+        elseif($outcome==='failed')$networkFailed++;
+        elseif($outcome==='retry')$networkRetry++;
+        elseif($outcome==='skipped')$networkSkipped++;
+    }
+    $line("network outbox: sent={$networkSent} retry={$networkRetry} failed={$networkFailed} skipped={$networkSkipped} (scanned=".count($networkRows).')');
+}
+
 if ($tenantFailures > 0) {
     throw new RuntimeException('tenant work failed');
 }
@@ -397,4 +555,27 @@ function alert_email_render(array $r, string $event, string $base): array
     $lines[] = '';
     $lines[] = '— Milepost, an 8 West IT product';
     return [$subject, implode("\n", $lines)];
+}
+
+/** Build a secret-free notification for one SNMP network-device incident. */
+function snmp_network_alert_email_render(array$r,string$event,string$base):array
+{
+    $device=trim((string)($r['sys_name']??''));
+    if($device==='')$device=trim((string)($r['vendor']??'').' '.(string)($r['model']??''));
+    if($device==='')$device='network-device#'.(int)($r['device_id']??0);
+    $tag=$event==='resolve'?'RESOLVED':'CRITICAL';
+    $verb=$event==='resolve'?'resolved after a successful check':'opened';
+    $subject="[Milepost {$tag}] {$device} — ".(string)($r['message']??'SNMP device unavailable');
+    $lines=["A Milepost network availability alert was {$verb}.",'',
+        'Device:    '.$device,
+        'Client:    '.(string)($r['client_name']??''),
+        'Site:      '.((string)($r['site_name']??'')!==''?(string)$r['site_name']:'(no site)'),
+        'IP:        '.((string)($r['ip_address']??'')!==''?(string)$r['ip_address']:'Not reported'),
+        'Severity:  CRITICAL',
+        'Condition: '.(string)($r['message']??''),
+        'Opened:    '.(string)($r['opened_at']??'').' UTC'];
+    if($event==='resolve'&&!empty($r['resolved_at']))$lines[]='Resolved:  '.(string)$r['resolved_at'].' UTC';
+    if($base!==''){$lines[]='';$lines[]='Open in Milepost: '.$base.'/alerts.php';}
+    $lines[]='';$lines[]='— Milepost, an 8 West IT product';
+    return[$subject,implode("\n",$lines)];
 }

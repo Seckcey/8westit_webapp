@@ -50,16 +50,18 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 20 rows, one planned zero-support row, exactly 10 recorded minimums', () => {
+test('the registry is the closed universe: 21 rows, one planned zero-support row, exactly 11 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
-  // Phase 7.3 adds snmp_collector (19 -> 20); agent 1.17.0 now records its real minimum.
-  assert.equal(rows.length, 20, `registry must hold exactly 20 capability rows (found ${rows.length})`);
+  // Phase 7.3 adds snmp_collector (19 -> 20) and the separate interface-polling capability (20 -> 21).
+  assert.equal(rows.length, 21, `registry must hold exactly 21 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
     'the shipped SNMP collector records the exact 1.17.0 minimum');
+  assert.match(LIB, /'snmp_interface_polling'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.19\.0'/,
+    'the bounded interface snapshot operation records the exact 1.19.0 minimum');
   assert.match(LIB, /'sensor_rw_canary' => \['label' => '[^']*\(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => '1\.12\.0'\]/,
     'the 6.1b canary row records its 1.12.0 minimum (moved null -> 1.12.0 DELIBERATELY in the b2 PR)');
   // 6.1c: the governed-isolation capability ships in the registry (count moved 13 -> 14 in i1);
@@ -68,7 +70,7 @@ test('the registry is the closed universe: 20 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 10, `exactly the ten code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 11, `exactly the eleven code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
     'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
   assert.match(LIB, /'lan_scan'\s+=> \[[^\n]*'min_version' => '1\.7\.0'/,
@@ -145,15 +147,15 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'the heartbeat body must carry the advertised set');
   for (const key of ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream',
     'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'action_patch_install', 'action_patch_reboot',
-    'winget_scan', 'action_winget_install', 'lan_scan', 'snmp_collector',
+    'winget_scan', 'action_winget_install', 'lan_scan', 'snmp_collector', 'snmp_interface_polling',
     'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate']) {
     assert.match(WORKER, new RegExp(`"${key}"`), `Windows advertised set missing "${key}"`);
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.18\.0<\/Version>/, 'the capability-advertising build is 1.18.0 with bounded SNMP health polling');
+  assert.match(CSPROJ, /<Version>1\.19\.0<\/Version>/, 'the capability-advertising build is 1.19.0 with bounded SNMP interface polling');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 19/, 'the harness must pin the 19-key set (the prior 18 plus SNMP)');
+  assert.match(HARNESS, /caps\.Length == 20/, 'the harness must pin the 20-key set (the prior 19 plus interface polling)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

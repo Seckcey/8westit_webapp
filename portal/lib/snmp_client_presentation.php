@@ -54,13 +54,142 @@ function snmp_client_profile_monitoring_on(bool$runtimeReady,array$profile):bool
     return$runtimeReady&&(int)($profile['is_enabled']??0)===1&&(int)($profile['collector_enabled']??0)===1;
 }
 
+/** @return array{label:string,class:string} */
+function snmp_client_network_alert_label(bool$schemaReady,bool$runtimeOn,?array$state):array
+{
+    if(!$schemaReady)return['label'=>'Not ready','class'=>'network-status-warn'];
+    $status=(string)($state['alert_status']??'');
+    if($status==='open')return['label'=>'Open critical alert','class'=>'network-status-bad'];
+    if($status==='acked')return['label'=>'Acknowledged alert','class'=>'network-status-warn'];
+    if((int)($state['is_enabled']??0)!==1)return['label'=>'Off','class'=>'network-status-muted'];
+    if(!$runtimeOn)return['label'=>'Globally off','class'=>'network-status-muted'];
+    return(int)($state['notifications_enabled']??0)===1
+        ?['label'=>'On · notifications on','class'=>'network-status-ok']
+        :['label'=>'On · in-app only','class'=>'network-status-ok'];
+}
+
+/** @return array{label:string,class:string} */
+function snmp_client_interface_rate_state(array$interface):array
+{
+    if((int)($interface['is_present']??1)!==1)
+        return['label'=>'Missing','class'=>'network-status-warn'];
+    return match((string)($interface['rate_state']??'')){
+        'current'=>['label'=>'Current','class'=>'network-status-ok'],
+        'learning'=>['label'=>'Learning','class'=>'network-status-muted'],
+        'reset'=>['label'=>'Reset detected','class'=>'network-status-warn'],
+        default=>['label'=>'Unavailable','class'=>'network-status-muted'],
+    };
+}
+
+function snmp_client_interface_rate_label($bps,array$interface):string
+{
+    $state=snmp_client_interface_rate_state($interface)['label'];
+    if($state!=='Current')return$state;
+    if(!is_int($bps)&&!is_float($bps)&&!(is_string($bps)&&is_numeric($bps)))return'Unavailable';
+    $rate=(float)$bps;if(!is_finite($rate)||$rate<0)return'Unavailable';
+    $units=['bps','Kbps','Mbps','Gbps','Tbps'];$unit=0;
+    while($rate>=1000&&$unit<count($units)-1){$rate/=1000;$unit++;}
+    $precision=$rate>=100?0:($rate>=10?1:2);
+    $formatted=number_format($rate,$precision,'.','');
+    if($precision>0)$formatted=rtrim(rtrim($formatted,'0'),'.');
+    return$formatted.' '.$units[$unit];
+}
+
+function snmp_client_interface_name(array$interface):string
+{
+    foreach(['if_alias','if_name','if_descr']as$key){$value=trim((string)($interface[$key]??''));if($value!=='')return$value;}
+    return'Interface '.max(0,(int)($interface['if_index']??0));
+}
+
+function snmp_client_interface_detail(array$interface):string
+{
+    $primary=snmp_client_interface_name($interface);$parts=[];
+    foreach(['if_name','if_descr']as$key){$value=trim((string)($interface[$key]??''));if($value!==''&&$value!==$primary&&!in_array($value,$parts,true))$parts[]=$value;}
+    return implode(' · ',$parts);
+}
+
+/** @return array{label:string,class:string} */
+function snmp_client_interface_link_state(array$interface):array
+{
+    if((int)($interface['is_present']??1)!==1)
+        return['label'=>'Missing from latest snapshot','class'=>'network-status-warn'];
+    $admin=(string)($interface['admin_status']??'unknown');$oper=(string)($interface['oper_status']??'unknown');
+    if($admin==='down')return['label'=>'Disabled','class'=>'network-status-muted'];
+    return match($oper){
+        'up'=>['label'=>'Up','class'=>'network-status-ok'],
+        'down','lower_layer_down'=>['label'=>'Down','class'=>'network-status-bad'],
+        'testing'=>['label'=>'Testing','class'=>'network-status-warn'],
+        'dormant'=>['label'=>'Dormant','class'=>'network-status-warn'],
+        'not_present'=>['label'=>'Not present','class'=>'network-status-warn'],
+        default=>['label'=>'Unknown','class'=>'network-status-muted'],
+    };
+}
+
+function snmp_client_interface_speed_label($mbps):string
+{
+    if(filter_var($mbps,FILTER_VALIDATE_INT)===false||(int)$mbps<=0)return'Not reported';
+    $speed=(int)$mbps;
+    if($speed<1000)return$speed.' Mbps';
+    $precision=$speed%1000===0?0:1;$formatted=number_format($speed/1000,$precision,'.','');
+    if($precision>0)$formatted=rtrim(rtrim($formatted,'0'),'.');
+    return$formatted.' Gbps';
+}
+
+/** Render only the latest saved per-interface state for one exact saved device. */
+function render_snmp_client_interfaces(?array$snapshot,bool$schemaReady,bool$runtimeOn,bool$retired):void
+{
+    $interfaces=is_array($snapshot['interfaces']??null)?$snapshot['interfaces']:[];
+    ?>
+    <details class="network-interface-details">
+      <summary><span>Interface details</span><small><?= !$schemaReady?'Unavailable':($runtimeOn&&!$retired?'Latest saved snapshot':'Collection off') ?></small></summary>
+      <div class="network-interface-body">
+      <?php if(!$schemaReady):?>
+        <div class="alert">Interface information is unavailable. The protected interface database update is not installed.</div>
+      <?php elseif($snapshot===null):?>
+        <div class="mp-empty">No interface snapshot has been saved for this device.<?= $runtimeOn&&!$retired?' Waiting for the first interface check.':' Interface collection is off.' ?></div>
+      <?php else:
+        $runStatus=(string)($snapshot['run_status']??'');
+        $observedAt=$runStatus==='completed'?trim((string)($snapshot['observed_at']??'')):'';
+        $attemptAt=$runStatus!=='completed'?trim((string)($snapshot['finished_at']??'')):'';?>
+        <?php if($retired):?><p class="muted small">This device is retired. The latest retained interface state is read-only history.</p>
+        <?php elseif(!$runtimeOn):?><p class="muted small">Interface collection is off. These are the latest saved values, not live traffic.</p><?php endif;?>
+        <?php if($runStatus==='running'):?><div class="alert">The latest interface check is in progress. Retained per-interface values may be older.</div>
+        <?php elseif(in_array($runStatus,['failed','cancelled'],true)):?><div class="alert">The latest interface check did not complete. Retained per-interface values may be older.</div><?php endif;?>
+        <?php if($observedAt!==''):?><p class="muted small">Snapshot observed <time datetime="<?= e($observedAt) ?>Z"><?= e(time_ago($observedAt)) ?></time>.</p><?php endif;?>
+        <?php if($attemptAt!==''):?><p class="muted small">Latest interface attempt finished <time datetime="<?= e($attemptAt) ?>Z"><?= e(time_ago($attemptAt)) ?></time>.</p><?php endif;?>
+        <?php if($interfaces):?>
+          <table class="grid network-responsive-table network-interface-table"><thead><tr><th>Interface</th><th>Link state</th><th>Link speed</th><th>Inbound rate</th><th>Outbound rate</th><th>Rate state</th><th>Last sampled</th></tr></thead><tbody>
+          <?php foreach($interfaces as$interface):$link=snmp_client_interface_link_state($interface);$rate=snmp_client_interface_rate_state($interface);$detail=snmp_client_interface_detail($interface);$sampled=trim((string)($interface['counter_observed_at']??$interface['last_seen_at']??$interface['updated_at']??''));?>
+            <tr>
+              <td data-label="Interface"><strong><?= e(snmp_client_interface_name($interface)) ?></strong><?php if($detail!==''):?><br><span class="muted small"><?= e($detail) ?></span><?php endif;?><br><span class="muted small">Index <?= max(0,(int)($interface['if_index']??0)) ?></span></td>
+              <td data-label="Link state" class="<?= e($link['class']) ?>"><?= e($link['label']) ?></td>
+              <td data-label="Link speed"><?= e(snmp_client_interface_speed_label($interface['high_speed_mbps']??null)) ?></td>
+              <td data-label="Inbound rate"><?= e(snmp_client_interface_rate_label($interface['in_bps']??null,$interface)) ?></td>
+              <td data-label="Outbound rate"><?= e(snmp_client_interface_rate_label($interface['out_bps']??null,$interface)) ?></td>
+              <td data-label="Rate state" class="<?= e($rate['class']) ?>"><?= e($rate['label']) ?></td>
+              <td data-label="Last sampled"><?php if($sampled!==''):?><time datetime="<?= e($sampled) ?>Z"><?= e(time_ago($sampled)) ?></time><?php else:?>Not yet<?php endif;?></td>
+            </tr>
+          <?php endforeach;?></tbody></table>
+        <?php else:?><div class="mp-empty">No retained per-interface values are available.</div><?php endif;?>
+      <?php endif;?>
+      </div>
+    </details>
+    <?php
+}
+
 /** @param array<string,mixed> $device */
-function render_snmp_client_device(array$device,?array$healthState,bool$pollingOn,bool$profileOn):void
+function render_snmp_client_device(
+    array$device,?array$healthState,bool$pollingOn,bool$profileOn,
+    bool$alertSchemaReady=true,bool$alertRuntimeOn=false,?array$alertState=null,string$csrf='',
+    bool$interfaceSchemaReady=false,bool$interfaceRuntimeOn=false,?array$interfaceSnapshot=null
+):void
 {
     $monitoring=snmp_client_device_monitoring_label($device,$pollingOn,$profileOn,$healthState);
+    $alerting=snmp_client_network_alert_label($alertSchemaReady,$alertRuntimeOn,$alertState);
     $ip=trim((string)($device['ip_address']??''));
+    $deviceId=(int)($device['id']??0);
     ?>
-    <article class="network-device-row">
+    <article class="network-device-row" id="network-device-<?= $deviceId ?>">
       <div class="network-device-main">
         <span class="network-device-dot<?= $monitoring['online']?' is-online':($monitoring['class']==='network-status-bad'?' is-offline':'') ?>" aria-hidden="true"></span>
         <div><strong><?= e(snmp_client_device_name($device)) ?></strong><span><?= e(snmp_client_device_description($device)) ?></span></div>
@@ -69,11 +198,21 @@ function render_snmp_client_device(array$device,?array$healthState,bool$pollingO
         <div><dt>IP address</dt><dd><?= e($ip!==''?$ip:'Not reported') ?></dd></div>
         <div><dt>Site</dt><dd><?= e((string)($device['site_name']??'All client sites')) ?></dd></div>
         <div><dt>Monitoring</dt><dd class="<?= e($monitoring['class']) ?>"><?= e($monitoring['label']) ?></dd></div>
+        <div><dt>Availability alert</dt><dd class="<?= e($alerting['class']) ?>"><?php if(!empty($alertState['alert_id'])):?><a href="alerts.php"><?= e($alerting['label']) ?></a><?php else:?><?= e($alerting['label']) ?><?php endif;?></dd></div>
         <div><dt>Last monitoring check</dt><dd><?php if(!empty($healthState['last_attempt_at'])):?><time datetime="<?= e((string)$healthState['last_attempt_at']) ?>Z"><?= e(time_ago((string)$healthState['last_attempt_at'])) ?></time><?php else:?>Not yet<?php endif;?></dd></div>
         <div><dt>Last found by scan</dt><dd><?php if(!empty($device['last_seen_at'])):?><time datetime="<?= e((string)$device['last_seen_at']) ?>Z"><?= e(time_ago((string)$device['last_seen_at'])) ?></time><?php else:?>Not yet<?php endif;?></dd></div>
         <div><dt>Last known uptime</dt><dd><?= e(snmp_client_uptime_label($healthState['sys_uptime_ticks']??null)) ?></dd></div>
         <div><dt>Last response time</dt><dd><?= isset($healthState['response_ms'])&&$healthState['response_ms']!==null?e((string)(int)$healthState['response_ms']).' ms':'Not reported' ?></dd></div>
       </dl>
+      <?php render_snmp_client_interfaces($interfaceSnapshot,$interfaceSchemaReady,$interfaceRuntimeOn,($device['device_status']??'')==='retired');?>
+      <?php if(($device['device_status']??'')!=='retired'&&$csrf!==''):?>
+        <form method="post" class="network-device-actions" onsubmit="return confirm('Retire this saved network device? Future monitoring and alerts stay off, and history is retained.');">
+          <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+          <input type="hidden" name="action" value="retire_device">
+          <input type="hidden" name="device_id" value="<?= $deviceId ?>">
+          <button type="submit" class="btn-sm btn-danger">Retire saved device</button>
+        </form>
+      <?php endif;?>
     </article>
     <?php
 }
@@ -93,6 +232,14 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     $receipts=is_array($data['receipts']??null)?$data['receipts']:[];
     $devices=is_array($data['devices']??null)?$data['devices']:[];
     $healthStates=is_array($data['health_states']??null)?$data['health_states']:[];
+    $networkAlertStates=is_array($data['network_alert_states']??null)?$data['network_alert_states']:[];
+    $networkAlertSchemaReady=($data['network_alert_schema_ready']??false)===true;
+    $networkAlertRuntimeOn=($data['network_alert_runtime_on']??false)===true;
+    $interfaceSnapshot=is_array($data['interface_snapshot']??null)?$data['interface_snapshot']:['schema_available'=>false,'devices'=>[]];
+    $interfaceSchemaReady=($interfaceSnapshot['schema_available']??false)===true;
+    $interfaceDeviceSnapshots=is_array($interfaceSnapshot['devices']??null)?$interfaceSnapshot['devices']:[];
+    $interfaceRuntimeDeviceIds=is_array($data['interface_runtime_device_ids']??null)
+        ?array_fill_keys(array_map('intval',$data['interface_runtime_device_ids']),true):[];
     $monitoringReady=($data['monitoring_ready']??false)===true;
     $activeProfiles=[];foreach($profiles as$p)if(snmp_client_profile_monitoring_on($monitoringReady,$p))$activeProfiles[(int)$p['id']]=true;
     $activeChecks=count($activeProfiles);
@@ -113,10 +260,10 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     </div>
 
     <section class="card network-devices-card" aria-labelledby="network-devices-title">
-      <div class="card-head"><div><h3 id="network-devices-title">Saved network devices</h3><p class="muted small">A saved device is not automatically monitored. “Last found by scan” and “Last monitoring check” are separate.</p></div></div>
+      <div class="card-head"><div><h3 id="network-devices-title">Saved network devices</h3><p class="muted small">A saved device is not automatically monitored. “Last found by scan” and “Last monitoring check” are separate. Availability alerts are independently default-off and require an approved exact-device policy.</p></div></div>
       <?php if(!$healthSchemaReady):?><div class="alert">Monitoring history is not ready yet. An administrator must finish the protected database update first.</div><?php endif;?>
       <?php if($devices):?>
-        <div class="network-device-list"><?php foreach($devices as$device){$profileId=(int)($device['discovery_profile_id']??0);$deviceId=(int)($device['id']??0);render_snmp_client_device($device,$healthStates[$deviceId]??null,$monitoringReady,isset($activeProfiles[$profileId]));}?></div>
+        <div class="network-device-list"><?php foreach($devices as$device){$profileId=(int)($device['discovery_profile_id']??0);$deviceId=(int)($device['id']??0);render_snmp_client_device($device,$healthStates[$deviceId]??null,$monitoringReady,isset($activeProfiles[$profileId]),$networkAlertSchemaReady,$networkAlertRuntimeOn,$networkAlertStates[$deviceId]??null,$csrf,$interfaceSchemaReady,isset($interfaceRuntimeDeviceIds[$deviceId]),$interfaceDeviceSnapshots[$deviceId]??null);}?></div>
       <?php else:?>
         <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128268;</span>No network devices have been saved yet.<br><span class="small">A successful connection test confirms the login. A separately approved network scan saves the device here.</span></div>
       <?php endif;?>

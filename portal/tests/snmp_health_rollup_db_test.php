@@ -66,6 +66,7 @@ try{
     foreach([
         __DIR__.'/../db/migrations/2026-08-13_phase7_3_snmp_foundation.sql',
         __DIR__.'/../db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
+        __DIR__.'/../db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql',
     ]as$path){$sql=file_get_contents($path);if(!is_string($sql))throw new RuntimeException('migration unavailable');
         foreach(snmp_rollup_db_split($sql,'SET NAMES utf8mb4;')as$statement)$pdo->exec($statement);}
 
@@ -119,8 +120,29 @@ try{
     $running=$pdo->prepare("INSERT INTO network_poll_runs
       (tenant_id,profile_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
       VALUES(1,100,101,?,'running',?,?)");
-    $running->execute([8999,$past,$past]);$staleRun=(int)$pdo->lastInsertId();
+    $running->execute([8999,'2099-01-01 00:00:00','2099-01-01 00:01:00']);$staleRun=(int)$pdo->lastInsertId();
     $running->execute([9000,$past,$past]);$currentRun=(int)$pdo->lastInsertId();
+
+    /* A stranded interface generation uses a future started_at to prove both captured-batch rate
+       invalidation and clock-safe terminalization through the real maintenance entrypoint. */
+    $completedInterface=$pdo->prepare("INSERT INTO network_interface_runs
+      (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,failure_code,
+       interface_count,sys_uptime_ticks,report_hash,scheduled_at,started_at,observed_at,finished_at)
+      VALUES(1,100,1000,101,8998,'completed','',1,9000,REPEAT('c',64),?,?,?,?)");
+    $completedInterface->execute([$past,$past,$past,$past]);$completedInterfaceId=(int)$pdo->lastInsertId();
+    $interfaceRow=$pdo->prepare("INSERT INTO network_interfaces
+      (tenant_id,device_id,if_index,last_interface_run_id,if_name,if_descr,if_alias,if_type,
+       admin_status,oper_status,high_speed_mbps,mac_address,in_octets,out_octets,
+       counter_discontinuity_ticks,sys_uptime_ticks,
+       counter_observed_at,rate_state,in_bps,out_bps,is_present,missing_since,last_seen_at,updated_at)
+      VALUES(1,1000,1,?,'Ethernet1','Uplink','WAN',6,'up','up',1000,'001122aabbcc',
+       1000,2000,500,9000,?,'current',12.0000,34.0000,1,NULL,?,?)");
+    $interfaceRow->execute([$completedInterfaceId,$past,$past,$past]);
+    $futureInterfaceScheduled='2099-01-01 00:00:00';$futureInterfaceStarted='2099-01-01 00:01:00';
+    $staleInterface=$pdo->prepare("INSERT INTO network_interface_runs
+      (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+      VALUES(1,100,1000,101,8999,'running',?,?)");
+    $staleInterface->execute([$futureInterfaceScheduled,$futureInterfaceStarted]);$staleInterfaceRun=(int)$pdo->lastInsertId();
 
     $generation=7200;
     $addSample=static function(int$tenantId,int$profileId,int$agentId,int$deviceId,int$observed,int$value)
@@ -197,7 +219,18 @@ try{
         &&snmp_rollup_db_scalar($pdo,'SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND id=?',[$protectedRun])==='1');
     snmp_rollup_db_t('stale cancellation closes only the obsolete generation',
         snmp_rollup_db_scalar($pdo,'SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id=?',[$staleRun])==='cancelled'
+        &&snmp_rollup_db_scalar($pdo,'SELECT finished_at>=started_at FROM network_poll_runs WHERE tenant_id=1 AND id=?',[$staleRun])==='1'
         &&snmp_rollup_db_scalar($pdo,'SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id=?',[$currentRun])==='running');
+    $staleInterfaceState=$pdo->prepare('SELECT run_status,started_at,finished_at FROM network_interface_runs WHERE tenant_id=1 AND id=?');
+    $staleInterfaceState->execute([$staleInterfaceRun]);$staleInterfaceResult=$staleInterfaceState->fetch();
+    $quietInterface=$pdo->query("SELECT rate_state,in_bps,out_bps FROM network_interfaces
+      WHERE tenant_id=1 AND device_id=1000 AND if_index=1")->fetch();
+    snmp_rollup_db_t('real cron atomically closes the captured stale interface batch and invalidates retained rates',
+        str_contains($invoke1['out'],'interface_stale_closed=1')
+        &&$staleInterfaceResult['run_status']==='cancelled'
+        &&$staleInterfaceResult['finished_at']>=$staleInterfaceResult['started_at']
+        &&$quietInterface['rate_state']==='unavailable'
+        &&$quietInterface['in_bps']===null&&$quietInterface['out_bps']===null);
 
     $invoke2=snmp_rollup_db_run_cron($cron);snmp_rollup_db_t('second real cron invocation succeeds',$invoke2['exit']===0);
     snmp_rollup_db_t('an empty-hour gap does not stall the next complete raw hour',

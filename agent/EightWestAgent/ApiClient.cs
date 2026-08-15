@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
@@ -26,33 +27,103 @@ namespace EightWest.Agent
         public Dictionary<string, object> Post(string path, object body, bool auth = true)
             => Send("POST", path, body, auth);
 
+        /// <summary>
+        /// Dedicated bounded POST used by the SNMP interface snapshot path. The generic API
+        /// methods intentionally retain their existing fixed-timeout behavior. Here the complete
+        /// serialization, request-stream write, and response read run behind the caller's live
+        /// cancellation/deadline fence; closing that fence aborts the in-flight request.
+        /// </summary>
+        public bool TryPostBounded(
+            string path,
+            object body,
+            Func<bool> cancelled,
+            Func<int> remainingMilliseconds,
+            out Dictionary<string, object> response)
+        {
+            response = null;
+            if (!TryReadBudget(cancelled, remainingMilliseconds, out var remaining)) return false;
+
+            var request = CreateRequest("POST", path, true, Math.Min(30000, remaining), true);
+            if (!TryReadBudget(cancelled, remainingMilliseconds, out remaining))
+            {
+                AbortQuiet(request);
+                return false;
+            }
+            request.Timeout = Math.Max(1, Math.Min(request.Timeout, remaining));
+            request.ReadWriteTimeout = Math.Max(1, Math.Min(request.ReadWriteTimeout, remaining));
+
+            return TryRunBoundedOperation(
+                cancelled,
+                remainingMilliseconds,
+                () => SendPrepared(request, body, cancelled, remainingMilliseconds),
+                () => AbortQuiet(request),
+                out response);
+        }
+
         public Dictionary<string, object> Get(string path, bool auth = true)
             => Send("GET", path, null, auth);
 
         private Dictionary<string, object> Send(string method, string path, object body, bool auth)
         {
+            var request = CreateRequest(method, path, auth, 30000, false);
+            return SendPrepared(request, body);
+        }
+
+        private HttpWebRequest CreateRequest(
+            string method,
+            string path,
+            bool auth,
+            int timeoutMilliseconds,
+            bool boundStreamTimeout)
+        {
             var url = _baseUrl + path;
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
-            req.Timeout = 30000;
+            req.Timeout = Math.Max(1, timeoutMilliseconds);
+            if (boundStreamTimeout) req.ReadWriteTimeout = Math.Max(1, timeoutMilliseconds);
             req.UserAgent = "EightWestAgent/" + Worker.Version;
             req.Accept = "application/json";
             if (auth && !string.IsNullOrEmpty(_token))
                 req.Headers["Authorization"] = "Bearer " + _token;
+            return req;
+        }
 
+        private Dictionary<string, object> SendPrepared(
+            HttpWebRequest req,
+            object body,
+            Func<bool> cancelled = null,
+            Func<int> remainingMilliseconds = null)
+        {
+            RequireBudget(cancelled, remainingMilliseconds);
             if (body != null)
             {
                 req.ContentType = "application/json";
-                var data = Encoding.UTF8.GetBytes(_json.Serialize(body));
+                var serialized = _json.Serialize(body);
+                RequireBudget(cancelled, remainingMilliseconds);
+                var data = Encoding.UTF8.GetBytes(serialized);
+                RequireBudget(cancelled, remainingMilliseconds);
                 req.ContentLength = data.Length;
-                using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+                using (var s = req.GetRequestStream())
+                {
+                    RequireBudget(cancelled, remainingMilliseconds);
+                    s.Write(data, 0, data.Length);
+                    RequireBudget(cancelled, remainingMilliseconds);
+                }
             }
 
             try
             {
+                RequireBudget(cancelled, remainingMilliseconds);
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var sr = new StreamReader(resp.GetResponseStream()))
-                    return Parse(sr.ReadToEnd());
+                {
+                    RequireBudget(cancelled, remainingMilliseconds);
+                    var raw = sr.ReadToEnd();
+                    RequireBudget(cancelled, remainingMilliseconds);
+                    var parsed = Parse(raw);
+                    RequireBudget(cancelled, remainingMilliseconds);
+                    return parsed;
+                }
             }
             catch (WebException ex)
             {
@@ -61,12 +132,104 @@ namespace EightWest.Agent
                 {
                     using (var sr = new StreamReader(resp.GetResponseStream()))
                     {
+                        RequireBudget(cancelled, remainingMilliseconds);
                         var msg = sr.ReadToEnd();
+                        RequireBudget(cancelled, remainingMilliseconds);
                         throw new ApiException((int)resp.StatusCode, msg);
                     }
                 }
                 throw new ApiException(0, ex.Message);
             }
+        }
+
+        private static void RequireBudget(
+            Func<bool> cancelled,
+            Func<int> remainingMilliseconds)
+        {
+            // Null/null is the intentionally unchanged generic API path. A bounded caller must
+            // provide both callbacks, and every stage fails closed when either callback refuses.
+            if (cancelled == null && remainingMilliseconds == null) return;
+            if (!TryReadBudget(cancelled, remainingMilliseconds, out _))
+                throw new OperationCanceledException("bounded API request fence closed");
+        }
+
+        /// <summary>
+        /// Deterministic bounded-operation seam shared by the production interface POST and the
+        /// pure harness. The operation is never started behind a closed fence. Once started, the
+        /// abort callback is invoked when cancellation or deadline becomes observable, and no
+        /// result escapes unless the fence is still open after the operation completes.
+        /// </summary>
+        public static bool TryRunBoundedOperation(
+            Func<bool> cancelled,
+            Func<int> remainingMilliseconds,
+            Func<Dictionary<string, object>> operation,
+            Action abort,
+            out Dictionary<string, object> response)
+        {
+            response = null;
+            if (operation == null || abort == null
+                || !TryReadBudget(cancelled, remainingMilliseconds, out var remaining)) return false;
+
+            var task = Task.Run(() =>
+            {
+                if (!TryReadBudget(cancelled, remainingMilliseconds, out _))
+                    throw new OperationCanceledException("bounded API request fence closed");
+                return operation();
+            });
+            var waits = new Task[] { task };
+            while (true)
+            {
+                if (!TryReadBudget(cancelled, remainingMilliseconds, out remaining))
+                {
+                    ObserveAfterAbort(task, abort);
+                    return false;
+                }
+                if (task.IsCompleted)
+                {
+                    if (!TryReadBudget(cancelled, remainingMilliseconds, out _))
+                    {
+                        ObserveAfterAbort(task, abort);
+                        return false;
+                    }
+                    response = task.GetAwaiter().GetResult();
+                    return true;
+                }
+                Task.WaitAny(waits, Math.Max(1, Math.Min(10, remaining)));
+            }
+        }
+
+        private static bool TryReadBudget(
+            Func<bool> cancelled,
+            Func<int> remainingMilliseconds,
+            out int remaining)
+        {
+            remaining = 0;
+            if (cancelled == null || remainingMilliseconds == null) return false;
+            try
+            {
+                if (cancelled()) return false;
+                remaining = remainingMilliseconds();
+                return remaining > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void ObserveAfterAbort(
+            Task<Dictionary<string, object>> task,
+            Action abort)
+        {
+            try { abort(); } catch { }
+            task.ContinueWith(
+                completed => { var ignored = completed.Exception; },
+                TaskContinuationOptions.OnlyOnFaulted);
+        }
+
+        private static void AbortQuiet(HttpWebRequest request)
+        {
+            try { request?.Abort(); } catch { }
         }
 
         private Dictionary<string, object> Parse(string s)

@@ -8,11 +8,12 @@
  * classes, the shared chart reuse is real (src override, not a forked renderer), and the
  * honest-ambiguity language survives.
  *
- * Renegotiated 2026-07-19 (Phase 2.4 slice 3): the board gained ONE action — acknowledging an
- * alert — implemented as a browser fetch to the EXISTING, already-reviewed alerts_action.php
- * endpoint (session + csrf_check + audit all live THERE). The NOC page/endpoint/lib still carry
- * no POST handler, form, write SQL, dispatch, or audit call of their own; a dedicated test below
- * pins that the ack delegates to that single endpoint and nothing else.
+ * Renegotiated 2026-07-19 (Phase 2.4 slice 3): the board gained ONE action class — acknowledging
+ * an alert — implemented as a browser fetch to the EXISTING, already-reviewed alerts_action.php
+ * endpoint (session + csrf_check + audit all live THERE). The SNMP availability slice preserves
+ * that boundary for network-device acknowledgements. The NOC page/endpoint/lib still carry no POST
+ * handler, form, write SQL, dispatch, or audit call of their own; a dedicated test below pins that
+ * both resource families delegate acknowledgement to that single endpoint and nothing else.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -27,6 +28,7 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 const LIB = readN('portal/lib/noc.php');
 const PAGE = readN('portal/public/noc.php');
 const DATA = readN('portal/public/noc_data.php');
+const ALERT_ACTION = readN('portal/public/alerts_action.php');
 const RENDER = readN('portal/lib/render.php');
 const APPJS = readN('portal/public/assets/js/app.js');
 const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
@@ -67,7 +69,7 @@ test('the NOC files carry NO write path of their own: no POST handling, no write
   }
 });
 
-test('the board ack delegates to the ONE reviewed endpoint and renders only for open alerts (slice 3)', () => {
+test('the board ack delegates both resource families to the ONE reviewed endpoint and renders only for open alerts', () => {
   // The pure fold exists and the page consumes it.
   assert.ok(LIB.includes('function noc_top_alerts(array $alerts, int $nowTs, int $limit = 10): array'),
     'the pure noc_top_alerts fold must exist with the tested signature');
@@ -76,7 +78,14 @@ test('the board ack delegates to the ONE reviewed endpoint and renders only for 
   const actionRefs = [...new Set(PAGE.match(/[a-z_]+_action\.php/g) || [])];
   assert.deepEqual(actionRefs, ['alerts_action.php'],
     `the board may reference alerts_action.php and nothing else (found: ${actionRefs.join(', ')})`);
-  assert.match(PAGE, /action: 'ack'/, 'the board sends only the ack action');
+  assert.match(PAGE, /'ack_action'=>'network_ack'/, 'network incidents receive the fixed network acknowledgement action');
+  assert.match(PAGE, /data-ack-action/, 'the fixed server-selected acknowledgement action is carried on the button');
+  assert.match(PAGE, /action: btn\.dataset\.ackAction \|\| 'ack'/,
+    'the board sends only the selected resource acknowledgement, defaulting endpoint alerts to ack');
+  assert.match(ALERT_ACTION, /if \(\$action === 'network_ack'\)[\s\S]*snmp_network_alert_ack\(\$id, \$uid\)/,
+    'the existing reviewed endpoint owns network acknowledgement');
+  assert.doesNotMatch(ALERT_ACTION, /\$action === 'network_resolve'/,
+    'network availability recovery remains observation-driven, never manually resolved');
   assert.doesNotMatch(PAGE, /action: '(resolve|rule_save|rule_delete|mw_save|mw_delete)'/,
     'resolve and rule/window mutations stay on the Alerts page');
   // CSRF comes from the session token; the ack button renders ONLY for status open.

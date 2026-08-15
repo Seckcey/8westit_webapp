@@ -9,6 +9,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';    // current_user()/csrf_check() live here (alerts.php alone does NOT pull them in)
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/alerts.php';
+require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 enforce_https();
 $user = current_user();
 if (!$user) json_err('Unauthorized', 401);
@@ -22,6 +23,13 @@ if ($action === 'ack') {
     $id = (int)($_POST['id'] ?? 0);
     $ok = alert_ack($id, $uid);
     if ($ok) audit($uid, null, 'alert_ack', 'alert#' . $id);
+    json_out(['ok' => $ok]);
+}
+
+if ($action === 'network_ack') {
+    $id = (int)($_POST['id'] ?? 0);
+    $ok = snmp_network_alert_ack($id, $uid);
+    if ($ok) audit($uid, null, 'network_alert_ack', 'network_alert#' . $id);
     json_out(['ok' => $ok]);
 }
 

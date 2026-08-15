@@ -304,7 +304,8 @@ function snmp_polling_ingest_report(PDO $pdo,int $agentId,array $raw,?array $raw
                  engine_id_hex=VALUES(engine_id_hex),chassis_id_hex=VALUES(chassis_id_hex),base_mac=VALUES(base_mac),
                  serial_number=VALUES(serial_number),sys_object_id=VALUES(sys_object_id),sys_name=VALUES(sys_name),
                  sys_description=VALUES(sys_description),vendor=VALUES(vendor),model=VALUES(model),
-                 device_status='reachable',last_seen_at=NOW(),updated_at=NOW()",$tenantId);
+                 device_status=IF(network_devices.device_status='retired','retired',VALUES(device_status)),
+                 last_seen_at=NOW(),updated_at=NOW()",$tenantId);
             $device->execute([$tenantId,$clientId,$profile['site_id'],$profileId,$node['durable_key'],$node['identity_source'],
                 $node['engine_id_hex'],$node['chassis_id_hex'],$node['base_mac'],$node['serial_number'],$node['sys_object_id'],
                 $node['sys_name'],$node['sys_description'],$node['vendor'],$node['model']]);
