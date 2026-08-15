@@ -56,6 +56,32 @@ function snmp_alert_mig_db_verifier_accepts(PDO $pdo,string $schema): bool
     return !empty($snapshot['schema_ok']) && empty($snapshot['drift']);
 }
 
+function snmp_alert_mig_db_schema_diagnostics(PDO $pdo,string $schema): array
+{
+    $columns = mp_snmp_alert_mig_columns($pdo,$schema,'network_alerts');
+    $expectedColumns = mp_snmp_alert_mig_expected_columns()['network_alerts'];
+    $actualChecks = [];
+    $expectedChecks = [];
+    foreach (mp_snmp_alert_mig_tables() as $table) {
+        $actualChecks[$table] = mp_snmp_alert_mig_checks($pdo,$schema,$table);
+        foreach (mp_snmp_alert_mig_expected_checks()[$table] as $name=>$clause) {
+            $expectedChecks[$table][$name] = mp_snmp_alert_mig_norm_expression($clause);
+        }
+    }
+    $actualFks = [];
+    foreach (mp_snmp_alert_mig_tables() as $table) {
+        $actualFks[$table] = mp_snmp_alert_mig_fks($pdo,$schema,$table);
+    }
+    return [
+        'active_rule_key'=>[
+            'actual'=>$columns['active_rule_key'] ?? null,
+            'expected'=>$expectedColumns['active_rule_key'],
+        ],
+        'foreign_keys'=>['actual'=>$actualFks,'expected'=>mp_snmp_alert_mig_expected_fks($schema)],
+        'checks'=>['actual'=>$actualChecks,'expected'=>$expectedChecks],
+    ];
+}
+
 /** @return list<string> */
 function snmp_alert_mig_db_split(string $sql,string $marker): array
 {
@@ -127,6 +153,8 @@ try {
     if (empty($snapshot['schema_ok'])) {
         echo 'protected verifier diagnostics: ',
             json_encode($snapshot['mismatches'] ?? [],JSON_UNESCAPED_SLASHES),"\n";
+        echo 'protected verifier metadata: ',
+            json_encode(snmp_alert_mig_db_schema_diagnostics($pdo,$schema),JSON_UNESCAPED_SLASHES),"\n";
     }
     snmp_alert_mig_db_t('protected verifier accepts the exact empty post-state',
         !empty($snapshot['schema_ok']) && empty($snapshot['drift']) && (int)$snapshot['row_count'] === 0);
@@ -282,29 +310,29 @@ try {
     $admin->exec("CREATE TABLE $quotedReference.`tenants` (
       id INT UNSIGNED NOT NULL, PRIMARY KEY(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec('ALTER TABLE network_alert_policies DROP FOREIGN KEY fk_netalertpolicy_tenant');
     $pdo->exec("ALTER TABLE network_alert_policies
-      DROP FOREIGN KEY fk_netalertpolicy_tenant,
       ADD CONSTRAINT fk_netalertpolicy_tenant FOREIGN KEY (tenant_id)
         REFERENCES $quotedReference.`tenants`(id)
         ON UPDATE RESTRICT ON DELETE RESTRICT");
     snmp_alert_mig_db_t('verifier rejects a same-name cross-schema foreign key',
         snmp_alert_mig_db_verifier_rejects($pdo,$schema));
+    $pdo->exec('ALTER TABLE network_alert_policies DROP FOREIGN KEY fk_netalertpolicy_tenant');
     $pdo->exec("ALTER TABLE network_alert_policies
-      DROP FOREIGN KEY fk_netalertpolicy_tenant,
       ADD CONSTRAINT fk_netalertpolicy_tenant FOREIGN KEY (tenant_id)
         REFERENCES tenants(id) ON UPDATE RESTRICT ON DELETE RESTRICT");
     snmp_alert_mig_db_t('local referenced schema restores verifier acceptance',
         snmp_alert_mig_db_verifier_accepts($pdo,$schema));
     $admin->exec("DROP DATABASE $quotedReference");
 
+    $pdo->exec('ALTER TABLE network_alert_policies DROP FOREIGN KEY fk_netalertpolicy_tenant');
     $pdo->exec("ALTER TABLE network_alert_policies
-      DROP FOREIGN KEY fk_netalertpolicy_tenant,
       ADD CONSTRAINT fk_netalertpolicy_tenant FOREIGN KEY (tenant_id)
         REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT");
     snmp_alert_mig_db_t('verifier rejects a same-name foreign key with update cascade',
         snmp_alert_mig_db_verifier_rejects($pdo,$schema));
+    $pdo->exec('ALTER TABLE network_alert_policies DROP FOREIGN KEY fk_netalertpolicy_tenant');
     $pdo->exec("ALTER TABLE network_alert_policies
-      DROP FOREIGN KEY fk_netalertpolicy_tenant,
       ADD CONSTRAINT fk_netalertpolicy_tenant FOREIGN KEY (tenant_id)
         REFERENCES tenants(id) ON UPDATE RESTRICT ON DELETE RESTRICT");
     snmp_alert_mig_db_t('restrict update rule restores verifier acceptance',
