@@ -36,6 +36,7 @@ const agentCollector = read('agent/EightWestAgent/SnmpCollector.cs');
 const installer = read('agent/installer/Product.wxs');
 const workflow = read('.github/workflows/ci.yml');
 const design = read('docs/PHASE_7_3_SNMP_FOUNDATION.md');
+const collectorDbTest = read('portal/tests/snmp_collector_contract_db_test.php');
 
 const tables = [
   'network_credentials',
@@ -281,6 +282,11 @@ test('CI executes discovery, health, and availability pure/DB contracts plus the
   assert.match(workflow, /php portal\/tests\/snmp_network_alerts_db_test\.php/);
   assert.match(workflow, /php portal\/tests\/snmp_provisioning_db_test\.php/);
   assert.match(workflow, /node --test "tests\/repo\/\*\.test\.js"/);
+});
+
+test('collector DB fixture copies the complete isolated health runtime dependency closure', () => {
+  assert.match(collectorDbTest, /'snmp_network_alerts\.php'[\s\S]*'snmp_health_monitoring\.php'/);
+  assert.match(collectorDbTest, /require_once \$root\.'\/portal\/lib\/snmp_health_assignment\.php'/);
 });
 
 test('bounded health pilot has a persistent hard deadline plus verified cleanup', () => {
