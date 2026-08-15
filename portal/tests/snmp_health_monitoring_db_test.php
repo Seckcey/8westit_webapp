@@ -913,7 +913,16 @@ try {
     $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND profile_id=100');
     $pdo->exec("UPDATE network_collectors SET is_enabled=1 WHERE tenant_id=1 AND profile_id=100 AND agent_id=101");
     $discoveryClock = $raceClock->modify('+10 seconds');
+    $refreshDiscoveryCollector = $pdo->prepare(
+        'UPDATE agents SET last_seen_at=? WHERE tenant_id=1 AND id=101'
+    );
+    $refreshDiscoveryCollector->execute([snmp_collector_db_time($discoveryClock)]);
     $discoveryClaim = snmp_collector_claim($pdo, 101, $discoveryClock, $discoveryOnly);
+    snmp_health_db_t('fresh exact discovery collector receives the post-health assignment',
+        $refreshDiscoveryCollector->rowCount() === 1
+        && ($discoveryClaim['status'] ?? '') === 'assigned'
+        && (int)($discoveryClaim['lease']['tenant_id'] ?? 0) === 1
+        && (int)($discoveryClaim['lease']['profile_id'] ?? 0) === 100);
     $discoveryLease = $discoveryClaim['lease'] ?? [];
     $discoveryMaterial = snmp_polling_materialize_assignment(
         $pdo, 101, $bearer, $discoveryLease, $discoveryOnly
