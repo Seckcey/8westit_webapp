@@ -420,16 +420,20 @@ try{
 
     $pdo->exec("UPDATE network_interface_runs SET scheduled_at='2020-01-02 00:00:00',
         started_at='2020-01-02 00:00:00',observed_at='2020-01-02 00:00:01',finished_at='2020-01-02 00:00:01'
-        WHERE id=".(int)$material['run_id']);
+        WHERE id=".(int)$material5['run_id']);
     $pdo->exec("INSERT INTO network_interface_runs
         (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,failure_code,
          interface_count,sys_uptime_ticks,report_hash,scheduled_at,started_at,observed_at,finished_at)
         VALUES(1,100,1000,101,900,'failed','timeout',0,NULL,'".str_repeat('f',64)."',
           '2020-01-01 00:00:00','2020-01-01 00:00:00',NULL,'2020-01-01 00:00:01')");
     $pruned=snmp_interface_prune_runs($pdo,1,'2021-01-01 00:00:00');
+    $retainedCounterSources=array_map('intval',$pdo->query(
+        'SELECT DISTINCT last_interface_run_id FROM network_interfaces WHERE tenant_id=1 AND device_id=1000'
+    )->fetchAll(PDO::FETCH_COLUMN));
     snmp_if_db_t('interface retention progresses with no health samples or rollup cursor and preserves counter sources/latest run',
         $pruned===1&&!snmp_interface_retention_backlog($pdo,1,'2021-01-01 00:00:00')
-        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_runs WHERE id IN ('.(int)$material['run_id'].','.(int)$material2['run_id'].','.(int)$material10['run_id'].')')->fetchColumn()===3);
+        &&$retainedCounterSources===[(int)$material5['run_id']]
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_runs WHERE id IN ('.(int)$material5['run_id'].','.(int)$material2['run_id'].','.(int)$material10['run_id'].')')->fetchColumn()===3);
 
     $snapshot=snmp_interface_client_snapshot($pdo,1,11);
     snmp_if_db_t('client snapshot remains tenant-scoped and presents retained discontinuity evidence',
