@@ -59,6 +59,8 @@ function mp_snmp_if_mig_norm_extra(string $extra): string
 /** @return list<array{0:string,1:string}>|null */
 function mp_snmp_if_mig_sql_tokens(string $sql): ?array
 {
+    /* INFORMATION_SCHEMA escapes literal delimiters in CHECK and generated expressions. */
+    $sql = str_replace("\\'", "'", $sql);
     $tokens = [];
     $length = strlen($sql);
     for ($offset=0; $offset<$length;) {
@@ -440,7 +442,7 @@ function mp_snmp_if_mig_expected_fks(string $schema): array
         'ref'=>$ref,
         'unique_schema'=>$schema,
         'unique'=>$unique,
-        'update'=>'RESTRICT',
+        'update'=>'NO ACTION',
         'delete'=>$delete,
         'match'=>'NONE',
     ];

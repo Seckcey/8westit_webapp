@@ -98,14 +98,14 @@ snmp_if_verifier_t('quoted CHECK literal case remains exact',
         !== mp_snmp_if_mig_norm_expression(str_replace("'running'","'RUNNING'",
             $checks['network_interface_runs']['ck_netifrun_status'])));
 $regexp = "report_hash REGEXP '^[0-9a-f]{64}$'";
-$regexpLike = "regexp_like(`report_hash`,_utf8mb4'^[0-9a-f]{64}$')";
+$regexpLike = "regexp_like(`report_hash`,_utf8mb4\\'^[0-9a-f]{64}$\\')";
 snmp_if_verifier_t('MySQL REGEXP_LIKE rendering preserves the exact pattern',
     mp_snmp_if_mig_norm_expression($regexp) === mp_snmp_if_mig_norm_expression($regexpLike)
     && mp_snmp_if_mig_norm_expression($regexp)
         !== mp_snmp_if_mig_norm_expression(str_replace('[0-9a-f]','[0-9A-F]',$regexpLike)));
 snmp_if_verifier_t('ASCII charset introducers preserve literal bytes',
     mp_snmp_if_mig_norm_expression("mac_address = ''")
-        === mp_snmp_if_mig_norm_expression("`mac_address` = _ascii''"));
+        === mp_snmp_if_mig_norm_expression("`mac_address` = _ascii\\'\\'"));
 snmp_if_verifier_t('ENUM member and default case remain exact',
     mp_snmp_if_mig_norm_type("enum('running','completed','failed','cancelled')")
         !== mp_snmp_if_mig_norm_type("enum('RUNNING','completed','failed','cancelled')")
@@ -158,7 +158,7 @@ $runFk = $fks['network_interfaces']['fk_netif_run'];
 snmp_if_verifier_t('foreign-key contract pins current schema, parent key, update, delete, and match',
     $runFk['constraint_schema'] === 'milepost_test' && $runFk['schema'] === 'milepost_test'
     && $runFk['unique_schema'] === 'milepost_test'
-    && $runFk['unique'] === 'uq_netifrun_owner_id' && $runFk['update'] === 'RESTRICT'
+    && $runFk['unique'] === 'uq_netifrun_owner_id' && $runFk['update'] === 'NO ACTION'
     && $runFk['delete'] === 'RESTRICT' && $runFk['match'] === 'NONE');
 
 echo "ALL $passes CHECKS PASSED; FAIL=$fails\n";

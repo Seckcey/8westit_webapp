@@ -56,6 +56,24 @@ function snmp_if_mig_db_verifier_accepts(PDO $pdo,string $schema): bool
     return !empty($snapshot['schema_ok']) && empty($snapshot['drift']);
 }
 
+function snmp_if_mig_db_schema_diagnostics(PDO $pdo,string $schema): array
+{
+    $actualChecks = [];
+    $expectedChecks = [];
+    $actualFks = [];
+    foreach (mp_snmp_if_mig_tables() as $table) {
+        $actualChecks[$table] = mp_snmp_if_mig_checks($pdo,$schema,$table);
+        foreach (mp_snmp_if_mig_expected_checks()[$table] as $name=>$clause) {
+            $expectedChecks[$table][$name] = mp_snmp_if_mig_norm_expression($clause);
+        }
+        $actualFks[$table] = mp_snmp_if_mig_fks($pdo,$schema,$table);
+    }
+    return [
+        'foreign_keys'=>['actual'=>$actualFks,'expected'=>mp_snmp_if_mig_expected_fks($schema)],
+        'checks'=>['actual'=>$actualChecks,'expected'=>$expectedChecks],
+    ];
+}
+
 /** @return list<string> */
 function snmp_if_mig_db_split(string $sql,string $marker): array
 {
@@ -126,6 +144,8 @@ try {
     if (empty($snapshot['schema_ok'])) {
         echo 'protected verifier diagnostics: ',
             json_encode($snapshot['mismatches'] ?? [],JSON_UNESCAPED_SLASHES),"\n";
+        echo 'protected verifier metadata: ',
+            json_encode(snmp_if_mig_db_schema_diagnostics($pdo,$schema),JSON_UNESCAPED_SLASHES),"\n";
     }
     snmp_if_mig_db_t('protected verifier accepts the exact empty post-state',
         !empty($snapshot['schema_ok']) && empty($snapshot['drift']) && (int)$snapshot['row_count'] === 0);
@@ -370,32 +390,32 @@ try {
     $admin->exec("CREATE TABLE $quotedReference.`tenants` (
       id INT UNSIGNED NOT NULL, PRIMARY KEY(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec('ALTER TABLE network_interface_runs DROP FOREIGN KEY fk_netifrun_tenant');
     $pdo->exec("ALTER TABLE network_interface_runs
-      DROP FOREIGN KEY fk_netifrun_tenant,
       ADD CONSTRAINT fk_netifrun_tenant FOREIGN KEY (tenant_id)
         REFERENCES $quotedReference.`tenants`(id)
-        ON UPDATE RESTRICT ON DELETE RESTRICT");
+        ON DELETE RESTRICT");
     snmp_if_mig_db_t('verifier rejects a same-name cross-schema foreign key',
         snmp_if_mig_db_verifier_rejects($pdo,$schema));
+    $pdo->exec('ALTER TABLE network_interface_runs DROP FOREIGN KEY fk_netifrun_tenant');
     $pdo->exec("ALTER TABLE network_interface_runs
-      DROP FOREIGN KEY fk_netifrun_tenant,
       ADD CONSTRAINT fk_netifrun_tenant FOREIGN KEY (tenant_id)
-        REFERENCES tenants(id) ON UPDATE RESTRICT ON DELETE RESTRICT");
+        REFERENCES tenants(id) ON DELETE RESTRICT");
     snmp_if_mig_db_t('local referenced schema restores verifier acceptance',
         snmp_if_mig_db_verifier_accepts($pdo,$schema));
     $admin->exec("DROP DATABASE $quotedReference");
 
+    $pdo->exec('ALTER TABLE network_interface_runs DROP FOREIGN KEY fk_netifrun_tenant');
     $pdo->exec("ALTER TABLE network_interface_runs
-      DROP FOREIGN KEY fk_netifrun_tenant,
       ADD CONSTRAINT fk_netifrun_tenant FOREIGN KEY (tenant_id)
         REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT");
     snmp_if_mig_db_t('verifier rejects a same-name foreign key with update cascade',
         snmp_if_mig_db_verifier_rejects($pdo,$schema));
+    $pdo->exec('ALTER TABLE network_interface_runs DROP FOREIGN KEY fk_netifrun_tenant');
     $pdo->exec("ALTER TABLE network_interface_runs
-      DROP FOREIGN KEY fk_netifrun_tenant,
       ADD CONSTRAINT fk_netifrun_tenant FOREIGN KEY (tenant_id)
-        REFERENCES tenants(id) ON UPDATE RESTRICT ON DELETE RESTRICT");
-    snmp_if_mig_db_t('restrict update rule restores verifier acceptance',
+        REFERENCES tenants(id) ON DELETE RESTRICT");
+    snmp_if_mig_db_t('omitted update rule restores exact NO ACTION metadata',
         snmp_if_mig_db_verifier_accepts($pdo,$schema));
     $matchOptions = $pdo->query("SELECT DISTINCT MATCH_OPTION
       FROM information_schema.REFERENTIAL_CONSTRAINTS
