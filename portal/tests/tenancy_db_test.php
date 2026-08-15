@@ -1808,8 +1808,13 @@ $pdo->prepare("INSERT INTO agents (id,tenant_id,client_id,hostname,site,site_id,
     VALUES (1101,?,111,'LEGACY-PC','Legacy Site',111,111)")->execute([$legacyTenantId]);
 $pdo->exec("INSERT INTO enrollment_keys (id,client_id,label,key_value,is_active)
     VALUES (111,111,'legacy-key',REPEAT('8',64),1)");
-$pdo->exec("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status,last_error)
-    VALUES (1101,11,11001,'pending',NULL)");
+$pdo->prepare("INSERT INTO alert_deliveries (id,tenant_id,alert_id,status,last_error)
+    VALUES (1101,?,11001,'pending',NULL)")->execute([$legacyTenantId]);
+$legacyDeliverySeed = $pdo->query('SELECT tenant_id,status FROM alert_deliveries WHERE id=1101')->fetch();
+t('lifecycle mixed deploy: legacy alert fixture is non-vacuously tenant-owned',
+    is_array($legacyDeliverySeed)
+    && (int)$legacyDeliverySeed['tenant_id'] === $legacyTenantId
+    && $legacyDeliverySeed['status'] === 'pending');
 $pdo->exec('DROP TABLE network_interfaces');
 $partialFamilyFailure = '';
 try {
@@ -1837,6 +1842,12 @@ $legacyAbsentNetworkTables = [
 foreach ($legacyAbsentNetworkTables as $networkTable) {
     $pdo->exec("DROP TABLE IF EXISTS `$networkTable`");
 }
+$legacyNetworkTablePlaceholders = implode(',', array_fill(0, count($legacyAbsentNetworkTables), '?'));
+$legacyNetworkTablesPresent = $pdo->prepare("SELECT COUNT(*) FROM information_schema.tables
+    WHERE table_schema=DATABASE() AND table_name IN ($legacyNetworkTablePlaceholders)");
+$legacyNetworkTablesPresent->execute($legacyAbsentNetworkTables);
+t('lifecycle mixed deploy: pre-SNMP schema has no optional network tables',
+    (int)$legacyNetworkTablesPresent->fetchColumn() === 0);
 $legacyResult = mp_tenant_lifecycle_atomic(
     $pdo,
     $legacyTenantId,
