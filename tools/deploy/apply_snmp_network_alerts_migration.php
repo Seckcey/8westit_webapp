@@ -59,6 +59,8 @@ function mp_snmp_alert_mig_norm_extra(string $extra): string
 /** @return list<array{0:string,1:string}>|null */
 function mp_snmp_alert_mig_sql_tokens(string $sql): ?array
 {
+    /* INFORMATION_SCHEMA escapes literal delimiters in CHECK and generated expressions. */
+    $sql = str_replace("\\'", "'", $sql);
     $tokens = [];
     $length = strlen($sql);
     for ($offset=0; $offset<$length;) {
@@ -431,7 +433,7 @@ function mp_snmp_alert_mig_expected_fks(string $schema): array
         'ref'=>$ref,
         'unique_schema'=>$schema,
         'unique'=>$unique,
-        'update'=>'RESTRICT',
+        'update'=>'NO ACTION',
         'delete'=>$delete,
         'match'=>'NONE',
     ];
@@ -448,7 +450,7 @@ function mp_snmp_alert_mig_expected_fks(string $schema): array
                 'uq_netdev_tenant_id'),
             'fk_netalert_policy'=>$one(
                 ['tenant_id','device_id','policy_id'],'network_alert_policies',
-                ['tenant_id','device_id','id'],'RESTRICT','uq_netalertpolicy_owner_id'),
+                ['tenant_id','device_id','id'],'RESTRICT','uq_netalertpolicy_device'),
             'fk_netalert_tenant'=>$one(['tenant_id'],'tenants',['id'],'RESTRICT','PRIMARY'),
             'fk_netalert_user'=>$one(['acked_by'],'users',['id'],'SET NULL','PRIMARY'),
         ],

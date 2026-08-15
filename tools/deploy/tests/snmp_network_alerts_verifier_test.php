@@ -48,9 +48,9 @@ snmp_alert_verifier_t('time-check parentheses remain semantically significant',
         !== mp_snmp_alert_mig_norm_expression($weakenedTimes));
 
 $generation = $expectedGeneration;
-$mysqlRenderedGeneration = "((CASE WHEN ((`status` IN (_utf8mb4'open',_utf8mb4'acked')))"
+$mysqlRenderedGeneration = "((CASE WHEN ((`status` IN (_utf8mb4\\'open\\',_utf8mb4\\'acked\\')))"
     .' THEN `rule_key` ELSE NULL END))';
-snmp_alert_verifier_t('redundant MySQL grouping, backticks, and charset introducers remain compatible',
+snmp_alert_verifier_t('MySQL escapes, redundant grouping, backticks, and charset introducers remain compatible',
     mp_snmp_alert_mig_norm_expression($generation)
         === mp_snmp_alert_mig_norm_expression($mysqlRenderedGeneration));
 snmp_alert_verifier_t('generated-expression literal case is exact',
@@ -97,8 +97,8 @@ $policyFk = $fks['network_alerts']['fk_netalert_policy'];
 snmp_alert_verifier_t('foreign-key contract pins schemas, referenced key, update, delete, and match',
     $policyFk['schema'] === 'milepost_test'
     && $policyFk['unique_schema'] === 'milepost_test'
-    && $policyFk['unique'] === 'uq_netalertpolicy_owner_id'
-    && $policyFk['update'] === 'RESTRICT'
+    && $policyFk['unique'] === 'uq_netalertpolicy_device'
+    && $policyFk['update'] === 'NO ACTION'
     && $policyFk['delete'] === 'RESTRICT'
     && $policyFk['match'] === 'NONE');
 

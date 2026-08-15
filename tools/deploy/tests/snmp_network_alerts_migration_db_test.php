@@ -314,13 +314,13 @@ try {
     $pdo->exec("ALTER TABLE network_alert_policies
       ADD CONSTRAINT fk_netalertpolicy_tenant FOREIGN KEY (tenant_id)
         REFERENCES $quotedReference.`tenants`(id)
-        ON UPDATE RESTRICT ON DELETE RESTRICT");
+        ON DELETE RESTRICT");
     snmp_alert_mig_db_t('verifier rejects a same-name cross-schema foreign key',
         snmp_alert_mig_db_verifier_rejects($pdo,$schema));
     $pdo->exec('ALTER TABLE network_alert_policies DROP FOREIGN KEY fk_netalertpolicy_tenant');
     $pdo->exec("ALTER TABLE network_alert_policies
       ADD CONSTRAINT fk_netalertpolicy_tenant FOREIGN KEY (tenant_id)
-        REFERENCES tenants(id) ON UPDATE RESTRICT ON DELETE RESTRICT");
+        REFERENCES tenants(id) ON DELETE RESTRICT");
     snmp_alert_mig_db_t('local referenced schema restores verifier acceptance',
         snmp_alert_mig_db_verifier_accepts($pdo,$schema));
     $admin->exec("DROP DATABASE $quotedReference");
@@ -334,8 +334,8 @@ try {
     $pdo->exec('ALTER TABLE network_alert_policies DROP FOREIGN KEY fk_netalertpolicy_tenant');
     $pdo->exec("ALTER TABLE network_alert_policies
       ADD CONSTRAINT fk_netalertpolicy_tenant FOREIGN KEY (tenant_id)
-        REFERENCES tenants(id) ON UPDATE RESTRICT ON DELETE RESTRICT");
-    snmp_alert_mig_db_t('restrict update rule restores verifier acceptance',
+        REFERENCES tenants(id) ON DELETE RESTRICT");
+    snmp_alert_mig_db_t('omitted update rule restores exact NO ACTION metadata',
         snmp_alert_mig_db_verifier_accepts($pdo,$schema));
     /* MySQL 8 exposes NONE as the only MATCH_OPTION value, so unlike schema and
        update-rule drift there is no distinct persisted MATCH value to mutate to. */
