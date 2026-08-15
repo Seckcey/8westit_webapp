@@ -856,11 +856,17 @@ try {
     );
 
     // Re-establish the original three-miss precondition for the existing retirement-race proof.
+    $refreshCollector = $pdo->prepare(
+        'UPDATE agents SET last_seen_at=? WHERE tenant_id=1 AND id=102'
+    );
+    $refreshCollector->execute([snmp_collector_db_time($disabledRecoveryClock)]);
+    $restoredOutageClaims = [];
     $failureClock = $disabledRecoveryClock;
     for ($resetMiss = 1; $resetMiss <= 3; $resetMiss++) {
         $resetDelay = $resetMiss === 1 ? 31 : ($resetMiss === 2 ? 61 : 121);
         $failureClock = $failureClock->modify("+$resetDelay seconds");
         $resetClaim = snmp_health_claim($pdo, 102, $failureClock, $pollOnly,$pilotState);
+        $restoredOutageClaims[] = (string)($resetClaim['status'] ?? '');
         $resetLease = $resetClaim['lease'] ?? [];
         $resetMaterial = snmp_health_materialize_assignment($pdo, 102, $bearer, $resetLease, $pollOnly,$pilotState);
         $resetReport = snmp_health_db_report(
@@ -874,7 +880,9 @@ try {
         snmp_collector_release($pdo, 102, (string)$resetLease['lease_token'], (int)$resetLease['generation']);
     }
     snmp_health_db_t('disabled alert gates do not reopen while restoring the retirement-race outage state',
-        $pdo->query("SELECT current_status FROM network_device_poll_state
+        $refreshCollector->rowCount() === 1
+        && $restoredOutageClaims === ['assigned','assigned','assigned']
+        && $pdo->query("SELECT current_status FROM network_device_poll_state
             WHERE tenant_id=1 AND device_id=1001")->fetchColumn() === 'unreachable'
         && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts WHERE tenant_id=1')->fetchColumn() === 1
         && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_deliveries WHERE tenant_id=1')->fetchColumn() === 2);
