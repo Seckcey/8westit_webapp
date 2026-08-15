@@ -74,15 +74,11 @@ CREATE TABLE IF NOT EXISTS network_alerts (
     AND opened_poll_run_id >= 1 AND last_poll_run_id >= opened_poll_run_id
   ),
   CONSTRAINT ck_netalert_lifecycle CHECK (
-    (acked_by IS NULL OR acked_at IS NOT NULL)
-    AND
-    (
-      (status = 'open' AND acked_at IS NULL AND acked_by IS NULL
-        AND resolved_at IS NULL AND resolution_reason = '')
-      OR (status = 'acked' AND acked_at IS NOT NULL
-        AND resolved_at IS NULL AND resolution_reason = '')
-      OR (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')
-    )
+    (status = 'open' AND acked_at IS NULL
+      AND resolved_at IS NULL AND resolution_reason = '')
+    OR (status = 'acked' AND acked_at IS NOT NULL
+      AND resolved_at IS NULL AND resolution_reason = '')
+    OR (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')
   ),
   CONSTRAINT ck_netalert_times CHECK (
     last_observed_at >= opened_at

@@ -5,8 +5,8 @@ declare(strict_types=1);
 const MP_SNMP_ALERT_MIG_ID = 'phase7_3_snmp_network_alerts';
 const MP_SNMP_ALERT_MIG_TABLE = 'network_alert_policies';
 const MP_SNMP_ALERT_MIG_REPO_PATH = 'portal/db/migrations/2026-08-14_phase7_3_snmp_network_alerts.sql';
-const MP_SNMP_ALERT_MIG_EXEC_SHA256 = '2cc388086d5505e87fba59c47717086534b28a9a0438b04d08373fba96b5eda2';
-const MP_SNMP_ALERT_MIG_FULL_SHA256 = '4b2e9241aebf42b3c2ff0814ac816688c2a59fceb800204b5121567c96b20355';
+const MP_SNMP_ALERT_MIG_EXEC_SHA256 = '34441fd1e04813419377f44d14b2377018f8f002b9df3f48c182ff2045144135';
+const MP_SNMP_ALERT_MIG_FULL_SHA256 = 'd648dda4bfb60b0bd1e83bb5aad3a5b06d64cb4ac7563bfb73236b293db6086d';
 const MP_SNMP_ALERT_MIG_MODE = '100644';
 const MP_SNMP_ALERT_MIG_MARKER = 'SET NAMES utf8mb4;';
 const MP_SNMP_ALERT_MIG_LOCK = 'milepost:migration:phase7_3_snmp_network_alerts';
@@ -473,12 +473,11 @@ function mp_snmp_alert_mig_expected_checks(): array
             'ck_netalert_failures'=>'notification_snapshot_enabled IN (0,1)'
                 .' AND last_consecutive_failures BETWEEN 3 AND 65535'
                 .' AND opened_poll_run_id >= 1 AND last_poll_run_id >= opened_poll_run_id',
-            'ck_netalert_lifecycle'=>'(acked_by IS NULL OR acked_at IS NOT NULL) AND ('
-                ."(status = 'open' AND acked_at IS NULL AND acked_by IS NULL"
+            'ck_netalert_lifecycle'=>"(status = 'open' AND acked_at IS NULL"
                 ." AND resolved_at IS NULL AND resolution_reason = '') OR "
                 ."(status = 'acked' AND acked_at IS NOT NULL"
                 ." AND resolved_at IS NULL AND resolution_reason = '') OR "
-                ."(status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> ''))",
+                ."(status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')",
             'ck_netalert_times'=>'last_observed_at >= opened_at'
                 .' AND (acked_at IS NULL OR acked_at >= opened_at)'
                 .' AND (resolved_at IS NULL OR resolved_at >= opened_at)'

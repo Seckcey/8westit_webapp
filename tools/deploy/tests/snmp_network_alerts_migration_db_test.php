@@ -164,25 +164,22 @@ try {
 
     $pdo->exec("ALTER TABLE network_alerts DROP CHECK ck_netalert_lifecycle,
       ADD CONSTRAINT ck_netalert_lifecycle CHECK (
-        ((acked_by IS NULL OR acked_at IS NOT NULL)
-          AND ((status = 'open' AND acked_at IS NULL AND acked_by IS NULL
+        ((status = 'open' AND acked_at IS NULL
+          AND resolved_at IS NULL AND resolution_reason = '')
+          OR (status = 'acked' AND acked_at IS NOT NULL
             AND resolved_at IS NULL AND resolution_reason = '')
-            OR (status = 'acked' AND acked_at IS NOT NULL
-              AND resolved_at IS NULL AND resolution_reason = '')))
-        OR (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')
+          OR status = 'resolved')
+        AND resolved_at IS NOT NULL AND resolution_reason <> ''
       )");
     snmp_alert_mig_db_t('verifier rejects same-token weakened lifecycle grouping',
         snmp_alert_mig_db_verifier_rejects($pdo,$schema));
     $pdo->exec("ALTER TABLE network_alerts DROP CHECK ck_netalert_lifecycle,
       ADD CONSTRAINT ck_netalert_lifecycle CHECK (
-        (acked_by IS NULL OR acked_at IS NOT NULL)
-        AND (
-          (status = 'open' AND acked_at IS NULL AND acked_by IS NULL
-            AND resolved_at IS NULL AND resolution_reason = '')
-          OR (status = 'acked' AND acked_at IS NOT NULL
-            AND resolved_at IS NULL AND resolution_reason = '')
-          OR (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')
-        )
+        (status = 'open' AND acked_at IS NULL
+          AND resolved_at IS NULL AND resolution_reason = '')
+        OR (status = 'acked' AND acked_at IS NOT NULL
+          AND resolved_at IS NULL AND resolution_reason = '')
+        OR (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')
       )");
     snmp_alert_mig_db_t('exact lifecycle grouping restores verifier acceptance',
         snmp_alert_mig_db_verifier_accepts($pdo,$schema));
@@ -406,6 +403,11 @@ try {
         }));
     $pdo->exec("UPDATE network_alerts SET status='acked',acked_at='2026-08-14 12:10:00',acked_by=1"
         ." WHERE id=$alertId");
+    $pdo->exec('DELETE FROM users WHERE id=1');
+    snmp_alert_mig_db_t('deleting an actor preserves the valid acknowledged incident and timestamp',
+        (string)$pdo->query("SELECT CONCAT(acked_by IS NULL,'|',status,'|',acked_at,'|',resolution_reason)"
+            ." FROM network_alerts WHERE id=$alertId")->fetchColumn()
+            === '1|acked|2026-08-14 12:10:00|');
     snmp_alert_mig_db_t('resolution cannot predate acknowledgement',
         snmp_alert_mig_db_rejects(static function () use ($pdo,$alertId): void {
             $pdo->exec("UPDATE network_alerts SET status='resolved',last_poll_run_id=5001,
@@ -417,9 +419,6 @@ try {
       resolution_reason='recovered' WHERE id=$alertId");
     snmp_alert_mig_db_t('resolved rows release the generated active uniqueness slot',
         (int)$pdo->query("SELECT active_rule_key IS NULL FROM network_alerts WHERE id=$alertId")->fetchColumn() === 1);
-    $pdo->exec('DELETE FROM users WHERE id=1');
-    snmp_alert_mig_db_t('deleting an actor preserves acknowledged incident history with nullable attribution',
-        (int)$pdo->query("SELECT acked_by IS NULL FROM network_alerts WHERE id=$alertId")->fetchColumn() === 1);
 
     $pdo->exec("INSERT INTO network_alerts
       (tenant_id,policy_id,device_id,opened_poll_run_id,last_poll_run_id,last_failure_code,

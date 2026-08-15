@@ -28,15 +28,16 @@ $allCanonical = $allCanonical
 snmp_alert_verifier_t('every expected CHECK and generated expression has a parsed canonical form',
     $allCanonical);
 
-$weakenedLifecycle = "((acked_by IS NULL OR acked_at IS NOT NULL) AND ("
-    ."(status = 'open' AND acked_at IS NULL AND acked_by IS NULL"
+$weakenedLifecycle = "((status = 'open' AND acked_at IS NULL"
     ." AND resolved_at IS NULL AND resolution_reason = '') OR "
     ."(status = 'acked' AND acked_at IS NOT NULL AND resolved_at IS NULL"
-    ." AND resolution_reason = ''))) OR "
-    ."(status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')";
-snmp_alert_verifier_t('lifecycle grouping cannot move resolved outside the attribution guard',
+    ." AND resolution_reason = '') OR status = 'resolved')"
+    ." AND resolved_at IS NOT NULL AND resolution_reason <> ''";
+snmp_alert_verifier_t('lifecycle grouping cannot weaken the resolved branch',
     mp_snmp_alert_mig_norm_expression($checks['ck_netalert_lifecycle'])
         !== mp_snmp_alert_mig_norm_expression($weakenedLifecycle));
+snmp_alert_verifier_t('lifecycle CHECK leaves nullable actor attribution to its SET NULL foreign key',
+    !str_contains($checks['ck_netalert_lifecycle'],'acked_by'));
 
 $weakenedTimes = 'last_observed_at >= opened_at AND acked_at IS NULL'
     .' OR acked_at >= opened_at AND (resolved_at IS NULL OR resolved_at >= opened_at)'

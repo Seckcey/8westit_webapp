@@ -67,8 +67,8 @@ const MIGSNMPHEALTH_REL = 'portal/db/migrations/2026-08-14_phase7_3_snmp_health_
 const PINSNMPHEALTH_FULL = '7447276990f6231fbd203fa3963745ce2a0c0cc59b46dd31b4e4927232822bea';
 const PINSNMPHEALTH_EXEC = '210011bb52be491bdb58378cfa21f121cb1f22692517f09294b2a74334581556';
 const MIGSNMPALERTS_REL = 'portal/db/migrations/2026-08-14_phase7_3_snmp_network_alerts.sql';
-const PINSNMPALERTS_FULL = '4b2e9241aebf42b3c2ff0814ac816688c2a59fceb800204b5121567c96b20355';
-const PINSNMPALERTS_EXEC = '2cc388086d5505e87fba59c47717086534b28a9a0438b04d08373fba96b5eda2';
+const PINSNMPALERTS_FULL = 'd648dda4bfb60b0bd1e83bb5aad3a5b06d64cb4ac7563bfb73236b293db6086d';
+const PINSNMPALERTS_EXEC = '34441fd1e04813419377f44d14b2377018f8f002b9df3f48c182ff2045144135';
 const MIGSNMPINTERFACES_REL = 'portal/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql';
 const PINSNMPINTERFACES_FULL = 'dd0007a242e62e44599ecb233e324cf4daed1a1f8e0cebf1e12af975be1c91f0';
 const PINSNMPINTERFACES_EXEC = 'c5409d4eb870940d9d1cd61f52de1246b8f022fd9c9c72c58e312f0aa6870d5d';
@@ -731,8 +731,8 @@ test('php lint and the pure SNMP network-alert verifier pass', (t) => {
     }
     assert.fail(`pure SNMP network-alert verifier failed:\n${(e.stdout || '') + (e.stderr || '')}`);
   }
-  assert.match(out, /ALL 11 CHECKS PASSED; FAIL=0/,
-    'pure verifier must complete all eleven exact-metadata checks');
+  assert.match(out, /ALL 12 CHECKS PASSED; FAIL=0/,
+    'pure verifier must complete all twelve exact-metadata checks');
 });
 
 test('the SNMP interfaces migration and both pin authorities match exactly', () => {
