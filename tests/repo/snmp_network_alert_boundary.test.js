@@ -80,6 +80,9 @@ test('opening requires every exact gate and follows the serialized health transa
     'an identical terminal replay exits before any availability-alert transition');
   assert.ok(stateWrite >= 0 && stateWrite < transition, 'the persisted health state precedes the alert edge');
   assert.ok(transition < runFinish && runFinish < commit, 'the alert edge and poll completion share one transaction');
+  assert.match(RUNTIME,
+    /\$updatedRows === 0[\s\S]*SELECT na\.id FROM network_alerts na[\s\S]*na\.tenant_id=\? AND na\.id=\?[\s\S]*FOR UPDATE[\s\S]*network alert update lost ownership/,
+    'a MySQL no-op update succeeds only after the active incident ownership fence is rechecked');
 });
 
 test('notification snapshot and existing dispatcher remain independently default-off', () => {

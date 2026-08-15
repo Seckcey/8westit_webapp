@@ -350,7 +350,22 @@ function snmp_network_alert_transition(
             $pollRunId, $failureCode, $consecutiveFailures, mb_substr($message, 0, 255), $observedAt,
             $tenantId, (int)$active['id'],
         ]);
-        if ($update->rowCount() !== 1) throw new RuntimeException('network alert update lost ownership');
+        $updatedRows = $update->rowCount();
+        if ($updatedRows === 0) {
+            $owned = tenant_prepare(
+                $pdo,
+                "SELECT na.id FROM network_alerts na
+                  WHERE na.tenant_id=? AND na.id=? AND na.status IN('open','acked')
+                  FOR UPDATE",
+                $tenantId
+            );
+            $owned->execute([$tenantId, (int)$active['id']]);
+            if ((int)$owned->fetchColumn() !== (int)$active['id']) {
+                throw new RuntimeException('network alert update lost ownership');
+            }
+        } elseif ($updatedRows !== 1) {
+            throw new RuntimeException('network alert update lost ownership');
+        }
         return 'updated';
     }
 
