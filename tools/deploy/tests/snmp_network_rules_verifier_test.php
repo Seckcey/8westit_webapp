@@ -13,8 +13,8 @@ snmp_nrule_verifier_t('migration bytes exist',is_string($migration));if(!is_stri
 $normalized=str_replace(["\r\n","\r"],"\n",$migration);
 $statements=mp_snmp_nrule_mig_split(mp_snmp_nrule_mig_exec_section($normalized));
 snmp_nrule_verifier_t('full and executable migration pins match independently',
-    strlen($normalized)===11629&&hash('sha256',$normalized)===MP_SNMP_NRULE_MIG_FULL_SHA256
-    &&strlen(mp_snmp_nrule_mig_exec_section($normalized))===10413
+    strlen($normalized)===11649&&hash('sha256',$normalized)===MP_SNMP_NRULE_MIG_FULL_SHA256
+    &&strlen(mp_snmp_nrule_mig_exec_section($normalized))===10433
     &&mp_snmp_nrule_mig_exec_sha($normalized)===MP_SNMP_NRULE_MIG_EXEC_SHA256);
 snmp_nrule_verifier_t('payload is exactly two session statements plus four CREATEs',
     mp_snmp_nrule_mig_payload_shape($statements)&&count($statements)===6
@@ -31,7 +31,7 @@ snmp_nrule_verifier_t('all four table column orders are pinned',
         'clear_threshold_value','sustain_count','clear_count','is_enabled','notifications_enabled','created_at','updated_at']
     &&array_keys($columns['network_rule_states'])===[
         'tenant_id','policy_id','device_id','if_index','last_interface_run_id','condition_state',
-        'breach_streak','clear_streak','last_value','last_evaluated_at','updated_at']
+        'breach_streak','clear_streak','observed_value','last_evaluated_at','updated_at']
     &&array_keys($columns['network_rule_alerts'])[23]==='active_policy_id'
     &&array_keys($columns['network_rule_deliveries'])[11]==='sent_at');
 snmp_nrule_verifier_t('enum literal case and generated active-key semantics are exact',

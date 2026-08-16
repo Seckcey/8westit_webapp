@@ -74,7 +74,7 @@ try{
 
     $pdo->exec("INSERT INTO network_rule_states
       (tenant_id,policy_id,device_id,if_index,last_interface_run_id,condition_state,breach_streak,
-       clear_streak,last_value,last_evaluated_at)
+       clear_streak,observed_value,last_evaluated_at)
       VALUES(1,$policyId,1000,1,10,'breach',2,0,85,'2026-08-16 10:00:00')");
     snmp_nrule_db_t('state shape refuses impossible mixed streaks',
         snmp_nrule_db_throws(static fn()=>$pdo->exec("UPDATE network_rule_states SET clear_streak=1 WHERE policy_id=$policyId")));
@@ -82,7 +82,7 @@ try{
     $pdo->exec("INSERT INTO network_rule_alerts
       (tenant_id,policy_id,device_id,if_index,rule_kind,direction,severity,status,
        notification_snapshot_enabled,opened_interface_run_id,last_interface_run_id,
-       threshold_snapshot,clear_threshold_snapshot,opened_value,last_value,message,opened_at,last_observed_at)
+       threshold_snapshot,clear_threshold_snapshot,opened_value,observed_value,message,opened_at,last_observed_at)
       VALUES(1,$policyId,1000,1,'utilization','any','critical','open',1,10,10,80,70,85,85,
        'uplink utilization','2026-08-16 10:00:00','2026-08-16 10:00:00')");
     $alertId=(int)$pdo->lastInsertId();
@@ -90,7 +90,7 @@ try{
         snmp_nrule_db_throws(static fn()=>$pdo->exec("INSERT INTO network_rule_alerts
           (tenant_id,policy_id,device_id,if_index,rule_kind,direction,severity,
            opened_interface_run_id,last_interface_run_id,threshold_snapshot,clear_threshold_snapshot,
-           opened_value,last_value,opened_at,last_observed_at)
+           opened_value,observed_value,opened_at,last_observed_at)
           VALUES(1,$policyId,1000,1,'utilization','any','critical',11,11,80,70,90,90,
            '2026-08-16 10:01:00','2026-08-16 10:01:00')")));
     snmp_nrule_db_t('ack and resolution timestamp lifecycle is database enforced',
@@ -100,7 +100,7 @@ try{
               resolution_reason='recovered' WHERE id=$alertId")));
     $pdo->exec("UPDATE network_rule_alerts SET status='acked',acked_at='2026-08-16 10:01:00',acked_by=11,
         last_observed_at='2026-08-16 10:01:00' WHERE id=$alertId");
-    $pdo->exec("UPDATE network_rule_alerts SET status='resolved',last_interface_run_id=12,last_value=65,
+    $pdo->exec("UPDATE network_rule_alerts SET status='resolved',last_interface_run_id=12,observed_value=65,
         last_observed_at='2026-08-16 10:02:00',resolved_at='2026-08-16 10:02:00',resolution_reason='recovered'
         WHERE id=$alertId");
     $pdo->exec("INSERT INTO network_rule_deliveries

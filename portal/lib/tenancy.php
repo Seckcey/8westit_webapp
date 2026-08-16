@@ -1384,7 +1384,7 @@ function mp_tenant_lifecycle_atomic(
 
                 $networkRuleStates = $pdo->prepare(
                     "UPDATE network_rule_states SET condition_state='unknown',breach_streak=0,
-                        clear_streak=0,last_value=NULL,last_evaluated_at=GREATEST(last_evaluated_at,UTC_TIMESTAMP())
+                        clear_streak=0,observed_value=NULL,last_evaluated_at=GREATEST(last_evaluated_at,UTC_TIMESTAMP())
                       WHERE tenant_id=?"
                 );
                 if (!$networkRuleStates instanceof PDOStatement

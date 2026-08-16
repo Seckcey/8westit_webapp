@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS network_rule_states (
   condition_state    ENUM('unknown','hold','clear','breach') NOT NULL DEFAULT 'unknown',
   breach_streak      SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   clear_streak       SMALLINT UNSIGNED NOT NULL DEFAULT 0,
-  last_value         DECIMAL(30,6) UNSIGNED NULL,
+  observed_value     DECIMAL(30,6) UNSIGNED NULL,
   last_evaluated_at  DATETIME NOT NULL,
   updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (tenant_id, policy_id),
@@ -90,13 +90,13 @@ CREATE TABLE IF NOT EXISTS network_rule_states (
     AND breach_streak <= 12
     AND clear_streak <= 12
     AND (
-      (condition_state = 'unknown' AND breach_streak = 0 AND clear_streak = 0 AND last_value IS NULL)
+      (condition_state = 'unknown' AND breach_streak = 0 AND clear_streak = 0 AND observed_value IS NULL)
       OR
-      (condition_state = 'hold' AND breach_streak = 0 AND clear_streak = 0 AND last_value IS NOT NULL)
+      (condition_state = 'hold' AND breach_streak = 0 AND clear_streak = 0 AND observed_value IS NOT NULL)
       OR
-      (condition_state = 'breach' AND breach_streak >= 1 AND clear_streak = 0 AND last_value IS NOT NULL)
+      (condition_state = 'breach' AND breach_streak >= 1 AND clear_streak = 0 AND observed_value IS NOT NULL)
       OR
-      (condition_state = 'clear' AND breach_streak = 0 AND clear_streak >= 1 AND last_value IS NOT NULL)
+      (condition_state = 'clear' AND breach_streak = 0 AND clear_streak >= 1 AND observed_value IS NOT NULL)
     )
   ),
   CONSTRAINT fk_netrulestate_tenant FOREIGN KEY (tenant_id)
@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS network_rule_alerts (
   threshold_snapshot    DECIMAL(30,6) UNSIGNED NULL,
   clear_threshold_snapshot DECIMAL(30,6) UNSIGNED NULL,
   opened_value          DECIMAL(30,6) UNSIGNED NOT NULL,
-  last_value            DECIMAL(30,6) UNSIGNED NOT NULL,
+  observed_value        DECIMAL(30,6) UNSIGNED NOT NULL,
   message               VARCHAR(255) NOT NULL DEFAULT '',
   opened_at             DATETIME NOT NULL,
   last_observed_at      DATETIME NOT NULL,
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS network_rule_alerts (
     AND notification_snapshot_enabled IN (0,1)
     AND opened_interface_run_id >= 1
     AND last_interface_run_id >= opened_interface_run_id
-    AND opened_value >= 0 AND last_value >= 0
+    AND opened_value >= 0 AND observed_value >= 0
     AND (
       (rule_kind = 'link_down' AND direction = 'any'
         AND threshold_snapshot IS NULL AND clear_threshold_snapshot IS NULL)

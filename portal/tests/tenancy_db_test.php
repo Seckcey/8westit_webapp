@@ -279,7 +279,7 @@ $ddl = [
         is_enabled TINYINT NOT NULL DEFAULT 0, notifications_enabled TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
     "CREATE TABLE network_rule_states (tenant_id INT NOT NULL, policy_id BIGINT NOT NULL,
         condition_state VARCHAR(16) NOT NULL DEFAULT 'unknown',breach_streak INT NOT NULL DEFAULT 0,
-        clear_streak INT NOT NULL DEFAULT 0,last_value DECIMAL(30,6) NULL,
+        clear_streak INT NOT NULL DEFAULT 0,observed_value DECIMAL(30,6) NULL,
         last_evaluated_at DATETIME NOT NULL,PRIMARY KEY(tenant_id,policy_id)) ENGINE=InnoDB",
     "CREATE TABLE network_rule_alerts (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1,device_id BIGINT NOT NULL,status VARCHAR(16) NOT NULL DEFAULT 'open',
@@ -979,7 +979,7 @@ $pdo->exec("INSERT INTO network_rule_policies
     (id,tenant_id,device_id,is_enabled,notifications_enabled) VALUES
     (31,3,3001,1,1),(32,3,3002,0,0)");
 $pdo->exec("INSERT INTO network_rule_states
-    (tenant_id,policy_id,condition_state,breach_streak,clear_streak,last_value,last_evaluated_at) VALUES
+    (tenant_id,policy_id,condition_state,breach_streak,clear_streak,observed_value,last_evaluated_at) VALUES
     (3,31,'breach',2,0,80.000000,'2026-08-14 08:55:00')");
 $pdo->exec("INSERT INTO network_rule_alerts
     (id,tenant_id,device_id,status,resolution_reason,opened_at,last_observed_at,acked_at,resolved_at) VALUES
@@ -1194,7 +1194,7 @@ t('lifecycle suspend: interface-rule outbox, incident, streak and policy are ter
           AND resolved_at=last_observed_at AND resolved_at>=acked_at")->fetchColumn() === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM network_rule_states
         WHERE tenant_id=3 AND condition_state='unknown' AND breach_streak=0 AND clear_streak=0
-          AND last_value IS NULL")->fetchColumn() === 1
+          AND observed_value IS NULL")->fetchColumn() === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM network_rule_policies
         WHERE tenant_id=3 AND (is_enabled<>0 OR notifications_enabled<>0)")->fetchColumn() === 0);
 t('lifecycle suspend: queued/running health work is terminal, clock-safe, and tenant-bounded',

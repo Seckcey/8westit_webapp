@@ -211,7 +211,7 @@ function snmp_network_rule_resolve_locked(
     $effective=max($at,(string)$active['opened_at'],(string)$active['last_observed_at'],
         (string)($active['acked_at']??''));
     $st=tenant_prepare($pdo,"UPDATE network_rule_alerts SET status='resolved',last_interface_run_id=?,
-            last_value=?,last_observed_at=?,resolved_at=?,resolution_reason=?
+            observed_value=?,last_observed_at=?,resolved_at=?,resolution_reason=?
         WHERE tenant_id=? AND id=? AND status IN('open','acked')",$tenantId);
     $st->execute([$runId,$value,$effective,$effective,$reason,$tenantId,(int)$active['id']]);
     if($st->rowCount()!==1)throw new RuntimeException('network rule resolution lost ownership');
@@ -270,11 +270,11 @@ function snmp_network_rules_evaluate_device(
         $next=snmp_network_rule_state_transition($priorForTransition,$measurement);
         $stateWrite=tenant_prepare($pdo,'INSERT INTO network_rule_states
             (tenant_id,policy_id,device_id,if_index,last_interface_run_id,condition_state,
-             breach_streak,clear_streak,last_value,last_evaluated_at)
+             breach_streak,clear_streak,observed_value,last_evaluated_at)
             VALUES(?,?,?,?,?,?,?,?,?,?)
             ON DUPLICATE KEY UPDATE last_interface_run_id=VALUES(last_interface_run_id),
              condition_state=VALUES(condition_state),breach_streak=VALUES(breach_streak),
-             clear_streak=VALUES(clear_streak),last_value=VALUES(last_value),
+             clear_streak=VALUES(clear_streak),observed_value=VALUES(observed_value),
              last_evaluated_at=VALUES(last_evaluated_at)',$tenantId);
         $stateWrite->execute([$tenantId,$policyId,$deviceId,$ifIndex,$interfaceRunId,$next['state'],
             $next['breach_streak'],$next['clear_streak'],$next['value'],$observedAt]);
@@ -282,7 +282,7 @@ function snmp_network_rules_evaluate_device(
         if((int)$policy['is_enabled']!==1){
             if(is_array($active)){
                 snmp_network_rule_resolve_locked($pdo,$tenantId,$active,$interfaceRunId,
-                    (string)$active['last_value'],$observedAt,'policy_disabled','Policy is disabled');
+                    (string)$active['observed_value'],$observedAt,'policy_disabled','Policy is disabled');
                 $result['resolved']++;
             }
             $result['unknown']++;continue;
@@ -291,7 +291,7 @@ function snmp_network_rules_evaluate_device(
         if($next['state']==='hold'){
             if(is_array($active)){
                 $hold=tenant_prepare($pdo,'UPDATE network_rule_alerts SET last_interface_run_id=?,
-                    last_value=?,last_observed_at=? WHERE tenant_id=? AND id=? AND status IN(\'open\',\'acked\')',$tenantId);
+                    observed_value=?,last_observed_at=? WHERE tenant_id=? AND id=? AND status IN(\'open\',\'acked\')',$tenantId);
                 $hold->execute([$interfaceRunId,$next['value'],max($observedAt,(string)$active['last_observed_at']),
                     $tenantId,(int)$active['id']]);$result['updated']++;
             }
@@ -304,7 +304,7 @@ function snmp_network_rules_evaluate_device(
                 $result['resolved']++;
             }elseif(is_array($active)){
                 $clearUpdate=tenant_prepare($pdo,'UPDATE network_rule_alerts SET last_interface_run_id=?,
-                    last_value=?,last_observed_at=? WHERE tenant_id=? AND id=? AND status IN(\'open\',\'acked\')',$tenantId);
+                    observed_value=?,last_observed_at=? WHERE tenant_id=? AND id=? AND status IN(\'open\',\'acked\')',$tenantId);
                 $clearUpdate->execute([$interfaceRunId,$next['value'],
                     max($observedAt,(string)$active['last_observed_at']),$tenantId,(int)$active['id']]);
                 $result['updated']++;
@@ -314,7 +314,7 @@ function snmp_network_rules_evaluate_device(
 
         $message=snmp_network_rule_message($policy,$interface,(string)$next['value']);
         if(is_array($active)){
-            $update=tenant_prepare($pdo,'UPDATE network_rule_alerts SET last_interface_run_id=?,last_value=?,
+            $update=tenant_prepare($pdo,'UPDATE network_rule_alerts SET last_interface_run_id=?,observed_value=?,
                     last_observed_at=?,message=? WHERE tenant_id=? AND id=? AND status IN(\'open\',\'acked\')',$tenantId);
             $update->execute([$interfaceRunId,$next['value'],max($observedAt,(string)$active['last_observed_at']),
                 $message,$tenantId,(int)$active['id']]);$result['updated']++;continue;
@@ -323,7 +323,7 @@ function snmp_network_rules_evaluate_device(
         $insert=tenant_prepare($pdo,'INSERT INTO network_rule_alerts
             (tenant_id,policy_id,device_id,if_index,rule_kind,direction,severity,status,
              notification_snapshot_enabled,opened_interface_run_id,last_interface_run_id,
-             threshold_snapshot,clear_threshold_snapshot,opened_value,last_value,message,
+             threshold_snapshot,clear_threshold_snapshot,opened_value,observed_value,message,
              opened_at,last_observed_at)
             VALUES(?,?,?,?,?,?,?,\'open\',?,?,?,?,?,?,?,?,?,?)',$tenantId);
         $insert->execute([$tenantId,$policyId,$deviceId,$ifIndex,$policy['rule_kind'],$policy['direction'],
@@ -347,10 +347,10 @@ function snmp_network_rules_mark_device_unknown(
     $policies->execute([$tenantId,$deviceId]);$rows=$policies->fetchAll();
     $write=tenant_prepare($pdo,'INSERT INTO network_rule_states
         (tenant_id,policy_id,device_id,if_index,last_interface_run_id,condition_state,
-         breach_streak,clear_streak,last_value,last_evaluated_at)
+         breach_streak,clear_streak,observed_value,last_evaluated_at)
         VALUES(?,?,?,?,?,\'unknown\',0,0,NULL,?)
         ON DUPLICATE KEY UPDATE last_interface_run_id=VALUES(last_interface_run_id),
-         condition_state=\'unknown\',breach_streak=0,clear_streak=0,last_value=NULL,
+         condition_state=\'unknown\',breach_streak=0,clear_streak=0,observed_value=NULL,
          last_evaluated_at=VALUES(last_evaluated_at)',$tenantId);
     foreach($rows as$row)$write->execute([$tenantId,(int)$row['id'],$deviceId,(int)$row['if_index'],$interfaceRunId,$at]);
     return count($rows);
@@ -450,7 +450,7 @@ function snmp_network_rule_policy_save(
                         $clock=$now??new DateTimeImmutable('now',new DateTimeZone('UTC'));
                         $at=$clock->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
                         snmp_network_rule_resolve_locked($tx,$tenantId,$active,(int)$active['last_interface_run_id'],
-                            (string)$active['last_value'],$at,$disable?'policy_disabled':'policy_changed',
+                            (string)$active['observed_value'],$at,$disable?'policy_disabled':'policy_changed',
                             $disable?'Policy is disabled':'Policy changed');$resolved=true;
                     }
                     $reset=tenant_prepare($tx,'DELETE FROM network_rule_states WHERE tenant_id=? AND policy_id=?',$tenantId);
@@ -487,7 +487,7 @@ function snmp_network_rules_retire_device(
         WHERE d.tenant_id=? AND a.tenant_id=? AND a.device_id=? AND d.status='pending'",$tenantId);
     $skip->execute([$tenantId,$tenantId,$deviceId]);$skipped=$skip->rowCount();
     foreach($active as$alert)snmp_network_rule_resolve_locked($pdo,$tenantId,$alert,
-        (int)$alert['last_interface_run_id'],(string)$alert['last_value'],$retiredAt,'retired',
+        (int)$alert['last_interface_run_id'],(string)$alert['observed_value'],$retiredAt,'retired',
         'Stopped because network device was retired');
     $disable=tenant_prepare($pdo,'UPDATE network_rule_policies SET is_enabled=0,notifications_enabled=0
         WHERE tenant_id=? AND device_id=? AND (is_enabled=1 OR notifications_enabled=1)',$tenantId);
@@ -555,7 +555,7 @@ function snmp_network_rule_client_snapshot(PDO$pdo,int$tenantId,int$clientId): a
     if($tenantId<=0||$clientId<=0)throw new InvalidArgumentException('invalid network rule client scope');
     if(!snmp_network_rules_schema_available($pdo))return['schema_available'=>false,'policies'=>[]];
     $st=tenant_prepare($pdo,"SELECT p.*,i.if_name,i.if_alias,i.if_descr,
-            rs.condition_state,rs.breach_streak,rs.clear_streak,rs.last_value,rs.last_evaluated_at,
+            rs.condition_state,rs.breach_streak,rs.clear_streak,rs.observed_value,rs.last_evaluated_at,
             a.id AS active_alert_id,a.status AS active_alert_status,a.opened_at AS active_opened_at
         FROM network_rule_policies p
         JOIN network_devices d ON d.tenant_id=p.tenant_id AND d.id=p.device_id AND d.client_id=?

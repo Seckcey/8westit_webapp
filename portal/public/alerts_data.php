@@ -100,7 +100,7 @@ if($networkRulesReady){
             'metric_key'=>'snmp_'.(string)$r['rule_kind'],'instance'=>$interface,
             'severity'=>(string)$r['severity'],'status'=>(string)$r['status'],
             'threshold'=>$r['threshold_snapshot']!==null?(float)$r['threshold_snapshot']:null,
-            'last_val'=>(float)$r['last_value'],'message'=>(string)$r['message'],
+            'last_val'=>(float)$r['observed_value'],'message'=>(string)$r['message'],
             'opened_at'=>(string)$r['opened_at'],'age_secs'=>$opened!==null?max(0,$now-$opened):null,
             'acked_at'=>$r['acked_at'],'acked_by'=>null,'resolved_at'=>$r['resolved_at'],
         ];

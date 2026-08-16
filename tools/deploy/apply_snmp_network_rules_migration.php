@@ -8,8 +8,8 @@ require_once __DIR__.'/apply_snmp_interface_history_migration.php';
 const MP_SNMP_NRULE_MIG_ID='phase7_3_snmp_network_rules';
 const MP_SNMP_NRULE_MIG_TABLE='network_rule_policies';
 const MP_SNMP_NRULE_MIG_REPO_PATH='portal/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql';
-const MP_SNMP_NRULE_MIG_EXEC_SHA256='9e9676fe180c19232a5018653399b810ee7e2ace53adbe1155b93de24410a70f';
-const MP_SNMP_NRULE_MIG_FULL_SHA256='1dbff4b4f23e45980a4dc07f954293c5416c320b5a7f0c1b22db86f8ce8e557c';
+const MP_SNMP_NRULE_MIG_EXEC_SHA256='031533e21bd3575fbd866938b1b606ed8cc2c258cf47a03978de3e604c33e8b3';
+const MP_SNMP_NRULE_MIG_FULL_SHA256='63853b7ec1fb9791df9ed013c666c904f2aead246b1ec2e6f29c957a46e856fb';
 const MP_SNMP_NRULE_MIG_MODE='100644';
 const MP_SNMP_NRULE_MIG_MARKER='SET NAMES utf8mb4;';
 const MP_SNMP_NRULE_MIG_LOCK='milepost:migration:phase7_3_snmp_network_rules';
@@ -53,7 +53,7 @@ function mp_snmp_nrule_mig_expected_columns():array
             'condition_state'=>['type'=>"enum('unknown','hold','clear','breach')",'nullable'=>false,'default'=>'unknown','collation'=>$binary],
             'breach_streak'=>['type'=>'smallint unsigned','nullable'=>false,'default'=>'0'],
             'clear_streak'=>['type'=>'smallint unsigned','nullable'=>false,'default'=>'0'],
-            'last_value'=>['type'=>'decimal(30,6) unsigned','nullable'=>true,'default'=>null],
+            'observed_value'=>['type'=>'decimal(30,6) unsigned','nullable'=>true,'default'=>null],
             'last_evaluated_at'=>$date,'updated_at'=>$updated,
         ],
         'network_rule_alerts'=>[
@@ -68,7 +68,7 @@ function mp_snmp_nrule_mig_expected_columns():array
             'threshold_snapshot'=>['type'=>'decimal(30,6) unsigned','nullable'=>true,'default'=>null],
             'clear_threshold_snapshot'=>['type'=>'decimal(30,6) unsigned','nullable'=>true,'default'=>null],
             'opened_value'=>['type'=>'decimal(30,6) unsigned','nullable'=>false,'default'=>null],
-            'last_value'=>['type'=>'decimal(30,6) unsigned','nullable'=>false,'default'=>null],
+            'observed_value'=>['type'=>'decimal(30,6) unsigned','nullable'=>false,'default'=>null],
             'message'=>['type'=>'varchar(255)','nullable'=>false,'default'=>'','collation'=>$binary],
             'opened_at'=>$date,'last_observed_at'=>$date,
             'acked_at'=>['type'=>'datetime','nullable'=>true,'default'=>null],
@@ -174,13 +174,13 @@ function mp_snmp_nrule_mig_expected_checks():array
         ." AND threshold_value > 0 AND clear_threshold_value >= 0 AND clear_threshold_value < threshold_value))";
     $state="if_index BETWEEN 1 AND 2147483647 AND last_interface_run_id >= 1"
         ." AND breach_streak <= 12 AND clear_streak <= 12 AND ((condition_state = 'unknown'"
-        ." AND breach_streak = 0 AND clear_streak = 0 AND last_value IS NULL) OR (condition_state = 'hold'"
-        ." AND breach_streak = 0 AND clear_streak = 0 AND last_value IS NOT NULL) OR (condition_state = 'breach'"
-        ." AND breach_streak >= 1 AND clear_streak = 0 AND last_value IS NOT NULL) OR (condition_state = 'clear'"
-        ." AND breach_streak = 0 AND clear_streak >= 1 AND last_value IS NOT NULL))";
+        ." AND breach_streak = 0 AND clear_streak = 0 AND observed_value IS NULL) OR (condition_state = 'hold'"
+        ." AND breach_streak = 0 AND clear_streak = 0 AND observed_value IS NOT NULL) OR (condition_state = 'breach'"
+        ." AND breach_streak >= 1 AND clear_streak = 0 AND observed_value IS NOT NULL) OR (condition_state = 'clear'"
+        ." AND breach_streak = 0 AND clear_streak >= 1 AND observed_value IS NOT NULL))";
     $alertShape="if_index BETWEEN 1 AND 2147483647 AND notification_snapshot_enabled IN (0,1)"
         ." AND opened_interface_run_id >= 1 AND last_interface_run_id >= opened_interface_run_id"
-        ." AND opened_value >= 0 AND last_value >= 0 AND ((rule_kind = 'link_down' AND direction = 'any'"
+        ." AND opened_value >= 0 AND observed_value >= 0 AND ((rule_kind = 'link_down' AND direction = 'any'"
         ." AND threshold_snapshot IS NULL AND clear_threshold_snapshot IS NULL) OR (rule_kind = 'utilization'"
         ." AND direction IN ('in','out','any') AND threshold_snapshot > 0 AND threshold_snapshot <= 100"
         ." AND clear_threshold_snapshot >= 0 AND clear_threshold_snapshot < threshold_snapshot) OR"

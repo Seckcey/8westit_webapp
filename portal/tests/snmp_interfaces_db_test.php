@@ -440,11 +440,11 @@ try{
         }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
     };
     $clearOne=$ruleEvidenceRun(7001,'up',true,$clock5->modify('+3 seconds'));
-    $afterClearOne=$pdo->query("SELECT status,last_value FROM network_rule_alerts WHERE id=$ruleAlertId")->fetch();
+    $afterClearOne=$pdo->query("SELECT status,observed_value FROM network_rule_alerts WHERE id=$ruleAlertId")->fetch();
     $clearTwo=$ruleEvidenceRun(7002,'up',true,$clock5->modify('+4 seconds'));
     snmp_if_db_t('two consecutive valid up snapshots update then auto-resolve the acknowledged incident',
         ($clearOne['result']['updated']??0)===1&&$afterClearOne['status']==='acked'
-        &&(string)$afterClearOne['last_value']==='0.000000'
+        &&(string)$afterClearOne['observed_value']==='0.000000'
         &&($clearTwo['result']['resolved']??0)===1
         &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_alerts
             WHERE id=$ruleAlertId AND status='resolved' AND resolution_reason='recovered'

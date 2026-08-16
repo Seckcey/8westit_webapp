@@ -288,7 +288,7 @@ function render_snmp_client_network_rules(
               <td data-label="Rule"><strong><?= e(snmp_client_network_rule_kind_label((string)$policy['rule_kind'])) ?></strong><br><span class="muted small"><?= e(ucfirst((string)$policy['severity'])) ?></span></td>
               <td data-label="Thresholds"><?= e(snmp_client_network_rule_threshold_label($policy)) ?></td>
               <td data-label="Sustain / clear"><?= (int)$policy['sustain_count'] ?> / <?= (int)$policy['clear_count'] ?> complete samples</td>
-              <td data-label="Evidence state" class="<?= e($stateClass) ?>"><?= e(ucfirst($state)) ?><?php if($policy['last_value']!==null):?><br><span class="muted small"><?= e((string)$policy['last_value']) ?></span><?php endif;?></td>
+              <td data-label="Evidence state" class="<?= e($stateClass) ?>"><?= e(ucfirst($state)) ?><?php if($policy['observed_value']!==null):?><br><span class="muted small"><?= e((string)$policy['observed_value']) ?></span><?php endif;?></td>
               <td data-label="Policy"><?= (int)$policy['is_enabled']===1?'Enabled':'Disabled' ?><br><span class="muted small"><?= (int)$policy['notifications_enabled']===1?'Notifications on':'Notifications off' ?></span></td>
               <td data-label="Incident"><?php if(!empty($policy['active_alert_id'])):?><a href="alerts.php"><?= e(strtoupper((string)$policy['active_alert_status'])) ?></a><?php else:?>None active<?php endif;?></td>
             </tr>
