@@ -4,20 +4,32 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-14 — **Client-scoped SNMPv3 setup and plain-language network presentation are
-deployed at `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`, with every ongoing runtime gate still off.**
-PRs #333–#336 added protected per-client SNMPv3 login management, device/profile setup, safe one-device
-connection tests, saved-device presentation, and the production site-ownership query repair found by signed-in
-acceptance. Main push CI `31784396995`, protected audit `31784583811`, deploy `31784634070`, and post-deploy
-audit `31784681133` all passed. The receiver preserved rollback material at
-`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260814T083728Z-252a25d789f1ed3d5de8930b398cde1f7a8a9bfa.AvrWYL`
-and reported the protected `config.php` unchanged. Signed-in production acceptance showed two approved RPM
-access points saved and responding, one SNMPv3 login ready, all three configured checks marked **Not
-monitoring**, and ongoing monitoring **Off**. A direct password-free production configuration check confirmed
-`discovery_enabled=false`, `polling_enabled=false`, and `allow_v2c=false`; the UDM Pro compatibility attempt
-remains a bounded no-response result, not a monitoring failure. **Current accepted production SHA
-`252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`; next
-`expected_current_sha=252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`.**
+Last revised: 2026-08-16 — **The default-off SNMP health, availability-alert, current-interface, and LLDP
+release is deployed at `75861577fd0713cf229b166b07140ec06fbee67a`.** All four protected migrations were
+applied with verified release controls. Agent 1.20.0 is signed, published with `fleet_wide=false`, and
+installed only on RPM-DC1. The bounded two-device RPM health/LLDP canary produced green health plus honest
+`unsupported` LLDP evidence on both access points, wrote zero neighbor rows or guessed edges, passed
+signed-in presentation acceptance, and returned every SNMP gate, profile, collector, lease, marker, and
+timer to off/quiet state. The exact-device availability-alert state machine also passed quiet-through-two,
+third-miss open, signed-in acknowledgement, first-fresh-success recovery, and idempotent delivery enqueue/
+retry acceptance. Actual outbound email remains unaccepted because Graph rejected the configured sender
+mailbox as `MailboxNotEnabledForRESTAPI`. This is one named-client scope, never fleet-wide authorization.
+**Current accepted production SHA `75861577fd0713cf229b166b07140ec06fbee67a`; next
+`expected_current_sha=75861577fd0713cf229b166b07140ec06fbee67a`.** Full LLDP release and canary evidence:
+[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md). Alert evidence:
+[`deployment/SNMP_ALERT_CANARY_2026_08_16.md`](deployment/SNMP_ALERT_CANARY_2026_08_16.md).
+
+The LLDP boundary remains default-off: a separate exact-device `lldp_poll` operation, bounded IEEE
+LLDP-MIB collection, latest-neighbor presentation, conservative same-client topology resolution, and no
+assumption that an LLDP local port number is IF-MIB `ifIndex`. It persists no guessed edge and changes no
+health or availability state. There is no activation UI, endpoint job, automation, service ticket, SNMP
+SET, trap listener, or new cron. Interface history/charts, richer network thresholds/inventory, traps, and
+broader-vendor acceptance remain outside this released slice.
+
+Previous revision 2026-08-15 — `94669af321fe3bf5f8345034dd7aa280078640fc` deployed the protected
+default-off health, availability-alert, and current-interface release before LLDP was added. Agent 1.19.0
+was signed and published only for RPM-DC1; the bounded health/interface evidence passed, with interface
+collection returned off. That accepted production SHA is historical after the 2026-08-16 LLDP release.
 
 Previous revision 2026-08-13 — **The default-off Phase 7.3 SNMP foundation and the bounded 1.17.1 diagnostic
 canary are deployed; the UDM Pro attempt is classified safely as `timeout`, while every SNMP runtime feature
@@ -853,9 +865,12 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `1e29f460a1a186eb2b5ce3ff2ccdd2eb228b240b`, the default-off Phase 7.3
-SNMP 1.17.1 diagnostic release (PR #330; push CI `31735891008`, protected audit `31736157163`, deploy
-`31736218924`, post-audit `31736306375`; no migration). The protected six-table foundation remains from
+are live. Current production is `75861577fd0713cf229b166b07140ec06fbee67a`, the protected default-off
+SNMP health, availability-alert, interface, and LLDP release described at the top of this roadmap. The earlier
+`252a25d789f1ed3d5de8930b398cde1f7a8a9bfa` client-scoped setup/presentation release and
+`1e29f460a1a186eb2b5ce3ff2ccdd2eb228b240b` SNMP 1.17.1 diagnostic release are historical (PR #330;
+push CI `31735891008`, protected audit `31736157163`, deploy `31736218924`, post-audit `31736306375`;
+no migration). The protected six-table foundation remains from
 PRs #323 + #326 (CI `31673601525`, migration/deploy `31674682480`). Its immediate predecessors,
 now historical, are `51fbe533dc2eb249bbc3ff87b90647a705f7e19e`, the RustDesk relay lifecycle release
 (PR #324; deploy `31666208949`, post-audit `31666847978`), and
@@ -998,6 +1013,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, latest interface state/current rates, and LLDP latest-neighbor/topology are deployed default-off at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed/published only for RPM-DC1; bounded health/interface/LLDP evidence exists, and the availability-alert state-machine canary passed through open, signed-in acknowledgement, and recovery. Every canary gate is back off. Actual outbound email acceptance is blocked on the configured Graph sender mailbox. Interface history/charts, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -1189,17 +1205,23 @@ zero-activation sentence true.
 
 ## Current priority order (authoritative)
 
-1. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
+1. **Finish SNMP outbound-email acceptance and continue the bounded SNMP roadmap.** The released health,
+   interface, LLDP, and availability-alert state-machine canaries are complete and every runtime gate is
+   back off. Restore an approved REST-capable Graph sender mailbox or approved working alternate transport,
+   then prove one actual exact-device network-alert delivery end to end. Later engineering remains separately
+   gated: interface errors/discards and history, richer rules/inventory, authenticated traps, and broader-
+   vendor acceptance. Keep every unrelated activation off throughout.
+2. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
    mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
    external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway
    is retired. Never revert to `single` now that non-house ownership exists.
-2. **Continue the public self-service rollout and first-use guidance.** 8 West ID owns identity,
+3. **Continue the public self-service rollout and first-use guidance.** 8 West ID owns identity,
    email verification, MFA, billing, entitlement, and provisioning eligibility. Milepost owns the
    resulting tenant receipt and endpoint onboarding. Maintain the suite-wide Westy v1 browser-layout
    contract without moving app data, chat engines, product actions, or onboarding authority to the
    shared asset host. Extend the same first-use pattern to other suite apps only through separately
    reviewed releases.
-3. **Continue Phase 7 hardening without confusing accepted risk with completion:** the inheriting-table
+4. **Continue Phase 7 hardening without confusing accepted risk with completion:** the inheriting-table
    PR-2 re-baseline, per-tenant shared-tool enablement, NULL-script copy-on-import, RT-cache partitioning
    and tenant-explicit Safeharbor routing remain recorded debt. Then resume the remaining original-roadmap
    phases according to founder priority. Endpoint software rollout remains separately approved

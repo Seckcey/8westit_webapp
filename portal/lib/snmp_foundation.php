@@ -10,9 +10,19 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 
+/** @return array{discovery:bool,polling:bool,v2c:bool} */
+function snmp_foundation_effective_gates(bool$discovery,bool$polling,bool$v2c,
+    bool$runtimeConfig,bool$stopRequested=false,bool$windowReady=true):array
+{
+    if($runtimeConfig&&($stopRequested||($polling&&($discovery||$v2c||!$windowReady))))
+        return['discovery'=>false,'polling'=>false,'v2c'=>false];
+    return['discovery'=>$discovery,'polling'=>$polling,'v2c'=>$v2c];
+}
+
 /** @return array{discovery_enabled:bool,polling_enabled:bool,allow_v2c:bool,max_profile_hosts:int,collector_lease_sec:int,collector_stale_after_sec:int} */
 function snmp_foundation_settings(?array $raw = null): array
 {
+    $fromConfig = $raw === null;
     if ($raw === null) {
         $configured = cfg('network_snmp', []);
         $raw = is_array($configured) ? $configured : [];
@@ -27,14 +37,40 @@ function snmp_foundation_settings(?array $raw = null): array
     $stale = is_int($stale) ? $stale : (is_string($stale) && ctype_digit($stale) ? (int)$stale : 180);
     $stale = max(60, min(900, $stale));
     $discovery = ($raw['discovery_enabled'] ?? false) === true;
+    $polling = ($raw['polling_enabled'] ?? false) === true;
+    $v2c = ($raw['allow_v2c'] ?? false) === true;
+    /* A fixed stop tombstone closes every real SNMP path, even after polling has been killed. The
+       bounded pilot deadline is also authoritative whenever real polling is requested. Explicit
+       arrays stay hermetic for migration and contract tests. */
+    $stopRequested=false;$windowReady=true;
+    if($fromConfig){
+        require_once __DIR__.'/snmp_health_pilot_stop.php';
+        $stopRequested=snmp_health_pilot_stop_marker_present();
+        if(!$stopRequested&&$polling){
+            require_once __DIR__.'/snmp_health_pilot.php';
+            $windowReady=snmp_health_pilot_window_load()!==null;
+        }
+    }
+    $gates=snmp_foundation_effective_gates(
+        $discovery,$polling,$v2c,$fromConfig,$stopRequested,$windowReady
+    );
+    $discovery=$gates['discovery'];$polling=$gates['polling'];$v2c=$gates['v2c'];
     return [
         'discovery_enabled' => $discovery,
-        'polling_enabled'   => $discovery && ($raw['polling_enabled'] ?? false) === true,
-        'allow_v2c'         => $discovery && ($raw['allow_v2c'] ?? false) === true,
+        'polling_enabled'   => $polling,
+        'allow_v2c'         => ($discovery || $polling) && $v2c,
         'max_profile_hosts' => $max,
         'collector_lease_sec'       => $lease,
         'collector_stale_after_sec' => $stale,
     ];
+}
+
+/** Recurring pilot health is valid only behind its exact three-gate combination. */
+function snmp_health_gates_exact(array$settings):bool
+{
+    return($settings['polling_enabled']??false)===true
+        &&($settings['discovery_enabled']??false)===false
+        &&($settings['allow_v2c']??false)===false;
 }
 
 function snmp_discovery_enabled(?array $raw = null): bool

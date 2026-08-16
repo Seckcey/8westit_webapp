@@ -1,14 +1,23 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
-**Status: protected migration verifier, collector lease contract, and bounded agent polling slice implemented;
-the safe 1.17.1 diagnostic contract is also implemented and deployed. The production credential master key is configured.
-Signed agent 1.17.1 is published through the immutable installer path, and RPM-DC1 (agent 10) was its only
-matching one-shot target: it upgraded, reconnected, consumed the target, and retained `snmp_collector`.
-One approved `192.168.0.1/32` cycle attempted exactly one UDM Pro and stored only `failed/timeout`, with
-zero reachable, zero identified, no truncation, and no device/address rows. The pilot was immediately
-disabled; discovery, polling, v2c, the credential, profile, and collector are all off with no lease.
-The client-owned Network Integrations & Secrets surface and its protected additive migration are
-implemented on an isolated branch but are not migrated or deployed.**
+**Production status:** the protected discovery, recurring-health, availability-alert, current-interface,
+and LLDP foundations are deployed at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed,
+published with `fleet_wide=false`, and assigned only to RPM-DC1. The bounded two-device RPM health/LLDP
+canary produced green health and honest `unsupported` LLDP evidence on both access points, with zero
+neighbor rows or guessed links. Signed-in presentation acceptance passed, and every discovery, health,
+interface, LLDP, and v2c gate plus the exact profiles/collectors/leases returned off. The exact-device
+availability-alert state-machine canary also passed: quiet through two misses, one incident at the third,
+signed-in acknowledgement, first-fresh-success recovery, and one open plus one recovery delivery queued.
+Actual outbound email acceptance remains blocked because Microsoft Graph rejected the configured sender
+mailbox as `MailboxNotEnabledForRESTAPI`. Full evidence is in
+[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md) and
+[`deployment/SNMP_ALERT_CANARY_2026_08_16.md`](deployment/SNMP_ALERT_CANARY_2026_08_16.md).
+
+**Current release boundary (deployed, default-off):** LLDP remains a separate exact-device `lldp_poll`
+operation backed by a protected two-table schema, bounded IEEE LLDP-MIB collection, latest-neighbor
+presentation, lifecycle/retention cleanup, and the exact agent 1.20.0 capability. The migration created no
+activation row, `lldp_topology_enabled` defaults false and is false after canary closeout, and there is no
+activation UI.
 
 ## Outcome
 
@@ -17,7 +26,8 @@ system identity and does not replace or extend the current ICMP/ARP `/24` scanne
 
 The foundation provides:
 
-- separate default-off gates for discovery, polling, and legacy SNMPv2c;
+- separate default-off gates for discovery, health polling, interface polling, LLDP topology,
+  availability alerts, and legacy SNMPv2c;
 - direct tenant ownership on every new table;
 - per-client encrypted credential records, inactive by default;
 - bounded private-IPv4 scan profiles, disabled by default;
@@ -46,8 +56,77 @@ The foundation provides:
   constraint enforcement, single-active-primary rule, two-tenant overlapping-CIDR isolation, lease
   fencing, expiry takeover, release, and concurrent primary/standby claims.
 
-`discovery_enabled` alone governs this system-identity cycle. `polling_enabled` remains reserved and
-default-off for later metric polling after its own schema, retention, alerting, and approval review.
+The current recurring-health release slice additionally provides:
+
+- a `health_poll` operation controlled only by the independent `polling_enabled` gate;
+- assignments containing at most 128 exact saved device IDs and private primary addresses, never a
+  CIDR to expand and never caller-selected OIDs;
+- agent 1.18.0 source that reads only `sysUpTime.0`, with eight workers, a 1.5-second request timeout,
+  one retry, and a 60-second all-or-nothing cycle deadline;
+- one latest health row per device, generation-fenced poll-run and target evidence, raw reachability/
+  uptime/response samples, and hourly/daily rollups;
+- a three-miss threshold before a device is shown as not responding, with one or two missed checks
+  shown as degraded rather than as an outage;
+- bounded failure backoff, stale-run cleanup, incremental rollups, and batched retention; and
+- executed two-tenant MySQL tests for assignment, ingest, replay, retirement races, gate isolation,
+  rollups, retention, and migration drift refusal.
+
+The current availability-alert release slice additionally provides:
+
+- a separate exact-boolean `network_snmp.alerts_enabled` gate; the existing `alerts.enabled` gate and an
+  exact-device policy must also be on before a new incident can open;
+- a critical availability incident only when the persisted health state reaches the existing three-miss
+  `unreachable` threshold, followed by automatic recovery only from a fresh successful health report;
+- directly tenant-owned policy, incident, and notification-outbox rows that follow `network_devices`
+  rather than inventing an endpoint `agents` owner;
+- a separate per-device notification switch captured on incident open, defaulting off independently of
+  the incident policy;
+- acknowledgement on the existing Alerts and NOC pages, with no manual network-device resolve action;
+- optional open/recovery email and webhook notifications drained by the existing `alerts_dispatch.php`
+  cron under the same tenant lifecycle lock; and
+- no new endpoint directive, agent operation, job, automation, service ticket, SNMP socket, or cron.
+
+The current interface-snapshot release slice additionally provides:
+
+- a separate exact-boolean `network_snmp.interfaces_enabled` gate with no activation control in the portal;
+- a distinct `interface_poll` operation for one exact saved non-retired device, never a CIDR, scheduled no
+  more frequently than every 15 minutes and claimed only after credential tests and health work;
+- a full completed snapshot limited to 1–256 interfaces for that one assigned device;
+- agent 1.19.0 source using the already pinned SharpSnmpLib 12.5.7 dependency to read exactly twelve fixed
+  IF-MIB/IF-X-MIB column roots and `sysUpTime.0`, with no caller-selected OIDs and no 32-bit counter fallback;
+- complete latest snapshots with one row per interface, retained missing-interface state, canonical decimal
+  Counter64 evidence, IF-MIB `ifCounterDiscontinuityTime` evidence, and explicit `learning`, `current`,
+  `reset`, or `unavailable` rate state;
+- current inbound and outbound rates only when two valid monotonic samples, unchanged per-interface counter-
+  discontinuity evidence, and device uptime make that calculation honest; a restart, reset, missing counter,
+  missing discontinuity evidence, or invalid interval never becomes a fabricated rate;
+- read-only per-device disclosure on the Network Integrations page, with no charts and no sum across
+  interfaces; and
+- isolation from device availability: an interface collection failure never increments a health miss,
+  opens or resolves an incident, or emits a job, automation, service ticket, or new schedule.
+
+The current LLDP release slice additionally provides:
+
+- a separate exact-boolean `network_snmp.lldp_topology_enabled` gate with no activation control in the
+  portal and an exact agent 1.20.0 `snmp_lldp_topology` capability floor;
+- a distinct `lldp_poll` operation for one exact saved non-retired SNMPv3 device, scheduled no more
+  frequently than hourly and claimed after interface work but before discovery;
+- fixed, collector-owned IEEE LLDP-MIB scalar and table roots only, with GETBULK max-repetitions 16,
+  64 pages per root, 256 neighbors, and a 60-second end-to-end poll/serialize/report fence;
+- all-or-nothing completed snapshots, including a truthful zero-neighbor result when the required local
+  identity and table-change scalars are present; a reboot, changed table, unsupported MIB, cancellation,
+  deadline, malformed identifier, or incomplete walk persists only safe run evidence;
+- directly tenant-owned latest-neighbor rows keyed from subtype-aware local/remote identity, with missing
+  state and no guessed link history; and
+- conservative presentation that resolves a saved-device edge only for an exact unique same-client local
+  chassis match and resolves a local interface only by exact unique subtype-aware ID evidence. LLDP local
+  port numbers are never treated as IF-MIB `ifIndex` values.
+
+`discovery_enabled` governs only subnet identity discovery. `polling_enabled` governs only exact saved-
+device health checks. `interfaces_enabled` governs only exact saved-device interface snapshots.
+`lldp_topology_enabled` governs only exact saved-device LLDP snapshots. `alerts_enabled` governs only the
+server-side availability incident path. None implies another, and `allow_v2c` remains a separate legacy
+exception.
 
 ## Hard decisions
 
@@ -58,8 +137,10 @@ default-off for later metric polling after its own schema, retention, alerting, 
 3. **SNMPv3 is the default.** `authPriv` with SHA-256/AES-128 is the preferred profile. `authNoPriv` and
    SHA-1 are explicit compatibility choices. SNMPv2c requires its own deployment-level exception plus a
    profile choice. SNMPv1 is outside the closed vocabulary.
-4. **Read-only means no SNMP SET.** This first slice uses GET only against seven fixed scalar OIDs.
-   Device configuration, firmware changes, write communities, walks, and caller-selected OIDs are outside it.
+4. **Read-only means no SNMP SET.** Discovery uses GET against seven fixed scalar OIDs; health uses one
+   fixed scalar; interface snapshots use collector-owned, bounded GETBULK paging over fixed IF-MIB/IF-X-MIB
+   columns; LLDP uses fixed IEEE LLDP-MIB scalars and bounded table roots only.
+   Device configuration, firmware changes, write communities, and caller-selected OIDs remain outside it.
 5. **Polling comes before traps.** Traps require customer-side inbound UDP, source-authentication and NAT
    decisions. The first implementation remains outbound-only through an enrolled collector.
 6. **Credentials never cross clients.** Ciphertext is AES-256-GCM with associated data binding tenant,
@@ -88,10 +169,42 @@ The additive migration creates six empty table families:
 | `network_devices` | Durable device identity and latest bounded system inventory. |
 | `network_device_addresses` | Address history without making IP the permanent resource identity. |
 
-Interfaces, LLDP neighbors, inventory snapshots, metric latest/history/rollups, network alert targets,
-and trap ingestion belong to later reviewed migrations.
+The recurring-health migration adds five empty, directly tenant-owned tables:
 
-## Implemented collector and polling boundary
+| Table | Purpose |
+|---|---|
+| `network_poll_runs` | Generation-fenced exact-device poll-run evidence. |
+| `network_poll_run_targets` | The saved device and address assigned to each run, plus its safe result. |
+| `network_device_poll_state` | Latest reachable/degraded/unreachable state and next due time. |
+| `network_device_metric_samples` | Bounded raw reachability, uptime, and response-time samples. |
+| `network_device_metric_rollups` | Hourly and daily aggregates used before raw history is pruned. |
+
+The availability-alert migration adds three empty, directly tenant-owned tables:
+
+| Table | Purpose |
+|---|---|
+| `network_alert_policies` | Exact-device availability and notification switches; both default off. |
+| `network_alerts` | One active critical availability incident per saved device, with poll-run lineage and acknowledgement/recovery evidence. |
+| `network_alert_deliveries` | Idempotent open/recovery email and webhook outbox rows for the existing dispatcher. |
+
+The interface-snapshot migration adds two empty, directly tenant-owned tables:
+
+| Table | Purpose |
+|---|---|
+| `network_interface_runs` | One generation-fenced full-snapshot result per exact saved device assignment. |
+| `network_interfaces` | Latest identity, link state, Counter64 and counter-discontinuity evidence, per-direction rate, and missing-state for each interface index. |
+
+The LLDP-topology migration adds two empty, directly tenant-owned tables:
+
+| Table | Purpose |
+|---|---|
+| `network_lldp_runs` | One generation-fenced exact-device LLDP attempt with local identity, stable-walk evidence, safe terminal state, and server report hash. |
+| `network_lldp_neighbors` | Latest subtype-aware local/remote identity, resolved saved-device/interface references, and missing-state per device. |
+
+The migrations create no rows and change no enable flag. Interface history/charts, richer inventory
+snapshots, richer network thresholds, and trap ingestion remain later reviewed work.
+
+## Deployed discovery collector boundary
 
 `portal/lib/snmp_collector_contract.php` defines claim, renew and release operations used by the
 authenticated collector route. `portal/lib/snmp_polling.php` materializes one lease and ingests one
@@ -116,6 +229,131 @@ exactly four fixed categories; exception messages are discarded. The portal acce
 only with attempted > 0, reachable = 0, identified = 0, an empty device list, and no extra report fields.
 This is diagnostic discovery evidence only; it does not enable recurring metric polling.
 
+## Recurring device-health boundary in this release slice
+
+`portal/lib/snmp_health_assignment.php` claims a separate `health_poll` operation only when recurring
+polling is explicitly enabled. The server chooses exact saved devices that belong to the authenticated
+collector's tenant, client, site, and profile. It sends device IDs and private primary addresses only;
+the agent cannot expand a subnet or request another OID. Discovery and health renewals each obey their
+own gate, while release remains possible after an emergency stop.
+
+Agent 1.18.0 source performs one read-only SNMPv3 GET for `sysUpTime.0` per exact target and reports only
+reachable/failed state, uptime ticks, response milliseconds, or one safe failure category. The server
+rejects forged, changed, duplicate, public, cross-tenant, cross-profile, stale-generation, or oversized
+targets. A late result cannot revive a retired device, and an identical terminal replay is idempotent.
+
+The latest-state rule is intentionally conservative: one or two consecutive failures show **Missed 1
+check** or **Missed 2 checks**; the third consecutive failure shows **Not responding**. A later successful
+check immediately restores **Responding**. The page separately labels the latest monitoring check and the
+last discovery scan so users do not mistake saved inventory for active monitoring.
+
+`portal/cron/snmp_health_rollup.php` is an operator-run maintenance command, not an installed schedule.
+Each invocation advances at most one complete UTC hour and one complete UTC day, never aggregates the
+current partial bucket, closes only provably stale generations, and prunes in fixed batches after the
+required rollup exists. It requires an explicit `--dry-run` or `--apply` argument and changes no SNMP gate.
+
+## Interface-snapshot boundary in this release slice
+
+`portal/lib/snmp_interfaces.php` owns a separate `interface_poll` claim/report lifecycle. It reuses the
+authenticated collector, encrypted credential envelope, exact profile/device ownership, lease generation,
+and private-address boundary; it does not extend discovery scope. A claim is eligible only when interface
+polling and the underlying health posture are explicitly enabled, discovery and v2c remain off, the tenant,
+profile, collector, credential, capability, and device all agree, and the device is not retired. Credential
+tests win first, then health checks, then interface work, then LLDP work, then discovery, so interface
+snapshots cannot starve a higher-priority safety or availability check.
+
+Agent 1.19.0 walks only the twelve fixed IF-MIB/IF-X-MIB columns needed for identity, administrative/operational
+state, reported link speed, physical address, 64-bit inbound/outbound octets, and the per-interface
+`ifCounterDiscontinuityTime`, plus `sysUpTime.0`. Counter64 values cross the wire as canonical decimal
+strings and discontinuity evidence crosses as an unsigned TimeTicks value. Each assignment names exactly one saved
+non-retired device; its complete snapshot may contain 1–256 interfaces. Devices without high-capacity
+counters are `unavailable`; there is no silent fallback to rollover-prone 32-bit counters.
+
+The report is a full snapshot, not an append stream or a caller-selected metric query. A successful report
+upserts one latest row per interface index and marks an interface missing only when it is absent from that
+complete device snapshot. Failed, stale, changed, duplicate, cross-tenant, or incomplete evidence cannot
+replace the last complete snapshot. A first valid sample with discontinuity evidence is `learning`; a later
+monotonic sample with unchanged discontinuity evidence and a valid elapsed interval is `current`; a device
+restart, counter regression, or changed per-interface discontinuity value is `reset`; and missing or invalid
+counter, discontinuity, or time evidence is `unavailable`. Rates are stored and shown per direction and per interface only.
+They are never summed because physical ports, VLANs, bonds, tunnels, and parent/child interfaces can carry
+the same traffic.
+
+This follows RFC 2863's counter-delta rule: a manager discards a delta when the interface's
+`ifCounterDiscontinuityTime` changed between samples. `sysUpTime.0` still fences whole-device reboot, but it
+is not a substitute for this per-interface reset evidence.
+
+The Network Integrations page makes one tenant/client-scoped snapshot read and nests the latest state below
+the exact saved device. It calls collection on only for a device still named by the live, validated pilot
+contract. It distinguishes an unapplied schema from no saved snapshot, a failed latest attempt
+from the observation time of a completed snapshot, current from missing interfaces, and all four rate states. It provides no
+chart, history claim, polling or policy toggle, agent action, job, automation, or ticket action. Retired
+devices may show retained latest evidence only and never look actively collected.
+
+The protected interface migration and initial 1.19.0 runtime shipped with `interfaces_enabled=false`.
+The bounded interface canary completed on that release and returned the interface gate off. Agent 1.20.0
+has since superseded it only on the exact RPM collector while retaining the reviewed interface contract.
+This is one named-client acceptance result, not broader rollout authorization.
+
+## LLDP neighbor/topology boundary in this release slice
+
+`portal/lib/snmp_lldp_topology.php` owns a separate `lldp_poll` claim/report lifecycle. It reuses the
+authenticated collector, encrypted SNMPv3 envelope, exact profile/device ownership, lease generation, and
+private-address boundary without widening discovery. Eligibility additionally requires the exact
+`network_snmp.lldp_topology_enabled=true` gate, complete two-table schema, a live signed pilot contract,
+and an exact 1.20.0 agent advertising `snmp_lldp_topology`. The cadence is one hour after every terminal
+attempt. Credential tests, health, and interface work remain higher priority; discovery remains lower.
+
+Agent 1.20.0 reads `sysUpTime.0`, `lldpStatsRemTablesLastChangeTime.0`, required local chassis identity,
+local-port identity/description, and the fixed standard remote chassis/port/system/capability columns.
+GETBULK paging is lexicographically advancing and root-bounded, with max-repetitions 16, at most 64 pages
+per root, at most 256 neighbors, and a shared 60-second cancellation/deadline fence through the final HTTP
+response. Uptime and remote-table change evidence are read before and after the walk; a reboot or table
+change rejects the entire snapshot. Unsupported LLDP-MIB support is a safe terminal result, never partial
+topology. A completed zero-neighbor snapshot is valid only when required scalars and local identity exist.
+
+The server computes the stable neighbor key and report hash; it atomically replaces the latest evidence,
+marks prior unreported neighbors missing, and leaves the retained snapshot unchanged after failed,
+cancelled, stale, replay-conflicting, cross-tenant, or incomplete reports. It never assumes
+`lldpRemLocalPortNum == ifIndex`. A remote saved-device link exists only when the reported remote chassis
+subtype/ID has one exact same-client match among latest completed local LLDP identities. A local interface
+link exists only for one exact subtype-aware ID match using MAC, `ifName`, or `ifAlias` evidence. Ambiguous
+or absent evidence stays **Unresolved**; no name/IP/MAC heuristic or cross-client edge is persisted.
+
+The Network Integrations page shows read-only neighbors under the exact saved device, including local
+port, remote system/port, resolved saved-device/interface links when proven, missing-state, latest completed
+observation, and failed-attempt honesty. It adds no force-directed graph, activation control, job,
+automation, ticket, SNMP SET, trap listener, new cron, or inferred topology.
+
+## Availability-alert boundary in this release slice
+
+`portal/lib/snmp_network_alerts.php` observes the already-persisted health transition inside the same
+tenant-locked transaction. It does not poll a device or issue an agent instruction. A new incident opens
+only at the third consecutive failed check when the global network-alert gate, the existing alert system
+gate, and the exact-device policy are all enabled. A later successful check resolves an open or
+acknowledged incident automatically. Turning either global gate off prevents new incidents and sends. If
+the network-specific gate is off while the existing dispatcher remains on, its next pass terminalizes
+pending network deliveries rather than sending them; the existing alert-system gate still stops the whole
+endpoint-alert work. It still enters the active-tenant fanout long enough to terminalize pending network
+deliveries, then returns from that tenant without a send.
+
+Network incidents are presented alongside endpoint alerts without pretending that a network appliance is
+an agent. Acknowledgement uses the existing CSRF-protected `alerts_action.php` endpoint and tenant-locked
+writer. Network incidents have no manual resolve action: only fresh reachable evidence or device retirement
+can resolve them. Optional open/recovery delivery reuses the existing `alerts_dispatch.php` schedule and
+email/webhook senders. The alert path inserts no endpoint job, automation run, service ticket, or service
+outbox row; adds no endpoint directive or agent operation; opens no SNMP socket; and installs no new cron.
+
+The administrator-only Network Integrations page also exposes a one-way **Retire saved device** action for
+a non-retired device. The CSRF-protected writer locks the exact tenant/client/device under the active-tenant
+lifecycle lock, skips unsent deliveries, disables its availability and notification policy, resolves an
+active incident with reason `retired`, cancels any running interface and LLDP work before marking the device
+retired, clears only the matching profile lease authority, and retains inventory, poll, interface, and LLDP
+history in one transaction. Retained interface rates become `unavailable` rather than looking current,
+while the latest LLDP neighbor snapshot remains historical evidence. There is no unretire
+or activation action, and retirement issues no SNMP request, agent directive, endpoint job, automation, or
+service ticket.
+
 ## Client-owned secret management boundary
 
 The additive client-secrets extension adds one fixed diagnostic-status column and two directly
@@ -130,13 +368,22 @@ Creating a credential makes only that encrypted credential available for an expl
 collector assignments created or bound by this page remain disabled. The extension contains no action to
 enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
 
-## Still required before any monitoring rollout
+## Still required before any broader monitoring rollout
 
-- merge review, protected migration audit/application, and signed-in browser acceptance of the new
-  per-client surface;
-- extend pilot hardware acceptance across representative SNMPv3 vendors and failure modes;
-- reviewed schemas and contracts for interfaces, topology, metric history/rollups, and network alerts;
-- separate owner approvals for discovery, ongoing polling, any v2c exception, and broader rollout.
+- restore an approved working outbound-email sender/transport and complete one actual network-alert
+  delivery acceptance; the exact-device policy/open/ack/recovery state-machine canary is complete;
+- intentionally install and operate the bounded retention command before any ongoing health/LLDP pilot;
+- extend hardware acceptance across representative SNMPv3 vendors and failure modes; and
+- separately review interface history/charts, richer network alert rules, and traps. Discovery expansion,
+  health, interface or LLDP polling, any v2c exception, and every broader rollout remain
+  separate owner decisions.
+
+The LLDP merge/CI, protected audit and migration, default-off portal deploy, signed-in empty-schema
+acceptance, agent 1.20.0 signing/publication/exact-agent assignment, bounded RPM LLDP canary, and exact-device
+availability-alert state-machine canary are complete.
+Both approved access points returned the safe `unsupported` result, no neighbor row was written, and the
+owner controller returned the whole pilot to a verified off/quiet state. See the 2026-08-16 closeout linked
+at the top of this document.
 
 ## Production prerequisite progress — 2026-08-13
 
@@ -171,7 +418,7 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
   zero. This proves safe failure reporting, not SNMPv3 hardware compatibility; the timeout could still be
   reachability, firewall, service, or credential-related without exposing which raw failure occurred.
 
-## Release gates
+## Historical discovery-foundation release gates
 
 The migration artifact is not permission to apply it. Before any production application or activation:
 
@@ -192,5 +439,6 @@ applied the six-table migration, verified every table exact and empty, and deplo
 zero deletions. Independent post-deploy checks confirmed `schema_ok=true`, zero rows in all six tables,
 no `network_snmp` production config block or credential key at that historical migration point, all three
 gates false, login HTTP 200, and unauthenticated POSTs to heartbeat/collector/report refused with HTTP 401.
-Gates 1–5 and the bounded diagnostic-classification canary are complete. Gate 6 remains open for positive
-SNMPv3 hardware compatibility acceptance; Gate 7 remains open, with discovery, polling, and v2c disabled.
+Gates 1–5 and the bounded diagnostic-classification canary were complete at that point. Subsequent
+signed-in acceptance proved two RPM access points respond to bounded SNMPv3 discovery; broader vendor and
+device-family acceptance remains open. Discovery, recurring polling, and v2c remain disabled.

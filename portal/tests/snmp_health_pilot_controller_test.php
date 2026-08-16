@@ -1,0 +1,221 @@
+<?php
+/** Pure controller safety regressions: no DB, systemd, production path, config mutation, or network. */
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+$tmp=sys_get_temp_dir().'/mp-snmp-health-controller-'.bin2hex(random_bytes(6));
+mkdir($tmp.'/portal/lib',0700,true);mkdir($tmp.'/portal/config',0700,true);mkdir($tmp.'/portal/cron',0700,true);
+$portal=dirname(__DIR__);
+foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
+    'snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php']as$file)
+    copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
+copy($portal.'/cron/snmp_health_pilot.php',$tmp.'/portal/cron/snmp_health_pilot.php');
+$key=base64_encode(str_repeat('C',32));
+file_put_contents($tmp.'/portal/config/config.php',"<?php\nreturn array('network_snmp'=>array('discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>'$key'));\n");
+require$tmp.'/portal/lib/snmp_health_pilot.php';define('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS',true);
+require$tmp.'/portal/cron/snmp_health_pilot.php';
+$pass=0;$fail=0;
+function snmp_controller_t(string$name,bool$ok):void{global$pass,$fail;if($ok){$pass++;echo"ok $name\n";}else{$fail++;echo"FAIL $name\n";}}
+function snmp_controller_throws(callable$fn):bool{try{$fn();}catch(Throwable$ignored){return true;}return false;}
+
+$productionStyleConfig=file_get_contents($tmp.'/portal/config/config.php');
+$productionStyleOn=is_string($productionStyleConfig)?snmp_health_pilot_config_transition($productionStyleConfig,false,true):null;
+snmp_controller_t('controller accepts production long-array config with an exact reversible gate transition',
+ is_string($productionStyleOn)&&snmp_health_pilot_config_transition($productionStyleOn,true,false)===$productionStyleConfig);
+
+$request='stop-123-'.str_repeat('a',24);$payload=snmp_health_pilot_stop_marker_payload($request);
+snmp_controller_t('stop marker path and shared deploy operation lock are fixed',
+ MP_SNMP_HEALTH_PILOT_STOP_MARKER_PATH==='/srv/8west/apps/milepost/snmp-health-pilot-stop-requested'
+ &&MP_SNMP_HEALTH_PILOT_OPERATION_LOCK_PATH==='/srv/8west/apps/milepost/deploy-state/.snmp-health-pilot-operation.lock');
+snmp_controller_t('marker payload is canonical, owned, and rejects extra or malformed fields',
+ snmp_health_pilot_stop_marker_payload_token($payload)===$request
+ &&snmp_health_pilot_stop_marker_payload_token(rtrim($payload).',')===null
+ &&snmp_health_pilot_stop_marker_payload_token('{"kind":"milepost-snmp-health-pilot-stop-v1","request":"bad","extra":1}')===null);
+snmp_controller_t('start needs both operation-lock ownership and proven marker absence',
+ snmp_health_pilot_start_gate(true,false)&&!snmp_health_pilot_start_gate(false,false)
+ &&!snmp_health_pilot_start_gate(true,true));
+
+$order=[];$fallback=snmp_health_pilot_stop_kill_paths(
+ static function()use(&$order):bool{$order[]='config';throw new RuntimeException('fixture');},
+ static function()use(&$order):bool{$order[]='window';return true;}
+);
+snmp_controller_t('a config-kill failure cannot prevent the independent window kill',
+ $order===['config','window']&&!$fallback['polling_off']&&$fallback['active_window_removed']
+ &&$fallback['failures']===['polling_gate']);
+
+$identity=['uid'=>1001,'gid'=>33];
+$configDir=['dev'=>1,'ino'=>2,'uid'=>1001,'gid'=>33,'mode'=>0040750];
+$configFile=['dev'=>1,'ino'=>3,'uid'=>1001,'gid'=>33,'mode'=>0100640,'nlink'=>1,'size'=>9,'mtime'=>10,'ctime'=>11];
+snmp_controller_t('config metadata accepts only the reviewed deployment identity and exact modes',
+ snmp_health_pilot_config_directory_exact($configDir,$identity)
+ &&!snmp_health_pilot_config_directory_exact(array_replace($configDir,['uid'=>0]),$identity)
+ &&!snmp_health_pilot_config_directory_exact(array_replace($configDir,['mode'=>0040755]),$identity)
+ &&snmp_health_pilot_config_file_exact($configFile,$identity)
+ &&!snmp_health_pilot_config_file_exact(array_replace($configFile,['uid'=>0]),$identity)
+ &&!snmp_health_pilot_config_file_exact(array_replace($configFile,['mode'=>0100600]),$identity)
+ &&!snmp_health_pilot_config_file_exact(array_replace($configFile,['nlink'=>2]),$identity));
+$snapshot=['dir_dev'=>1,'dir_ino'=>2,'dir_uid'=>1001,'dir_gid'=>33,'dir_mode'=>0750,
+ 'dev'=>1,'ino'=>3,'uid'=>1001,'gid'=>33,'mode'=>0640,'nlink'=>1,'size'=>9,'mtime'=>10,'ctime'=>11,
+ 'sha256'=>str_repeat('b',64),'source'=>'private'];
+snmp_controller_t('config CAS binds directory, inode, metadata, link count, size, and content hash',
+ snmp_health_pilot_config_snapshot_matches($snapshot,$snapshot)
+ &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['ino'=>4]))
+ &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['dir_ino'=>4]))
+ &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['nlink'=>2]))
+ &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['sha256'=>str_repeat('c',64)])));
+
+$syncLog=[];
+snmp_health_pilot_directory_sync($tmp,static function(string$directory)use(&$syncLog):bool{$syncLog[]=$directory;return true;});
+snmp_controller_t('namespace durability requires a successful exact-directory fsync',
+ $syncLog===[$tmp]
+ &&snmp_controller_throws(static fn()=>snmp_health_pilot_directory_sync($tmp,static fn(string$directory):bool=>false)));
+
+$fixtureOperationToken='fixture-'.'operation-token';
+$finalizeOrder=[];$finalizeToken=$fixtureOperationToken;
+snmp_health_pilot_start_finalize($finalizeToken,['ok'=>true],
+ static function(string$token)use(&$finalizeOrder):void{$finalizeOrder[]='release';},
+ static function(array$receipt)use(&$finalizeOrder):void{$finalizeOrder[]='receipt';});
+$failedFinalizeOrder=[];$failedFinalizeToken=$fixtureOperationToken;
+$releaseRefusal=snmp_controller_throws(static function()use(&$failedFinalizeOrder,&$failedFinalizeToken):void{
+ snmp_health_pilot_start_finalize($failedFinalizeToken,['ok'=>true],
+  static function(string$token)use(&$failedFinalizeOrder):void{$failedFinalizeOrder[]='release';throw new RuntimeException('fixture');},
+  static function(array$receipt)use(&$failedFinalizeOrder):void{$failedFinalizeOrder[]='receipt';});
+});
+snmp_controller_t('successful receipt follows verified operation-lock release and release refusal writes nothing',
+ $finalizeOrder===['release','receipt']&&$finalizeToken===''&&$releaseRefusal
+ &&$failedFinalizeOrder===['release']&&$failedFinalizeToken===$fixtureOperationToken);
+
+$cron=file_get_contents($portal.'/cron/snmp_health_pilot.php');$stopLib=file_get_contents($portal.'/lib/snmp_health_pilot_stop.php');
+$configFn=substr($cron,strpos($cron,'function snmp_health_pilot_config_write'),
+ strpos($cron,'function snmp_health_pilot_schema_check')-strpos($cron,'function snmp_health_pilot_config_write'));
+$jsonFn=substr($cron,strpos($cron,'function snmp_health_pilot_fixed_json_write'),
+ strpos($cron,'function snmp_health_pilot_state_remove')-strpos($cron,'function snmp_health_pilot_fixed_json_write'));
+$removeFn=substr($cron,strpos($cron,'function snmp_health_pilot_state_remove'),
+ strpos($cron,'function snmp_health_pilot_receipt')-strpos($cron,'function snmp_health_pilot_state_remove'));
+$stopWindowFn=substr($cron,strpos($cron,'$removeFailed=false;'),
+ strpos($cron,'return false;',strpos($cron,'$removeFailed=false;'))-strpos($cron,'$removeFailed=false;')+strlen('return false;'));
+$stopConfigFn=substr($cron,strpos($cron,'function snmp_health_pilot_stop_config_kill'),
+ strpos($cron,'function snmp_health_pilot_start_gate')-strpos($cron,'function snmp_health_pilot_stop_config_kill'));
+snmp_controller_t('secret-bearing config staging is 0600 before bytes and CAS precedes publication',
+ strpos($configFn,'@chmod($tmp,0600)')<strpos($configFn,'fwrite($handle,$updated)')
+ &&strpos($configFn,'fwrite($handle,$updated)')<strpos($configFn,'config publish metadata refused')
+ &&strpos($configFn,'$current=snmp_health_pilot_config_snapshot()')<strpos($configFn,'@rename($tmp,$path)'));
+snmp_controller_t('state and config namespace publication and state removal require parent-directory fsync',
+ strpos($jsonFn,'@rename($tmp,$path)')<strpos($jsonFn,'snmp_health_pilot_directory_sync(dirname($path))')
+ &&strpos($configFn,'@rename($tmp,$path)')<strpos($configFn,'snmp_health_pilot_directory_sync(dirname($path))')
+ &&strpos($removeFn,'snmp_health_pilot_directory_sync(dirname($path))')<strpos($removeFn,'return;')
+ &&strrpos($removeFn,'@unlink($path)')<strrpos($removeFn,'snmp_health_pilot_directory_sync(dirname($path))')
+ &&strpos($stopWindowFn,'if($removeFailed)throw')<strpos($stopWindowFn,'return true;'));
+$verifiedOff=strpos($stopConfigFn,"if(!\$writeFailed&&\$after['polling_enabled']['value']===false){");
+snmp_controller_t('a no-op retry syncs the config namespace and a sync failure cannot report polling killed',
+ $verifiedOff!==false
+ &&strpos($stopConfigFn,'snmp_health_pilot_directory_sync(dirname(MP_SNMP_HEALTH_PILOT_CONFIG))',$verifiedOff)
+    <strpos($stopConfigFn,'return true;',$verifiedOff)
+ &&strpos($stopConfigFn,"if(\$writeFailed)throw new RuntimeException('stop config publish refused');")!==false);
+snmp_controller_t('all unpublished controller staging files are unconditionally removed',
+ substr_count($configFn,'if(!$published)@unlink($tmp)')===1
+ &&substr_count($jsonFn,'if(!$published)@unlink($tmp)')===1);
+$markerCreate=substr($stopLib,strpos($stopLib,'function snmp_health_pilot_stop_marker_create'),
+ strpos($stopLib,'function snmp_health_pilot_stop_marker_remove')-strpos($stopLib,'function snmp_health_pilot_stop_marker_create'));
+$markerRemove=substr($stopLib,strpos($stopLib,'function snmp_health_pilot_stop_marker_remove'),
+ strpos($stopLib,'function snmp_health_pilot_operation_parent_identity')-strpos($stopLib,'function snmp_health_pilot_stop_marker_remove'));
+$markerNew=substr($markerCreate,strpos($markerCreate,"\$token='stop-'"));
+$lockRelease=substr($stopLib,strpos($stopLib,'function snmp_health_pilot_operation_lock_release'));
+snmp_controller_t('a valid existing marker is durably adopted instead of replaced',
+ substr_count($markerCreate,"snmp_health_pilot_directory_sync(dirname(\$path));return\$existing['request'];")===2);
+snmp_controller_t('stop-marker creation durably commits its entry and payload, and removal commits its unlink',
+ substr_count($markerNew,'snmp_health_pilot_directory_sync(dirname($path))')===3
+ &&strpos($markerNew,'snmp_health_pilot_directory_sync(dirname($path))')<strpos($markerNew,'fwrite($handle,$payload)')
+ &&strpos($markerNew,'fsync($handle)')<strrpos($markerNew,'snmp_health_pilot_directory_sync(dirname($path))')
+ &&strpos($markerRemove,'@unlink($path)')<strpos($markerRemove,'snmp_health_pilot_directory_sync(dirname($path))'));
+snmp_controller_t('verified operation-lock release commits the parent namespace before reporting absence',
+ strpos($lockRelease,'@rmdir($path)')<strpos($lockRelease,'snmp_health_pilot_directory_sync(dirname($path))')
+ &&strpos($lockRelease,'snmp_health_pilot_directory_sync(dirname($path))')<strpos($lockRelease,'operation lock release verification failed'));
+
+$catchStart=strpos($cron,'}catch(InvalidArgumentException$e)');
+$catch=substr($cron,$catchStart,strpos($cron,'if($lock&&isset($pdo))',$catchStart)-$catchStart);
+$startFailureMarker=strpos($catch,'if($stateCreationStarted)');
+$mainStart=strpos($cron,'$parsed=snmp_health_pilot_cli_parse');
+$earlyMarker=strpos($cron,"snmp_health_pilot_stop_marker_create();",$mainStart);
+$configSnapshot=strpos($cron,'$bootstrapConfigSnapshot=snmp_health_pilot_config_snapshot();',$mainStart);
+$libraryLoad=strpos($cron,"require_once __DIR__.'/../lib/snmp_health_pilot.php';",$mainStart);
+snmp_controller_t('stop marker precedes config/bootstrap and bootstrap executes only exact reviewed metadata',
+ $earlyMarker!==false&&$earlyMarker<$configSnapshot&&$configSnapshot<$libraryLoad
+ &&strpos($cron,'snmp_health_pilot_config_snapshot_matches($bootstrapConfigSnapshot,$bootstrapConfigConfirmed)',$libraryLoad)!==false
+ &&strpos($cron,'snmp_health_pilot_config_snapshot_matches($bootstrapConfigConfirmed,$lockedConfigSnapshot)',$libraryLoad)!==false);
+snmp_controller_t('start failure retains the stop marker before every compensation path',
+ $startFailureMarker!==false
+ &&strpos($catch,'snmp_health_pilot_stop_marker_create()',$startFailureMarker)<strpos($catch,'if($configAttempted)',$startFailureMarker)
+ &&strpos($catch,'snmp_health_pilot_stop_marker_create()',$startFailureMarker)<strpos($catch,'snmp_health_pilot_db_stop',$startFailureMarker)
+ &&strpos($catch,'snmp_health_pilot_stop_marker_create()',$startFailureMarker)<strpos($catch,'snmp_health_pilot_timer_disarm',$startFailureMarker)
+ &&strpos($catch,'snmp_health_pilot_stop_marker_create()',$startFailureMarker)<strpos($catch,'snmp_health_pilot_state_remove',$startFailureMarker)
+ &&strpos($catch,'snmp_health_pilot_stop_marker_remove',$startFailureMarker)===false);
+snmp_controller_t('post-release start compensation reacquires lock ownership before DB timer or state cleanup',
+ strpos($catch,'snmp_health_pilot_operation_lock_acquire(30000)',$startFailureMarker)!==false
+ &&strpos($catch,'snmp_health_pilot_operation_lock_acquire(30000)',$startFailureMarker)<strpos($catch,'snmp_health_pilot_db_stop',$startFailureMarker)
+ &&strpos($catch,'$compensationOwned&&$timerAttempted',$startFailureMarker)!==false
+ &&strpos($catch,'$compensationOwned&&$stateCreationStarted',$startFailureMarker)!==false);
+$stopFlowStart=strpos($cron,"if(\$parsed['mode']==='stop'){");
+$stopFlow=substr($cron,$stopFlowStart,strpos($cron,'snmp_health_pilot_emit($receipt',$stopFlowStart)-$stopFlowStart);
+$dbStopAt=strpos($stopFlow,'$stopped=snmp_health_pilot_db_stop');
+$tenantListAt=strpos($stopFlow,'snmp_health_pilot_tenant_ids($pdo)',$dbStopAt);
+$cancelTestsAt=strpos($stopFlow,'snmp_credential_tests_emergency_cancel(',$tenantListAt);
+$databaseStoppedAt=strpos($stopFlow,'$databaseStopped=true;',$cancelTestsAt);
+$dbUnlockAt=strpos($stopFlow,'snmp_health_pilot_unlock($pdo)',$databaseStoppedAt);
+$timerCleanupAt=strpos($stopFlow,'snmp_health_pilot_timer_disarm',$dbUnlockAt);
+$markerClearAt=strpos($stopFlow,'snmp_health_pilot_stop_marker_remove',$timerCleanupAt);
+snmp_controller_t('stop cancels every tenant credential test before DB unlock timer cleanup or marker removal',
+ strpos($cron,"require_once __DIR__.'/../lib/snmp_client_secrets.php';")!==false
+ &&$dbStopAt!==false&&$dbStopAt<$tenantListAt&&$tenantListAt<$cancelTestsAt&&$cancelTestsAt<$databaseStoppedAt
+ &&$databaseStoppedAt<$dbUnlockAt&&$dbUnlockAt<$timerCleanupAt&&$timerCleanupAt<$markerClearAt);
+snmp_controller_t('credential-test cancellation failure leaves database stop incomplete and retains STOP',
+ substr_count($stopFlow,'$databaseStopped=true;')===1
+ &&strpos($stopFlow,"catch(Throwable\$ignored){\$failures[]='database_cleanup';}",$dbStopAt)!==false
+ &&strpos($stopFlow,"if(\$failures===[]&&snmp_health_pilot_operation_lock_owned",$databaseStoppedAt)!==false);
+snmp_controller_t('every controller catch forces a failed receipt before classifying the error',
+ substr_count($catch,"\$receipt['ok']=false;")===2
+ &&strpos($catch,"\$receipt['ok']=false;\$receipt['error']='pilot_refused';")!==false);
+snmp_controller_t('timer verification accepts only the exact canonical ExecStart argv',
+ snmp_health_pilot_execstart_exact(
+  "LoadState=loaded\nTransient=yes\nType=oneshot\nExecStart={ path=/usr/bin/php ; argv[]=/usr/bin/php /fixed/stop.php stop --tenant-id=1 ; ignore_errors=no ; }\n",
+  ['/usr/bin/php','/fixed/stop.php','stop','--tenant-id=1'])
+ &&!snmp_health_pilot_execstart_exact(
+  "ExecStart={ path=/usr/bin/php ; argv[]=/usr/bin/php /fixed/stop.php stop --tenant-id=1 --extra ; ignore_errors=no ; }\n",
+  ['/usr/bin/php','/fixed/stop.php','stop','--tenant-id=1']));
+
+$automaticLog=[];$automaticState='active';
+$automaticRunner=static function(array$command)use(&$automaticLog,&$automaticState):array{
+ $automaticLog[]=$command;
+ if($command[1]==='show'){
+  if($command[2]!==MP_SNMP_HEALTH_PILOT_TIMER)throw new RuntimeException('automatic stop inspected its own service');
+  return['exit'=>0,'stdout'=>"LoadState=loaded\nActiveState=$automaticState\n",'stderr'=>''];
+ }
+ if($command[1]==='stop'&&$command[2]===MP_SNMP_HEALTH_PILOT_TIMER){$automaticState='inactive';return['exit'=>0,'stdout'=>'','stderr'=>''];}
+ throw new RuntimeException('unexpected automatic command');
+};
+snmp_health_pilot_timer_disarm(true,$automaticRunner);
+snmp_controller_t('automatic cleanup verifies the timer without inspecting or stopping its own service',
+ $automaticState==='inactive'&&count(array_filter($automaticLog,static fn(array$c):bool=>in_array(MP_SNMP_HEALTH_PILOT_SERVICE,$c,true)))===0);
+
+$manualState=[MP_SNMP_HEALTH_PILOT_TIMER=>'active',MP_SNMP_HEALTH_PILOT_SERVICE=>'active'];$manualLog=[];
+$manualRunner=static function(array$command)use(&$manualState,&$manualLog):array{
+ $manualLog[]=$command;
+ if($command[1]==='show')return['exit'=>0,'stdout'=>"LoadState=loaded\nActiveState=".$manualState[$command[2]]."\n",'stderr'=>''];
+ if($command[1]==='stop'){$manualState[$command[2]]='inactive';return['exit'=>0,'stdout'=>'','stderr'=>''];}
+ if($command[1]==='reset-failed')return['exit'=>0,'stdout'=>'','stderr'=>''];
+ throw new RuntimeException('unexpected manual command');
+};
+snmp_health_pilot_timer_disarm(false,$manualRunner);
+snmp_controller_t('manual cleanup checks process results and verifies timer plus service inactive',
+ $manualState[MP_SNMP_HEALTH_PILOT_TIMER]==='inactive'&&$manualState[MP_SNMP_HEALTH_PILOT_SERVICE]==='inactive'
+ &&count(array_filter($manualLog,static fn(array$c):bool=>($c[1]??'')==='reset-failed'))===1);
+
+$failedRunner=static function(array$command):array{
+ if($command[1]==='show')return['exit'=>0,'stdout'=>"LoadState=loaded\nActiveState=active\n",'stderr'=>''];
+ return['exit'=>1,'stdout'=>'','stderr'=>''];
+};
+snmp_controller_t('timer cleanup refuses a failed systemctl stop result',
+ snmp_controller_throws(static fn()=>snmp_health_pilot_timer_disarm(true,$failedRunner)));
+
+foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$item)
+ {$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}rmdir($tmp);
+echo"ALL $pass CHECKS PASSED; FAIL=$fail\n";exit($fail===0?0:1);

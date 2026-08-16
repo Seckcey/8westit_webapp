@@ -208,16 +208,18 @@ return [
         // when all four fields are set; works with Entra security defaults ON (which BLOCK basic-auth
         // SMTP: "535 5.7.139 ... locked by your organization's security defaults policy") and is
         // unaffected by Microsoft's basic-auth retirement (default-off end of Dec 2026). One-time
-        // setup: Entra app registration + Microsoft Graph 'Mail.Send' APPLICATION permission + admin
-        // consent + a client secret. tenant_id/client_id are non-secret ids from the app's Overview
-        // page; client_secret is a secret (real config.php only); sender = the mailbox to send as.
-        // Recommended hardening: an Exchange ApplicationAccessPolicy scoping the app to that mailbox.
+        // setup: a single-tenant Entra app registration + client secret, then Exchange Online RBAC for
+        // Applications: create the service-principal pointer, an exact-mailbox management scope, and an
+        // `Application Mail.Send` role assignment constrained to that scope. Do NOT also grant tenant-wide
+        // Microsoft Graph `Mail.Send`; Entra API grants and Exchange application RBAC are additive.
+        // tenant_id/client_id are non-secret ids from the app Overview page; client_secret is a secret
+        // (real config.php only); sender is the one mailbox admitted by the Exchange scope.
         // Verify any time from the admin-only portal page /email_test.php.
         // 'graph' => [
         //     'tenant_id'     => '',   // Directory (tenant) ID
         //     'client_id'     => '',   // Application (client) ID
         //     'client_secret' => '',   // client secret VALUE — real gitignored config.php only
-        //     'sender'        => 'missioncontrol@8westit.com',
+        //     'sender'        => 'milepost@8westit.com',
         // ],
         //
         // Microsoft 365 / Exchange Online SMTP recipe (verified 2026-07): host 'smtp.office365.com',
@@ -336,20 +338,28 @@ return [
     ],
 
     // --- Network SNMP discovery + monitoring (Phase 7.3 foundation) ---
-    // THREE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector must
-    // advertise snmp_collector before the portal may assign any work. Discovery is outbound-only
-    // and is the parent gate. polling_enabled is reserved for later metric polling; this first
-    // system-identity cycle uses discovery_enabled only. SNMPv2c is a separate explicit legacy
-    // exception: v3 authPriv remains the default.
+    // FIVE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
+    // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+; bounded
+    // interface snapshots require 1.19.0+. Discovery, health, interfaces, and availability incidents
+    // have independent emergency stops. SNMPv2c is a separate explicit legacy exception: v3 authPriv
+    // remains the default.
     // Credentials live only in the encrypted database envelope; never put a community, auth secret,
     // or privacy secret in config.php.
     'network_snmp' => [
         'discovery_enabled' => false,
         'polling_enabled'   => false,
+        // Read-only IF-MIB/IF-X-MIB snapshots for exact saved devices. No activation UI exists.
+        'interfaces_enabled'=> false,
+        'lldp_topology_enabled'=> false,
         'allow_v2c'         => false,
+        // Server-side incident gate. Exact-device policies and alerts.enabled remain independent.
+        'alerts_enabled'    => false,
         'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
         'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
         'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment
+        'health_raw_days'  => 30,  // exact health samples; bounded 2..90
+        'health_hour_days' => 180, // hourly rollups; bounded 31..366
+        'health_day_days'  => 730, // daily rollups; bounded 181..1825
         // Dedicated 32-byte random key, standard Base64. Required before the runtime directive is
         // emitted. Keep only in ignored config.php; never reuse app_secret/service_secret.
         'credential_master_key_b64' => '',

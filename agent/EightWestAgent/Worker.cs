@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.17.1";
+            return "1.20.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -80,7 +80,7 @@ namespace EightWest.Agent
         // concurrently, never stall the heartbeat loop). On-demand lan_scan jobs run
         // through JobRunner.ExecGate like the other long jobs.
         private volatile bool _lanScanBusy = false;
-        // --- SNMP discovery polling (Phase 7.3) ---
+        // --- SNMP discovery, health, and interface polling (Phase 7.3) ---
         // No durable credential/lease state lives here. The dedicated collector owns one
         // background cycle and is stopped within one heartbeat when the directive disappears.
         private bool _snmpCollectorEnabled = false;
@@ -623,6 +623,8 @@ namespace EightWest.Agent
             "action_winget_install",
             "lan_scan",
             "snmp_collector",
+            "snmp_interface_polling",
+            "snmp_lldp_topology",
             "self_update_signed",
             "realtime_ws",
             "sensor_av_posture",

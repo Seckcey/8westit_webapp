@@ -35,6 +35,9 @@ if (is_file(__DIR__ . '/svc_notify.php')) {
 if (is_file(__DIR__ . '/tenancy.php')) {
     require_once __DIR__ . '/tenancy.php';
 }
+if (is_file(__DIR__ . '/snmp_network_alerts.php')) {
+    require_once __DIR__ . '/snmp_network_alerts.php';
+}
 if (!function_exists('svc_notify_alert_event')) {
     function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
     {
@@ -769,13 +772,16 @@ function alert_rule_save(array $in, int $uid): array
  *  includes another tenant's rows is a real disclosure even though no row is rendered. */
 function alerts_open_count(): int
 {
+    $endpointCount = 0;
     try {
         $st = db()->prepare("SELECT COUNT(*) FROM alerts al JOIN agents ag ON ag.id = al.agent_id AND ag.tenant_id = ? WHERE al.status='open'");
         $st->execute([tenant_require()]);
-        return (int)$st->fetchColumn();
+        $endpointCount = (int)$st->fetchColumn();
     }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "0 open alerts"
-    catch (Throwable $e) { return 0; }
+    catch (Throwable $e) { $endpointCount = 0; }
+    return $endpointCount + (function_exists('snmp_network_alerts_open_count')
+        ? snmp_network_alerts_open_count() : 0);
 }
 
 /** List alerts for the UI, joined to agent names. $status: 'active' (open+acked) | 'resolved' | 'all'.

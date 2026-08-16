@@ -1,0 +1,753 @@
+<?php
+/**
+ * Owner-only safety contract for one bounded SNMPv3 recurring-health pilot.
+ *
+ * This library deliberately contains no credential decryption and never queries encrypted values. The
+ * CLI wrapper is the only caller allowed to cross the fixed config/systemd boundaries.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/snmp_health_monitoring.php';
+require_once __DIR__ . '/snmp_polling.php';
+require_once __DIR__ . '/snmp_health_pilot_stop.php';
+
+const MP_SNMP_HEALTH_PILOT_KIND = 'milepost-snmp-health-pilot-v1';
+const MP_SNMP_HEALTH_PILOT_CONFIRM = 'START_BOUNDED_SNMPV3_HEALTH_PILOT';
+const MP_SNMP_HEALTH_PILOT_LOCK = 'milepost:snmp-health-pilot';
+const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.20.0';
+const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
+if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
+    '/srv/8west/apps/milepost/snmp-health-pilot-window.json');
+
+/** Exact canary identity; the general health floor is intentionally insufficient for this pilot. */
+function snmp_health_pilot_agent_exact(array$agent):bool
+{
+    return mp_agent_platform($agent)==='windows'
+        &&mp_agent_has_capability($agent,MP_SNMP_COLLECTOR_CAPABILITY)
+        &&hash_equals(MP_SNMP_HEALTH_PILOT_AGENT_VERSION,trim((string)($agent['agent_version']??'')));
+}
+
+/** @return array{profile_id:int,collector_id:int,device_id:int,ip:string}|null */
+function snmp_health_pilot_target_sanitize($raw): ?array
+{
+    if (!is_array($raw) || array_is_list($raw)) return null;
+    $keys = array_keys($raw); sort($keys);
+    if ($keys !== ['collector_id','device_id','ip','profile_id']) return null;
+    $out = [];
+    foreach (['profile_id','collector_id','device_id'] as $key) {
+        $value = filter_var($raw[$key], FILTER_VALIDATE_INT);
+        if ($value === false || (int)$value <= 0) return null;
+        $out[$key] = (int)$value;
+    }
+    $ip = snmp_health_private_ipv4($raw['ip']);
+    if ($ip === null) return null;
+    return ['profile_id'=>$out['profile_id'], 'collector_id'=>$out['collector_id'],
+        'device_id'=>$out['device_id'], 'ip'=>$ip];
+}
+
+/** @return list<array{profile_id:int,collector_id:int,device_id:int,ip:string}>|null */
+function snmp_health_pilot_targets_sanitize($raw): ?array
+{
+    if (!is_array($raw) || !array_is_list($raw) || count($raw) < 1
+        || count($raw) > MP_SNMP_HEALTH_PILOT_MAX_TARGETS) return null;
+    $out=[]; $profiles=[]; $collectors=[]; $devices=[]; $ips=[];
+    foreach ($raw as $item) {
+        $target=snmp_health_pilot_target_sanitize($item); if ($target===null) return null;
+        $profileKey=(string)$target['profile_id'];$collectorKey=(string)$target['collector_id'];
+        if(isset($profiles[$profileKey])||isset($collectors[$collectorKey])
+            ||isset($devices[(string)$target['device_id']])||isset($ips[$target['ip']]))return null;
+        $profiles[$profileKey]=true;
+        $collectors[$collectorKey]=true;
+        $devices[(string)$target['device_id']]=true;
+        $ips[$target['ip']]=true;
+        $out[]=$target;
+    }
+    usort($out, static fn(array $a,array $b):int => ($a['profile_id']<=>$b['profile_id'])
+        ?:($a['collector_id']<=>$b['collector_id'])?:($a['device_id']<=>$b['device_id'])?:strcmp($a['ip'],$b['ip']));
+    return $out;
+}
+
+/** @return array{profile_id:int,collector_id:int,device_id:int,ip:string,credential_id:int,protocol_version:string,security_level:string,auth_protocol:string,privacy_protocol:string,polling_interval_sec:int}|null */
+function snmp_health_pilot_contract_target_sanitize($raw):?array
+{
+    if(!is_array($raw)||array_is_list($raw))return null;$keys=array_keys($raw);sort($keys);
+    if($keys!==['auth_protocol','collector_id','credential_id','device_id','ip','polling_interval_sec',
+        'privacy_protocol','profile_id','protocol_version','security_level'])return null;
+    $identity=snmp_health_pilot_target_sanitize([
+        'profile_id'=>$raw['profile_id']??null,'collector_id'=>$raw['collector_id']??null,
+        'device_id'=>$raw['device_id']??null,'ip'=>$raw['ip']??null,
+    ]);
+    $credentialId=filter_var($raw['credential_id']??null,FILTER_VALIDATE_INT);
+    $interval=filter_var($raw['polling_interval_sec']??null,FILTER_VALIDATE_INT);
+    $auth=(string)($raw['auth_protocol']??'');
+    if($identity===null||$credentialId===false||(int)$credentialId<=0||$interval===false
+        ||(int)$interval<30||(int)$interval>86400||(string)($raw['protocol_version']??'')!=='v3'
+        ||(string)($raw['security_level']??'')!=='auth_priv'||!in_array($auth,['sha1','sha256'],true)
+        ||(string)($raw['privacy_protocol']??'')!=='aes128')return null;
+    return$identity+['credential_id'=>(int)$credentialId,'protocol_version'=>'v3','security_level'=>'auth_priv',
+        'auth_protocol'=>$auth,'privacy_protocol'=>'aes128','polling_interval_sec'=>(int)$interval];
+}
+
+/** @return list<array<string,mixed>>|null */
+function snmp_health_pilot_contract_targets_sanitize($raw):?array
+{
+    if(!is_array($raw)||!array_is_list($raw)||count($raw)<1||count($raw)>MP_SNMP_HEALTH_PILOT_MAX_TARGETS)return null;
+    $out=[];$profiles=[];$collectors=[];$devices=[];$ips=[];
+    foreach($raw as$item){
+        $target=snmp_health_pilot_contract_target_sanitize($item);if($target===null)return null;
+        $profileKey=(string)$target['profile_id'];$collectorKey=(string)$target['collector_id'];
+        $deviceKey=(string)$target['device_id'];$ipKey=$target['ip'];
+        if(isset($profiles[$profileKey])||isset($collectors[$collectorKey])||isset($devices[$deviceKey])||isset($ips[$ipKey]))return null;
+        $profiles[$profileKey]=true;$collectors[$collectorKey]=true;$devices[$deviceKey]=true;$ips[$ipKey]=true;$out[]=$target;
+    }
+    usort($out,static fn(array$a,array$b):int=>($a['profile_id']<=>$b['profile_id'])
+        ?:($a['collector_id']<=>$b['collector_id'])?:($a['device_id']<=>$b['device_id'])?:strcmp($a['ip'],$b['ip']));
+    return$out;
+}
+
+/** @return list<array{profile_id:int,collector_id:int,device_id:int,ip:string}>|null */
+function snmp_health_pilot_contract_targets_identity($raw):?array
+{
+    $safe=snmp_health_pilot_contract_targets_sanitize($raw);if($safe===null)return null;
+    return array_map(static fn(array$t):array=>['profile_id'=>$t['profile_id'],'collector_id'=>$t['collector_id'],
+        'device_id'=>$t['device_id'],'ip'=>$t['ip']],$safe);
+}
+
+/** @return array{tenant_id:int,client_id:int,agent_id:int,duration_hours:?int,targets:list<array<string,mixed>>}|null */
+function snmp_health_pilot_spec_sanitize($raw, bool $requireDuration=false): ?array
+{
+    if (!is_array($raw) || array_is_list($raw)) return null;
+    $allowed=['tenant_id','client_id','agent_id','duration_hours','targets'];
+    foreach (array_keys($raw) as $key) if (!in_array($key,$allowed,true)) return null;
+    $out=[];
+    foreach (['tenant_id','client_id','agent_id'] as $key) {
+        $value=filter_var($raw[$key]??null,FILTER_VALIDATE_INT);
+        if ($value===false || (int)$value<=0) return null;
+        $out[$key]=(int)$value;
+    }
+    $duration=null;
+    if (array_key_exists('duration_hours',$raw) && $raw['duration_hours']!==null) {
+        $value=filter_var($raw['duration_hours'],FILTER_VALIDATE_INT);
+        if ($value===false || !in_array((int)$value,[24,48,72],true)) return null;
+        $duration=(int)$value;
+    }
+    if ($requireDuration && $duration===null) return null;
+    $targets=snmp_health_pilot_targets_sanitize($raw['targets']??null);
+    if ($targets===null) return null;
+    return $out+['duration_hours'=>$duration,'targets'=>$targets];
+}
+
+/**
+ * Locate literal booleans inside the one direct network_snmp member of the returned root array.
+ * Returned offsets allow the caller to change only the polling token and preserve every other byte.
+ * @return array<string,array{value:bool,start:int,length:int}>|null
+ */
+function snmp_health_pilot_config_literals(string $source): ?array
+{
+    if ($source==='' || strlen($source)>2*1024*1024) return null;
+    try{$raw=token_get_all($source,TOKEN_PARSE);}catch(ParseError$ignored){return null;}
+    $tokens=[]; $offset=0;
+    foreach ($raw as $token) {
+        $text=is_array($token)?$token[1]:$token;
+        $tokens[]=['id'=>is_array($token)?$token[0]:null,'text'=>$text,'start'=>$offset];
+        $offset+=strlen($text);
+    }
+    $skip=static fn(array $t):bool => in_array($t['id'],[T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true);
+    $next=static function(int $i)use($tokens,$skip):?int{
+        for($j=$i+1;$j<count($tokens);$j++)if(!$skip($tokens[$j]))return$j; return null;
+    };
+    $significant=static function(int$start,int$end)use($tokens,$skip):array{
+        $out=[];for($i=$start;$i<=$end;$i++)if(!$skip($tokens[$i]))$out[]=$i;return$out;
+    };
+    $literalKey=static function(int$i)use($tokens):?string{
+        if(($tokens[$i]['id']??null)!==T_CONSTANT_ENCAPSED_STRING)return null;
+        $text=$tokens[$i]['text'];$quote=$text[0]??'';
+        if(strlen($text)<2||!in_array($quote,["'",'"'],true)||substr($text,-1)!==$quote
+            ||str_contains(substr($text,1,-1),'\\'))return null;
+        return substr($text,1,-1);
+    };
+    $pairs=['['=>']','('=>')','{'=>'}'];$closers=[']'=>true,')'=>true,'}'=>true];
+    $opener=static function(array$token)use($pairs):?string{
+        if($token['id']===null&&isset($pairs[$token['text']]))return$pairs[$token['text']];
+        if(in_array($token['id'],[T_CURLY_OPEN,T_DOLLAR_OPEN_CURLY_BRACES],true))return'}';
+        if(defined('T_ATTRIBUTE')&&$token['id']===T_ATTRIBUTE)return']';
+        return null;
+    };
+    $container=static function(int$start)use($tokens,$next,$opener,$closers):?array{
+        $open=$start;
+        if(($tokens[$start]['id']??null)===T_ARRAY){
+            $open=$next($start);if($open===null||$tokens[$open]['id']!==null||$tokens[$open]['text']!=='(')return null;
+        }elseif($tokens[$start]['id']!==null||$tokens[$start]['text']!=='[')return null;
+        $stack=[];$close=null;
+        for($i=$open;$i<count($tokens);$i++){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
+                if($stack===[]||array_pop($stack)!==$text)return null;
+                if($stack===[]){$close=$i;break;}
+            }
+        }
+        return$close===null?null:['start'=>$start,'open'=>$open,'close'=>$close];
+    };
+    $members=static function(int$open,int$close)use($tokens,$opener,$closers):?array{
+        $ranges=[];$start=$open+1;$stack=[];
+        for($i=$start;$i<$close;$i++){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
+                if($stack===[]||array_pop($stack)!==$text)return null;continue;
+            }
+            if($token['id']===null&&$text===','&&$stack===[]){$ranges[]=[$start,$i-1];$start=$i+1;}
+        }
+        if($stack!==[])return null;$ranges[]=[$start,$close-1];return$ranges;
+    };
+    $member=static function(array$range)use($tokens,$significant,$literalKey,$opener,$closers):?array{
+        [$start,$end]=$range;$indices=$significant($start,$end);if($indices===[])return[];
+        $stack=[];$arrow=null;
+        foreach($indices as$i){
+            $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
+            if($expected!==null){$stack[]=$expected;continue;}
+            if($token['id']===null&&isset($closers[$text])){
+                if($stack===[]||array_pop($stack)!==$text)return null;continue;
+            }
+            if($token['id']===T_ELLIPSIS&&$stack===[])return null;
+            if($token['id']===T_DOUBLE_ARROW&&$stack===[]){$arrow=$i;break;}
+        }
+        if($arrow===null)return null;$keyTokens=$significant($start,$arrow-1);
+        $valueTokens=$significant($arrow+1,$end);
+        if(count($keyTokens)!==1||$valueTokens===[])return null;
+        $key=$literalKey($keyTokens[0]);if($key===null)return null;
+        return['key'=>$key,'value_start'=>$valueTokens[0],'value_end'=>$valueTokens[count($valueTokens)-1],
+            'value_tokens'=>$valueTokens];
+    };
+
+    $stack=[];$returns=[];
+    foreach($tokens as$i=>$token){
+        $text=$token['text'];$expected=$opener($token);
+        if($token['id']===T_RETURN&&$stack===[])$returns[]=$i;
+        if($expected!==null){$stack[]=$expected;continue;}
+        if($token['id']===null&&isset($closers[$text])){
+            if($stack===[]||array_pop($stack)!==$text)return null;
+        }
+    }
+    if($stack!==[]||count($returns)!==1)return null;
+    $rootStart=$next($returns[0]);if($rootStart===null)return null;$root=$container($rootStart);
+    if($root===null)return null;$rootEnd=$next($root['close']);
+    if($rootEnd===null||$tokens[$rootEnd]['id']!==null||$tokens[$rootEnd]['text']!==';')return null;
+    $rootMembers=$members($root['open'],$root['close']);if($rootMembers===null)return null;
+    $network=null;
+    foreach($rootMembers as$range){
+        $part=$member($range);if($part===null)return null;if($part===[])continue;
+        if($part['key']!=='network_snmp')continue;
+        if($network!==null)return null;$value=$container($part['value_start']);
+        if($value===null||$value['close']!==$part['value_end'])return null;$network=$value;
+    }
+    if($network===null)return null;$networkMembers=$members($network['open'],$network['close']);
+    if($networkMembers===null)return null;$found=[];
+    foreach($networkMembers as$range){
+        $part=$member($range);if($part===null)return null;if($part===[])continue;$key=$part['key'];
+        if(!in_array($key,['discovery_enabled','polling_enabled','allow_v2c'],true))continue;
+        if(isset($found[$key])||count($part['value_tokens'])!==1)return null;$value=$part['value_tokens'][0];
+        $word=strtolower($tokens[$value]['text']);
+        if($tokens[$value]['id']!==T_STRING||!in_array($word,['true','false'],true))return null;
+        $found[$key]=['value'=>$word==='true','start'=>$tokens[$value]['start'],'length'=>strlen($tokens[$value]['text'])];
+    }
+    return count($found)===3?$found:null;
+}
+
+function snmp_health_pilot_config_transition(string $source,bool $expected,bool $desired): ?string
+{
+    $literals=snmp_health_pilot_config_literals($source);
+    if($literals===null||$literals['discovery_enabled']['value']!==false
+        ||$literals['allow_v2c']['value']!==false||$literals['polling_enabled']['value']!==$expected)return null;
+    if($expected===$desired)return$source;
+    $slot=$literals['polling_enabled'];$replacement=$desired?'true':'false';
+    $updated=substr_replace($source,$replacement,$slot['start'],$slot['length']);
+    $check=snmp_health_pilot_config_literals($updated);
+    if($check===null||$check['discovery_enabled']['value']!==false||$check['allow_v2c']['value']!==false
+        ||$check['polling_enabled']['value']!==$desired)return null;
+    if(substr($source,0,$slot['start'])!==substr($updated,0,$slot['start'])
+        ||substr($source,$slot['start']+$slot['length'])!==substr($updated,$slot['start']+strlen($replacement)))return null;
+    return$updated;
+}
+
+/** Emergency kill: change only polling true->false even when discovery/v2c have independently drifted. */
+function snmp_health_pilot_config_kill_polling(string$source):?string
+{
+    $literals=snmp_health_pilot_config_literals($source);if($literals===null)return null;
+    if($literals['polling_enabled']['value']===false)return$source;
+    $slot=$literals['polling_enabled'];$updated=substr_replace($source,'false',$slot['start'],$slot['length']);
+    $check=snmp_health_pilot_config_literals($updated);
+    if($check===null||$check['polling_enabled']['value']!==false
+        ||substr($source,0,$slot['start'])!==substr($updated,0,$slot['start'])
+        ||substr($source,$slot['start']+$slot['length'])!==substr($updated,$slot['start']+5))return null;
+    return$updated;
+}
+
+/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,lldp_off:bool,key_ready:bool} */
+function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):array
+{
+    $discovery=($raw['discovery_enabled']??null)===false;
+    $polling=($raw['polling_enabled']??null)===$expectedPolling;
+    $v2c=($raw['allow_v2c']??null)===false;
+    /* Interface collection is a later, separately approved gate. Absence is its documented false
+       default; a true value must never hitchhike on the health controller's polling transition. */
+    $interfaces=($raw['interfaces_enabled']??false)===false;
+    $lldp=($raw['lldp_topology_enabled']??false)===false;
+    $key=snmp_polling_master_secret($raw)!==null;
+    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$lldp&&$key,'discovery_off'=>$discovery,
+        'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,
+        'lldp_off'=>$lldp,'key_ready'=>$key];
+}
+
+function snmp_health_pilot_utc(string$value):?DateTimeImmutable
+{
+    if(preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D',$value)!==1)return null;
+    $utc=new DateTimeZone('UTC');$time=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z',$value,$utc);
+    $errors=DateTimeImmutable::getLastErrors();
+    if($time===false||($errors!==false&&($errors['warning_count']!==0||$errors['error_count']!==0))
+        ||$time->format('Y-m-d\TH:i:s\Z')!==$value)return null;
+    return$time;
+}
+
+/** @return array<string,mixed>|null exact, secret-free active-window state */
+function snmp_health_pilot_window_sanitize($raw,?DateTimeImmutable$now=null,bool$allowExpired=false):?array
+{
+    if(!is_array($raw)||array_is_list($raw))return null;$keys=array_keys($raw);sort($keys);
+    if($keys!==['agent_id','client_id','duration_hours','expires_at','kind','started_at','status','targets','tenant_id'])return null;
+    if(($raw['kind']??null)!==MP_SNMP_HEALTH_PILOT_KIND||($raw['status']??null)!=='active')return null;
+    $contracts=snmp_health_pilot_contract_targets_sanitize($raw['targets']??null);
+    $spec=snmp_health_pilot_spec_sanitize(['tenant_id'=>$raw['tenant_id']??null,'client_id'=>$raw['client_id']??null,
+        'agent_id'=>$raw['agent_id']??null,'duration_hours'=>$raw['duration_hours']??null,
+        'targets'=>$contracts===null?null:snmp_health_pilot_contract_targets_identity($contracts)],true);
+    $started=snmp_health_pilot_utc((string)($raw['started_at']??''));$expires=snmp_health_pilot_utc((string)($raw['expires_at']??''));
+    if($spec===null||$contracts===null||$started===null||$expires===null
+        ||$expires->getTimestamp()-$started->getTimestamp()!==$spec['duration_hours']*3600)return null;
+    $clock=snmp_collector_now($now);
+    if($started>$clock||(!$allowExpired&&$expires<=$clock))return null;
+    return['kind'=>MP_SNMP_HEALTH_PILOT_KIND,'status'=>'active','tenant_id'=>$spec['tenant_id'],
+        'client_id'=>$spec['client_id'],'agent_id'=>$spec['agent_id'],'duration_hours'=>$spec['duration_hours'],
+        'started_at'=>$started->format('Y-m-d\TH:i:s\Z'),'expires_at'=>$expires->format('Y-m-d\TH:i:s\Z'),
+        'targets'=>$contracts];
+}
+
+/** True only when the post-read path still names the exact opened file and safety metadata. */
+function snmp_health_pilot_state_file_unchanged($opened,$after):bool
+{
+    if(!is_array($opened)||!is_array($after))return false;
+    foreach(['dev','ino','uid','gid','mode','nlink','size','mtime','ctime']as$key)
+        if(!array_key_exists($key,$opened)||!array_key_exists($key,$after)
+            ||(int)$after[$key] !== (int)$opened[$key])return false;
+    return true;
+}
+
+/** Read only the fixed persistent state file, requiring root:www-data 0640 under root:www-data 0755. */
+function snmp_health_pilot_window_load(?DateTimeImmutable$now=null,bool$allowExpired=false,
+    ?string$operationLockToken=null):?array
+{
+    $lockOwned=$operationLockToken!==null&&snmp_health_pilot_operation_lock_owned($operationLockToken);
+    if(!$lockOwned&&snmp_health_pilot_stop_marker_present())return null;
+    $path=MP_SNMP_HEALTH_PILOT_STATE_PATH;$parent=dirname($path);
+    if(is_link($parent)||is_link($path)||!function_exists('posix_getgrnam'))return null;
+    $group=posix_getgrnam('www-data');if(!is_array($group)||!isset($group['gid']))return null;$gid=(int)$group['gid'];
+    $dir=@lstat($parent);$before=@lstat($path);
+    if(!is_array($dir)||!is_array($before)||(($dir['mode']??0)&0170000)!==0040000
+        ||(($before['mode']??0)&0170000)!==0100000||(int)$dir['uid']!==0||(int)$before['uid']!==0
+        ||(int)$dir['gid']!==$gid||(int)$before['gid']!==$gid
+        ||(($dir['mode']??0)&0777)!==0755||(($before['mode']??0)&0777)!==0640)return null;
+    $handle=@fopen($path,'rb');if($handle===false)return null;
+    try{
+        $opened=fstat($handle);if(!snmp_health_pilot_state_file_unchanged($before,$opened)
+            ||(int)$opened['size']<2||(int)$opened['size']>8192)return null;
+        $json=stream_get_contents($handle,8193);if(!is_string($json)||strlen($json)>8192)return null;
+        clearstatcache(true,$path);$after=@lstat($path);
+        if(is_link($path)||!snmp_health_pilot_state_file_unchanged($opened,$after))return null;
+        $lockStillOwned=$operationLockToken!==null&&snmp_health_pilot_operation_lock_owned($operationLockToken);
+        if(!$lockStillOwned&&snmp_health_pilot_stop_marker_present())return null;
+    }finally{fclose($handle);}
+    try{$decoded=json_decode($json,true,32,JSON_THROW_ON_ERROR);}catch(Throwable$e){return null;}
+    return snmp_health_pilot_window_sanitize($decoded,$now,$allowExpired);
+}
+
+function snmp_health_pilot_window_allows(array$state,int$tenantId,int$clientId,int$agentId,int$profileId,
+    ?DateTimeImmutable$now=null):bool
+{
+    $safe=snmp_health_pilot_window_sanitize($state,$now,false);
+    if($safe===null||$safe['tenant_id']!==$tenantId||$safe['client_id']!==$clientId||$safe['agent_id']!==$agentId)return false;
+    foreach($safe['targets']as$target)if($target['profile_id']===$profileId)return true;
+    return false;
+}
+
+function snmp_health_pilot_window_allows_agent(array$state,int$tenantId,int$clientId,int$agentId,
+    ?DateTimeImmutable$now=null):bool
+{
+    $safe=snmp_health_pilot_window_sanitize($state,$now,false);
+    return$safe!==null&&$safe['tenant_id']===$tenantId&&$safe['client_id']===$clientId&&$safe['agent_id']===$agentId;
+}
+
+/** @return array<string,mixed>|null */
+function snmp_health_pilot_window_contract(array$state,int$tenantId,int$clientId,int$agentId,int$profileId,
+    ?DateTimeImmutable$now=null):?array
+{
+    $safe=snmp_health_pilot_window_sanitize($state,$now,false);
+    if($safe===null||$safe['tenant_id']!==$tenantId||$safe['client_id']!==$clientId||$safe['agent_id']!==$agentId)return null;
+    foreach($safe['targets']as$target)if($target['profile_id']===$profileId)return$target;
+    return null;
+}
+
+/** @return list<array{device_id:int,ip:string}>|null */
+function snmp_health_pilot_window_targets(array$state,int$tenantId,int$clientId,int$agentId,int$profileId,
+    ?DateTimeImmutable$now=null):?array
+{
+    $safe=snmp_health_pilot_window_sanitize($state,$now,false);
+    if($safe===null||$safe['tenant_id']!==$tenantId||$safe['client_id']!==$clientId||$safe['agent_id']!==$agentId)return null;
+    $out=[];foreach($safe['targets']as$target)if($target['profile_id']===$profileId)
+        $out[]=['device_id'=>$target['device_id'],'ip'=>$target['ip']];
+    return$out===[]?null:$out;
+}
+
+function snmp_health_pilot_window_deadline(array$state,?DateTimeImmutable$now=null):?DateTimeImmutable
+{
+    $safe=snmp_health_pilot_window_sanitize($state,$now,false);
+    return$safe===null?null:snmp_health_pilot_utc($safe['expires_at']);
+}
+
+/**
+ * Re-read the exact persistent pilot binding without selecting encrypted credential material.
+ * One non-retired device per profile and one enabled collector remain hard pilot constraints.
+ * @return array<string,mixed>|null
+ */
+function snmp_health_pilot_runtime_contract_row(PDO$pdo,int$tenantId,int$clientId,int$agentId,array$contract):?array
+{
+    $safe=snmp_health_pilot_contract_target_sanitize($contract);
+    if($safe===null||$tenantId<=0||$clientId<=0||$agentId<=0)return null;
+    $st=tenant_prepare($pdo,"SELECT p.id AS profile_id,p.site_id,p.credential_id,p.cidrs_json,p.protocol_policy,
+            p.polling_interval_sec,p.is_enabled AS profile_enabled,nc.id AS collector_id,nc.agent_id,
+            nc.is_enabled AS collector_enabled,cr.id AS credential_id_check,cr.protocol_version,
+            cr.security_level,cr.auth_protocol,cr.privacy_protocol,cr.is_active AS credential_active,
+            d.id AS device_id,d.site_id AS device_site_id,a.ip_address AS ip
+        FROM network_scan_profiles p
+        JOIN network_collectors nc ON nc.tenant_id=p.tenant_id AND nc.profile_id=p.id AND nc.id=? AND nc.agent_id=?
+        JOIN network_credentials cr ON cr.tenant_id=p.tenant_id AND cr.client_id=p.client_id AND cr.id=p.credential_id
+        JOIN network_devices d ON d.tenant_id=p.tenant_id AND d.client_id=p.client_id
+            AND d.discovery_profile_id=p.id AND d.id=? AND d.device_status<>'retired'
+        JOIN network_device_addresses a ON a.tenant_id=d.tenant_id AND a.device_id=d.id
+            AND a.is_primary=1 AND a.ip_address=?
+        WHERE p.tenant_id=? AND p.client_id=? AND p.id=?
+          AND NOT EXISTS(SELECT 1 FROM network_devices d2 WHERE d2.tenant_id=p.tenant_id
+            AND d2.client_id=p.client_id AND d2.discovery_profile_id=p.id AND d2.device_status<>'retired' AND d2.id<>d.id)
+          AND NOT EXISTS(SELECT 1 FROM network_device_addresses a2 WHERE a2.tenant_id=d.tenant_id
+            AND a2.device_id=d.id AND a2.is_primary=1 AND a2.id<>a.id)
+          AND NOT EXISTS(SELECT 1 FROM network_collectors nc2 WHERE nc2.tenant_id=p.tenant_id
+            AND nc2.profile_id=p.id AND nc2.is_enabled=1 AND nc2.id<>nc.id)
+        FOR UPDATE",$tenantId);
+    $st->execute([$safe['collector_id'],$agentId,$safe['device_id'],$safe['ip'],$tenantId,$clientId,$safe['profile_id']]);
+    $rows=$st->fetchAll();return is_array($rows)&&count($rows)===1&&is_array($rows[0])?$rows[0]:null;
+}
+
+function snmp_health_pilot_runtime_contract_matches(array$contract,array$row,int$agentId,?int$agentSiteId):bool
+{
+    $safe=snmp_health_pilot_contract_target_sanitize($contract);if($safe===null||$agentId<=0)return false;
+    $cidrs=json_decode((string)($row['cidrs_json']??''),true);
+    $site=($row['site_id']??null)===null?null:(int)$row['site_id'];
+    $deviceSite=($row['device_site_id']??null)===null?null:(int)$row['device_site_id'];
+    return(int)($row['profile_id']??0)===$safe['profile_id']&&(int)($row['collector_id']??0)===$safe['collector_id']
+        &&(int)($row['agent_id']??0)===$agentId&&(int)($row['credential_id']??0)===$safe['credential_id']
+        &&(int)($row['credential_id_check']??0)===$safe['credential_id']&&(int)($row['device_id']??0)===$safe['device_id']
+        &&(string)($row['ip']??'')===$safe['ip']&&(int)($row['polling_interval_sec']??0)===$safe['polling_interval_sec']
+        &&(string)($row['protocol_policy']??'')==='v3_only'&&(int)($row['profile_enabled']??0)===1
+        &&(int)($row['collector_enabled']??0)===1&&(int)($row['credential_active']??0)===1
+        &&(string)($row['protocol_version']??'')===$safe['protocol_version']
+        &&(string)($row['security_level']??'')===$safe['security_level']
+        &&(string)($row['auth_protocol']??'')===$safe['auth_protocol']
+        &&(string)($row['privacy_protocol']??'')===$safe['privacy_protocol']
+        &&snmp_profile_cidrs_sanitize($cidrs,1)===[$safe['ip'].'/32']
+        &&($site===null||$site===$agentSiteId)&&($deviceSite===null||$deviceSite===$site);
+}
+
+/** @param array{exit:int,stdout:string,stderr?:string} $result */
+function snmp_health_pilot_schema_introspection_ok(array$result):bool
+{
+    if(($result['exit']??1)!==0||!is_string($result['stdout']??null))return false;
+    try{$decoded=json_decode($result['stdout'],true,64,JSON_THROW_ON_ERROR);}catch(Throwable$e){return false;}
+    $expected=['network_poll_runs','network_poll_run_targets','network_device_poll_state',
+        'network_device_metric_samples','network_device_metric_rollups'];
+    return is_array($decoded)&&($decoded['action']??null)==='introspect'
+        &&($decoded['schema_ok']??false)===true&&($decoded['drift']??true)===false
+        &&($decoded['present_tables']??null)===$expected
+        &&(!array_key_exists('mismatches',$decoded)||$decoded['mismatches']===[]);
+}
+
+/** @return list<string> */
+function snmp_health_pilot_autostop_command(array$spec):array
+{
+    $safe=snmp_health_pilot_spec_sanitize($spec,true);if($safe===null)throw new InvalidArgumentException('invalid pilot spec');
+    $cmd=['/usr/bin/systemd-run','--collect','--unit=milepost-snmp-health-pilot-autostop',
+        '--on-active='.$safe['duration_hours'].'h','--timer-property=AccuracySec=60s','--property=Type=oneshot',
+        '/usr/bin/php','/srv/8west/apps/milepost/current/cron/snmp_health_pilot.php','stop',
+        '--tenant-id='.$safe['tenant_id'],'--client-id='.$safe['client_id'],'--agent-id='.$safe['agent_id'],'--automatic'];
+    foreach($safe['targets']as$t)$cmd[]='--target='.$t['profile_id'].':'.$t['collector_id'].':'.$t['device_id'].':'.$t['ip'];
+    return$cmd;
+}
+
+function snmp_health_pilot_lock(PDO$pdo):bool
+{
+    $st=$pdo->prepare('SELECT GET_LOCK(?,0)');$st->execute([MP_SNMP_HEALTH_PILOT_LOCK]);return(int)$st->fetchColumn()===1;
+}
+function snmp_health_pilot_unlock(PDO$pdo):void
+{
+    try{$st=$pdo->prepare('SELECT RELEASE_LOCK(?)');$st->execute([MP_SNMP_HEALTH_PILOT_LOCK]);}catch(Throwable$ignored){}
+}
+
+/** @return list<int> all registered tenants, including suspended/closed tenants */
+function snmp_health_pilot_tenant_ids(PDO$pdo):array
+{
+    $rows=$pdo->query('SELECT id FROM tenants ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+    return array_map('intval',is_array($rows)?$rows:[]);
+}
+
+/**
+ * Fixed per-tenant queries used to prove the global runtime is quiet. The query kind is enumerated;
+ * caller-supplied table, column, SQL, and state names never reach the driver.
+ * @return list<int>
+ */
+function snmp_health_pilot_active_ids(PDO$pdo,int$tenantId,string$kind):array
+{
+    if($tenantId<=0)throw new InvalidArgumentException('invalid pilot tenant');
+    if($kind==='profiles')
+        $statement=tenant_prepare($pdo,'SELECT id FROM network_scan_profiles WHERE tenant_id=? AND is_enabled=1 ORDER BY id',$tenantId);
+    elseif($kind==='collectors')
+        $statement=tenant_prepare($pdo,'SELECT id FROM network_collectors WHERE tenant_id=? AND is_enabled=1 ORDER BY id',$tenantId);
+    elseif($kind==='leases')
+        $statement=tenant_prepare($pdo,'SELECT id FROM network_scan_profiles WHERE tenant_id=? AND (lease_owner_agent_id IS NOT NULL OR lease_token_hash IS NOT NULL OR lease_acquired_at IS NOT NULL OR lease_renewed_at IS NOT NULL OR lease_expires_at IS NOT NULL) ORDER BY id',$tenantId);
+    elseif($kind==='credential_tests')
+        $statement=tenant_prepare($pdo,"SELECT id FROM network_credential_tests WHERE tenant_id=? AND request_status IN ('queued','running') ORDER BY id",$tenantId);
+    elseif($kind==='discovery_runs')
+        $statement=tenant_prepare($pdo,"SELECT id FROM network_scan_runs WHERE tenant_id=? AND run_status IN ('queued','running') ORDER BY id",$tenantId);
+    elseif($kind==='health_runs')
+        $statement=tenant_prepare($pdo,"SELECT id FROM network_poll_runs WHERE tenant_id=? AND run_status IN ('queued','running') ORDER BY id",$tenantId);
+    elseif($kind==='interface_runs'){
+        if(!snmp_collector_interface_runs_available($pdo))return[];
+        $statement=tenant_prepare($pdo,"SELECT id FROM network_interface_runs
+            WHERE tenant_id=? AND run_status='running' ORDER BY id",$tenantId);
+    }
+    elseif($kind==='lldp_runs'){
+        if(!snmp_collector_lldp_runs_available($pdo))return[];
+        $statement=tenant_prepare($pdo,"SELECT id FROM network_lldp_runs
+            WHERE tenant_id=? AND run_status='running' ORDER BY id",$tenantId);
+    }
+    else throw new InvalidArgumentException('invalid fixed active query');
+    $statement->execute([$tenantId]);$rows=$statement->fetchAll(PDO::FETCH_COLUMN);
+    return array_map('intval',is_array($rows)?$rows:[]);
+}
+
+function snmp_health_pilot_global_quiet(PDO$pdo,string$kind):bool
+{
+    foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId)
+        if(snmp_health_pilot_active_ids($pdo,$tenantId,$kind)!==[])return false;
+    return true;
+}
+
+/** @return array{ok:bool,checks:array<string,mixed>,targets:list<array<string,mixed>>,contract_targets:list<array<string,mixed>>} */
+function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$now=null,?array$rawSettings=null):array
+{
+    $safe=snmp_health_pilot_spec_sanitize($spec,false);if($safe===null)throw new InvalidArgumentException('invalid pilot spec');
+    $clock=snmp_collector_now($now);$settings=snmp_foundation_settings($rawSettings);
+    $checks=['tenant_active'=>false,'client_match'=>false,'agent_match'=>false,'agent_exact_version'=>false,
+        'agent_fresh_capable'=>false,'all_profiles_off'=>false,'all_collectors_off'=>false,'all_leases_clear'=>false,
+        'no_credential_tests'=>false,'no_discovery_work'=>false,'no_health_work'=>false,
+        'no_interface_work'=>false,'no_lldp_work'=>false,'exact_targets'=>false];
+    $tenant=tenant_prepare($pdo,'SELECT t.status,c.id AS client_id FROM tenants t JOIN clients c ON c.tenant_id=t.id WHERE t.id=? AND c.tenant_id=? AND c.id=?',$safe['tenant_id']);
+    $tenant->execute([$safe['tenant_id'],$safe['tenant_id'],$safe['client_id']]);$owner=$tenant->fetch();
+    $checks['tenant_active']=is_array($owner)&&(string)$owner['status']==='active';
+    $checks['client_match']=is_array($owner)&&(int)$owner['client_id']===$safe['client_id'];
+    $agentSt=$pdo->prepare('SELECT id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json FROM agents WHERE id=? AND tenant_id=? AND client_id=?');
+    $agentSt->execute([$safe['agent_id'],$safe['tenant_id'],$safe['client_id']]);$agent=$agentSt->fetch();
+    $checks['agent_match']=is_array($agent)&&(int)$agent['is_archived']===0&&mp_agent_platform($agent)==='windows';
+    $checks['agent_exact_version']=is_array($agent)&&hash_equals(MP_SNMP_HEALTH_PILOT_AGENT_VERSION,(string)$agent['agent_version']);
+    $freshAfter=$clock->modify('-'.$settings['collector_stale_after_sec'].' seconds')->format('Y-m-d H:i:s');
+    $checks['agent_fresh_capable']=is_array($agent)&&(string)($agent['last_seen_at']??'')>=$freshAfter
+        &&mp_agent_has_capability($agent,MP_SNMP_COLLECTOR_CAPABILITY);
+
+    $checks['all_profiles_off']=snmp_health_pilot_global_quiet($pdo,'profiles');
+    $checks['all_collectors_off']=snmp_health_pilot_global_quiet($pdo,'collectors');
+    $checks['all_leases_clear']=snmp_health_pilot_global_quiet($pdo,'leases');
+    $checks['no_credential_tests']=snmp_health_pilot_global_quiet($pdo,'credential_tests');
+    $checks['no_discovery_work']=snmp_health_pilot_global_quiet($pdo,'discovery_runs');
+    $checks['no_health_work']=snmp_health_pilot_global_quiet($pdo,'health_runs');
+    /* Code may precede the additive interface migration; the fixed probe makes absence quiet while
+       any present running interface generation blocks a new pilot start. */
+    $checks['no_interface_work']=snmp_health_pilot_global_quiet($pdo,'interface_runs');
+    $checks['no_lldp_work']=snmp_health_pilot_global_quiet($pdo,'lldp_runs');
+
+    $observed=[];$contracts=[];$exact=true;
+    foreach($safe['targets']as$target){
+        $st=tenant_prepare($pdo,"SELECT p.id AS profile_id,p.client_id,p.site_id,p.credential_id,p.cidrs_json,p.protocol_policy,p.polling_interval_sec,p.is_enabled AS profile_enabled,
+                p.lease_owner_agent_id,p.lease_token_hash,p.lease_acquired_at,p.lease_renewed_at,p.lease_expires_at,
+                nc.id AS collector_id,nc.agent_id,nc.is_enabled AS collector_enabled,
+                cr.protocol_version,cr.security_level,cr.auth_protocol,cr.privacy_protocol,cr.is_active AS credential_active,
+                d.id AS device_id,d.client_id AS device_client_id,d.site_id AS device_site_id,d.discovery_profile_id,d.device_status,a.ip_address
+            FROM network_scan_profiles p
+            JOIN network_collectors nc ON nc.tenant_id=p.tenant_id AND nc.profile_id=p.id AND nc.id=?
+            JOIN network_credentials cr ON cr.tenant_id=p.tenant_id AND cr.client_id=p.client_id AND cr.id=p.credential_id
+            JOIN network_devices d ON d.tenant_id=p.tenant_id AND d.client_id=p.client_id AND d.discovery_profile_id=p.id AND d.id=?
+            JOIN network_device_addresses a ON a.tenant_id=d.tenant_id AND a.device_id=d.id AND a.is_primary=1 AND a.ip_address=?
+            WHERE p.tenant_id=? AND p.client_id=? AND p.id=?",$safe['tenant_id']);
+        $st->execute([$target['collector_id'],$target['device_id'],$target['ip'],$safe['tenant_id'],$safe['client_id'],$target['profile_id']]);$row=$st->fetch();
+        $cidrs=is_array($row)?json_decode((string)$row['cidrs_json'],true):null;
+        $rowOk=is_array($row)&&(int)$row['collector_id']===$target['collector_id']&&(int)$row['agent_id']===$safe['agent_id']
+            &&(int)$row['profile_enabled']===0&&(int)$row['collector_enabled']===0
+            &&$row['lease_owner_agent_id']===null&&$row['lease_token_hash']===null&&$row['lease_acquired_at']===null
+            &&$row['lease_renewed_at']===null&&$row['lease_expires_at']===null
+            &&(string)$row['protocol_policy']==='v3_only'&&(string)$row['protocol_version']==='v3'
+            &&(string)$row['security_level']==='auth_priv'&&in_array((string)$row['auth_protocol'],['sha1','sha256'],true)
+            &&(string)$row['privacy_protocol']==='aes128'&&(int)$row['credential_active']===1
+            &&(int)$row['device_client_id']===$safe['client_id']&&(int)$row['discovery_profile_id']===$target['profile_id']
+            &&(string)$row['device_status']!=='retired'&&(string)$row['ip_address']===$target['ip']
+            &&snmp_profile_cidrs_sanitize($cidrs,1)===[$target['ip'].'/32']
+            &&($row['site_id']===null||(int)$row['site_id']===(int)($agent['site_id']??0))
+            &&($row['device_site_id']===null||(int)$row['device_site_id']===(int)($row['site_id']??0));
+        if(!$rowOk)$exact=false;
+        $observed[]=['profile_id'=>$target['profile_id'],'collector_id'=>$target['collector_id'],
+            'device_id'=>$target['device_id'],'ip'=>$target['ip'],'ok'=>$rowOk];
+        if($rowOk)$contracts[]=['profile_id'=>$target['profile_id'],'collector_id'=>$target['collector_id'],
+            'device_id'=>$target['device_id'],'ip'=>$target['ip'],'credential_id'=>(int)$row['credential_id'],
+            'protocol_version'=>(string)$row['protocol_version'],'security_level'=>(string)$row['security_level'],
+            'auth_protocol'=>(string)$row['auth_protocol'],'privacy_protocol'=>(string)$row['privacy_protocol'],
+            'polling_interval_sec'=>(int)$row['polling_interval_sec']];
+    }
+    $profileIds=array_column($safe['targets'],'profile_id');$marks=implode(',',array_fill(0,count($profileIds),'?'));
+    $storedSt=tenant_prepare($pdo,"SELECT d.discovery_profile_id AS profile_id,d.id AS device_id,a.ip_address AS ip
+        FROM network_devices d JOIN network_device_addresses a ON a.tenant_id=d.tenant_id AND a.device_id=d.id AND a.is_primary=1
+        WHERE d.tenant_id=? AND d.client_id=? AND d.device_status<>'retired' AND d.discovery_profile_id IN ($marks)
+        ORDER BY d.discovery_profile_id,d.id",$safe['tenant_id']);
+    $storedSt->execute(array_merge([$safe['tenant_id'],$safe['client_id']],$profileIds));$stored=[];
+    foreach($storedSt->fetchAll()as$row)$stored[]=['profile_id'=>(int)$row['profile_id'],'device_id'=>(int)$row['device_id'],'ip'=>(string)$row['ip']];
+    $wanted=array_map(static fn(array$t):array=>['profile_id'=>$t['profile_id'],'device_id'=>$t['device_id'],'ip'=>$t['ip']],$safe['targets']);
+    $checks['exact_targets']=$exact&&$stored===$wanted;
+    $ok=!in_array(false,$checks,true);$contractTargets=snmp_health_pilot_contract_targets_sanitize($contracts);
+    return['ok'=>$ok&&$contractTargets!==null,'checks'=>$checks,'targets'=>$observed,
+        'contract_targets'=>$contractTargets??[]];
+}
+
+/** Enable exactly the selected disabled profile/collector pairs in one transaction. */
+function snmp_health_pilot_db_start(PDO$pdo,array$spec,?DateTimeImmutable$now,?array$rawSettings,
+    array$expectedContracts):array
+{
+    $safe=snmp_health_pilot_spec_sanitize($spec,true);if($safe===null)throw new InvalidArgumentException('invalid pilot spec');
+    $expected=snmp_health_pilot_contract_targets_sanitize($expectedContracts);
+    if($expected===null)throw new InvalidArgumentException('invalid pilot contract');
+    if($pdo->inTransaction())throw new RuntimeException('pilot transaction already active');
+    $pdo->exec('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');$pdo->beginTransaction();
+    try{
+        $pre=snmp_health_pilot_db_preflight($pdo,$safe,$now,$rawSettings);
+        if(!$pre['ok']||$pre['contract_targets']!==$expected)throw new DomainException('pilot preflight refused');
+        $activated=[];foreach($safe['targets']as$t){
+            if(isset($activated[$t['profile_id']]))continue;$activated[$t['profile_id']]=true;
+            $p=tenant_prepare($pdo,'UPDATE network_scan_profiles SET is_enabled=1 WHERE tenant_id=? AND client_id=? AND id=? AND is_enabled=0 AND lease_owner_agent_id IS NULL',$safe['tenant_id']);
+            $p->execute([$safe['tenant_id'],$safe['client_id'],$t['profile_id']]);if($p->rowCount()!==1)throw new RuntimeException('profile activation refused');
+            $c=tenant_prepare($pdo,'UPDATE network_collectors SET is_enabled=1 WHERE tenant_id=? AND id=? AND profile_id=? AND agent_id=? AND is_enabled=0',$safe['tenant_id']);
+            $c->execute([$safe['tenant_id'],$t['collector_id'],$t['profile_id'],$safe['agent_id']]);if($c->rowCount()!==1)throw new RuntimeException('collector activation refused');
+        }
+        $pdo->commit();return['profiles_enabled'=>count($activated),'collectors_enabled'=>count($activated)];
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * Cancel only selected unfinished health runs, disable exact rows, and clear only their leases.
+ * A caller that already matched the invocation to the root-owned state may treat device/address
+ * drift as evidence instead of authorization; tenant/client/profile/collector/agent fences remain
+ * mandatory in either mode.
+ */
+function snmp_health_pilot_db_stop(PDO$pdo,array$spec,bool$stateScopeMatched=false):array
+{
+    $safe=snmp_health_pilot_spec_sanitize($spec,false);if($safe===null)throw new InvalidArgumentException('invalid pilot spec');
+    if($pdo->inTransaction())throw new RuntimeException('pilot transaction already active');
+    $profileIds=array_values(array_unique(array_map('intval',array_column($safe['targets'],'profile_id'))));
+    sort($profileIds,SORT_NUMERIC);$marks=implode(',',array_fill(0,count($profileIds),'?'));
+    $pdo->beginTransaction();
+    try{
+        /* Producers take the tenant registry row before agent/profile locks. Stop must use that
+           same order so an in-flight claim/materializer either finishes before this cancellation
+           sweep or starts only after the profiles have been disabled and their leases cleared. */
+        $tenantLock=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
+        $tenantLock->execute([$safe['tenant_id']]);
+        if((string)($tenantLock->fetchColumn()?:'')==='')throw new DomainException('pilot stop tenant fence refused');
+        $profileLock=tenant_prepare($pdo,"SELECT id FROM network_scan_profiles
+            WHERE tenant_id=? AND client_id=? AND id IN ($marks) ORDER BY id FOR UPDATE",$safe['tenant_id']);
+        $profileLock->execute(array_merge([$safe['tenant_id'],$safe['client_id']],$profileIds));
+        $lockedProfileIds=array_map('intval',$profileLock->fetchAll(PDO::FETCH_COLUMN));
+        if($lockedProfileIds!==$profileIds)throw new DomainException('pilot stop profile fence refused');
+        $mappingDrift=[];
+        foreach($safe['targets']as$t){
+            $fence=tenant_prepare($pdo,'SELECT COUNT(*) FROM network_scan_profiles p
+                JOIN network_collectors nc ON nc.tenant_id=p.tenant_id AND nc.profile_id=p.id
+                WHERE p.tenant_id=? AND p.client_id=? AND p.id=?
+                  AND nc.id=? AND nc.agent_id=?',$safe['tenant_id']);
+            $fence->execute([$safe['tenant_id'],$safe['client_id'],$t['profile_id'],$t['collector_id'],$safe['agent_id']]);
+            if((int)$fence->fetchColumn()!==1)throw new DomainException('pilot stop owner fence refused');
+            $mapping=tenant_prepare($pdo,'SELECT COUNT(*) FROM network_devices d
+                JOIN network_device_addresses a ON a.tenant_id=d.tenant_id AND a.device_id=d.id
+                    AND a.is_primary=1 AND a.ip_address=?
+                WHERE d.tenant_id=? AND d.client_id=? AND d.discovery_profile_id=? AND d.id=?',$safe['tenant_id']);
+            $mapping->execute([$t['ip'],$safe['tenant_id'],$safe['client_id'],$t['profile_id'],$t['device_id']]);
+            if((int)$mapping->fetchColumn()!==1){
+                if(!$stateScopeMatched)throw new DomainException('pilot stop scope refused');
+                $mappingDrift[]=['profile_id'=>$t['profile_id'],'collector_id'=>$t['collector_id'],
+                    'device_id'=>$t['device_id'],'ip'=>$t['ip']];
+            }
+        }
+        $cancel=tenant_prepare($pdo,"UPDATE network_poll_runs SET run_status='cancelled',failure_code='',targets_attempted=0,
+                targets_reachable=0,targets_failed=0,is_truncated=0,
+                finished_at=GREATEST(COALESCE(started_at,scheduled_at),NOW())
+            WHERE tenant_id=? AND profile_id IN ($marks) AND run_status IN ('queued','running')",$safe['tenant_id']);
+        $cancel->execute(array_merge([$safe['tenant_id']],$profileIds));$cancelled=$cancel->rowCount();
+        $interfacesCancelled=0;
+        if(snmp_collector_interface_runs_available($pdo)){
+            if(snmp_collector_interface_state_available($pdo)){
+                $at=snmp_collector_db_time(snmp_collector_now());
+                $quietInterfaces=tenant_prepare($pdo,"UPDATE network_interfaces i
+                    JOIN network_interface_runs r ON r.tenant_id=i.tenant_id AND r.device_id=i.device_id
+                    SET i.rate_state='unavailable',i.in_bps=NULL,i.out_bps=NULL,
+                        i.updated_at=GREATEST(i.updated_at,?)
+                    WHERE r.tenant_id=? AND r.profile_id IN ($marks) AND r.run_status='running'",$safe['tenant_id']);
+                $quietInterfaces->execute(array_merge([$at,$safe['tenant_id']],$profileIds));
+            }
+            $cancelInterfaces=tenant_prepare($pdo,"UPDATE network_interface_runs
+                SET run_status='cancelled',failure_code='',interface_count=0,sys_uptime_ticks=NULL,
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running'",$safe['tenant_id']);
+            $cancelInterfaces->execute(array_merge([$safe['tenant_id']],$profileIds));
+            $interfacesCancelled=$cancelInterfaces->rowCount();
+        }
+        $lldpCancelled=0;
+        if(snmp_collector_lldp_runs_available($pdo)){
+            $cancelLldp=tenant_prepare($pdo,"UPDATE network_lldp_runs
+                SET run_status='cancelled',failure_code='',neighbor_count=0,sys_uptime_ticks=NULL,
+                    remote_table_change_ticks=NULL,local_chassis_subtype=NULL,local_chassis_id_hex='',
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running'",$safe['tenant_id']);
+            $cancelLldp->execute(array_merge([$safe['tenant_id']],$profileIds));
+            $lldpCancelled=$cancelLldp->rowCount();
+        }
+        $disabled=[];foreach($safe['targets']as$t){
+            if(isset($disabled[$t['profile_id']]))continue;$disabled[$t['profile_id']]=true;
+            $c=tenant_prepare($pdo,'UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=? AND id=? AND profile_id=? AND agent_id=?',$safe['tenant_id']);
+            $c->execute([$safe['tenant_id'],$t['collector_id'],$t['profile_id'],$safe['agent_id']]);
+            $p=tenant_prepare($pdo,'UPDATE network_scan_profiles SET is_enabled=0,lease_owner_agent_id=NULL,lease_token_hash=NULL,
+                    lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL
+                WHERE tenant_id=? AND client_id=? AND id=?',$safe['tenant_id']);
+            $p->execute([$safe['tenant_id'],$safe['client_id'],$t['profile_id']]);
+        }
+        $verify=tenant_prepare($pdo,"SELECT COUNT(*) FROM network_scan_profiles p LEFT JOIN network_collectors nc
+            ON nc.tenant_id=p.tenant_id AND nc.profile_id=p.id
+            WHERE p.tenant_id=? AND p.client_id=? AND p.id IN ($marks)
+              AND (p.is_enabled<>0 OR nc.is_enabled<>0 OR p.lease_owner_agent_id IS NOT NULL OR p.lease_token_hash IS NOT NULL
+                OR p.lease_acquired_at IS NOT NULL OR p.lease_renewed_at IS NOT NULL OR p.lease_expires_at IS NOT NULL)",$safe['tenant_id']);
+        $verify->execute(array_merge([$safe['tenant_id'],$safe['client_id']],$profileIds));
+        if((int)$verify->fetchColumn()!==0)throw new RuntimeException('pilot stop verification refused');
+        $pdo->commit();return['runs_cancelled'=>$cancelled,'interface_runs_cancelled'=>$interfacesCancelled,
+            'lldp_runs_cancelled'=>$lldpCancelled,
+            'profiles_disabled'=>count($profileIds),
+            'leases_cleared'=>count($profileIds),'target_mapping_drift'=>$mappingDrift];
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}

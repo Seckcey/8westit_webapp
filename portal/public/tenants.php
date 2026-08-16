@@ -97,6 +97,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                                 . ' agents=' . $counts['agents_reclaimed']
                                 . ' keys=' . $counts['enrollment_keys_disabled']
                                 . ' alerts=' . $counts['alert_deliveries_skipped']
+                                . ' network_alert_deliveries=' . $counts['network_alert_deliveries_skipped']
+                                . ' network_alert_policies=' . $counts['network_alert_policies_disabled']
+                                . ' network_poll_runs=' . $counts['network_poll_runs_cancelled']
+                                . ' network_scan_runs=' . $counts['network_scan_runs_cancelled']
+                                . ' network_interface_runs=' . $counts['network_interface_runs_cancelled']
+                                . ' network_lldp_runs=' . $counts['network_lldp_runs_cancelled']
+                                . ' network_profile_leases=' . $counts['network_profile_leases_cleared']
                                 . ' svc=' . $counts['svc_outbox_dead_lettered']
                                 . ' jobs=' . $counts['jobs_expired']
                                 . ' tools=' . $counts['tool_invocations_expired']
@@ -106,13 +113,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         );
                     }
                 );
+                $snmpRunSummary = (int)$result['network_poll_runs_cancelled'] . ' health, '
+                    . (int)$result['network_scan_runs_cancelled'] . ' discovery, '
+                    . (int)$result['network_interface_runs_cancelled'] . ' interface, and '
+                    . (int)$result['network_lldp_runs_cancelled'] . ' LLDP run(s)';
                 if ($transition === 'suspend') {
                     $_SESSION['mp_flash'] = ['ok', 'Suspended. ' . (int)$result['agents_reclaimed']
-                        . ' device(s) moved to the reserved 8 West client; enrollment and pending work were stopped.'];
+                        . ' device(s) moved to the reserved 8 West client; enrollment and pending work were stopped. SNMP stopped: '
+                        . $snmpRunSummary . '.'];
                 } elseif ($transition === 'reactivate') {
                     $_SESSION['mp_flash'] = ['ok', 'Reactivated. Reclaimed devices and disabled enrollment keys stay under 8 West until an operator deliberately assigns or replaces them.'];
                 } else {
-                    $_SESSION['mp_flash'] = ['ok', 'Closed. The slug and data remain for history; devices are held under the reserved 8 West client.'];
+                    $_SESSION['mp_flash'] = ['ok', 'Closed. The slug and data remain for history; devices are held under the reserved 8 West client. SNMP stopped: '
+                        . $snmpRunSummary . '.'];
                 }
             } catch (TenantLifecycleInvalid $e) {
                 $_SESSION['mp_flash'] = ['err', $e->getMessage()];

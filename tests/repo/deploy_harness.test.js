@@ -62,7 +62,8 @@ const SCENARIOS = [
   // C15 — git file modes
   'mode_new_executable', 'mode_644_to_755', 'mode_755_to_644', 'mode_only_change', 'mode_rollback_restore',
   // C16 — race-safe lock ownership
-  'lock_ownership_race',
+  'lock_ownership_race', 'pilot_window_refuses_deploy', 'pilot_stop_marker_refuses_deploy',
+  'pilot_lock_contention_refuses_deploy', 'pilot_audit_ignores_control_state',
   // C6 — canonical roots + script-local receiver config
   'backup_inside_app_root', 'state_inside_app_root', 'receiver_config_override_rejected',
   // Phase 1E.2 — EC2 root retargeting (DocumentRoot relationship + broad-root denylist) + adopt bootstrap

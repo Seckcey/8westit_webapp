@@ -81,8 +81,13 @@ t('scoped list is sorted (stable diffs)', $scoped === (function ($a) { sort($a);
 foreach (['clients','users','policies','policy_assignments','script_schedules','automations',
           'automation_approval_decisions','maintenance_windows','patch_rollouts','patch_rollout_schedules','software_licenses',
           'alert_deliveries','svc_outbox','scripts','tool_actions','network_collectors','network_credential_receipts',
+          'network_alert_deliveries','network_alert_policies','network_alerts',
           'network_credential_tests','network_credentials',
-          'network_device_addresses','network_devices','network_scan_profiles','network_scan_runs'] as $must) {
+          'network_device_addresses','network_device_metric_rollups','network_device_metric_samples',
+          'network_device_poll_state','network_devices','network_interface_runs','network_interfaces',
+          'network_lldp_neighbors','network_lldp_runs',
+          'network_poll_run_targets','network_poll_runs',
+          'network_scan_profiles','network_scan_runs'] as $must) {
     t("scoped world contains $must", in_array($must, $scoped, true));
 }
 // service_nonces is genuinely global (random anti-replay tokens describe nobody) — T-0 §3.3.

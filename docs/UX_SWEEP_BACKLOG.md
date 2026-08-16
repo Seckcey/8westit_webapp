@@ -89,20 +89,27 @@ keys/creds stay server-side in gitignored `config.php`.
   security defaults). Rather than weaken tenant security, `mailer_send()` gained a Microsoft Graph
   `/sendMail` transport (client-credentials token; `alerts.graph{tenant_id,client_id,client_secret,
   sender}`; wins over `smtp` when fully configured; SMTP kept as the provider-agnostic fallback).
-  This also retires the Dec-2026 basic-auth cliff for Milepost. Remaining founder steps: Entra app
-  registration (`Mail.Send` application permission + admin consent + client secret), run the staged
-  `set-graph-config.sh`, verify at `/email_test.php`, and rotate the mailbox password (its old value
+  This also retires the Dec-2026 basic-auth cliff for Milepost. The original founder steps used an Entra
+  app registration (`Mail.Send` application permission + admin consent + client secret), the staged
+  `set-graph-config.sh`, and `/email_test.php`; the mailbox password still needed rotation (its old value
   was exposed base64-encoded in a debugging transcript on 2026-07-21; with Graph, no mailbox
-  password is stored in config at all). Recommended hardening follow-up: an Exchange
-  `ApplicationAccessPolicy` scoping the app to the one mailbox.
+  password is stored in config at all). That tenant-wide permission model was superseded on 2026-08-16
+  by the exact-mailbox Exchange Online Application RBAC setup recorded below.
 - **VERIFIED WORKING 2026-07-22:** round-18 (`b65eeb3…`, deploy `29884567878`) live; founder ran the
   staged `set-graph-config.sh` (an initial paste of the client-secret *ID* instead of its *value*
   produced `AADSTS7000215` and was fixed with a fresh secret) and the `/email_test.php` send
-  succeeded via Graph. Outbound email is operational. Still open: mailbox password rotation (the
-  exposed credential is no longer used by Milepost but should still be changed), the optional
-  `ApplicationAccessPolicy` hardening, the client-secret expiry (~24 months — set a renewal
-  reminder), and the separate founder decision to turn on alert emails (`alerts.email_to` +
-  the lifecycle deferred at v1.0). #6 (forgot password) is now unblocked.
+  succeeded via Graph. Outbound email was operational. The old mailbox credential is no longer used by
+  Milepost and should remain rotated; the separate alert-email lifecycle decision remained independent.
+  #6 (forgot password) was unblocked.
+- **2026-08-16 least-privilege production replacement:** created the dedicated single-tenant Entra app
+  `Milepost Transactional Email - Production` and REST-capable shared mailbox `milepost@8westit.com`.
+  Exchange Online Application RBAC grants only `Application Mail.Send` through an exact-mailbox recipient
+  scope; the app has no configured Entra API permissions. A positive Graph canary sent as Milepost,
+  while the same app was denied with HTTP 403 when attempting a second valid shared mailbox. Production
+  `alerts.graph` and `alerts.from` now use the dedicated app/mailbox, and the admin-only `/email_test.php`
+  accepted a message through the same `mailer_send()` path used by alert dispatch. Exchange message trace
+  reported that exact `Milepost test email` as `Delivered` at 03:52 on 2026-08-16. The client secret uses a
+  180-day lifetime and must be replaced before 2027-02-12; no secret value is stored in this repository.
 
 ## 6. "Forgot password" on the sign-in page (functional — depends on #5) — DONE 2026-07-22: VERIFIED WORKING in production (migration applied, end-to-end reset tested)
 

@@ -53,9 +53,13 @@ on:
           - phase3_recurring_patching
           - phase7_3_snmp_foundation
           - phase7_3_snmp_client_secrets
+          - phase7_3_snmp_health_monitoring
+          - phase7_3_snmp_network_alerts
+          - phase7_3_snmp_interfaces
+          - phase7_3_snmp_lldp_topology
         default: none
       migration_confirmation:
-        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION"
+        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION; SNMP health → APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION; SNMP network alerts → APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION; SNMP interfaces → APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION; SNMP LLDP → APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION"
         required: false
         type: string
       migration_server_tooling_confirmation:

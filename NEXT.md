@@ -9,7 +9,7 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-14.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-16.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
@@ -183,6 +183,7 @@ onboarding pipeline.
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
+| **7.3 — SNMP network monitoring** | Health, availability alerts, current interfaces, and default-off LLDP are deployed at `75861577fd0713cf229b166b07140ec06fbee67a`; agent 1.20.0 is signed/published only for RPM-DC1. The bounded health/interface/LLDP evidence and exact-device alert open/ack/recovery state-machine canary are closed, and every runtime gate is back off. Actual outbound email acceptance is blocked on the configured Graph sender mailbox. Later slices: interface errors/discards and history, richer rules/inventory, traps, and broader-vendor acceptance. |
 | **8 — Service operations** | Largely unbuilt |
 | **9 — AI copilot** | Largely unbuilt; the governed-action scaffolding is groundwork, not the capability |
 
@@ -216,6 +217,9 @@ These are real release or product decisions; no document or green test silently 
   [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
 - **Agent rollout remains client-by-client.** The Authenticode gate is OPEN client-by-client, but
   approval for one named MSP grants nothing for another; this is separate from tenant provisioning.
+- **Every SNMP activation is separate.** A merged migration or signed agent does not authorize discovery,
+  recurring polling, SNMPv2c, profile/collector enablement, a named-client canary, or a broader rollout.
+  Each must keep its own explicit operator decision; SNMPv1 remains unsupported.
 - **Reverting to `single` is forbidden.** Single mode's device
   compatibility branch treats every agent as tenant 1 and tolerates claim-less service traffic.
   Once any non-house tenant data exists, rollback to `single` is also categorically forbidden.
@@ -231,6 +235,15 @@ These are real release or product decisions; no document or green test silently 
 ## Engineering-ready follow-ups
 
 These need no new product ruling, but their production effects still follow the normal release gate.
+
+- **Finish SNMP outbound-email acceptance after the alert closeout.** Health, availability alerts,
+  interface snapshots, LLDP, and agent 1.20.0 are released at
+  `75861577fd0713cf229b166b07140ec06fbee67a`. The bounded health/interface/LLDP evidence and the exact-device
+  alert quiet-through-two/open-at-three/signed-in-ack/fresh-success-recovery behavior are complete, with all
+  gates returned off. Graph rejected the configured sender mailbox as `MailboxNotEnabledForRESTAPI`, so one
+  actual provider-accepted and received email remains required after an approved mailbox/transport repair.
+  The later engineering queue remains interface errors/discards and history, richer rules/inventory,
+  authenticated traps, and broader-vendor acceptance.
 
 - **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads
   `CLOSED`, which now looks stale — but it was left untouched **on purpose**: the guard around it is

@@ -26,9 +26,9 @@ layout_header('Alerts', $user);
 <p class="page-sub">Problems Milepost noticed, and the rules that decide when to warn you.</p>
 <p class="muted small">
   <?php if ($rcfg === null): ?>
-    Unacked-alert reminders are <b>off</b> (no <code>alerts.escalation</code> configured) — an open alert notifies once and then waits.
+    Unacked-alert reminders are <b>off</b> for computer alerts (no <code>alerts.escalation</code> configured) — an open computer alert notifies once and then waits.
   <?php else: ?>
-    Unacked-alert reminders are <b>on</b>: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
+    Unacked-alert reminders are <b>on</b> for computer alerts: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
     <?= $rcfg['severity'] === 'any' ? 'any severity' : 'critical alerts only' ?><?= count($rcfg['tiers']) > 0 ? ', escalating to ' . count($rcfg['tiers']) . ' additional recipient tier(s) as an alert ages' : '' ?>.
     Acknowledging an alert stops its reminders.
   <?php endif; ?>
@@ -43,7 +43,7 @@ layout_header('Alerts', $user);
     $offHuman = $offEff % 1440 === 0 ? ((int)($offEff / 1440) . ' day' . ($offEff === 1440 ? '' : 's'))
               : ($offEff % 60 === 0 ? ((int)($offEff / 60) . ' h') : ($offEff . ' min'));
   ?>
-  <br>A device is alerted as offline after <b><?= e($offHuman) ?></b> unseen (<?= e($offSrc) ?>; a policy rule can override per scope).
+  <br>An enrolled computer is alerted as offline after <b><?= e($offHuman) ?></b> unseen (<?= e($offSrc) ?>; a policy rule can override per scope).
 </p>
 
 <div class="seg-switched" data-section="alerts">
@@ -56,7 +56,8 @@ layout_header('Alerts', $user);
         <button class="seg-btn" data-status="all">All</button>
       </div>
     </div>
-    <p class="muted small">Problems detected on your computers — full disks, offline devices, high CPU, and more. Acknowledge an alert once you are looking into it; it resolves automatically when the problem clears.</p>
+    <p class="muted small">Problems detected on computers and saved network devices. Acknowledge an alert once you are looking into it. Network availability incidents resolve only from a fresh successful check.</p>
+    <div class="alert" id="network-alerts-unavailable" hidden>Network availability alerts are not ready yet; computer alerts below are still current.</div>
     <table class="grid">
       <thead>
         <tr><th>Severity</th><th>Device</th><th>Problem</th><th>Started</th><th>Status</th><th></th></tr>
@@ -73,10 +74,10 @@ layout_header('Alerts', $user);
 <div class="seg-switched" data-section="rules" hidden>
   <section class="card">
     <div class="card-head">
-      <h3>Alert rules</h3>
+      <h3>Computer alert rules</h3>
       <button class="btn-sm btn-ghost" id="rule-add">+ Add rule</button>
     </div>
-    <p class="muted small">The most specific rule wins: <b>Global → Client → Site → Group → Device</b>.
+    <p class="muted small">These rules apply to enrolled computers, not SNMP network-device incidents. The most specific rule wins: <b>Global → Client → Site → Group → Device</b>.
        Any measurement you don't set here falls back to Milepost's built-in defaults, so alerting
        works out of the box.</p>
     <div id="rules-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
@@ -87,11 +88,11 @@ layout_header('Alerts', $user);
         <label>Name<input id="r-name" placeholder="optional"></label>
         <label>Scope
           <select id="r-scope-type">
-            <option value="global">Global (all devices)</option>
+            <option value="global">Global (all computers)</option>
             <option value="client">Client</option>
             <option value="site">Site</option>
             <option value="group">Group</option>
-            <option value="device">Device</option>
+            <option value="device">Computer</option>
           </select>
         </label>
         <label id="r-target-wrap" hidden>Target<select id="r-scope-id"></select></label>
@@ -116,9 +117,10 @@ layout_header('Alerts', $user);
       <h3>Maintenance windows</h3>
       <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="mw-add">+ Add window</button><?php endif; ?>
     </div>
-    <p class="muted small">While a window is active, alerting is <b>fully suppressed</b> for matching
-       devices (no alerts, no notifications) — use it around planned reboots and update work. Scope
-       inherits like rules. Enter times in <b>your local time</b>; Milepost stores them in UTC.</p>
+    <p class="muted small">While a window is active, computer alerting is <b>fully suppressed</b> for matching
+       enrolled computers (no alerts, no notifications) — use it around planned reboots and update work.
+       SNMP network-device incidents are not suppressed by these windows. Scope inherits like rules.
+       Enter times in <b>your local time</b>; Milepost stores them in UTC.</p>
     <div id="mw-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
 
     <?php if ($isAdmin): ?>
@@ -128,11 +130,11 @@ layout_header('Alerts', $user);
         <label>Name<input id="mw-name" placeholder="e.g. Sunday patching"></label>
         <label>Scope
           <select id="mw-scope-type">
-            <option value="global">Global (all devices)</option>
+            <option value="global">Global (all computers)</option>
             <option value="client">Client</option>
             <option value="site">Site</option>
             <option value="group">Group</option>
-            <option value="device">Device</option>
+            <option value="device">Computer</option>
           </select>
         </label>
         <label id="mw-target-wrap" hidden>Target<select id="mw-scope-id"></select></label>
@@ -200,6 +202,7 @@ layout_header('Alerts', $user);
       const r = await fetch('alerts_data.php?status=' + encodeURIComponent(state), { headers: { 'Accept': 'application/json' } });
       if (!r.ok) return;
       data = await r.json();
+      $('network-alerts-unavailable').hidden = data.network_alerts_ready !== false;
       renderAlerts();
       renderRules();
       renderWindows();
@@ -230,14 +233,14 @@ layout_header('Alerts', $user);
       const tr = el('tr');
       tr.appendChild(td(sevTag(a.severity)));
       const dev = el('td');
-      const link = el('a', null, a.device); link.href = 'agent.php?id=' + a.agent_id;
+      const link = el('a', null, a.device); link.href = a.resource_url || ('agent.php?id=' + a.agent_id);
       dev.appendChild(link); tr.appendChild(dev);
       tr.appendChild(el('td', null, a.message));
       tr.appendChild(el('td', 'muted', humanAge(a.age_secs) + ' ago'));
       tr.appendChild(td(statusTag(a)));
       const act = el('td');
-      if (a.status === 'open') act.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1('ack', a.id)));
-      if (a.status === 'open' || a.status === 'acked') act.appendChild(btn('Resolve', 'btn-sm btn-ghost', () => act1('resolve', a.id)));
+      if (a.status === 'open') act.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1(a.ack_action || 'ack', a.id)));
+      if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) act.appendChild(btn('Resolve', 'btn-sm btn-ghost', () => act1('resolve', a.id)));
       tr.appendChild(act);
       body.appendChild(tr);
     }
@@ -257,7 +260,7 @@ layout_header('Alerts', $user);
   async function act1(action, id) {
     const res = await post({ action, id });
     if (res && res.ok) {
-      window.mpToast(action === 'ack' ? 'Acknowledged' : 'Resolved');
+      window.mpToast(action === 'ack' || action === 'network_ack' ? 'Acknowledged' : 'Resolved');
       load();
     }
   }
@@ -296,7 +299,7 @@ layout_header('Alerts', $user);
     const wrap = $('rules-list'); wrap.textContent = '';
     const rules = data.rules || [];
     if (!rules.length) {
-      wrap.appendChild(emptyBox('🔔', 'No custom rules yet — Milepost’s built-in defaults are already watching every device. Add a rule to change when you’re warned.'));
+      wrap.appendChild(emptyBox('🔔', 'No custom computer rules yet — Milepost’s built-in defaults are already watching every enrolled computer. Add a rule to change when you’re warned.'));
       return;
     }
     const tbl = el('table', 'grid mini');
@@ -456,8 +459,8 @@ layout_header('Alerts', $user);
     const wins = data.windows || [];
     if (!wins.length) {
       wrap.appendChild(emptyBox('🌙', ADMIN
-        ? 'No maintenance windows. Add one to silence alerts during planned work.'
-        : 'No maintenance windows — alerts are never silenced by a schedule right now.'));
+        ? 'No computer maintenance windows. Add one to silence computer alerts during planned work.'
+        : 'No computer maintenance windows — computer alerts are never silenced by a schedule right now.'));
       return;
     }
     const tbl = el('table', 'grid mini');

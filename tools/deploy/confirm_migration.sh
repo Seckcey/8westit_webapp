@@ -113,6 +113,38 @@ if [[ "$selection" == "phase7_3_snmp_client_secrets" ]]; then
     || { echo "REFUSED: sync and hash-check the SNMP client-secrets server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "phase7_3_snmp_health_monitoring" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: SNMP health-monitoring migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SNMP HEALTH MONITORING TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the SNMP health-monitoring server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "phase7_3_snmp_network_alerts" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: SNMP network-alert migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SNMP NETWORK ALERTS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the SNMP network-alert server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "phase7_3_snmp_interfaces" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: SNMP interfaces migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SNMP INTERFACES TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the SNMP interfaces server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "phase7_3_snmp_lldp_topology" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: SNMP LLDP migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SNMP LLDP TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the SNMP LLDP server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -159,6 +191,22 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     phase7_3_snmp_client_secrets)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION'"; exit 1; }
+      ;;
+    phase7_3_snmp_health_monitoring)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION'"; exit 1; }
+      ;;
+    phase7_3_snmp_network_alerts)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION'"; exit 1; }
+      ;;
+    phase7_3_snmp_interfaces)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION'"; exit 1; }
+      ;;
+    phase7_3_snmp_lldp_topology)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

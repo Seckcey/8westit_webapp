@@ -1,0 +1,672 @@
+<?php
+/**
+ * Owner-only controller for a bounded recurring SNMPv3 health pilot.
+ *
+ * This is never scheduled as recurring work. Invoke the deployed copy with sudo at
+ * /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php. Start creates a persistent hard
+ * deadline plus a transient systemd cleanup timer; the request path enforces the deadline even
+ * after a reboot. No credential value, ciphertext, packet, command, SQL or path is caller supplied.
+ */
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+require_once __DIR__.'/../lib/snmp_health_pilot_stop.php';
+
+const MP_SNMP_HEALTH_PILOT_USAGE='usage: sudo php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php'
+    .' audit|start|stop --tenant-id=N --client-id=N --agent-id=N'
+    .' --target=PROFILE_ID:COLLECTOR_ID:DEVICE_ID:PRIVATE_IP [--target=...]'
+    .' [start only: --duration-hours=24|48|72 --confirm=START_BOUNDED_SNMPV3_HEALTH_PILOT]';
+const MP_SNMP_HEALTH_PILOT_APP_ROOT='/srv/8west/apps/milepost/current';
+const MP_SNMP_HEALTH_PILOT_CONFIG='/srv/8west/apps/milepost/current/config/config.php';
+const MP_SNMP_HEALTH_PILOT_APPLIER='/srv/8west/apps/milepost/deploy/apply_snmp_health_monitoring_migration.php';
+const MP_SNMP_HEALTH_PILOT_STATE_PARENT='/srv/8west/apps/milepost';
+const MP_SNMP_HEALTH_PILOT_RECEIPT_DIR='/srv/8west/apps/milepost/deploy-state/snmp-health-pilot-receipts';
+const MP_SNMP_HEALTH_PILOT_TIMER='milepost-snmp-health-pilot-autostop.timer';
+const MP_SNMP_HEALTH_PILOT_SERVICE='milepost-snmp-health-pilot-autostop.service';
+if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_OWNER'))define('MP_SNMP_HEALTH_PILOT_CONFIG_OWNER','mpdeploy');
+if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_GROUP'))define('MP_SNMP_HEALTH_PILOT_CONFIG_GROUP','www-data');
+if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_MODE'))define('MP_SNMP_HEALTH_PILOT_CONFIG_MODE',0640);
+if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_DIR_MODE'))define('MP_SNMP_HEALTH_PILOT_CONFIG_DIR_MODE',0750);
+
+/** @return array{mode:string,spec:array<string,mixed>,automatic:bool}|null */
+function snmp_health_pilot_cli_parse(array$argv):?array
+{
+    $mode=(string)($argv[1]??'');if(!in_array($mode,['audit','start','stop'],true))return null;
+    $single=[];$targets=[];$automatic=false;
+    foreach(array_slice($argv,2)as$arg){
+        if($arg==='--automatic'){
+            if($automatic||$mode!=='stop')return null;$automatic=true;continue;
+        }
+        if(!is_string($arg)||preg_match('/^--([a-z-]+)=(.*)$/D',$arg,$m)!==1)return null;
+        $key=$m[1];$value=$m[2];
+        if($key==='target'){
+            if(preg_match('/^(\d+):(\d+):(\d+):([0-9.]+)$/D',$value,$t)!==1)return null;
+            $targets[]=['profile_id'=>$t[1],'collector_id'=>$t[2],'device_id'=>$t[3],'ip'=>$t[4]];continue;
+        }
+        if(!in_array($key,['tenant-id','client-id','agent-id','duration-hours','confirm'],true)||isset($single[$key]))return null;
+        $single[$key]=$value;
+    }
+    foreach(['tenant-id','client-id','agent-id']as$key)if(!isset($single[$key]))return null;
+    if($mode==='start'){
+        if(($single['confirm']??'')!=='START_BOUNDED_SNMPV3_HEALTH_PILOT'||!isset($single['duration-hours'])||$automatic)return null;
+    }elseif(isset($single['duration-hours'])||isset($single['confirm']))return null;
+    $spec=['tenant_id'=>$single['tenant-id'],'client_id'=>$single['client-id'],'agent_id'=>$single['agent-id'],
+        'duration_hours'=>$single['duration-hours']??null,'targets'=>$targets];
+    return['mode'=>$mode,'spec'=>$spec,'automatic'=>$automatic];
+}
+
+/** @return array{exit:int,stdout:string,stderr:string} */
+function snmp_health_pilot_process(array$command):array
+{
+    if($command===[]||count($command)>96)throw new RuntimeException('fixed process refused');
+    $pipes=[];$process=proc_open($command,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,null,null,['bypass_shell'=>true]);
+    if(!is_resource($process))throw new RuntimeException('fixed process unavailable');
+    fclose($pipes[0]);$stdout=stream_get_contents($pipes[1],262145);$stderr=stream_get_contents($pipes[2],262145);
+    fclose($pipes[1]);fclose($pipes[2]);$exit=proc_close($process);
+    return['exit'=>$exit,'stdout'=>is_string($stdout)&&strlen($stdout)<=262144?$stdout:'',
+        'stderr'=>is_string($stderr)&&strlen($stderr)<=262144?$stderr:''];
+}
+
+function snmp_health_pilot_emit(array$receipt,int$exit):void
+{
+    echo json_encode($receipt,JSON_UNESCAPED_SLASHES),PHP_EOL;exit($exit);
+}
+
+/** @return array{uid:int,gid:int} reviewed production config identity */
+function snmp_health_pilot_config_identity():array
+{
+    if(!function_exists('posix_getpwnam')||!function_exists('posix_getgrnam'))
+        throw new RuntimeException('config identity unavailable');
+    $user=posix_getpwnam((string)MP_SNMP_HEALTH_PILOT_CONFIG_OWNER);
+    $group=posix_getgrnam((string)MP_SNMP_HEALTH_PILOT_CONFIG_GROUP);
+    if(!is_array($user)||!isset($user['uid'])||!is_array($group)||!isset($group['gid']))
+        throw new RuntimeException('config identity unavailable');
+    return['uid'=>(int)$user['uid'],'gid'=>(int)$group['gid']];
+}
+
+function snmp_health_pilot_stat_same($left,$right,array$keys):bool
+{
+    if(!is_array($left)||!is_array($right))return false;
+    foreach($keys as$key)if(!array_key_exists($key,$left)||!array_key_exists($key,$right)
+        ||(int)$left[$key]!==(int)$right[$key])return false;
+    return true;
+}
+
+function snmp_health_pilot_owned_regular_exact($stat,int$uid,int$gid,int$mode,int$size):bool
+{
+    return is_array($stat)&&(($stat['mode']??0)&0170000)===0100000
+        &&(int)($stat['uid']??-1)===$uid&&(int)($stat['gid']??-1)===$gid
+        &&((int)($stat['mode']??0)&0777)===$mode&&(int)($stat['nlink']??0)===1
+        &&(int)($stat['size']??-1)===$size;
+}
+
+function snmp_health_pilot_config_directory_exact($stat,array$identity):bool
+{
+    return is_array($stat)&&(($stat['mode']??0)&0170000)===0040000
+        &&(int)($stat['uid']??-1)===$identity['uid']&&(int)($stat['gid']??-1)===$identity['gid']
+        &&((int)($stat['mode']??0)&0777)===(int)MP_SNMP_HEALTH_PILOT_CONFIG_DIR_MODE;
+}
+
+function snmp_health_pilot_config_file_exact($stat,array$identity):bool
+{
+    $size=(int)($stat['size']??-1);
+    return $size>=2&&$size<=2*1024*1024&&snmp_health_pilot_owned_regular_exact(
+        $stat,$identity['uid'],$identity['gid'],(int)MP_SNMP_HEALTH_PILOT_CONFIG_MODE,$size
+    );
+}
+
+function snmp_health_pilot_state_parent():int
+{
+    if(!function_exists('posix_getgrnam')||!function_exists('posix_geteuid')||posix_geteuid()!==0)
+        throw new RuntimeException('root execution required');
+    $group=posix_getgrnam('www-data');if(!is_array($group)||!isset($group['gid']))throw new RuntimeException('runtime group unavailable');
+    $gid=(int)$group['gid'];
+    clearstatcache(true,MP_SNMP_HEALTH_PILOT_STATE_PARENT);$st=@lstat(MP_SNMP_HEALTH_PILOT_STATE_PARENT);
+    if(is_link(MP_SNMP_HEALTH_PILOT_STATE_PARENT)||!is_array($st)||(($st['mode']??0)&0170000)!==0040000
+        ||(int)$st['uid']!==0||(int)$st['gid']!==$gid||(($st['mode']??0)&0777)!==0755)
+        throw new RuntimeException('state parent refused');
+    return$gid;
+}
+
+function snmp_health_pilot_receipt_dir():void
+{
+    if(!is_dir(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR)){
+        if(!@mkdir(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR,0700,false))throw new RuntimeException('receipt directory unavailable');
+        @chown(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR,0);@chgrp(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR,0);@chmod(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR,0700);
+    }
+    $receipts=@lstat(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR);
+    if(is_link(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR)||!is_array($receipts)||(($receipts['mode']??0)&0170000)!==0040000
+        ||(int)$receipts['uid']!==0||(int)$receipts['gid']!==0||(($receipts['mode']??0)&0777)!==0700)
+        throw new RuntimeException('receipt directory refused');
+}
+
+function snmp_health_pilot_fixed_json_write(string$path,array$value,int$mode,int$uid,int$gid,
+    bool$durableNamespace=true):void
+{
+    if($path!==MP_SNMP_HEALTH_PILOT_STATE_PATH&&dirname($path)!==MP_SNMP_HEALTH_PILOT_RECEIPT_DIR)
+        throw new RuntimeException('fixed state path refused');
+    if(is_link($path))throw new RuntimeException('state symlink refused');
+    $json=json_encode($value,JSON_UNESCAPED_SLASHES|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR)."\n";
+    if(strlen($json)>8192)throw new RuntimeException('state payload refused');
+    $tmp=dirname($path).'/.'.basename($path).'.'.getmypid().'.'.bin2hex(random_bytes(6));
+    $handle=@fopen($tmp,'x+b');if($handle===false)throw new RuntimeException('state staging unavailable');$published=false;
+    try{
+        if(!@chown($tmp,$uid)||!@chgrp($tmp,$gid)||!@chmod($tmp,0600))throw new RuntimeException('state staging metadata failed');
+        if(fwrite($handle,$json)!==strlen($json)||!fflush($handle))throw new RuntimeException('state staging failed');
+        if(!function_exists('fsync')||!fsync($handle))throw new RuntimeException('state staging sync failed');
+        $opened=fstat($handle);
+        if(!snmp_health_pilot_owned_regular_exact($opened,$uid,$gid,0600,strlen($json)))
+            throw new RuntimeException('state staging verification failed');
+        $stageDev=(int)$opened['dev'];$stageIno=(int)$opened['ino'];
+        fclose($handle);$handle=null;
+        if(!@chmod($tmp,$mode))throw new RuntimeException('state publish metadata failed');
+        clearstatcache(true,$tmp);$staged=@lstat($tmp);
+        if(!snmp_health_pilot_owned_regular_exact($staged,$uid,$gid,$mode,strlen($json))
+            ||(int)$staged['dev']!==$stageDev||(int)$staged['ino']!==$stageIno
+            ||!hash_equals(hash('sha256',$json),(string)@hash_file('sha256',$tmp)))
+            throw new RuntimeException('state publish staging refused');
+        if(is_link($path)||!@rename($tmp,$path))throw new RuntimeException('state publish failed');$published=true;
+        if(!$durableNamespace)return;
+        snmp_health_pilot_directory_sync(dirname($path));
+    }finally{
+        if(is_resource($handle))fclose($handle);
+        if(!$published)@unlink($tmp);
+    }
+    clearstatcache(true,$path);$st=@lstat($path);
+    if(is_link($path)||!snmp_health_pilot_owned_regular_exact($st,$uid,$gid,$mode,strlen($json)))
+        throw new RuntimeException('state verification failed');
+}
+
+function snmp_health_pilot_state_remove():void
+{
+    $path=MP_SNMP_HEALTH_PILOT_STATE_PATH;
+    if(!file_exists($path)&&!is_link($path)){
+        snmp_health_pilot_directory_sync(dirname($path));
+        clearstatcache(true,$path);if(!file_exists($path)&&!is_link($path))return;
+    }
+    if(is_link($path)||!function_exists('posix_getgrnam'))throw new RuntimeException('state removal refused');
+    $group=posix_getgrnam('www-data');$st=@lstat($path);
+    if(!is_array($group)||!isset($group['gid'])||!is_array($st)||(($st['mode']??0)&0170000)!==0100000
+        ||(int)$st['uid']!==0||(int)$st['gid']!==(int)$group['gid']||(($st['mode']??0)&0777)!==0640)
+        throw new RuntimeException('state removal refused');
+    if(!@unlink($path))throw new RuntimeException('state removal failed');
+    snmp_health_pilot_directory_sync(dirname($path));
+    clearstatcache(true,$path);if(file_exists($path)||is_link($path))throw new RuntimeException('state removal verification failed');
+}
+
+function snmp_health_pilot_receipt(array$receipt):void
+{
+    $name=gmdate('Ymd\THis\Z').'-'.getmypid().'-'.bin2hex(random_bytes(4)).'.json';
+    /* Visibility is the receipt commit point. There is deliberately no fallible operation after
+       the final rename, so an ok receipt can never be followed by controller compensation. */
+    snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR.'/'.$name,$receipt,0600,0,0,false);
+}
+
+/** @return array<string,int|string> exact mpdeploy:www-data 0640 config snapshot under its 0750 directory */
+function snmp_health_pilot_config_snapshot():array
+{
+    $path=MP_SNMP_HEALTH_PILOT_CONFIG;$parent=dirname($path);$identity=snmp_health_pilot_config_identity();
+    if(is_link($parent)||is_link($path))throw new RuntimeException('config symlink refused');
+    clearstatcache(true,$parent);clearstatcache(true,$path);$dirBefore=@lstat($parent);$before=@lstat($path);
+    if(!snmp_health_pilot_config_directory_exact($dirBefore,$identity)
+        ||!snmp_health_pilot_config_file_exact($before,$identity))throw new RuntimeException('config metadata refused');
+    $handle=@fopen($path,'rb');if($handle===false)throw new RuntimeException('config unavailable');
+    try{
+        $opened=fstat($handle);
+        if(!snmp_health_pilot_config_file_exact($opened,$identity)
+            ||!snmp_health_pilot_stat_same($before,$opened,['dev','ino','uid','gid','mode','nlink','size','mtime','ctime']))
+            throw new RuntimeException('config identity changed');
+        $source=stream_get_contents($handle,2*1024*1024+1);$openedAfter=fstat($handle);
+        if(!is_string($source)||strlen($source)!==(int)$opened['size']
+            ||!snmp_health_pilot_stat_same($opened,$openedAfter,['dev','ino','uid','gid','mode','nlink','size','mtime','ctime']))
+            throw new RuntimeException('config changed while reading');
+        clearstatcache(true,$parent);clearstatcache(true,$path);$dirAfter=@lstat($parent);$named=@lstat($path);
+        if(is_link($parent)||is_link($path)||!snmp_health_pilot_config_directory_exact($dirAfter,$identity)
+            ||!snmp_health_pilot_stat_same($dirBefore,$dirAfter,['dev','ino','uid','gid','mode'])
+            ||!snmp_health_pilot_stat_same($openedAfter,$named,['dev','ino','uid','gid','mode','nlink','size','mtime','ctime']))
+            throw new RuntimeException('config path changed while reading');
+    }finally{fclose($handle);}
+    return['dir_dev'=>(int)$dirAfter['dev'],'dir_ino'=>(int)$dirAfter['ino'],'dir_uid'=>(int)$dirAfter['uid'],
+        'dir_gid'=>(int)$dirAfter['gid'],'dir_mode'=>((int)$dirAfter['mode'])&0777,
+        'dev'=>(int)$named['dev'],'ino'=>(int)$named['ino'],'uid'=>(int)$named['uid'],'gid'=>(int)$named['gid'],
+        'mode'=>((int)$named['mode'])&0777,'nlink'=>(int)$named['nlink'],'size'=>(int)$named['size'],
+        'mtime'=>(int)$named['mtime'],'ctime'=>(int)$named['ctime'],'sha256'=>hash('sha256',$source),'source'=>$source];
+}
+
+function snmp_health_pilot_config_snapshot_matches(array$expected,array$current):bool
+{
+    foreach(['dir_dev','dir_ino','dir_uid','dir_gid','dir_mode','dev','ino','uid','gid','mode','nlink','size','mtime','ctime']as$key)
+        if(($expected[$key]??null)!==($current[$key]??null))return false;
+    return is_string($expected['sha256']??null)&&is_string($current['sha256']??null)
+        &&hash_equals($expected['sha256'],$current['sha256']);
+}
+
+/** Atomically changes only the literal polling boolean after a content+inode CAS. */
+function snmp_health_pilot_config_write(bool$expected,bool$desired,string$operationToken='',bool$killOnly=false):void
+{
+    if((!$killOnly||$operationToken!=='')&&!snmp_health_pilot_operation_lock_owned($operationToken))
+        throw new RuntimeException('config operation lock refused');
+    $path=MP_SNMP_HEALTH_PILOT_CONFIG;$snapshot=snmp_health_pilot_config_snapshot();$source=$snapshot['source'];
+    $updated=$killOnly&&$expected===true&&$desired===false
+        ?snmp_health_pilot_config_kill_polling($source):snmp_health_pilot_config_transition($source,$expected,$desired);
+    if($updated===null)throw new RuntimeException('config gate refused');
+    if($updated===$source)return;
+    $tmp=dirname($path).'/.config.php.snmp-health-pilot.'.getmypid().'.'.bin2hex(random_bytes(6));
+    $handle=@fopen($tmp,'x+b');if($handle===false)throw new RuntimeException('config staging unavailable');$published=false;
+    try{
+        if(!@chown($tmp,$snapshot['uid'])||!@chgrp($tmp,$snapshot['gid'])||!@chmod($tmp,0600))
+            throw new RuntimeException('config metadata refused');
+        if(fwrite($handle,$updated)!==strlen($updated)||!fflush($handle))throw new RuntimeException('config staging failed');
+        if(!function_exists('fsync')||!fsync($handle))throw new RuntimeException('config staging sync failed');
+        $opened=fstat($handle);
+        if(!snmp_health_pilot_owned_regular_exact($opened,$snapshot['uid'],$snapshot['gid'],0600,strlen($updated)))
+            throw new RuntimeException('config staging verification refused');
+        $stageDev=(int)$opened['dev'];$stageIno=(int)$opened['ino'];fclose($handle);$handle=null;
+        $lint=snmp_health_pilot_process(['/usr/bin/php','-l',$tmp]);if($lint['exit']!==0)throw new RuntimeException('config lint refused');
+        if(!@chown($tmp,$snapshot['uid'])||!@chgrp($tmp,$snapshot['gid'])||!@chmod($tmp,$snapshot['mode']))
+            throw new RuntimeException('config publish metadata refused');
+        clearstatcache(true,$tmp);$staged=@lstat($tmp);
+        if(!snmp_health_pilot_owned_regular_exact($staged,$snapshot['uid'],$snapshot['gid'],$snapshot['mode'],strlen($updated))
+            ||(int)$staged['dev']!==$stageDev||(int)$staged['ino']!==$stageIno
+            ||!hash_equals(hash('sha256',$updated),(string)@hash_file('sha256',$tmp)))
+            throw new RuntimeException('config publish staging refused');
+        if((!$killOnly||$operationToken!=='')&&!snmp_health_pilot_operation_lock_owned($operationToken))
+            throw new RuntimeException('config operation lock refused');
+        $current=snmp_health_pilot_config_snapshot();
+        if(!snmp_health_pilot_config_snapshot_matches($snapshot,$current))throw new RuntimeException('config changed concurrently');
+        if(!@rename($tmp,$path))throw new RuntimeException('config publish refused');$published=true;
+        snmp_health_pilot_directory_sync(dirname($path));
+    }finally{
+        if(is_resource($handle))fclose($handle);
+        if(!$published)@unlink($tmp);
+    }
+    $after=snmp_health_pilot_config_snapshot();
+    if($after['dir_dev']!==$snapshot['dir_dev']||$after['dir_ino']!==$snapshot['dir_ino']
+        ||$after['dir_uid']!==$snapshot['dir_uid']||$after['dir_gid']!==$snapshot['dir_gid']
+        ||$after['dir_mode']!==$snapshot['dir_mode']||$after['uid']!==$snapshot['uid']
+        ||$after['gid']!==$snapshot['gid']||$after['mode']!==$snapshot['mode']
+        ||$after['source']!==$updated)throw new RuntimeException('config verification refused');
+}
+
+function snmp_health_pilot_schema_check():bool
+{
+    $result=snmp_health_pilot_process(['/usr/bin/php',MP_SNMP_HEALTH_PILOT_APPLIER,'introspect','--portal-root',MP_SNMP_HEALTH_PILOT_APP_ROOT]);
+    return snmp_health_pilot_schema_introspection_ok($result);
+}
+
+/** systemd's structured ExecStart must contain exactly the canonical fixed argv and no extra arg. */
+function snmp_health_pilot_execstart_exact(string$show,array$args):bool
+{
+    if($args===[]||preg_match('/(?:^|\s)argv\[\]=([^;\r\n]*)\s*;/m',$show,$match)!==1)return false;
+    return hash_equals(implode(' ',$args),trim($match[1]));
+}
+
+function snmp_health_pilot_timer_arm(array$spec):string
+{
+    $command=snmp_health_pilot_autostop_command($spec);$arm=snmp_health_pilot_process($command);if($arm['exit']!==0)throw new RuntimeException('auto-stop arm refused');
+    $show=snmp_health_pilot_process(['/usr/bin/systemctl','show',MP_SNMP_HEALTH_PILOT_TIMER,'--property=LoadState','--property=ActiveState','--property=Triggers','--no-pager']);
+    if($show['exit']!==0||preg_match('/^LoadState=loaded$/m',$show['stdout'])!==1
+        ||preg_match('/^ActiveState=active$/m',$show['stdout'])!==1
+        ||preg_match('/^Triggers=milepost-snmp-health-pilot-autostop\.service$/m',$show['stdout'])!==1)
+        throw new RuntimeException('auto-stop verification refused');
+    $service=snmp_health_pilot_process(['/usr/bin/systemctl','show',MP_SNMP_HEALTH_PILOT_SERVICE,
+        '--property=LoadState','--property=Transient','--property=Type','--property=ExecStart','--no-pager']);
+    $phpIndex=array_search('/usr/bin/php',$command,true);$serviceArgs=$phpIndex===false?[]:array_slice($command,$phpIndex);
+    if($service['exit']!==0||preg_match('/^LoadState=loaded$/m',$service['stdout'])!==1
+        ||preg_match('/^Transient=yes$/m',$service['stdout'])!==1||preg_match('/^Type=oneshot$/m',$service['stdout'])!==1
+        ||!snmp_health_pilot_execstart_exact($service['stdout'],$serviceArgs))
+        throw new RuntimeException('auto-stop service verification refused');
+    return hash('sha256',implode("\0",$serviceArgs));
+}
+
+/** @return array{load:string,active:string} */
+function snmp_health_pilot_unit_state(callable$runner,string$unit):array
+{
+    if(!in_array($unit,[MP_SNMP_HEALTH_PILOT_TIMER,MP_SNMP_HEALTH_PILOT_SERVICE],true))throw new RuntimeException('unit inspection refused');
+    $result=$runner(['/usr/bin/systemctl','show',$unit,'--property=LoadState','--property=ActiveState','--no-pager']);
+    if(!is_array($result)||($result['exit']??1)!==0||!is_string($result['stdout']??null)
+        ||preg_match('/^LoadState=([^\r\n]+)$/m',$result['stdout'],$load)!==1
+        ||preg_match('/^ActiveState=([^\r\n]+)$/m',$result['stdout'],$active)!==1)
+        throw new RuntimeException('unit inspection failed');
+    return['load'=>$load[1],'active'=>$active[1]];
+}
+
+function snmp_health_pilot_unit_inactive(array$state):bool
+{
+    return($state['load']??'')==='not-found'||($state['active']??'')==='inactive';
+}
+
+function snmp_health_pilot_timer_disarm(bool$automatic=false,?callable$runner=null):void
+{
+    $run=$runner??static fn(array$command):array=>snmp_health_pilot_process($command);
+    $timer=snmp_health_pilot_unit_state($run,MP_SNMP_HEALTH_PILOT_TIMER);
+    if(!snmp_health_pilot_unit_inactive($timer)){
+        $stopped=$run(['/usr/bin/systemctl','stop',MP_SNMP_HEALTH_PILOT_TIMER]);
+        if(!is_array($stopped)||($stopped['exit']??1)!==0)throw new RuntimeException('auto-stop timer stop failed');
+    }
+    $timer=snmp_health_pilot_unit_state($run,MP_SNMP_HEALTH_PILOT_TIMER);
+    if(!snmp_health_pilot_unit_inactive($timer))throw new RuntimeException('auto-stop timer remains active');
+    if(!$automatic){
+        $service=snmp_health_pilot_unit_state($run,MP_SNMP_HEALTH_PILOT_SERVICE);
+        if(!snmp_health_pilot_unit_inactive($service)){
+            $stopped=$run(['/usr/bin/systemctl','stop',MP_SNMP_HEALTH_PILOT_SERVICE]);
+            if(!is_array($stopped)||($stopped['exit']??1)!==0)throw new RuntimeException('auto-stop service stop failed');
+        }
+        $service=snmp_health_pilot_unit_state($run,MP_SNMP_HEALTH_PILOT_SERVICE);
+        if(!snmp_health_pilot_unit_inactive($service))throw new RuntimeException('auto-stop service remains active');
+        $loaded=[];if($timer['load']!=='not-found')$loaded[]=MP_SNMP_HEALTH_PILOT_TIMER;
+        if($service['load']!=='not-found')$loaded[]=MP_SNMP_HEALTH_PILOT_SERVICE;
+        if($loaded!==[]){
+            $reset=$run(array_merge(['/usr/bin/systemctl','reset-failed'],$loaded));
+            if(!is_array($reset)||($reset['exit']??1)!==0)throw new RuntimeException('auto-stop reset failed');
+        }
+    }
+}
+
+/**
+ * Execute the two independent runtime kill paths in their mandatory order. A failure in the fixed
+ * config path must never prevent removal of the persistent hard window (and vice versa).
+ * @return array{polling_off:bool,active_window_removed:bool,failures:list<string>}
+ */
+function snmp_health_pilot_stop_kill_paths(callable$configKill,callable$windowRemove):array
+{
+    $result=['polling_off'=>false,'active_window_removed'=>false,'failures'=>[]];
+    try{$result['polling_off']=$configKill()===true;}catch(Throwable$ignored){}
+    if(!$result['polling_off'])$result['failures'][]='polling_gate';
+    try{$result['active_window_removed']=$windowRemove()===true;}catch(Throwable$ignored){}
+    if(!$result['active_window_removed'])$result['failures'][]='active_window';
+    return$result;
+}
+
+function snmp_health_pilot_stop_config_kill(bool&$otherGatesKnown,bool&$otherGatesOff,string$operationToken=''):bool
+{
+    if($operationToken!==''&&!snmp_health_pilot_operation_lock_owned($operationToken))
+        throw new RuntimeException('stop config operation lock refused');
+    $writeFailed=false;$source=@file_get_contents(MP_SNMP_HEALTH_PILOT_CONFIG);
+    $literals=is_string($source)?snmp_health_pilot_config_literals($source):null;
+    if($literals===null)throw new RuntimeException('stop config refused');
+    $otherGatesKnown=true;$otherGatesOff=$literals['discovery_enabled']['value']===false
+        &&$literals['allow_v2c']['value']===false;
+    if($literals['polling_enabled']['value']===true){
+        try{snmp_health_pilot_config_write(true,false,$operationToken,true);}catch(Throwable$ignored){$writeFailed=true;}
+    }
+    try{$afterSnapshot=snmp_health_pilot_config_snapshot();}
+    catch(Throwable$ignored){
+        if($writeFailed)throw new RuntimeException('stop config publish refused');
+        throw new RuntimeException('stop config verification refused');
+    }
+    $after=snmp_health_pilot_config_literals($afterSnapshot['source']);
+    if($after!==null){
+        $otherGatesKnown=true;$otherGatesOff=$after['discovery_enabled']['value']===false
+            &&$after['allow_v2c']['value']===false;
+        if(!$writeFailed&&$after['polling_enabled']['value']===false){
+            /* A retry must make any earlier observed rename durable before it may clear STOP. */
+            snmp_health_pilot_directory_sync(dirname(MP_SNMP_HEALTH_PILOT_CONFIG));
+            $confirmed=snmp_health_pilot_config_snapshot();
+            if(!snmp_health_pilot_config_snapshot_matches($afterSnapshot,$confirmed)
+                ||($operationToken!==''&&!snmp_health_pilot_operation_lock_owned($operationToken)))
+                throw new RuntimeException('stop config verification refused');
+            return true;
+        }
+    }
+    if($writeFailed)throw new RuntimeException('stop config publish refused');
+    return false;
+}
+
+/** Publish a successful start only after the shared lock has been verifiably released. */
+function snmp_health_pilot_start_finalize(string&$operationToken,array$receipt,?callable$release=null,
+    ?callable$writeReceipt=null):void
+{
+    if($operationToken==='')throw new RuntimeException('operation lock ownership refused');
+    $release??=static fn(string$token)=>snmp_health_pilot_operation_lock_release($token);
+    $writeReceipt??=static fn(array$value)=>snmp_health_pilot_receipt($value);
+    $release($operationToken);
+    $operationToken='';
+    /* The receipt writer has no fallible operation after its final rename. */
+    $writeReceipt($receipt);
+}
+
+function snmp_health_pilot_start_gate(bool$operationLockOwned,bool$stopMarkerPresent):bool
+{
+    return$operationLockOwned&&!$stopMarkerPresent;
+}
+
+function snmp_health_pilot_start_permitted(string$operationToken):bool
+{
+    return snmp_health_pilot_start_gate(snmp_health_pilot_operation_lock_owned($operationToken),
+        snmp_health_pilot_stop_marker_present());
+}
+
+if(defined('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS'))return;
+$parsed=snmp_health_pilot_cli_parse(is_array($_SERVER['argv']??null)?$_SERVER['argv']:[]);
+if($parsed===null){fwrite(STDERR,MP_SNMP_HEALTH_PILOT_USAGE.PHP_EOL);exit(2);}
+$receipt=['kind'=>'milepost-snmp-health-pilot-v1','mode'=>$parsed['mode'],'ok'=>false];
+$lock=false;$operationToken='';$stateCreationStarted=false;$timerAttempted=false;$dbAttempted=false;$configAttempted=false;
+$earlyStopRequestToken='';
+if($parsed['mode']==='stop'){
+    /* STOP must become visible before loading any application config or opening the database. */
+    try{$earlyStopRequestToken=snmp_health_pilot_stop_marker_create();}catch(Throwable$ignored){}
+}
+try{
+    define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG',true);
+    if(!is_file(MP_SNMP_HEALTH_PILOT_CONFIG)||!is_readable(MP_SNMP_HEALTH_PILOT_CONFIG))throw new RuntimeException('bootstrap unavailable');
+    $bootstrapConfigSnapshot=snmp_health_pilot_config_snapshot();
+    require_once __DIR__.'/../lib/snmp_health_pilot.php';
+    require_once __DIR__.'/../lib/snmp_client_secrets.php';
+    $bootstrapConfigConfirmed=snmp_health_pilot_config_snapshot();
+    if(!snmp_health_pilot_config_snapshot_matches($bootstrapConfigSnapshot,$bootstrapConfigConfirmed))
+        throw new RuntimeException('bootstrap config changed');
+    $spec=snmp_health_pilot_spec_sanitize($parsed['spec'],$parsed['mode']==='start');if($spec===null)throw new InvalidArgumentException('invalid invocation');
+    $receipt['scope']=['tenant_id'=>$spec['tenant_id'],'client_id'=>$spec['client_id'],'agent_id'=>$spec['agent_id'],'targets'=>$spec['targets']];
+    if($spec['duration_hours']!==null)$receipt['scope']['duration_hours']=$spec['duration_hours'];
+    /* Emergency stop is gate-first and independently fail-closed across config, state, DB and timer. */
+    if($parsed['mode']==='stop'){
+        $existing=null;$otherGatesKnown=false;$otherGatesOff=false;$failures=[];$stopRequestToken=$earlyStopRequestToken;
+        $immediatePollingOff=false;$kills=['polling_off'=>false,'active_window_removed'=>false,'failures'=>[]];
+        if($stopRequestToken===''){
+            try{$stopRequestToken=snmp_health_pilot_stop_marker_create();}
+            catch(Throwable$ignored){$failures[]='stop_marker';}
+        }
+        try{$immediatePollingOff=snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff);}
+        catch(Throwable$ignored){}
+        try{$operationToken=snmp_health_pilot_operation_lock_acquire(30000);}
+        catch(Throwable$ignored){$failures[]='operation_lock';}
+        $receiptReady=false;
+        try{snmp_health_pilot_receipt_dir();$receiptReady=true;}catch(Throwable$ignored){$failures[]='receipt_storage';}
+        $stopped=null;$databaseStopped=false;$credentialTestsCancelled=0;$credentialTestTenantsVisited=0;
+        $timerDisarmed=false;$schemaOk=false;$scopeOk=true;$stateScopeMatched=false;
+        $markerOwned=$operationToken!==''&&$stopRequestToken!==''&&snmp_health_pilot_stop_marker_valid($stopRequestToken);
+        if($operationToken!==''&&!$markerOwned)$failures[]='stop_marker_ownership';
+        if($markerOwned){
+            $kills=snmp_health_pilot_stop_kill_paths(
+                static function()use(&$otherGatesKnown,&$otherGatesOff,$operationToken):bool{
+                    return snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff,$operationToken);
+                },
+                static function()use(&$existing,$operationToken,$stopRequestToken):bool{
+                    if(!snmp_health_pilot_operation_lock_owned($operationToken)
+                        ||!snmp_health_pilot_stop_marker_valid($stopRequestToken))throw new RuntimeException('operation ownership lost');
+                    snmp_health_pilot_state_parent();$existing=snmp_health_pilot_window_load(null,true,$operationToken);
+                    $removeFailed=false;
+                    try{
+                        snmp_health_pilot_state_remove();
+                    }catch(Throwable$ignored){$removeFailed=true;}
+                    clearstatcache(true,MP_SNMP_HEALTH_PILOT_STATE_PATH);
+                    if($removeFailed)throw new RuntimeException('state removal failed');
+                    if(!file_exists(MP_SNMP_HEALTH_PILOT_STATE_PATH)&&!is_link(MP_SNMP_HEALTH_PILOT_STATE_PATH))return true;
+                    return false;
+                }
+            );
+            $failures=array_merge($failures,$kills['failures']);
+            $stopSpec=$spec;$stopSpec['duration_hours']=null;
+            if($existing!==null){
+                $identityTargets=snmp_health_pilot_contract_targets_identity($existing['targets']);
+                $expectedSpec=snmp_health_pilot_spec_sanitize(['tenant_id'=>$existing['tenant_id'],'client_id'=>$existing['client_id'],
+                    'agent_id'=>$existing['agent_id'],'targets'=>$identityTargets],false);
+                $stateScopeMatched=$expectedSpec===$stopSpec;
+                if(!$stateScopeMatched){$scopeOk=false;$failures[]='scope';}
+            }
+            try{$schemaOk=snmp_health_pilot_schema_check();}catch(Throwable$ignored){}
+            if(!$schemaOk)$failures[]='schema';
+            if($scopeOk&&$schemaOk&&snmp_health_pilot_stop_marker_valid($stopRequestToken)){
+                try{
+                    $pdo=db();
+                    if(!snmp_health_pilot_lock($pdo)){$failures[]='database_lock';}
+                    else{
+                        $lock=true;
+                        try{
+                            $stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);
+                            foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId){
+                                $cancelled=snmp_credential_tests_emergency_cancel(
+                                    $pdo,$tenantId,$stopRequestToken,$operationToken
+                                );
+                                if(($cancelled['tenant_id']??null)!==$tenantId
+                                    ||!is_int($cancelled['tests_cancelled']??null)||$cancelled['tests_cancelled']<0)
+                                    throw new RuntimeException('credential test emergency result refused');
+                                $credentialTestsCancelled+=$cancelled['tests_cancelled'];$credentialTestTenantsVisited++;
+                                $stopped['credential_tests_cancelled']=$credentialTestsCancelled;
+                                $stopped['credential_test_tenants_visited']=$credentialTestTenantsVisited;
+                            }
+                            $stopped['credential_tests_cancelled']=$credentialTestsCancelled;
+                            $stopped['credential_test_tenants_visited']=$credentialTestTenantsVisited;
+                            $databaseStopped=true;
+                        }
+                        catch(Throwable$ignored){$failures[]='database_cleanup';}
+                    }
+                }catch(Throwable$ignored){$failures[]='database_cleanup';}
+                if($lock&&isset($pdo)){snmp_health_pilot_unlock($pdo);$lock=false;}
+            }elseif($scopeOk&&$schemaOk)$failures[]='stop_marker_ownership';
+            if($scopeOk&&$databaseStopped&&snmp_health_pilot_stop_marker_valid($stopRequestToken)){
+                try{snmp_health_pilot_timer_disarm($parsed['automatic']);$timerDisarmed=true;}
+                catch(Throwable$ignored){$failures[]='auto_stop_cleanup';}
+            }elseif($scopeOk&&$databaseStopped)$failures[]='stop_marker_ownership';
+        }
+        if($otherGatesKnown&&!$otherGatesOff)$failures[]='other_gate_drift';
+        $failures=array_values(array_unique($failures));
+        $markerCleared=false;
+        if($failures===[]&&snmp_health_pilot_operation_lock_owned($operationToken)
+            &&snmp_health_pilot_stop_marker_valid($stopRequestToken)){
+            try{snmp_health_pilot_stop_marker_remove($stopRequestToken);$markerCleared=true;}
+            catch(Throwable$ignored){
+                $failures[]='stop_marker_clear';
+                /* Unlink may have succeeded before a directory-fsync failure. Restore fail-closed. */
+                try{$stopRequestToken=snmp_health_pilot_stop_marker_create();}catch(Throwable$ignoredAgain){}
+            }
+        }elseif($failures===[])$failures[]='stop_marker_ownership';
+        $operationReleased=false;
+        if($operationToken!==''){
+            try{snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';$operationReleased=true;}
+            catch(Throwable$ignored){
+                $failures[]='operation_lock_release';
+                if($markerCleared){try{$stopRequestToken=snmp_health_pilot_stop_marker_create();$markerCleared=false;}catch(Throwable$ignoredAgain){}}
+            }
+        }
+        $failures=array_values(array_unique($failures));
+        $receipt['automatic']=$parsed['automatic'];
+        if(is_array($stopped))$receipt['stopped']=$stopped;
+        $receipt['checks']=['stop_requested'=>snmp_health_pilot_stop_marker_present(),'immediate_polling_off'=>$immediatePollingOff,
+            'operation_lock_released'=>$operationReleased,'polling_off'=>$kills['polling_off'],
+            'active_window_removed'=>$kills['active_window_removed'],'stop_marker_cleared'=>$markerCleared,
+            'discovery_and_v2c_off'=>$otherGatesKnown&&$otherGatesOff,'schema_exact'=>$schemaOk,
+            'database_stopped'=>$databaseStopped,'auto_stop_disarmed'=>$timerDisarmed];
+        $receipt['ok']=$failures===[]&&$markerCleared&&$operationReleased;
+        if($failures!==[]){$receipt['error']='stop_incomplete';$receipt['failures']=$failures;}
+        if($receiptReady){
+            try{snmp_health_pilot_receipt($receipt);}
+            catch(Throwable$ignored){
+                $receipt['ok']=false;$receipt['error']='stop_incomplete';
+                $receipt['failures']=array_values(array_unique(array_merge($failures,['receipt_write'])));
+            }
+        }
+        snmp_health_pilot_emit($receipt,$receipt['ok']?0:1);
+    }
+    $operationToken=snmp_health_pilot_operation_lock_acquire(0);
+    if(!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('stop requested');
+    $lockedConfigSnapshot=snmp_health_pilot_config_snapshot();
+    if(!snmp_health_pilot_config_snapshot_matches($bootstrapConfigConfirmed,$lockedConfigSnapshot))
+        throw new RuntimeException('config changed before operation lock');
+    $gid=snmp_health_pilot_state_parent();if($parsed['mode']!=='audit')snmp_health_pilot_receipt_dir();
+    if(!snmp_health_pilot_schema_check())throw new RuntimeException('schema refused');
+    $pdo=db();if(!snmp_health_pilot_lock($pdo))throw new RuntimeException('pilot lock held');$lock=true;
+    $config=is_array($CONFIG??null)?$CONFIG:[];$raw=is_array($config['network_snmp']??null)?$config['network_snmp']:[];
+    $configSource=$lockedConfigSnapshot['source'];$configOn=snmp_health_pilot_config_transition($configSource,false,true);
+    $configTransitionReady=is_string($configOn)&&snmp_health_pilot_config_transition($configOn,true,false)===$configSource;
+    if($parsed['mode']==='audit'){
+        $runtime=snmp_health_pilot_runtime_preflight($raw,false);$database=snmp_health_pilot_db_preflight($pdo,$spec);
+        $window=snmp_health_pilot_window_load(null,true);
+        $receipt['checks']=['schema_exact'=>true,'config_transition_ready'=>$configTransitionReady,
+            'runtime'=>$runtime,'database'=>$database,'active_window_present'=>$window!==null,'stop_requested'=>false];
+        $receipt['ok']=$configTransitionReady&&$runtime['ok']&&$database['ok']&&$window===null
+            &&snmp_health_pilot_start_permitted($operationToken);
+        snmp_health_pilot_unlock($pdo);$lock=false;snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';
+        snmp_health_pilot_emit($receipt,$receipt['ok']?0:1);
+    }
+    if($parsed['mode']==='start'){
+        $runtime=snmp_health_pilot_runtime_preflight($raw,false);if(!$configTransitionReady||!$runtime['ok']
+            ||!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('runtime preflight refused');
+        if(file_exists(MP_SNMP_HEALTH_PILOT_STATE_PATH)||is_link(MP_SNMP_HEALTH_PILOT_STATE_PATH))throw new RuntimeException('pilot already has state');
+        $database=snmp_health_pilot_db_preflight($pdo,$spec);if(!$database['ok'])throw new RuntimeException('database preflight refused');
+        $receipt['checks']=['schema_exact'=>true,'config_transition_ready'=>true,'runtime'=>$runtime,'database'=>$database];
+        $started=new DateTimeImmutable('now',new DateTimeZone('UTC'));$expires=$started->modify('+'.$spec['duration_hours'].' hours');
+        $state=['kind'=>MP_SNMP_HEALTH_PILOT_KIND,'status'=>'active','tenant_id'=>$spec['tenant_id'],'client_id'=>$spec['client_id'],
+            'agent_id'=>$spec['agent_id'],'duration_hours'=>$spec['duration_hours'],'started_at'=>$started->format('Y-m-d\TH:i:s\Z'),
+            'expires_at'=>$expires->format('Y-m-d\TH:i:s\Z'),'targets'=>$database['contract_targets']];
+        if(!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('stop requested');
+        $stateCreationStarted=true;snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$state,0640,0,$gid);
+        if(snmp_health_pilot_window_load($started,false)===null)throw new RuntimeException('hard deadline verification refused');
+        $timerAttempted=true;$timerHash=snmp_health_pilot_timer_arm($spec);
+        if(!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('stop requested');
+        $dbAttempted=true;$dbResult=snmp_health_pilot_db_start($pdo,$spec,$started,$raw,$database['contract_targets']);
+        if(!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('stop requested');
+        $configAttempted=true;snmp_health_pilot_config_write(false,true,$operationToken);
+        $freshSnapshot=snmp_health_pilot_config_snapshot();$freshLiterals=snmp_health_pilot_config_literals($freshSnapshot['source']);
+        if($freshLiterals===null)throw new RuntimeException('activation config verification refused');
+        $freshRaw=$raw;foreach(['discovery_enabled','polling_enabled','allow_v2c']as$gate)
+            $freshRaw[$gate]=$freshLiterals[$gate]['value'];
+        if(!snmp_health_pilot_runtime_preflight($freshRaw,true)['ok']||snmp_health_pilot_window_load(null,false)===null)
+            throw new RuntimeException('activation verification refused');
+        if(!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('stop requested');
+        $receipt['ok']=true;$receipt['started_at']=$state['started_at'];$receipt['expires_at']=$state['expires_at'];
+        $receipt['auto_stop_command_sha256']=$timerHash;$receipt['activated']=$dbResult;
+        snmp_health_pilot_unlock($pdo);$lock=false;
+        snmp_health_pilot_start_finalize($operationToken,$receipt);
+        snmp_health_pilot_emit($receipt,0);
+    }
+}catch(InvalidArgumentException$e){$receipt['ok']=false;$receipt['error']='invalid_invocation';}
+catch(Throwable$e){
+    $receipt['ok']=false;$receipt['error']='pilot_refused';
+    if($parsed['mode']==='start'){
+        /* Once persistent state creation has begun, retain the independent runtime kill marker
+         * before any best-effort compensation. A new start then requires a verified stop. */
+        $compensationMarkerToken='';$compensationOwned=false;
+        if($stateCreationStarted){
+            try{$compensationMarkerToken=snmp_health_pilot_stop_marker_create();$receipt['checks']['stop_marker_retained']=true;}
+            catch(Throwable$ignored){$receipt['checks']['stop_marker_retained']=false;}
+            if($compensationMarkerToken!==''&&!snmp_health_pilot_operation_lock_owned($operationToken)){
+                try{$operationToken=snmp_health_pilot_operation_lock_acquire(30000);}catch(Throwable$ignored){}
+            }
+            $compensationOwned=$compensationMarkerToken!==''
+                &&snmp_health_pilot_operation_lock_owned($operationToken)
+                &&snmp_health_pilot_stop_marker_valid($compensationMarkerToken);
+            $receipt['checks']['compensation_operation_lock']=$compensationOwned;
+        }
+        try{if($configAttempted){$source=@file_get_contents(MP_SNMP_HEALTH_PILOT_CONFIG);$lit=is_string($source)?snmp_health_pilot_config_literals($source):null;
+            if($lit!==null&&$lit['polling_enabled']['value']===true)
+                snmp_health_pilot_config_write(true,false,$compensationOwned?$operationToken:'',true);}}catch(Throwable$ignored){
+                $ignoredKnown=false;$ignoredOff=false;
+                try{snmp_health_pilot_stop_config_kill($ignoredKnown,$ignoredOff);}catch(Throwable$ignoredAgain){}
+            }
+        if($compensationOwned&&!$lock&&isset($pdo)){
+            try{$lock=snmp_health_pilot_lock($pdo);}catch(Throwable$ignored){$lock=false;}
+        }
+        if($stateCreationStarted)$receipt['checks']['compensation_database_lock']=!$dbAttempted||$lock;
+        try{if($compensationOwned&&$lock&&$dbAttempted&&isset($pdo,$spec))snmp_health_pilot_db_stop($pdo,$spec,false);}catch(Throwable$ignored){}
+        try{if($compensationOwned&&$timerAttempted)snmp_health_pilot_timer_disarm(false);}catch(Throwable$ignored){}
+        try{if($compensationOwned&&$stateCreationStarted)snmp_health_pilot_state_remove();}catch(Throwable$ignored){}
+    }
+}
+if($lock&&isset($pdo))snmp_health_pilot_unlock($pdo);
+if($operationToken!==''){
+    try{snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';}
+    catch(Throwable$ignored){try{snmp_health_pilot_stop_marker_create();}catch(Throwable$ignoredAgain){}}
+}
+try{if($parsed['mode']!=='audit'&&function_exists('snmp_health_pilot_receipt'))snmp_health_pilot_receipt($receipt);}catch(Throwable$ignored){}
+snmp_health_pilot_emit($receipt,1);

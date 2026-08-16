@@ -128,12 +128,24 @@ function tenant_scoped_tables(): array
         'automations',
         'clients',
         'maintenance_windows',
+        'network_alert_deliveries',
+        'network_alert_policies',
+        'network_alerts',
         'network_collectors',
         'network_credential_receipts',
         'network_credential_tests',
         'network_credentials',
         'network_device_addresses',
+        'network_device_metric_rollups',
+        'network_device_metric_samples',
+        'network_device_poll_state',
         'network_devices',
+        'network_interface_runs',
+        'network_interfaces',
+        'network_lldp_neighbors',
+        'network_lldp_runs',
+        'network_poll_run_targets',
+        'network_poll_runs',
         'network_scan_profiles',
         'network_scan_runs',
         'onboarding_tutorial_state',
@@ -940,6 +952,117 @@ function mp_house_reclaim_client_row_reserved(array $row): bool
 }
 
 /**
+ * Probe one optional additive schema family. A genuine absence is compatible with code-first
+ * deployment and returns false. A metadata/query failure is different: lifecycle cleanup must fail
+ * closed and roll its transaction back rather than silently treating live work as absent.
+ */
+function mp_lifecycle_optional_tables_present(
+    PDO $pdo,
+    string $sqliteSql,
+    string $mysqlSql,
+    int $expected
+): bool {
+    if ($expected <= 0) throw new TenantLifecycleInvalid('invalid lifecycle schema probe');
+    try {
+        $sql = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? $sqliteSql : $mysqlSql;
+        $st = $pdo->query($sql);
+        if (!$st instanceof PDOStatement) {
+            throw new RuntimeException('lifecycle schema metadata query failed');
+        }
+        $count = $st->fetchColumn();
+        if ($count === false || !is_numeric($count)) {
+            throw new RuntimeException('lifecycle schema metadata result failed');
+        }
+        $present = (int)$count;
+    } catch (Throwable $e) {
+        throw new TenantLifecycleInvalid('tenant lifecycle schema probe failed', 0, $e);
+    }
+    if ($present === 0) return false;
+    if ($present !== $expected) {
+        throw new TenantLifecycleInvalid('tenant lifecycle schema family is incomplete');
+    }
+    return true;
+}
+
+/** Additive-deploy compatibility for the optional SNMP network-alert lifecycle surfaces. */
+function mp_network_alert_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+          AND name IN('network_alert_policies','network_alerts','network_alert_deliveries')",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE()
+            AND table_name IN('network_alert_policies','network_alerts','network_alert_deliveries')",
+        3
+    );
+}
+
+/** Additive-deploy compatibility for the optional SNMP health-run lifecycle surface. */
+function mp_network_health_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='network_poll_runs'",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE() AND table_name='network_poll_runs'",
+        1
+    );
+}
+
+/** Additive-deploy compatibility for the optional SNMP discovery-run lifecycle surface. */
+function mp_network_discovery_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='network_scan_runs'",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE() AND table_name='network_scan_runs'",
+        1
+    );
+}
+
+/** Additive-deploy compatibility for the shared optional SNMP profile/lease surface. */
+function mp_network_profile_lifecycle_table_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='network_scan_profiles'",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE() AND table_name='network_scan_profiles'",
+        1
+    );
+}
+
+/** Additive-deploy compatibility for the optional SNMP interface lifecycle surfaces. */
+function mp_network_interface_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+          AND name IN('network_interface_runs','network_interfaces')",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE()
+            AND table_name IN('network_interface_runs','network_interfaces')",
+        2
+    );
+}
+
+/** Additive-deploy compatibility for the optional SNMP LLDP lifecycle surfaces. */
+function mp_network_lldp_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+          AND name IN('network_lldp_runs','network_lldp_neighbors')",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE()
+            AND table_name IN('network_lldp_runs','network_lldp_neighbors')",
+        2
+    );
+}
+
+/**
  * Run one write while holding the target tenant's registry row and proving it is still active.
  * The helper owns a transaction only when the caller does not already have one.
  *
@@ -1118,6 +1241,13 @@ function mp_tenant_lifecycle_atomic(
             'agents_reclaimed' => 0,
             'enrollment_keys_disabled' => 0,
             'alert_deliveries_skipped' => 0,
+            'network_alert_deliveries_skipped' => 0,
+            'network_alert_policies_disabled' => 0,
+            'network_poll_runs_cancelled' => 0,
+            'network_scan_runs_cancelled' => 0,
+            'network_interface_runs_cancelled' => 0,
+            'network_lldp_runs_cancelled' => 0,
+            'network_profile_leases_cleared' => 0,
             'svc_outbox_dead_lettered' => 0,
             'jobs_expired' => 0,
             'tool_invocations_expired' => 0,
@@ -1175,6 +1305,128 @@ function mp_tenant_lifecycle_atomic(
                 throw new TenantLifecycleInvalid('tenant alert-delivery shutdown failed');
             }
             $counts['alert_deliveries_skipped'] = $alertDeliveries->rowCount();
+
+            if (mp_network_alert_lifecycle_tables_present($pdo)) {
+                $networkAlertDeliveries = $pdo->prepare(
+                    "UPDATE network_alert_deliveries
+                        SET status = 'skipped',
+                            last_error = 'Stopped by tenant lifecycle transition'
+                      WHERE tenant_id = ? AND status = 'pending'"
+                );
+                if (!$networkAlertDeliveries instanceof PDOStatement
+                    || $networkAlertDeliveries->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-alert delivery shutdown failed');
+                }
+                $counts['network_alert_deliveries_skipped'] = $networkAlertDeliveries->rowCount();
+
+                $networkAlertPolicies = $pdo->prepare(
+                    'UPDATE network_alert_policies
+                        SET is_enabled = 0, notifications_enabled = 0
+                      WHERE tenant_id = ? AND (is_enabled = 1 OR notifications_enabled = 1)'
+                );
+                if (!$networkAlertPolicies instanceof PDOStatement
+                    || $networkAlertPolicies->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-alert policy shutdown failed');
+                }
+                $counts['network_alert_policies_disabled'] = $networkAlertPolicies->rowCount();
+            }
+
+            // Every run family must become terminal before its shared profile lease is cleared.
+            // Otherwise a late report can no longer prove its lease while the durable run remains
+            // queued/running forever. Each schema probe preserves code-first additive deployment
+            // compatibility, but a metadata failure itself aborts the lifecycle transaction.
+            if (mp_network_health_lifecycle_tables_present($pdo)) {
+                $networkPollRuns = $pdo->prepare(
+                    "UPDATE network_poll_runs
+                        SET run_status = 'cancelled', failure_code = '',
+                            targets_attempted = 0, targets_reachable = 0, targets_failed = 0,
+                            is_truncated = 0,
+                            finished_at = GREATEST(COALESCE(started_at, scheduled_at), UTC_TIMESTAMP())
+                      WHERE tenant_id = ? AND run_status IN ('queued','running')"
+                );
+                if (!$networkPollRuns instanceof PDOStatement
+                    || $networkPollRuns->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-health run shutdown failed');
+                }
+                $counts['network_poll_runs_cancelled'] = $networkPollRuns->rowCount();
+            }
+
+            if (mp_network_discovery_lifecycle_tables_present($pdo)) {
+                $networkScanRuns = $pdo->prepare(
+                    "UPDATE network_scan_runs
+                        SET run_status = 'cancelled', failure_code = 'lease_released',
+                            hosts_attempted = 0, hosts_reachable = 0, devices_identified = 0,
+                            is_truncated = 0,
+                            finished_at = GREATEST(COALESCE(started_at, queued_at), UTC_TIMESTAMP())
+                      WHERE tenant_id = ? AND run_status IN ('queued','running')"
+                );
+                if (!$networkScanRuns instanceof PDOStatement
+                    || $networkScanRuns->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-discovery run shutdown failed');
+                }
+                $counts['network_scan_runs_cancelled'] = $networkScanRuns->rowCount();
+            }
+
+            if (mp_network_interface_lifecycle_tables_present($pdo)) {
+                $networkInterfaceRates = $pdo->prepare(
+                    "UPDATE network_interfaces i
+                       JOIN network_interface_runs r
+                         ON r.tenant_id = i.tenant_id AND r.device_id = i.device_id
+                        SET i.rate_state = 'unavailable', i.in_bps = NULL, i.out_bps = NULL,
+                            i.updated_at = GREATEST(i.updated_at, UTC_TIMESTAMP())
+                      WHERE r.tenant_id = ? AND r.run_status = 'running'"
+                );
+                if (!$networkInterfaceRates instanceof PDOStatement
+                    || $networkInterfaceRates->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-interface rate shutdown failed');
+                }
+                $networkInterfaceRuns = $pdo->prepare(
+                    "UPDATE network_interface_runs
+                        SET run_status = 'cancelled', failure_code = '', interface_count = 0,
+                            sys_uptime_ticks = NULL, report_hash = '', observed_at = NULL,
+                            finished_at = GREATEST(started_at, UTC_TIMESTAMP())
+                      WHERE tenant_id = ? AND run_status = 'running'"
+                );
+                if (!$networkInterfaceRuns instanceof PDOStatement
+                    || $networkInterfaceRuns->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-interface run shutdown failed');
+                }
+                $counts['network_interface_runs_cancelled'] = $networkInterfaceRuns->rowCount();
+            }
+
+            if (mp_network_lldp_lifecycle_tables_present($pdo)) {
+                $networkLldpRuns = $pdo->prepare(
+                    "UPDATE network_lldp_runs
+                        SET run_status = 'cancelled', failure_code = '', neighbor_count = 0,
+                            sys_uptime_ticks = NULL, remote_table_change_ticks = NULL,
+                            local_chassis_subtype = NULL, local_chassis_id_hex = '',
+                            report_hash = '', observed_at = NULL,
+                            finished_at = GREATEST(started_at, UTC_TIMESTAMP())
+                      WHERE tenant_id = ? AND run_status = 'running'"
+                );
+                if (!$networkLldpRuns instanceof PDOStatement
+                    || $networkLldpRuns->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-LLDP run shutdown failed');
+                }
+                $counts['network_lldp_runs_cancelled'] = $networkLldpRuns->rowCount();
+            }
+
+            if (mp_network_profile_lifecycle_table_present($pdo)) {
+                $networkProfileLeases = $pdo->prepare(
+                    'UPDATE network_scan_profiles
+                        SET lease_owner_agent_id = NULL, lease_token_hash = NULL,
+                            lease_acquired_at = NULL, lease_renewed_at = NULL, lease_expires_at = NULL
+                      WHERE tenant_id = ?
+                        AND (lease_owner_agent_id IS NOT NULL OR lease_token_hash IS NOT NULL
+                          OR lease_acquired_at IS NOT NULL OR lease_renewed_at IS NOT NULL
+                          OR lease_expires_at IS NOT NULL)'
+                );
+                if (!$networkProfileLeases instanceof PDOStatement
+                    || $networkProfileLeases->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-profile lease shutdown failed');
+                }
+                $counts['network_profile_leases_cleared'] = $networkProfileLeases->rowCount();
+            }
 
             $svcOutbox = $pdo->prepare(
                 "UPDATE svc_outbox
@@ -1318,8 +1570,18 @@ function mp_tenant_preflight_global_counts(PDO $pdo): array
     }
 
     $ownerTables = mp_tenant_preflight_owner_tables();
+    $placeholders = implode(',', array_fill(0, count($ownerTables), '?'));
+    $present = $pdo->prepare("SELECT table_name FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_name IN ($placeholders)");
+    $present->execute($ownerTables);
+    $presentTables = array_fill_keys(array_map('strtolower', $present->fetchAll(PDO::FETCH_COLUMN)), true);
     $foreignOwnerRows = 0;
+    $ownerTablesChecked = 0;
     foreach ($ownerTables as $table) {
+        // Additive migrations can intentionally lag a code deploy. Missing owner tables make the
+        // preflight incomplete (and therefore NO-GO) without turning the read-only audit into a fatal.
+        if (!isset($presentTables[$table])) continue;
+        $ownerTablesChecked++;
         // $table comes only from the closed constant-returning function above.
         $foreignOwnerRows += (int)$pdo->query(
             "SELECT COUNT(*) FROM $table WHERE tenant_id IS NOT NULL AND tenant_id <> 1"
@@ -1327,7 +1589,7 @@ function mp_tenant_preflight_global_counts(PDO $pdo): array
     }
 
     return [
-        'owner_tables_checked' => count($ownerTables),
+        'owner_tables_checked' => $ownerTablesChecked,
         'foreign_owner_rows' => $foreignOwnerRows,
         'agent_client_mismatches' => (int)$pdo->query(
             'SELECT COUNT(*) FROM agents a LEFT JOIN clients c ON c.id = a.client_id

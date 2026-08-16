@@ -26,6 +26,7 @@ require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advert
 require_once __DIR__ . '/../../lib/isolation.php';      // 6.1c: measured isolation state + events (pure)
 require_once __DIR__ . '/../../lib/alerts.php';         // 6.1c: latched alerts for agent-reported isolation events
 require_once __DIR__ . '/../../lib/snmp_client_secrets.php'; // 7.3: recurring gate + explicit one-target tests
+require_once __DIR__ . '/../../lib/snmp_health_assignment.php'; // 7.3: exact saved-device health polling
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -63,6 +64,7 @@ $publicIp = client_ip(); // trust the connection's source IP, not the body
 // CASE guard below, exactly like rustdesk_status_json. The advertised set is a compile-time
 // constant of the agent build — version-pinned by construction.
 $capJson = '';
+$capabilityStorageKey = 'capabilities_json';
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
@@ -263,7 +265,21 @@ if (lan_enabled()) {
 // Phase 7.3: this directive authorizes only a claim attempt. The separate agent endpoint rechecks
 // the version floor, advertised capability, active ownership, assignment, credential, and
 // lease election before returning any work. Missing key/gate => omitted => capable agents stop.
-if (snmp_polling_runtime_ready() || snmp_credential_test_pending_for_agent(db(), (int)$agent['id'], $heartbeatTenantId)) {
+$healthAgent=$agent;
+$healthAgent['agent_version']=$ver;
+if($capJson!=='')$healthAgent[$capabilityStorageKey]=$capJson;
+$healthDirective=false;
+if(snmp_health_pilot_agent_exact($healthAgent)){
+    $healthClock=snmp_collector_now();$healthWindow=snmp_health_pilot_window_load($healthClock,false);
+    $healthClientId=(int)($agent['client_id']??0);
+    $healthDirective=$healthWindow!==null&&$healthClientId>0
+        &&snmp_health_pilot_window_allows_agent(
+            $healthWindow,$heartbeatTenantId,$healthClientId,(int)$agent['id'],$healthClock
+        )&&snmp_health_runtime_ready(null,db(),$healthWindow,$healthClock);
+}
+if ($healthDirective
+    || snmp_polling_runtime_ready()
+    || snmp_credential_test_pending_for_agent(db(), (int)$agent['id'], $heartbeatTenantId)) {
     $resp['snmp_collector'] = ['enabled' => true];
 }
 

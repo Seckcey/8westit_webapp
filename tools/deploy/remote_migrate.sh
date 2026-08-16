@@ -52,12 +52,29 @@ mp_validate_ec2_roots "$MP_PORTAL_ROOT" "$MP_DOCROOT" "" "" "$MP_BACKUP_ROOT" "$
 CONFIG_PORTAL="$MP_PORTAL_ROOT"
 [[ -f "$CONFIG_PORTAL/config/config.php" ]] || mp_die "portal config.php not found under MP_PORTAL_ROOT"
 
+# A migration can change the exact schema required by the bounded SNMP health pilot. Coordinate with the
+# owner-only controller through fixed paths derived from the approved production roots; receiver input
+# cannot redirect them.
+MP_SNMP_HEALTH_PILOT_ROOT="$(mp_canon "$(dirname -- "$MP_PORTAL_ROOT")")"
+MP_SNMP_HEALTH_PILOT_WINDOW="$MP_SNMP_HEALTH_PILOT_ROOT/snmp-health-pilot-window.json"
+MP_SNMP_HEALTH_PILOT_STOP_MARKER="$MP_SNMP_HEALTH_PILOT_ROOT/snmp-health-pilot-stop-requested"
+MP_SNMP_HEALTH_PILOT_OPERATION_LOCK="$(mp_canon "$(dirname -- "$MP_BACKUP_ROOT")")/.snmp-health-pilot-operation.lock"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_WINDOW")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot window path resolves inside the application root; refusing"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_STOP_MARKER")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot stop-marker path resolves inside the application root; refusing"
+mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "$MP_PORTAL_ROOT")" \
+  && mp_die "SNMP pilot operation lock resolves inside the application root; refusing"
+
 # The applier is selected per pinned migration id AFTER the package's payload basename identifies it
 # (apply_phase4a4_migration.php / apply_phase4a8_migration.php / apply_phase6_1c_migration.php /
 # apply_phase6_1c_jobs_enum_migration.php / apply_phase7_t2_tenancy_migration.php /
 # apply_phase7_t6_tenant_settings_migration.php / apply_tenant_provision_requests_migration.php /
 # apply_onboarding_tutorial_state_migration.php / apply_phase3_recurring_patching_migration.php /
-# apply_snmp_foundation_migration.php / apply_snmp_client_secrets_migration.php); all live beside this script. NOTE for the first
+# apply_snmp_foundation_migration.php / apply_snmp_client_secrets_migration.php /
+# apply_snmp_health_monitoring_migration.php / apply_snmp_network_alerts_migration.php /
+# apply_snmp_interfaces_migration.php / apply_snmp_lldp_topology_migration.php); all live beside
+# this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
 # BEFORE any migration runs, or this existence gate hard-fails every id, including the existing ones.
 [[ -f "$HERE/apply_phase4a4_migration.php" && -f "$HERE/apply_phase4a8_migration.php" \
@@ -68,7 +85,11 @@ CONFIG_PORTAL="$MP_PORTAL_ROOT"
    && -f "$HERE/apply_onboarding_tutorial_state_migration.php" \
    && -f "$HERE/apply_phase3_recurring_patching_migration.php" \
    && -f "$HERE/apply_snmp_foundation_migration.php" \
-   && -f "$HERE/apply_snmp_client_secrets_migration.php" ]] \
+   && -f "$HERE/apply_snmp_client_secrets_migration.php" \
+   && -f "$HERE/apply_snmp_health_monitoring_migration.php" \
+   && -f "$HERE/apply_snmp_network_alerts_migration.php" \
+   && -f "$HERE/apply_snmp_interfaces_migration.php" \
+   && -f "$HERE/apply_snmp_lldp_topology_migration.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -76,6 +97,8 @@ umask 077
 STAGING="$(mktemp -d)"
 LOCK_HELD=0
 LOCK_TOKEN=""
+PILOT_LOCK_HELD=0
+PILOT_LOCK_TOKEN=""
 DEFAULTS_FILE=""
 INTENT_TMP=""
 # shellcheck disable=SC2329  # invoked indirectly via the EXIT/INT/TERM trap below
@@ -84,6 +107,9 @@ cleanup() {
   if [[ -n "$DEFAULTS_FILE" && -f "$DEFAULTS_FILE" ]]; then rm -f "$DEFAULTS_FILE" 2>/dev/null || true; fi
   if [[ -n "$INTENT_TMP" && -f "$INTENT_TMP" ]]; then rm -f "$INTENT_TMP" 2>/dev/null || true; fi
   rm -rf "$STAGING" 2>/dev/null || true
+  if [[ "$PILOT_LOCK_HELD" == "1" ]]; then
+    mp_lock_release "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$PILOT_LOCK_TOKEN"
+  fi
   if [[ "$LOCK_HELD" == "1" ]]; then mp_lock_release "$MP_LOCK_FILE" "$LOCK_TOKEN"; fi
   return "$rc"
 }
@@ -122,6 +148,10 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE3_PATCHING") APPLIER="$HERE/apply_phase3_recurring_patching_migration.php" ;;
   "$MPM_ID_PHASE7_3_SNMP") APPLIER="$HERE/apply_snmp_foundation_migration.php" ;;
   "$MPM_ID_PHASE7_3_SNMP_CLIENT") APPLIER="$HERE/apply_snmp_client_secrets_migration.php" ;;
+  "$MPM_ID_PHASE7_3_SNMP_HEALTH") APPLIER="$HERE/apply_snmp_health_monitoring_migration.php" ;;
+  "$MPM_ID_PHASE7_3_SNMP_ALERTS") APPLIER="$HERE/apply_snmp_network_alerts_migration.php" ;;
+  "$MPM_ID_PHASE7_3_SNMP_INTERFACES") APPLIER="$HERE/apply_snmp_interfaces_migration.php" ;;
+  "$MPM_ID_PHASE7_3_SNMP_LLDP") APPLIER="$HERE/apply_snmp_lldp_topology_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -136,6 +166,34 @@ mp_require_sha "$TARGET_SHA"
 TABLE="$(mpm_field "$MIG_ID" table)"
 
 # ── AUDIT: verify + print the plan; never connect to the database. ───────────────────────────────────────
+acquire_pilot_lock() {
+  local token
+  if ! (umask 077; mkdir "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>/dev/null); then
+    mp_die "SNMP health pilot operation lock is held; migration apply refused"
+  fi
+  token="lock-$$-$(mp_nonce)"
+  if ! (umask 077; printf '%s\n' "$token" > "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner") \
+     || ! chmod 0700 "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" \
+     || ! chmod 0600 "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner"; then
+    rm -f "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK/owner" 2>/dev/null || true
+    rmdir "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>/dev/null || true
+    mp_die "SNMP health pilot operation lock could not be secured; migration apply refused"
+  fi
+  PILOT_LOCK_TOKEN="$token"
+  PILOT_LOCK_HELD=1
+}
+
+refuse_active_pilot_under_lock() {
+  [[ "$PILOT_LOCK_HELD" == "1" ]] \
+    || mp_die "internal error: SNMP pilot guard requires the operation lock"
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" || -L "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" ]]; then
+    mp_die "migration apply refused: SNMP health pilot stop is in progress; complete verified cleanup first"
+  fi
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_WINDOW" || -L "$MP_SNMP_HEALTH_PILOT_WINDOW" ]]; then
+    mp_die "migration apply refused: SNMP health pilot window is present; stop the pilot and verify cleanup first"
+  fi
+}
+
 if [[ "$MODE" == "audit" ]]; then
   mp_log "MIGRATION AUDIT (plan only — no database connection, no changes)"
   mp_log "  migration id : $MIG_ID"
@@ -154,6 +212,18 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" ]]; then
     mp_log "  action       : would add the fixed last-test category to network_credentials and create the tenant/client-owned one-target request plus secret-free receipt tables (requires the SNMP foundation; inserts no rows; enables no credential, profile, collector, discovery, polling, v1, or v2c) after a verified backup"
     mp_log "  scope        : the ALTER plus both tables, indexes, composite owner foreign keys, generated active-agent fence, and check constraints are verified by the checksum-pinned applier"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" ]]; then
+    mp_log "  action       : would create five additive tenant-owned tables for exact saved-device poll assignments, fenced runs, latest health, raw metrics and bounded rollups (requires the SNMP foundation; inserts no rows; enables no profile or collector; polling, discovery, v1, and v2c remain off) after a verified backup"
+    mp_log "  scope        : all five tables, columns, indexes, composite owner foreign keys and check constraints are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" ]]; then
+    mp_log "  action       : would create three additive directly tenant-owned tables for exact-device default-off availability policies, incidents, and idempotent delivery evidence (requires SNMP foundation + health monitoring; inserts no rows; both persisted activation switches remain off) after a verified backup"
+    mp_log "  scope        : all three tables, columns, generated active-incident key, indexes, composite owner foreign keys, lifecycle checks, and delivery idempotency are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" ]]; then
+    mp_log "  action       : would create two additive directly tenant-owned tables for generation-fenced exact-device interface walks and bounded latest interface/counter/rate snapshots (requires SNMP foundation + health monitoring; inserts no rows; creates no target or schedule; every activation gate remains off) after a verified backup"
+    mp_log "  scope        : both tables, every ordered column/default/collation/extra, CHECK expression, full index part, and full owner foreign-key contract are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" ]]; then
+    mp_log "  action       : would create two additive directly tenant-owned tables for generation-fenced exact-device LLDP walks and bounded latest-neighbor snapshots (requires SNMP foundation + health monitoring; inserts no rows; creates no target or schedule; every activation gate remains off) after a verified backup"
+    mp_log "  scope        : both tables, every ordered column/default/collation/extra, CHECK expression, full index part, and full owner foreign-key contract are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
@@ -171,6 +241,8 @@ fi
 
 # ── APPLY ────────────────────────────────────────────────────────────────────────────────────────────────
 LOCK_TOKEN="$(mp_lock_acquire "$MP_LOCK_FILE")"; LOCK_HELD=1
+acquire_pilot_lock
+refuse_active_pilot_under_lock
 
 # Pre-state introspection (read-only). Used for idempotency and the unexpected-existing-table guard.
 PRE_JSON="$("$MP_PHP" "$APPLIER" introspect --portal-root "$CONFIG_PORTAL")" \
@@ -333,6 +405,22 @@ find_verified_snmp_client_intent() {
   find_verified_tenant_provision_intent
 }
 
+find_verified_snmp_health_intent() {
+  find_verified_tenant_provision_intent
+}
+
+find_verified_snmp_network_alerts_intent() {
+  find_verified_tenant_provision_intent
+}
+
+find_verified_snmp_interfaces_intent() {
+  find_verified_tenant_provision_intent
+}
+
+find_verified_snmp_lldp_intent() {
+  find_verified_tenant_provision_intent
+}
+
 if [[ "$MIG_ID" == "$MPM_ID_PHASE4A8" ]]; then
   # 4A.8 widens the EXISTING 4A.4 table's ENUM. The table must exist; rows are legitimate and preserved.
   if [[ "$PRE_EXISTS" != "true" ]]; then
@@ -479,6 +567,142 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" ]]; then
       mp_die "REFUSED: SNMP client-secrets extension exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
     fi
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" ]]; then
+  # Five CREATEs auto-commit independently. After the first receipt, exact schema may contain legitimate
+  # monitoring rows. Before it, only an exact empty final state or exact empty contiguous prefix can resume,
+  # and only when the original pre-DDL intent and logical backup still verify byte-for-byte.
+  if HEALTH_RECEIPT="$(find_matching_onboarding_receipt)"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: all five SNMP health-monitoring tables have the exact pinned schema and a matching receipt (${PRE_ROWS:-0} non-empty tables preserved)."
+      mp_log "  receipt: $(basename "$HEALTH_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted SNMP health-monitoring schema no longer matches the pinned post-state - manual review required"
+  fi
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing SNMP health-monitoring object does not match the pinned resumable empty prefix - manual review required"
+  fi
+  SNMP_HEALTH_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
+        && INTENT_FIELDS="$(find_verified_snmp_health_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+          || mp_die "could not write the recovered migration receipt"
+        mp_log "MIGRATION RECOVERED: all five SNMP health-monitoring tables are exact and empty; original backup verified byte-for-byte."
+        mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+        exit 0
+      fi
+      SNMP_HEALTH_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: an exact empty prefix of the SNMP health-monitoring schema exists; resuming only missing pinned DDL."
+    else
+      mp_die "REFUSED: SNMP health-monitoring schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
+    fi
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" ]]; then
+  # Three CREATEs auto-commit independently. After the first receipt, exact schema may contain legitimate
+  # incident history. Before it, only an exact empty final state or exact empty contiguous prefix can
+  # resume, and only when the original pre-DDL intent and logical backup still verify byte-for-byte.
+  if SNMP_ALERTS_RECEIPT="$(find_matching_onboarding_receipt)"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: all three SNMP network-alert tables have the exact pinned schema and a matching receipt (${PRE_ROWS:-0} non-empty tables preserved)."
+      mp_log "  receipt: $(basename "$SNMP_ALERTS_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted SNMP network-alert schema no longer matches the pinned post-state - manual review required"
+  fi
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing SNMP network-alert object does not match the pinned resumable empty prefix - manual review required"
+  fi
+  SNMP_NETWORK_ALERTS_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
+        && INTENT_FIELDS="$(find_verified_snmp_network_alerts_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+          || mp_die "could not write the recovered migration receipt"
+        mp_log "MIGRATION RECOVERED: all three SNMP network-alert tables are exact and empty; original backup verified byte-for-byte."
+        mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+        exit 0
+      fi
+      SNMP_NETWORK_ALERTS_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: an exact empty prefix of the SNMP network-alert schema exists; resuming only missing pinned CREATEs."
+    else
+      mp_die "REFUSED: SNMP network-alert schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
+    fi
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" ]]; then
+  # Two CREATEs auto-commit independently. A matching receipt admits legitimate later interface rows.
+  # Before the first receipt, only an exact empty final state or contiguous prefix can recover, and only
+  # when its identity-bound pre-DDL intent and original logical backup still verify byte-for-byte.
+  if SNMP_INTERFACES_RECEIPT="$(find_matching_onboarding_receipt)"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: both SNMP interface tables have the exact pinned schema and a matching receipt (${PRE_ROWS:-0} non-empty tables preserved)."
+      mp_log "  receipt: $(basename "$SNMP_INTERFACES_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted SNMP interface schema no longer matches the pinned post-state - manual review required"
+  fi
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing SNMP interface object does not match the pinned resumable empty prefix - manual review required"
+  fi
+  SNMP_INTERFACES_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
+        && INTENT_FIELDS="$(find_verified_snmp_interfaces_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+          || mp_die "could not write the recovered migration receipt"
+        mp_log "MIGRATION RECOVERED: both SNMP interface tables are exact and empty; original backup verified byte-for-byte."
+        mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+        exit 0
+      fi
+      SNMP_INTERFACES_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: an exact empty prefix of the SNMP interface schema exists; resuming only the missing pinned CREATE."
+    else
+      mp_die "REFUSED: SNMP interface schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
+    fi
+  fi
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" ]]; then
+  # Two CREATEs auto-commit independently. A matching receipt admits legitimate later neighbor rows.
+  # Before the first receipt, only an exact empty final state or contiguous prefix can recover, and only
+  # when its identity-bound pre-DDL intent and original logical backup still verify byte-for-byte.
+  if SNMP_LLDP_RECEIPT="$(find_matching_onboarding_receipt)"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: both SNMP LLDP tables have the exact pinned schema and a matching receipt (${PRE_ROWS:-0} non-empty tables preserved)."
+      mp_log "  receipt: $(basename "$SNMP_LLDP_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted SNMP LLDP schema no longer matches the pinned post-state - manual review required"
+  fi
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing SNMP LLDP object does not match the pinned resumable empty prefix - manual review required"
+  fi
+  SNMP_LLDP_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
+        && INTENT_FIELDS="$(find_verified_snmp_lldp_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+          || mp_die "could not write the recovered migration receipt"
+        mp_log "MIGRATION RECOVERED: both SNMP LLDP tables are exact and empty; original backup verified byte-for-byte."
+        mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+        exit 0
+      fi
+      SNMP_LLDP_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: an exact empty prefix of the SNMP LLDP schema exists; resuming only the missing pinned CREATE."
+    else
+      mp_die "REFUSED: SNMP LLDP schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
+    fi
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -546,7 +770,11 @@ fi
 
 # ── Verified logical backup BEFORE the first apply (fail-closed if it cannot be created + verified). ──────
 if [[ "${ONBOARDING_PARTIAL_RECOVERY:-false}" == "true" || "${SNMP_PARTIAL_RECOVERY:-false}" == "true" \
-      || "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" == "true" ]]; then
+      || "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${SNMP_HEALTH_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${SNMP_NETWORK_ALERTS_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${SNMP_INTERFACES_PARTIAL_RECOVERY:-false}" == "true" \
+      || "${SNMP_LLDP_PARTIAL_RECOVERY:-false}" == "true" ]]; then
   # Keep the original pre-DDL rollback point. The intent verifier immediately above already re-hashed
   # this exact backup before authorizing the partial foreign-key resume.
   TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -579,14 +807,21 @@ else
   mp_log "verified logical backup: $(basename "$BACKUP_FILE") (${BACKUP_SIZE}B, sha256 ${BACKUP_SHA})"
 fi
 
-# Only these three named additive table migrations get proactive recovery markers. Existing catalog entries
-# retain their frozen rules. The marker is evidence, not authority: recovery also requires exact live
-# schema and zero rows. A partial onboarding resume reuses its already-verified original marker/backup.
+# Only these named additive table migrations get proactive recovery markers. Existing catalog entries retain
+# their frozen rules. The marker is evidence, not authority: recovery also requires exact live schema and
+# zero rows. A partial resumable migration reuses its already-verified original marker/backup.
 if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
-        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" ) \
+        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
+        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
+        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" \
+        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
-      && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" ]]; then
+      && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${SNMP_HEALTH_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${SNMP_NETWORK_ALERTS_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${SNMP_INTERFACES_PARTIAL_RECOVERY:-false}" != "true" \
+      && "${SNMP_LLDP_PARTIAL_RECOVERY:-false}" != "true" ]]; then
   INTENT_FILE="$MP_BACKUP_ROOT/milepost-migration-intent-$TS-$TARGET_SHA.json"
   INTENT_TMP="$INTENT_FILE.tmp.$$"
   umask 077
@@ -624,7 +859,9 @@ fi
 # 4A.4 additionally requires the new table to be EMPTY; 4A.8 legitimately preserves rows recorded since 4A.4.
 if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" \
        || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" || "$MIG_ID" == "$MPM_ID_PHASE3_PATCHING" \
-       || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" ) \
+       || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
+       || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
+       || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -649,6 +886,14 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" ]]; then
   mp_log "MIGRATION APPLIED: all six tenant-owned SNMP foundation tables and the collector fencing lease verified exact (zero rows; all activation gates remain off; no agent poller installed)."
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" ]]; then
   mp_log "MIGRATION APPLIED: client-owned SNMPv3 status, one-target request, and secret-free receipt contract verified exact (zero rows; discovery, polling, v1, and v2c remain off)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" ]]; then
+  mp_log "MIGRATION APPLIED: all five tenant-owned SNMP health-monitoring tables verified exact (zero rows; profiles, collectors, polling, discovery, v1, and v2c remain off)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" ]]; then
+  mp_log "MIGRATION APPLIED: all three directly tenant-owned SNMP network-alert tables verified exact (zero rows; policies and notifications remain off; no endpoint-agent ownership path)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" ]]; then
+  mp_log "MIGRATION APPLIED: both directly tenant-owned SNMP interface tables verified exact (zero rows; no target or schedule created; profiles, collectors, polling, discovery, v1, and v2c remain off)."
+elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" ]]; then
+  mp_log "MIGRATION APPLIED: both directly tenant-owned SNMP LLDP tables verified exact (zero rows; no target or schedule created; profiles, collectors, polling, discovery, LLDP topology, v1, and v2c remain off)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

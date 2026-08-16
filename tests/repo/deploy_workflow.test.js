@@ -358,6 +358,14 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the SNMP foundation migration must be a fixed selection');
   assert.ok(/-\s*phase7_3_snmp_client_secrets/.test(wf),
     'the SNMP client-secrets migration must be a fixed selection');
+  assert.ok(/-\s*phase7_3_snmp_health_monitoring/.test(wf),
+    'the SNMP health-monitoring migration must be a fixed selection');
+  assert.ok(/-\s*phase7_3_snmp_network_alerts/.test(wf),
+    'the SNMP network-alert migration must be a fixed selection');
+  assert.ok(/-\s*phase7_3_snmp_interfaces/.test(wf),
+    'the SNMP interfaces migration must be a fixed selection');
+  assert.ok(/-\s*phase7_3_snmp_lldp_topology/.test(wf),
+    'the SNMP LLDP topology migration must be a fixed selection');
   // Each migration is gated by its OWN phrase in confirm_migration.sh; the workflow must name the
   // new selection's exact phrase and keep it distinct from the portal deploy phrase.
   assert.ok(/APPLY MILEPOST TENANT PROVISIONING MIGRATION/.test(wf),
@@ -370,6 +378,25 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'SNMP foundation migration must name its distinct phrase');
   assert.ok(/APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION/.test(wf),
     'SNMP client-secrets migration must name its distinct phrase');
+  assert.ok(/APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION/.test(wf),
+    'SNMP health-monitoring migration must name its distinct phrase');
+  assert.match(read('tools/deploy/confirm_migration.sh'), /SYNCED MILEPOST SNMP HEALTH MONITORING TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'SNMP health monitoring must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION/.test(wf),
+    'SNMP network-alert migration must name its distinct phrase');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SNMP NETWORK ALERTS TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'SNMP network alerts must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION/.test(wf),
+    'SNMP interfaces migration must name its distinct phrase');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SNMP INTERFACES TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'SNMP interfaces must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION/.test(wf),
+    'SNMP LLDP topology migration must name its distinct phrase');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SNMP LLDP TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'SNMP LLDP topology must require a target-SHA-bound server-tool sync attestation');
   assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
   // Delegated entirely to the dedicated, pinned migration tooling.
   assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),
@@ -577,6 +604,30 @@ test('the deploy bounces the PHP runtime after the tree goes live and before acc
   const code = recv.replace(/^\s*#.*$/gm, '');
   assert.ok(/MP_CONFIG_VARS=\([\s\S]*?MP_RELOAD_CMD[\s\S]*?\)/.test(code), 'MP_RELOAD_CMD must be in the cleared set');
   assert.ok(/for _v in[\s\S]*?MP_RELOAD_CMD/.test(code), 'MP_RELOAD_CMD must be exported to remote_apply');
+});
+
+test('deploy is serialized with the bounded SNMP pilot and refuses active control state', () => {
+  const apply = read(APPLY);
+  assert.match(apply, /snmp-health-pilot-window\.json/, 'deploy must check the fixed pilot window');
+  assert.match(apply, /snmp-health-pilot-stop-requested/, 'deploy must check the fixed stop marker');
+  assert.match(apply, /\.snmp-health-pilot-operation\.lock/, 'deploy must use the shared pilot-operation lock');
+  assert.match(apply, /umask 077; mkdir "\$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" 2>\/dev\/null/,
+    'pilot lock directory must be private when it becomes visible');
+  assert.match(apply, /chmod 0600 "\$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK\/owner"/,
+    'pilot lock owner token must remain private');
+
+  const deploy = apply.slice(apply.indexOf('# C3 step 2:'));
+  const acquire = deploy.indexOf('acquire_pilot_lock');
+  const refuse = deploy.indexOf('refuse_active_pilot_under_lock');
+  const snapshot = deploy.indexOf('snapshot_config_under_lock');
+  assert.ok(acquire >= 0 && refuse > acquire && snapshot > refuse,
+    'deploy must acquire the pilot lock and refuse control state before observing or changing production');
+  assert.match(deploy, /release_pilot_lock[\s\S]*release_lock/,
+    'deploy failure/finalization paths must release the pilot lock before the deploy lock');
+
+  const audit = apply.slice(apply.indexOf('if [[ "$MODE" == "audit" ]]'), apply.indexOf('# =========================== ADOPT'));
+  assert.doesNotMatch(audit, /acquire_pilot_lock|refuse_active_pilot_under_lock/,
+    'read-only audit must not acquire or mutate pilot control state');
 });
 
 /* ── private-repo main-tip hotfix: REST lookup, no git fetch, persist-credentials false ────────── */

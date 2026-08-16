@@ -83,7 +83,7 @@ t('C: patch off is reported', $s3['kpis']['patch_enabled'] === false);
 
 /* ── D. Honest empty. ───────────────────────────────────────────────────────────────────────── */
 $s4 = noc_snapshot([], [['agent_id' => 1, 'severity' => 'critical']], [], true);
-t('D: empty fleet flagged (ambiguous: none enrolled OR reader unavailable)', $s4['empty'] === true && $s4['clients'] === []);
+t('D: an alert keeps an otherwise empty board actionable', $s4['empty'] === false && $s4['clients'] === []);
 t('D: alerts still counted in KPIs on an empty fleet', $s4['kpis']['alerts_critical'] === 1);
 
 /* ── E. Offline-only client is warning, never critical. ─────────────────────────────────────── */
@@ -163,6 +163,25 @@ t('H: unknown severity folds to warning (never invents a tier)', $tc['rows'][0][
 t('H: unparseable opened_at yields null age (unknown, never fabricated)', $tc['rows'][1]['age_min'] === null);
 t('H: a nameless device falls back to agent#id, never blank', $tc['rows'][1]['device'] === 'agent#0');
 t('H: empty input => honest empty', noc_top_alerts([], $NOW, 10) === ['rows' => [], 'total' => 0, 'truncated' => false]);
+
+/* ── I. Network-device incidents carry direct client/site attribution without device inflation. ── */
+$networkAlert = [
+    'id'=>77,'agent_id'=>0,'resource_kind'=>'network_device','resource_url'=>'network_integrations.php?id=30#network-device-700',
+    'ack_action'=>'network_ack','device'=>'Core Switch','client_id'=>30,'client_name'=>'Charlie','site_name'=>'Datacenter',
+    'severity'=>'critical','status'=>'open','message'=>'SNMP device unreachable',
+    'opened_at'=>gmdate('Y-m-d H:i:s',$NOW-600),
+];
+$sn = noc_snapshot([], [$networkAlert], [], false);
+t('I: network-only client remains visible and critical',
+    !$sn['empty'] && count($sn['clients'])===1 && $sn['clients'][0]['name']==='Charlie'
+    &&$sn['clients'][0]['health']==='critical'&&$sn['clients'][0]['alerts_critical']===1);
+t('I: network incidents do not inflate enrolled-computer totals',
+    $sn['kpis']['devices']===0&&$sn['clients'][0]['devices']===0&&$sn['clients'][0]['sites'][0]['devices']===0);
+$tn=noc_top_alerts([$networkAlert],$NOW,10)['rows'][0]??[];
+t('I: top-alert row preserves network link and distinct acknowledge action',
+    ($tn['device']??'')==='Core Switch'&&($tn['resource_kind']??'')==='network_device'
+    &&($tn['ack_action']??'')==='network_ack'
+    &&($tn['resource_url']??'')==='network_integrations.php?id=30#network-device-700');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 2.4 NOC TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }

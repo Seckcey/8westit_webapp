@@ -62,10 +62,19 @@ echo "SNMP foundation: gates, bounds, secrets, identity\n";
 $defaults = snmp_foundation_settings([]);
 snmp_t('all gates default off', !$defaults['discovery_enabled'] && !$defaults['polling_enabled'] && !$defaults['allow_v2c']);
 snmp_t('string truth never enables', !snmp_discovery_enabled(['discovery_enabled'=>'true']));
-snmp_t('polling cannot outrun discovery', !snmp_polling_enabled(['polling_enabled'=>true]));
-snmp_t('v2c cannot outrun discovery', !snmp_v2c_allowed(['allow_v2c'=>true]));
-snmp_t('explicit discovery and polling enables both', snmp_polling_enabled(['discovery_enabled'=>true,'polling_enabled'=>true]));
+snmp_t('polling has its own explicit gate after inventory exists', snmp_polling_enabled(['polling_enabled'=>true]));
+snmp_t('v2c cannot outrun both read paths', !snmp_v2c_allowed(['allow_v2c'=>true]));
+snmp_t('discovery stays off when only polling is enabled', !snmp_discovery_enabled(['polling_enabled'=>true]));
 snmp_t('explicit discovery and v2c enables legacy gate', snmp_v2c_allowed(['discovery_enabled'=>true,'allow_v2c'=>true]));
+snmp_t('pilot health requires polling alone with discovery and v2c off',
+    snmp_health_gates_exact(snmp_foundation_settings(['polling_enabled'=>true]))
+    && !snmp_health_gates_exact(snmp_foundation_settings(['polling_enabled'=>true,'discovery_enabled'=>true]))
+    && !snmp_health_gates_exact(snmp_foundation_settings(['polling_enabled'=>true,'allow_v2c'=>true])));
+$stoppedGates=snmp_foundation_effective_gates(true,false,true,true,true,true);
+snmp_t('a real stop tombstone closes discovery and v2c even after polling is already off',
+    $stoppedGates===['discovery'=>false,'polling'=>false,'v2c'=>false]
+    &&snmp_foundation_effective_gates(true,false,true,false,true,false)
+        ===['discovery'=>true,'polling'=>false,'v2c'=>true]);
 snmp_t('host ceiling clamps low', snmp_foundation_settings(['max_profile_hosts'=>0])['max_profile_hosts'] === 1);
 snmp_t('host ceiling clamps high', snmp_foundation_settings(['max_profile_hosts'=>99999])['max_profile_hosts'] === 4096);
 snmp_t('collector lease duration clamps to reviewed bounds', snmp_foundation_settings(['collector_lease_sec'=>1])['collector_lease_sec'] === 60

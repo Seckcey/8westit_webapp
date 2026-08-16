@@ -22,10 +22,16 @@ check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exist
 check(isset($reg['snmp_collector']) && $reg['snmp_collector']['min_version'] === '1.17.0'
       && $reg['snmp_collector']['platforms'] === ['windows'],
       'A2b the shipped SNMP collector row records its exact 1.17.0 Windows minimum');
+check(isset($reg['snmp_interface_polling']) && $reg['snmp_interface_polling']['min_version'] === '1.19.0'
+      && $reg['snmp_interface_polling']['platforms'] === ['windows'],
+      'A2c the interface snapshot capability records its exact 1.19.0 Windows minimum');
+check(isset($reg['snmp_lldp_topology']) && $reg['snmp_lldp_topology']['min_version'] === '1.20.0'
+      && $reg['snmp_lldp_topology']['platforms'] === ['windows'],
+      'A2d the LLDP topology capability records its exact 1.20.0 Windows minimum');
 check($reg['rustdesk_remote_in']['min_version'] === '1.6.0', 'A3 rustdesk min matches rustdesk_agent_min_version()');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 10, 'A5 min_version is recorded only where code documents it (ten, including SNMP 1.17.0)');
+check(count($mins) === 12, 'A5 min_version is recorded only where code documents it (twelve, including SNMP 1.17.0, interfaces 1.19.0, and LLDP 1.20.0)');
 check(($reg['action_patch_install']['min_version'] ?? null) === '1.16.0',
       'A5c truthful Windows patch installation requires agent 1.16.0');
 check(($reg['action_winget_install']['min_version'] ?? null) === '1.16.0',
@@ -124,6 +130,8 @@ check($r['lan_scan']['not_reported'] === 1, 'E3 lan_scan not_reported counts the
 check($r['lan_scan']['below_min'] === 1, 'E4 the 1.5.0 device is below lan_scan\'s 1.7.0 minimum');
 check($r['snmp_collector']['advertised'] === 0 && $r['snmp_collector']['below_min'] === 2,
       'E4b both reporting Windows fixtures are honestly below the SNMP 1.17.0 minimum');
+check($r['snmp_interface_polling']['advertised'] === 0 && $r['snmp_interface_polling']['below_min'] === 2,
+      'E4c both reporting Windows fixtures are honestly below the interface-polling 1.19.0 minimum');
 check($r['rustdesk_remote_in']['below_min'] === 1, 'E5 the 1.5.0 device is below rustdesk\'s 1.6.0 minimum');
 check($r['sensor_script_signals']['advertised'] === 0 && $r['sensor_script_signals']['not_reported'] === 1
       && $r['sensor_script_signals']['below_min'] === 0,
