@@ -8,11 +8,19 @@ opened one tenant-owned critical incident at the third miss, exposed and accepte
 acknowledgement action, auto-resolved on the first fresh successful health report, and queued exactly one
 open and one recovery delivery.
 
-Actual outbound email delivery remains unaccepted. Microsoft Graph rejected both delivery rows with
-`MailboxNotEnabledForRESTAPI`, which means the configured sender mailbox is not currently usable by the
+The bounded SNMP canary's two original delivery rows were not sent. Microsoft Graph rejected them with
+`MailboxNotEnabledForRESTAPI`, which meant the sender configured during that canary was not usable by the
 Graph mail API. The delivery outbox retried safely and retained evidence; this was an external mailbox
-configuration failure, not an alert-state or dispatcher-integrity failure. No alternate ready transport
-was configured, so the canary did not claim a sent email.
+configuration failure, not an alert-state or dispatcher-integrity failure. Those rows were later skipped
+by the normal gate-off cleanup and remain immutable evidence of that result.
+
+Outbound email transport was repaired and accepted later on 2026-08-16. Milepost now uses a dedicated
+single-tenant Entra app and REST-capable `milepost@8westit.com` shared mailbox, with Exchange Online
+Application RBAC limiting `Application Mail.Send` to that exact mailbox and no configured Entra API
+permissions. A positive Graph canary succeeded,
+the same app was denied with HTTP 403 for a second valid shared mailbox, the admin `/email_test.php` path
+accepted a message, and Exchange message trace reported the exact test as `Delivered`. This closes the
+transport blocker without rewriting or releasing the earlier SNMP delivery rows.
 
 ## Bounded scope and controls
 
@@ -63,10 +71,10 @@ the recovery delivery once. Microsoft Graph returned HTTP 404 with `MailboxNotEn
 Neither row was marked sent. Once the alert gate was disabled, both still-pending canary rows were atomically
 terminalized as skipped with the gate-off reason, leaving zero pending network-alert deliveries.
 
-Finishing email acceptance requires an approved REST-capable Exchange Online sender mailbox or an approved
-working alternate transport. After that external configuration is corrected, rerun one bounded exact-device
-delivery canary and require an actual provider-accepted send plus received-message evidence. Credentials or
-mailbox secrets must not be requested, copied, or recorded in this document or chat.
+The REST-capable sender and the common Milepost `mailer_send()` transport are now accepted. A later bounded
+exact-device incident may be used to prove the full SNMP dispatcher-to-mailbox integration, but must create
+new evidence rather than reopening the skipped rows from this canary. Credentials or mailbox secrets must
+not be requested, copied, or recorded in this document or chat.
 
 ## Final production posture
 
@@ -83,5 +91,6 @@ The final read-only audit at `2026-08-16T08:56:48Z` verified:
 - zero running health, interface, LLDP, or credential-test work; and
 - no pilot window, stop marker, operation lock, or active auto-stop timer.
 
-This closes the Milepost application-behavior acceptance for the released availability-alert slice. It does
-not close outbound-email acceptance, broader-vendor acceptance, or any later SNMP roadmap slice.
+This closes the Milepost application-behavior acceptance for the released availability-alert slice and the
+shared outbound-email transport. It does not retroactively turn the skipped canary deliveries into sent rows,
+or close broader-vendor acceptance or any later SNMP roadmap slice.

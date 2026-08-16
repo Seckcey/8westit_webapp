@@ -15,8 +15,9 @@
  *      OAuth client-credentials over HTTPS. Works with Entra security defaults ON (basic-auth SMTP
  *      is blocked there: "535 5.7.139 ... locked by your organization's security defaults policy",
  *      measured 2026-07-22) and is unaffected by Microsoft's basic-auth retirement (default-off end
- *      of Dec 2026). Needs an Entra app registration with the Mail.Send APPLICATION permission +
- *      admin consent; no mailbox password is stored anywhere.
+ *      of Dec 2026). Needs a single-tenant Entra app/client secret plus an exact-mailbox Exchange
+ *      Online `Application Mail.Send` RBAC assignment. Do not add tenant-wide Graph Mail.Send: Entra
+ *      API permissions and Exchange application RBAC are additive. No mailbox password is stored.
  *   2. SMTP (config `alerts.smtp`) — kept intact as the provider-agnostic fallback.
  *   3. PHP mail() when neither is configured.
  */

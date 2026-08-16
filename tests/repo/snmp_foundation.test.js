@@ -381,12 +381,13 @@ test('design record separates deployed default-off monitoring from completed bou
   assert.match(design, /separately review interface history\/charts, richer network alert rules, and traps/i);
 });
 
-test('production alert closeout separates accepted state transitions from blocked outbound delivery', () => {
+test('production alert closeout preserves skipped rows while recording accepted scoped mail transport', () => {
   assert.match(alertCanary, /portal[\s\S]*75861577fd0713cf229b166b07140ec06fbee67a/i);
   assert.match(alertCanary, /poll run 607[\s\S]*first miss[\s\S]*poll run 609[\s\S]*second miss[\s\S]*poll run 612[\s\S]*third miss/i);
   assert.match(alertCanary, /alert 1[\s\S]*ACKNOWLEDGED[\s\S]*poll run 617[\s\S]*resolution_reason=recovered/i);
   assert.match(alertCanary, /open delivery four times[\s\S]*recovery delivery once[\s\S]*MailboxNotEnabledForRESTAPI/i);
   assert.match(alertCanary, /zero pending network-alert deliveries[\s\S]*every SNMP[\s\S]*runtime gate off/i);
-  assert.match(alertCanary, /does[\s\S]*not close outbound-email acceptance/i);
+  assert.match(alertCanary, /milepost@8westit\.com[\s\S]*Application Mail\.Send[\s\S]*no configured Entra API[\s\S]*HTTP 403[\s\S]*\/email_test\.php[\s\S]*Delivered/i);
+  assert.match(alertCanary, /does not retroactively turn the skipped canary deliveries into sent rows/i);
   assert.doesNotMatch(alertCanary, /auth_secret|privacy_secret|client_secret|smtp_password/i);
 });
