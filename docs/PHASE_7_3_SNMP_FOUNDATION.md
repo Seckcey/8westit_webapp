@@ -24,11 +24,11 @@ presentation, lifecycle/retention cleanup, and the exact agent 1.20.0 capability
 activation row, `lldp_topology_enabled` defaults false and is false after canary closeout, and there is no
 activation UI.
 
-**Source-ready next slice (not deployed, migrated, or production-accepted):** typed exact-interface
-network rules consume only the already persisted complete interface snapshot and immutable reliability
-sample. The slice adds no collector operation, OID, agent build, polling cadence, job, automation, ticket,
-or trap path. Its protected schema and the independent `network_snmp.rules_enabled` gate are both inert by
-default; no policy exists until an administrator deliberately saves one for a current exact interface.
+**Deployed and accepted default-off:** typed exact-interface network rules consume only persisted complete
+interface snapshots and immutable reliability samples. The protected schema, signed-in UI, fresh-evidence
+open/streak/ack/recovery state machine, and notifications-off boundary passed a bounded RPM production
+canary; every policy and runtime gate is back off. See
+[`deployment/SNMP_NETWORK_RULES_CLOSEOUT_2026_08_16.md`](deployment/SNMP_NETWORK_RULES_CLOSEOUT_2026_08_16.md).
 
 ## Outcome
 
@@ -454,12 +454,6 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
 
 ## Still required before any broader monitoring rollout
 
-- merge the typed-rule source through green Linux, Windows, and MySQL CI; protected-audit and apply its exact
-  four-table migration with a verified backup; deploy the portal with every gate off; and complete signed-in
-  empty/default-off acceptance before any rule policy is enabled;
-- run a separate named-client, exact-interface rule canary with notifications initially off, prove valid
-  state/streak/incident/ack/automatic-clear behavior without changing device configuration or generating
-  SNMP work, then separately approve any real delivery and return every rule switch and policy off;
 - extend hardware acceptance across representative SNMPv3 vendors and failure modes; and
 - separately review richer inventory and authenticated traps. Discovery expansion, health, interface or
   LLDP polling, any v2c exception, and every broader rollout remain separate owner decisions.
