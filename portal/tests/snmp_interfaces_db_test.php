@@ -470,7 +470,7 @@ try{
         &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_deliveries
             WHERE network_rule_alert_id=$gateAlertId AND event='resolve' AND status='skipped'")->fetchColumn()===1);
 
-    $clock6=$clock5->modify('+906 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock6->format('Y-m-d H:i:s')]);
+    $clock6=$clock5->modify('+910 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock6->format('Y-m-d H:i:s')]);
     $claim6=snmp_interface_claim($pdo,101,$clock6,$on,$window);$lease6=$claim6['lease']??[];
     $material6=snmp_interface_materialize_assignment($pdo,101,$bearer,$lease6,$on,$window,$clock6);
     $beforeRollback=$pdo->query('SELECT if_index,last_interface_run_id,counter_discontinuity_ticks
