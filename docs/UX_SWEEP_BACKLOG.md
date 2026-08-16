@@ -104,7 +104,7 @@ keys/creds stay server-side in gitignored `config.php`.
 - **2026-08-16 least-privilege production replacement:** created the dedicated single-tenant Entra app
   `Milepost Transactional Email - Production` and REST-capable shared mailbox `milepost@8westit.com`.
   Exchange Online Application RBAC grants only `Application Mail.Send` through an exact-mailbox recipient
-  scope; the app has no tenant-wide Graph `Mail.Send` permission. A positive Graph canary sent as Milepost,
+  scope; the app has no configured Entra API permissions. A positive Graph canary sent as Milepost,
   while the same app was denied with HTTP 403 when attempting a second valid shared mailbox. Production
   `alerts.graph` and `alerts.from` now use the dedicated app/mailbox, and the admin-only `/email_test.php`
   accepted a message through the same `mailer_send()` path used by alert dispatch. Exchange message trace

@@ -16,7 +16,8 @@ by the normal gate-off cleanup and remain immutable evidence of that result.
 
 Outbound email transport was repaired and accepted later on 2026-08-16. Milepost now uses a dedicated
 single-tenant Entra app and REST-capable `milepost@8westit.com` shared mailbox, with Exchange Online
-Application RBAC limiting `Application Mail.Send` to that exact mailbox. A positive Graph canary succeeded,
+Application RBAC limiting `Application Mail.Send` to that exact mailbox and no configured Entra API
+permissions. A positive Graph canary succeeded,
 the same app was denied with HTTP 403 for a second valid shared mailbox, the admin `/email_test.php` path
 accepted a message, and Exchange message trace reported the exact test as `Delivered`. This closes the
 transport blocker without rewriting or releasing the earlier SNMP delivery rows.
