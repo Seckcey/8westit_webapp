@@ -63,6 +63,12 @@ if [ -n "$KEY_FILE" ]; then
   fi
   KEY_META="$(/usr/bin/stat -f '%d:%i:%u:%Lp:%z' "$KEY_FILE")"
   IFS=: read -r KEY_DEVICE KEY_INODE KEY_UID KEY_MODE KEY_SIZE <<< "$KEY_META"
+  case "$KEY_DEVICE:$KEY_INODE" in
+    *[!0-9:]*|:*|*:)
+      echo "--key-file has invalid filesystem identity metadata." >&2
+      exit 2
+      ;;
+  esac
   if [ "$KEY_UID" != "0" ] || [ "$KEY_MODE" != "600" ]; then
     echo "--key-file must be owned by root with mode 0600." >&2
     exit 2

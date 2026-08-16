@@ -106,7 +106,7 @@ if ! MANAGED_UIDS="$("$BIN_DEST" --internal-rustdesk-managed-uids)"; then
 fi
 
 SEEN_UIDS=" "
-SCRUB_UIDS=""
+SCRUB_UIDS=()
 UID_COUNT=0
 for MANAGED_UID in $MANAGED_UIDS; do
   case "$MANAGED_UID" in
@@ -122,7 +122,7 @@ for MANAGED_UID in $MANAGED_UIDS; do
     break
   fi
   SEEN_UIDS="$SEEN_UIDS$MANAGED_UID "
-  SCRUB_UIDS="$SCRUB_UIDS $MANAGED_UID"
+  SCRUB_UIDS+=("$MANAGED_UID")
   verify_target_absent "gui/$MANAGED_UID/$RD_AGENT_LABEL"
   verify_target_absent "user/$MANAGED_UID/$RD_AGENT_LABEL"
 done
@@ -137,7 +137,7 @@ fi
 # The protected helper now performs bounded, no-follow, lossless cleanup only for UIDs in the
 # durable Milepost ownership ledger and re-reads every file. The current console is never inferred
 # to be cleanup-owned. Any ambiguity preserves definitions, state, and binary.
-if ! "$BIN_DEST" --internal-rustdesk-scrub-access $SCRUB_UIDS; then
+if ! "$BIN_DEST" --internal-rustdesk-scrub-access "${SCRUB_UIDS[@]}"; then
   echo "==> Uninstall incomplete: latent RustDesk access could not be safely removed." >&2
   echo "    Milepost definitions, state, and cleanup helper were preserved." >&2
   exit 1

@@ -961,7 +961,7 @@ func TestManualInstallerRuntimePathAndUninstallSafetyContracts(t *testing.T) {
 		`verify_target_absent "system/$RD_DAEMON_LABEL"`,
 		`verify_target_absent "system/$LABEL"`,
 		`if [ "$CLEANUP_OK" -ne 1 ]`,
-		`"$BIN_DEST" --internal-rustdesk-scrub-access $SCRUB_UIDS`,
+		`"$BIN_DEST" --internal-rustdesk-scrub-access "${SCRUB_UIDS[@]}"`,
 		`rm -f "$RD_AGENT_PLIST"`,
 		`rm -f "$RD_DAEMON_PLIST"`,
 	} {
@@ -972,7 +972,7 @@ func TestManualInstallerRuntimePathAndUninstallSafetyContracts(t *testing.T) {
 	if strings.Index(uninstall, `if [ "$CLEANUP_OK" -ne 1 ]`) > strings.Index(uninstall, `rm -f "$RD_AGENT_PLIST"`) {
 		t.Fatal("uninstall deletes ownership evidence before verified job absence")
 	}
-	scrubAt := strings.Index(uninstall, `"$BIN_DEST" --internal-rustdesk-scrub-access $SCRUB_UIDS`)
+	scrubAt := strings.Index(uninstall, `"$BIN_DEST" --internal-rustdesk-scrub-access "${SCRUB_UIDS[@]}"`)
 	deleteAt := strings.Index(uninstall, `rm -f "$RD_AGENT_PLIST"`)
 	if scrubAt < 0 || deleteAt < scrubAt || !strings.Contains(readme, "cleanup-owned") {
 		t.Fatal("uninstall lacks an explicit fail-closed access-field ownership/scrub boundary")
