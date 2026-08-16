@@ -100,6 +100,11 @@ The final direct verification found:
 
 ## Remaining SNMP acceptance boundary
 
+> Historical boundary note: this section records the state at the LLDP closeout. Later releases superseded
+> the email-delivery, interface-history/error/discard, and typed network-rule gaps described below. Current
+> status lives in [`../MILEPOST_PRODUCT_ROADMAP.md`](../MILEPOST_PRODUCT_ROADMAP.md), with rule evidence in
+> [`SNMP_NETWORK_RULES_CLOSEOUT_2026_08_16.md`](SNMP_NETWORK_RULES_CLOSEOUT_2026_08_16.md).
+
 This closes the 1.20.0 LLDP release/canary, not the whole future SNMP roadmap. The subsequent exact-device
 availability-alert state-machine canary passed through open, signed-in acknowledgement, and recovery; see
 [`SNMP_ALERT_CANARY_2026_08_16.md`](SNMP_ALERT_CANARY_2026_08_16.md). Actual outbound email acceptance is

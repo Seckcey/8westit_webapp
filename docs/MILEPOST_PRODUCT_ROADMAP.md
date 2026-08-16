@@ -1221,13 +1221,12 @@ zero-activation sentence true.
 
 ## Current priority order (authoritative)
 
-1. **Release and accept typed exact-interface SNMP rules, then continue the bounded roadmap.** The released
-   health, interface-history, LLDP, availability-alert state-machine, and provider-traced delivery canaries
-   are complete and every runtime gate is back off. The source-ready link-down/utilization/error/discard
-   policy/state/incident/outbox family still requires green CI, its protected four-table migration, a
-   default-off portal deploy, signed-in acceptance, and a separately authorized exact-interface canary.
-   Later engineering remains separately gated: richer inventory, authenticated traps, and broader-vendor
-   acceptance. Keep every unrelated activation off throughout.
+1. **Continue the bounded SNMP roadmap after the accepted exact-interface rules release.** The health,
+   interface-history, LLDP, availability-alert, provider-traced delivery, and exact-interface
+   link-down/utilization/error/discard rule canaries are complete; their protected migrations and default-off
+   portal releases are deployed, and every runtime gate and rule policy is back off. Remaining engineering is
+   separately gated: richer inventory, authenticated traps, and broader-vendor acceptance. Keep every
+   unrelated activation off throughout.
 2. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
    mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
    external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway
