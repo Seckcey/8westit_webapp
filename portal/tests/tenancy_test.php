@@ -87,6 +87,7 @@ foreach (['clients','users','policies','policy_assignments','script_schedules','
           'network_device_poll_state','network_devices','network_interface_metric_rollups',
           'network_interface_metric_samples','network_interface_runs','network_interfaces',
           'network_lldp_neighbors','network_lldp_runs',
+          'network_rule_alerts','network_rule_deliveries','network_rule_policies','network_rule_states',
           'network_poll_run_targets','network_poll_runs',
           'network_scan_profiles','network_scan_runs'] as $must) {
     t("scoped world contains $must", in_array($must, $scoped, true));

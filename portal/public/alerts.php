@@ -56,8 +56,9 @@ layout_header('Alerts', $user);
         <button class="seg-btn" data-status="all">All</button>
       </div>
     </div>
-    <p class="muted small">Problems detected on computers and saved network devices. Acknowledge an alert once you are looking into it. Network availability incidents resolve only from a fresh successful check.</p>
+    <p class="muted small">Problems detected on computers and saved network devices. Acknowledge an alert once you are looking into it. Network availability and interface-rule incidents resolve only from fresh valid evidence.</p>
     <div class="alert" id="network-alerts-unavailable" hidden>Network availability alerts are not ready yet; computer alerts below are still current.</div>
+    <div class="alert" id="network-rules-unavailable" hidden>Interface alert rules are not ready yet; other alert sources below are still current.</div>
     <table class="grid">
       <thead>
         <tr><th>Severity</th><th>Device</th><th>Problem</th><th>Started</th><th>Status</th><th></th></tr>
@@ -203,6 +204,7 @@ layout_header('Alerts', $user);
       if (!r.ok) return;
       data = await r.json();
       $('network-alerts-unavailable').hidden = data.network_alerts_ready !== false;
+      $('network-rules-unavailable').hidden = data.network_rules_ready !== false;
       renderAlerts();
       renderRules();
       renderWindows();
@@ -260,7 +262,8 @@ layout_header('Alerts', $user);
   async function act1(action, id) {
     const res = await post({ action, id });
     if (res && res.ok) {
-      window.mpToast(action === 'ack' || action === 'network_ack' ? 'Acknowledged' : 'Resolved');
+      window.mpToast(action === 'ack' || action === 'network_ack' || action === 'network_rule_ack'
+        ? 'Acknowledged' : 'Resolved');
       load();
     }
   }

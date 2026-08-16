@@ -195,7 +195,7 @@ try {
         'snmp_collector_contract.php', 'snmp_polling.php', 'snmp_network_alerts.php',
         'snmp_health_monitoring.php',
         'snmp_health_pilot_stop.php', 'snmp_health_pilot.php', 'snmp_health_assignment.php',
-        'snmp_interface_history.php', 'snmp_interfaces.php', 'snmp_lldp_topology.php',
+        'snmp_interface_history.php', 'snmp_network_rules.php', 'snmp_interfaces.php', 'snmp_lldp_topology.php',
     ] as $file) {
         if (!@copy($portal . '/lib/' . $file, $fixtureRoot . '/portal/lib/' . $file)) {
             throw new RuntimeException("SNMP health fixture copy failed: $file");

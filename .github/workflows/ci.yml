@@ -472,10 +472,12 @@ jobs:
           php portal/tests/snmp_network_alerts_test.php
           php portal/tests/snmp_interfaces_test.php
           php portal/tests/snmp_lldp_topology_test.php
+          php portal/tests/snmp_network_rules_test.php
           php tools/deploy/tests/snmp_network_alerts_verifier_test.php
           php tools/deploy/tests/snmp_interfaces_verifier_test.php
           php tools/deploy/tests/snmp_lldp_topology_verifier_test.php
           php tools/deploy/tests/snmp_interface_history_verifier_test.php
+          php tools/deploy/tests/snmp_network_rules_verifier_test.php
 
       # LAN push deployment: credential envelope encryption (fail-closed on tamper/rotation), the
       # client-match guard on stored credentials, payload build/validation, and node deployability.
@@ -549,6 +551,7 @@ jobs:
           php tools/deploy/tests/snmp_interfaces_migration_db_test.php
           php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php
           php tools/deploy/tests/snmp_interface_history_migration_db_test.php
+          php tools/deploy/tests/snmp_network_rules_migration_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php

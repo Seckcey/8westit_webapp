@@ -148,6 +148,10 @@ function tenant_scoped_tables(): array
         'network_lldp_runs',
         'network_poll_run_targets',
         'network_poll_runs',
+        'network_rule_alerts',
+        'network_rule_deliveries',
+        'network_rule_policies',
+        'network_rule_states',
         'network_scan_profiles',
         'network_scan_runs',
         'onboarding_tutorial_state',
@@ -1064,6 +1068,20 @@ function mp_network_lldp_lifecycle_tables_present(PDO $pdo): bool
     );
 }
 
+/** Strict optional-family probe for typed SNMP network rules. */
+function mp_network_rule_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+          AND name IN('network_rule_policies','network_rule_states','network_rule_alerts','network_rule_deliveries')",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE()
+            AND table_name IN('network_rule_policies','network_rule_states','network_rule_alerts','network_rule_deliveries')",
+        4
+    );
+}
+
 /**
  * Run one write while holding the target tenant's registry row and proving it is still active.
  * The helper owns a transaction only when the caller does not already have one.
@@ -1245,6 +1263,9 @@ function mp_tenant_lifecycle_atomic(
             'alert_deliveries_skipped' => 0,
             'network_alert_deliveries_skipped' => 0,
             'network_alert_policies_disabled' => 0,
+            'network_rule_deliveries_skipped' => 0,
+            'network_rule_alerts_resolved' => 0,
+            'network_rule_policies_disabled' => 0,
             'network_poll_runs_cancelled' => 0,
             'network_scan_runs_cancelled' => 0,
             'network_interface_runs_cancelled' => 0,
@@ -1331,6 +1352,56 @@ function mp_tenant_lifecycle_atomic(
                     throw new TenantLifecycleInvalid('tenant network-alert policy shutdown failed');
                 }
                 $counts['network_alert_policies_disabled'] = $networkAlertPolicies->rowCount();
+            }
+
+            if (mp_network_rule_lifecycle_tables_present($pdo)) {
+                $networkRuleDeliveries = $pdo->prepare(
+                    "UPDATE network_rule_deliveries
+                        SET status = 'skipped',
+                            last_error = 'Stopped by tenant lifecycle transition'
+                      WHERE tenant_id = ? AND status = 'pending'"
+                );
+                if (!$networkRuleDeliveries instanceof PDOStatement
+                    || $networkRuleDeliveries->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-rule delivery shutdown failed');
+                }
+                $counts['network_rule_deliveries_skipped'] = $networkRuleDeliveries->rowCount();
+
+                $networkRuleAlerts = $pdo->prepare(
+                    "UPDATE network_rule_alerts
+                        SET status='resolved',resolution_reason='policy_disabled',
+                            last_observed_at=GREATEST(last_observed_at,opened_at,
+                                COALESCE(acked_at,opened_at),UTC_TIMESTAMP()),
+                            resolved_at=GREATEST(last_observed_at,opened_at,
+                                COALESCE(acked_at,opened_at),UTC_TIMESTAMP())
+                      WHERE tenant_id=? AND status IN ('open','acked')"
+                );
+                if (!$networkRuleAlerts instanceof PDOStatement
+                    || $networkRuleAlerts->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-rule incident shutdown failed');
+                }
+                $counts['network_rule_alerts_resolved'] = $networkRuleAlerts->rowCount();
+
+                $networkRuleStates = $pdo->prepare(
+                    "UPDATE network_rule_states SET condition_state='unknown',breach_streak=0,
+                        clear_streak=0,observed_value=NULL,last_evaluated_at=GREATEST(last_evaluated_at,UTC_TIMESTAMP())
+                      WHERE tenant_id=?"
+                );
+                if (!$networkRuleStates instanceof PDOStatement
+                    || $networkRuleStates->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-rule state shutdown failed');
+                }
+
+                $networkRulePolicies = $pdo->prepare(
+                    'UPDATE network_rule_policies
+                        SET is_enabled=0,notifications_enabled=0
+                      WHERE tenant_id=? AND (is_enabled=1 OR notifications_enabled=1)'
+                );
+                if (!$networkRulePolicies instanceof PDOStatement
+                    || $networkRulePolicies->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-rule policy shutdown failed');
+                }
+                $counts['network_rule_policies_disabled'] = $networkRulePolicies->rowCount();
             }
 
             // Every run family must become terminal before its shared profile lease is cleared.

@@ -38,6 +38,9 @@ if (is_file(__DIR__ . '/tenancy.php')) {
 if (is_file(__DIR__ . '/snmp_network_alerts.php')) {
     require_once __DIR__ . '/snmp_network_alerts.php';
 }
+if (is_file(__DIR__ . '/snmp_network_rules.php')) {
+    require_once __DIR__ . '/snmp_network_rules.php';
+}
 if (!function_exists('svc_notify_alert_event')) {
     function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
     {
@@ -780,8 +783,9 @@ function alerts_open_count(): int
     }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "0 open alerts"
     catch (Throwable $e) { $endpointCount = 0; }
-    return $endpointCount + (function_exists('snmp_network_alerts_open_count')
-        ? snmp_network_alerts_open_count() : 0);
+    return $endpointCount
+        + (function_exists('snmp_network_alerts_open_count')?snmp_network_alerts_open_count():0)
+        + (function_exists('snmp_network_rule_alerts_open_count')?snmp_network_rule_alerts_open_count():0);
 }
 
 /** List alerts for the UI, joined to agent names. $status: 'active' (open+acked) | 'resolved' | 'all'.

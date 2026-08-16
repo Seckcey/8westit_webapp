@@ -338,7 +338,7 @@ return [
     ],
 
     // --- Network SNMP discovery + monitoring (Phase 7.3 foundation) ---
-    // FIVE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
+    // SEVEN SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
     // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+; the
     // combined interface-history collector release is 1.21.0. Discovery, health, interfaces, and availability incidents
     // have independent emergency stops. SNMPv2c is a separate explicit legacy exception: v3 authPriv
@@ -354,6 +354,8 @@ return [
         'allow_v2c'         => false,
         // Server-side incident gate. Exact-device policies and alerts.enabled remain independent.
         'alerts_enabled'    => false,
+        // Exact-interface threshold rules consume stored evidence only; no new SNMP operation.
+        'rules_enabled'     => false,
         'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
         'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
         'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment

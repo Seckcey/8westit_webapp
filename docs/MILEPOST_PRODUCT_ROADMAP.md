@@ -1027,7 +1027,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, and LLDP latest-neighbor/topology are deployed default-off at `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`. Agent 1.21.0 is signed/published only for RPM-DC1; bounded health/interface-history/LLDP evidence exists and every canary gate is back off. Richer network thresholds/inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, and LLDP latest-neighbor/topology are deployed default-off at `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`. Agent 1.21.0 is signed/published only for RPM-DC1; bounded health/interface-history/LLDP evidence exists and every canary gate is back off. A separate exact-interface link-down/utilization/error/discard rule family is source-ready and default-off but not yet merged, migrated, deployed, or accepted. Richer inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -1219,12 +1219,13 @@ zero-activation sentence true.
 
 ## Current priority order (authoritative)
 
-1. **Finish SNMP outbound-email acceptance and continue the bounded SNMP roadmap.** The released health,
-   interface, LLDP, and availability-alert state-machine canaries are complete and every runtime gate is
-   back off. Restore an approved REST-capable Graph sender mailbox or approved working alternate transport,
-   then prove one actual exact-device network-alert delivery end to end. Later engineering remains separately
-   gated: interface errors/discards and history, richer rules/inventory, authenticated traps, and broader-
-   vendor acceptance. Keep every unrelated activation off throughout.
+1. **Release and accept typed exact-interface SNMP rules, then continue the bounded roadmap.** The released
+   health, interface-history, LLDP, availability-alert state-machine, and provider-traced delivery canaries
+   are complete and every runtime gate is back off. The source-ready link-down/utilization/error/discard
+   policy/state/incident/outbox family still requires green CI, its protected four-table migration, a
+   default-off portal deploy, signed-in acceptance, and a separately authorized exact-interface canary.
+   Later engineering remains separately gated: richer inventory, authenticated traps, and broader-vendor
+   acceptance. Keep every unrelated activation off throughout.
 2. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
    mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
    external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway

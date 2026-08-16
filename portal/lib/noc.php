@@ -87,7 +87,7 @@ function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $pat
         // Endpoint alerts attribute through the handed-in fleet. Network-device alerts carry their
         // own tenant-safe client/site labels and never inflate enrolled-computer device counts.
         $loc = null;
-        if (($al['resource_kind'] ?? 'agent') === 'network_device') {
+        if (in_array(($al['resource_kind'] ?? 'agent'), ['network_device','network_interface'], true)) {
             $cid = isset($al['client_id']) ? (int)$al['client_id'] : null;
             $k = $ckey($cid);
             $site = trim((string)($al['site_name'] ?? ''));

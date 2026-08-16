@@ -128,6 +128,7 @@ test('optional lifecycle schema probes distinguish true absence from metadata fa
   const families = SEAM.slice(probeEnd, SEAM.indexOf('function mp_tenant_lifecycle_atomic', probeEnd));
   for (const table of [
     'network_alert_policies', 'network_alerts', 'network_alert_deliveries',
+    'network_rule_policies', 'network_rule_states', 'network_rule_alerts', 'network_rule_deliveries',
     'network_poll_runs', 'network_scan_runs', 'network_scan_profiles',
     'network_interface_runs', 'network_interfaces',
   ]) {
@@ -158,6 +159,14 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'pending network-alert deliveries must be terminalized');
   assert.match(LIFECYCLE, /UPDATE network_alert_policies[\s\S]*is_enabled = 0[\s\S]*notifications_enabled = 0/,
     'network-alert policies must remain off after reactivation');
+  assert.match(LIFECYCLE, /UPDATE network_rule_deliveries[\s\S]*status = 'skipped'[\s\S]*status = 'pending'/,
+    'pending interface-rule deliveries must be terminalized');
+  assert.match(LIFECYCLE, /UPDATE network_rule_alerts[\s\S]*status='resolved'[\s\S]*resolution_reason='policy_disabled'/,
+    'active interface-rule incidents must resolve without a false recovery');
+  assert.match(LIFECYCLE, /UPDATE network_rule_states[\s\S]*condition_state='unknown'[\s\S]*breach_streak=0[\s\S]*clear_streak=0/,
+    'interface-rule streak state must become unknown');
+  assert.match(LIFECYCLE, /UPDATE network_rule_policies[\s\S]*is_enabled=0[\s\S]*notifications_enabled=0/,
+    'interface-rule policies must remain off after reactivation');
   const tenantLock = LIFECYCLE.indexOf('WHERE id IN (?, ?) ORDER BY id FOR UPDATE');
   const healthCancel = LIFECYCLE.indexOf('UPDATE network_poll_runs');
   const discoveryCancel = LIFECYCLE.indexOf('UPDATE network_scan_runs');
@@ -197,6 +206,7 @@ test('suspend/close effects are complete and reactivation cannot restore them im
   for (const key of [
     'agents_reclaimed', 'enrollment_keys_disabled', 'alert_deliveries_skipped',
     'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
+    'network_rule_deliveries_skipped', 'network_rule_alerts_resolved', 'network_rule_policies_disabled',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
     'network_interface_runs_cancelled', 'network_lldp_runs_cancelled', 'network_profile_leases_cleared',
     'svc_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
@@ -249,6 +259,12 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
     'the lifecycle audit must report cancelled interface work');
   assert.match(page, /network_lldp_runs='\s*\.\s*\$counts\['network_lldp_runs_cancelled'\]/,
     'the lifecycle audit must report cancelled LLDP work');
+  assert.match(page, /network_rule_deliveries='\s*\.\s*\$counts\['network_rule_deliveries_skipped'\]/,
+    'the lifecycle audit must report terminalized interface-rule deliveries');
+  assert.match(page, /network_rule_alerts='\s*\.\s*\$counts\['network_rule_alerts_resolved'\]/,
+    'the lifecycle audit must report terminalized interface-rule incidents');
+  assert.match(page, /network_rule_policies='\s*\.\s*\$counts\['network_rule_policies_disabled'\]/,
+    'the lifecycle audit must report disabled interface-rule policies');
   assert.match(page, /network_poll_runs='\s*\.\s*\$counts\['network_poll_runs_cancelled'\]/,
     'the lifecycle audit must report cancelled health work');
   assert.match(page, /network_scan_runs='\s*\.\s*\$counts\['network_scan_runs_cancelled'\]/,
@@ -257,6 +273,8 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
     'the lifecycle audit must report cleared profile leases');
   assert.match(page, /SNMP stopped: [\s\S]*\$snmpRunSummary/,
     'suspend/close flash must surface health, discovery, interface, and LLDP cancellation counts');
+  assert.match(page, /rules stopped: [\s\S]*\$networkRuleSummary/,
+    'suspend/close flash must surface interface-rule cleanup counts');
   assert.doesNotMatch(page, /UPDATE tenants SET status/,
     'the page must not bypass lifecycle locking with a direct status write');
   assert.doesNotMatch(page, /DELETE FROM tenants/,

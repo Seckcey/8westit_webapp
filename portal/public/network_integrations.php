@@ -7,6 +7,7 @@ require_once __DIR__ . '/../lib/snmp_client_secrets.php';
 require_once __DIR__ . '/../lib/snmp_client_presentation.php';
 require_once __DIR__ . '/../lib/snmp_health_assignment.php';
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
+require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/snmp_interfaces.php';
 require_once __DIR__ . '/../lib/snmp_lldp_topology.php';
 enforce_https();
@@ -65,6 +66,36 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
             $_SESSION['mp_flash']=['ok',$result['changed']
                 ?'Network device retired. Monitoring and availability alerts remain off; history was retained.'
                 :'That network device was already retired.'];
+        }elseif($action==='save_network_rule'){
+            $target=trim((string)($_POST['interface_target']??''));
+            if(preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',$target,$targetParts)!==1)
+                throw new DomainException('Choose one saved interface.');
+            $threshold=trim((string)($_POST['threshold_value']??''));
+            $clearThreshold=trim((string)($_POST['clear_threshold_value']??''));
+            $input=[
+                'device_id'=>(int)$targetParts[1],
+                'if_index'=>(int)$targetParts[2],
+                'rule_kind'=>(string)($_POST['rule_kind']??''),
+                'direction'=>(string)($_POST['direction']??''),
+                'severity'=>(string)($_POST['severity']??''),
+                'threshold_value'=>$threshold===''?null:$threshold,
+                'clear_threshold_value'=>$clearThreshold===''?null:$clearThreshold,
+                'sustain_count'=>(int)($_POST['sustain_count']??0),
+                'clear_count'=>(int)($_POST['clear_count']??0),
+                'is_enabled'=>isset($_POST['is_enabled']),
+                'notifications_enabled'=>isset($_POST['notifications_enabled']),
+            ];
+            if(snmp_network_rule_policy_sanitize($input)===null)
+                throw new DomainException('Enter a valid rule. Link-down rules use Any direction and blank thresholds; numeric rules require a lower clear threshold.');
+            $saved=snmp_network_rule_policy_save(
+                db(),tenant_require(),$clientId,$input,(int)$user['id']
+            );
+            $safeAudit="client#$clientId network-rule#".(int)$saved['id']
+                .' network-device#'.$input['device_id'].' ifIndex='.$input['if_index']
+                .' kind='.$input['rule_kind'].' direction='.$input['direction'];
+            $_SESSION['mp_flash']=['ok',$saved['created']
+                ?'Interface alert rule saved. It remains governed by the default-off global rule gate.'
+                :'Interface alert rule updated. Any incompatible active incident was safely closed.'];
         }else throw new DomainException('Unknown action.');
         audit((int)$user['id'],null,'snmp_client_'.$action,$safeAudit);
     }catch(DomainException$e){$_SESSION['mp_flash']=['err',$e->getMessage()];}
@@ -78,7 +109,7 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
     $redirect();
 }
 
-$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[],'network_alert_states'=>[],'interface_snapshot'=>['schema_available'=>false,'history_schema_available'=>false,'devices'=>[]],'lldp_snapshot'=>['schema_available'=>false,'devices'=>[]]];
+$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[],'network_alert_states'=>[],'interface_snapshot'=>['schema_available'=>false,'history_schema_available'=>false,'devices'=>[]],'network_rule_snapshot'=>['schema_available'=>false,'policies'=>[]],'lldp_snapshot'=>['schema_available'=>false,'devices'=>[]]];
 try{$data=snmp_client_secret_page_data(db(),tenant_require(),$clientId);}catch(Throwable$e){if(snmp_client_secret_schema_missing($e))$schemaReady=false;else throw$e;}
 if($schemaReady){
     try{$data['health_states']=snmp_health_client_states(db(),tenant_require(),$clientId);}
@@ -95,6 +126,10 @@ $data['interface_snapshot']=$schemaReady
 $data['interface_runtime_device_ids']=snmp_interface_client_runtime_device_ids(
     db(),tenant_require(),$clientId
 );
+$data['network_rule_snapshot']=snmp_network_rule_client_snapshot(
+    db(),tenant_require(),$clientId
+);
+$data['network_rule_runtime_on']=snmp_network_rules_enabled();
 $data['lldp_snapshot']=$schemaReady
     ?snmp_lldp_client_snapshot(db(),tenant_require(),$clientId)
     :['schema_available'=>false,'devices'=>[]];

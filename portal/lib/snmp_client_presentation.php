@@ -218,6 +218,105 @@ function render_snmp_client_interfaces(
     <?php
 }
 
+function snmp_client_network_rule_kind_label(string$kind):string
+{
+    return match($kind){
+        'link_down'=>'Link down',
+        'utilization'=>'Utilization',
+        'error_rate'=>'Error rate',
+        'discard_rate'=>'Discard rate',
+        default=>'Unknown rule',
+    };
+}
+
+function snmp_client_network_rule_direction_label(string$direction):string
+{
+    return match($direction){'in'=>'Inbound','out'=>'Outbound','any'=>'Either direction',default=>'Unknown'};
+}
+
+function snmp_client_network_rule_threshold_label(array$policy):string
+{
+    $kind=(string)($policy['rule_kind']??'');
+    if($kind==='link_down')return'Admin up / operational down';
+    $trigger=trim((string)($policy['threshold_value']??''));
+    $clear=trim((string)($policy['clear_threshold_value']??''));
+    $unit=$kind==='utilization'?'%':' packets/s';
+    return snmp_client_network_rule_direction_label((string)($policy['direction']??''))
+        .' · trigger ≥ '.($trigger!==''?$trigger:'?').$unit
+        .' · clear ≤ '.($clear!==''?$clear:'?').$unit;
+}
+
+/** Administrator-only authoring and current-state view for exact saved interfaces. */
+function render_snmp_client_network_rules(
+    array$snapshot,bool$schemaReady,bool$runtimeOn,array$devices,array$interfaceSnapshots,string$csrf
+):void {
+    $policies=is_array($snapshot['policies']??null)?$snapshot['policies']:[];
+    $targets=[];
+    foreach($devices as$device){
+        $deviceId=(int)($device['id']??0);
+        if($deviceId<=0||(string)($device['device_status']??'')==='retired')continue;
+        $deviceSnapshot=is_array($interfaceSnapshots[$deviceId]??null)?$interfaceSnapshots[$deviceId]:[];
+        $snapshotRunId=(int)($deviceSnapshot['run_id']??0);
+        if($snapshotRunId<=0||(string)($deviceSnapshot['run_status']??'')!=='completed')continue;
+        $interfaces=is_array($deviceSnapshot['interfaces']??null)?$deviceSnapshot['interfaces']:[];
+        foreach($interfaces as$interface){
+            $ifIndex=(int)($interface['if_index']??0);
+            if($ifIndex<=0||(int)($interface['is_present']??0)!==1
+                ||(int)($interface['last_interface_run_id']??0)!==$snapshotRunId)continue;
+            $targets[]=['value'=>$deviceId.':'.$ifIndex,
+                'label'=>snmp_client_device_name($device).' — '.snmp_client_interface_name($interface)
+                    .' (index '.$ifIndex.')'];
+        }
+    }
+    ?>
+    <section class="card network-rule-card" aria-labelledby="network-rule-title">
+      <div class="card-head"><div><h3 id="network-rule-title">Interface alert rules</h3><p class="muted small">Exact saved-interface policies only. Rules evaluate only when that device later produces a complete interface snapshot; saving a policy never schedules collection. Unknown, learning, reset, missing, or invalid evidence never opens or clears an incident.</p></div></div>
+      <?php if(!$schemaReady):?>
+        <div class="alert">Interface alert rules are unavailable until the protected rule database update is installed.</div>
+      <?php else:?>
+        <?php if(!$runtimeOn):?><div class="mp-panel is-info"><div class="mp-panel-title">Rule evaluation is off</div><p>Policies may be prepared here, but the independent global rule gate and alert engine must both be enabled before a new incident can open.</p></div><?php endif;?>
+        <?php if($policies):?>
+          <table class="grid network-responsive-table"><thead><tr><th>Interface</th><th>Rule</th><th>Thresholds</th><th>Sustain / clear</th><th>Evidence state</th><th>Policy</th><th>Incident</th></tr></thead><tbody>
+          <?php foreach($policies as$policy):
+            $interface=trim((string)($policy['if_name']??''));if($interface==='')$interface=trim((string)($policy['if_alias']??''));
+            if($interface==='')$interface='ifIndex '.(int)($policy['if_index']??0);
+            $state=(string)($policy['condition_state']??'unknown');
+            $stateClass=$state==='breach'?'network-status-bad':($state==='clear'?'network-status-ok':($state==='hold'?'network-status-warn':'network-status-muted'));
+          ?>
+            <tr>
+              <td data-label="Interface"><strong><?= e($interface) ?></strong><br><span class="muted small">Device <?= (int)$policy['device_id'] ?> · index <?= (int)$policy['if_index'] ?></span></td>
+              <td data-label="Rule"><strong><?= e(snmp_client_network_rule_kind_label((string)$policy['rule_kind'])) ?></strong><br><span class="muted small"><?= e(ucfirst((string)$policy['severity'])) ?></span></td>
+              <td data-label="Thresholds"><?= e(snmp_client_network_rule_threshold_label($policy)) ?></td>
+              <td data-label="Sustain / clear"><?= (int)$policy['sustain_count'] ?> / <?= (int)$policy['clear_count'] ?> complete samples</td>
+              <td data-label="Evidence state" class="<?= e($stateClass) ?>"><?= e(ucfirst($state)) ?><?php if($policy['observed_value']!==null):?><br><span class="muted small"><?= e((string)$policy['observed_value']) ?></span><?php endif;?></td>
+              <td data-label="Policy"><?= (int)$policy['is_enabled']===1?'Enabled':'Disabled' ?><br><span class="muted small"><?= (int)$policy['notifications_enabled']===1?'Notifications on':'Notifications off' ?></span></td>
+              <td data-label="Incident"><?php if(!empty($policy['active_alert_id'])):?><a href="alerts.php"><?= e(strtoupper((string)$policy['active_alert_status'])) ?></a><?php else:?>None active<?php endif;?></td>
+            </tr>
+          <?php endforeach;?></tbody></table>
+        <?php else:?><div class="mp-empty">No interface alert policies have been saved for this client.</div><?php endif;?>
+
+        <?php if($targets&&$csrf!==''):?>
+          <form method="post" class="form-grid network-rule-form">
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="save_network_rule">
+            <label class="span-2">Saved interface<select name="interface_target" required><option value="">Choose one interface</option><?php foreach($targets as$target):?><option value="<?= e($target['value']) ?>"><?= e($target['label']) ?></option><?php endforeach;?></select></label>
+            <label>Rule<select name="rule_kind" required><option value="link_down">Link down</option><option value="utilization">Utilization</option><option value="error_rate">Error rate</option><option value="discard_rate">Discard rate</option></select></label>
+            <label>Direction<select name="direction" required><option value="any">Either direction</option><option value="in">Inbound</option><option value="out">Outbound</option></select></label>
+            <label>Severity<select name="severity" required><option value="warning">Warning</option><option value="critical">Critical</option></select></label>
+            <label>Trigger threshold<input name="threshold_value" inputmode="decimal" placeholder="Blank for link down"></label>
+            <label>Clear threshold<input name="clear_threshold_value" inputmode="decimal" placeholder="Lower than trigger"></label>
+            <label>Sustain samples<input type="number" name="sustain_count" min="1" max="12" value="3" required></label>
+            <label>Clear samples<input type="number" name="clear_count" min="1" max="12" value="2" required></label>
+            <label class="check"><input type="checkbox" name="is_enabled" value="1"> Enable this exact policy</label>
+            <label class="check"><input type="checkbox" name="notifications_enabled" value="1"> Queue email/webhook notifications</label>
+            <div class="span-2"><button type="submit" class="btn-primary">Save or update exact rule</button><p class="muted small">Saving the same interface, rule, and direction updates that policy. Link-down requires “Either direction” and blank thresholds. Numeric rules require a clear threshold below the trigger.</p></div>
+          </form>
+        <?php else:?><div class="alert">A current saved interface snapshot is required before a policy can be authored.</div><?php endif;?>
+      <?php endif;?>
+    </section>
+    <?php
+}
+
 function snmp_client_lldp_identifier_label(int$subtype,string$hex):string
 {
     $hex=strtolower(trim($hex));
@@ -388,6 +487,10 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     $interfaceDeviceSnapshots=is_array($interfaceSnapshot['devices']??null)?$interfaceSnapshot['devices']:[];
     $interfaceRuntimeDeviceIds=is_array($data['interface_runtime_device_ids']??null)
         ?array_fill_keys(array_map('intval',$data['interface_runtime_device_ids']),true):[];
+    $networkRuleSnapshot=is_array($data['network_rule_snapshot']??null)
+        ?$data['network_rule_snapshot']:['schema_available'=>false,'policies'=>[]];
+    $networkRuleSchemaReady=($networkRuleSnapshot['schema_available']??false)===true;
+    $networkRuleRuntimeOn=($data['network_rule_runtime_on']??false)===true;
     $lldpSnapshot=is_array($data['lldp_snapshot']??null)?$data['lldp_snapshot']:['schema_available'=>false,'devices'=>[]];
     $lldpSchemaReady=($lldpSnapshot['schema_available']??false)===true;
     $lldpDeviceSnapshots=is_array($lldpSnapshot['devices']??null)?$lldpSnapshot['devices']:[];
@@ -422,6 +525,10 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
         <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128268;</span>No network devices have been saved yet.<br><span class="small">A successful connection test confirms the login. A separately approved network scan saves the device here.</span></div>
       <?php endif;?>
     </section>
+    <?php render_snmp_client_network_rules(
+        $networkRuleSnapshot,$networkRuleSchemaReady,$networkRuleRuntimeOn,
+        $devices,$interfaceDeviceSnapshots,$csrf
+    );?>
     <?php render_snmp_client_lldp_adjacency($lldpDeviceSnapshots,$deviceNames,$lldpSchemaReady);?>
 
     <section class="card network-how" aria-labelledby="network-how-title">
