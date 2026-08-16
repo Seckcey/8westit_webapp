@@ -58,12 +58,16 @@ return [
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false, the public macOS installer endpoint
     // (public/mac-install.php) does not exist: every request fails closed with a generic 404, and the
     // Add-Computers page shows no Mac one-liner. Flipping it ON is a release — it exposes a new public
-    // download surface (the presence/inventory Mac agent, Slice 7.1). The one-liner it serves carries only
+    // download surface (the Mac M1 presence/inventory/readiness agent). The one-liner it serves carries only
     // a signed share token; the enrollment key is delivered solely over a short-lived ticket, never in the
     // URL. Requires the arch binaries to be present in APP_ROOT/installers/mac/ (placed out-of-band, like
     // the Windows MSI templates).
     'mac_agent' => [
-        'enabled' => false,  // master gate for the macOS installer endpoint + Add-Computers one-liner
+        'enabled'        => false,  // master gate for the macOS installer endpoint + Add-Computers one-liner
+        // REQUIRED when enabled. Pin the exact reviewed build artifacts placed in installers/mac/.
+        // Generate with: shasum -a 256 milepost-agent-arm64 (and milepost-agent-amd64).
+        'sha256_arm64'   => '',
+        'sha256_amd64'   => '',
     ],
 
     // HARD KILL-SWITCH — DEFAULT OFF. Linux L1 provides heartbeat, bounded inventory, and read-only
@@ -350,7 +354,7 @@ return [
     ],
 
     // --- Network SNMP discovery + monitoring (Phase 7.3 foundation) ---
-    // FIVE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
+    // SEVEN SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
     // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+; the
     // combined interface-history collector release is 1.21.0. Discovery, health, interfaces, and availability incidents
     // have independent emergency stops. SNMPv2c is a separate explicit legacy exception: v3 authPriv
@@ -366,6 +370,8 @@ return [
         'allow_v2c'         => false,
         // Server-side incident gate. Exact-device policies and alerts.enabled remain independent.
         'alerts_enabled'    => false,
+        // Exact-interface threshold rules consume stored evidence only; no new SNMP operation.
+        'rules_enabled'     => false,
         'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
         'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
         'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment

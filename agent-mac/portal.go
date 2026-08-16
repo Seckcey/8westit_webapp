@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+type relayRotation struct {
+	HostPresent bool
+	Host        string
+	KeyPresent  bool
+	Key         string
+}
+
+type heartbeatResponse struct {
+	PendingJobs int
+	RustDesk    relayRotation
+}
+
 // client talks to the Milepost portal API over HTTPS/JSON with a bearer token — the exact same contract
 // the Windows agent uses (verified against portal/public/api/{enroll,heartbeat,inventory}.php).
 type client struct {
@@ -38,19 +50,18 @@ func enrollBody(enrollKey, agentUID, hostname, osName, osVersion, agentVersion s
 // whitelists it against its own registry (mp_capabilities_registry()), and old portals ignore the
 // unknown key. The Mac agent heartbeats, uploads inventory, and provisions RustDesk remote-in; it
 // still does NOT run jobs, metrics, or self-update, so those keys stay absent.
-var advertisedCapabilities = []string{"heartbeat_presence", "inventory"}
+var advertisedCapabilities = []string{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in"}
 
-// heartbeatBody builds the heartbeat payload. Pure. Slice 7.2 adds the RustDesk fields with the
-// Windows reliability semantics: rustdesk_pass is "" unless the password verifiably applied, and the
-// server's CASE guard keeps the prior stored value on "". public_ip is derived server-side from the
-// connection, so it is not sent.
+// heartbeatBody builds the heartbeat payload. Pure. The historical rustdesk_pass key is always empty
+// for Mac 0.3.0; rustdesk_status.remote carries credential presence without exposing its value.
+// public_ip is derived server-side from the connection, so it is not sent.
 func heartbeatBody(lastUser, localIP, agentVersion string, rd rdReport) map[string]any {
 	body := map[string]any{
 		"last_user":        lastUser,
 		"local_ip":         localIP,
 		"agent_version":    agentVersion,
 		"rustdesk_id":      rd.ID,
-		"rustdesk_pass":    rd.Pass,
+		"rustdesk_pass":    "", // Mac credentials are never transmitted; key retained for old portals.
 		"rustdesk_version": rd.Version,
 		"capabilities":     advertisedCapabilities,
 	}
@@ -61,7 +72,7 @@ func heartbeatBody(lastUser, localIP, agentVersion string, rd rdReport) map[stri
 }
 
 // enrollResponse is the subset of the enroll reply we consume. Remaining unknown keys (realtime_url,
-// update, …) are ignored. Slice 7.2 consumes the rustdesk relay block.
+// update, …) are ignored. M1 consumes the RustDesk relay block.
 type enrollResponse struct {
 	OK            bool   `json:"ok"`
 	Token         string `json:"token"`
@@ -102,18 +113,49 @@ func (c *client) enroll(enrollKey, agentUID, hostname, osName, osVersion, agentV
 	return parseEnrollResponse(status, body)
 }
 
-// heartbeat reports liveness. Returns pending job count and the HTTP status (401 => token no longer valid).
-func (c *client) heartbeat(lastUser, localIP, agentVersion string, rd rdReport) (status int, pending int, err error) {
+// parseHeartbeatResponse deliberately preserves key presence. A present empty string is a policy
+// rotation that clears the old relay value; an absent or non-string key leaves that value unchanged.
+func parseHeartbeatResponse(body []byte) heartbeatResponse {
+	var wire struct {
+		PendingJobs int             `json:"pending_jobs"`
+		RustDesk    json.RawMessage `json:"rustdesk"`
+	}
+	if json.Unmarshal(body, &wire) != nil {
+		return heartbeatResponse{}
+	}
+	response := heartbeatResponse{PendingJobs: wire.PendingJobs}
+	if len(wire.RustDesk) == 0 || bytes.Equal(bytes.TrimSpace(wire.RustDesk), []byte("null")) {
+		return response
+	}
+	var relay map[string]json.RawMessage
+	if json.Unmarshal(wire.RustDesk, &relay) != nil {
+		return response
+	}
+	if raw, ok := relay["relay_host"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		var value string
+		if json.Unmarshal(raw, &value) == nil {
+			response.RustDesk.HostPresent = true
+			response.RustDesk.Host = value
+		}
+	}
+	if raw, ok := relay["relay_key"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		var value string
+		if json.Unmarshal(raw, &value) == nil {
+			response.RustDesk.KeyPresent = true
+			response.RustDesk.Key = value
+		}
+	}
+	return response
+}
+
+// heartbeat reports liveness. The relay block is advisory configuration from the authenticated
+// portal response; callers persist rotations before scheduling provisioning.
+func (c *client) heartbeat(lastUser, localIP, agentVersion string, rd rdReport) (status int, response heartbeatResponse, err error) {
 	st, body, err := c.post("/api/heartbeat.php", true, heartbeatBody(lastUser, localIP, agentVersion, rd))
 	if err != nil {
-		return 0, 0, err
+		return 0, heartbeatResponse{}, err
 	}
-	var r struct {
-		OK          bool `json:"ok"`
-		PendingJobs int  `json:"pending_jobs"`
-	}
-	_ = json.Unmarshal(body, &r) // pending count is advisory; a decode miss is non-fatal
-	return st, r.PendingJobs, nil
+	return st, parseHeartbeatResponse(body), nil
 }
 
 // postInventory uploads the current inventory snapshot.

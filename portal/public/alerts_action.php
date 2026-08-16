@@ -10,6 +10,7 @@ require_once __DIR__ . '/../lib/auth.php';    // current_user()/csrf_check() liv
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
+require_once __DIR__ . '/../lib/snmp_network_rules.php';
 enforce_https();
 $user = current_user();
 if (!$user) json_err('Unauthorized', 401);
@@ -31,6 +32,12 @@ if ($action === 'network_ack') {
     $ok = snmp_network_alert_ack($id, $uid);
     if ($ok) audit($uid, null, 'network_alert_ack', 'network_alert#' . $id);
     json_out(['ok' => $ok]);
+}
+
+if($action==='network_rule_ack'){
+    $id=(int)($_POST['id']??0);$ok=snmp_network_rule_alert_ack($id,$uid);
+    if($ok)audit($uid,null,'network_rule_alert_ack','network_rule_alert#'.$id);
+    json_out(['ok'=>$ok]);
 }
 
 if ($action === 'resolve') {

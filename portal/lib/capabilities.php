@@ -38,6 +38,10 @@ function mp_capabilities_registry(): array
         'metrics_stream'     => ['label' => 'Metric series streaming',       'platforms' => ['windows'],        'min_version' => null],
         // 1.6.0 = rustdesk_agent_min_version() (portal/lib/rustdesk.php) — documented in code.
         'rustdesk_remote_in' => ['label' => 'Remote-in (RustDesk)',          'platforms' => ['windows'],        'min_version' => '1.6.0'],
+        // 0.3.0 = the first Mac build reporting the bounded milepost.remote_endpoint.v1 contract.
+        // This stays separate from the Windows capability: the agents have independent version lines,
+        // and no existing Windows RustDesk job may become a Mac job by association.
+        'macos_rustdesk_remote_in' => ['label' => 'Remote-in (RustDesk, macOS)', 'platforms' => ['macos'],       'min_version' => '0.3.0'],
         'service_monitoring' => ['label' => 'Windows service watch (2.1)',   'platforms' => ['windows'],        'min_version' => null],
         'patch_scan'         => ['label' => 'Windows Update scanning (3.x)', 'platforms' => ['windows'],        'min_version' => null],
         'action_patch_install' => ['label' => 'Windows Update install/rollback', 'platforms' => ['windows'],     'min_version' => '1.16.0'],

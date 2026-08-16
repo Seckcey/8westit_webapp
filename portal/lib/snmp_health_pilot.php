@@ -283,7 +283,7 @@ function snmp_health_pilot_config_kill_polling(string$source):?string
     return$updated;
 }
 
-/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,lldp_off:bool,key_ready:bool} */
+/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,lldp_off:bool,rules_off:bool,key_ready:bool} */
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
@@ -293,10 +293,11 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):arr
        default; a true value must never hitchhike on the health controller's polling transition. */
     $interfaces=($raw['interfaces_enabled']??false)===false;
     $lldp=($raw['lldp_topology_enabled']??false)===false;
+    $rules=($raw['rules_enabled']??false)===false;
     $key=snmp_polling_master_secret($raw)!==null;
-    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$lldp&&$key,'discovery_off'=>$discovery,
+    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$lldp&&$rules&&$key,'discovery_off'=>$discovery,
         'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,
-        'lldp_off'=>$lldp,'key_ready'=>$key];
+        'lldp_off'=>$lldp,'rules_off'=>$rules,'key_ready'=>$key];
 }
 
 function snmp_health_pilot_utc(string$value):?DateTimeImmutable

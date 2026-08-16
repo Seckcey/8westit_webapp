@@ -230,6 +230,8 @@ const VARIABLE_SEAM_LEDGER = {};
 const VARIABLE_RAW_LEDGER = {
   'portal/lib/jobs.php': 1,
   'portal/lib/lan.php': 1,
+  // Capped (250) positive-ID receipt batch; both SQL layers repeat tenant/action predicates.
+  'portal/lib/remote_readiness.php': 1,
 };
 
 /* ── 0) Non-vacuity: the checker must actually catch the §4 failure modes ──────────────────────── */

@@ -70,7 +70,7 @@ Columns: **Signal** → **Where stored** → **Fleet coverage today** → **Fres
 | Notification record incl. *withheld* pages | `alert_deliveries` (status `pending\|sent\|failed\|skipped`, reason in `last_error`) | Wherever alerting ran | Never pruned |
 | Operator action audit (~90 action verbs) | `audit_log` | Fleet-wide | **Never pruned — complete back to first write.** `detail` silently truncated at 512 chars |
 | Authentication events | `audit_log` action `login`, detail `success` \| `sso` \| `failed user=<n>`; plus `password_*`, `user_*`, `sso_*`; `users.last_login_at` | Portal-wide. **`agent_id` is NULL → NOT attributable to any client** | Never pruned |
-| Remote access initiation | `audit_log` action `remote_open`, detail `rd=<rustdesk_id>` | Wherever RustDesk used | Never pruned. **Initiation only — no duration, no session recording, no termination event** |
+| Remote access initiation | `audit_log` action `remote_open`, fixed provider/mode/source detail | Wherever RustDesk used | Never pruned. **No endpoint ID, password, provider session ID, duration, outcome, recording, or termination event** |
 | Privileged-action governance (tier, blast radius, approval, approver, decision time) | `tool_invocations` + `tool_actions` | **`tools.enabled` is OFF in production → no new rows** | Never pruned |
 | Job / script execution history | `jobs`, `script_dispatch_links`, `automation_runs` | Fleet-wide | Never pruned |
 | Containment state | `agents.isolated` (agent-**measured**, not derived), plus latched CRITICAL alerts `host_isolation_self_lift` / `host_isolation_lift_external` | ≥ 1.11.0 with capability. **Production verified 2026-08-02: zero agents isolated** | Live |
@@ -98,7 +98,7 @@ Columns: **Signal** → **Where stored** → **Fleet coverage today** → **Fres
 | **Read/view access auditing** | **NONE** | `audit_log` records ACTIONS only. Viewing a device, viewing inventory, running a report — none are recorded |
 | **Logout / session termination** | **NONE** | `logout.php` writes nothing. Session start is recorded; session end is not |
 | **Source IP of operator access** | **PARTIAL / MISLEADING** | `ip` is `$_SERVER['REMOTE_ADDR']` only, no X-Forwarded-For. Behind a proxy every row records the proxy |
-| **Any posture evidence for Mac endpoints** | **NONE** | The capability registry offers Macs only `heartbeat_presence` and `inventory`. Every metric, patch and sensor capability is Windows-only |
+| **Any posture evidence for Mac endpoints** | **NONE** | Macs advertise presence, inventory, and a separately gated Remote In readiness surface. Remote readiness is not compliance posture; every metric, patch, and sensor capability remains Windows-only. |
 
 ### 1c. Three coverage facts that must appear on every pack
 
@@ -425,7 +425,8 @@ Put every control in `class="stat-pills no-print"`, and:
 - Telemetry coverage is hourly-rollup **presence, not uptime**; a device enrolled mid-period shows low coverage without being down.
 - Posture sensors report only over a live realtime connection; a polling-only device produces no posture evidence at all.
 - Detailed samples are retained 14 days; beyond that only hourly/daily minimum, average and maximum survive.
-- Mac endpoints contribute only heartbeat presence and inventory — no posture evidence of any kind.
+- Mac endpoints contribute heartbeat presence, inventory, and Remote In readiness, but still no compliance
+  posture evidence of any kind.
 - Maintenance windows suppress alert evaluation; a quiet period may be a suppressed one.
 - Operator audit records actions, not views: there is no logout event and no read/view record.
 - Recorded source IP is the immediate connecting address; behind a proxy it is the proxy's.

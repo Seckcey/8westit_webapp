@@ -10,8 +10,8 @@
  *    behind the same CASE-guard/42S22 pre-migration tolerance as rustdesk_status_json;
  *  - the NOC card is read-only visibility (no write path of its own) and keeps the honesty
  *    language (not-ready stated, zero-support shown not hidden, unknown never counted below);
- *  - the registry carries the planned 6.1 sensor row and exactly the three code-documented
- *    min_versions — nothing invented.
+ *  - the registry carries the planned 6.1 sensor row and only code-documented min_versions —
+ *    nothing invented.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -50,13 +50,14 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 23 rows, one planned zero-support row, exactly 13 recorded minimums', () => {
+test('the registry is the closed universe: 24 rows, one planned zero-support row, exactly 14 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
   // Phase 7.3 adds snmp_collector (19 -> 20), interface polling (20 -> 21), and LLDP topology (21 -> 22).
-  // Linux L1 adds the read-only linux_host_health row (22 -> 23), with no job type.
-  assert.equal(rows.length, 23, `registry must hold exactly 23 capability rows (found ${rows.length})`);
+  // Mac Remote M1 adds its separate Mac-only capability (22 -> 23); Linux L1 adds the read-only
+  // linux_host_health row (23 -> 24), with neither capability granting an executable job type.
+  assert.equal(rows.length, 24, `registry must hold exactly 24 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -75,9 +76,11 @@ test('the registry is the closed universe: 23 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 13, `exactly the thirteen code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 14, `exactly the fourteen code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
     'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
+  assert.match(LIB, /'macos_rustdesk_remote_in'\s+=> \[[^\n]*'platforms' => \['macos'\][^\n]*'min_version' => '0\.3\.0'/,
+    'macos_rustdesk_remote_in has its separate Mac-only 0.3.0 contract');
   assert.match(LIB, /'lan_scan'\s+=> \[[^\n]*'min_version' => '1\.7\.0'/,
     'lan_scan records 1.7.0 (= heartbeat.php\'s documented 1.7.0+ directive)');
   assert.match(LIB, /'sensor_av_posture' => \[[^\n]*'min_version' => '1\.10\.0'/,
@@ -174,12 +177,12 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');
 });
 
-test('the Mac agent advertises its honest surface (presence + inventory) and tests it', () => {
-  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory"\}/,
-    'the Mac advertised set must be exactly presence + inventory (its real execution surface)');
+test('the Mac 0.3.0 agent advertises presence, inventory, and its separately gated remote-readiness surface', () => {
+  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in"\}/,
+    'the Mac advertised set must add only its distinct remote-readiness capability');
   assert.match(MACPORTAL, /"capabilities":\s+advertisedCapabilities,/,
     'the Mac heartbeat body must carry the advertised set');
-  assert.match(MACMAIN, /const agentVersion = "0\.2\.6"/, 'the capability-advertising Mac build is 0.2.6');
+  assert.match(MACMAIN, /const agentVersion = "0\.3\.0"/, 'the remote-readiness Mac build is 0.3.0');
   assert.match(MACTEST, /b\["capabilities"\]\.\(\[\]string\)/, 'the Mac test must assert the heartbeat key');
 });
 

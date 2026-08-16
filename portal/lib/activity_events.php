@@ -37,7 +37,11 @@ const MP_EVENT_JOB_LABEL = [
 const MP_EVENT_JOB_SEV = ['error' => 'critical', 'expired' => 'critical', 'done' => 'ok', 'queued' => 'info', 'running' => 'info'];
 
 /** The ONLY audit_log actions that surface on the timeline (each safe-formatted, never raw detail). */
-const MP_EVENT_AUDIT_KEEP = ['update_agent_version', 'archive', 'remote_open', 'enroll', 'agent_update', 'tool_action_denied'];
+const MP_EVENT_AUDIT_KEEP = [
+    'update_agent_version', 'archive', 'remote_open', 'remote_test_launch',
+    'remote_credential_recorded', 'remote_credential_replaced', 'remote_verification_receipt',
+    'enroll', 'agent_update', 'tool_action_denied',
+];
 
 /* ── Shared source vocabulary (R2) — the ONE whitelist per source semantic ─────────────────────── */
 
@@ -173,6 +177,25 @@ function mp_event_from_audit(array $r): array
             break;
         case 'remote_open':
             $title = 'Remote session opened'; $icon = 'remote';   // RustDesk id intentionally masked
+            break;
+        case 'remote_test_launch':
+            $title = 'Remote verification test opened'; $icon = 'remote';
+            break;
+        case 'remote_credential_recorded':
+            $title = 'Remote credential recorded'; $icon = 'remote';
+            break;
+        case 'remote_credential_replaced':
+            $title = 'Remote credential replaced'; $icon = 'remote';
+            break;
+        case 'remote_verification_receipt':
+            $icon = 'remote';
+            if (preg_match('/(?:^| )outcome=(success|failed)(?: |$)/', $raw, $m)) {
+                $title = $m[1] === 'success' ? 'Remote access verified' : 'Remote verification failed';
+                $detail = $m[1] === 'success' ? 'Current endpoint generation passed.' : 'Remote In remains withheld.';
+                if ($m[1] === 'failed') $sev = 'warning';
+            } else {
+                $title = 'Remote verification recorded';
+            }
             break;
         case 'tool_action_denied':
             $title = 'Quick action blocked'; $icon = 'denied'; $sev = 'warning';

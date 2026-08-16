@@ -1,7 +1,7 @@
 # Phase 6 readiness R3 — Agent capability fleet-visibility
 
-Status: **shipped (portal + agent code)** · Agent release rollout (1.9.0 / 0.2.6) is the remaining
-founder-gated step that lights the card up with real advertised sets.
+Status: **Windows R3 shipped; Mac 0.3.0 M1 is merged, default-off, and unfielded.** No Mac release,
+customer rollout, or readiness claim is authorized until signed/notarized artifacts and real-Mac gates pass.
 Sprint: R3 of the Phase 6 readiness gate (`docs/PHASE_6_KICKOFF.md` §2). Completes the 1.3 remainder's
 "capability/feature-flag fleet visibility" half (the "hot-loaded module system" half stays open).
 
@@ -62,6 +62,7 @@ surface to either platform.
 | `powershell_jobs`       | Job polling + PowerShell execution     | windows       | —           |
 | `metrics_stream`        | Metric series streaming                | windows       | —           |
 | `rustdesk_remote_in`    | Remote-in (RustDesk)                   | windows       | 1.6.0       |
+| `macos_rustdesk_remote_in` | Mac remote-readiness (RustDesk)     | macos         | 0.3.0       |
 | `service_monitoring`    | Windows service watch (Phase 2.1)      | windows       | —           |
 | `patch_scan`            | Windows Update scanning (Phase 3)      | windows       | —           |
 | `winget_scan`           | Third-party app patching scan          | windows       | —           |
@@ -77,13 +78,11 @@ floor honestly records no minimum rather than inventing one.
 
 Advertised sets:
 
-- **Windows agent 1.9.0** (csproj bump from 1.8.0): all rows except `sensor_script_signals`.
-- **Mac agent 0.2.6** (const bump from 0.2.5): `heartbeat_presence`, `inventory` — its honest
-  execution surface (presence + inventory only; it never polls jobs). Its RustDesk remote-in
-  provisioning (7.2) deliberately stays out of the advertised set this slice: the registry's
-  `rustdesk_remote_in` row is Windows-platform-scoped because its `min_version` is a **Windows-agent**
-  version number (`rustdesk_agent_min_version()`); a Mac row joins when a Mac minimum is documented
-  in code.
+- **Windows agent 1.21.0**: all shipped Windows-scoped rows; the planned `sensor_script_signals` row
+  remains deliberately unadvertised.
+- **Mac agent 0.3.0**: `heartbeat_presence`, `inventory`, `macos_rustdesk_remote_in`. The first two
+  remain the original 0.2.6 R3 surface. M1 adds the separate Mac-only readiness capability after
+  documenting its 0.3.0 minimum and portal verification contract; it still never polls jobs.
 - **Linux agent 0.1.0 implementation candidate:** `heartbeat_presence`, `inventory`, and
   `linux_host_health`. It has no job or Remote In capability. Its package delivery remains default off
   until the independent artifact and real-host gates in `LINUX_AGENT_L1.md` pass.
@@ -108,8 +107,9 @@ The card shows "not reported" for the whole fleet until fielded agents carry thi
 
 1. Build + sign **Windows agent 1.9.0** through the existing pipeline (`sign-release.yml`), upload the
    template, set `agent_update.target_version` (canary-first per the 1.3 doctrine, then fleet-wide).
-2. **Mac agent 0.2.6** has no self-update path (7.1 is presence+inventory only) — reinstall on the
-   one dogfood Mac by hand.
+2. **Mac agent 0.3.0** has no self-update path. After its signed/notarized artifact is approved for a
+   no-customer-data lab, reinstall exactly one controlled Mac by hand. This is not a current deployment
+   instruction.
 3. Within one heartbeat interval the card's *advertised* counts light up. Acceptance per the kickoff:
    every online dogfood agent reports its set, the NOC card renders it, and the zero-support row
    (`sensor_script_signals`) displays honestly.
@@ -119,4 +119,5 @@ The card shows "not reported" for the whole fleet until fielded agents carry thi
 - No rollout/enablement/enforcement logic — this slice cannot turn anything on.
 - No new endpoints (heartbeat only), no new POST surfaces, no schema changes beyond the one column.
 - No claims about devices that never reported: "not reported" is displayed, never interpreted.
-- No Mac execution-surface changes (7.1 stays presence+inventory; 7.2 stays paused).
+- The M1 Mac capability is visibility/readiness only: it creates no job runner or execution mapping.
+  Remote launch remains separately receipt-gated and is not a Phase 6 action capability.

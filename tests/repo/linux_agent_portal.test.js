@@ -78,8 +78,12 @@ test('heartbeat reports only claimable pending jobs and Linux stays out of Remot
   const allowed = HEARTBEAT.indexOf('mp_agent_allowed_job_types($pendingAgent)');
   const count = HEARTBEAT.indexOf('job_type IN (', allowed);
   assert.ok(allowed >= 0 && count > allowed, 'pending count must derive from the exact allowed job types');
-  assert.match(AGENT, /\['update_agent', 'reset_token', 'archive'\]/,
-    'credential reset remains a platform-neutral administrative action');
+  assert.match(AGENT, /\$restrictedActions = \['update_agent', 'archive'\];/,
+    'metadata and archive remain the only universally restricted-platform actions');
+  assert.match(AGENT, /if \(\$agentPlatform === 'linux'\) \$restrictedActions\[\] = 'reset_token';/,
+    'Linux alone adds its durable containment token revocation action');
+  assert.match(AGENT, /if \(\$agentPlatform === 'windows' \|\| \$agentPlatform === 'linux'\):/,
+    'the reset control stays hidden from Mac and unknown platforms');
   assert.match(AGENT, /Token revoked\. This Linux agent will stop[\s\S]*?requires explicit local re-enrollment/,
     'Linux token reset copy must disclose its fail-closed recovery contract');
   assert.match(REMOTE, /if \(!in_array\(\$remotePlatform, \['windows', 'macos'\], true\)\)[\s\S]*?http_response_code\(404\)/,

@@ -29,9 +29,12 @@ check(isset($reg['snmp_lldp_topology']) && $reg['snmp_lldp_topology']['min_versi
       && $reg['snmp_lldp_topology']['platforms'] === ['windows'],
       'A2d the LLDP topology capability records its exact 1.20.0 Windows minimum');
 check($reg['rustdesk_remote_in']['min_version'] === '1.6.0', 'A3 rustdesk min matches rustdesk_agent_min_version()');
+check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
+      && ($reg['macos_rustdesk_remote_in']['platforms'] ?? null) === ['macos'],
+      'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 13, 'A5 min_version is recorded only where code documents it (thirteen, including Linux L1 and the SNMP floors)');
+check(count($mins) === 14, 'A5 min_version is recorded only where code documents it (fourteen, including Mac remote, Linux L1, and the SNMP floors)');
 check(($reg['linux_host_health']['min_version'] ?? null) === '0.1.0'
       && ($reg['linux_host_health']['platforms'] ?? null) === ['linux'],
       'A5a Linux host health is an explicit Linux-only 0.1.0 capability');
@@ -61,8 +64,10 @@ check(true, 'A6 every registry row scopes to known platforms');
 check(in_array('macos', $reg['inventory']['platforms'], true)
       && in_array('linux', $reg['inventory']['platforms'], true)
       && !in_array('macos', $reg['powershell_jobs']['platforms'], true)
-      && !in_array('linux', $reg['powershell_jobs']['platforms'], true),
-      'A7 macOS and Linux honestly scope to presence/inventory, never Windows execution');
+      && !in_array('linux', $reg['powershell_jobs']['platforms'], true)
+      && $reg['rustdesk_remote_in']['platforms'] === ['windows']
+      && $reg['macos_rustdesk_remote_in']['platforms'] === ['macos'],
+      'A7 macOS remote visibility is separate and never broadens Windows execution');
 
 /* ── B. sanitizer ──────────────────────────────────────────────────────────────────── */
 check(mp_capabilities_sanitize(null) === [], 'B1 non-array input sanitizes to empty');
@@ -137,6 +142,10 @@ check($r['snmp_collector']['advertised'] === 0 && $r['snmp_collector']['below_mi
 check($r['snmp_interface_polling']['advertised'] === 0 && $r['snmp_interface_polling']['below_min'] === 2,
       'E4c both reporting Windows fixtures are honestly below the interface-polling 1.19.0 minimum');
 check($r['rustdesk_remote_in']['below_min'] === 1, 'E5 the 1.5.0 device is below rustdesk\'s 1.6.0 minimum');
+check($r['macos_rustdesk_remote_in']['advertised'] === 0
+      && $r['macos_rustdesk_remote_in']['below_min'] === 1
+      && $r['macos_rustdesk_remote_in']['not_reported'] === 0,
+      'E5b the pre-0.3.0 Mac is honestly below the separate Mac remote minimum');
 check($r['sensor_script_signals']['advertised'] === 0 && $r['sensor_script_signals']['not_reported'] === 1
       && $r['sensor_script_signals']['below_min'] === 0,
       'E6 zero-support capability displays honestly (0 advertised; only the never-reporting device counts as not-reported; row is never hidden)');
@@ -214,6 +223,9 @@ check(mp_agent_supports_capability(
           'linux_host_health'
       ),
       'F10 Linux health advertisement cannot grant the surface to Windows');
+check(mp_agent_supports_capability(['os_name' => 'macOS', 'capabilities_json' => '["macos_rustdesk_remote_in"]'], 'macos_rustdesk_remote_in')
+      && mp_agent_allowed_job_types(['os_name' => 'macOS', 'capabilities_json' => '["macos_rustdesk_remote_in"]']) === [],
+      'F11 Mac remote readiness grants no existing job type');
 
 echo "\n" . ($fail === 0 ? 'PHASE 6 R3 CAPABILITY TESTS PASSED' : 'PHASE 6 R3 CAPABILITY TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

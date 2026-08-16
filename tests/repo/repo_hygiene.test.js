@@ -41,7 +41,7 @@ const PROHIBITED_NAMES = [
   /(^|\/)state\.json$/,          // agent state — holds the bearer token + RustDesk password
   /(^|\/)agent-(?:mac|linux)\/dist\//, // generated agent build/package output
   /(^|\/)agent-(?:mac|linux)\/milepost-agent(?:-|$)/, // extensionless Go binaries
-  /(^|\/)portal\/installers\/(?:mac|linux)\/milepost-agent-/, // out-of-band release artifacts
+  /(^|\/)portal\/installers\/(?:mac|linux)\//, // out-of-band platform release artifacts
 ];
 
 const NAME_ALLOWLIST = [

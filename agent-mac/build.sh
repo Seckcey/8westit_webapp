@@ -26,4 +26,4 @@ fi
 chmod 0755 "$OUT"
 echo "==> Built $OUT"
 file "$OUT" 2>/dev/null || true
-echo "Next (dogfood, as root):  sudo ./install.sh --portal https://<host> --key <64-hex>"
+echo "Next (dogfood, as root):  sudo ./install.sh --portal https://<host> --key-stdin"

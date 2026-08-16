@@ -43,9 +43,9 @@ if ((int)($agent['isolated'] ?? 0) === 1) {
 }
 
 // Closed-world platform boundary. Every existing execution/update surface on this page is a
-// Windows-agent feature. macOS, Linux, and unknown devices remain presence/inventory-only until a
-// future agent advertises deliberately added platform-specific capabilities. The POST boundary is
-// authoritative; hiding the controls is only the matching presentation.
+// Windows-agent feature. macOS may additionally advertise the separate read-only Remote In readiness
+// surface, but macOS, Linux, and unknown devices still have no job execution/update surface. The POST
+// boundary is authoritative; hiding the controls is only the matching presentation.
 $agentPlatform = mp_agent_platform($agent);
 $isWindows = $agentPlatform === 'windows';
 $isRestrictedPlatform = !$isWindows;
@@ -66,10 +66,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
 
-    // Non-Windows agents: metadata, credential rotation/revocation, and archive are platform-neutral. Every
+    // Non-Windows agents: metadata and archive are platform-neutral. Linux additionally exposes its
+    // deliberate fail-closed token revocation flow; Mac/unknown keep that control closed. Every
     // execution/update action remains refused regardless of what the browser submitted.
-    if ($isRestrictedPlatform && !in_array($action, ['update_agent', 'reset_token', 'archive'], true)) {
-        $_SESSION['mp_flash'] = ['err', "Not available for $platformLabel devices — this agent reports presence and inventory only."];
+    $restrictedActions = ['update_agent', 'archive'];
+    if ($agentPlatform === 'linux') $restrictedActions[] = 'reset_token';
+    if ($isRestrictedPlatform && !in_array($action, $restrictedActions, true)) {
+        $_SESSION['mp_flash'] = ['err', "Not available for $platformLabel devices — this agent does not support Windows job actions."];
         header('Location: agent.php?id=' . $id);
         exit;
     }
@@ -334,9 +337,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'reset_token') {
         // Revoke this agent's bearer token (admin-only). The stored hash is overwritten with the
         // hash of a random value nobody holds — cryptographically equivalent to revocation. The
-        // agent's next request then 401s; per its documented recovery it clears the dead token
-        // and re-enrolls with the EnrollKey in its registry (config.sample.php 'agent_update'),
-        // so a reset device returns on its own within a check-in or two.
+        // Windows re-enrolls after the next 401 using its established local enrollment key. Linux
+        // instead persists a local enrollment block and requires explicit local recovery. Mac and
+        // unknown platforms cannot reach this branch through the restricted-platform allowlist.
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can reset agent tokens.'];
         } else {
@@ -478,6 +481,8 @@ $staleAfter = max(60, (int)$agent['heartbeat_secs']) * 2.5;
 $liveStale  = ($liveSrc === 'snapshot' && $liveAge !== null && $liveAge > $staleAfter);
 
 $online = agent_is_online($agent);
+$remoteReceipt = mp_remote_latest_receipt(db(), tenant_require(), $id);
+$remoteDecision = mp_remote_access_decision($agent, $remoteReceipt, $online);
 $csrf = csrf_token();
 
 // Wake-on-LAN readiness for the page-head button (offline devices only): address + MAC from the
@@ -582,7 +587,7 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
    Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
 
-$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $hasRemoteSurface): void {
+$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision): void {
 ?>
 <div class="page-head">
   <h2>
@@ -593,8 +598,12 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
     <?php endif; ?>
   </h2>
   <div>
-    <?php if ($hasRemoteSurface && $online && $agent['rustdesk_id']): ?>
+    <?php if (!empty($remoteDecision['launch_allowed'])): ?>
       <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
+    <?php elseif ($agentPlatform === 'macos'
+        && (($remoteDecision['state'] ?? 'blocked') === 'verification_required'
+            || !empty($remoteDecision['credential_entry_allowed']))): ?>
+      <a class="btn-ghost" href="remote.php?id=<?= $id ?>" title="Finish remote-access verification for this Mac.">Remote setup</a>
     <?php endif; ?>
     <?php if ($canWake && !$online && $wolMac !== '' && $wolSender): ?>
       <form method="post" class="inline-form" style="display:inline">
@@ -854,7 +863,7 @@ $render_rd_repair = function () use ($csrf): void {
 <?php
 };
 
-$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdFailed, $rdWarnings, $rdTarget, $canRdUpdate, $rdAgentOk, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface): void {
+$render_system = function () use ($online, $agent, $id, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdFailed, $rdWarnings, $rdTarget, $canRdUpdate, $rdAgentOk, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface, $agentPlatform, $remoteDecision): void {
 ?>
   <section class="card" style="align-self:start">
     <h3>Device details</h3>
@@ -879,6 +888,18 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
     <?php foreach ($hasRemoteSurface ? $rdWarnings : [] as $w): ?>
       <div class="alert alert-warning">Remote-access configuration: <?= e($w) ?></div>
     <?php endforeach; ?>
+    <?php if ($agentPlatform === 'macos' && empty($remoteDecision['launch_allowed'])): ?>
+      <div class="alert alert-warning">
+        <b>Mac Remote In is withheld.</b> Milepost has not verified every required local fact and the
+        current endpoint generation.
+        <?php if (!empty($remoteDecision['reason_codes'])): ?>
+          <ul><?php foreach ((array)$remoteDecision['reason_codes'] as $reasonCode): ?>
+            <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
+          <?php endforeach; ?></ul>
+        <?php endif; ?>
+        <a href="remote.php?id=<?= $id ?>">Open the safe setup checklist</a>.
+      </div>
+    <?php endif; ?>
     <dl class="kv">
       <dt>Status</dt><dd><?= $online ? 'Online' : 'Offline' ?> · <?= e(time_ago($agent['last_seen_at'])) ?></dd>
       <dt>Client</dt><dd><?= e($agent['client_name'] ?? '—') ?></dd>
@@ -904,7 +925,9 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
           <?php endif; ?>
         </dd>
         <?php if ($hasRemoteSurface): // Read-only remote-in status exists for Windows and macOS ?>
-        <dt>Remote-access ID</dt><dd><?= e($agent['rustdesk_id'] ?: 'not reported') ?></dd>
+        <dt>Remote-access ID</dt><dd><?= $agentPlatform === 'macos' && empty($remoteDecision['launch_allowed'])
+            ? 'reported; withheld until verification'
+            : e($agent['rustdesk_id'] ?: 'not reported') ?></dd>
         <dt>Remote client (RustDesk)</dt><dd>
           <?= e($rdVer !== '' ? $rdVer : 'version not reported') ?>
           <?php if ($rdStatus): ?>
@@ -1097,6 +1120,7 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
   // dispatch above; this just keeps the UI honest for techs.
   if (!$isAdmin) return;
 ?>
+<?php if ($agentPlatform === 'windows' || $agentPlatform === 'linux'): ?>
 <details class="card danger mp-adv mp-adv-danger">
   <summary>Reset agent token</summary>
   <?php if ($agentPlatform === 'linux'): ?>
@@ -1111,6 +1135,7 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
     <button class="btn-sm btn-danger">Reset agent token</button>
   </form>
 </details>
+<?php endif; ?>
 <details class="card danger mp-adv mp-adv-danger">
   <summary>Remove this computer from the dashboard</summary>
   <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>

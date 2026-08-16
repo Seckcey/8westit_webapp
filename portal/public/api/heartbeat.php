@@ -7,8 +7,9 @@
  *         rustdesk_version, rustdesk_status }
  * Returns: { ok, pending_jobs }
  *
- * rustdesk_pass semantics (reliability fix): a 1.6.0+ agent sends it ONLY after the
- * password verifiably applied on the endpoint; it sends '' otherwise, and the CASE
+ * rustdesk_pass semantics (reliability fix): the legacy Windows agent sends it only
+ * after verified apply, while macOS M1 ignores this untrusted field and uses the
+ * protected portal-admin workflow. The CASE
  * guard below keeps the stored value — so a failed provisioning can never overwrite
  * a working credential. rustdesk_version / rustdesk_status are the RustDesk inventory
  * (absent from older agents; the guards keep prior values).
@@ -58,6 +59,11 @@ $rdPass   = mb_substr(trim((string)($in['rustdesk_pass'] ?? '')), 0, 128);
 $rdVer    = mb_substr(trim((string)($in['rustdesk_version'] ?? '')), 0, 32);
 $publicIp = client_ip(); // trust the connection's source IP, not the body
 
+// Mac credentials enter only through remote.php's locked, CSRF-protected admin workflow.
+// The heartbeat payload is untrusted; accepting a Mac password here could silently replace a
+// verified credential while leaving its success receipt valid. Windows keeps its legacy path.
+if (mp_agent_platform($agent) === 'macos') $rdPass = '';
+
 // Agent capability advertisement (Phase 6 readiness R3): whitelist-sanitize against the known
 // registry and re-encode canonically (unknown/invented keys never reach storage). '' = not
 // reported (older agent, or an agent that predates the key) -> keep the prior stored set via the
@@ -84,43 +90,24 @@ $isoEvent = mp_isolation_sanitize_event($in['isolation_event'] ?? null);
 // Tech-phishing tripwire: a change to an already-provisioned RustDesk ID is unusual (reinstall
 // aside) and is exactly what a stolen agent token would push to steer a technician's "Remote
 // In" toward an attacker-controlled ID. Detection only — never blocked (legit reinstalls and
-// RustDesk re-provisioning change it too); review rustdesk_id_change rows in the audit log.
+// RustDesk re-provisioning change it too). The receipt records only the fixed event category;
+// remote identifiers do not belong in logs or audit detail.
 if ($rdId !== ''
     && (string)($agent['rustdesk_id'] ?? '') !== ''
     && $rdId !== (string)$agent['rustdesk_id']) {
     audit(null, (int)$agent['id'], 'rustdesk_id_change',
-          'old=' . (string)$agent['rustdesk_id'] . ' new=' . $rdId);
+          'provider=rustdesk change=device_id');
 }
 
 // RustDesk diagnostics blob: whitelist-sanitize to known scalar keys (the agent payload
 // is untrusted — never store raw bytes or non-scalar leaves that would break rendering)
-// and re-encode canonically. '' = not reported (older agent) -> keep prior value.
+// and re-encode canonically. A reported root always replaces the prior root; an absent or
+// malformed nested remote report is deliberately omitted so stale readiness closes immediately.
+// Only an entirely absent rustdesk_status key preserves storage for legacy agents.
+require_once __DIR__ . '/../../lib/remote_readiness.php';
 $rdStatus = '';
-if (isset($in['rustdesk_status']) && is_array($in['rustdesk_status'])) {
-    $s = $in['rustdesk_status'];
-    $str = static function ($v, int $max): string {
-        return is_scalar($v) ? mb_substr(trim((string)$v), 0, $max) : '';
-    };
-    $warns = [];
-    if (isset($s['config_warnings']) && is_array($s['config_warnings'])) {
-        foreach (array_slice($s['config_warnings'], 0, 10) as $w) {
-            if (is_string($w) && trim($w) !== '') $warns[] = mb_substr(trim($w), 0, 200);
-        }
-    }
-    $clean = [
-        'installed'        => !empty($s['installed']),
-        'exe_path'         => $str($s['exe_path'] ?? '', 260),
-        'service'          => $str($s['service'] ?? '', 32),
-        'provision_status' => $str($s['provision_status'] ?? '', 32),
-        'provision_detail' => $str($s['provision_detail'] ?? '', 300),
-        'provision_at'     => $str($s['provision_at'] ?? '', 40),
-        'update_status'    => $str($s['update_status'] ?? '', 32),
-        'update_detail'    => $str($s['update_detail'] ?? '', 300),
-        'update_at'        => $str($s['update_at'] ?? '', 40),
-        'config_warnings'  => $warns,
-    ];
-    $enc = json_encode($clean, JSON_UNESCAPED_SLASHES);
-    if ($enc !== false && strlen($enc) <= 4000) $rdStatus = $enc;
+if (array_key_exists('rustdesk_status', $in)) {
+    $rdStatus = mp_remote_status_sanitize($in['rustdesk_status'], $rdId, time());
 }
 
 $heartbeatTenantId = (int)($agent['tenant_id'] ?? 0);

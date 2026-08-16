@@ -69,12 +69,13 @@ try{
     $portal=dirname(__DIR__);
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
-        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_interfaces.php']as$file)
+        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php','snmp_interfaces.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('M',32);$off=['discovery_enabled'=>false,'polling_enabled'=>false,'interfaces_enabled'=>false,
         'allow_v2c'=>false,'credential_master_key_b64'=>base64_encode($master),'collector_lease_sec'=>180,
         'collector_stale_after_sec'=>900,'max_profile_hosts'=>4096];
     $config=['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],
+        'alerts'=>['enabled'=>true,'email_to'=>['network-rules@example.test'],'webhooks'=>[]],
         'network_snmp'=>$off];
     file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n");
     require_once $root.'/portal/lib/snmp_interfaces.php';
@@ -86,6 +87,12 @@ try{
     $apply($pdo,dirname(__DIR__).'/db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql');
     snmp_if_db_t('both additive history tables make the v2 report contract ready',
         snmp_interface_history_schema_available($pdo));
+    snmp_if_db_t('network rule schema is absent without widening interface readiness',
+        !snmp_network_rules_schema_available($pdo)&&snmp_interface_history_schema_available($pdo));
+    $apply($pdo,dirname(__DIR__).'/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql');
+    snmp_if_db_t('four additive default-off tables make network rules available',
+        snmp_network_rules_schema_available($pdo)
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_policies')->fetchColumn()===0);
 
     $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active'),(2,'active')");
     $pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1),(2,2)');
@@ -112,6 +119,7 @@ try{
         VALUES(1,1000,'192.168.0.51',32,1)");
     tenant_bind(1);
     $on=array_replace($off,['polling_enabled'=>true,'interfaces_enabled'=>true]);
+    $rulesOn=array_replace($on,['rules_enabled'=>true]);
     $started=$clock->modify('-1 hour');$expires=$started->modify('+24 hours');
     $window=['kind'=>MP_SNMP_HEALTH_PILOT_KIND,'status'=>'active','tenant_id'=>1,'client_id'=>11,'agent_id'=>101,
         'duration_hours'=>24,'started_at'=>$started->format('Y-m-d\TH:i:s\Z'),'expires_at'=>$expires->format('Y-m-d\TH:i:s\Z'),
@@ -235,6 +243,15 @@ try{
         &&(int)$rows[0]['last_interface_run_id']===(int)$material['run_id']
         &&(int)$pdo->query("SELECT COUNT(*) FROM network_interface_metric_samples
             WHERE interface_run_id=".(int)$material['run_id']." AND reliability_state='learning'")->fetchColumn()===2);
+    $policy=snmp_network_rule_policy_save($pdo,1,11,[
+        'device_id'=>1000,'if_index'=>1,'rule_kind'=>'link_down','direction'=>'any','severity'=>'critical',
+        'threshold_value'=>null,'clear_threshold_value'=>null,'sustain_count'=>2,'clear_count'=>2,
+        'is_enabled'=>true,'notifications_enabled'=>true,
+    ],1,$clock->modify('+1 second'));
+    snmp_if_db_t('an exact current interface policy is stored but cannot reinterpret an earlier terminal report',
+        ($policy['created']??false)===true
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_states')->fetchColumn()===0
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_alerts')->fetchColumn()===0);
     $currentWithoutRatesRefused=snmp_if_db_throws(static fn()=>$pdo->exec("UPDATE network_interface_metric_samples
         SET reliability_state='current' WHERE interface_run_id=".(int)$material['run_id']." AND if_index=1"));
     $counterOverflowRefused=snmp_if_db_throws(static fn()=>$pdo->exec("UPDATE network_interface_metric_samples
@@ -249,7 +266,8 @@ try{
         $replay['status']==='already_reported'&&snmp_if_db_throws(
             static fn()=>snmp_interface_ingest_report($pdo,101,$drift,$on,$clock->modify('+2 seconds'),$window))
         &&(int)$pdo->query('SELECT counter_discontinuity_ticks FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetchColumn()===75000
-        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_metric_samples')->fetchColumn()===2);
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_metric_samples')->fetchColumn()===2
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_states')->fetchColumn()===0);
     $released=snmp_interface_release($pdo,101,(string)$lease['lease_token'],(int)$lease['generation']);
     snmp_if_db_t('interface-specific release clears a terminal generation lease without invalidating its completed snapshot',
         ($released['status']??'')==='released'
@@ -263,8 +281,9 @@ try{
     );
     snmp_if_db_t('superseded generation report is refused before latest rows change',
         $staleRefused&&$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$material2['run_id'])->fetchColumn()==='running');
-    $second=snmp_if_db_report($material2,$lease2,1000,190000,[snmp_if_db_row(1,'10000','11000')]);
-    snmp_interface_ingest_report($pdo,101,$second,$on,$clock2->modify('+1 second'),$window);
+    $secondRow=snmp_if_db_row(1,'10000','11000');$secondRow['oper_status']='down';
+    $second=snmp_if_db_report($material2,$lease2,1000,190000,[$secondRow]);
+    snmp_interface_ingest_report($pdo,101,$second,$rulesOn,$clock2->modify('+1 second'),$window);
     $present=$pdo->query('SELECT counter_discontinuity_ticks,rate_state,in_bps,out_bps,is_present FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetch();
     $presentMetric=$pdo->query("SELECT reliability_state,in_errors_per_sec,out_errors_per_sec
         FROM network_interface_metric_samples WHERE interface_run_id=".(int)$material2['run_id']." AND if_index=1")->fetch();
@@ -277,6 +296,10 @@ try{
         &&(string)$presentMetric['out_errors_per_sec']==='0.000000'
         &&(int)$missing['is_present']===0&&$missing['rate_state']==='unavailable'&&$missing['missing_since']!==null
         &&(int)$missing['last_interface_run_id']===(int)$material['run_id']);
+    snmp_if_db_t('first consecutive down snapshot records one breach without opening early',
+        (int)$pdo->query("SELECT COUNT(*) FROM network_rule_states
+            WHERE condition_state='breach' AND breach_streak=1 AND last_interface_run_id=".(int)$material2['run_id'])->fetchColumn()===1
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_alerts')->fetchColumn()===0);
     $learningWithoutInRefused=snmp_if_db_throws(static fn()=>$pdo->exec("UPDATE network_interfaces
         SET rate_state='learning',in_bps=NULL,out_bps=NULL,in_octets=NULL
         WHERE tenant_id=1 AND device_id=1000 AND if_index=1"));
@@ -299,38 +322,70 @@ try{
     $claim3=snmp_interface_claim($pdo,101,$clock3,$on,$window);$lease3=$claim3['lease']??[];
     $material3=snmp_interface_materialize_assignment($pdo,101,$bearer,$lease3,$on,$window,$clock3);
     $failed=snmp_if_db_report($material3,$lease3,1000,0,[]);$failed['status']='failed';$failed['failure_code']='timeout';$failed['sys_uptime_ticks']=null;
-    snmp_interface_ingest_report($pdo,101,$failed,$on,$clock3->modify('+1 second'),$window);
+    snmp_interface_ingest_report($pdo,101,$failed,$rulesOn,$clock3->modify('+1 second'),$window);
     $afterFailure=$pdo->query('SELECT counter_discontinuity_ticks,rate_state,in_bps,out_bps FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetch();
     snmp_if_db_t('failed interface report preserves inventory and availability while making retained rates unavailable',
         (int)$pdo->query('SELECT COUNT(*) FROM network_interfaces')->fetchColumn()===2
         &&(int)$afterFailure['counter_discontinuity_ticks']===75000
         &&$afterFailure['rate_state']==='unavailable'&&$afterFailure['in_bps']===null&&$afterFailure['out_bps']===null
-        &&$pdo->query('SELECT device_status FROM network_devices WHERE id=1000')->fetchColumn()==='discovered');
+        &&$pdo->query('SELECT device_status FROM network_devices WHERE id=1000')->fetchColumn()==='discovered'
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_states
+            WHERE condition_state='unknown' AND breach_streak=0 AND last_interface_run_id=".(int)$material3['run_id'])->fetchColumn()===1);
+    $stalePolicyRefused=snmp_if_db_throws(static fn()=>snmp_network_rule_policy_save($pdo,1,11,[
+        'device_id'=>1000,'if_index'=>1,'rule_kind'=>'link_down','direction'=>'any','severity'=>'critical',
+        'threshold_value'=>null,'clear_threshold_value'=>null,'sustain_count'=>2,'clear_count'=>2,
+        'is_enabled'=>true,'notifications_enabled'=>true,
+    ],1,$clock3->modify('+2 seconds')));
+    snmp_if_db_t('policy authoring refuses an older retained interface after a newer failed attempt',
+        $stalePolicyRefused
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_policies WHERE tenant_id=1')->fetchColumn()===1);
     snmp_interface_release($pdo,101,(string)$lease3['lease_token'],(int)$lease3['generation']);
 
     $clock4=$clock3->modify('+902 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock4->format('Y-m-d H:i:s')]);
     $claim4=snmp_interface_claim($pdo,101,$clock4,$on,$window);$lease4=$claim4['lease']??[];
     $material4=snmp_interface_materialize_assignment($pdo,101,$bearer,$lease4,$on,$window,$clock4);
-    $resetReport=snmp_if_db_report($material4,$lease4,1000,280000,[
-        snmp_if_db_row(1,'20000','21000','001122aabbcc',75001,10,20,30,40),
-    ]);
-    snmp_interface_ingest_report($pdo,101,$resetReport,$on,$clock4->modify('+1 second'),$window);
+    $resetRuleRow=snmp_if_db_row(1,'20000','21000','001122aabbcc',75001,10,20,30,40);
+    $resetRuleRow['oper_status']='down';
+    $resetReport=snmp_if_db_report($material4,$lease4,1000,280000,[$resetRuleRow]);
+    snmp_interface_ingest_report($pdo,101,$resetReport,$rulesOn,$clock4->modify('+1 second'),$window);
     $resetRow=$pdo->query('SELECT counter_discontinuity_ticks,rate_state,in_bps,out_bps FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetch();
     snmp_if_db_t('changed discontinuity evidence resets despite rising uptime and counters without fabricating a rate',
         $resetRow['rate_state']==='reset'&&(int)$resetRow['counter_discontinuity_ticks']===75001
         &&$resetRow['in_bps']===null&&$resetRow['out_bps']===null
         &&$pdo->query("SELECT reliability_state FROM network_interface_metric_samples
             WHERE interface_run_id=".(int)$material4['run_id']." AND if_index=1")->fetchColumn()==='reset');
+    snmp_if_db_t('valid evidence after a failed attempt restarts rather than carries the breach streak',
+        (int)$pdo->query("SELECT COUNT(*) FROM network_rule_states
+            WHERE condition_state='breach' AND breach_streak=1 AND last_interface_run_id=".(int)$material4['run_id'])->fetchColumn()===1);
     snmp_interface_release($pdo,101,(string)$lease4['lease_token'],(int)$lease4['generation']);
 
     $clock5=$clock4->modify('+902 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock5->format('Y-m-d H:i:s')]);
     $claim5=snmp_interface_claim($pdo,101,$clock5,$on,$window);$lease5=$claim5['lease']??[];
     $material5=snmp_interface_materialize_assignment($pdo,101,$bearer,$lease5,$on,$window,$clock5);
+    $downUnavailable=snmp_if_db_row(1,null,'22000','001122aabbcc',75001);
+    $downUnavailable['oper_status']='down';
     $unavailableReport=snmp_if_db_report($material5,$lease5,1000,370000,[
-        snmp_if_db_row(1,null,'22000','001122aabbcc',75001),
-        snmp_if_db_row(2,'7000','8000','001122aabbdd',null),
+        $downUnavailable,snmp_if_db_row(2,'7000','8000','001122aabbdd',null),
     ]);
-    snmp_interface_ingest_report($pdo,101,$unavailableReport,$on,$clock5->modify('+1 second'),$window);
+    $ruleRowsBefore=$pdo->query('SELECT if_index,last_interface_run_id,rate_state FROM network_interfaces
+        WHERE device_id=1000 ORDER BY if_index')->fetchAll();
+    $ruleSamplesBefore=(int)$pdo->query('SELECT COUNT(*) FROM network_interface_metric_samples')->fetchColumn();
+    $pdo->exec("CREATE TRIGGER fail_network_rule_delivery BEFORE INSERT ON network_rule_deliveries
+        FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='forced network rule outbox failure'");
+    $ruleRolledBack=snmp_if_db_throws(static fn()=>snmp_interface_ingest_report(
+        $pdo,101,$unavailableReport,$rulesOn,$clock5->modify('+1 second'),$window
+    ));
+    $pdo->exec('DROP TRIGGER fail_network_rule_delivery');
+    $ruleRowsAfter=$pdo->query('SELECT if_index,last_interface_run_id,rate_state FROM network_interfaces
+        WHERE device_id=1000 ORDER BY if_index')->fetchAll();
+    snmp_if_db_t('rule outbox failure rolls back the full interface snapshot, state, incident and run edge',
+        $ruleRolledBack&&$ruleRowsAfter===$ruleRowsBefore
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_metric_samples')->fetchColumn()===$ruleSamplesBefore
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_alerts')->fetchColumn()===0
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_states
+            WHERE breach_streak=1 AND last_interface_run_id=".(int)$material4['run_id'])->fetchColumn()===1
+        &&$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$material5['run_id'])->fetchColumn()==='running');
+    snmp_interface_ingest_report($pdo,101,$unavailableReport,$rulesOn,$clock5->modify('+1 second'),$window);
     $unavailableRows=$pdo->query('SELECT if_index,counter_discontinuity_ticks,rate_state,in_bps,out_bps
         FROM network_interfaces WHERE device_id=1000 ORDER BY if_index')->fetchAll();
     $unavailableMetrics=$pdo->query("SELECT if_index,reliability_state,in_errors_per_sec
@@ -345,9 +400,77 @@ try{
         &&$unavailableMetrics[0]['reliability_state']==='unavailable'
         &&$unavailableMetrics[0]['in_errors_per_sec']===null
         &&$unavailableMetrics[1]['reliability_state']==='unavailable');
+    $ruleAlertId=(int)$pdo->query('SELECT id FROM network_rule_alerts WHERE tenant_id=1')->fetchColumn();
+    $ruleReplay=snmp_interface_ingest_report($pdo,101,$unavailableReport,$rulesOn,$clock5->modify('+2 seconds'),$window);
+    snmp_if_db_t('retry opens exactly one incident at the configured sustain edge and terminal replay is inert',
+        $ruleAlertId>0&&$ruleReplay['status']==='already_reported'
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_alerts
+            WHERE id=$ruleAlertId AND status='open' AND opened_interface_run_id=".(int)$material5['run_id'])->fetchColumn()===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_states
+            WHERE breach_streak=2 AND last_interface_run_id=".(int)$material5['run_id'])->fetchColumn()===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_deliveries
+            WHERE network_rule_alert_id=$ruleAlertId AND event='open' AND status='pending'")->fetchColumn()===1);
+    $ruleForeignAck=snmp_network_rule_alert_ack($ruleAlertId,2,$clock5->modify('+2 seconds'));
+    $ruleOwnAck=snmp_network_rule_alert_ack($ruleAlertId,1,$clock5->modify('+2 seconds'));
+    snmp_if_db_t('interface incident acknowledgement is active-tenant and actor scoped',
+        !$ruleForeignAck&&$ruleOwnAck
+        &&$pdo->query("SELECT status FROM network_rule_alerts WHERE id=$ruleAlertId")->fetchColumn()==='acked');
     snmp_interface_release($pdo,101,(string)$lease5['lease_token'],(int)$lease5['generation']);
 
-    $clock6=$clock5->modify('+902 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock6->format('Y-m-d H:i:s')]);
+    $ruleEvidenceRun=static function(
+        int$generation,string$operStatus,bool$allowOpen,DateTimeImmutable$at
+    )use($pdo):array{
+        $stamp=$at->format('Y-m-d H:i:s');
+        if(!$pdo->beginTransaction())throw new RuntimeException('rule clear fixture transaction failed');
+        try{
+            $insert=$pdo->prepare("INSERT INTO network_interface_runs
+                (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,scheduled_at,started_at)
+                VALUES(1,100,1000,101,?,?,?)");
+            $insert->execute([$generation,$stamp,$stamp]);$runId=(int)$pdo->lastInsertId();
+            $up=$pdo->prepare("UPDATE network_interfaces SET last_interface_run_id=?,oper_status=?,
+                    is_present=1,missing_since=NULL,counter_observed_at=?,last_seen_at=?,updated_at=?
+                WHERE tenant_id=1 AND device_id=1000 AND if_index=1");
+            $up->execute([$runId,$operStatus,$stamp,$stamp,$stamp]);
+            $result=snmp_network_rules_evaluate_device($pdo,1,1000,$runId,$stamp,$allowOpen);
+            $finish=$pdo->prepare("UPDATE network_interface_runs SET run_status='completed',interface_count=1,
+                    sys_uptime_ticks=400000,report_hash=?,observed_at=?,finished_at=? WHERE id=?");
+            $finish->execute([hash('sha256','clear-'.$generation),$stamp,$stamp,$runId]);
+            if(!$pdo->commit())throw new RuntimeException('rule clear fixture commit failed');
+            return['id'=>$runId,'result'=>$result];
+        }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+    };
+    $clearOne=$ruleEvidenceRun(7001,'up',true,$clock5->modify('+3 seconds'));
+    $afterClearOne=$pdo->query("SELECT status,observed_value FROM network_rule_alerts WHERE id=$ruleAlertId")->fetch();
+    $clearTwo=$ruleEvidenceRun(7002,'up',true,$clock5->modify('+4 seconds'));
+    snmp_if_db_t('two consecutive valid up snapshots update then auto-resolve the acknowledged incident',
+        ($clearOne['result']['updated']??0)===1&&$afterClearOne['status']==='acked'
+        &&(string)$afterClearOne['observed_value']==='0.000000'
+        &&($clearTwo['result']['resolved']??0)===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_alerts
+            WHERE id=$ruleAlertId AND status='resolved' AND resolution_reason='recovered'
+              AND resolved_at=last_observed_at AND resolved_at>=acked_at")->fetchColumn()===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_deliveries
+            WHERE network_rule_alert_id=$ruleAlertId AND event='resolve' AND status='pending'")->fetchColumn()===1);
+
+    $gateDownOne=$ruleEvidenceRun(7003,'down',true,$clock5->modify('+5 seconds'));
+    $gateDownTwo=$ruleEvidenceRun(7004,'down',true,$clock5->modify('+6 seconds'));
+    $gateAlertId=(int)$pdo->query("SELECT id FROM network_rule_alerts
+        WHERE tenant_id=1 AND status='open' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    $gateClearOne=$ruleEvidenceRun(7005,'up',false,$clock5->modify('+7 seconds'));
+    $gateClearTwo=$ruleEvidenceRun(7006,'up',false,$clock5->modify('+8 seconds'));
+    snmp_if_db_t('gate-off blocks new opens but valid clear evidence still resolves and suppresses stale delivery',
+        ($gateDownOne['result']['opened']??0)===0
+        &&($gateDownTwo['result']['opened']??0)===1&&$gateAlertId>$ruleAlertId
+        &&($gateClearOne['result']['updated']??0)===1
+        &&($gateClearTwo['result']['resolved']??0)===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_alerts
+            WHERE id=$gateAlertId AND status='resolved' AND resolution_reason='recovered'")->fetchColumn()===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_deliveries
+            WHERE network_rule_alert_id=$gateAlertId AND status='pending'")->fetchColumn()===0
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_deliveries
+            WHERE network_rule_alert_id=$gateAlertId AND event='resolve' AND status='skipped'")->fetchColumn()===1);
+
+    $clock6=$clock5->modify('+910 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock6->format('Y-m-d H:i:s')]);
     $claim6=snmp_interface_claim($pdo,101,$clock6,$on,$window);$lease6=$claim6['lease']??[];
     $material6=snmp_interface_materialize_assignment($pdo,101,$bearer,$lease6,$on,$window,$clock6);
     $beforeRollback=$pdo->query('SELECT if_index,last_interface_run_id,counter_discontinuity_ticks
@@ -449,7 +572,12 @@ try{
         &&$retiredRun['run_status']==='cancelled'&&$retiredRun['finished_at']>=$retiredRun['started_at']
         &&$pdo->query('SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=100')->fetchColumn()===null
         &&(int)$pdo->query("SELECT counter_discontinuity_ticks FROM network_interfaces WHERE device_id=1000 AND if_index=1")->fetchColumn()===75001
-        &&(int)$retainedRates['rows_retained']===2&&(int)$retainedRates['unavailable_rows']===2&&$retiredReplayRefused);
+        &&(int)$retainedRates['rows_retained']===2&&(int)$retainedRates['unavailable_rows']===2&&$retiredReplayRefused
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_policies
+            WHERE tenant_id=1 AND device_id=1000 AND is_enabled=0 AND notifications_enabled=0")->fetchColumn()===1
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_deliveries d
+            JOIN network_rule_alerts a ON a.tenant_id=d.tenant_id AND a.id=d.network_rule_alert_id
+            WHERE a.device_id=1000 AND d.status='pending'")->fetchColumn()===0);
 
     $pdo->exec("UPDATE network_interface_runs SET scheduled_at='2020-01-02 00:00:00',
         started_at='2020-01-02 00:00:00',observed_at='2020-01-02 00:00:01',finished_at='2020-01-02 00:00:01'
@@ -463,10 +591,13 @@ try{
     $retainedCounterSources=array_map('intval',$pdo->query(
         'SELECT DISTINCT last_interface_run_id FROM network_interfaces WHERE tenant_id=1 AND device_id=1000'
     )->fetchAll(PDO::FETCH_COLUMN));
+    sort($retainedCounterSources);$expectedCounterSources=[(int)$material5['run_id'],(int)$gateClearTwo['id']];
+    sort($expectedCounterSources);
     snmp_if_db_t('interface retention progresses with no health samples or rollup cursor and preserves counter sources/latest run',
         $pruned===1&&!snmp_interface_retention_backlog($pdo,1,'2021-01-01 00:00:00')
-        &&$retainedCounterSources===[(int)$material5['run_id']]
-        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_runs WHERE id IN ('.(int)$material5['run_id'].','.(int)$material2['run_id'].','.(int)$material10['run_id'].')')->fetchColumn()===3);
+        &&$retainedCounterSources===$expectedCounterSources
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_runs WHERE id IN ('.(int)$material5['run_id'].','.
+            (int)$clearTwo['id'].','.(int)$material2['run_id'].','.(int)$material10['run_id'].')')->fetchColumn()===4);
 
     $snapshot=snmp_interface_client_snapshot($pdo,1,11);
     snmp_if_db_t('client snapshot remains tenant-scoped and does not label retained rates current after retirement',
@@ -483,6 +614,10 @@ try{
     $pdo->exec("INSERT INTO network_devices
         (id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name,device_status)
         VALUES(1001,1,11,111,100,'".str_repeat('c',64)."','provisional_ip','switch-two','discovered')");
+    $pdo->exec('DROP TABLE network_rule_deliveries');
+    $pdo->exec('DROP TABLE network_rule_alerts');
+    $pdo->exec('DROP TABLE network_rule_states');
+    $pdo->exec('DROP TABLE network_rule_policies');
     $pdo->exec('DROP TABLE network_interfaces');
     $partialRetirementRefused=snmp_if_db_throws(static fn()=>snmp_network_device_retire(
         $pdo,1,11,1001,new DateTimeImmutable('2026-08-14 23:00:00',new DateTimeZone('UTC'))

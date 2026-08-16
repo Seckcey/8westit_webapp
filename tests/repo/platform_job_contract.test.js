@@ -23,6 +23,9 @@ const RENDER = readN('portal/lib/render.php');
 const REMOTE = readN('portal/public/remote.php');
 const STATUS = readN('portal/public/status.php');
 const WORK_QUEUE = readN('portal/lib/work_queue.php');
+const WORK_QUEUE_PAGE = readN('portal/public/work_queue.php');
+const INDEX = readN('portal/public/index.php');
+const CLIENT = readN('portal/public/client.php');
 const RT = readN('realtime/backend/src/dispatch.js');
 
 test('the closed contract covers every current jobs enum type and never defaults to Windows', () => {
@@ -99,8 +102,8 @@ test('requeue locks tenant first and either returns to poll or expires and close
 });
 
 test('enrollment and heartbeat cannot retain a prior installation execution surface accidentally', () => {
-  assert.match(ENROLL, /agent_version=\?, capabilities_json=NULL, client_id=COALESCE/,
-    're-attachment must clear the prior binary capability set');
+  assert.match(ENROLL, /agent_version=\?, capabilities_json=NULL, rustdesk_status_json=NULL,\s*client_id=COALESCE/,
+    're-attachment must clear the prior binary capability set and remote-readiness generation');
   assert.match(HEARTBEAT, /isset\(\$in\['capabilities'\]\) && is_array\(\$in\['capabilities'\]\)/);
   assert.match(HEARTBEAT, /json_encode\(array_values\(\$capSet\)/,
     'an explicit empty list must encode to [] rather than mean absent');
@@ -110,46 +113,82 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
     'an absent capabilities key must preserve storage for legacy agents');
 });
 
-test('macOS keeps Remote In while Linux/unknown lose it and every non-Windows job surface', () => {
+test('macOS Remote In is readiness-gated while Linux keeps only explicit revocation and no job surface', () => {
   assert.match(AGENT, /\$agentPlatform = mp_agent_platform\(\$agent\);/);
   assert.match(AGENT, /if \(\$isRestrictedPlatform\) \$WS_TAB_ALLOW = \['overview', 'timeline'\];/);
-  assert.match(AGENT, /if \(\$isRestrictedPlatform && !in_array\(\$action, \['update_agent', 'reset_token', 'archive'\], true\)\)/,
-    'restricted POSTs retain only metadata, credential reset, and archive');
+  assert.match(AGENT, /\$restrictedActions = \['update_agent', 'archive'\];/,
+    'restricted POSTs start with only platform-neutral metadata and archive');
+  assert.match(AGENT, /if \(\$agentPlatform === 'linux'\) \$restrictedActions\[\] = 'reset_token';/,
+    'only Linux adds its durable local-block token revocation action');
   assert.match(AGENT, /\$canWake = mp_agent_job_decision\(\$agent, 'wol_send'\)\['ok'\];/,
     'Wake presentation must use the same job contract');
-  assert.match(AGENT, /if \(\$hasRemoteSurface && \$online && \$agent\['rustdesk_id'\]\)/,
-    'the existing Mac Remote In session link must not regress');
+  assert.match(AGENT, /\$remoteDecision = mp_remote_access_decision\(\$agent, \$remoteReceipt, \$online\)/,
+    'the device page must use central readiness plus the latest receipt');
+  assert.match(AGENT, /if \(!empty\(\$remoteDecision\['launch_allowed'\]\)\)/,
+    'the device-page Remote In link must render only from the central launch verdict');
   assert.match(AGENT, /if \(\$isWindows && \$isAdmin && \$agent\['rustdesk_id'\]/,
     'job-backed RustDesk repair controls remain Windows-only');
   assert.match(AGENT, /\$isWindows \? \$patch : null/);
   assert.match(AGENT, /\$isWindows \? array_map\('mp_event_from_job', \$jobRows\) : \[\]/,
     'restricted summaries must not link to hidden Software or Console tabs');
   assert.match(AGENT, /<summary>Reset agent token<\/summary>/,
-    'credential reset remains available for every enrolled platform');
-  assert.doesNotMatch(AGENT, /<\?php if \(\$isWindows\): \?>\s*<details>\s*<summary>Reset agent token<\/summary>/,
-    'credential reset must not silently regress to a Windows-only presentation');
+    'credential reset remains available for supported Windows and Linux recovery flows');
+  assert.match(AGENT, /if \(\$agentPlatform === 'windows' \|\| \$agentPlatform === 'linux'\):/,
+    'Mac and unknown platforms must not render the token reset control');
 
   assert.ok(WORKSPACE.includes("$windowsSurface = !empty($ctx['windowsSurface']);"));
   assert.doesNotMatch(WORKSPACE, /\$isMac|\['isMac'\]/,
     'workspace presentation must use the same closed Windows-surface flag');
   assert.match(WORKSPACE, /if \(\$windowsSurface\): \/\/ Windows-only panels/);
 
-  assert.match(RENDER, /in_array\(mp_agent_platform\(\$agent\), \['windows', 'macos'\], true\)/,
-    'shared dashboard/client/work-queue actions must preserve Mac Remote In but hide restricted rows');
-  assert.match(REMOTE, /\$remotePlatform = mp_agent_platform\(\$agent\);[\s\S]*if \(!in_array\(\$remotePlatform, \['windows', 'macos'\], true\)\)/,
-    'direct remote.php access must refuse Linux, unknown, and ambiguous rows before credentials');
-  assert.match(REMOTE, /if \(\$remotePlatform === 'windows'\):[\s\S]*Repair remote-access credentials[\s\S]*complete\s+RustDesk setup locally on the Mac/,
-    'Mac failures must not recommend the Windows-only credential-repair job');
-  assert.match(STATUS, /'can_remote'=> in_array\(mp_agent_platform\(\$r\), \['windows', 'macos'\], true\)/,
-    'live dashboard repaint must use the same remote-surface decision');
+  assert.match(RENDER, /mp_remote_access_decision\(\$agent, \$receipt, \$online\)/,
+    'shared dashboard/client/work-queue actions must use the central remote decision');
+  assert.match(RENDER, /if \(!empty\(\$remote\['launch_allowed'\]\)\)/,
+    'the shared action renderer must never infer launchability from platform + ID');
+  assert.match(REMOTE, /tenant_prepare\([\s\S]*FROM agents a JOIN clients c[\s\S]*a\.is_archived = 0[\s\S]*a\.tenant_id = \?/,
+    'direct remote.php access must resolve a current tenant-owned non-archived row');
+  assert.match(REMOTE, /mp_remote_access_decision\(\$agent, \$receipt, agent_is_online\(\$agent\)\)/,
+    'direct remote.php POST and GET paths must recompute central readiness');
+  assert.match(STATUS, /'can_remote'=> !empty\(\$remote\['launch_allowed'\]\)/,
+    'live dashboard repaint must expose only the central launch verdict');
   assert.match(WORK_QUEUE, /a\.hostname, a\.display_name, a\.os_name, a\.rustdesk_id/,
     'work-queue rows must carry the platform field used by the shared action renderer');
+  for (const [name, source] of [['dashboard', INDEX], ['client dashboard', CLIENT], ['work queue', WORK_QUEUE_PAGE]]) {
+    assert.match(source, /mp_remote_latest_receipts\(/, `${name} must batch-load tenant-scoped verification receipts`);
+    assert.match(source, /_remote_receipt/, `${name} must attach the receipt consumed by the shared renderer`);
+  }
 });
 
-test('this first safety slice does not modify agents, migrations, or SNMP implementation', () => {
+test('the historical foundation guard becomes an exact Mac M1 allowlist without opening Windows, DB, or SNMP scope', () => {
   const changed = changedFiles();
   if (changed === null || !changed.includes('tests/repo/platform_job_contract.test.js')) return;
-  const forbidden = changed.filter((file) => file.startsWith('agent/') || file.startsWith('agent-mac/')
+  const m1Marker = changed.includes('tests/repo/macos_remote_m1.test.js');
+  const allowedMacM1 = new Set([
+    'agent-mac/README.md',
+    'agent-mac/agent_test.go',
+    'agent-mac/build.sh',
+    'agent-mac/com.8westit.agent.plist',
+    'agent-mac/config.go',
+    'agent-mac/go.mod',
+    'agent-mac/install.sh',
+    'agent-mac/instance_lock.go',
+    'agent-mac/instance_lock_darwin.go',
+    'agent-mac/instance_lock_other.go',
+    'agent-mac/main.go',
+    'agent-mac/portal.go',
+    'agent-mac/remote_readiness.go',
+    'agent-mac/rustdesk.go',
+    'agent-mac/rustdesk_runtime_test.go',
+    'agent-mac/safeio.go',
+    'agent-mac/safeio_darwin.go',
+    'agent-mac/safeio_other.go',
+    'agent-mac/uninstall.sh',
+  ]);
+  const forbidden = changed.filter((file) => file.startsWith('agent/')
+    || (file.startsWith('agent-mac/') && (!m1Marker || !allowedMacM1.has(file)))
     || file.startsWith('portal/db/') || /(^|\/)snmp/i.test(file));
-  assert.deepStrictEqual(forbidden, [], 'foundation PR must stay portal/realtime-only:\n  ' + forbidden.join('\n  '));
+  assert.deepStrictEqual(forbidden, [], m1Marker
+    ? 'Mac M1 must stay inside its exact agent allowlist and avoid Windows, schema, and SNMP implementation:\n  '
+        + forbidden.join('\n  ')
+    : 'foundation PR must stay portal/realtime-only:\n  ' + forbidden.join('\n  '));
 });

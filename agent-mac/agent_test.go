@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUUIDShapeMatchesPortalContract(t *testing.T) {
@@ -43,9 +47,9 @@ func TestEnrollBody(t *testing.T) {
 }
 
 func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
-	// Slice 7.2: the RustDesk fields ride the heartbeat with Windows semantics — pass is "" unless
-	// verified (the server keeps prior values on ""), and public_ip is never sent (server derives it).
-	rd := rdReport{ID: "123456789", Pass: "", Version: "1.4.8",
+	// Legacy RustDesk fields ride the heartbeat while the nested readiness report is independent;
+	// public_ip is never sent because the server derives it.
+	rd := rdReport{ID: "123456789", Version: "1.4.8",
 		Status: map[string]any{"installed": true}}
 	b := heartbeatBody("alice", "192.168.1.5", "0.2.0", rd)
 	if b["rustdesk_id"] != "123456789" || b["rustdesk_pass"] != "" || b["rustdesk_version"] != "1.4.8" {
@@ -57,10 +61,10 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 	if _, ok := b["public_ip"]; ok {
 		t.Fatalf("public_ip must never be sent (%+v)", b)
 	}
-	// Phase 6 R3: the heartbeat advertises exactly what this build can do — presence + inventory.
+	// The heartbeat advertises exactly what this build can do, including guarded Mac Remote In.
 	// Jobs/metrics/self-update stay absent until they ship; the planned 6.1 sensor must never appear.
 	caps, ok := b["capabilities"].([]string)
-	if !ok || len(caps) != 2 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" {
+	if !ok || len(caps) != 3 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" || caps[2] != "macos_rustdesk_remote_in" {
 		t.Fatalf("capabilities wrong: %+v", b["capabilities"])
 	}
 	for _, c := range caps {
@@ -72,6 +76,224 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 	b2 := heartbeatBody("alice", "10.0.0.2", "0.2.0", rdReport{})
 	if _, ok := b2["rustdesk_status"]; ok {
 		t.Fatalf("empty status must omit rustdesk_status (%+v)", b2)
+	}
+}
+
+func TestRetireLegacyRustDeskCredential(t *testing.T) {
+	st := state{Token: "keep-token", RustDeskPass: "retired-plaintext"}
+	migrated, changed := retireLegacyRustDeskCredential(st)
+	if !changed || migrated.RustDeskPass != "" || migrated.Token != st.Token {
+		t.Fatalf("legacy credential migration wrong: %+v changed=%v", migrated, changed)
+	}
+	if _, changed := retireLegacyRustDeskCredential(migrated); changed {
+		t.Fatal("credential migration must be idempotent")
+	}
+}
+
+func completeRemoteFacts() remoteProbeFacts {
+	return remoteProbeFacts{
+		Token: "agent-token", InstalledKnown: true, Installed: true, Architecture: "arm64",
+		Version: rustDeskVersionPinned, BundleID: rustDeskBundleIDPinned, TeamID: rustDeskTeamIDPinned,
+		ArtifactDigest: "private-artifact-fingerprint", SignatureKnown: true, SignatureValid: true,
+		GatekeeperKnown: true, GatekeeperOK: true, MachineServiceKnown: true, MachineServiceUp: true,
+		ConsoleKnown: true, ConsoleUser: "alice", ConsoleUID: 501, SessionServerKnown: true,
+		SessionServerUp: true, RelayConfigKnown: true, RelayConfigExists: true,
+		ActualRendezvous: "relay.private.example:21116", ActualCustomRendezvous: "relay.private.example",
+		ActualRelay:    "relay.private.example",
+		ActualNatType:  "1",
+		ActualRelayKey: "private-relay-key", ExpectedRelayHost: "relay.private.example",
+		ExpectedRelayKey: "private-relay-key", CredentialKnown: true,
+		EncryptedCredential: "private-encrypted-credential", CredentialSalt: "private-credential-salt",
+		DeviceIDKnown: true, DeviceID: "123456789",
+		RendezvousKnown: true, RendezvousUp: true, RelayKnown: true, RelayUp: true,
+	}
+}
+
+func TestFoldRemoteFactsUsesOnlyBoundedStates(t *testing.T) {
+	rep := foldRemoteFacts(completeRemoteFacts(), time.Date(2026, 8, 14, 20, 0, 0, 0, time.UTC))
+	if rep.Schema != remoteSchema || rep.Provider != "rustdesk" || rep.ObservedAt != "2026-08-14T20:00:00Z" {
+		t.Fatalf("report envelope wrong: %+v", rep)
+	}
+	if rep.Artifact.Installed != "present" || rep.Artifact.Version != "match" ||
+		rep.Artifact.BundleID != "match" || rep.Artifact.TeamID != "match" ||
+		rep.Artifact.Signature != "valid" || rep.Artifact.Gatekeeper != "accepted" {
+		t.Fatalf("artifact fold wrong: %+v", rep.Artifact)
+	}
+	if rep.Runtime.MachineService != "running" || rep.Runtime.SessionKind != "console_user" ||
+		rep.Runtime.SessionServer != "running" || rep.Configuration.Relay != "match" ||
+		rep.Configuration.StopService != "clear" || rep.Configuration.Credential != "configured_unbound" ||
+		rep.Identity.DeviceID != "present" || rep.Network.Rendezvous != "reachable" || rep.Network.Relay != "reachable" {
+		t.Fatalf("readiness fold wrong: %+v", rep)
+	}
+	if len(rep.Generation) != 32 || strings.ToLower(rep.Generation) != rep.Generation {
+		t.Fatalf("generation must be 32 lowercase hex: %q", rep.Generation)
+	}
+	if len(rep.Identity.DeviceIDBinding) != 64 || rep.Identity.DeviceIDBinding != deviceIDBinding("123456789") {
+		t.Fatalf("device ID binding wrong: %q", rep.Identity.DeviceIDBinding)
+	}
+}
+
+func TestRustDeskReviewedArtifactIdentityPinsExactCase(t *testing.T) {
+	if rustDeskVersionPinned != "1.4.8" || rustDeskBundleIDPinned != "com.carriez.rustdesk" ||
+		rustDeskTeamIDPinned != "HZF9JMC8YN" {
+		t.Fatalf("reviewed artifact identity pins drifted: version=%q bundle=%q team=%q",
+			rustDeskVersionPinned, rustDeskBundleIDPinned, rustDeskTeamIDPinned)
+	}
+}
+
+func TestRemoteGenerationStableAndBindsDeterminants(t *testing.T) {
+	base := completeRemoteFacts()
+	want := remoteGeneration(base)
+	if got := remoteGeneration(base); got != want {
+		t.Fatalf("same inputs changed generation: %q != %q", got, want)
+	}
+	cases := map[string]func(*remoteProbeFacts){
+		"token":      func(f *remoteProbeFacts) { f.Token += "-next" },
+		"artifact":   func(f *remoteProbeFacts) { f.ArtifactDigest += "-next" },
+		"version":    func(f *remoteProbeFacts) { f.Version = "different" },
+		"bundle":     func(f *remoteProbeFacts) { f.BundleID = "different" },
+		"team":       func(f *remoteProbeFacts) { f.TeamID = "different" },
+		"relay":      func(f *remoteProbeFacts) { f.ActualRelay = "different" },
+		"stop":       func(f *remoteProbeFacts) { f.StopService = "Y" },
+		"device_id":  func(f *remoteProbeFacts) { f.DeviceID = "987654321" },
+		"credential": func(f *remoteProbeFacts) { f.EncryptedCredential += "-next" },
+		"salt":       func(f *remoteProbeFacts) { f.CredentialSalt += "-next" },
+	}
+	for name, change := range cases {
+		changed := base
+		change(&changed)
+		if got := remoteGeneration(changed); got == want {
+			t.Fatalf("%s did not change generation", name)
+		}
+	}
+}
+
+func TestRemoteReportNeverSerializesPrivateProbeValues(t *testing.T) {
+	facts := completeRemoteFacts()
+	rep := foldRemoteFacts(facts, time.Now())
+	b, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serialized := string(b)
+	for _, secret := range []string{
+		facts.Token, facts.ArtifactDigest, facts.ConsoleUser, facts.DeviceID, facts.ActualRendezvous, facts.ActualCustomRendezvous,
+		facts.ActualRelay, facts.ActualRelayKey, facts.ExpectedRelayHost, facts.ExpectedRelayKey,
+		facts.EncryptedCredential, facts.CredentialSalt, rustDeskApp, rustDeskBin,
+	} {
+		if secret != "" && strings.Contains(serialized, secret) {
+			t.Fatalf("private probe value serialized: %q in %s", secret, serialized)
+		}
+	}
+	if len(b) > 2048 {
+		t.Fatalf("remote report exceeds bounded heartbeat budget: %d bytes", len(b))
+	}
+}
+
+func TestHeartbeatIDAndReadinessUseSameProbeObservation(t *testing.T) {
+	remote := foldRemoteFacts(completeRemoteFacts(), time.Now())
+	got := reportWithRemote(rdReport{ID: "stale-legacy-id", Status: map[string]any{"installed": true}}, &remote)
+	if got.ID != "123456789" {
+		t.Fatalf("heartbeat retained stale ID instead of probe observation: %q", got.ID)
+	}
+	noUserFacts := completeRemoteFacts()
+	noUserFacts.ConsoleUser = ""
+	noUserFacts.ConsoleUID = -1
+	blocked := foldRemoteFacts(noUserFacts, time.Now())
+	got = reportWithRemote(rdReport{ID: "stale-legacy-id"}, &blocked)
+	if got.ID != "" || blocked.Identity.DeviceIDBinding != "" {
+		t.Fatalf("no-console report must clear request ID and binding: id=%q binding=%q", got.ID, blocked.Identity.DeviceIDBinding)
+	}
+}
+
+func TestRemoteIDCommandNeverTargetsRootOrLoginWindow(t *testing.T) {
+	for _, user := range []string{"", "root", "loginwindow"} {
+		console := rdConsoleContext{User: user, UID: 501, GID: 20, Home: "/Users/alice"}
+		if command, ok := remoteIDCommand(console, true); ok || command.Name != "" || command.Args != nil {
+			t.Fatalf("identity command exists for non-serving context %q: %+v", user, command)
+		}
+	}
+	console := rdConsoleContext{User: "alice", UID: 501, GID: 20, Home: "/Users/alice"}
+	if command, ok := remoteIDCommand(console, false); ok || command.Name != "" {
+		t.Fatalf("untrusted artifact received identity command: %+v", command)
+	}
+	command, ok := remoteIDCommand(console, true)
+	if !ok || command.Name != rustDeskBin || strings.Join(command.Args, " ") != "--get-id" {
+		t.Fatalf("console-user identity command wrong: %+v %v", command, ok)
+	}
+}
+
+func TestRustDeskProvisioningSourceHasNoPasswordArgument(t *testing.T) {
+	forbidden := "--" + "password"
+	for _, path := range []string{"rustdesk.go", "remote_readiness.go", "main.go", "portal.go"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), forbidden) {
+			t.Fatalf("RustDesk plaintext password argument path exists in %s", path)
+		}
+	}
+}
+
+func TestRemoteProbeCacheSnapshotDoesNotWaitForProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cache := &remoteProbeCache{}
+	started := make(chan struct{})
+	blocked := make(chan struct{})
+	go cache.run(ctx, time.Hour, func(ctx context.Context, in remoteProbeInput) remoteEndpointReport {
+		close(started)
+		select {
+		case <-ctx.Done():
+		case <-blocked:
+		}
+		return foldRemoteFacts(remoteProbeFacts{Token: in.Token}, time.Now())
+	})
+	<-started
+	done := make(chan *remoteEndpointReport, 1)
+	go func() { done <- cache.snapshot() }()
+	select {
+	case <-done:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("heartbeat snapshot blocked behind active probe")
+	}
+	close(blocked)
+}
+
+func TestRemoteProbeCacheClearsReportWhenGenerationInputsRotate(t *testing.T) {
+	cache := &remoteProbeCache{}
+	initial := remoteProbeInput{Token: "token-a", RelayHost: "relay-a", RelayKey: "key-a"}
+	cache.updateInput(initial)
+	cache.publish(foldRemoteFacts(completeRemoteFacts(), time.Now()))
+	if cache.snapshot() == nil {
+		t.Fatal("published report missing")
+	}
+	cache.updateInput(initial)
+	if cache.snapshot() == nil {
+		t.Fatal("unchanged inputs should retain current report")
+	}
+	for name, changed := range map[string]remoteProbeInput{
+		"token": {Token: "token-b", RelayHost: "relay-a", RelayKey: "key-a"},
+		"host":  {Token: "token-b", RelayHost: "relay-b", RelayKey: "key-a"},
+		"key":   {Token: "token-b", RelayHost: "relay-b", RelayKey: "key-b"},
+	} {
+		cache.publish(foldRemoteFacts(completeRemoteFacts(), time.Now()))
+		cache.updateInput(changed)
+		if cache.snapshot() != nil {
+			t.Fatalf("%s rotation retained stale report", name)
+		}
+	}
+}
+
+func TestRemoteProbeCacheRejectsLateResultForSupersededInput(t *testing.T) {
+	cache := &remoteProbeCache{}
+	oldInput := remoteProbeInput{Token: "old", RelayHost: "relay-a", RelayKey: "key-a"}
+	cache.updateInput(oldInput)
+	cache.updateInput(remoteProbeInput{Token: "new", RelayHost: "relay-b", RelayKey: "key-b"})
+	cache.publishForInput(oldInput, foldRemoteFacts(completeRemoteFacts(), time.Now()))
+	if cache.snapshot() != nil {
+		t.Fatal("late probe for superseded inputs republished stale readiness")
 	}
 }
 
@@ -96,8 +318,8 @@ func TestRdTomlContent(t *testing.T) {
 			t.Fatalf("toml missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(rdTomlContent("h", ""), "key =") {
-		t.Fatal("empty relay key must omit the key line")
+	if !strings.Contains(rdTomlContent("h", ""), "key = ''") {
+		t.Fatal("an explicit relay-key clear must be persisted")
 	}
 }
 
@@ -112,64 +334,6 @@ func TestRdParseTomlValue(t *testing.T) {
 	// "pass" must not match "password"'s prefix rule in reverse: an unrelated key is not found.
 	if v := rdParseTomlValue("passwordx = 'a'", "password"); v != "" {
 		t.Fatalf("prefix collision: %q", v)
-	}
-}
-
-func TestRdNewPassword(t *testing.T) {
-	pw, err := rdNewPassword()
-	if err != nil || len(pw) != 16 {
-		t.Fatalf("pw=%q err=%v", pw, err)
-	}
-	for _, c := range pw {
-		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-			t.Fatalf("unsafe character %q in password", c)
-		}
-	}
-	pw2, _ := rdNewPassword()
-	if pw == pw2 {
-		t.Fatal("two generated passwords should differ")
-	}
-}
-
-func TestRdProvisionerTargetsConsoleUserContext(t *testing.T) {
-	// The serving RustDesk instance lives in the console user's session; identity ops must target
-	// that context (the root fallback exists only for the login window). Regression test for the
-	// wrong-ID / unapplied-password dogfood bug (2026-07-21).
-	withUser := &rdProvisioner{consoleUser: "frank"}
-	if got := withUser.rdCfgDir(); !strings.Contains(got, "/Library/Preferences/com.carriez.RustDesk") ||
-		strings.HasPrefix(got, "/var/root") {
-		t.Fatalf("console-user cfg dir wrong: %q", got)
-	}
-	noUser := &rdProvisioner{}
-	if got := noUser.rdCfgDir(); got != "/var/root/Library/Preferences/com.carriez.RustDesk" {
-		t.Fatalf("root fallback cfg dir wrong: %q", got)
-	}
-}
-
-func TestRdEvaluateApply(t *testing.T) {
-	// Ported from the Windows EvaluateApplyResult semantics (RustDesk exit code is always 0;
-	// "Done!" is the daemon ack; before/after are tri-state definitive config snapshots).
-	s := func(v string) *string { return &v }
-	cases := []struct {
-		name     string
-		doneSeen bool
-		before   *string
-		after    *string
-		want     bool
-	}{
-		{"ack + verified change", true, s(""), s("ENC1"), true},
-		{"ack, definitively unchanged", true, s("ENC1"), s("ENC1"), false},
-		{"ack, config unreadable", true, nil, nil, true},
-		{"no ack, verified change", false, s("ENC1"), s("ENC2"), true},
-		{"no ack, unchanged", false, s("ENC1"), s("ENC1"), false},
-		{"no ack, before unreadable", false, nil, s("ENC2"), false}, // ENC2 could be the OLD value
-		{"no ack, nothing read", false, nil, nil, false},
-		{"no ack, changed to empty", false, s("ENC1"), s(""), false},
-	}
-	for _, c := range cases {
-		if got, _ := rdEvaluateApply(c.doneSeen, c.before, c.after); got != c.want {
-			t.Fatalf("%s: got %v want %v", c.name, got, c.want)
-		}
 	}
 }
 

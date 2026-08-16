@@ -221,6 +221,7 @@ function jobBlock(code, jobId) {
 
 const CI_GATE_RESULTS = Object.freeze([
   ['repo-guards', 'R_REPO_GUARDS'],
+  ['agent-macos-native', 'R_AGENT_MACOS'],
   ['shellcheck', 'R_SHELLCHECK'],
   ['realtime-backend', 'R_REALTIME'],
   ['php-lint', 'R_PHP_LINT'],
@@ -269,6 +270,9 @@ const SHELLCHECK_SCRIPTS = Object.freeze([
   'agent-linux/scripts/install.sh',
   'agent-linux/scripts/package-deb.sh',
   'agent-linux/scripts/uninstall.sh',
+  'agent-mac/build.sh',
+  'agent-mac/install.sh',
+  'agent-mac/uninstall.sh',
   'tools/deploy/build_migration.sh',
   'tools/deploy/build_release.sh',
   'tools/deploy/confirm_deploy.sh',
@@ -367,13 +371,24 @@ function shellcheckGateViolations(block) {
       !/printf '%s\\n' "\$version_output"/.test(block) ||
       !/"\$installed_version" != "\$shellcheck_version"/.test(block)) add('version-assertion');
 
+  if (!block.includes('rendered_mac_installer="$work_dir/mac-installer-rendered.sh"') ||
+      !block.includes('mp_mac_installer_script(') ||
+      !block.includes('bash -n "$rendered_mac_installer"') ||
+      !/env -u SHELLCHECK_OPTS "\$shellcheck_binary"[\s\S]*?--shell=bash[\s\S]*?"\$rendered_mac_installer"/.test(block)) {
+    add('rendered-mac-installer');
+  }
+
   const scripts = extractShellcheckScripts(block);
   if (!scripts || JSON.stringify(scripts) !== JSON.stringify(SHELLCHECK_SCRIPTS)) add('script-list');
-  if (!/git ls-files -z 'agent-linux\/packaging\/\*' 'agent-linux\/scripts\/\*\.sh' \\\s*'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
+  if (!/git ls-files -z 'agent-linux\/packaging\/\*' 'agent-linux\/scripts\/\*\.sh' \\\s*'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
       !/LC_ALL=C sort -z/.test(block) ||
       !/if \[ "\$\{#tracked_scripts\[@\]\}" -ne "\$\{#expected_scripts\[@\]\}" \]; then/.test(block) ||
       !/"\$\{tracked_scripts\[\$index\]\}" != "\$\{expected_scripts\[\$index\]\}"/.test(block)) {
     add('tracked-list-parity');
+  }
+
+  if (!/for script in "\$\{expected_scripts\[@\]\}"; do[\s\S]*?bash -n "\$script"[\s\S]*?done/.test(block)) {
+    add('script-syntax');
   }
 
   const continuation = String.fromCharCode(92);
@@ -640,6 +655,8 @@ test("the only database service is the tenancy job's digest-pinned, secret-free 
     'the DB job must reference no secret — its throwaway root password is deliberately a public literal');
   assert.match(dbJob, /php\s+portal\/tests\/tenancy_db_test\.php/,
     'the DB job must actually run the two-tenant suite — a service container with no consumer is pure surface');
+  assert.match(dbJob, /php\s+portal\/tests\/remote_readiness_db_test\.php/,
+    'the DB job must execute the Mac Remote In role, tenant, archive, and platform route state machine');
   assert.match(dbJob, /MILEPOST_TEST_DB_ALLOW_DROP:\s*['"]YES['"]/,
     'the destructive scratch-DB suite must receive its explicit drop opt-in');
   assert.match(CODE, /php\s+portal\/tests\/tenancy_pool_preflight_test\.php/,
@@ -694,8 +711,8 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the nine substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-linux', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
+test('the ten substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'agent-macos-native', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-linux', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
 });
@@ -721,6 +738,24 @@ test('the Linux agent job pins Go and proves native/race/cross-package contracts
     'the Linux job is verification only and must not publish or deploy a package');
 });
 
+test('the macOS agent has a fixed native Darwin/CGO race gate', () => {
+  const block = jobBlock(CODE, 'agent-macos-native');
+  assert.ok(block.length > 0, 'the native macOS agent job must be readable');
+  assert.match(block, /runs-on:\s*macos-15/, 'the native agent gate must use the fixed macOS 15 runner');
+  assert.match(block, /uses:\s*actions\/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e/, 'the native agent gate must use the reviewed setup-go pin');
+  assert.match(block, /go-version:\s*'1\.26\.5'/, 'the native agent gate must use the exact reviewed Go patch');
+  assert.match(block, /cache:\s*false/, 'the native agent gate must not use a mutable cross-run Go cache');
+  assert.match(block, /test "\$\(go env GOOS\)" = "darwin"/, 'the native gate must prove it is running on Darwin');
+  assert.match(block, /test "\$\(go env GOARCH\)" = "arm64"/, 'the native gate must prove it is running on Apple Silicon');
+  assert.match(block, /test "\$\(go env CGO_ENABLED\)" = "1"/, 'the native gate must prove the race detector has CGO support');
+  assert.match(block, /test -z "\$\(gofmt -l \.\)"/, 'the native gate must reject unformatted Mac agent source');
+  assert.match(block, /go vet \.\/\.\.\./, 'the native gate must vet the Mac agent on Darwin');
+  assert.match(block, /go test -race -c -o "\$RUNNER_TEMP\/milepost-agent-race\.test" \./, 'the native gate must compile the race suite without privilege');
+  assert.match(block, /sudo -n "\$RUNNER_TEMP\/milepost-agent-race\.test" -test\.count=1 -test\.timeout=240s/, 'the native gate must run only the reviewed ephemeral test binary as root');
+  assert.doesNotMatch(block, /sudo\s+(?:-n\s+)?go\b/, 'the native gate must never run the Go toolchain against the checkout as root');
+  assert.match(block, /CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"/, 'the native gate must compile the release-equivalent production binary');
+});
+
 test('ci-gate exists, depends on every substantive job, and cannot be bypassed by a skip', () => {
   assert.ok(/^\s{2}ci-gate:\s*$/m.test(CODE), 'the ci-gate job must exist');
 
@@ -731,8 +766,8 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-linux', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
-    'ci-gate must depend on ALL nine substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-linux', 'agent-macos-native', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
+    'ci-gate must depend on ALL ten substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.
@@ -797,12 +832,15 @@ test('the required test commands are actually present', () => {
     ['SNMP network-alert pure lifecycle test', /php portal\/tests\/snmp_network_alerts_test\.php/],
     ['SNMP interfaces protected pure verifier', /php tools\/deploy\/tests\/snmp_interfaces_verifier_test\.php/],
     ['SNMP interface-history protected pure verifier', /php tools\/deploy\/tests\/snmp_interface_history_verifier_test\.php/],
+    ['SNMP network-rules pure runtime test', /php portal\/tests\/snmp_network_rules_test\.php/],
+    ['SNMP network-rules protected pure verifier', /php tools\/deploy\/tests\/snmp_network_rules_verifier_test\.php/],
     ['SNMP interfaces runtime pure test', /php portal\/tests\/snmp_interfaces_test\.php/],
     ['SNMP protected migration DB test', /php tools\/deploy\/tests\/snmp_foundation_migration_db_test\.php/],
     ['SNMP network-alert protected migration DB test', /php tools\/deploy\/tests\/snmp_network_alerts_migration_db_test\.php/],
     ['SNMP interfaces protected migration DB test', /php tools\/deploy\/tests\/snmp_interfaces_migration_db_test\.php/],
     ['SNMP interfaces runtime DB test', /php portal\/tests\/snmp_interfaces_db_test\.php/],
     ['SNMP interface-history protected migration DB test', /php tools\/deploy\/tests\/snmp_interface_history_migration_db_test\.php/],
+    ['SNMP network-rules protected migration DB test', /php tools\/deploy\/tests\/snmp_network_rules_migration_db_test\.php/],
     ['SNMP LLDP protected migration DB test', /php tools\/deploy\/tests\/snmp_lldp_topology_migration_db_test\.php/],
     ['SNMP LLDP runtime DB test', /php portal\/tests\/snmp_lldp_topology_db_test\.php/],
     ['SNMP collector two-tenant DB test', /php portal\/tests\/snmp_collector_contract_db_test\.php/],
@@ -954,6 +992,8 @@ test('ShellCheck guard self-test catches pin, checksum, order, list, masking, an
     ['checksum after extraction', safe.replace('sha256sum --check --strict',
       'tar -xJf "$archive" -C "$work_dir"; sha256sum --check --strict'), 'verification-order'],
     ['HTTPS redirect restriction removed', safe.replace("--proto-redir '=https'", '--proto-redir =all'), 'https-only-download'],
+    ['rendered Mac installer syntax check removed', safe.replace('bash -n "$rendered_mac_installer"', 'true'), 'rendered-mac-installer'],
+    ['tracked shell-script syntax check removed', safe.replace('bash -n "$script"', 'true'), 'script-syntax'],
     ['one script omitted from normalized LF', omittedFromLf, 'script-list'],
     ['one script omitted from normalized CRLF', omittedFromCrlf, 'script-list'],
     ['git parity check removed', safe.replace('git ls-files -z', 'printf'), 'tracked-list-parity'],

@@ -42,7 +42,8 @@ host isolation — can *act* under human governance.
   human reader and says "not evidenced by Milepost" wherever it has no signal. It never asserts a
   control is in place.
 - Coverage of endpoints Milepost cannot sense. Every Phase 6 sensor is Windows-only and most require
-  a realtime connection; Macs get presence and inventory and nothing else.
+  a realtime connection; Macs still provide no Phase 6 posture evidence or job execution. Branch-local
+  Mac Remote In readiness is a separate, non-compliance surface and does not change this boundary.
 
 ---
 
