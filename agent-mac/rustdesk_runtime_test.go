@@ -2264,7 +2264,10 @@ func TestRunCycleReenrollQueuesFreshProvisionGeneration(t *testing.T) {
 }
 
 func TestProcessRestartAndOnceSendExplicitBlockedReadinessFirst(t *testing.T) {
-	requestBody := make(chan map[string]any, 1)
+	// runOnce may publish a second fail-closed status while its console-transition guard is
+	// unwinding. Buffer those requests so the test server never deadlocks the client before
+	// the assertion can inspect the first heartbeat (Linux CI exposed this scheduling path).
+	requestBody := make(chan map[string]any, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
@@ -2281,7 +2284,12 @@ func TestProcessRestartAndOnceSendExplicitBlockedReadinessFirst(t *testing.T) {
 	if err := runOnce(cli, config{}, &st); err == nil {
 		t.Fatal("non-OK first heartbeat unexpectedly continued one-shot provisioning")
 	}
-	body := <-requestBody
+	var body map[string]any
+	select {
+	case body = <-requestBody:
+	case <-time.After(time.Second):
+		t.Fatal("one-shot startup did not publish blocked readiness")
+	}
 	status, ok := body["rustdesk_status"].(map[string]any)
 	if !ok {
 		t.Fatalf("one-shot startup omitted explicit readiness: %+v", body)
