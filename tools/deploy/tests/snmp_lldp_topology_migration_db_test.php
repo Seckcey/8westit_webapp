@@ -94,11 +94,13 @@ try{
         (tenant_id,remote_chassis_id_subtype,remote_chassis_id_hex,is_present)');
     snmp_lldp_mig_db_t('restored full topology index is accepted',snmp_lldp_mig_db_verifier_accepts($pdo,$schema));
 
-    $pdo->exec('ALTER TABLE network_lldp_neighbors DROP FOREIGN KEY fk_netlldpneighbor_run,
+    $pdo->exec('ALTER TABLE network_lldp_neighbors DROP FOREIGN KEY fk_netlldpneighbor_run');
+    $pdo->exec('ALTER TABLE network_lldp_neighbors
       ADD CONSTRAINT fk_netlldpneighbor_run FOREIGN KEY(tenant_id,device_id,last_lldp_run_id)
       REFERENCES network_lldp_runs(tenant_id,device_id,id) ON UPDATE CASCADE ON DELETE RESTRICT');
     snmp_lldp_mig_db_t('verifier rejects UPDATE CASCADE foreign-key drift',snmp_lldp_mig_db_verifier_rejects($pdo,$schema));
-    $pdo->exec('ALTER TABLE network_lldp_neighbors DROP FOREIGN KEY fk_netlldpneighbor_run,
+    $pdo->exec('ALTER TABLE network_lldp_neighbors DROP FOREIGN KEY fk_netlldpneighbor_run');
+    $pdo->exec('ALTER TABLE network_lldp_neighbors
       ADD CONSTRAINT fk_netlldpneighbor_run FOREIGN KEY(tenant_id,device_id,last_lldp_run_id)
       REFERENCES network_lldp_runs(tenant_id,device_id,id) ON DELETE RESTRICT');
     snmp_lldp_mig_db_t('restored restricted foreign key is accepted',snmp_lldp_mig_db_verifier_accepts($pdo,$schema));
