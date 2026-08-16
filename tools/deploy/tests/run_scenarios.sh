@@ -666,7 +666,12 @@ case "$SCEN" in
     # the CRC at the end -> we must refuse even though the partial bytes form a listable archive.
     setup_common; craft_tree "$WORK/gc"; A="$WORK/gc.tar.gz"; tar_dir "$WORK/gc" "$A"
     SENT="$WORK/SENTINEL"; printf 'x\n' > "$SENT"; sb="$(sha256sum "$SENT" | awk '{print $1}')"
-    sz="$(wc -c < "$A")"; printf '\xff' | dd of="$A" bs=1 seek="$(( sz - 5 ))" count=1 conv=notrunc 2>/dev/null
+    sz="$(wc -c < "$A")"; trailer_offset="$(( sz - 5 ))"
+    original_byte="$(od -An -tu1 -j "$trailer_offset" -N 1 "$A" | tr -d '[:space:]')"
+    [[ "$original_byte" =~ ^[0-9]+$ && "$original_byte" -ge 0 && "$original_byte" -le 255 ]] \
+      || fail "could not read the original gzip CRC byte"
+    printf -v corrupted_byte '\\%03o' "$(( original_byte ^ 1 ))"
+    printf '%b' "$corrupted_byte" | dd of="$A" bs=1 seek="$trailer_offset" count=1 conv=notrunc 2>/dev/null
     apply_expect_reject audit "$A" "decompress cleanly|crc|corrupt|did not decompress"
     [ "$(sha256sum "$SENT" | awk '{print $1}')" = "$sb" ] || fail "sentinel changed"; assert_staging_clean; pass ;;
 

@@ -176,6 +176,7 @@ try {
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_network_alerts.sql',
+        dirname(__DIR__) . '/db/migrations/2026-08-15_phase7_3_snmp_lldp_topology.sql',
     ] as $migrationPath) {
         $sql = file_get_contents($migrationPath);
         if (!is_string($sql)) throw new RuntimeException('SNMP migration fixture is unreadable');
@@ -194,6 +195,7 @@ try {
         'snmp_collector_contract.php', 'snmp_polling.php', 'snmp_network_alerts.php',
         'snmp_health_monitoring.php',
         'snmp_health_pilot_stop.php', 'snmp_health_pilot.php', 'snmp_health_assignment.php',
+        'snmp_interfaces.php', 'snmp_lldp_topology.php',
     ] as $file) {
         if (!@copy($portal . '/lib/' . $file, $fixtureRoot . '/portal/lib/' . $file)) {
             throw new RuntimeException("SNMP health fixture copy failed: $file");
@@ -259,8 +261,8 @@ try {
         (id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)
         VALUES(?,?,?,?,0,'Microsoft Windows 11',?,?,?)");
     $agents->execute([101,1,11,111,'1.17.1',$seenAt,'["snmp_collector"]']);
-    $agents->execute([102,1,11,111,'1.19.0',$seenAt,'["snmp_collector"]']);
-    $agents->execute([201,2,21,211,'1.19.0',$seenAt,'["snmp_collector"]']);
+    $agents->execute([102,1,11,111,'1.20.0',$seenAt,'["snmp_collector"]']);
+    $agents->execute([201,2,21,211,'1.20.0',$seenAt,'["snmp_collector"]']);
 
     $sealed1 = snmp_secret_encrypt(
         json_encode([
@@ -379,6 +381,11 @@ try {
             VALUES(?,?,?,?,7,'running',?,?)");
         $running->execute([$tenantId,$profileId,$deviceId,$agentId,$staleScheduled,$staleStarted]);
         $interfaceRunId=(int)$pdo->lastInsertId();
+        $lldp=$pdo->prepare("INSERT INTO network_lldp_runs
+            (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+            VALUES(?,?,?,?,7,'running',?,?)");
+        $lldp->execute([$tenantId,$profileId,$deviceId,$agentId,$staleScheduled,$staleStarted]);
+        $lldpRunId=(int)$pdo->lastInsertId();
         $interface=$pdo->prepare("INSERT INTO network_interfaces
             (tenant_id,device_id,if_index,last_interface_run_id,if_name,if_descr,if_alias,if_type,
              admin_status,oper_status,high_speed_mbps,mac_address,in_octets,out_octets,
@@ -387,7 +394,7 @@ try {
             VALUES(?,?,?,?,?,?,?,?,'up','up',?,?,?,?,?,?,?,'current',?,?,1,?,?)");
         $interface->execute([$tenantId,$deviceId,1,$completedRunId,'Ethernet 1','fixture interface','uplink',6,
             1000,$macAddress,1000000,2000000,500,1000,$staleObserved,8000,16000,$staleObserved,$staleFinished]);
-        return['discovery'=>$discoveryRunId,'health'=>$healthRunId,'interface'=>$interfaceRunId];
+        return['discovery'=>$discoveryRunId,'health'=>$healthRunId,'interface'=>$interfaceRunId,'lldp'=>$lldpRunId];
     };
     $tenantOneStranded=$seedStrandedProfileWork(1,100,1001,101,str_repeat('c',64),'001122334455');
     $tenantTwoStranded=$seedStrandedProfileWork(2,200,2001,201,str_repeat('d',64),'00aabbccddee');
@@ -420,6 +427,10 @@ try {
     $tenantOneHealth=$pdo->query("SELECT run_status,failure_code,targets_attempted,targets_reachable,
             targets_failed,is_truncated,started_at,finished_at
         FROM network_poll_runs WHERE tenant_id=1 AND id=".(int)$tenantOneStranded['health'])->fetch();
+    $tenantOneLldp=$pdo->query("SELECT run_status,failure_code,neighbor_count,sys_uptime_ticks,
+            remote_table_change_ticks,local_chassis_subtype,local_chassis_id_hex,report_hash,
+            observed_at,started_at,finished_at
+        FROM network_lldp_runs WHERE tenant_id=1 AND id=".(int)$tenantOneStranded['lldp'])->fetch();
     snmp_health_db_t('health takeover atomically cancels stranded shared-profile work and quiets retained rates',
         is_array($tenantOneInterfaceRun)&&$tenantOneInterfaceRun['run_status']==='cancelled'
         &&$tenantOneInterfaceRun['failure_code']===''&&(int)$tenantOneInterfaceRun['interface_count']===0
@@ -436,7 +447,13 @@ try {
         &&$tenantOneHealth['failure_code']===''&&(int)$tenantOneHealth['targets_attempted']===0
         &&(int)$tenantOneHealth['targets_reachable']===0&&(int)$tenantOneHealth['targets_failed']===0
         &&(int)$tenantOneHealth['is_truncated']===0
-        &&(string)$tenantOneHealth['finished_at']>=(string)$tenantOneHealth['started_at']);
+        &&(string)$tenantOneHealth['finished_at']>=(string)$tenantOneHealth['started_at']
+        &&is_array($tenantOneLldp)&&$tenantOneLldp['run_status']==='cancelled'
+        &&$tenantOneLldp['failure_code']===''&&(int)$tenantOneLldp['neighbor_count']===0
+        &&$tenantOneLldp['sys_uptime_ticks']===null&&$tenantOneLldp['remote_table_change_ticks']===null
+        &&$tenantOneLldp['local_chassis_subtype']===null&&$tenantOneLldp['local_chassis_id_hex']===''
+        &&$tenantOneLldp['report_hash']===''&&$tenantOneLldp['observed_at']===null
+        &&(string)$tenantOneLldp['finished_at']>=(string)$tenantOneLldp['started_at']);
     $tenantTwoStatuses=[
         $pdo->query("SELECT run_status FROM network_scan_runs WHERE tenant_id=2 AND id=".
             (int)$tenantTwoStranded['discovery'])->fetchColumn(),
@@ -444,17 +461,21 @@ try {
             (int)$tenantTwoStranded['health'])->fetchColumn(),
         $pdo->query("SELECT run_status FROM network_interface_runs WHERE tenant_id=2 AND id=".
             (int)$tenantTwoStranded['interface'])->fetchColumn(),
+        $pdo->query("SELECT run_status FROM network_lldp_runs WHERE tenant_id=2 AND id=".
+            (int)$tenantTwoStranded['lldp'])->fetchColumn(),
         $pdo->query("SELECT rate_state FROM network_interfaces
             WHERE tenant_id=2 AND device_id=2001 AND if_index=1")->fetchColumn(),
     ];
     snmp_health_db_t('cross-operation reclaim remains directly tenant scoped',
-        $tenantTwoStatuses===['running','running','running','current']);
+        $tenantTwoStatuses===['running','running','running','running','current']);
     $pdo->exec('DELETE FROM network_interfaces WHERE tenant_id=2 AND device_id=2001');
     $pdo->exec('DELETE FROM network_interface_runs WHERE tenant_id=2 AND profile_id=200');
+    $pdo->exec('DELETE FROM network_lldp_runs WHERE tenant_id=2 AND profile_id=200');
     $pdo->exec('DELETE FROM network_poll_runs WHERE tenant_id=2 AND profile_id=200');
     $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=2 AND profile_id=200');
     $pdo->exec('DELETE FROM network_interfaces WHERE tenant_id=1 AND device_id=1001');
     $pdo->exec('DELETE FROM network_interface_runs WHERE tenant_id=1 AND profile_id=100');
+    $pdo->exec('DELETE FROM network_lldp_runs WHERE tenant_id=1 AND profile_id=100');
     $pdo->exec('DELETE FROM network_poll_runs WHERE tenant_id=1 AND id='.(int)$tenantOneStranded['health']);
     $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=1 AND id='.(int)$tenantOneStranded['discovery']);
 
@@ -465,7 +486,7 @@ try {
             $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['pollOnly'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 0);
-    $pdo->exec("UPDATE agents SET agent_version='1.19.0' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.20.0' WHERE tenant_id=1 AND id=102");
     snmp_health_db_t('materialization refuses SNMPv2c gate drift before decrypting a credential',
         snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
             $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['v2cDrift'],$GLOBALS['pilotState']
@@ -600,7 +621,7 @@ try {
         ))
         && $pdo->query('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id='.(int)$material['run_id'])->fetchColumn()==='running'
         && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn()===0);
-    $pdo->exec("UPDATE agents SET agent_version='1.19.0' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.20.0' WHERE tenant_id=1 AND id=102");
     $stored = snmp_health_ingest_report($pdo, 102, $successReport, $pollOnly, $reportClock,$pilotState);
     $states = $pdo->query("SELECT device_id,current_status,consecutive_failures,last_failure_code,
             sys_uptime_ticks,response_ms FROM network_device_poll_state

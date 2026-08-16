@@ -47,6 +47,7 @@ function mp_capabilities_registry(): array
         'snmp_collector'     => ['label' => 'SNMP network collector (7.3)', 'platforms' => ['windows'], 'min_version' => '1.17.0'],
         // 1.19.0 = the first build containing the bounded IF-MIB/IF-X-MIB snapshot operation.
         'snmp_interface_polling' => ['label' => 'SNMP interface polling (7.3)', 'platforms' => ['windows'], 'min_version' => '1.19.0'],
+        'snmp_lldp_topology' => ['label' => 'SNMP LLDP topology (7.3)', 'platforms' => ['windows'], 'min_version' => '1.20.0'],
         'self_update_signed' => ['label' => 'Signed self-update (1.3)',      'platforms' => ['windows'],        'min_version' => null],
         'realtime_ws'        => ['label' => 'Real-time channel',             'platforms' => ['windows'],        'min_version' => null],
         // 1.10.0 = the first agent build shipping the 6.1a sampler (Worker.AdvertisedCapabilities

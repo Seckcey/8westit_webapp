@@ -102,6 +102,8 @@ try {
         dirname(__DIR__) . '/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_network_alerts.sql',
+        dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql',
+        dirname(__DIR__) . '/db/migrations/2026-08-15_phase7_3_snmp_lldp_topology.sql',
     ] as $path) {
         $sql = file_get_contents($path);
         if (!is_string($sql)) throw new RuntimeException('migration unreadable');
@@ -113,7 +115,10 @@ try {
     if (!mkdir($tmp . '/portal/lib', 0700, true) || !mkdir($tmp . '/portal/config', 0700, true)) {
         throw new RuntimeException('fixture directory failed');
     }
-    foreach (['bootstrap.php','tenancy.php','snmp_network_alerts.php'] as $file) {
+    foreach (['bootstrap.php','tenancy.php','capabilities.php','snmp_foundation.php',
+        'snmp_collector_contract.php','snmp_polling.php','snmp_health_monitoring.php',
+        'snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_health_assignment.php',
+        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_network_alerts.php'] as $file) {
         if (!copy(dirname(__DIR__) . '/lib/' . $file, $tmp . '/portal/lib/' . $file)) {
             throw new RuntimeException('fixture copy failed');
         }
@@ -322,6 +327,23 @@ try {
         12,
         new DateTimeImmutable('2026-08-14 20:06:30', new DateTimeZone('UTC'))
     );
+    $pdo->exec("INSERT INTO network_lldp_runs
+        (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,failure_code,
+         neighbor_count,sys_uptime_ticks,remote_table_change_ticks,local_chassis_subtype,
+         local_chassis_id_hex,report_hash,scheduled_at,started_at,observed_at,finished_at)
+        VALUES(1,100,10001,1101,50,'completed','',1,1000,900,4,'001122aabbcc',REPEAT('c',64),
+               '2026-08-14 20:05:00','2026-08-14 20:05:00','2026-08-14 20:05:01','2026-08-14 20:05:01')");
+    $retainedLldpRun = (int)$pdo->lastInsertId();
+    $pdo->exec("INSERT INTO network_lldp_neighbors
+        (tenant_id,device_id,neighbor_key,last_lldp_run_id,local_port_num,local_port_id_subtype,
+         local_port_id_hex,remote_chassis_id_subtype,remote_chassis_id_hex,
+         remote_port_id_subtype,remote_port_id_hex,last_seen_at)
+        VALUES(1,10001,REPEAT('d',64),$retainedLldpRun,7,5,'65746831',4,'aabbccddeeff',5,'65746832',
+               '2026-08-14 20:05:01')");
+    $pdo->exec("INSERT INTO network_lldp_runs
+        (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+        VALUES(1,100,10001,1101,51,'running','2099-01-01 00:00:00','2099-01-01 00:01:00')");
+    $runningLldpRun = (int)$pdo->lastInsertId();
     $retired = snmp_network_device_retire(
         $pdo,
         1,
@@ -364,6 +386,11 @@ try {
         && (int)$pdo->query("SELECT COUNT(*) FROM network_alert_deliveries d
             JOIN network_alerts na ON na.tenant_id=d.tenant_id AND na.id=d.network_alert_id
             WHERE na.resolution_reason='retired' AND d.event='resolve' AND d.status='skipped'")->fetchColumn() === 2);
+    snmp_network_db_t('retirement cancels active LLDP work clock-safely while preserving the last snapshot',
+        (int)$pdo->query("SELECT COUNT(*) FROM network_lldp_runs
+            WHERE tenant_id=1 AND id=$runningLldpRun AND run_status='cancelled' AND finished_at>=started_at")->fetchColumn() === 1
+        && (int)$pdo->query("SELECT COUNT(*) FROM network_lldp_neighbors
+            WHERE tenant_id=1 AND device_id=10001 AND last_lldp_run_id=$retainedLldpRun AND is_present=1")->fetchColumn() === 1);
 
     $pdo->exec('INSERT INTO network_alert_policies(tenant_id,device_id,is_enabled) VALUES(2,20001,1)');
     $crossPolicyRejected = false;

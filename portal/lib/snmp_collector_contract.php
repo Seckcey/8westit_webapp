@@ -177,6 +177,15 @@ function snmp_collector_interface_state_available(PDO $pdo):bool
     return $st->fetchColumn()!==false;
 }
 
+/** Mixed-deploy probe for the additive LLDP run family. */
+function snmp_collector_lldp_runs_available(PDO $pdo):bool
+{
+    $st=$pdo->prepare("SELECT 1 FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name='network_lldp_runs' LIMIT 1");
+    $st->execute();
+    return $st->fetchColumn()!==false;
+}
+
 /**
  * Before a shared profile advances to another operation generation, retire every queued/running
  * operation stranded behind its ownerless/expired lease. The caller already holds the exact
@@ -185,7 +194,7 @@ function snmp_collector_interface_state_available(PDO $pdo):bool
  * so the device join remains exact.
  *
  * @return array{discovery_runs_cancelled:int,health_runs_cancelled:int,
- *     interface_rates_quieted:int,interface_runs_cancelled:int}
+ *     interface_rates_quieted:int,interface_runs_cancelled:int,lldp_runs_cancelled:int}
  */
 function snmp_collector_reclaim_profile_work(
     PDO $pdo,int $tenantId,int $profileId,DateTimeImmutable $clock
@@ -193,7 +202,7 @@ function snmp_collector_reclaim_profile_work(
     if($tenantId<=0||$profileId<=0)throw new InvalidArgumentException('invalid profile reclaim scope');
     if(!$pdo->inTransaction())throw new RuntimeException('profile reclaim requires the locked claim transaction');
     $counts=['discovery_runs_cancelled'=>0,'health_runs_cancelled'=>0,
-        'interface_rates_quieted'=>0,'interface_runs_cancelled'=>0];
+        'interface_rates_quieted'=>0,'interface_runs_cancelled'=>0,'lldp_runs_cancelled'=>0];
     $at=snmp_collector_db_time(snmp_collector_now($clock));
     $cancelDiscovery=tenant_prepare($pdo,"UPDATE network_scan_runs
         SET run_status='cancelled',failure_code='lease_released',hosts_attempted=0,hosts_reachable=0,
@@ -228,6 +237,15 @@ function snmp_collector_reclaim_profile_work(
             WHERE tenant_id=? AND profile_id=? AND run_status='running'",$tenantId);
         $cancelInterfaces->execute([$at,$tenantId,$profileId]);
         $counts['interface_runs_cancelled']=$cancelInterfaces->rowCount();
+    }
+    if(snmp_collector_lldp_runs_available($pdo)){
+        $cancelLldp=tenant_prepare($pdo,"UPDATE network_lldp_runs
+            SET run_status='cancelled',failure_code='',neighbor_count=0,sys_uptime_ticks=NULL,
+                remote_table_change_ticks=NULL,local_chassis_subtype=NULL,local_chassis_id_hex='',
+                report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,?)
+            WHERE tenant_id=? AND profile_id=? AND run_status='running'",$tenantId);
+        $cancelLldp->execute([$at,$tenantId,$profileId]);
+        $counts['lldp_runs_cancelled']=$cancelLldp->rowCount();
     }
     return$counts;
 }
@@ -581,6 +599,15 @@ function snmp_collector_release(PDO $pdo,int $authenticatedAgentId,string $lease
                 WHERE tenant_id=? AND profile_id=? AND collector_agent_id=?
                   AND lease_generation=? AND run_status='running'",$tenantId);
             $cancelInterfaces->execute([$tenantId,$profileId,$authenticatedAgentId,(int)$profile['lease_generation']]);
+        }
+        if(snmp_collector_lldp_runs_available($pdo)){
+            $cancelLldp=tenant_prepare($pdo,"UPDATE network_lldp_runs
+                SET run_status='cancelled',failure_code='',neighbor_count=0,sys_uptime_ticks=NULL,
+                    remote_table_change_ticks=NULL,local_chassis_subtype=NULL,local_chassis_id_hex='',
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id=? AND collector_agent_id=?
+                  AND lease_generation=? AND run_status='running'",$tenantId);
+            $cancelLldp->execute([$tenantId,$profileId,$authenticatedAgentId,(int)$profile['lease_generation']]);
         }
         $update = tenant_prepare($pdo,
             'UPDATE network_scan_profiles

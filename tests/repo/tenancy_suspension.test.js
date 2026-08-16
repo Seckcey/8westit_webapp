@@ -180,6 +180,8 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'running interface work must be cancelled with a rollback-safe terminal clock');
   assert.match(LIFECYCLE, /UPDATE network_interfaces i[\s\S]*rate_state = 'unavailable'[\s\S]*in_bps = NULL[\s\S]*out_bps = NULL[\s\S]*r\.tenant_id = \? AND r\.run_status = 'running'/,
     'cancelling running interface work must invalidate retained current-rate presentation first');
+  assert.match(LIFECYCLE, /UPDATE network_lldp_runs[\s\S]*run_status = 'cancelled'[\s\S]*neighbor_count = 0[\s\S]*finished_at = GREATEST\(started_at, UTC_TIMESTAMP\(\)\)[\s\S]*run_status = 'running'/,
+    'running LLDP work must be cancelled with a rollback-safe terminal clock');
   assert.match(LIFECYCLE, /UPDATE network_scan_profiles[\s\S]*lease_owner_agent_id = NULL[\s\S]*lease_token_hash = NULL[\s\S]*lease_expires_at = NULL/,
     'all stale tenant profile lease authority must be cleared');
   assert.doesNotMatch(LIFECYCLE, /UPDATE network_scan_profiles[\s\S]{0,300}is_enabled\s*=\s*0/,
@@ -196,7 +198,7 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'agents_reclaimed', 'enrollment_keys_disabled', 'alert_deliveries_skipped',
     'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
-    'network_interface_runs_cancelled', 'network_profile_leases_cleared',
+    'network_interface_runs_cancelled', 'network_lldp_runs_cancelled', 'network_profile_leases_cleared',
     'svc_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
     'patch_targets_failed', 'patch_rollouts_halted', 'patch_schedules_disabled',
   ]) {
@@ -245,6 +247,8 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
     'suspend/reactivate/close must delegate to the atomic helper');
   assert.match(page, /network_interface_runs='\s*\.\s*\$counts\['network_interface_runs_cancelled'\]/,
     'the lifecycle audit must report cancelled interface work');
+  assert.match(page, /network_lldp_runs='\s*\.\s*\$counts\['network_lldp_runs_cancelled'\]/,
+    'the lifecycle audit must report cancelled LLDP work');
   assert.match(page, /network_poll_runs='\s*\.\s*\$counts\['network_poll_runs_cancelled'\]/,
     'the lifecycle audit must report cancelled health work');
   assert.match(page, /network_scan_runs='\s*\.\s*\$counts\['network_scan_runs_cancelled'\]/,
@@ -252,7 +256,7 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
   assert.match(page, /network_profile_leases='\s*\.\s*\$counts\['network_profile_leases_cleared'\]/,
     'the lifecycle audit must report cleared profile leases');
   assert.match(page, /SNMP stopped: [\s\S]*\$snmpRunSummary/,
-    'suspend/close flash must surface health, discovery, and interface cancellation counts');
+    'suspend/close flash must surface health, discovery, interface, and LLDP cancellation counts');
   assert.doesNotMatch(page, /UPDATE tenants SET status/,
     'the page must not bypass lifecycle locking with a direct status write');
   assert.doesNotMatch(page, /DELETE FROM tenants/,

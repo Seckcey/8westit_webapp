@@ -86,8 +86,8 @@ try{
     $clock=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+10 seconds');$seen=$clock->format('Y-m-d H:i:s');
     $agents=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json)
         VALUES(?,?,?,?,?,?,?,?)");
-    $agents->execute([101,1,11,111,'Microsoft Windows 11','1.19.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
-    $agents->execute([201,2,21,211,'Microsoft Windows 11','1.19.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
+    $agents->execute([101,1,11,111,'Microsoft Windows 11','1.20.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
+    $agents->execute([201,2,21,211,'Microsoft Windows 11','1.20.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
     $secret=snmp_secret_encrypt('{"auth_secret":"fixture-a","privacy_secret":"fixture-p"}',$master,1,11,'v3',1);
     $credential=$pdo->prepare("INSERT INTO network_credentials
         (id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)

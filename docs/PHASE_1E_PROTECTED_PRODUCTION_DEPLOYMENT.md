@@ -150,6 +150,14 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
+> `94669af321fe3bf5f8345034dd7aa280078640fc` advanced production on 2026-08-15 through the protected
+> default-off SNMP health, availability-alert, and current-interface release. The health, alert, and
+> interface schemas were applied through the pinned migration path with verified backups and receipts;
+> the post-release audit confirmed exact schema and default-off gates. Agent 1.19.0 was signed and
+> published only for the exact RPM collector. The bounded health pilot and interface canary are recorded
+> in the Phase 7.3 design record; neither is fleet-wide authorization.
+>
+> Earlier accepted production, now historical:
 > `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa` (PR #335 client SNMP presentation plus PR #336
 > production site-lineage hotfix) advanced production on 2026-08-14. Push-to-main CI `31784396995`,
 > read-only audit `31784583811`, protected deploy `31784634070`, and post-deploy audit `31784681133`
@@ -219,7 +227,7 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=252a25d789f1ed3d5de8930b398cde1f7a8a9bfa`.**
+> **Next `expected_current_sha=94669af321fe3bf5f8345034dd7aa280078640fc`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in
