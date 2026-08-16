@@ -9,7 +9,7 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-14.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-16.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
@@ -183,7 +183,7 @@ onboarding pipeline.
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
-| **7.3 — SNMP network monitoring** | The default-off health, availability-alert, and current-interface release is deployed at `94669af321fe3bf5f8345034dd7aa280078640fc`; agent 1.19.0 is signed/published for the exact RPM collector, the health pilot is active, and the bounded interface canary passed before its gate returned off. Finish the alert canary and land the separate default-off 1.20.0 LLDP snapshot/topology slice. Later slices: interface errors/discards and history, richer rules/inventory, traps, and broader-vendor acceptance. |
+| **7.3 — SNMP network monitoring** | Health, availability alerts, current interfaces, and default-off LLDP are deployed at `75861577fd0713cf229b166b07140ec06fbee67a`; agent 1.20.0 is signed/published only for RPM-DC1. The bounded health/interface/LLDP evidence is closed and every runtime gate is back off. Finish the exact-device alert canary. Later slices: interface errors/discards and history, richer rules/inventory, traps, and broader-vendor acceptance. |
 | **8 — Service operations** | Largely unbuilt |
 | **9 — AI copilot** | Largely unbuilt; the governed-action scaffolding is groundwork, not the capability |
 
@@ -236,13 +236,12 @@ These are real release or product decisions; no document or green test silently 
 
 These need no new product ruling, but their production effects still follow the normal release gate.
 
-- **Finish SNMP acceptance and the default-off LLDP slice.** Health, availability alerts, interface
-  snapshots, and agent 1.19.0 are released at `94669af321fe3bf5f8345034dd7aa280078640fc` with bounded RPM
-  health/interface evidence. Complete the exact-device alert-policy/delivery canary, then review and land
-  agent 1.20.0 plus the inert two-table LLDP migration, separate `lldp_poll` contract, conservative
-  same-client topology resolution, lifecycle cleanup, and read-only presentation. Keep the LLDP migration
-  unapplied, 1.20.0 unpublished/unassigned, and `lldp_topology_enabled=false` until those protected release
-  gates and the named-device LLDP canary are complete.
+- **Finish SNMP acceptance after the LLDP closeout.** Health, availability alerts, interface snapshots,
+  LLDP, and agent 1.20.0 are released at `75861577fd0713cf229b166b07140ec06fbee67a`. The protected LLDP
+  migration, signed publication, exact RPM assignment, bounded canary, honest `unsupported` presentation,
+  and final off/quiet state are complete. The remaining released-feature acceptance gate is the exact-device
+  availability-alert open/ack/recovery/delivery canary. The later engineering queue remains interface
+  errors/discards and history, richer rules/inventory, authenticated traps, and broader-vendor acceptance.
 
 - **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads
   `CLOSED`, which now looks stale — but it was left untouched **on purpose**: the guard around it is

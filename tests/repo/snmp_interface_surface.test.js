@@ -189,10 +189,10 @@ test('design and roadmap state the released exact-scope, default-off current-onl
   assert.match(design, /network_snmp\.interfaces_enabled` gate with no activation control/i);
   assert.match(design, /Rates are stored and shown per direction and per interface only/i);
   assert.match(design, /never summed because physical ports, VLANs, bonds, tunnels/i);
-  assert.match(design, /protected interface migration and 1\.19\.0 runtime shipped with `interfaces_enabled=false`/i);
-  assert.match(design, /1\.19\.0[\s\S]*signed\/published for the exact RPM collector/i);
-  assert.match(roadmap, /1\.19\.0 is signed and published for the exact[\s\S]*RPM collector/i);
-  assert.match(roadmap, /interface canary[\s\S]*returned its gate off/i);
-  assert.match(roadmap, /No SNMP gate is enabled\s+by this work/i);
-  assert.match(roadmap, /interface history\/charts[\s\S]*remain\s+outside this slice/i);
+  assert.match(design, /protected interface migration and initial 1\.19\.0 runtime shipped with `interfaces_enabled=false`/i);
+  assert.match(design, /Agent 1\.20\.0[\s\S]*superseded it only on the exact RPM collector/i);
+  assert.match(roadmap, /Agent 1\.20\.0 is signed,[\s\S]*published with `fleet_wide=false`[\s\S]*only on RPM-DC1/i);
+  assert.match(roadmap, /health\/LLDP canary[\s\S]*returned every SNMP gate[\s\S]*off\/quiet state/i);
+  assert.match(roadmap, /LLDP boundary remains default-off[\s\S]*There is no activation UI/i);
+  assert.match(roadmap, /interface history\/charts[\s\S]*remain\s+outside this (?:released )?slice/i);
 });
