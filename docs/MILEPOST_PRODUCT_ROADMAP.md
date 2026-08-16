@@ -5,7 +5,8 @@ status. Status prose does not live in `CLAUDE.md` (which holds only permanent ru
 here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-08-16 — **The default-off SNMP health, availability-alert, current-interface, LLDP, and
-per-interface history release is deployed at `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`.** All five protected
+per-interface history capability release deployed at `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`; its accepted
+production-closeout record is deployed at `04f5633af560602e91e826cbf2cf29fb13a2e301`.** All five protected
 migrations were applied through verified release controls. Agent 1.21.0 is signed, immutable-published with
 `fleet_wide=false`, and installed only on RPM-DC1. The bounded two-device history canary appended 72 exact
 interface samples across four completed reports and proved honest baseline-to-current traffic plus
@@ -13,8 +14,8 @@ error/discard rates on all 18 interfaces per AP. Discovery, LLDP, and availabili
 and the canary returned every SNMP gate, profile, collector, lease, marker, and timer to off/quiet state.
 The earlier real alert CRITICAL and RESOLVED messages are now provider-traced as delivered, closing the
 remaining mail evidence gap. This is one named-client scope, never fleet-wide authorization.
-**Current accepted production SHA `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`; next
-`expected_current_sha=c6716ea5c4b8907b105325adb30681dfcaa0a7f1`.** Interface-history evidence:
+**Current accepted production SHA `04f5633af560602e91e826cbf2cf29fb13a2e301`; next
+`expected_current_sha=04f5633af560602e91e826cbf2cf29fb13a2e301`.** Interface-history evidence:
 [`deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md`](deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md).
 Full LLDP release and canary evidence:
 [`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md). Alert evidence:
@@ -27,6 +28,10 @@ health or availability state. There is no activation UI, endpoint job, automatio
 SET or trap listener. Agent 1.21.0 adds fixed per-interface error/discard counters, immutable samples,
 bounded hour/day rollups, and lazy per-interface charts. Richer network thresholds/inventory, traps, and
 broader-vendor acceptance remain outside the released boundary.
+
+Previous revision 2026-08-16 — `c6716ea5c4b8907b105325adb30681dfcaa0a7f1` deployed the protected
+interface-history migration and agent 1.21.0 capability release. Its bounded canary and production rollup
+were then closed and recorded by the current accepted production release.
 
 Previous revision 2026-08-16 — `75861577fd0713cf229b166b07140ec06fbee67a` deployed the protected
 default-off LLDP migration and portal release before per-interface reliability history was added. Agent
@@ -873,8 +878,9 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`, the protected default-off
-SNMP health, availability-alert, interface-history, and LLDP release described at the top of this roadmap. The earlier
+are live. Current production is `04f5633af560602e91e826cbf2cf29fb13a2e301`, the production-closeout
+record for the protected default-off SNMP health, availability-alert, interface-history, and LLDP release
+described at the top of this roadmap. The earlier
 `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa` client-scoped setup/presentation release and
 `1e29f460a1a186eb2b5ce3ff2ccdd2eb228b240b` SNMP 1.17.1 diagnostic release are historical (PR #330;
 push CI `31735891008`, protected audit `31736157163`, deploy `31736218924`, post-audit `31736306375`;
