@@ -113,11 +113,13 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
     'an absent capabilities key must preserve storage for legacy agents');
 });
 
-test('macOS Remote In is readiness-gated while Linux/unknown lose it and every non-Windows job surface', () => {
+test('macOS Remote In is readiness-gated while Linux keeps only explicit revocation and no job surface', () => {
   assert.match(AGENT, /\$agentPlatform = mp_agent_platform\(\$agent\);/);
   assert.match(AGENT, /if \(\$isRestrictedPlatform\) \$WS_TAB_ALLOW = \['overview', 'timeline'\];/);
-  assert.match(AGENT, /if \(\$isRestrictedPlatform && !in_array\(\$action, \['update_agent', 'archive'\], true\)\)/,
-    'restricted POSTs must retain only metadata and archive');
+  assert.match(AGENT, /\$restrictedActions = \['update_agent', 'archive'\];/,
+    'restricted POSTs start with only platform-neutral metadata and archive');
+  assert.match(AGENT, /if \(\$agentPlatform === 'linux'\) \$restrictedActions\[\] = 'reset_token';/,
+    'only Linux adds its durable local-block token revocation action');
   assert.match(AGENT, /\$canWake = mp_agent_job_decision\(\$agent, 'wol_send'\)\['ok'\];/,
     'Wake presentation must use the same job contract');
   assert.match(AGENT, /\$remoteDecision = mp_remote_access_decision\(\$agent, \$remoteReceipt, \$online\)/,
@@ -129,8 +131,10 @@ test('macOS Remote In is readiness-gated while Linux/unknown lose it and every n
   assert.match(AGENT, /\$isWindows \? \$patch : null/);
   assert.match(AGENT, /\$isWindows \? array_map\('mp_event_from_job', \$jobRows\) : \[\]/,
     'restricted summaries must not link to hidden Software or Console tabs');
-  assert.match(AGENT, /<\?php if \(\$isWindows\): \?>[\s\S]*?<summary>Reset agent token<\/summary>/,
-    'token reset must not render where the POST boundary refuses it');
+  assert.match(AGENT, /<summary>Reset agent token<\/summary>/,
+    'credential reset remains available for supported Windows and Linux recovery flows');
+  assert.match(AGENT, /if \(\$agentPlatform === 'windows' \|\| \$agentPlatform === 'linux'\):/,
+    'Mac and unknown platforms must not render the token reset control');
 
   assert.ok(WORKSPACE.includes("$windowsSurface = !empty($ctx['windowsSurface']);"));
   assert.doesNotMatch(WORKSPACE, /\$isMac|\['isMac'\]/,

@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+for SAFE_DIR in /etc/milepost-agent /var/lib/milepost-agent; do
+  if [ -e "$SAFE_DIR" ] || [ -L "$SAFE_DIR" ]; then
+    [ -d "$SAFE_DIR" ] && [ ! -L "$SAFE_DIR" ] || { echo "unsafe managed directory: $SAFE_DIR" >&2; exit 1; }
+  fi
+done
+install -d -o root -g milepost-agent -m 0750 /etc/milepost-agent
+install -d -o milepost-agent -g milepost-agent -m 0700 /var/lib/milepost-agent
+
+SERVICE_UID=$(id -u milepost-agent)
+SERVICE_GID=$(id -g milepost-agent)
+if [ -e /etc/milepost-agent/config.json ] || [ -L /etc/milepost-agent/config.json ]; then
+  [ -f /etc/milepost-agent/config.json ] && [ ! -L /etc/milepost-agent/config.json ] \
+    || { echo "unsafe Milepost config path" >&2; exit 1; }
+  CONFIG_STAT=$(stat -c '%u %g %a %h' -- /etc/milepost-agent/config.json)
+  [ "$CONFIG_STAT" = "0 $SERVICE_GID 640 1" ] || { echo "unsafe Milepost config ownership or mode" >&2; exit 1; }
+fi
+if [ -e /var/lib/milepost-agent/state.json ] || [ -L /var/lib/milepost-agent/state.json ]; then
+  [ -f /var/lib/milepost-agent/state.json ] && [ ! -L /var/lib/milepost-agent/state.json ] \
+    || { echo "unsafe Milepost state path" >&2; exit 1; }
+  STATE_STAT=$(stat -c '%u %g %a %h' -- /var/lib/milepost-agent/state.json)
+  [ "$STATE_STAT" = "$SERVICE_UID $SERVICE_GID 600 1" ] || { echo "unsafe Milepost state ownership or mode" >&2; exit 1; }
+fi
+if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+
+MARKER=/var/lib/dpkg/milepost-agent.restart-after-upgrade
+if [ -e "$MARKER" ] || [ -L "$MARKER" ]; then
+  [ -f "$MARKER" ] && [ ! -L "$MARKER" ] || { echo "unsafe upgrade marker" >&2; exit 1; }
+  MARKER_STAT=$(stat -c '%u %g %a %h' -- "$MARKER")
+  [ "$MARKER_STAT" = "0 0 600 1" ] || { echo "unsafe upgrade marker ownership or mode" >&2; exit 1; }
+  if [ -f /etc/milepost-agent/config.json ]; then
+    systemctl start milepost-agent.service
+  fi
+  # Preserve restart intent if start fails so dpkg --configure -a can retry safely.
+  rm -f -- "$MARKER"
+fi

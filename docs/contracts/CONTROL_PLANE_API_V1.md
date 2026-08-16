@@ -143,6 +143,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `installer_patched.php` | public-special | LAN push-deploy (PR 2): per-client patched MSI via short-lived install ticket; template verified against the release pin. Behind DEFAULT-OFF `lan_deploy.enabled` (404 while off). |
 | `installer_artifact.php` | public-special | Immutable-delivery verbatim artifact stream via install ticket (Phase 1D). |
 | `mac-install.php` | public-special | macOS installer one-liner (Slice 7.1b): share-token → bash script; binary/key only via short-lived install ticket. Behind DEFAULT-OFF `mac_agent.enabled` (404 while off). |
+| `linux-install.php` | public-special | Linux L1 package/key delivery: signed share token opens a short-lived install ticket; package and enrollment key are fetched separately, never in URLs or process arguments. Behind literal-true, DEFAULT-OFF `linux_agent.enabled` (404 while off), with architecture-specific SHA-256 and Debian metadata verification. |
 | `api/enroll.php` | public-special | Agent enrollment: enrollment key → per-device credential. |
 
 ## Cross-cutting invariants (guarded)

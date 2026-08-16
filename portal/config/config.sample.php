@@ -70,6 +70,18 @@ return [
         'sha256_amd64'   => '',
     ],
 
+    // HARD KILL-SWITCH — DEFAULT OFF. Linux L1 provides heartbeat, bounded inventory, and read-only
+    // host health only: no remote session, shell, package changes, service actions, or reboot jobs.
+    // Enabling delivery also requires both reviewed Debian packages to be placed out-of-band at
+    // APP_ROOT/installers/linux/milepost-agent-{amd64,arm64}.deb and both exact SHA-256 pins below.
+    // Merging agent code is not authorization to enable this public release surface.
+    'linux_agent' => [
+        'enabled'       => false,
+        'package_version' => '0.1.0-1',
+        'sha256_amd64'  => '',
+        'sha256_arm64'  => '',
+    ],
+
     // --- RustDesk self-hosted relay (your $5 VPS) ---
     // Agents are configured to use this relay; the portal deep-links into it.
     'rustdesk' => [

@@ -1,0 +1,55 @@
+[Unit]
+Description=Milepost Linux L1 observation agent
+Documentation=https://support.8westit.com/
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/milepost-agent/config.json
+StartLimitIntervalSec=5min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=milepost-agent
+Group=milepost-agent
+ExecStart=/usr/lib/milepost-agent/milepost-agent
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=20s
+UMask=0077
+
+StateDirectory=milepost-agent
+StateDirectoryMode=0700
+RuntimeDirectory=milepost-agent
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+# AF_NETLINK is required for Go's read-only net.Interfaces inventory; the service has no
+# CAP_NET_ADMIN, so route/interface mutation remains unavailable.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+RemoveIPC=yes
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

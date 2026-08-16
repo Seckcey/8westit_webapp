@@ -202,6 +202,14 @@ jobs:
             "$rendered_mac_installer"
 
           expected_scripts=(
+            'agent-linux/packaging/postinst'
+            'agent-linux/packaging/postrm'
+            'agent-linux/packaging/preinst'
+            'agent-linux/packaging/prerm'
+            'agent-linux/scripts/build.sh'
+            'agent-linux/scripts/install.sh'
+            'agent-linux/scripts/package-deb.sh'
+            'agent-linux/scripts/uninstall.sh'
             'agent-mac/build.sh'
             'agent-mac/install.sh'
             'agent-mac/uninstall.sh'
@@ -228,7 +236,8 @@ jobs:
 
           tracked_unsorted="$work_dir/tracked-shell-scripts.unsorted"
           tracked_sorted="$work_dir/tracked-shell-scripts.sorted"
-          git ls-files -z 'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' > "$tracked_unsorted"
+          git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
+            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' > "$tracked_unsorted"
           LC_ALL=C sort -z "$tracked_unsorted" > "$tracked_sorted"
           mapfile -d '' -t tracked_scripts < "$tracked_sorted"
 
@@ -258,6 +267,18 @@ jobs:
             --source-path=. \
             --format=gcc \
             "${expected_scripts[@]}"
+
+          # The public Linux bootstrap is rendered from a pure PHP template, so validate the bytes users
+          # actually pipe to root rather than linting only the PHP source that produced them.
+          rendered_linux_installer="$work_dir/milepost-linux-installer.sh"
+          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.1.0-1',str_repeat('a',64),str_repeat('b',64));" \
+            > "$rendered_linux_installer"
+          /bin/bash -n "$rendered_linux_installer"
+          env -u SHELLCHECK_OPTS "$shellcheck_binary" \
+            --norc \
+            --shell=bash \
+            --format=gcc \
+            "$rendered_linux_installer"
 
   realtime-backend:
     name: Real-time backend tests
@@ -352,6 +373,17 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/immutable_delivery_test.php
+
+      # Linux L1 portal boundary: exact capability/platform authorization, strict bounded inventory,
+      # defensive rendering, and the default-off hash-pinned/secret-safe bootstrap. Pure + in-memory
+      # SQLite only: no config.php, package installation, service control, credentials, or network.
+      - name: Run Linux L1 portal tests (PHP, DB-free + SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/capabilities_test.php
+          php portal/tests/inventory_test.php
+          php portal/tests/linux_installer_test.php
 
       # Targeted self-update: the release hash pin, version-increase-only rule, and exact-version
       # canary authorization. A stale per-device target must never opt an endpoint into a newer release.
@@ -628,8 +660,10 @@ jobs:
           MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
         run: |
           set -euo pipefail
-          php portal/tests/tenancy_db_test.php
+          # The self-contained macOS fixture deliberately recreates the selected throwaway database.
+          # Run it before the canonical tenancy fixture that later suites consume.
           php portal/tests/remote_readiness_db_test.php
+          php portal/tests/tenancy_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
@@ -650,8 +684,102 @@ jobs:
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
+          # Keep the additive Linux write-fence suite last: it depends on the tenancy fixture and its
+          # throwaway-only ALTERs must not influence any pre-existing migration/contract suite.
+          php portal/tests/linux_inventory_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
+  # Linux L1 is compiled and tested natively so linux-only ownership/no-follow/runtime code cannot hide
+  # behind a cross-compile. Everything is ephemeral: no package upload, signing, release, or deployment.
+  agent-linux:
+    name: Linux agent native tests + packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up pinned Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.5'
+          cache: false
+
+      - name: Verify Go, formatting, and executable source modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_agent_executables=(
+            'agent-linux/packaging/postinst'
+            'agent-linux/packaging/postrm'
+            'agent-linux/packaging/preinst'
+            'agent-linux/packaging/prerm'
+            'agent-linux/scripts/build.sh'
+            'agent-linux/scripts/install.sh'
+            'agent-linux/scripts/package-deb.sh'
+            'agent-linux/scripts/uninstall.sh'
+          )
+          for script in "${expected_agent_executables[@]}"; do
+            mode=$(git ls-files --stage -- "$script" | awk '
+              NR == 1 { mode=$1 }
+              END { if (NR != 1) exit 1; print mode }
+            ')
+            if [ "$mode" != '100755' ]; then
+              echo "Linux executable source has mode ${mode:-<missing>}, expected 100755: $script"
+              exit 1
+            fi
+          done
+
+          go version
+          installed_go=$(go env GOVERSION)
+          if [ "$installed_go" != 'go1.26.5' ]; then
+            echo "Go go1.26.5 is required; runner has ${installed_go:-<missing>}"
+            exit 1
+          fi
+          unformatted=$(gofmt -l agent-linux/*.go)
+          if [ -n "$unformatted" ]; then
+            echo 'Unformatted Linux Go source:'
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: Run native vet, unit, and race suites
+        shell: bash
+        working-directory: agent-linux
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -count=1 -timeout=2m ./...
+          go test -race -count=1 -timeout=3m ./...
+
+      - name: Cross-build and inspect both Debian packages
+        shell: bash
+        working-directory: agent-linux
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh all
+          ./scripts/package-deb.sh amd64 0.1.0-1
+          ./scripts/package-deb.sh arm64 0.1.0-1
+
+          for architecture in amd64 arm64; do
+            package="dist/milepost-agent_0.1.0-1_${architecture}.deb"
+            test -s "$package"
+            test "$(dpkg-deb --field "$package" Package)" = 'milepost-agent'
+            test "$(dpkg-deb --field "$package" Version)" = '0.1.0-1'
+            test "$(dpkg-deb --field "$package" Architecture)" = "$architecture"
+            contents=$(dpkg-deb --contents "$package")
+            grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<< "$contents"
+            grep -Eq ' \./lib/systemd/system/milepost-agent.service$' <<< "$contents"
+            if grep -Eq ' \./etc/milepost-agent/config\.json$' <<< "$contents"; then
+              echo 'Package must not own the endpoint identity configuration.'
+              exit 1
+            fi
+          done
+
+  # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
     name: Windows agent build + assertion harness
     runs-on: windows-2022
@@ -748,7 +876,7 @@ jobs:
             throw "Expected 'ALL 597 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
-  # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────
+  # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────
   # Authenticode readiness (Phase 1C). Proves the signing pipeline end-to-end with a DISPOSABLE self-signed
   # certificate — the only signing operation Phase 1C runs in CI. No production certificate, no secrets, no
   # Azure/OIDC login, no artifact upload, no cache. Production signing is NOT invoked. A self-signed test
@@ -879,7 +1007,7 @@ jobs:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-windows, authenticode-readiness, onboarding-browser]
+    needs: [repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, authenticode-readiness, onboarding-browser]
     if: ${{ always() }}
     permissions: {}
     steps:
@@ -895,6 +1023,7 @@ jobs:
           R_REALTIME: ${{ needs.realtime-backend.result }}
           R_PHP_LINT: ${{ needs.php-lint.result }}
           R_PORTAL_DB: ${{ needs.portal-db-tenancy.result }}
+          R_AGENT_LINUX: ${{ needs.agent-linux.result }}
           R_AGENT: ${{ needs.agent-windows.result }}
           R_AUTHENTICODE: ${{ needs.authenticode-readiness.result }}
           R_ONBOARDING_BROWSER: ${{ needs.onboarding-browser.result }}
@@ -908,6 +1037,7 @@ jobs:
             "realtime-backend:${R_REALTIME:-<did-not-run>}" \
             "php-lint:${R_PHP_LINT:-<did-not-run>}" \
             "portal-db-tenancy:${R_PORTAL_DB:-<did-not-run>}" \
+            "agent-linux:${R_AGENT_LINUX:-<did-not-run>}" \
             "agent-windows:${R_AGENT:-<did-not-run>}" \
             "authenticode-readiness:${R_AUTHENTICODE:-<did-not-run>}" \
             "onboarding-browser:${R_ONBOARDING_BROWSER:-<did-not-run>}"

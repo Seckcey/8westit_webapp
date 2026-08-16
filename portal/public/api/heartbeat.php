@@ -124,10 +124,10 @@ try {
         ): void {
             $owner = $transactionPdo->prepare(
                 'SELECT id FROM agents
-                  WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+                  WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? FOR UPDATE'
             );
             if (!$owner instanceof PDOStatement
-                || $owner->execute([(int)$agent['id'], $heartbeatTenantId]) !== true
+                || $owner->execute([(int)$agent['id'], $heartbeatTenantId, (string)$agent['auth_token_hash']]) !== true
                 || $owner->fetchColumn() === false) {
                 throw new TenantLifecycleInvalid('heartbeat agent ownership changed');
             }
@@ -188,9 +188,21 @@ try {
     json_err('Not accepted', 403);
 }
 
-$stmt = db()->prepare('SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status = "queued"');
-$stmt->execute([$agent['id']]);
-$pending = (int)$stmt->fetchColumn();
+// Count only work this exact platform/capability snapshot may claim. A Linux/macOS presence agent
+// therefore receives a truthful zero even if a stale or manually-inserted Windows job still exists;
+// jobs.php remains the authoritative locked claim/refusal boundary.
+$pendingAgent = $agent;
+if ($capJson !== '') $pendingAgent['capabilities_json'] = $capJson;
+$pendingTypes = mp_agent_allowed_job_types($pendingAgent);
+$pending = 0;
+if ($pendingTypes !== []) {
+    $pendingMarks = implode(',', array_fill(0, count($pendingTypes), '?'));
+    $stmt = db()->prepare(
+        'SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status = "queued" AND job_type IN (' . $pendingMarks . ')'
+    );
+    $stmt->execute(array_merge([(int)$agent['id']], $pendingTypes));
+    $pending = (int)$stmt->fetchColumn();
+}
 
 // Consume a satisfied canary opt-in (see resolve_agent_update's docblock): a per-device
 // target_version flag left set after the device reaches it would opt the device into EVERY

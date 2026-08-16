@@ -32,6 +32,8 @@ function mp_capabilities_registry(): array
     return [
         'heartbeat_presence' => ['label' => 'Heartbeat + presence',          'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
+        // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
+        'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],
         'powershell_jobs'    => ['label' => 'Job polling + PowerShell',      'platforms' => ['windows'],        'min_version' => null],
         'metrics_stream'     => ['label' => 'Metric series streaming',       'platforms' => ['windows'],        'min_version' => null],
         // 1.6.0 = rustdesk_agent_min_version() (portal/lib/rustdesk.php) — documented in code.

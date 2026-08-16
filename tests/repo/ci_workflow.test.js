@@ -226,6 +226,7 @@ const CI_GATE_RESULTS = Object.freeze([
   ['realtime-backend', 'R_REALTIME'],
   ['php-lint', 'R_PHP_LINT'],
   ['portal-db-tenancy', 'R_PORTAL_DB'],
+  ['agent-linux', 'R_AGENT_LINUX'],
   ['agent-windows', 'R_AGENT'],
   ['authenticode-readiness', 'R_AUTHENTICODE'],
   ['onboarding-browser', 'R_ONBOARDING_BROWSER'],
@@ -261,6 +262,14 @@ const SHELLCHECK_SHA256 = '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b
 const SHELLCHECK_URL =
   'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz';
 const SHELLCHECK_SCRIPTS = Object.freeze([
+  'agent-linux/packaging/postinst',
+  'agent-linux/packaging/postrm',
+  'agent-linux/packaging/preinst',
+  'agent-linux/packaging/prerm',
+  'agent-linux/scripts/build.sh',
+  'agent-linux/scripts/install.sh',
+  'agent-linux/scripts/package-deb.sh',
+  'agent-linux/scripts/uninstall.sh',
   'agent-mac/build.sh',
   'agent-mac/install.sh',
   'agent-mac/uninstall.sh',
@@ -371,7 +380,7 @@ function shellcheckGateViolations(block) {
 
   const scripts = extractShellcheckScripts(block);
   if (!scripts || JSON.stringify(scripts) !== JSON.stringify(SHELLCHECK_SCRIPTS)) add('script-list');
-  if (!/git ls-files -z 'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
+  if (!/git ls-files -z 'agent-linux\/packaging\/\*' 'agent-linux\/scripts\/\*\.sh' \\\s*'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
       !/LC_ALL=C sort -z/.test(block) ||
       !/if \[ "\$\{#tracked_scripts\[@\]\}" -ne "\$\{#expected_scripts\[@\]\}" \]; then/.test(block) ||
       !/"\$\{tracked_scripts\[\$index\]\}" != "\$\{expected_scripts\[\$index\]\}"/.test(block)) {
@@ -392,7 +401,19 @@ function shellcheckGateViolations(block) {
     '--format=gcc ' + continuation,
     '"${expected_scripts[@]}"',
   ].join('\n');
-  if (!normalizedBlock.endsWith(requiredInvocation)) add('unmasked-invocation');
+  if (!normalizedBlock.includes(requiredInvocation)) add('unmasked-invocation');
+  const renderedInvocation = [
+    'env -u SHELLCHECK_OPTS "$shellcheck_binary" ' + continuation,
+    '--norc ' + continuation,
+    '--shell=bash ' + continuation,
+    '--format=gcc ' + continuation,
+    '"$rendered_linux_installer"',
+  ].join('\n');
+  if (!/mp_linux_installer_script\([\s\S]*?> "\$rendered_linux_installer"/.test(block)
+      || !/\/bin\/bash -n "\$rendered_linux_installer"/.test(block)
+      || !normalizedBlock.endsWith(renderedInvocation)) {
+    add('rendered-bootstrap');
+  }
   if (/continue-on-error|\|\|\s*(?:true|exit\s+0)|set\s+\+e|--severity(?:=|\s)|--exclude(?:=|\s)|--enable(?:=|\s)|--include(?:=|\s)/i.test(block)) {
     add('lint-masking');
   }
@@ -690,10 +711,31 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the nine substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'agent-macos-native', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
+test('the ten substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'agent-macos-native', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-linux', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
+});
+
+test('the Linux agent job pins Go and proves native/race/cross-package contracts', () => {
+  const block = jobBlock(CODE, 'agent-linux');
+  assert.ok(block.length > 0, 'agent-linux job must be readable');
+  assert.match(block, /uses:\s*actions\/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16/,
+    'setup-go must stay on the reviewed full v6.5.0 commit SHA');
+  assert.match(block, /go-version:\s*'1\.26\.5'/,
+    'the toolchain must be exact rather than inheriting mutable runner Go');
+  assert.match(block, /cache:\s*false/,
+    'Go cache restore/save is unnecessary cross-run state for this standard-library-only module');
+  assert.match(block, /\[ "\$installed_go" != 'go1\.26\.5' \]/,
+    'the job must verify the resolved toolchain before testing');
+  assert.match(block, /expected_agent_executables=\([\s\S]*?git ls-files --stage -- "\$script"[\s\S]*?"\$mode" != '100755'/,
+    'the job must reject package or installer sources missing their executable Git mode');
+  assert.match(block, /working-directory:\s*agent-linux[\s\S]*?go vet \.\/\.\.\.[\s\S]*?go test -count=1 -timeout=2m \.\/\.\.\.[\s\S]*?go test -race -count=1 -timeout=3m \.\/\.\.\./,
+    'linux-only source must run natively with bounded ordinary and race suites');
+  assert.match(block, /scripts\/build\.sh all[\s\S]*?package-deb\.sh amd64 0\.1\.0-1[\s\S]*?package-deb\.sh arm64 0\.1\.0-1/,
+    'both static architectures and exact Debian release packages must be built');
+  assert.doesNotMatch(block, /upload-artifact|release|publish|deploy/i,
+    'the Linux job is verification only and must not publish or deploy a package');
 });
 
 test('the macOS agent has a fixed native Darwin/CGO race gate', () => {
@@ -724,8 +766,8 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-macos-native', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
-    'ci-gate must depend on ALL nine substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-linux', 'agent-macos-native', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
+    'ci-gate must depend on ALL ten substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.
@@ -775,6 +817,9 @@ test('the required test commands are actually present', () => {
     ['PHP syntax lint', /php -l/],
     ['tracked-file enumeration via git', /git ls-files/],
     ['official ShellCheck execution', /env -u SHELLCHECK_OPTS "\$shellcheck_binary"/],
+    ['Linux native race test', /go test -race -count=1 -timeout=3m \.\/\.\.\./],
+    ['Linux amd64 package build', /scripts\/package-deb\.sh amd64 0\.1\.0-1/],
+    ['Linux arm64 package build', /scripts\/package-deb\.sh arm64 0\.1\.0-1/],
     ['targeted agent-update safety tests', /php portal\/tests\/agent_update_pin_test\.php/],
     ['authenticated client-dashboard contract tests', /php portal\/tests\/client_dashboard_test\.php/],
     ['tenant cron fault-isolation tests', /php portal\/tests\/tenant_cron_fanout_test\.php/],

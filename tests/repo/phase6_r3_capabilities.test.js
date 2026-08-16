@@ -50,13 +50,14 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 23 rows, one planned zero-support row, exactly 13 recorded minimums', () => {
+test('the registry is the closed universe: 24 rows, one planned zero-support row, exactly 14 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
-  // Phase 7.3 adds snmp_collector (19 -> 20), interface polling (20 -> 21), and LLDP topology
-  // (21 -> 22); Mac Remote M1 adds its separate Mac-only capability (22 -> 23).
-  assert.equal(rows.length, 23, `registry must hold exactly 23 capability rows (found ${rows.length})`);
+  // Phase 7.3 adds snmp_collector (19 -> 20), interface polling (20 -> 21), and LLDP topology (21 -> 22).
+  // Mac Remote M1 adds its separate Mac-only capability (22 -> 23); Linux L1 adds the read-only
+  // linux_host_health row (23 -> 24), with neither capability granting an executable job type.
+  assert.equal(rows.length, 24, `registry must hold exactly 24 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -65,6 +66,8 @@ test('the registry is the closed universe: 23 rows, one planned zero-support row
     'the bounded interface snapshot operation records the exact 1.19.0 minimum');
   assert.match(LIB, /'snmp_lldp_topology'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.20\.0'/,
     'the bounded LLDP topology operation records the exact 1.20.0 minimum');
+  assert.match(LIB, /'linux_host_health'\s+=> \['label' => '[^']*'[^\n]*'platforms' => \['linux'\][^\n]*'min_version' => '0\.1\.0'/,
+    'Linux L1 health records the exact 0.1.0 Linux-only minimum');
   assert.match(LIB, /'sensor_rw_canary' => \['label' => '[^']*\(6\.1b\)', 'platforms' => \['windows'\], 'min_version' => '1\.12\.0'\]/,
     'the 6.1b canary row records its 1.12.0 minimum (moved null -> 1.12.0 DELIBERATELY in the b2 PR)');
   // 6.1c: the governed-isolation capability ships in the registry (count moved 13 -> 14 in i1);
@@ -73,7 +76,7 @@ test('the registry is the closed universe: 23 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 13, `exactly the thirteen code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 14, `exactly the fourteen code-documented minimums may be recorded (found ${mins.length})`);
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
     'rustdesk_remote_in records 1.6.0 (= rustdesk_agent_min_version())');
   assert.match(LIB, /'macos_rustdesk_remote_in'\s+=> \[[^\n]*'platforms' => \['macos'\][^\n]*'min_version' => '0\.3\.0'/,
@@ -118,10 +121,11 @@ test('heartbeat receipt: registry-whitelist sanitize, CASE-guard store, 42S22 to
   assert.match(HB, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,
     'storage must keep the prior set on an absent report (the rustdesk_status_json pattern)');
   assert.match(HB, /Pre-migration tolerance[\s\S]*?42S22/, 'the 42S22 fallback comment must survive');
-  const fallback = HB.slice(HB.indexOf('42S22'));
+  const fallbackStart = HB.indexOf('$stmt = $transactionPdo->prepare(', HB.indexOf('42S22'));
+  const fallbackEnd = HB.indexOf('// Keep the event', fallbackStart);
+  const fallback = HB.slice(fallbackStart, fallbackEnd);
   assert.match(fallback, /UPDATE agents SET last_seen_at = NOW\(\)/, 'the legacy fallback UPDATE must survive');
-  assert.ok(!fallback.slice(0, fallback.indexOf('$stmt->execute([$lastUser, $publicIp, $localIp, $ver, $rdId'))
-    .includes('capabilities_json'),
+  assert.ok(!fallback.includes('capabilities_json'),
     'the fallback statement must stay on the legacy column set (no capabilities_json in it)');
 });
 
