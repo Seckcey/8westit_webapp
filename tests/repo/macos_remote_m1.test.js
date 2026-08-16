@@ -209,7 +209,7 @@ test('CI pins Go and cross-builds both supported Darwin architectures', () => {
   assert.match(CI, /go-version:\s*'1\.26\.5'/);
   assert.match(CI, /cache:\s*false/);
   assert.match(CI, /go vet \.\/\.\.\./);
-  assert.match(CI, /go test -count=1 \.\/\.\.\./);
+  assert.match(CI, /go test -count=1 -timeout=120s \.\/\.\.\./);
   assert.match(CI, /GOOS=darwin GOARCH=arm64 go build/);
   assert.match(CI, /GOOS=darwin GOARCH=amd64 go build/);
   assert.match(CI, /php portal\/tests\/remote_readiness_db_test\.php/,
