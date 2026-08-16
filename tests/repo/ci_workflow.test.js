@@ -221,6 +221,7 @@ function jobBlock(code, jobId) {
 
 const CI_GATE_RESULTS = Object.freeze([
   ['repo-guards', 'R_REPO_GUARDS'],
+  ['agent-macos-native', 'R_AGENT_MACOS'],
   ['shellcheck', 'R_SHELLCHECK'],
   ['realtime-backend', 'R_REALTIME'],
   ['php-lint', 'R_PHP_LINT'],
@@ -689,10 +690,28 @@ test('shells run in strict mode', () => {
 
 /* ── 15-18. Jobs, gate, and the commands they must actually run ─────────────────────────────────── */
 
-test('the eight substantive jobs exist', () => {
-  for (const job of ['repo-guards', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
+test('the nine substantive jobs exist', () => {
+  for (const job of ['repo-guards', 'agent-macos-native', 'shellcheck', 'realtime-backend', 'php-lint', 'portal-db-tenancy', 'agent-windows', 'authenticode-readiness', 'onboarding-browser']) {
     assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(CODE), `job "${job}" must exist`);
   }
+});
+
+test('the macOS agent has a fixed native Darwin/CGO race gate', () => {
+  const block = jobBlock(CODE, 'agent-macos-native');
+  assert.ok(block.length > 0, 'the native macOS agent job must be readable');
+  assert.match(block, /runs-on:\s*macos-15/, 'the native agent gate must use the fixed macOS 15 runner');
+  assert.match(block, /uses:\s*actions\/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e/, 'the native agent gate must use the reviewed setup-go pin');
+  assert.match(block, /go-version:\s*'1\.26\.5'/, 'the native agent gate must use the exact reviewed Go patch');
+  assert.match(block, /cache:\s*false/, 'the native agent gate must not use a mutable cross-run Go cache');
+  assert.match(block, /test "\$\(go env GOOS\)" = "darwin"/, 'the native gate must prove it is running on Darwin');
+  assert.match(block, /test "\$\(go env GOARCH\)" = "arm64"/, 'the native gate must prove it is running on Apple Silicon');
+  assert.match(block, /test "\$\(go env CGO_ENABLED\)" = "1"/, 'the native gate must prove the race detector has CGO support');
+  assert.match(block, /test -z "\$\(gofmt -l \.\)"/, 'the native gate must reject unformatted Mac agent source');
+  assert.match(block, /go vet \.\/\.\.\./, 'the native gate must vet the Mac agent on Darwin');
+  assert.match(block, /go test -race -c -o "\$RUNNER_TEMP\/milepost-agent-race\.test" \./, 'the native gate must compile the race suite without privilege');
+  assert.match(block, /sudo -n "\$RUNNER_TEMP\/milepost-agent-race\.test" -test\.count=1 -test\.timeout=240s/, 'the native gate must run only the reviewed ephemeral test binary as root');
+  assert.doesNotMatch(block, /sudo\s+(?:-n\s+)?go\b/, 'the native gate must never run the Go toolchain against the checkout as root');
+  assert.match(block, /CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"/, 'the native gate must compile the release-equivalent production binary');
 });
 
 test('ci-gate exists, depends on every substantive job, and cannot be bypassed by a skip', () => {
@@ -705,8 +724,8 @@ test('ci-gate exists, depends on every substantive job, and cannot be bypassed b
   assert.ok(needs, 'ci-gate must declare `needs:`');
   const list = needs[1].split(',').map((s) => s.trim()).sort();
   assert.deepEqual(
-    list, ['agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
-    'ci-gate must depend on ALL eight substantive jobs. Found: ' + list.join(', ')
+    list, ['agent-macos-native', 'agent-windows', 'authenticode-readiness', 'onboarding-browser', 'php-lint', 'portal-db-tenancy', 'realtime-backend', 'repo-guards', 'shellcheck'],
+    'ci-gate must depend on ALL nine substantive jobs. Found: ' + list.join(', ')
   );
 
   // always() is what stops a skipped/cancelled dependency from silently presenting as green.
