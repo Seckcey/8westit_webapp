@@ -144,14 +144,17 @@ try{
     snmp_lldp_release($pdo,101,(string)$lease['lease_token'],(int)$lease['generation']);
 
     $finished=$clock->modify('+1 second')->format('Y-m-d H:i:s');
+    $pdo->exec("INSERT INTO network_scan_profiles
+        (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
+        VALUES(101,1,11,111,10,'remote-lldp',JSON_ARRAY('192.168.0.52/32'),'v3_only',360,300,1,0)");
     $pdo->exec("INSERT INTO network_devices
         (id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name,device_status)
-        VALUES(1001,1,11,111,100,'".str_repeat('b',64)."','provisional_ip','switch-two','discovered')");
+        VALUES(1001,1,11,111,101,'".str_repeat('b',64)."','provisional_ip','switch-two','discovered')");
     $remoteRun=$pdo->prepare("INSERT INTO network_lldp_runs
         (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,neighbor_count,
          sys_uptime_ticks,remote_table_change_ticks,local_chassis_subtype,local_chassis_id_hex,report_hash,
          scheduled_at,started_at,observed_at,finished_at)
-        VALUES(1,100,1001,101,999,'completed',0,100000,90000,4,'112233445566',?, ?,?,?,?)");
+        VALUES(1,101,1001,101,999,'completed',0,100000,90000,4,'112233445566',?, ?,?,?,?)");
     $remoteRun->execute([str_repeat('c',64),$finished,$finished,$finished,$finished]);
     $interfaceRun=$pdo->prepare("INSERT INTO network_interface_runs
         (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,interface_count,
