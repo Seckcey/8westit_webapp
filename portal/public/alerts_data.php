@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';    // current_user() lives here (alerts.php alone does NOT pull it in)
 require_once __DIR__ . '/../lib/alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
+require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
@@ -78,6 +79,30 @@ if ($networkAlertsReady) {
             'acked_at'    => $r['acked_at'],
             'acked_by'    => $r['acked_by_name'],
             'resolved_at' => $r['resolved_at'],
+        ];
+    }
+}
+$networkRulesReady=snmp_network_rules_schema_available(db());
+if($networkRulesReady){
+    foreach(snmp_network_rule_alerts_list($status,300)as$r){
+        $device=trim((string)($r['sys_name']??''));
+        if($device==='')$device=trim((string)($r['vendor']??'').' '.(string)($r['model']??''));
+        if($device==='')$device='network-device#'.(int)$r['device_id'];
+        $interface=trim((string)($r['if_name']??''));if($interface==='')$interface=trim((string)($r['if_alias']??''));
+        if($interface==='')$interface='ifIndex '.(int)$r['if_index'];
+        $opened=!empty($r['opened_at'])?strtotime((string)$r['opened_at'].' UTC'):null;
+        $alerts[]=[
+            'id'=>(int)$r['id'],'agent_id'=>null,'resource_kind'=>'network_interface',
+            'resource_id'=>(int)$r['device_id'],
+            'resource_url'=>'network_integrations.php?id='.(int)$r['client_id'].'#network-device-'.(int)$r['device_id'],
+            'ack_action'=>'network_rule_ack','can_resolve'=>false,'device'=>$device.' / '.$interface,
+            'hostname'=>(string)($r['ip_address']??''),'rule_key'=>'network_rule:'.(string)$r['rule_kind'],
+            'metric_key'=>'snmp_'.(string)$r['rule_kind'],'instance'=>$interface,
+            'severity'=>(string)$r['severity'],'status'=>(string)$r['status'],
+            'threshold'=>$r['threshold_snapshot']!==null?(float)$r['threshold_snapshot']:null,
+            'last_val'=>(float)$r['last_value'],'message'=>(string)$r['message'],
+            'opened_at'=>(string)$r['opened_at'],'age_secs'=>$opened!==null?max(0,$now-$opened):null,
+            'acked_at'=>$r['acked_at'],'acked_by'=>null,'resolved_at'=>$r['resolved_at'],
         ];
     }
 }
@@ -191,6 +216,7 @@ json_out([
     'status'     => $status,
     'open_count' => alerts_open_count(),
     'network_alerts_ready' => $networkAlertsReady,
+    'network_rules_ready' => $networkRulesReady,
     'alerts'     => $alerts,
     'rules'      => $rules,
     'windows'    => $windows,

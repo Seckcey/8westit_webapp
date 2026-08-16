@@ -10,12 +10,12 @@
  *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
  *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED sixteen-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *   3. the mechanism is a FIXED seventeen-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
  *      tenant_provision_requests + onboarding_tutorial_state + phase3_recurring_patching +
  *      phase7_3_snmp_foundation + phase7_3_snmp_client_secrets + phase7_3_snmp_health_monitoring +
  *      phase7_3_snmp_network_alerts + phase7_3_snmp_interfaces + phase7_3_snmp_lldp_topology +
- *      phase7_3_snmp_interface_history) with a
+ *      phase7_3_snmp_interface_history + phase7_3_snmp_network_rules) with a
  *      DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
  *      never prints credentials.
  */
@@ -79,6 +79,9 @@ const PINSNMPLLDP_EXEC = 'fe023df4dea0ecdaa61b9a2a112100ef23dc1758b050ee922bb182
 const MIGSNMPIFH_REL = 'portal/db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql';
 const PINSNMPIFH_FULL = 'd05c35c4a7d474b832b81affad1a16f581f3a5ac15f491cebe7c6077d6c7a1da';
 const PINSNMPIFH_EXEC = '8dff1f3c230dd2b0ff338407242f788bb242b2d40629e68dab0654b5131fa359';
+const MIGSNMPNRULES_REL = 'portal/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql';
+const PINSNMPNRULES_FULL = '1dbff4b4f23e45980a4dc07f954293c5416c320b5a7f0c1b22db86f8ce8e557c';
+const PINSNMPNRULES_EXEC = '9e9676fe180c19232a5018653399b810ee7e2ace53adbe1155b93de24410a70f';
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -96,6 +99,7 @@ const PHPASNMPALERTS = readN('tools/deploy/apply_snmp_network_alerts_migration.p
 const PHPASNMPINTERFACES = readN('tools/deploy/apply_snmp_interfaces_migration.php');
 const PHPASNMPLLDP = readN('tools/deploy/apply_snmp_lldp_topology_migration.php');
 const PHPASNMPIFH = readN('tools/deploy/apply_snmp_interface_history_migration.php');
+const PHPASNMPNRULES = readN('tools/deploy/apply_snmp_network_rules_migration.php');
 const REMOTE = readN('tools/deploy/remote_migrate.sh');
 const RECEIVER = readN('tools/deploy/receiver.sh');
 const CONFIRM = readN('tools/deploy/confirm_migration.sh');
@@ -133,6 +137,12 @@ const SCENARIOS = [
   'snmp_interface_history_receipt_gap_recovery',
   'snmp_interface_history_already_applied_retry',
   'snmp_interface_history_drift_refuses',
+  'snmp_network_rules_audit',
+  'snmp_network_rules_apply_success',
+  'snmp_network_rules_prefix_resume',
+  'snmp_network_rules_receipt_gap_recovery',
+  'snmp_network_rules_already_applied_retry',
+  'snmp_network_rules_drift_refuses',
   'migrate_audit',
   'migrate_apply_success',
   'pilot_window_refuses_apply',
@@ -296,6 +306,33 @@ test('SNMP interface-history protected-runner scenarios pin all bounded recovery
     /"\$before" == "\$after" \]\] \|\| fail "SNMP interface-history receipt-gap recovery created a new backup"/);
   assert.match(MIGRATION_SCENARIOS,
     /"\$before" == "\$after" \]\] \|\| fail "SNMP interface-history idempotent retry created a new backup"/);
+});
+
+test('SNMP network-rule protected-runner scenarios pin all bounded recovery states', () => {
+  assert.match(MIGRATION_SCENARIOS, /if \[\[ "\$SCEN" == snmp_network_rules_\* \]\]; then/,
+    'every network-rule scenario must use the throwaway git-tree package builder');
+  assert.match(MIGRATION_SCENARIOS, /run_migrate_snmp_network_rules\(\)/,
+    'network-rule scenarios must use their dedicated protected runner');
+  assert.match(MIGRATION_SCENARIOS, /seed_snmp_network_rules_intent\(\)/,
+    'network-rule recovery scenarios must use a migration-bound intent helper');
+  assert.match(MIGRATION_SCENARIOS, /seed_snmp_network_rules_receipt\(\)/,
+    'network-rule retry must use a migration-bound strict receipt helper');
+  for (const scenario of [
+    'snmp_network_rules_apply_success',
+    'snmp_network_rules_prefix_resume',
+    'snmp_network_rules_receipt_gap_recovery',
+    'snmp_network_rules_already_applied_retry',
+    'snmp_network_rules_drift_refuses',
+  ]) {
+    assert.match(MIGRATION_SCENARIOS, new RegExp(`\\n  ${scenario}\\)`),
+      `missing protected-runner case for ${scenario}`);
+  }
+  assert.match(MIGRATION_SCENARIOS,
+    /"\$before" == "\$after" \]\] \|\| fail "SNMP network-rule prefix created a backup"/);
+  assert.match(MIGRATION_SCENARIOS,
+    /"\$before" == "\$after" \]\] \|\| fail "SNMP network-rule recovery created a backup"/);
+  assert.match(MIGRATION_SCENARIOS,
+    /"\$before" == "\$after" \]\] \|\| fail "SNMP network-rule retry created a backup"/);
 });
 
 /* ── 2. No drift: migration file ⇄ shell catalog ⇄ PHP applier. ──────────────────────────────────────── */
@@ -1109,8 +1146,107 @@ test('php lint and the pure SNMP interface-history verifier pass', (t) => {
     'pure verifier must complete all thirteen exact-metadata checks');
 });
 
-test('the catalog is a fixed sixteen-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY sixteen migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the SNMP network-rule migration and both pin authorities match exactly', () => {
+  const bytes = Buffer.from(readN(MIGSNMPNRULES_REL), 'utf8');
+  assert.equal(bytes.length, 11629, 'SNMP network-rule migration byte-size drift');
+  assert.equal(sha256(bytes), PINSNMPNRULES_FULL, 'SNMP network-rule full SHA-256 drift');
+  const marker = Buffer.from('SET NAMES utf8mb4;');
+  const idx = bytes.indexOf(marker);
+  assert.ok(idx >= 0, 'SNMP network-rule migration must retain its executable section');
+  assert.equal(sha256(bytes.subarray(idx)), PINSNMPNRULES_EXEC,
+    'SNMP network-rule executable SHA-256 drift');
+  assert.ok(LIBM.includes(`MPM_FULL_SHA256_PHASE7_3_SNMP_NRULES="${PINSNMPNRULES_FULL}"`));
+  assert.ok(LIBM.includes(`MPM_EXEC_SHA256_PHASE7_3_SNMP_NRULES="${PINSNMPNRULES_EXEC}"`));
+  assert.ok(LIBM.includes(`MPM_REPO_PATH_PHASE7_3_SNMP_NRULES="${MIGSNMPNRULES_REL}"`));
+  assert.ok(LIBM.includes('MPM_TABLE_PHASE7_3_SNMP_NRULES="network_rule_policies"'));
+  assert.ok(PHPASNMPNRULES.includes(`const MP_SNMP_NRULE_MIG_FULL_SHA256='${PINSNMPNRULES_FULL}'`));
+  assert.ok(PHPASNMPNRULES.includes(`const MP_SNMP_NRULE_MIG_EXEC_SHA256='${PINSNMPNRULES_EXEC}'`));
+  assert.ok(PHPASNMPNRULES.includes("const MP_SNMP_NRULE_MIG_ID='phase7_3_snmp_network_rules'"));
+  assert.match(REMOTE,
+    /"\$MPM_ID_PHASE7_3_SNMP_NRULES"\) APPLIER="\$HERE\/apply_snmp_network_rules_migration\.php"/);
+  for (const fn of ['expected_columns', 'expected_indexes', 'expected_fks', 'expected_checks']) {
+    assert.match(PHPASNMPNRULES, new RegExp(`function mp_snmp_nrule_mig_${fn}`));
+  }
+  assert.match(PHPASNMPNRULES, /partial_create_ok/);
+  for (const metadata of [
+    'GENERATION_EXPRESSION', 'SUB_PART', 'INDEX_TYPE', 'IS_VISIBLE', 'INDEX_COMMENT',
+    'UNIQUE_CONSTRAINT_SCHEMA', 'UNIQUE_CONSTRAINT_NAME', 'UPDATE_RULE', 'DELETE_RULE',
+    'MATCH_OPTION', 'ENFORCED',
+  ]) {
+    assert.ok(PHPASNMPIFH.includes(metadata),
+      `the hardened shared metadata verifier must pin ${metadata}`);
+  }
+  assert.match(PHPASNMPNRULES, /require_once __DIR__\.'\/apply_snmp_interface_history_migration\.php'/,
+    'the network-rule applier must reuse the hardened exact metadata parser');
+  assert.match(PHPASNMPNRULES, /mp_snmp_ifh_mig_columns[\s\S]*mp_snmp_ifh_mig_indexes[\s\S]*mp_snmp_ifh_mig_checks/,
+    'the network-rule snapshot must actually call the shared exact column, index, and CHECK readers');
+  assert.match(CI, /php tools\/deploy\/tests\/snmp_network_rules_verifier_test\.php/,
+    'CI must execute the pure SNMP network-rule verifier regression suite');
+  assert.match(CI, /php tools\/deploy\/tests\/snmp_network_rules_migration_db_test\.php/,
+    'CI must execute the SNMP network-rule migration against MySQL');
+});
+
+test('the SNMP network-rule artifact is four additive direct-tenant default-off tables', () => {
+  const sql = readN(MIGSNMPNRULES_REL);
+  const executable = sql.slice(sql.indexOf('SET NAMES utf8mb4;'));
+  assert.equal((executable.match(/CREATE TABLE IF NOT EXISTS /g) || []).length, 4,
+    'network-rule migration must create exactly policy, state, alert, and delivery tables');
+  assert.doesNotMatch(executable, /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|TRUNCATE)\b/im,
+    'network-rule migration must contain no DML or mutation of pre-existing objects');
+  for (const table of [
+    'network_rule_policies', 'network_rule_states', 'network_rule_alerts', 'network_rule_deliveries',
+  ]) {
+    const create = executable.slice(executable.indexOf(`CREATE TABLE IF NOT EXISTS ${table}`));
+    assert.match(create.slice(0, create.indexOf('ENGINE=InnoDB')), /\btenant_id\s+INT UNSIGNED NOT NULL/,
+      `${table} must carry required direct tenant ownership`);
+  }
+  assert.match(sql, /is_enabled\s+TINYINT\(1\) NOT NULL DEFAULT 0/,
+    'network-rule policies must default disabled');
+  assert.match(sql, /notifications_enabled\s+TINYINT\(1\) NOT NULL DEFAULT 0/,
+    'network-rule notifications must default disabled');
+  assert.match(sql, /UNIQUE KEY uq_netrulealert_active \(tenant_id, active_policy_id\)/,
+    'only one active incident is allowed per exact policy');
+  assert.match(sql,
+    /UNIQUE KEY uq_netruledelivery_event_target[\s\S]*\(tenant_id, network_rule_alert_id, event, channel, target\)/,
+    'network-rule delivery enqueue must be event/target idempotent');
+  assert.match(sql, /rule_kind\s+ENUM\('link_down','utilization','error_rate','discard_rate'\)/,
+    'the migration must expose only the four reviewed typed rules');
+});
+
+test('php lint and the pure SNMP network-rule verifier pass', (t) => {
+  for (const rel of [
+    'tools/deploy/apply_snmp_network_rules_migration.php',
+    'tools/deploy/tests/snmp_network_rules_verifier_test.php',
+    'tools/deploy/tests/snmp_network_rules_migration_db_test.php',
+  ]) {
+    try { execFileSync('php', ['-l', rel], { cwd: REPO_ROOT }); }
+    catch (e) {
+      if (e && e.code === 'ENOENT') {
+        if (IN_CI) assert.fail('php unavailable in CI');
+        t.skip('php not available');
+        return;
+      }
+      assert.fail(`php -l failed for ${rel}:\n${(e.stdout || '') + (e.stderr || '')}`);
+    }
+  }
+  let out;
+  try {
+    out = execFileSync('php', ['tools/deploy/tests/snmp_network_rules_verifier_test.php'],
+      { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (e) {
+    if (e && e.code === 'ENOENT') {
+      if (IN_CI) assert.fail('php unavailable in CI');
+      t.skip('php not available');
+      return;
+    }
+    assert.fail(`pure SNMP network-rule verifier failed:\n${(e.stdout || '') + (e.stderr || '')}`);
+  }
+  assert.match(out, /ALL 13 CHECKS PASSED; FAIL=0/,
+    'pure verifier must complete all thirteen exact-metadata checks');
+});
+
+test('the catalog is a fixed seventeen-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY seventeen migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
@@ -1120,11 +1256,11 @@ test('the catalog is a fixed sixteen-id selection with no arbitrary path/SQL/com
   // client-owned secrets/status/test extension, the twelfth is its inert health evidence schema, and the
   // thirteenth is the separate default-off network-device availability-alert resource family, and the
   // fourteenth is the inert bounded interface snapshot/rate resource family, the fifteenth is the
-  // inert exact-device LLDP topology snapshot family, and the sixteenth is bounded per-interface
-  // metric history and rollups). The guard
+  // inert exact-device LLDP topology snapshot family, the sixteenth is bounded per-interface
+  // metric history and rollups, and the seventeenth is the default-off typed network-rule family). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
-  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE3_PATCHING" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_CLIENT" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_HEALTH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_ALERTS" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_INTERFACES" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_LLDP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_IFH" \]\]/.test(LIBM),
-    'mpm_is_known_id must accept exactly the sixteen pinned identifiers (and nothing else)');
+  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE3_PATCHING" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_CLIENT" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_HEALTH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_ALERTS" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_INTERFACES" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_LLDP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_IFH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_NRULES" \]\]/.test(LIBM),
+    'mpm_is_known_id must accept exactly the seventeen pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
@@ -1141,16 +1277,17 @@ test('the catalog is a fixed sixteen-id selection with no arbitrary path/SQL/com
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_INTERFACES="phase7_3_snmp_interfaces"'), 'the SNMP interfaces migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_LLDP="phase7_3_snmp_lldp_topology"'), 'the SNMP LLDP migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_IFH="phase7_3_snmp_interface_history"'), 'the SNMP interface-history migration id must be pinned');
-  // Exactly sixteen catalog ids exist; growth requires this guard to change intentionally.
+  assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_NRULES="phase7_3_snmp_network_rules"'), 'the SNMP network-rule migration id must be pinned');
+  // Exactly seventeen catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
-    'the catalog must contain EXACTLY the sixteen pinned migration ids');
+    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
+    'the catalog must contain EXACTLY the seventeen pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 16, 'mpm_field must branch explicitly on all sixteen ids');
+  assert.equal([...new Set(fieldIds)].length, 17, 'mpm_field must branch explicitly on all seventeen ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
@@ -1203,6 +1340,13 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM,
     /SYNCED MILEPOST SNMP INTERFACE HISTORY TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'SNMP interface history must require a target-SHA-bound server-tool sync attestation');
+  assert.match(CONFIRM, /APPLY MILEPOST PHASE7_3 SNMP NETWORK RULES MIGRATION/,
+    'SNMP network rules must require its distinct phrase');
+  assert.match(CONFIRM, /phase7_3_snmp_network_rules\)/,
+    'the gate must branch on the SNMP network-rule selection');
+  assert.match(CONFIRM,
+    /SYNCED MILEPOST SNMP NETWORK RULES TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'SNMP network rules must require a target-SHA-bound server-tool sync attestation');
   // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
   assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
   assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');

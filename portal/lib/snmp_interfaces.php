@@ -18,6 +18,7 @@ const MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_TICKS = MP_SNMP_INTERFACE_RATE_MAX_INT
 const MP_SNMP_UINT64_MAX = '18446744073709551615';
 
 require_once __DIR__.'/snmp_interface_history.php';
+require_once __DIR__.'/snmp_network_rules.php';
 
 /** Exact boolean interface gate layered on the existing polling-only SNMPv3 posture. */
 function snmp_interfaces_enabled(?array $raw = null): bool
@@ -530,6 +531,9 @@ function snmp_interface_ingest_report(
     if(!snmp_interfaces_enabled($rawSettings))return['status'=>'disabled','interfaces'=>0];
     if(!snmp_interface_schema_available($pdo)||!snmp_interface_history_schema_available($pdo))
         throw new RuntimeException('SNMP interface schema is unavailable');
+    $networkRulesOn=snmp_network_rules_enabled($rawSettings);
+    $networkRulesReady=snmp_network_rules_schema_available($pdo);
+    if($networkRulesOn&&!$networkRulesReady)throw new RuntimeException('SNMP network rule schema is unavailable');
     $report=snmp_interface_report_sanitize($raw);
     if($report===null)throw new InvalidArgumentException('invalid interface report');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('interface report transaction unavailable');
@@ -586,6 +590,9 @@ function snmp_interface_ingest_report(
             $unavailable=tenant_prepare($pdo,"UPDATE network_interfaces SET rate_state='unavailable',
                     in_bps=NULL,out_bps=NULL,updated_at=? WHERE tenant_id=? AND device_id=? AND is_present=1",$tenantId);
             $unavailable->execute([$effectiveAt,$tenantId,$deviceId]);
+            if($networkRulesReady)snmp_network_rules_mark_device_unknown(
+                $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt
+            );
             $finish=tenant_prepare($pdo,"UPDATE network_interface_runs SET run_status='failed',failure_code=?,
                     interface_count=0,sys_uptime_ticks=NULL,report_hash=?,observed_at=NULL,finished_at=?
                 WHERE tenant_id=? AND id=? AND run_status='running'",$tenantId);
@@ -651,6 +658,9 @@ function snmp_interface_ingest_report(
                 WHERE tenant_id=? AND device_id=? AND is_present=1 AND if_index NOT IN ($marks)",$tenantId);
             $missing->execute(array_merge([$effectiveAt,$effectiveAt,$tenantId,$deviceId],$seen));
         }
+        if($networkRulesReady)snmp_network_rules_evaluate_device(
+            $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt,$networkRulesOn
+        );
         $finish=tenant_prepare($pdo,"UPDATE network_interface_runs SET run_status='completed',failure_code='',
                 interface_count=?,sys_uptime_ticks=?,report_hash=?,observed_at=?,finished_at=?
             WHERE tenant_id=? AND id=? AND run_status='running'",$tenantId);

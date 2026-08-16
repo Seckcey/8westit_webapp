@@ -535,6 +535,22 @@ function snmp_network_device_retire(
                     $deviceRetiredAt
                 );
             }
+            /* Typed interface rules are a separate additive family. A genuine absence is a
+               mixed-deploy no-op; a partial family or metadata error aborts retirement so no
+               active incident or pending delivery can survive behind a retired device. */
+            if (!function_exists('snmp_network_rules_lifecycle_schema_present')) {
+                $ruleLibrary = __DIR__ . '/snmp_network_rules.php';
+                if (is_file($ruleLibrary)) require_once $ruleLibrary;
+            }
+            if (function_exists('snmp_network_rules_lifecycle_schema_present')
+                && snmp_network_rules_lifecycle_schema_present($transactionPdo)) {
+                snmp_network_rules_retire_device(
+                    $transactionPdo,
+                    $tenantId,
+                    $deviceId,
+                    $deviceRetiredAt
+                );
+            }
 
             if ($changed) {
                 $retire = tenant_prepare(

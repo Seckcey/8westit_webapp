@@ -123,6 +123,29 @@ if [[ "$SCEN" == snmp_interface_history_* ]]; then
   ARCHIVESNMPIFH="$PKGSNMPIFH/milepost-migration.tar.gz"
 fi
 
+# Build the in-review network-rule migration from a private git tree without staging developer work.
+ARCHIVESNMPNRULES=""
+if [[ "$SCEN" == snmp_network_rules_* ]]; then
+  SNMP_NRULES_PACKAGING_ROOT="$WORK/snmp-network-rules-packaging"
+  mkdir -p "$SNMP_NRULES_PACKAGING_ROOT/tools/deploy" \
+    "$SNMP_NRULES_PACKAGING_ROOT/portal/db/migrations"
+  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
+    "$SNMP_NRULES_PACKAGING_ROOT/tools/deploy/"
+  cp "$ROOT/portal/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql" \
+    "$SNMP_NRULES_PACKAGING_ROOT/portal/db/migrations/"
+  git -C "$SNMP_NRULES_PACKAGING_ROOT" init -q
+  git -C "$SNMP_NRULES_PACKAGING_ROOT" config core.autocrlf false
+  git -C "$SNMP_NRULES_PACKAGING_ROOT" add tools/deploy portal/db/migrations
+  git -C "$SNMP_NRULES_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
+    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
+  SNMP_NRULES_TARGET="$(git -C "$SNMP_NRULES_PACKAGING_ROOT" rev-parse HEAD)"
+  PKGSNMPNRULES="$WORK/pkgsnmpnrules"; mkdir -p "$PKGSNMPNRULES"
+  ( cd "$SNMP_NRULES_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
+    "$SNMP_NRULES_TARGET" phase7_3_snmp_network_rules "$PKGSNMPNRULES" ) >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the SNMP network-rule migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVESNMPNRULES="$PKGSNMPNRULES/milepost-migration.tar.gz"
+fi
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -162,6 +185,14 @@ SNMP_IFH_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schema_o
 SNMP_IFH_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":2,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_interface_metric_samples","network_interface_metric_rollups"],"rows_by_table":{"network_interface_metric_samples":1,"network_interface_metric_rollups":1},"drift":false,"mismatches":[]}'
 SNMP_IFH_INTRO_DRIFT='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":["network_interface_metric_samples"],"rows_by_table":{"network_interface_metric_samples":0},"drift":true,"mismatches":["network_interface_metric_samples column set or order mismatch"]}'
 SNMP_IFH_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_interface_metric_samples","network_interface_metric_rollups"],"rows_by_table":{"network_interface_metric_samples":0,"network_interface_metric_rollups":0},"drift":false,"mismatches":[]}'
+
+# Network rules use the same contract across exactly four ordered tables.
+SNMP_NRULES_INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":true,"present_tables":[],"rows_by_table":[],"drift":false,"mismatches":[]}'
+SNMP_NRULES_INTRO_PREFIX='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":true,"present_tables":["network_rule_policies"],"rows_by_table":{"network_rule_policies":0},"drift":false,"mismatches":[]}'
+SNMP_NRULES_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_rule_policies","network_rule_states","network_rule_alerts","network_rule_deliveries"],"rows_by_table":{"network_rule_policies":0,"network_rule_states":0,"network_rule_alerts":0,"network_rule_deliveries":0},"drift":false,"mismatches":[]}'
+SNMP_NRULES_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":4,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_rule_policies","network_rule_states","network_rule_alerts","network_rule_deliveries"],"rows_by_table":{"network_rule_policies":1,"network_rule_states":1,"network_rule_alerts":1,"network_rule_deliveries":1},"drift":false,"mismatches":[]}'
+SNMP_NRULES_INTRO_DRIFT='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":["network_rule_policies"],"rows_by_table":{"network_rule_policies":0},"drift":true,"mismatches":["network_rule_policies column set or order mismatch"]}'
+SNMP_NRULES_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_rule_policies","network_rule_states","network_rule_alerts","network_rule_deliveries"],"rows_by_table":{"network_rule_policies":0,"network_rule_states":0,"network_rule_alerts":0,"network_rule_deliveries":0},"drift":false,"mismatches":[]}'
 
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
@@ -233,6 +264,12 @@ run_migrate_snmp_interface_history() { # <mode> — same, for the two-table SNMP
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESNMPIFH" 2>&1)"; RC=$?
+}
+
+run_migrate_snmp_network_rules() { # <mode> — same, for the four-table SNMP network-rule package
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESNMPNRULES" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -471,6 +508,57 @@ seed_snmp_interface_history_receipt() {
   "kind": "milepost-migration-receipt",
   "migrationId": "phase7_3_snmp_interface_history",
   "table": "network_interface_metric_samples",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_snmp_network_rules_intent() {
+  local target ts backup sha size exec_sha
+  target="$SNMP_NRULES_TARGET"; ts="20260816T100000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified SNMP network-rule backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$SNMP_NRULES_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_network_rules exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "phase7_3_snmp_network_rules",
+  "table": "network_rule_policies",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
+JSON
+}
+
+seed_snmp_network_rules_receipt() {
+  local target ts backup sha exec_sha
+  target="$SNMP_NRULES_TARGET"; ts="20260816T110000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified SNMP network-rule receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$SNMP_NRULES_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_network_rules exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "phase7_3_snmp_network_rules",
+  "table": "network_rule_policies",
   "checksum": "$exec_sha",
   "targetSha": "$target",
   "appliedAtUtc": "$ts",
@@ -942,6 +1030,74 @@ case "$SCEN" in
       || fail "SNMP interface-history drift refusal changed the original intent"
     [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
       || fail "SNMP interface-history drift refusal wrote a receipt"
+    finish ;;
+
+  snmp_network_rules_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVESNMPNRULES" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "SNMP network-rule audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "SNMP network-rule audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" || fail "SNMP network-rule audit did not stay DB-free"
+    grep -qi "network_rule_policies" <<<"$OUT" || fail "SNMP network-rule audit did not name the anchor table"
+    grep -qi "every activation gate remains off" <<<"$OUT" || fail "SNMP network-rule audit did not preserve default-off"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "SNMP network-rule audit wrote under backup root"
+    finish ;;
+
+  snmp_network_rules_apply_success)
+    printf '%s' "$SNMP_NRULES_INTRO_ABSENT" > "$STUB_INTROSPECT"
+    printf '%s' "$SNMP_NRULES_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_snmp_network_rules apply
+    (( RC == 0 )) || fail "SNMP network-rule fresh apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "SNMP network-rule fresh apply did not report success: $OUT"
+    grep -qi "every activation gate remains off" <<<"$OUT" || fail "SNMP network-rule fresh apply widened activation"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] || fail "SNMP network-rule apply lacks one backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] || fail "SNMP network-rule apply lacks one intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] || fail "SNMP network-rule apply lacks one receipt"
+    grep -q '"migrationId": "phase7_3_snmp_network_rules"' "$BK"/milepost-migration-intent-*.json || fail "SNMP network-rule intent has wrong id"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] || fail "SNMP network-rule apply leaked backup options"
+    finish ;;
+
+  snmp_network_rules_prefix_resume)
+    printf '%s' "$SNMP_NRULES_INTRO_PREFIX" > "$STUB_INTROSPECT"
+    printf '%s' "$SNMP_NRULES_APPLY_OK" > "$STUB_APPLY"
+    seed_snmp_network_rules_intent; before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_network_rules apply
+    (( RC == 0 )) || fail "SNMP network-rule prefix resume exited $RC: $OUT"
+    grep -q "exact empty prefix" <<<"$OUT" || fail "SNMP network-rule prefix resume was not reported: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "SNMP network-rule prefix resume did not finish"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"; [[ "$before" == "$after" ]] || fail "SNMP network-rule prefix created a backup"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] || fail "SNMP network-rule prefix lacks one receipt"
+    finish ;;
+
+  snmp_network_rules_receipt_gap_recovery)
+    printf '%s' "$SNMP_NRULES_INTRO_EXACT_EMPTY" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_snmp_network_rules_intent; before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_network_rules apply
+    (( RC == 0 )) || fail "SNMP network-rule receipt-gap recovery exited $RC: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" || fail "SNMP network-rule receipt-gap recovery was not reported: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"; [[ "$before" == "$after" ]] || fail "SNMP network-rule recovery created a backup"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] || fail "SNMP network-rule recovery lacks one receipt"
+    finish ;;
+
+  snmp_network_rules_already_applied_retry)
+    printf '%s' "$SNMP_NRULES_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_snmp_network_rules_receipt; before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_network_rules apply
+    (( RC == 0 )) || fail "SNMP network-rule retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" || fail "SNMP network-rule retry was not reported: $OUT"
+    grep -q "4 non-empty tables preserved" <<<"$OUT" || fail "SNMP network-rule retry lost populated count"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"; [[ "$before" == "$after" ]] || fail "SNMP network-rule retry created a backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] || fail "SNMP network-rule retry created an intent"
+    finish ;;
+
+  snmp_network_rules_drift_refuses)
+    printf '%s' "$SNMP_NRULES_INTRO_DRIFT" > "$STUB_INTROSPECT"; printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_snmp_network_rules_intent; before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_network_rules apply
+    (( RC != 0 )) || fail "SNMP network-rule drift should refuse"
+    grep -q "does not match the pinned resumable empty prefix" <<<"$OUT" || fail "SNMP network-rule drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"; [[ "$before" == "$after" ]] || fail "SNMP network-rule drift created a backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "SNMP network-rule drift wrote a receipt"
     finish ;;
 
   migrate_audit)

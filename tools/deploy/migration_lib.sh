@@ -228,9 +228,20 @@ MPM_MODE_PHASE7_3_SNMP_IFH="100644"
 MPM_MAX_BYTES_PHASE7_3_SNMP_IFH="65536"
 MPM_TABLE_PHASE7_3_SNMP_IFH="network_interface_metric_samples"
 
+# Phase 7.3 typed SNMP interface rules: four additive, directly tenant-owned tables for exact
+# interface policies, streak state, incidents, and idempotent deliveries. The migration inserts no
+# rows and every persisted activation flag defaults off. Requires the SNMP interface schema.
+MPM_ID_PHASE7_3_SNMP_NRULES="phase7_3_snmp_network_rules"
+MPM_REPO_PATH_PHASE7_3_SNMP_NRULES="portal/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql"
+MPM_FULL_SHA256_PHASE7_3_SNMP_NRULES="1dbff4b4f23e45980a4dc07f954293c5416c320b5a7f0c1b22db86f8ce8e557c"
+MPM_EXEC_SHA256_PHASE7_3_SNMP_NRULES="9e9676fe180c19232a5018653399b810ee7e2ace53adbe1155b93de24410a70f"
+MPM_MODE_PHASE7_3_SNMP_NRULES="100644"
+MPM_MAX_BYTES_PHASE7_3_SNMP_NRULES="65536"
+MPM_TABLE_PHASE7_3_SNMP_NRULES="network_rule_policies"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -287,6 +298,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_PHASE7_3_SNMP_IFH" ]]; then
     path="$MPM_REPO_PATH_PHASE7_3_SNMP_IFH"; full="$MPM_FULL_SHA256_PHASE7_3_SNMP_IFH"; esha="$MPM_EXEC_SHA256_PHASE7_3_SNMP_IFH"
     mode="$MPM_MODE_PHASE7_3_SNMP_IFH"; cap="$MPM_MAX_BYTES_PHASE7_3_SNMP_IFH"; table="$MPM_TABLE_PHASE7_3_SNMP_IFH"
+  elif [[ "$id" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]; then
+    path="$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES"; full="$MPM_FULL_SHA256_PHASE7_3_SNMP_NRULES"; esha="$MPM_EXEC_SHA256_PHASE7_3_SNMP_NRULES"
+    mode="$MPM_MODE_PHASE7_3_SNMP_NRULES"; cap="$MPM_MAX_BYTES_PHASE7_3_SNMP_NRULES"; table="$MPM_TABLE_PHASE7_3_SNMP_NRULES"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -313,7 +327,7 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
@@ -330,6 +344,7 @@ mpm_migration_entry_ok() {
   basesnmpinterfaces="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_INTERFACES")"
   basesnmplldp="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_LLDP")"
   basesnmpifh="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_IFH")"
+  basesnmpnrules="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -341,7 +356,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -366,6 +381,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_INTERFACES")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_INTERFACES"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_LLDP")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_LLDP"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_IFH")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_IFH"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_NRULES"; return 0; fi
   return 1
 }
 

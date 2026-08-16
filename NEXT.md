@@ -236,12 +236,13 @@ These are real release or product decisions; no document or green test silently 
 
 These need no new product ruling, but their production effects still follow the normal release gate.
 
-- **Continue SNMP beyond the accepted interface-history release.** Health, availability alerts, current
-  interfaces, LLDP, and per-interface traffic/error/discard history are released default-off at
-  `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`; signed agent 1.21.0 is installed only on RPM-DC1. The bounded
-  canaries are closed with every gate off, and Exchange now provider-traces the real CRITICAL and RESOLVED
-  messages as delivered. The remaining queue is richer rules/inventory, authenticated traps, and
-  broader-vendor acceptance.
+- **Release and accept the source-ready typed SNMP interface-rule slice.** Health, availability alerts,
+  current interfaces, LLDP, and per-interface traffic/error/discard history remain released default-off at
+  `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`; signed agent 1.21.0 remains installed only on RPM-DC1. Typed
+  link-down/utilization/error/discard rules are now being prepared as a separate four-table, exact-interface,
+  default-off portal slice with no agent or OID change. It still requires green CI, protected migration,
+  default-off deploy, signed-in acceptance, and a separately authorized named-interface canary. Richer
+  inventory, authenticated traps, and broader-vendor acceptance remain after it.
 
 - **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads
   `CLOSED`, which now looks stale — but it was left untouched **on purpose**: the guard around it is

@@ -379,7 +379,8 @@ test('design record separates deployed default-off monitoring from bounded accep
   assert.match(design, /two RPM access points respond to bounded SNMPv3 discovery/i);
   assert.match(design, /broader vendor and[\s\S]*device-family acceptance remains open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
-  assert.match(design, /source-ready interface reliability\/history[\s\S]*richer network alert rules and traps/i);
+  assert.match(design,
+    /Source-ready next slice \(not deployed, migrated, or production-accepted\)[\s\S]*typed exact-interface[\s\S]*rules_enabled[\s\S]*Richer inventory snapshots and trap ingestion[\s\S]*remain/i);
 });
 
 test('production alert closeout preserves skipped rows and records fresh dispatcher acceptance', () => {

@@ -67,7 +67,7 @@ try{
     if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
-        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_interfaces.php','snmp_lldp_topology.php']as$file)
+        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php','snmp_interfaces.php','snmp_lldp_topology.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('L',32);$off=['discovery_enabled'=>false,'polling_enabled'=>false,'interfaces_enabled'=>false,
         'lldp_topology_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>base64_encode($master),

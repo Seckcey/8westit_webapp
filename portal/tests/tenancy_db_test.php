@@ -274,6 +274,20 @@ $ddl = [
     "CREATE TABLE network_alert_deliveries (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, network_alert_id BIGINT NOT NULL,
         status VARCHAR(16) NOT NULL DEFAULT 'pending', last_error TEXT NULL) ENGINE=InnoDB",
+    "CREATE TABLE network_rule_policies (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, device_id BIGINT NOT NULL,
+        is_enabled TINYINT NOT NULL DEFAULT 0, notifications_enabled TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+    "CREATE TABLE network_rule_states (tenant_id INT NOT NULL, policy_id BIGINT NOT NULL,
+        condition_state VARCHAR(16) NOT NULL DEFAULT 'unknown',breach_streak INT NOT NULL DEFAULT 0,
+        clear_streak INT NOT NULL DEFAULT 0,last_value DECIMAL(30,6) NULL,
+        last_evaluated_at DATETIME NOT NULL,PRIMARY KEY(tenant_id,policy_id)) ENGINE=InnoDB",
+    "CREATE TABLE network_rule_alerts (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1,device_id BIGINT NOT NULL,status VARCHAR(16) NOT NULL DEFAULT 'open',
+        resolution_reason VARCHAR(32) NOT NULL DEFAULT '',opened_at DATETIME NOT NULL,
+        last_observed_at DATETIME NOT NULL,acked_at DATETIME NULL,resolved_at DATETIME NULL) ENGINE=InnoDB",
+    "CREATE TABLE network_rule_deliveries (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1,network_rule_alert_id BIGINT NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'pending',last_error TEXT NULL) ENGINE=InnoDB",
     "CREATE TABLE audit_log (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
         action VARCHAR(64) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE tenant_settings (tenant_id INT PRIMARY KEY, alert_email_to TEXT NULL) ENGINE=InnoDB",
@@ -961,6 +975,18 @@ $pdo->exec("INSERT INTO network_alerts (id,tenant_id,device_id) VALUES (31,3,300
 $pdo->exec("INSERT INTO network_alert_deliveries
     (id,tenant_id,network_alert_id,status,last_error) VALUES
     (31,3,31,'pending',NULL),(32,3,31,'sent',NULL)");
+$pdo->exec("INSERT INTO network_rule_policies
+    (id,tenant_id,device_id,is_enabled,notifications_enabled) VALUES
+    (31,3,3001,1,1),(32,3,3002,0,0)");
+$pdo->exec("INSERT INTO network_rule_states
+    (tenant_id,policy_id,condition_state,breach_streak,clear_streak,last_value,last_evaluated_at) VALUES
+    (3,31,'breach',2,0,80.000000,'2026-08-14 08:55:00')");
+$pdo->exec("INSERT INTO network_rule_alerts
+    (id,tenant_id,device_id,status,resolution_reason,opened_at,last_observed_at,acked_at,resolved_at) VALUES
+    (31,3,3001,'acked','','2026-08-14 08:50:00','2099-01-01 00:00:00','2099-01-01 00:00:00',NULL)");
+$pdo->exec("INSERT INTO network_rule_deliveries
+    (id,tenant_id,network_rule_alert_id,status,last_error) VALUES
+    (31,3,31,'pending',NULL),(32,3,31,'sent',NULL)");
 $pdo->exec("INSERT INTO network_scan_profiles
     (id,tenant_id,lease_owner_agent_id,lease_token_hash,lease_acquired_at,lease_renewed_at,lease_expires_at) VALUES
     (31,3,301,REPEAT('e',64),'2026-08-14 09:00:00','2026-08-14 09:01:00','2026-08-14 09:04:00'),
@@ -1040,6 +1066,10 @@ t('lifecycle collision: refusal rolls back status, ownership, hierarchy, key, wo
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=31")->fetchColumn() === 'pending'
     && $pdo->query("SELECT status FROM network_alert_deliveries WHERE id=31")->fetchColumn() === 'pending'
     && (int)$pdo->query("SELECT is_enabled FROM network_alert_policies WHERE id=31")->fetchColumn() === 1
+    && $pdo->query("SELECT status FROM network_rule_deliveries WHERE id=31")->fetchColumn() === 'pending'
+    && $pdo->query("SELECT status FROM network_rule_alerts WHERE id=31")->fetchColumn() === 'acked'
+    && $pdo->query("SELECT condition_state FROM network_rule_states WHERE policy_id=31")->fetchColumn() === 'breach'
+    && (int)$pdo->query("SELECT is_enabled FROM network_rule_policies WHERE id=31")->fetchColumn() === 1
     && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=32")->fetchColumn() === 'queued'
     && $pdo->query("SELECT run_status FROM network_poll_runs WHERE id=33")->fetchColumn() === 'running'
     && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=32")->fetchColumn() === 'queued'
@@ -1071,6 +1101,9 @@ t('lifecycle suspend: every changed surface reports an exact nonzero count',
     && $suspendResult['alert_deliveries_skipped'] === 2
     && $suspendResult['network_alert_deliveries_skipped'] === 1
     && $suspendResult['network_alert_policies_disabled'] === 1
+    && $suspendResult['network_rule_deliveries_skipped'] === 1
+    && $suspendResult['network_rule_alerts_resolved'] === 1
+    && $suspendResult['network_rule_policies_disabled'] === 1
     && $suspendResult['network_poll_runs_cancelled'] === 2
     && $suspendResult['network_scan_runs_cancelled'] === 2
     && $suspendResult['network_interface_runs_cancelled'] === 1
@@ -1151,6 +1184,19 @@ t('lifecycle suspend: network outbox is terminal and policy activation cannot si
     && $pdo->query("SELECT status FROM network_alert_deliveries WHERE id=32")->fetchColumn() === 'sent'
     && (int)$pdo->query("SELECT COUNT(*) FROM network_alert_policies
         WHERE tenant_id=3 AND (is_enabled<>0 OR notifications_enabled<>0)")->fetchColumn() === 0);
+t('lifecycle suspend: interface-rule outbox, incident, streak and policy are terminalized atomically',
+    $pdo->query("SELECT status FROM network_rule_deliveries WHERE id=31")->fetchColumn() === 'skipped'
+    && $pdo->query("SELECT last_error FROM network_rule_deliveries WHERE id=31")->fetchColumn()
+        === 'Stopped by tenant lifecycle transition'
+    && $pdo->query("SELECT status FROM network_rule_deliveries WHERE id=32")->fetchColumn() === 'sent'
+    && (int)$pdo->query("SELECT COUNT(*) FROM network_rule_alerts
+        WHERE id=31 AND status='resolved' AND resolution_reason='policy_disabled'
+          AND resolved_at=last_observed_at AND resolved_at>=acked_at")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM network_rule_states
+        WHERE tenant_id=3 AND condition_state='unknown' AND breach_streak=0 AND clear_streak=0
+          AND last_value IS NULL")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM network_rule_policies
+        WHERE tenant_id=3 AND (is_enabled<>0 OR notifications_enabled<>0)")->fetchColumn() === 0);
 t('lifecycle suspend: queued/running health work is terminal, clock-safe, and tenant-bounded',
     (int)$pdo->query("SELECT COUNT(*) FROM network_poll_runs
         WHERE tenant_id=3 AND id IN (32,33) AND run_status='cancelled' AND failure_code=''
@@ -1221,7 +1267,9 @@ $reactivateResult = mp_tenant_lifecycle_atomic(
 );
 $zeroReactivationCounts = true;
 foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped',
-          'network_alert_deliveries_skipped','network_alert_policies_disabled','svc_outbox_dead_lettered',
+          'network_alert_deliveries_skipped','network_alert_policies_disabled',
+          'network_rule_deliveries_skipped','network_rule_alerts_resolved','network_rule_policies_disabled',
+          'svc_outbox_dead_lettered',
           'network_poll_runs_cancelled','network_scan_runs_cancelled',
           'network_interface_runs_cancelled','network_lldp_runs_cancelled','network_profile_leases_cleared',
           'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted','patch_schedules_disabled'] as $countKey) {
@@ -1871,8 +1919,25 @@ t('lifecycle mixed deploy: a partially present LLDP family fails closed and roll
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1101")->fetchColumn() === 'pending'
     && !$pdo->inTransaction());
 
+$pdo->exec('DROP TABLE network_lldp_runs');
+$pdo->exec('DROP TABLE network_rule_deliveries');
+$partialRuleFamilyFailure = '';
+try {
+    mp_tenant_lifecycle_atomic($pdo, $legacyTenantId, 'suspend', static function (): void {});
+} catch (TenantLifecycleInvalid $e) {
+    $partialRuleFamilyFailure = $e->getMessage();
+}
+t('lifecycle mixed deploy: a partially present network-rule family fails closed and rolls back',
+    $partialRuleFamilyFailure === 'tenant lifecycle schema family is incomplete'
+    && $pdo->query("SELECT status FROM tenants WHERE id=$legacyTenantId")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT tenant_id FROM agents WHERE id=1101")->fetchColumn() === $legacyTenantId
+    && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=111")->fetchColumn() === 1
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1101")->fetchColumn() === 'pending'
+    && !$pdo->inTransaction());
+
 $legacyAbsentNetworkTables = [
     'network_alert_deliveries', 'network_alerts', 'network_alert_policies',
+    'network_rule_deliveries', 'network_rule_alerts', 'network_rule_states', 'network_rule_policies',
     'network_interface_metric_rollups', 'network_interface_metric_samples',
     'network_interface_runs', 'network_interfaces',
     'network_lldp_neighbors', 'network_lldp_runs',
@@ -1902,6 +1967,7 @@ $legacyResult = mp_tenant_lifecycle_atomic(
 $legacyOptionalCountsZero = true;
 foreach ([
     'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
+    'network_rule_deliveries_skipped', 'network_rule_alerts_resolved', 'network_rule_policies_disabled',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
     'network_interface_runs_cancelled', 'network_lldp_runs_cancelled','network_profile_leases_cleared',
 ] as $countKey) {

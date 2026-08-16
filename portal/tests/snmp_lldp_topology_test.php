@@ -8,7 +8,7 @@ file_put_contents($fixture . '/lib/bootstrap.php', "<?php\nfunction cfg(string \
 $portal = dirname(__DIR__);
 foreach (['snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
     'snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php',
-    'snmp_health_assignment.php','snmp_interface_history.php','snmp_interfaces.php','snmp_lldp_topology.php'] as $file) {
+    'snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php','snmp_interfaces.php','snmp_lldp_topology.php'] as $file) {
     if (!copy($portal . '/lib/' . $file, $fixture . '/lib/' . $file)) {
         fwrite(STDERR, "fixture copy failed\n"); exit(2);
     }

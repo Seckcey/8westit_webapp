@@ -233,6 +233,61 @@ function mp_network_alert_dispatch_disabled_sweep(PDO $pdo, int $tenantId): int
     );
 }
 
+/** Lock, deliver, and update one typed SNMP network-rule outbox row. */
+function mp_network_rule_dispatch_candidate(
+    PDO$pdo,int$tenantId,array$candidate,string$now,int$maxTry,string$base,
+    callable$webhookSender,callable$mailSender
+): ?string {
+    $maxTry=max(1,min(1000,$maxTry));
+    return mp_active_tenant_write($pdo,$tenantId,
+        static function(PDO$tx)use($tenantId,$candidate,$now,$maxTry,$base,$webhookSender,$mailSender):?string{
+            $lock=tenant_prepare($tx,"SELECT id,attempts FROM network_rule_deliveries
+                WHERE id=? AND tenant_id=? AND status='pending'
+                  AND (next_try_at IS NULL OR next_try_at<=?) FOR UPDATE",$tenantId);
+            $lock->execute([(int)$candidate['id'],$tenantId,$now]);$current=$lock->fetch();
+            if(!is_array($current))return null;
+            [$subject,$body]=snmp_network_rule_email_render($candidate,(string)$candidate['event'],$base);
+            $channel=(string)$candidate['channel'];$err=null;$ok=false;
+            try{
+                if($channel==='webhook')$ok=$webhookSender((string)$candidate['target'],$subject,$body,$err);
+                else{
+                    $to=array_values(array_filter(array_map('trim',explode(',',(string)$candidate['target'])),'strlen'));
+                    if($to===[]){$skip=tenant_prepare($tx,"UPDATE network_rule_deliveries
+                        SET status='skipped',last_error='no recipients'
+                        WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
+                        $skip->execute([(int)$candidate['id'],$tenantId]);return'skipped';}
+                    $ok=$mailSender($to,$subject,$body,$err);
+                }
+            }catch(Throwable$e){$ok=false;$err=$e->getMessage();}
+            if($ok){$mark=tenant_prepare($tx,"UPDATE network_rule_deliveries SET status='sent',sent_at=?,
+                    attempts=LEAST(attempts+1,1000),last_error=''
+                WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
+                $mark->execute([gmdate('Y-m-d H:i:s'),(int)$candidate['id'],$tenantId]);return'sent';}
+            $attempts=(int)$current['attempts']+1;
+            if($attempts>=$maxTry){$mark=tenant_prepare($tx,"UPDATE network_rule_deliveries
+                    SET status='failed',attempts=LEAST(attempts+1,1000),last_error=?
+                WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
+                $mark->execute([mb_substr((string)$err,0,255),(int)$candidate['id'],$tenantId]);return'failed';}
+            $delay=min(1800,60*(2**min($attempts,5)));$next=gmdate('Y-m-d H:i:s',time()+$delay);
+            $mark=tenant_prepare($tx,"UPDATE network_rule_deliveries SET attempts=LEAST(attempts+1,1000),
+                    last_error=?,next_try_at=? WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
+            $mark->execute([mb_substr((string)$err,0,255),$next,(int)$candidate['id'],$tenantId]);return'retry';
+        }
+    );
+}
+
+function mp_network_rule_dispatch_disabled_sweep(PDO$pdo,int$tenantId): int
+{
+    return mp_active_tenant_write($pdo,$tenantId,
+        static function(PDO$tx)use($tenantId):int{
+            $skip=tenant_prepare($tx,"UPDATE network_rule_deliveries SET status='skipped',
+                last_error='Stopped because SNMP network rules are disabled'
+                WHERE tenant_id=? AND status='pending'",$tenantId);
+            $skip->execute([$tenantId]);return$skip->rowCount();
+        }
+    );
+}
+
 if (defined('MP_ALERTS_DISPATCH_SEAM_ONLY') && MP_ALERTS_DISPATCH_SEAM_ONLY === true) return;
 
 require_once __DIR__ . '/../lib/alerts.php';
@@ -242,6 +297,7 @@ require_once __DIR__ . '/../lib/alert_reminders.php';   // pure reminder decisio
 require_once __DIR__ . '/../lib/baseline.php';          // pure baseline statistics (Phase 2.3)
 require_once __DIR__ . '/../lib/baseline_alerts.php';   // pure baseline-alert decisions (DEFAULT OFF)
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
+require_once __DIR__ . '/../lib/snmp_network_rules.php';
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
@@ -273,6 +329,11 @@ $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $a, $nowTs
 $tenantFailures = 0;
 $networkSchemaAvailable = snmp_network_alerts_schema_available($pdo);
 $networkAlertsOn = $networkSchemaAvailable && snmp_network_alerts_enabled();
+/* Unlike presentation probes, an outbox drain must distinguish genuine pre-migration absence from
+   partial schema or metadata failure. The latter aborts this tenant pass instead of reporting a
+   successful cleanup that never happened. */
+$networkRuleSchemaAvailable = snmp_network_rules_lifecycle_schema_present($pdo);
+$networkRulesOn = $networkRuleSchemaAvailable && snmp_network_rules_enabled();
 
 /* Apply the independent SNMP kill switch before endpoint work. A failure in the endpoint engine
    must never leave disabled network deliveries eligible for a later send. */
@@ -280,9 +341,14 @@ if ($networkSchemaAvailable && !$networkAlertsOn) {
     $networkSkipped = mp_network_alert_dispatch_disabled_sweep($pdo, tenant_require());
     $line("network outbox: disabled skipped={$networkSkipped}");
 }
+if ($networkRuleSchemaAvailable && !$networkRulesOn) {
+    $networkRuleSkipped=mp_network_rule_dispatch_disabled_sweep($pdo,tenant_require());
+    $line("network rule outbox: disabled skipped={$networkRuleSkipped}");
+}
 
 if (!$alertsOn) {
     if (!$networkSchemaAvailable) $line('disabled cleanup: network schema unavailable');
+    if (!$networkRuleSchemaAvailable) $line('disabled cleanup: network rule schema unavailable');
     return;
 }
 
@@ -512,6 +578,35 @@ if ($networkAlertsOn) {
     $line("network outbox: sent={$networkSent} retry={$networkRetry} failed={$networkFailed} skipped={$networkSkipped} (scanned=".count($networkRows).')');
 }
 
+/* ── 2c) Drain typed exact-interface rule deliveries. This family is directly tenant-owned and
+          deliberately inherits no endpoint maintenance, dependency, automation, or ticket path. ── */
+if($networkRulesOn){
+    $ruleSel=tenant_prepare($pdo,"SELECT rd.id,rd.network_rule_alert_id,rd.event,rd.channel,rd.target,rd.attempts,
+            ra.device_id,ra.if_index,ra.rule_kind,ra.direction,ra.severity,ra.message,ra.opened_at,ra.resolved_at,
+            nd.sys_name,nd.vendor,nd.model,ni.if_name,ni.if_alias,c.name AS client_name,s.name AS site_name,
+            (SELECT da.ip_address FROM network_device_addresses da
+              WHERE da.tenant_id=rd.tenant_id AND da.device_id=ra.device_id
+              ORDER BY da.is_primary DESC,da.id LIMIT 1) AS ip_address
+        FROM network_rule_deliveries rd
+        JOIN network_rule_alerts ra ON ra.tenant_id=rd.tenant_id AND ra.id=rd.network_rule_alert_id
+        JOIN network_devices nd ON nd.tenant_id=rd.tenant_id AND nd.id=ra.device_id
+        JOIN network_interfaces ni ON ni.tenant_id=rd.tenant_id AND ni.device_id=ra.device_id AND ni.if_index=ra.if_index
+        JOIN clients c ON c.tenant_id=rd.tenant_id AND c.id=nd.client_id
+        LEFT JOIN sites s ON s.id=nd.site_id AND s.client_id=c.id
+        WHERE rd.tenant_id=? AND ra.tenant_id=? AND nd.tenant_id=? AND c.tenant_id=?
+          AND rd.status='pending' AND (rd.next_try_at IS NULL OR rd.next_try_at<=?)
+        ORDER BY rd.id LIMIT 100",tenant_require());
+    $ruleSel->execute([tenant_require(),tenant_require(),tenant_require(),tenant_require(),$now]);
+    $ruleRows=$ruleSel->fetchAll();$ruleSent=0;$ruleFailed=0;$ruleRetry=0;$ruleSkipped=0;
+    foreach($ruleRows as$ruleCandidate){$outcome=mp_network_rule_dispatch_candidate(
+        $pdo,tenant_require(),$ruleCandidate,$now,$maxTry,$base,
+        static function(string$target,string$subject,string$body,?string&$err):bool{return webhook_send($target,$subject,$body,$err);},
+        static function(array$to,string$subject,string$body,?string&$err):bool{return mailer_send($to,$subject,$body,$err);}
+    );if($outcome==='sent')$ruleSent++;elseif($outcome==='failed')$ruleFailed++;
+      elseif($outcome==='retry')$ruleRetry++;elseif($outcome==='skipped')$ruleSkipped++;}
+    $line("network rule outbox: sent={$ruleSent} retry={$ruleRetry} failed={$ruleFailed} skipped={$ruleSkipped} (scanned=".count($ruleRows).')');
+}
+
 if ($tenantFailures > 0) {
     throw new RuntimeException('tenant work failed');
 }
@@ -578,4 +673,26 @@ function snmp_network_alert_email_render(array$r,string$event,string$base):array
     if($base!==''){$lines[]='';$lines[]='Open in Milepost: '.$base.'/alerts.php';}
     $lines[]='';$lines[]='— Milepost, an 8 West IT product';
     return[$subject,implode("\n",$lines)];
+}
+
+/** Build a secret-free typed interface-rule notification. */
+function snmp_network_rule_email_render(array$r,string$event,string$base):array
+{
+    $device=trim((string)($r['sys_name']??''));
+    if($device==='')$device=trim((string)($r['vendor']??'').' '.(string)($r['model']??''));
+    if($device==='')$device='network-device#'.(int)($r['device_id']??0);
+    $interface=trim((string)($r['if_name']??''));if($interface==='')$interface=trim((string)($r['if_alias']??''));
+    if($interface==='')$interface='ifIndex '.(int)($r['if_index']??0);
+    $sev=strtoupper((string)($r['severity']??'warning'));$tag=$event==='resolve'?'RESOLVED':$sev;
+    $verb=$event==='resolve'?'resolved from valid clear evidence':'opened after its sustained condition';
+    $subject="[Milepost {$tag}] {$device} / {$interface} — ".(string)($r['message']??'network rule');
+    $lines=["A Milepost network interface alert was {$verb}.",'','Device:    '.$device,
+        'Interface: '.$interface,'Client:    '.(string)($r['client_name']??''),
+        'Site:      '.((string)($r['site_name']??'')!==''?(string)$r['site_name']:'(no site)'),
+        'IP:        '.((string)($r['ip_address']??'')!==''?(string)$r['ip_address']:'Not reported'),
+        'Severity:  '.$sev,'Condition: '.(string)($r['message']??''),
+        'Opened:    '.(string)($r['opened_at']??'').' UTC'];
+    if($event==='resolve'&&!empty($r['resolved_at']))$lines[]='Resolved:  '.(string)$r['resolved_at'].' UTC';
+    if($base!==''){$lines[]='';$lines[]='Open in Milepost: '.$base.'/alerts.php';}
+    $lines[]='';$lines[]='— Milepost, an 8 West IT product';return[$subject,implode("\n",$lines)];
 }
