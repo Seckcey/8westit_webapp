@@ -6,8 +6,12 @@ published with `fleet_wide=false`, and assigned only to RPM-DC1. The bounded two
 canary produced green health and honest `unsupported` LLDP evidence on both access points, with zero
 neighbor rows or guessed links. Signed-in presentation acceptance passed, and every discovery, health,
 interface, LLDP, and v2c gate plus the exact profiles/collectors/leases returned off. The exact-device
-availability-alert policy/open/ack/recovery/delivery canary remains to be completed. Full evidence is in
-[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md).
+availability-alert state-machine canary also passed: quiet through two misses, one incident at the third,
+signed-in acknowledgement, first-fresh-success recovery, and one open plus one recovery delivery queued.
+Actual outbound email acceptance remains blocked because Microsoft Graph rejected the configured sender
+mailbox as `MailboxNotEnabledForRESTAPI`. Full evidence is in
+[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md) and
+[`deployment/SNMP_ALERT_CANARY_2026_08_16.md`](deployment/SNMP_ALERT_CANARY_2026_08_16.md).
 
 **Current release boundary (deployed, default-off):** LLDP remains a separate exact-device `lldp_poll`
 operation backed by a protected two-table schema, bounded IEEE LLDP-MIB collection, latest-neighbor
@@ -366,8 +370,8 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
 
 ## Still required before any broader monitoring rollout
 
-- complete the exact-device availability-alert policy/open/ack/recovery/delivery canary while keeping
-  unrelated devices and tenants out of scope;
+- restore an approved working outbound-email sender/transport and complete one actual network-alert
+  delivery acceptance; the exact-device policy/open/ack/recovery state-machine canary is complete;
 - intentionally install and operate the bounded retention command before any ongoing health/LLDP pilot;
 - extend hardware acceptance across representative SNMPv3 vendors and failure modes; and
 - separately review interface history/charts, richer network alert rules, and traps. Discovery expansion,
@@ -375,7 +379,8 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
   separate owner decisions.
 
 The LLDP merge/CI, protected audit and migration, default-off portal deploy, signed-in empty-schema
-acceptance, agent 1.20.0 signing/publication/exact-agent assignment, and bounded RPM canary are complete.
+acceptance, agent 1.20.0 signing/publication/exact-agent assignment, bounded RPM LLDP canary, and exact-device
+availability-alert state-machine canary are complete.
 Both approved access points returned the safe `unsupported` result, no neighbor row was written, and the
 owner controller returned the whole pilot to a verified off/quiet state. See the 2026-08-16 closeout linked
 at the top of this document.

@@ -10,11 +10,14 @@ applied with verified release controls. Agent 1.20.0 is signed, published with `
 installed only on RPM-DC1. The bounded two-device RPM health/LLDP canary produced green health plus honest
 `unsupported` LLDP evidence on both access points, wrote zero neighbor rows or guessed edges, passed
 signed-in presentation acceptance, and returned every SNMP gate, profile, collector, lease, marker, and
-timer to off/quiet state. The exact-device availability-alert policy/open/ack/recovery/delivery canary is
-the remaining acceptance gate for this released set. This is one named-client scope, never fleet-wide
-authorization. **Current accepted production SHA `75861577fd0713cf229b166b07140ec06fbee67a`; next
+timer to off/quiet state. The exact-device availability-alert state machine also passed quiet-through-two,
+third-miss open, signed-in acknowledgement, first-fresh-success recovery, and idempotent delivery enqueue/
+retry acceptance. Actual outbound email remains unaccepted because Graph rejected the configured sender
+mailbox as `MailboxNotEnabledForRESTAPI`. This is one named-client scope, never fleet-wide authorization.
+**Current accepted production SHA `75861577fd0713cf229b166b07140ec06fbee67a`; next
 `expected_current_sha=75861577fd0713cf229b166b07140ec06fbee67a`.** Full LLDP release and canary evidence:
-[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md).
+[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md). Alert evidence:
+[`deployment/SNMP_ALERT_CANARY_2026_08_16.md`](deployment/SNMP_ALERT_CANARY_2026_08_16.md).
 
 The LLDP boundary remains default-off: a separate exact-device `lldp_poll` operation, bounded IEEE
 LLDP-MIB collection, latest-neighbor presentation, conservative same-client topology resolution, and no
@@ -1010,7 +1013,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, latest interface state/current rates, and LLDP latest-neighbor/topology are deployed default-off at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed/published only for RPM-DC1; bounded health/interface/LLDP evidence exists, every canary gate is back off, and the alert canary remains open. Interface history/charts, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, latest interface state/current rates, and LLDP latest-neighbor/topology are deployed default-off at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed/published only for RPM-DC1; bounded health/interface/LLDP evidence exists, and the availability-alert state-machine canary passed through open, signed-in acknowledgement, and recovery. Every canary gate is back off. Actual outbound email acceptance is blocked on the configured Graph sender mailbox. Interface history/charts, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -1202,11 +1205,12 @@ zero-activation sentence true.
 
 ## Current priority order (authoritative)
 
-1. **Finish SNMP acceptance and land the default-off LLDP slice.** Complete the exact-device
-   availability-alert policy/open/ack/recovery/delivery canary for the existing 1.19.0 RPM scope. Then
-   review and merge the two-table LLDP schema, exact-device lifecycle, conservative topology presentation,
-   and agent 1.20.0; apply/deploy/sign through the protected default-off path and validate one exact saved
-   device before any broader rollout. Keep LLDP and every unrelated activation off throughout.
+1. **Finish SNMP outbound-email acceptance and continue the bounded SNMP roadmap.** The released health,
+   interface, LLDP, and availability-alert state-machine canaries are complete and every runtime gate is
+   back off. Restore an approved REST-capable Graph sender mailbox or approved working alternate transport,
+   then prove one actual exact-device network-alert delivery end to end. Later engineering remains separately
+   gated: interface errors/discards and history, richer rules/inventory, authenticated traps, and broader-
+   vendor acceptance. Keep every unrelated activation off throughout.
 2. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
    mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
    external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway
