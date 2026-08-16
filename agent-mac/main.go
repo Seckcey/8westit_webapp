@@ -603,7 +603,7 @@ func runLoop(cli *client, cfg config, st state) {
 			// heartbeat concern. The independent supervisor has already canceled normal work
 			// and begun local retirement, even if this loop was blocked in HTTP or inventory.
 			runCycleForSupervisorTransition(cli, cfg, &st, event.Session, false, &rd, true,
-				tracker, probe, provision, event.Epoch, true, event.Transition)
+				tracker, probe, provision, event.Epoch, true, event.Transition, collectInventory)
 		case <-ticker.C:
 			doInventory := time.Since(lastInventory) >= inventoryInterval
 			runCycle(cli, cfg, &st, currentConsoleSession(), doInventory, &rd, false, tracker, probe, provision)
@@ -766,13 +766,13 @@ func runCycleForSupervisorEpoch(cli *client, cfg config, st *state, console cons
 	rd *rdReport, doProvision bool, tracker *remoteInputTracker, probe *remoteProbeCache,
 	provision *rdProvisionCoordinator, supervisorEpoch uint64, allowProvision bool) {
 	runCycleForSupervisorTransition(cli, cfg, st, console, doInventory, rd, doProvision,
-		tracker, probe, provision, supervisorEpoch, allowProvision, nil)
+		tracker, probe, provision, supervisorEpoch, allowProvision, nil, collectInventory)
 }
 
 func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console consoleSession, doInventory bool,
 	rd *rdReport, doProvision bool, tracker *remoteInputTracker, probe *remoteProbeCache,
 	provision *rdProvisionCoordinator, supervisorEpoch uint64, allowProvision bool,
-	supervisedTransition *consoleTransitionWork) {
+	supervisedTransition *consoleTransitionWork, inventorySnapshot func() map[string]any) {
 	current, inputChanged, consoleChanged := tracker.updateForSupervisedSession(*st, console, supervisorEpoch)
 	probe.updateInput(current)
 	remote := probe.snapshot()
@@ -896,7 +896,7 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 	}
 
 	if doInventory {
-		inventoryStatus, inventoryErr := cli.postInventory(collectInventory())
+		inventoryStatus, inventoryErr := cli.postInventory(inventorySnapshot())
 		if inventoryErr != nil {
 			log.Printf("inventory error: %v", inventoryErr)
 		} else if inventoryStatus != http.StatusOK {

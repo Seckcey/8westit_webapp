@@ -1798,8 +1798,9 @@ func TestConsoleBarrierOutlivesStaleCycleAndSlowInventory(t *testing.T) {
 	cli.token = st.Token
 	cycleDone := make(chan struct{})
 	go func() {
-		runCycle(cli, config{}, &st, consoleSession{User: "alice", UID: 501}, true,
-			&rdReport{Status: map[string]any{}}, true, tracker, probe, coordinator)
+		runCycleForSupervisorTransition(cli, config{}, &st, consoleSession{User: "alice", UID: 501}, true,
+			&rdReport{Status: map[string]any{}}, true, tracker, probe, coordinator, 0, true, nil,
+			func() map[string]any { return map[string]any{} })
 		close(cycleDone)
 	}()
 	<-heartbeatStarted
