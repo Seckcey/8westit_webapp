@@ -129,14 +129,14 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(HARNESS, /caps\.Length == 21/, 'the harness pins the advertised set at 21 after adding SNMP LLDP topology');
 });
 
-test('the Mac agent is untouched (6.1a is Windows-only)', () => {
+test('the Mac agent remains outside 6.1a while its later M1 remote capability stays explicit', () => {
   const MACMAIN = readN('agent-mac/main.go');
   const MACPORTAL = readN('agent-mac/portal.go');
-  assert.match(MACMAIN, /const agentVersion = "0\.2\.6"/, 'the Mac build stays 0.2.6');
+  assert.match(MACMAIN, /const agentVersion = "0\.3\.0"/, 'the later Mac Remote M1 build is pinned at 0.3.0');
   assert.ok(!MACMAIN.includes('av_posture') && !MACPORTAL.includes('av_posture'),
     'no av_posture surface on the Mac agent');
-  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory"\}/,
-    'the Mac advertised set stays presence + inventory');
+  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in"\}/,
+    'the Mac advertised set adds only its later Mac-specific remote capability, never AV posture');
 });
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {

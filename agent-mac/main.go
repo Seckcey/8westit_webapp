@@ -1,34 +1,71 @@
-// Command milepost-agent is the Milepost macOS endpoint agent (Phase 7 — presence + inventory since
-// slice 7.1; RustDesk remote-in provisioning since slice 7.2).
-//
-// It enrolls with the portal, then heartbeats (so the device shows online/offline), periodically uploads
-// a hardware/software inventory snapshot, and provisions the hash-pinned RustDesk client against the
-// 8 West relay so the Dashboard "Remote In" button works — using the SAME portal API the Windows agent
-// uses. It still does NOT execute jobs, patch, or self-update (later slices). Runs as a launchd
-// LaunchDaemon (root). Config + state live under /Library/Application Support/8WestIT/Agent.
+// Command milepost-agent is the Milepost macOS endpoint agent. It enrolls, heartbeats, uploads
+// inventory, provisions a reviewed RustDesk build, and reports bounded Remote In readiness. It does
+// not execute portal jobs, patch, or self-update. The resident process runs as a root LaunchDaemon.
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.2.6"
+const agentVersion = "0.3.0"
 
-const inventoryInterval = 30 * time.Minute
+const (
+	inventoryInterval   = 30 * time.Minute
+	rdProvisionTimeout  = 5 * time.Minute
+	consoleWatchCadence = 1 * time.Second
+)
 
 func main() {
-	once := flag.Bool("once", false, "run a single heartbeat + inventory cycle, then exit (install verification)")
+	// Hidden user read/write modes run only after dropping to the console UID/GID. Root-only uninstall
+	// helpers parse/scrub bounded ownership state. Handle all before normal config/enrollment startup.
+	if len(os.Args) == 3 && os.Args[1] == "--internal-rustdesk-user-write" {
+		if err := rdInternalUserWrite(os.Args[2], os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "RustDesk user configuration write failed")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--internal-rustdesk-user-read" {
+		if err := rdInternalUserRead(os.Args[2], os.Stdout); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				os.Exit(3)
+			}
+			fmt.Fprintln(os.Stderr, "RustDesk user configuration read failed")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "--internal-rustdesk-scrub-access" {
+		if err := rdInternalAccessScrub(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "RustDesk remote-access cleanup failed")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--internal-rustdesk-managed-uids" {
+		if err := rdInternalManagedUIDs(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "RustDesk managed-session evidence read failed")
+			os.Exit(1)
+		}
+		return
+	}
+
+	once := flag.Bool("once", false, "run one heartbeat-first provisioning and verification cycle, then exit")
 	showVer := flag.Bool("version", false, "print the agent version and exit")
 	flag.Parse()
-
 	if *showVer {
 		fmt.Println("milepost-agent (macOS) " + agentVersion)
 		return
@@ -36,36 +73,64 @@ func main() {
 
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	log.SetPrefix("milepost-agent: ")
-
+	instanceLock, err := acquireAgentInstanceLock()
+	if err != nil {
+		log.Fatalf("instance lock: %v", err)
+	}
+	defer instanceLock.Close()
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatalf("config: %v (is the agent installed? see agent-mac/README.md)", err)
 	}
 	cli := newClient(cfg.PortalURL)
-
 	st, err := loadState()
 	if err != nil {
 		log.Fatalf("state: %v", err)
 	}
-
+	if migrated, changed := retireLegacyRustDeskCredential(st); changed {
+		// Mac 0.3.0 retires the historical plaintext-at-rest password before any network call.
+		st = migrated
+		if err := saveState(st); err != nil {
+			log.Fatalf("legacy RustDesk credential removal could not be persisted: %v", err)
+		}
+	}
+	// Enrollment is network I/O and can consume the full client timeout. Close any persisted
+	// endpoint whose authorization/session evidence is not safe before that call, including a
+	// token-empty restart and a corrupt ledger with a separately bounded active-UID set.
+	if err := preNetworkEndpointClosure(&st, currentConsoleSession(), rdRunContext); err != nil {
+		log.Fatalf("pre-network RustDesk closure: %v", err)
+	}
 	if st, err = ensureEnrolled(cli, cfg, st); err != nil {
 		if *once {
 			log.Fatalf("enroll: %v", err)
 		}
-		log.Printf("enroll failed: %v — will retry", err)
+		log.Printf("enroll failed: %v - will retry", err)
 	}
-
 	if *once {
-		var rd rdReport
-		runCycle(cli, cfg, &st, true, &rd, true)
+		if err := runOnce(cli, cfg, &st); err != nil {
+			log.Printf("one-shot verification incomplete: %v", err)
+			os.Exit(1)
+		}
 		return
 	}
-
 	runLoop(cli, cfg, st)
 }
 
-// ensureEnrolled makes sure we hold a bearer token: if state has none, generate a UUID (if needed),
-// enroll with the pre-shared key, and persist the token. Sets cli.token. Idempotent.
+func retireLegacyRustDeskCredential(st state) (state, bool) {
+	changed := false
+	if st.RustDeskPass != "" {
+		st.RustDeskPass = ""
+		changed = true
+	}
+	uidChanged, err := addRustDeskManagedUID(&st, 0)
+	if err == nil && uidChanged {
+		changed = true
+	}
+	return st, changed
+}
+
+// ensureEnrolled acquires and persists a bearer token. The UUID is saved even when enrollment fails
+// so retries reattach the same portal row rather than orphaning devices.
 func ensureEnrolled(cli *client, cfg config, st state) (state, error) {
 	if st.Token != "" {
 		cli.token = st.Token
@@ -83,8 +148,6 @@ func ensureEnrolled(cli *client, cfg config, st state) (state, error) {
 	}
 	resp, err := cli.enroll(cfg.EnrollmentKey, st.AgentUID, hostname(), "macOS", productVersion(), agentVersion)
 	if err != nil {
-		// Persist the UUID even on failure so retries reuse the same identity (re-enroll re-attaches the
-		// same agent row rather than orphaning a new one).
 		_ = saveState(st)
 		return st, err
 	}
@@ -99,145 +162,1167 @@ func ensureEnrolled(cli *client, cfg config, st state) (state, error) {
 	return st, nil
 }
 
-// ensureRelayInfo backfills the RustDesk relay host/key for agents enrolled before slice 7.2: the
-// relay block arrives only in the enroll response, so re-enroll once (same UUID — enroll.php upserts
-// the same agent row) when it is missing and the pre-shared key is still on disk.
-func ensureRelayInfo(cli *client, cfg config, st state) state {
-	if st.RelayHost != "" || cfg.EnrollmentKey == "" || !validUUID(st.AgentUID) {
-		return st
-	}
-	resp, err := cli.enroll(cfg.EnrollmentKey, st.AgentUID, hostname(), "macOS", productVersion(), agentVersion)
-	if err != nil {
-		log.Printf("relay backfill enroll failed: %v", err)
-		return st
-	}
-	st.Token = resp.Token
-	st.RelayHost = resp.RustDesk.RelayHost
-	st.RelayKey = resp.RustDesk.RelayKey
-	cli.token = st.Token
-	if err := saveState(st); err != nil {
-		log.Printf("relay backfill save: %v", err)
-	}
-	return st
+// remoteInputTracker gives every token/relay transition an in-process epoch. The epoch closes the
+// A -> B -> A race: a late worker result for the first A cannot be accepted as the later A.
+type remoteInputTracker struct {
+	initialized         bool
+	epoch               uint64
+	last                remoteProbeInput
+	lastConsoleUID      int
+	lastConsoleUser     string
+	lastSupervisorEpoch uint64
 }
 
-// runLoop heartbeats on the enroll-provided cadence and uploads inventory on its own slower timer,
-// re-enrolling if the token is ever rejected. RustDesk provisioning runs on the inventory cadence
-// (first cycle + every 30 min): a full ensure() is subprocess-heavy, so between runs the heartbeat
-// re-sends the last report (the server keeps prior values regardless).
-func runLoop(cli *client, cfg config, st state) {
-	hb := 60 * time.Second
-	log.Printf("started (version %s, portal %s, heartbeat %s)", agentVersion, cfg.PortalURL, hb)
-	tick := time.NewTicker(hb)
-	defer tick.Stop()
+func (t *remoteInputTracker) update(st state) remoteProbeInput {
+	next, _, _ := t.updateForConsole(st, t.lastConsoleUID)
+	return next
+}
 
-	var rd rdReport
-	runCycle(cli, cfg, &st, true, &rd, true) // first cycle immediately (heartbeat + inventory + provision)
-	lastInv := time.Now()
+// updateForConsole advances the private input epoch when the serving login context changes, even
+// when portal policy is unchanged. No username is stored in the worker binding or serialized in
+// the readiness envelope.
+func (t *remoteInputTracker) updateForConsole(st state, consoleUID int) (remoteProbeInput, bool, bool) {
+	if consoleUID <= 0 {
+		consoleUID = 0
+	}
+	next := remoteProbeInput{Token: st.Token, RelayHost: st.RelayHost, RelayKey: st.RelayKey, ConsoleUID: consoleUID}
+	consoleChanged := t.initialized && consoleUID != t.lastConsoleUID
+	changed := !t.initialized || next.Token != t.last.Token || next.RelayHost != t.last.RelayHost ||
+		next.RelayKey != t.last.RelayKey || consoleUID != t.lastConsoleUID
+	if changed {
+		t.epoch++
+		t.initialized = true
+	}
+	next.Epoch = t.epoch
+	t.last = next
+	t.lastConsoleUID = consoleUID
+	return next, changed, consoleChanged
+}
 
-	for range tick.C {
-		doInv := time.Since(lastInv) >= inventoryInterval
-		runCycle(cli, cfg, &st, doInv, &rd, doInv)
-		if doInv {
-			lastInv = time.Now()
+// updateForSession also treats a different nonempty account marker at the same UID as a fresh
+// serving generation. The marker stays process-private and is never copied into remoteProbeInput or
+// readiness JSON; this closes UID-reuse/login-session transitions without reporting a username.
+func (t *remoteInputTracker) updateForSession(st state, console consoleSession) (remoteProbeInput, bool, bool) {
+	priorUID := t.lastConsoleUID
+	priorUser := t.lastConsoleUser
+	next, changed, consoleChanged := t.updateForConsole(st, console.UID)
+	user := console.User
+	if console.UID <= 0 {
+		user = ""
+	}
+	if priorUID == console.UID && console.UID > 0 && priorUser != "" && user != priorUser {
+		t.epoch++
+		next.Epoch = t.epoch
+		t.last = next
+		changed = true
+		consoleChanged = true
+	}
+	t.lastConsoleUser = user
+	return next, changed, consoleChanged
+}
+
+func (t *remoteInputTracker) updateForSupervisedSession(st state, console consoleSession,
+	supervisorEpoch uint64) (remoteProbeInput, bool, bool) {
+	next, changed, consoleChanged := t.updateForSession(st, console)
+	if supervisorEpoch > t.lastSupervisorEpoch {
+		t.lastSupervisorEpoch = supervisorEpoch
+		if !consoleChanged {
+			t.epoch++
+			next.Epoch = t.epoch
+			t.last = next
+		}
+		changed = true
+		consoleChanged = true
+	}
+	return next, changed, consoleChanged
+}
+
+// applyRelayRotation distinguishes absent fields from present empty strings. Empty is an intentional
+// clear and is persisted; invalid non-empty policy is also persisted, then provisioning fails closed.
+func applyRelayRotation(st *state, rotation relayRotation) bool {
+	changed := false
+	if rotation.HostPresent {
+		host := rotation.Host
+		if st.RelayHost != host {
+			st.RelayHost = host
+			changed = true
 		}
 	}
+	if rotation.KeyPresent {
+		key := rotation.Key
+		if st.RelayKey != key {
+			st.RelayKey = key
+			changed = true
+		}
+	}
+	return changed
 }
 
-// rdProvisionTimeout is the hard watchdog on one provisioning pass. Presence must NEVER be hostage
-// to provisioning (the 2026-07-21 dogfood hang) — the heartbeat runs first regardless, and a pass
-// that exceeds this budget is abandoned (its goroutine finishes on its own state copy and is
-// discarded; the next scheduled pass retries).
-const rdProvisionTimeout = 5 * time.Minute
+// sendBlockedRemoteTransition overwrites server-side readiness after a relay/token transition. The
+// heartbeat endpoint intentionally preserves absent values, so cache invalidation alone is not a
+// fail-closed signal. The small cap handles a bounded A -> B -> A response sequence without allowing
+// a misbehaving server to hold the agent in an unbounded loop.
+func sendBlockedRemoteTransition(cli *client, st *state, rd rdReport, console consoleSession,
+	tracker *remoteInputTracker, probe *remoteProbeCache, current remoteProbeInput) remoteProbeInput {
+	for attempt := 0; attempt < 3; attempt++ {
+		transition := transitioningRemoteEndpoint(current, time.Now())
+		probe.publishForInput(current, transition)
+		status, response, err := cli.heartbeat(console.User, primaryLocalIP(), agentVersion,
+			reportWithRemote(rd, &transition))
+		if err != nil || status != http.StatusOK {
+			log.Printf("readiness-transition heartbeat: status=%d err=%v", status, err)
+			return current
+		}
+		if !applyRelayRotation(st, response.RustDesk) {
+			return current
+		}
+		if saveErr := saveState(*st); saveErr != nil {
+			log.Printf("relay rotation save: %v", saveErr)
+		}
+		current = tracker.update(*st)
+		probe.updateInput(current)
+	}
+	return current
+}
 
-// provisionRustDesk runs one watchdog-bounded provisioning pass. On timely completion it merges the
-// provisioning record into st, persists it, and returns the fresh report; on timeout it leaves st
-// untouched and keeps the previous report.
-func provisionRustDesk(cli *client, cfg config, st *state, rd *rdReport) (fresh bool) {
-	*st = ensureRelayInfo(cli, cfg, *st)
-	// Identity ops must target the console user's session — that's the RustDesk instance that
-	// actually serves the screen on macOS (root has a separate, non-serving identity).
-	stCopy := *st
-	done := make(chan rdReport, 1)
-	go func() {
-		p := &rdProvisioner{relayHost: stCopy.RelayHost, relayKey: stCopy.RelayKey,
-			consoleUser: loggedInUser(), st: &stCopy}
-		done <- p.ensure()
-	}()
-	select {
-	case rep := <-done:
-		st.RustDeskPass = stCopy.RustDeskPass
-		st.RustDeskProvisionStatus = stCopy.RustDeskProvisionStatus
-		st.RustDeskProvisionDetail = stCopy.RustDeskProvisionDetail
-		st.RustDeskProvisionAt = stCopy.RustDeskProvisionAt
-		*rd = rep
-		_ = saveState(*st)
-		return true
-	case <-time.After(rdProvisionTimeout):
-		log.Printf("rustdesk provisioning exceeded %s — abandoned until the next pass", rdProvisionTimeout)
+type rdProvisionInput struct {
+	Binding remoteProbeInput
+	State   state
+	Disable bool
+}
+
+type rdProvisionResult struct {
+	Binding  remoteProbeInput
+	State    state
+	Report   rdReport
+	TimedOut bool
+}
+
+type rdProvisionFunc func(context.Context, rdProvisionInput) rdProvisionResult
+
+// rdProvisionCoordinator serializes heavyweight provisioning away from heartbeat. Normal work may
+// be superseded, but an authorization-closing disable is a non-overwriteable barrier: any fresh
+// provisioning request waits until that verified-absence pass has completed.
+type rdProvisionCoordinator struct {
+	ctx       context.Context
+	timeout   time.Duration
+	provision rdProvisionFunc
+	cleanup   rdCommandRunner
+	results   chan rdProvisionResult
+
+	mu             sync.Mutex
+	running        bool
+	active         remoteProbeInput
+	activeDisable  bool
+	activeDone     chan struct{}
+	cancelActive   context.CancelFunc
+	pendingDisable *rdProvisionInput
+	pendingNormal  *rdProvisionInput
+	// A console transition is a persistent authorization barrier, not an edge-triggered
+	// cancellation. The supervisor advances this private epoch before doing any local cleanup.
+	// Normal work is discarded until the main loop acknowledges the exact latest epoch after a
+	// final absence proof; an older A -> B event therefore cannot reopen a newer B -> A boundary.
+	consoleBarrierEpoch  uint64
+	consoleBarrierActive bool
+}
+
+func newRDProvisionCoordinator(ctx context.Context, timeout time.Duration, provision rdProvisionFunc) *rdProvisionCoordinator {
+	if timeout <= 0 {
+		timeout = rdProvisionTimeout
+	}
+	if provision == nil {
+		provision = runRDProvision
+	}
+	return &rdProvisionCoordinator{
+		ctx: ctx, timeout: timeout, provision: provision, cleanup: rdRunContext,
+		results: make(chan rdProvisionResult, 1),
+	}
+}
+
+func (c *rdProvisionCoordinator) request(binding remoteProbeInput, st state) bool {
+	return c.requestMode(binding, st, false)
+}
+
+func (c *rdProvisionCoordinator) requestDisable(binding remoteProbeInput, st state) bool {
+	return c.requestMode(binding, st, true)
+}
+
+func (c *rdProvisionCoordinator) requestMode(binding remoteProbeInput, st state, disable bool) bool {
+	in := rdProvisionInput{Binding: binding, State: st, Disable: disable}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !disable && (binding.Token == "" || st.Token == "") {
+		// A relay policy without a current portal bearer is not authorization. Never retain or
+		// execute normal work after failed enrollment/re-enrollment, including a later startup or
+		// network-error reconciliation tick. Disable requests remain permitted.
 		return false
 	}
+	if !disable && c.consoleBarrierActive {
+		// Never retain a normal request observed on the far side of a console edge. Its binding may
+		// describe the prior user even when it arrives after the supervisor's first local stop.
+		return false
+	}
+	if c.running {
+		if c.active == binding && c.activeDisable == disable {
+			return true
+		}
+		// Policy/revocation supersession cancels an old normal side-effecting context, not just its
+		// eventual report. The newest request still waits for serialized worker exit before start.
+		// A disable transition is an authorization closure and must run through verified absence.
+		// Fresh normal work waits behind it; only an older normal provisioning pass is cancellable.
+		copy := in
+		if disable {
+			// Anything queued before an authorization-closing disable belongs to the old policy
+			// generation. A later successfully enrolled request may enqueue a new normal explicitly.
+			c.pendingNormal = nil
+			c.pendingDisable = &copy
+			if !c.activeDisable && c.cancelActive != nil {
+				c.cancelActive()
+			}
+		} else {
+			c.pendingNormal = &copy
+			// A normal policy change may supersede only another normal pass. It never
+			// cancels or replaces an active/pending revocation barrier.
+			if !c.activeDisable && c.pendingDisable == nil && c.cancelActive != nil {
+				c.cancelActive()
+			}
+		}
+		return true
+	}
+	c.startLocked(in)
+	return true
 }
 
-// runCycle heartbeats FIRST (presence never waits on anything else), then optionally provisions
-// RustDesk and uploads inventory. A 401 triggers a re-enroll so the next cycle recovers
-// automatically. Fresh provisioning results are pushed in an immediate follow-up heartbeat.
-func runCycle(cli *client, cfg config, st *state, doInventory bool, rd *rdReport, doProvision bool) {
-	status, pending, err := cli.heartbeat(loggedInUser(), primaryLocalIP(), agentVersion, *rd)
-	switch {
-	case err != nil:
-		log.Printf("heartbeat error: %v", err)
-	case status == 401:
-		log.Printf("heartbeat unauthorized — re-enrolling")
-		st.Token = ""
-		cli.token = ""
-		if ns, e := ensureEnrolled(cli, cfg, *st); e != nil {
-			log.Printf("re-enroll failed: %v", e)
-		} else {
-			*st = ns
+func (c *rdProvisionCoordinator) startLocked(in rdProvisionInput) {
+	c.running = true
+	c.active = in.Binding
+	c.activeDisable = in.Disable
+	done := make(chan struct{})
+	c.activeDone = done
+	workCtx, cancel := context.WithTimeout(c.ctx, c.timeout)
+	c.cancelActive = cancel
+	go func(workCtx context.Context, cancel context.CancelFunc) {
+		result := c.provision(workCtx, in)
+		result.Binding = in.Binding
+		result.TimedOut = workCtx.Err() == context.DeadlineExceeded
+		cancel()
+
+		select {
+		case c.results <- result:
+		default:
+			select {
+			case <-c.results:
+			default:
+			}
+			select {
+			case c.results <- result:
+			default:
+			}
 		}
-		return
-	case status != 200:
-		log.Printf("heartbeat HTTP %d", status)
+		close(done)
+
+		c.mu.Lock()
+		c.cancelActive = nil
+		if c.pendingDisable != nil {
+			next := *c.pendingDisable
+			c.pendingDisable = nil
+			c.startLocked(next)
+		} else if c.pendingNormal != nil && !c.consoleBarrierActive {
+			next := *c.pendingNormal
+			c.pendingNormal = nil
+			c.startLocked(next)
+		} else {
+			// A barrier discards, rather than defers, any stale normal generation. The exact event
+			// handler queues a fresh binding only after its epoch-specific absence proof is accepted.
+			c.pendingNormal = nil
+			c.running = false
+			c.active = remoteProbeInput{}
+			c.activeDisable = false
+			c.activeDone = nil
+		}
+		c.mu.Unlock()
+	}(workCtx, cancel)
+}
+
+// raiseConsoleTransition atomically erects a persistent normal-work barrier, discards queued work
+// for the prior console generation, and cancels an active normal pass. The returned epoch may be
+// released only after the matching latest transition has completed its final absence proof. The
+// returned channel closes when the worker active at the edge has exited.
+func (c *rdProvisionCoordinator) raiseConsoleTransition() (uint64, <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.consoleBarrierEpoch++
+	c.consoleBarrierActive = true
+	c.pendingNormal = nil
+	if !c.running {
+		done := make(chan struct{})
+		close(done)
+		return c.consoleBarrierEpoch, done
+	}
+	if !c.activeDisable && c.cancelActive != nil {
+		c.cancelActive()
+	}
+	return c.consoleBarrierEpoch, c.activeDone
+}
+
+// releaseConsoleTransition accepts only the current barrier epoch. A stale completion is harmless:
+// the barrier stays closed and a later event must prove absence for the newer epoch.
+func (c *rdProvisionCoordinator) releaseConsoleTransition(epoch uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.consoleBarrierActive || epoch == 0 || epoch != c.consoleBarrierEpoch {
+		return false
+	}
+	c.consoleBarrierActive = false
+	return true
+}
+
+func (c *rdProvisionCoordinator) takeResult() (rdProvisionResult, bool) {
+	select {
+	case result := <-c.results:
+		return result, true
 	default:
-		if pending > 0 {
-			// Slice 7.1 has no job runner yet; note it so operators know jobs are queued for a Mac.
-			log.Printf("heartbeat ok (%d job(s) queued — job execution arrives in a later slice)", pending)
+		return rdProvisionResult{}, false
+	}
+}
+
+func runRDProvision(ctx context.Context, in rdProvisionInput) rdProvisionResult {
+	stCopy := in.State
+	if in.Disable {
+		report := rdDisableOwnedEndpoint(ctx, &stCopy, rdRunContext, "portal_token_revoked")
+		return rdProvisionResult{Binding: in.Binding, State: stCopy, Report: report}
+	}
+	if in.Binding.Token == "" || stCopy.Token == "" {
+		report := rdDisableOwnedEndpoint(ctx, &stCopy, rdRunContext, "authorization_unavailable")
+		return rdProvisionResult{Binding: in.Binding, State: stCopy, Report: report}
+	}
+	p := &rdProvisioner{
+		relayHost: stCopy.RelayHost, relayKey: stCopy.RelayKey, expectedConsoleUID: in.Binding.ConsoleUID, st: &stCopy,
+	}
+	report := p.ensure(ctx)
+	return rdProvisionResult{Binding: in.Binding, State: stCopy, Report: report}
+}
+
+func applyProvisionResult(current remoteProbeInput, st *state, rd *rdReport, result rdProvisionResult) bool {
+	if result.Binding != current {
+		return false
+	}
+	st.RustDeskProvisionStatus = result.State.RustDeskProvisionStatus
+	st.RustDeskProvisionDetail = result.State.RustDeskProvisionDetail
+	st.RustDeskProvisionAt = result.State.RustDeskProvisionAt
+	st.RustDeskManagedUID = 0
+	st.RustDeskManagedUIDs = append([]int(nil), result.State.RustDeskManagedUIDs...)
+	st.RustDeskActiveUIDs = append([]int(nil), result.State.RustDeskActiveUIDs...)
+	st.RustDeskUIDLedger = result.State.RustDeskUIDLedger
+	*rd = result.Report
+	return true
+}
+
+func requestProvisionWithRecordedUID(st *state, current remoteProbeInput, provision *rdProvisionCoordinator) bool {
+	if current.Token == "" || st.Token == "" {
+		// Persistent fail-closed scheduling guard. A 401/failing enrollment retains relay policy for
+		// future recovery, but that policy alone must never reopen the local endpoint.
+		provision.requestDisable(current, *st)
+		return false
+	}
+	changed, err := addRustDeskActiveUID(st, current.ConsoleUID)
+	if err != nil {
+		log.Printf("RustDesk managed-session ledger: %v", err)
+		// Raw bounded active evidence may still be sufficient to reduce execution. A corrupt
+		// ownership relation must queue the priority disable path and must never fall through to a
+		// normal start request.
+		provision.requestDisable(current, *st)
+		return false
+	}
+	if changed {
+		if err := saveState(*st); err != nil {
+			log.Printf("RustDesk managed-session ledger save: %v", err)
+			return false
 		}
 	}
+	return provision.request(current, *st)
+}
 
-	if doProvision {
-		if provisionRustDesk(cli, cfg, st, rd) {
-			// Push the fresh RustDesk state now (the Windows agent does the same after a repair)
-			// instead of waiting a full heartbeat interval.
-			if s2, _, e2 := cli.heartbeat(loggedInUser(), primaryLocalIP(), agentVersion, *rd); e2 != nil || s2 != 200 {
-				log.Printf("post-provision heartbeat: status=%d err=%v", s2, e2)
+func requestDisableWithRecordedUID(st *state, current remoteProbeInput, provision *rdProvisionCoordinator) bool {
+	// Revocation owns only UIDs already recorded by a successful provisioning intent. Never infer
+	// cleanup ownership from whichever unrelated user happens to be at the console during a 401.
+	changed, err := migrateRustDeskUIDLedger(st)
+	if err != nil {
+		log.Printf("RustDesk managed-session ledger: %v", err)
+		provision.requestDisable(current, *st)
+		return false
+	}
+	saved := true
+	if changed {
+		if err := saveState(*st); err != nil {
+			// Revocation cleanup still reduces execution even if durability is degraded. The worker
+			// receives the in-memory UID evidence and never starts a new endpoint.
+			log.Printf("RustDesk revocation ledger save: %v", err)
+			saved = false
+		}
+	}
+	provision.requestDisable(current, *st)
+	return saved
+}
+
+func runLoop(cli *client, cfg config, st state) {
+	heartbeatCadence := 60 * time.Second
+	log.Printf("started (version %s, portal %s, heartbeat %s)", agentVersion, cfg.PortalURL, heartbeatCadence)
+	ticker := time.NewTicker(heartbeatCadence)
+	defer ticker.Stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tracker := &remoteInputTracker{}
+	probe := &remoteProbeCache{}
+	initialConsole := currentConsoleSession()
+	startupReady := closeStartupActiveMismatch(&st, initialConsole, rdRunContext)
+	initialInput, _, _ := tracker.updateForConsole(st, initialConsole.UID)
+	probe.updateInput(initialInput)
+	// A process restart has no trustworthy in-memory console generation. Publish an explicit blocked
+	// envelope before the first heartbeat so the portal cannot preserve a prior user's ready receipt
+	// while the initial same-observation probe is still running.
+	probe.publishForInput(initialInput, transitioningRemoteEndpoint(initialInput, time.Now()))
+	go probe.run(ctx, heartbeatCadence, collectRemoteEndpoint)
+	provision := newRDProvisionCoordinator(ctx, rdProvisionTimeout, nil)
+	supervisor := newConsoleSupervisor(ctx, initialConsole, consoleWatchCadence, currentConsoleSession,
+		provision, rdRunContext, st)
+	go supervisor.run()
+
+	rd := rdReport{Status: map[string]any{}}
+	runCycleForSupervisorEpoch(cli, cfg, &st, initialConsole, true, &rd, true,
+		tracker, probe, provision, 0, startupReady)
+	lastInventory := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-supervisor.notify:
+			event := supervisor.latestEvent()
+			// Fast user switching is an authorization boundary, not a normal 60-second
+			// heartbeat concern. The independent supervisor has already canceled normal work
+			// and begun local retirement, even if this loop was blocked in HTTP or inventory.
+			runCycleForSupervisorTransition(cli, cfg, &st, event.Session, false, &rd, true,
+				tracker, probe, provision, event.Epoch, true, event.Transition, collectInventory)
+		case <-ticker.C:
+			doInventory := time.Since(lastInventory) >= inventoryInterval
+			runCycle(cli, cfg, &st, currentConsoleSession(), doInventory, &rd, false, tracker, probe, provision)
+			if doInventory {
+				lastInventory = time.Now()
 			}
 		}
 	}
+}
+
+type consoleTransitionEvent struct {
+	Session    consoleSession
+	Epoch      uint64
+	Transition *consoleTransitionWork
+}
+
+type consoleSupervisor struct {
+	ctx       context.Context
+	cadence   time.Duration
+	observe   func() consoleSession
+	provision *rdProvisionCoordinator
+	runLocal  rdCommandRunner
+	notify    chan struct{}
+
+	mu       sync.Mutex
+	latest   consoleTransitionEvent
+	last     consoleSession
+	evidence state
+}
+
+func newConsoleSupervisor(ctx context.Context, initial consoleSession, cadence time.Duration,
+	observe func() consoleSession, provision *rdProvisionCoordinator, run rdCommandRunner,
+	evidence state) *consoleSupervisor {
+	if cadence <= 0 || cadence > consoleWatchCadence {
+		cadence = consoleWatchCadence
+	}
+	return &consoleSupervisor{
+		ctx: ctx, cadence: cadence, observe: observe, provision: provision, runLocal: run,
+		notify: make(chan struct{}, 1), last: initial, evidence: evidence,
+	}
+}
+
+func (s *consoleSupervisor) run() {
+	ticker := time.NewTicker(s.cadence)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			if current, err := loadState(); err == nil {
+				s.evidence = current
+			}
+			next := s.observe()
+			if next == s.last {
+				continue
+			}
+			s.last = next
+			s.mu.Lock()
+			nextEpoch := s.latest.Epoch + 1
+			s.mu.Unlock()
+
+			// Never wait for the portal loop. Raise the persistent barrier before cancellation or
+			// cleanup, then run initial-stop / worker-exit / final-proof locally. Each observed
+			// A -> B -> A edge receives both a monotonic supervisor epoch and a distinct coordinator
+			// barrier epoch even when notification delivery is coalesced.
+			evidence := s.evidence
+			evidence.RustDeskManagedUIDs = append([]int(nil), s.evidence.RustDeskManagedUIDs...)
+			evidence.RustDeskActiveUIDs = append([]int(nil), s.evidence.RustDeskActiveUIDs...)
+			transition := startConsoleTransition(&evidence, s.provision, s.runLocal)
+			s.mu.Lock()
+			s.latest = consoleTransitionEvent{Session: next, Epoch: nextEpoch, Transition: transition}
+			s.mu.Unlock()
+			select {
+			case s.notify <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+func (s *consoleSupervisor) latestEvent() consoleTransitionEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.latest
+}
+
+func closeStartupActiveMismatch(st *state, console consoleSession, run rdCommandRunner) bool {
+	changed, err := migrateRustDeskUIDLedger(st)
+	if err != nil {
+		report := rdDisableOwnedEndpoint(context.Background(), st, run, "startup_console_mismatch_disabled")
+		_ = saveState(*st)
+		return report.Status["provision_detail"] == "startup_console_mismatch_disabled"
+	}
+	mismatch := false
+	for _, uid := range st.RustDeskActiveUIDs {
+		if console.UID <= 0 || uid != console.UID {
+			mismatch = true
+			break
+		}
+	}
+	if !mismatch {
+		return !changed || saveState(*st) == nil
+	}
+	report := rdDisableOwnedEndpoint(context.Background(), st, run, "startup_console_mismatch_disabled")
+	if err := saveState(*st); err != nil {
+		return false
+	}
+	return report.Status["provision_detail"] == "startup_console_mismatch_disabled"
+}
+
+// preNetworkEndpointClosure is shared by normal startup and --once. It performs no enrollment,
+// heartbeat, inventory, config write, bootstrap, kickstart, or RustDesk execution. When the bearer
+// token is absent, the serving console no longer matches the durable active set, or the ownership
+// ledger is corrupt, it uses only the exact package-owned stop/absence path and persists the result.
+func preNetworkEndpointClosure(st *state, console consoleSession, run rdCommandRunner) error {
+	changed, ledgerErr := migrateRustDeskUIDLedger(st)
+	if ledgerErr != nil {
+		report := rdDisableOwnedEndpoint(context.Background(), st, run, "pre_network_endpoint_disabled")
+		if saveErr := saveState(*st); saveErr != nil {
+			return fmt.Errorf("corrupt ledger closure could not be saved: %w", saveErr)
+		}
+		return fmt.Errorf("managed-session ledger invalid after fail-closed cleanup (%v)",
+			report.Status["provision_detail"])
+	}
+	mustDisable := st.Token == "" && len(st.RustDeskActiveUIDs) > 0
+	for _, uid := range st.RustDeskActiveUIDs {
+		if console.UID <= 0 || uid != console.UID {
+			mustDisable = true
+			break
+		}
+	}
+	if mustDisable {
+		report := rdDisableOwnedEndpoint(context.Background(), st, run, "pre_network_endpoint_disabled")
+		if saveErr := saveState(*st); saveErr != nil {
+			return fmt.Errorf("endpoint closure could not be saved: %w", saveErr)
+		}
+		if report.Status["provision_detail"] != "pre_network_endpoint_disabled" {
+			return fmt.Errorf("endpoint closure was not proven (%v)", report.Status["provision_detail"])
+		}
+		return nil
+	}
+	if changed {
+		if err := saveState(*st); err != nil {
+			return fmt.Errorf("managed-session ledger migration could not be saved: %w", err)
+		}
+	}
+	return nil
+}
+
+// runCycle sends presence first. Provisioning requests and result application are O(1) operations;
+// no five-minute RustDesk pass runs on this goroutine.
+func runCycle(cli *client, cfg config, st *state, console consoleSession, doInventory bool, rd *rdReport, doProvision bool,
+	tracker *remoteInputTracker, probe *remoteProbeCache, provision *rdProvisionCoordinator) {
+	runCycleForSupervisorEpoch(cli, cfg, st, console, doInventory, rd, doProvision,
+		tracker, probe, provision, 0, true)
+}
+
+func runCycleForSupervisorEpoch(cli *client, cfg config, st *state, console consoleSession, doInventory bool,
+	rd *rdReport, doProvision bool, tracker *remoteInputTracker, probe *remoteProbeCache,
+	provision *rdProvisionCoordinator, supervisorEpoch uint64, allowProvision bool) {
+	runCycleForSupervisorTransition(cli, cfg, st, console, doInventory, rd, doProvision,
+		tracker, probe, provision, supervisorEpoch, allowProvision, nil, collectInventory)
+}
+
+func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console consoleSession, doInventory bool,
+	rd *rdReport, doProvision bool, tracker *remoteInputTracker, probe *remoteProbeCache,
+	provision *rdProvisionCoordinator, supervisorEpoch uint64, allowProvision bool,
+	supervisedTransition *consoleTransitionWork, inventorySnapshot func() map[string]any) {
+	current, inputChanged, consoleChanged := tracker.updateForSupervisedSession(*st, console, supervisorEpoch)
+	probe.updateInput(current)
+	remote := probe.snapshot()
+	remoteNeedsReconcile := remote != nil && (remote.Configuration.Relay != "match" ||
+		remote.Runtime.MachineService != "running" ||
+		(console.UID > 0 && remote.Runtime.SessionServer != "running"))
+	if consoleChanged {
+		transition := transitioningRemoteEndpoint(current, time.Now())
+		probe.publishForInput(current, transition)
+		remote = &transition
+	}
+	var consoleTransition *consoleTransitionWork
+	if consoleChanged {
+		if supervisedTransition != nil {
+			consoleTransition = supervisedTransition
+		} else {
+			// A local session observation can beat the one-second supervisor. Raise the same
+			// persistent barrier and start retirement before the explicit blocked heartbeat.
+			consoleTransition = startConsoleTransition(st, provision, provision.cleanup)
+		}
+	}
+	status, response, err := cli.heartbeat(console.User, primaryLocalIP(), agentVersion,
+		reportWithRemote(*rd, remote))
+	consoleClosureReady := true
+	if consoleTransition != nil {
+		closureResult := <-consoleTransition.Done
+		closure, ready, saveErr := finalizeConsoleTransition(st, provision, provision.cleanup,
+			consoleTransition.BarrierEpoch, closureResult.Ready, saveState)
+		*rd = closure
+		consoleClosureReady = ready
+		if saveErr != nil {
+			log.Printf("console-transition closure save: %v", saveErr)
+		}
+	}
+	relayChanged := false
+	switch {
+	case err != nil:
+		log.Printf("heartbeat error: %v", err)
+	case status == http.StatusUnauthorized:
+		log.Printf("heartbeat unauthorized - re-enrolling")
+		st.Token = ""
+		cli.token = ""
+		current = tracker.update(*st)
+		probe.updateInput(current)
+		if saveErr := saveState(*st); saveErr != nil {
+			log.Printf("revoked token state save: %v", saveErr)
+		}
+		// An authenticated 401 is revocation, not an ordinary network outage. Queue exact,
+		// verified retirement before attempting enrollment so a slow/failed enrollment cannot
+		// leave the previously authorized endpoint serving.
+		requestDisableWithRecordedUID(st, current, provision)
+		if next, enrollErr := ensureEnrolled(cli, cfg, *st); enrollErr != nil {
+			log.Printf("re-enroll failed: %v", enrollErr)
+		} else {
+			*st = next
+			current = tracker.update(*st)
+			probe.updateInput(current)
+			current = sendBlockedRemoteTransition(cli, st, *rd, console, tracker, probe, current)
+			// Re-enrollment can rotate both the HMAC key and relay policy. Queue the new
+			// generation before returning so a startup 401 cannot defer reconciliation
+			// until the next 30-minute inventory/provisioning cycle.
+			requestProvisionWithRecordedUID(st, current, provision)
+		}
+		return
+	case status != http.StatusOK:
+		log.Printf("heartbeat HTTP %d", status)
+	default:
+		relayChanged = applyRelayRotation(st, response.RustDesk)
+		if relayChanged {
+			if saveErr := saveState(*st); saveErr != nil {
+				log.Printf("relay rotation save: %v", saveErr)
+			}
+			current = tracker.update(*st)
+			probe.updateInput(current)
+			current = sendBlockedRemoteTransition(cli, st, *rd, console, tracker, probe, current)
+		}
+		if response.PendingJobs > 0 {
+			log.Printf("heartbeat ok (%d job(s) queued - job execution is unsupported on Mac)", response.PendingJobs)
+		}
+	}
+
+	applied := false
+	for {
+		result, ok := provision.takeResult()
+		if !ok {
+			break
+		}
+		current = tracker.update(*st)
+		if !applyProvisionResult(current, st, rd, result) {
+			log.Printf("discarded RustDesk provisioning result for superseded policy generation")
+			continue
+		}
+		applied = true
+		if result.TimedOut {
+			log.Printf("RustDesk provisioning exceeded %s and was cancelled", rdProvisionTimeout)
+		}
+		if saveErr := saveState(*st); saveErr != nil {
+			log.Printf("RustDesk provisioning state save: %v", saveErr)
+		}
+	}
+	if applied {
+		// The primary heartbeat above never waited for provisioning. This bounded follow-up avoids an
+		// extra minute of status lag while still ingesting a policy rotation in its response.
+		followStatus, followResponse, followErr := cli.heartbeat(console.User, primaryLocalIP(), agentVersion,
+			reportWithRemote(*rd, probe.snapshot()))
+		if followErr != nil || followStatus != http.StatusOK {
+			log.Printf("post-provision heartbeat: status=%d err=%v", followStatus, followErr)
+		} else if applyRelayRotation(st, followResponse.RustDesk) {
+			if saveErr := saveState(*st); saveErr != nil {
+				log.Printf("relay rotation save: %v", saveErr)
+			}
+			current = tracker.update(*st)
+			probe.updateInput(current)
+			current = sendBlockedRemoteTransition(cli, st, *rd, console, tracker, probe, current)
+			relayChanged = true
+		}
+	}
+	if allowProvision && consoleClosureReady && (doProvision || relayChanged || inputChanged || remoteNeedsReconcile) {
+		current = tracker.update(*st)
+		requestProvisionWithRecordedUID(st, current, provision)
+	}
 
 	if doInventory {
-		if st, err := cli.postInventory(collectInventory()); err != nil {
-			log.Printf("inventory error: %v", err)
-		} else if st != 200 {
-			log.Printf("inventory HTTP %d", st)
+		inventoryStatus, inventoryErr := cli.postInventory(inventorySnapshot())
+		if inventoryErr != nil {
+			log.Printf("inventory error: %v", inventoryErr)
+		} else if inventoryStatus != http.StatusOK {
+			log.Printf("inventory HTTP %d", inventoryStatus)
 		} else {
 			log.Printf("inventory uploaded")
 		}
 	}
 }
 
-/* ── Small macOS facts (thin exec/stdlib wrappers) ───────────────────────────────────────────────── */
+type consoleTransitionGuard struct {
+	activeDone <-chan struct{}
+	firstDone  <-chan rdReport
+}
+
+type consoleTransitionResult struct {
+	Report rdReport
+	Ready  bool
+}
+
+type consoleTransitionWork struct {
+	BarrierEpoch uint64
+	Done         <-chan consoleTransitionResult
+}
+
+// finalizeConsoleTransition applies a last proof to a private copy of the main loop's current
+// evidence, persists that closure, and only then releases the exact barrier epoch. A failed proof
+// or save retains both the prior active-UID evidence and the barrier so no later tick can reopen the
+// endpoint from stale state.
+func finalizeConsoleTransition(st *state, provision *rdProvisionCoordinator, run rdCommandRunner,
+	barrierEpoch uint64, independentReady bool, save func(state) error) (rdReport, bool, error) {
+	closureState := *st
+	closureState.RustDeskManagedUIDs = append([]int(nil), st.RustDeskManagedUIDs...)
+	closureState.RustDeskActiveUIDs = append([]int(nil), st.RustDeskActiveUIDs...)
+	closure := rdDisableOwnedEndpoint(context.Background(), &closureState, run,
+		"console_transition_disabled")
+	if !independentReady || closure.Status["provision_detail"] != "console_transition_disabled" {
+		return closure, false, nil
+	}
+	if err := save(closureState); err != nil {
+		return closure, false, err
+	}
+	*st = closureState
+	return closure, provision.releaseConsoleTransition(barrierEpoch), nil
+}
+
+// startConsoleTransition raises the persistent barrier before doing anything else, immediately
+// starts a first stop proof from a private durable-ledger copy, waits for the worker that was active
+// at the edge, and then proves absence again. It runs independently of portal and inventory I/O.
+func startConsoleTransition(st *state, provision *rdProvisionCoordinator,
+	run rdCommandRunner) *consoleTransitionWork {
+	barrierEpoch, activeDone := provision.raiseConsoleTransition()
+	firstState := *st
+	firstState.RustDeskManagedUIDs = append([]int(nil), st.RustDeskManagedUIDs...)
+	firstState.RustDeskActiveUIDs = append([]int(nil), st.RustDeskActiveUIDs...)
+	firstDone := make(chan rdReport, 1)
+	go func() {
+		firstDone <- rdDisableOwnedEndpoint(context.Background(), &firstState, run, "console_transition_disabled")
+	}()
+	guard := &consoleTransitionGuard{activeDone: activeDone, firstDone: firstDone}
+	proofState := *st
+	proofState.RustDeskManagedUIDs = append([]int(nil), st.RustDeskManagedUIDs...)
+	proofState.RustDeskActiveUIDs = append([]int(nil), st.RustDeskActiveUIDs...)
+	done := make(chan consoleTransitionResult, 1)
+	go func() {
+		report, ready := finishConsoleTransition(&proofState, guard, run, rdSafetyCleanupTimeout)
+		done <- consoleTransitionResult{Report: report, Ready: ready}
+	}()
+	return &consoleTransitionWork{BarrierEpoch: barrierEpoch, Done: done}
+}
+
+// finishConsoleTransition waits for both the immediate stop and the canceled worker, then proves
+// absence again from the original durable evidence. New provisioning is allowed only after this
+// final proof succeeds.
+func finishConsoleTransition(st *state, guard *consoleTransitionGuard, run rdCommandRunner,
+	waitTimeout time.Duration) (rdReport, bool) {
+	if waitTimeout <= 0 || waitTimeout > rdSafetyCleanupTimeout {
+		waitTimeout = rdSafetyCleanupTimeout
+	}
+	workerExited, firstStopped := false, false
+	timer := time.NewTimer(waitTimeout)
+	for !workerExited || !firstStopped {
+		select {
+		case <-guard.activeDone:
+			workerExited = true
+			guard.activeDone = nil
+		case <-guard.firstDone:
+			firstStopped = true
+			guard.firstDone = nil
+		case <-timer.C:
+			workerExited = false
+			firstStopped = false
+			goto finalProof
+		}
+	}
+	if !timer.Stop() {
+		<-timer.C
+	}
+
+finalProof:
+	report := rdDisableOwnedEndpoint(context.Background(), st, run, "console_transition_disabled")
+	ready := workerExited && firstStopped && report.Status["provision_detail"] == "console_transition_disabled"
+	return report, ready
+}
+
+type runOnceConsoleWatch struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	cadence  time.Duration
+	observe  func() consoleSession
+	runLocal rdCommandRunner
+	fallback state
+
+	mu           sync.Mutex
+	last         consoleSession
+	latest       consoleSession
+	epoch        uint64
+	activeCancel context.CancelFunc
+	stopOnce     sync.Once
+}
+
+func startRunOnceConsoleWatch(initial consoleSession, cadence time.Duration,
+	observe func() consoleSession, run rdCommandRunner, evidence state) *runOnceConsoleWatch {
+	if cadence <= 0 || cadence > consoleWatchCadence {
+		cadence = consoleWatchCadence
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	evidence.RustDeskManagedUIDs = append([]int(nil), evidence.RustDeskManagedUIDs...)
+	evidence.RustDeskActiveUIDs = append([]int(nil), evidence.RustDeskActiveUIDs...)
+	watch := &runOnceConsoleWatch{ctx: ctx, cancel: cancel, done: make(chan struct{}),
+		cadence: cadence, observe: observe, runLocal: run, fallback: evidence,
+		last: initial, latest: initial}
+	go watch.run()
+	return watch
+}
+
+func (w *runOnceConsoleWatch) run() {
+	defer close(w.done)
+	ticker := time.NewTicker(w.cadence)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-ticker.C:
+			next := w.observe()
+			w.mu.Lock()
+			if next == w.last {
+				w.mu.Unlock()
+				continue
+			}
+			w.last = next
+			w.latest = next
+			w.epoch++
+			cancelActive := w.activeCancel
+			w.mu.Unlock()
+			if cancelActive != nil {
+				cancelActive()
+			}
+			// Local retirement never waits for the one-shot HTTP/provision path. The final deferred
+			// closure repeats this proof from current in-memory evidence after all work has stopped.
+			go func(fallback state) {
+				evidence, err := loadState()
+				if err != nil {
+					evidence = fallback
+				}
+				evidence.RustDeskManagedUIDs = append([]int(nil), evidence.RustDeskManagedUIDs...)
+				evidence.RustDeskActiveUIDs = append([]int(nil), evidence.RustDeskActiveUIDs...)
+				rdDisableOwnedEndpoint(context.Background(), &evidence, w.runLocal,
+					"console_transition_disabled")
+			}(w.fallback)
+		}
+	}
+}
+
+func (w *runOnceConsoleWatch) setActiveCancel(cancel context.CancelFunc) {
+	w.mu.Lock()
+	w.activeCancel = cancel
+	changed := w.epoch > 0
+	w.mu.Unlock()
+	if changed {
+		cancel()
+	}
+}
+
+func (w *runOnceConsoleWatch) clearActiveCancel() {
+	w.mu.Lock()
+	w.activeCancel = nil
+	w.mu.Unlock()
+}
+
+func (w *runOnceConsoleWatch) changed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.epoch > 0
+}
+
+func (w *runOnceConsoleWatch) stop() (consoleSession, uint64) {
+	w.stopOnce.Do(func() {
+		w.cancel()
+		<-w.done
+	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.latest, w.epoch
+}
+
+func finalizeRunOnceConsoleTransition(cli *client, st *state, tracker *remoteInputTracker,
+	run rdCommandRunner, latest consoleSession, watchEpoch uint64) error {
+	closure := rdDisableOwnedEndpoint(context.Background(), st, run, "console_transition_disabled")
+	saveErr := saveState(*st)
+	current, _, _ := tracker.updateForSupervisedSession(*st, latest, watchEpoch)
+	transition := transitioningRemoteEndpoint(current, time.Now())
+	status, _, heartbeatErr := cli.heartbeat(latest.User, primaryLocalIP(), agentVersion,
+		reportWithRemote(closure, &transition))
+	if closure.Status["provision_detail"] != "console_transition_disabled" {
+		return fmt.Errorf("console changed during one-shot; endpoint closure was not proven")
+	}
+	if saveErr != nil {
+		return fmt.Errorf("console changed during one-shot; closure could not be saved")
+	}
+	if heartbeatErr != nil || status != http.StatusOK {
+		return fmt.Errorf("console changed during one-shot; blocked readiness heartbeat failed")
+	}
+	return fmt.Errorf("console changed during one-shot; endpoint disabled and verification must be retried")
+}
+
+// runOnce is deliberately synchronous after its first heartbeat. It is an operator-invoked install
+// verification, not the resident heartbeat loop, so waiting up to the provisioning watchdog is safe.
+func runOnce(cli *client, cfg config, st *state) error {
+	return runOnceWith(cli, cfg, st, rdRunContext, currentConsoleSession)
+}
+
+func runOnceWith(cli *client, cfg config, st *state, run rdCommandRunner,
+	observeConsole func() consoleSession) error {
+	return runOnceWithOptions(cli, cfg, st, run, observeConsole, consoleWatchCadence, nil)
+}
+
+func runOnceWithOptions(cli *client, cfg config, st *state, run rdCommandRunner,
+	observeConsole func() consoleSession, watchCadence time.Duration,
+	provision rdProvisionFunc) (returnErr error) {
+	tracker := &remoteInputTracker{}
+	console := observeConsole()
+	current, _, _ := tracker.updateForSession(*st, console)
+	watch := startRunOnceConsoleWatch(console, watchCadence, observeConsole, run, *st)
+	defer func() {
+		latest, epoch := watch.stop()
+		if epoch > 0 {
+			returnErr = finalizeRunOnceConsoleTransition(cli, st, tracker, run, latest, epoch)
+		}
+	}()
+	if err := preNetworkEndpointClosure(st, console, run); err != nil {
+		return fmt.Errorf("pre-network endpoint closure failed: %w", err)
+	}
+	current = tracker.update(*st)
+	var response heartbeatResponse
+	for attempt := 0; attempt < 2; attempt++ {
+		if watch.changed() {
+			return fmt.Errorf("console changed before initial heartbeat completed")
+		}
+		transition := transitioningRemoteEndpoint(current, time.Now())
+		status, nextResponse, err := cli.heartbeat(console.User, primaryLocalIP(), agentVersion,
+			reportWithRemote(rdReport{Status: map[string]any{}}, &transition))
+		if err != nil {
+			return fmt.Errorf("initial heartbeat failed")
+		}
+		if watch.changed() {
+			return fmt.Errorf("console changed during initial heartbeat")
+		}
+		if status == http.StatusUnauthorized && attempt == 0 {
+			st.Token = ""
+			cli.token = ""
+			current = tracker.update(*st)
+			if _, ledgerErr := migrateRustDeskUIDLedger(st); ledgerErr != nil {
+				rdDisableOwnedEndpoint(context.Background(), st, run, "portal_token_revoked")
+				if saveErr := saveState(*st); saveErr != nil {
+					return fmt.Errorf("revoked corrupt endpoint state could not be saved")
+				}
+				return fmt.Errorf("revoked endpoint ledger invalid after fail-closed cleanup")
+			}
+			if saveErr := saveState(*st); saveErr != nil {
+				return fmt.Errorf("revoked token state could not be saved")
+			}
+			disableCtx, cancelDisable := context.WithTimeout(context.Background(), rdProvisionTimeout)
+			disableReport := rdDisableOwnedEndpoint(disableCtx, st, run, "portal_token_revoked")
+			cancelDisable()
+			if saveErr := saveState(*st); saveErr != nil {
+				return fmt.Errorf("revoked endpoint state could not be saved")
+			}
+			if disableReport.Status["provision_detail"] != "portal_token_revoked" {
+				return fmt.Errorf("revoked endpoint could not be disabled")
+			}
+			next, enrollErr := ensureEnrolled(cli, cfg, *st)
+			if enrollErr != nil {
+				return fmt.Errorf("re-enroll failed")
+			}
+			*st = next
+			current = tracker.update(*st)
+			continue
+		}
+		if status != http.StatusOK {
+			return fmt.Errorf("initial heartbeat HTTP %d", status)
+		}
+		response = nextResponse
+		break
+	}
+	if watch.changed() {
+		return fmt.Errorf("console changed during initial heartbeat")
+	}
+	if applyRelayRotation(st, response.RustDesk) {
+		if saveErr := saveState(*st); saveErr != nil {
+			return fmt.Errorf("relay rotation could not be saved")
+		}
+		current = tracker.update(*st)
+	}
+	if watch.changed() {
+		return fmt.Errorf("console changed before one-shot provisioning")
+	}
+	var onceErr error
+	setIncomplete := func(err error) {
+		if onceErr == nil {
+			onceErr = err
+		}
+	}
+
+	if changed, ledgerErr := addRustDeskActiveUID(st, current.ConsoleUID); ledgerErr != nil {
+		rdDisableOwnedEndpoint(context.Background(), st, run, "managed_session_ledger_invalid")
+		if saveErr := saveState(*st); saveErr != nil {
+			return fmt.Errorf("managed-session cleanup state could not be saved")
+		}
+		return fmt.Errorf("managed-session ledger invalid after fail-closed cleanup")
+	} else if changed {
+		if saveErr := saveState(*st); saveErr != nil {
+			return fmt.Errorf("managed-session ledger could not be saved")
+		}
+	}
+	if watch.changed() {
+		return fmt.Errorf("console changed before one-shot worker start")
+	}
+	provisionCtx, cancelProvision := context.WithTimeout(context.Background(), rdProvisionTimeout)
+	watch.setActiveCancel(cancelProvision)
+	var result rdProvisionResult
+	if provision != nil {
+		result = provision(provisionCtx, rdProvisionInput{Binding: current, State: *st})
+	} else {
+		stCopy := *st
+		p := &rdProvisioner{relayHost: stCopy.RelayHost, relayKey: stCopy.RelayKey,
+			expectedConsoleUID: current.ConsoleUID, st: &stCopy, run: run}
+		result = rdProvisionResult{Binding: current, State: stCopy, Report: p.ensure(provisionCtx)}
+		result.State = stCopy
+	}
+	result.TimedOut = provisionCtx.Err() == context.DeadlineExceeded
+	cancelProvision()
+	watch.clearActiveCancel()
+	if watch.changed() {
+		return fmt.Errorf("console changed during one-shot provisioning")
+	}
+	var rd rdReport
+	latestConsole := observeConsole()
+	latestInput, _, consoleChanged := tracker.updateForSession(*st, latestConsole)
+	if consoleChanged {
+		current = latestInput
+		setIncomplete(errors.New("console session changed during provisioning"))
+		closure := rdDisableOwnedEndpoint(context.Background(), st, run, "console_transition_disabled")
+		if saveErr := saveState(*st); saveErr != nil {
+			setIncomplete(errors.New("console-transition closure could not be saved"))
+		}
+		if closure.Status["provision_detail"] != "console_transition_disabled" {
+			setIncomplete(errors.New("console-transition endpoint closure failed"))
+		}
+	}
+	if applyProvisionResult(current, st, &rd, result) {
+		if saveErr := saveState(*st); saveErr != nil {
+			setIncomplete(errors.New("provisioning result could not be saved"))
+		}
+	}
+	if result.TimedOut {
+		log.Printf("RustDesk provisioning exceeded %s and was cancelled", rdProvisionTimeout)
+		setIncomplete(errors.New("provisioning timed out"))
+	}
+	if result.State.RustDeskProvisionStatus != "ok" {
+		setIncomplete(errors.New("local RustDesk prerequisites were not applied"))
+	}
+
+	probeCtx, cancelProbe := context.WithTimeout(context.Background(), remoteProbeTimeout)
+	remote := collectRemoteEndpoint(probeCtx, current)
+	cancelProbe()
+	if watch.changed() {
+		return fmt.Errorf("console changed during one-shot readiness probe")
+	}
+	verificationStatus, verificationResponse, verificationErr := cli.heartbeat(
+		latestConsole.User, primaryLocalIP(), agentVersion, reportWithRemote(rd, &remote))
+	if verificationErr != nil || verificationStatus != http.StatusOK {
+		log.Printf("verification heartbeat: status=%d err=%v", verificationStatus, verificationErr)
+		setIncomplete(errors.New("verification heartbeat failed"))
+	} else if applyRelayRotation(st, verificationResponse.RustDesk) {
+		if saveErr := saveState(*st); saveErr != nil {
+			log.Printf("relay rotation save: %v", saveErr)
+			setIncomplete(errors.New("relay rotation could not be saved"))
+		}
+		log.Printf("relay policy changed after verification; the resident agent will reconcile it")
+		setIncomplete(errors.New("relay policy changed during verification"))
+	}
+	if watch.changed() {
+		return fmt.Errorf("console changed during one-shot verification heartbeat")
+	}
+	inventoryStatus, inventoryErr := cli.postInventory(collectInventory())
+	if inventoryErr != nil || inventoryStatus != http.StatusOK {
+		log.Printf("inventory: status=%d err=%v", inventoryStatus, inventoryErr)
+		setIncomplete(errors.New("inventory upload failed"))
+	} else {
+		log.Printf("inventory uploaded")
+	}
+	return onceErr
+}
 
 // hostname prefers the friendly ComputerName, falling back to the network hostname.
 func hostname() string {
 	if out, err := exec.Command("scutil", "--get", "ComputerName").Output(); err == nil {
-		if s := strings.TrimSpace(string(out)); s != "" {
-			return s
+		if value := strings.TrimSpace(string(out)); value != "" {
+			return value
 		}
 	}
-	if h, err := os.Hostname(); err == nil {
-		return h
+	if value, err := os.Hostname(); err == nil {
+		return value
 	}
 	return "mac"
 }
@@ -249,33 +1334,45 @@ func productVersion() string {
 	return ""
 }
 
-// loggedInUser is the current console user (empty if none / at the login window).
-func loggedInUser() string {
-	if out, err := exec.Command("stat", "-f%Su", "/dev/console").Output(); err == nil {
-		u := strings.TrimSpace(string(out))
-		if u == "root" {
-			return "" // no interactive user logged in
-		}
-		return u
-	}
-	return ""
+type consoleSession struct {
+	User string
+	UID  int
 }
 
-// primaryLocalIP returns the first non-loopback global-unicast IPv4 address, or "".
+func currentConsoleSession() consoleSession {
+	out, err := exec.Command("stat", "-f%Su %u", "/dev/console").Output()
+	if err != nil {
+		return consoleSession{}
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) != 2 || fields[0] == "root" || fields[0] == "loginwindow" {
+		return consoleSession{}
+	}
+	uid, err := strconv.Atoi(fields[1])
+	if err != nil || !validConsoleIdentity(fields[0], uid) {
+		return consoleSession{}
+	}
+	return consoleSession{User: fields[0], UID: uid}
+}
+
+func loggedInUser() string {
+	return currentConsoleSession().User
+}
+
 func primaryLocalIP() string {
-	ifaces, err := net.Interfaces()
+	interfaces, err := net.Interfaces()
 	if err != nil {
 		return ""
 	}
-	for _, ifi := range ifaces {
-		if ifi.Flags&net.FlagLoopback != 0 || ifi.Flags&net.FlagUp == 0 {
+	for _, networkInterface := range interfaces {
+		if networkInterface.Flags&net.FlagLoopback != 0 || networkInterface.Flags&net.FlagUp == 0 {
 			continue
 		}
-		addrs, _ := ifi.Addrs()
-		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok {
-				if v4 := ipn.IP.To4(); v4 != nil && ipn.IP.IsGlobalUnicast() {
-					return v4.String()
+		addresses, _ := networkInterface.Addrs()
+		for _, address := range addresses {
+			if network, ok := address.(*net.IPNet); ok {
+				if ipv4 := network.IP.To4(); ipv4 != nil && network.IP.IsGlobalUnicast() {
+					return ipv4.String()
 				}
 			}
 		}

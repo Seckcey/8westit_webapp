@@ -25,10 +25,13 @@ $deployLink = static function (int $rowId, string $keyValue) use ($baseUrl, $imm
 // (never the raw key) regardless of the Windows installer_delivery.mode; the Mac endpoint delivers the
 // key over a short-lived ticket. Uses its own subkey derivation so it works even in Windows-legacy mode.
 $macRaw     = cfg('mac_agent');
-$macEnabled = is_array($macRaw) && !empty($macRaw['enabled']) && id_app_secret_ok(cfg('app_secret', ''));
+$macEnabled = is_array($macRaw) && !empty($macRaw['enabled'])
+    && id_app_secret_ok(cfg('app_secret', ''))
+    && id_portal_url_is_cmd_safe($baseUrl);
 $macSubkey  = $macEnabled ? id_derive_subkey((string)cfg('app_secret', '')) : '';
 $macOneLiner = static function (int $rowId) use ($baseUrl, $macSubkey): string {
-    return 'curl -fsSL "' . $baseUrl . '/mac-install.php?t=' . id_make_share_token($macSubkey, $rowId) . '" | sudo bash';
+    return 'curl -fsSL --proto \'=https\' --proto-redir \'=https\' "'
+        . $baseUrl . '/mac-install.php?t=' . id_make_share_token($macSubkey, $rowId) . '" | sudo bash';
 };
 
 // PRG: read + clear the typed flash and any freshly-created key id stashed by the last POST.

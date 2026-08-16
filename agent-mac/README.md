@@ -1,48 +1,67 @@
-# Milepost macOS agent — Slices 7.1 + 7.2 (presence, inventory, remote-in)
+# Milepost macOS agent 0.3.0 — M1 Remote In readiness pilot
 
 A lightweight macOS endpoint agent that makes a Mac **appear on the Milepost dashboard** (online/offline,
-OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot, and provisions
-**RustDesk remote-in** through the existing 8 West relay so the Dashboard "Remote In" button works. It
-speaks the **same portal API the Windows agent uses** — `enroll` / `heartbeat` / `inventory` — so it needs
-**no server, database, or Windows-agent change** (see `docs/PHASE_7_MAC_COVERAGE_PLAN.md`).
+OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot, and prepares
+**RustDesk Remote In** through the existing 8 West relay. It speaks the same `enroll`, `heartbeat`, and
+`inventory` API family as the Windows agent. Normal Mac Remote In remains withheld until the centralized
+readiness policy has both current local facts and a matching successful operator receipt.
 
-**In scope (7.1 + 7.2):** enroll, heartbeat (presence), inventory, RustDesk provisioning (hash-pinned
-official build, relay config, verified unattended password). **Not yet (later slices):** job/command
-execution, patching, self-update, MDM/TCC pre-grant (7.3). Written in Go, standard library only (no
-third-party dependencies), and runs as a launchd **LaunchDaemon** (root).
+**In scope:** enroll, heartbeat (presence), inventory, RustDesk provisioning (hash-pinned official build
+and relay config), and provider-neutral Remote In readiness. **Not yet:** job/command execution, patching,
+self-update, Jamf API integration, or any claim that the daemon can inspect RustDesk's Apple privacy
+grants. Written in Go, standard library only, and runs as a launchd **LaunchDaemon** (root).
 
 ## What it reports
 - **enroll** → `{enrollment_key, agent_uid (UUID), hostname, os_name:"macOS", os_version, agent_version}`; stores the returned bearer token and the RustDesk relay host/key from the response.
-- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}` (public IP is taken from the connection server-side; `rustdesk_pass` is `''` unless the password **verifiably applied** — the server keeps prior values on `''`, the same reliability rule as Windows).
+- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}`. `rustdesk_status.remote` is the bounded `milepost.remote_endpoint.v1` report. The historical `rustdesk_pass` key is always empty on Mac 0.3.0, and older plaintext state is removed on startup. Public IP is derived server-side.
 - **inventory** (every ~30 min) → `system{manufacturer,model,serial,ram_gb,os,os_build,uptime}`, `cpu{name,cores}`, `disks[]`, `network[]`, `software[]` — the exact keys `portal/lib/inventory_view.php` renders.
 
-## Remote-in (RustDesk) — automated parts + a one-time manual admin step per Mac
-The agent **automates** the reliable pieces: installs the **official RustDesk 1.4.8** (SHA-256 hash-pinned
-per-arch, signature preserved with `ditto` — 8 West never re-signs a third-party binary), points it at the
-8 West relay, restarts it so it registers, and reports its **Device ID** + status to the portal.
+## Remote-in (RustDesk) — managed deployment plus controlled verification
+The agent installs the reviewed **RustDesk 1.4.8** artifact (SHA-256 hash-pinned per architecture and copied
+without re-signing). Before it executes RustDesk or mutates a service/configuration, it verifies the exact
+version, lowercase bundle ID `com.carriez.rustdesk`, Developer ID team `HZF9JMC8YN`, deep/strict signature,
+Gatekeeper acceptance, and actual Mach-O architecture. An installed artifact that fails any check is never
+executed. Service setup uses embedded, reviewed 1.4.8 launchd definitions rather than RustDesk's ineffective
+macOS `--install-service` path. The root daemon and current `gui/<uid>` agent are bootstrapped explicitly;
+the user domain is a fallback. The definitions contain no shell wrapper and no root-owned `/tmp` log path.
 
-**macOS forces two admin actions that cannot be scripted headlessly** (Apple's design), so on macOS these are
-a documented **one-time setup per Mac**, done by the technician/owner at the machine:
+Relay configuration is merged narrowly: only Milepost-owned relay keys and `stop-service` are changed;
+unknown TOML fields and sections remain intact. User configuration is written atomically with the exact
+console user's UID/GID, while root configuration and launchd files are hardened separately. Heartbeat relay
+rotations, including explicit clears, are persisted and invalidate in-flight readiness/provisioning results.
 
-1. **Set the unattended password** — open RustDesk → **Settings → Security** → set a permanent password.
-   (RustDesk's `--password` CLI requires admin *and* an installed service, and the password belongs to the
-   user-session instance that serves the screen — a root/user split that isn't reliably scriptable; see
-   upstream issue #11932. The agent makes one best-effort attempt and otherwise reports `manual_password`.)
-2. **Grant TCC permissions** — **System Settings → Privacy & Security → Screen Recording** (add RustDesk)
-   **and → Accessibility** (add RustDesk).
+A separate cancelable worker observes the same artifact facts, machine and console-user launchd services,
+serving-context configuration/credential/ID presence, and TCP reachability to rendezvous `21116` and relay
+`21117`. Heartbeat only copies the worker's cached snapshot, and the five-minute provisioning path runs as
+serialized background work so it cannot hold presence hostage.
 
-Until done, the device page's RustDesk status carries these as `config_warnings`, and the Remote-In page
-shows the password as "not set — applied on the computer itself." Once done, **Remote In** connects through
-the relay using the Device ID + that password. **Slice 7.3 (MDM) removes both manual steps at fleet scale**
-(a PPPC/TCC profile pre-grants the permissions and can push the install/config).
+The agent does not put an unattended password in command arguments, heartbeat fields, status, or logs. An
+administrator sets the permanent password locally in RustDesk and records it through Milepost's protected
+admin workflow. Both RustDesk's local encrypted password and salt must be present. Their values are used
+only as private HMAC inputs and never treated as proof of a successful operator session.
+
+Apple privacy consent is not asserted by the daemon. Public preflight APIs describe the calling process,
+not RustDesk, and managed profiles do not justify a blanket promise that all current/future macOS releases
+silently grant every permission. Jamf is an optional future deployment/profile channel, not a runtime
+dependency of this agent and not part of the license-free M1 pilot. Milepost requires a matching,
+controlled real-session receipt before normal Remote In is allowed.
+
+The readiness object never includes the raw ID, relay/key, signature fingerprint, username, filesystem
+path, PID, password, encrypted credential, command output, Jamf state, or agent token. Its opaque
+generation changes with the tested artifact, identity, relay configuration, local encrypted credential,
+or agent token generation. No console user means no ID query: root identity is never reported as serving.
 
 ## Files on disk
 | Path | Purpose |
 |---|---|
-| `/usr/local/bin/milepost-agent` | the binary |
+| `/Library/Application Support/8WestIT/AgentRuntime/milepost-agent` | root-owned, user-traversable daemon/helper binary (`0755`) |
 | `/Library/LaunchDaemons/com.8westit.agent.plist` | the daemon definition |
+| `/Library/LaunchDaemons/com.carriez.RustDesk_service.plist` | embedded RustDesk 1.4.8 system service definition (`root:wheel`, `0644`) |
+| `/Library/Application Support/8WestIT/AgentRuntime/com.carriez.RustDesk_server.plist` | package-private Aqua-only definition, explicitly bootstrapped only for the observed console UID (`root:wheel`, `0644`) |
+| `/var/root/Library/Preferences/com.carriez.RustDesk/RustDesk2.toml` | root relay configuration (`root:wheel`, `0600`) |
+| `~/Library/Preferences/com.carriez.RustDesk/RustDesk2.toml` | serving user's atomically merged relay configuration |
 | `/Library/Application Support/8WestIT/Agent/config.json` | portal URL + enrollment key (root-only, `0600`) |
-| `/Library/Application Support/8WestIT/Agent/state.json` | agent UUID + bearer token (root-only, `0600`) |
+| `/Library/Application Support/8WestIT/Agent/state.json` | agent UUID, bearer token, and bounded active/ever-managed UID ownership ledgers (root-only, `0600`) |
 | `/Library/Logs/8WestIT/agent.log` | logs |
 
 ## Build
@@ -52,11 +71,11 @@ Requires the Go toolchain (`brew install go` or the official installer). From `a
 ```
 Cross-building from another OS works too (`GOOS=darwin GOARCH=arm64 go build .`).
 
-## Install — hosted one-liner (preferred; Slice 7.1b Stage 1)
+## Install — hosted one-liner (preferred)
 When `mac_agent.enabled` is on and the arch binaries are staged in `installers/mac/`, the portal's
 **Add Computers** page shows a copyable macOS line per deployment. On the Mac, open Terminal and paste it:
 ```bash
-curl -fsSL "https://support.8westit.com/mac-install.php?t=<share-token>" | sudo bash
+curl --proto '=https' --proto-redir '=https' -fsSL "https://support.8westit.com/mac-install.php?t=<share-token>" | sudo bash
 ```
 No build tools, no key to copy — the URL carries only a signed share token; the enrollment key is fetched
 over a short-lived ticket (never in the URL). Served by `portal/public/mac-install.php`; guarded by
@@ -65,12 +84,16 @@ over a short-lived ticket (never in the URL). Served by `portal/public/mac-insta
 ## Install — manual (technician fallback, on the Mac, as root)
 Build first (previous section), then:
 ```bash
-sudo ./install.sh --portal https://support.8westit.com --key <64-hex-enrollment-key>
+sudo ./install.sh --portal https://support.8westit.com --key-stdin
 ```
-Generate the enrollment key in the portal (**Agents & Enrollment Keys**, `enroll-keys.php` → Generate →
-Copy). Within ~1 minute the Mac appears on the Dashboard. Verify immediately:
+Generate the enrollment key in the portal and paste it into the hidden prompt. This keeps the secret out
+of shell history and process listings. For unattended packaging, use `--key-file /absolute/path` with a
+root-owned, non-linked regular file at exactly `0600`; the installer opens it once, verifies the descriptor
+identity, and accepts only a bounded 64-hex value. Within ~1 minute the Mac appears on the Dashboard. The
+installer runs its one-shot check before starting the resident daemon. Afterward, inspect the daemon without
+starting a competing stateful process:
 ```bash
-sudo /usr/local/bin/milepost-agent -once   # one enroll+heartbeat+inventory cycle, prints results
+sudo launchctl print system/com.8westit.agent
 tail -f /Library/Logs/8WestIT/agent.log
 ```
 
@@ -78,20 +101,63 @@ tail -f /Library/Logs/8WestIT/agent.log
 ```bash
 sudo ./uninstall.sh            # add --purge-logs to also remove /Library/Logs/8WestIT
 ```
+Uninstall first proves the Milepost daemon absent, then reads the bounded durable UID ledger so the
+resident reconciler cannot add or start a user between the ownership snapshot and cleanup. It next
+proves the RustDesk helper and every bounded ever-managed user job absent, then uses the protected agent
+helper to remove only the managed
+relay fields and the password/salt that could recreate Milepost's unattended endpoint, executing user
+file cleanup as each cleanup-owned UID and re-reading every file for proof. The current console user is
+never inferred to be Milepost-owned. Unknown TOML, unsafe or
+unreadable files, missing/malformed ownership state, unresolved users, or unverified launchd targets abort
+before definitions, state, or the cleanup helper are deleted. `RustDesk.app` and unrelated RustDesk
+preferences are preserved.
+
+Milepost 0.2.x never installed or owned the generic vendor path
+`/Library/LaunchAgents/com.carriez.RustDesk_server.plist`. If that path exists, provisioning and uninstall
+fail closed without deleting it. On a development Mac that ran an unshipped pilot, a technician must
+validate and remove that residue manually, reboot to retire any old session-type job, and retry. A
+pre-existing user/vendor RustDesk deployment is not silently claimed as Milepost state.
+
+The teardown ownership boundary is explicit: a UID enters the durable cleanup ledger before its Milepost
+provisioning worker may mutate configuration or start a job, and it is never pruned from that ledger even
+after its job is verified stopped. For such a UID, the unattended password/salt pair and Milepost relay
+keys are cleanup-owned even if the credential was typed through RustDesk's UI. A separate active-job
+ledger may be pruned only after exact launchd absence is proved. Uninstall does not claim or delete the
+app, user identity, comments, NAT state, or any unrelated preference.
 
 ## Security notes
 - The enrollment key and bearer token live only in root-only (`0600`) files under Application Support —
   never in the repo, never sent to the browser. Written atomically (temp file + rename).
 - The portal URL must be `https://`; the agent refuses `http://`.
-- The agent runs no jobs and opens no listening ports in 7.1 — it only makes outbound HTTPS calls to the
-  portal. Inventory commands are read-only (`sw_vers`, `system_profiler`, `df`, `sysctl`, `defaults read`).
+- Relay configuration is never authorization: if the portal bearer token is absent after startup,
+  revocation, or failed re-enrollment, normal RustDesk provisioning is denied at scheduling,
+  coordinator, and worker boundaries. Exact endpoint-disable work remains allowed.
+- The Milepost agent hosts no server, runs no jobs, and opens no listening ports. It makes outbound HTTPS calls to the portal and
+  bounded TCP reachability checks to the configured relay on `21116`/`21117`. Inventory and readiness
+  observation are bounded; the trusted per-user RustDesk `--get-id` call may initialize RustDesk's own
+  ID/salt on first use. Provisioning remains a serialized, watchdog-bounded background path.
+- An independent one-second local console supervisor treats login, logout/LoginWindow, and fast user
+  switching as authorization boundaries even while portal HTTP or inventory work is blocked. Every edge
+  raises a persistent monotonic barrier, cancels old normal provisioning, performs an initial stop, waits
+  for the canceled worker, and proves absence again. The portal loop persists its own final proof before
+  acknowledging that exact latest epoch; stale and A-to-B-to-A completions cannot reopen the barrier.
+  The installer-time one-shot uses a temporary watcher with the same monotonic fail-closed posture; any
+  observed edge disables the endpoint, republishes blocked readiness, and fails until a stable retry.
+- RustDesk command output and config reads are size-bounded. Config reads reject symlinks and special
+  files; no global process search/kill, `sudo open`, runtime service script, or plaintext password argument
+  is used.
+- The embedded launchd definitions are attributed to the RustDesk 1.4.8 sources beside the templates.
+  Upstream's tag identifies its license as AGPLv3; third-party notice/license review remains an explicit
+  distribution gate rather than a conclusion made by this pilot.
 
 ## Tests
-`go test ./...` covers the pure logic (UUID shape vs the portal contract, enroll/heartbeat body builders,
-enroll-response parsing, and the `system_profiler`/`df` parsers) with no macOS calls, so it runs on any OS.
-`tests/repo/agent_mac.test.js` runs `go vet` + `go test` in CI and pins the slice's invariants.
+`go test ./...` covers the portal payloads, exact launchd templates/plans, artifact-validation plan and
+actual architecture fold, TOML preservation/injection defense, bounded/special-file-safe reads, relay
+rotation epochs, password-plus-salt generation, nonblocking serialized provisioning, and inventory parsers.
+The suite has no Mac dependency and runs on any OS. CI also vets and cross-builds Darwin arm64 and amd64.
 
-## What's next
-**Slice 7.2 — Mac Remote-In:** bundle RustDesk-for-Mac (reusing the existing relay and the
-`rustdesk_id`/`rustdesk_pass` heartbeat fields the portal already accepts), with a one-time TCC permission
-grant per Mac for dogfood. See `docs/PHASE_7_MAC_COVERAGE_PLAN.md`.
+## Pilot boundary
+This build supplies M1 readiness infrastructure, not proof of production-ready unattended Mac support.
+The Apple-silicon/Intel, current/N-1 macOS, user-switch, lock, logout, reboot, permission-revocation,
+network-failure, secret-inspection, and rollback matrix still requires real lab evidence before customer
+rollout. If Jamf is later selected, its packaging/profile behavior needs its own separate validation.

@@ -5,7 +5,8 @@
  *   php portal/tests/workspace_completion_test.php
  *
  * It builds a unique private portal tree beneath the OS temp dir, copies the ACTUAL current bootstrap.php /
- * tenancy.php / auth.php / alerts.php / capabilities.php / render.php / agent_workspace.php / work_queue.php into it, writes a test-only
+ * tenancy.php / auth.php / alerts.php / capabilities.php / remote_readiness.php / render.php /
+ * agent_workspace.php / work_queue.php into it, writes a test-only
  * config.php INSIDE that private tree (unreachable DB, and deliberately NO 'workspace' key — proving the
  * live default), and requires the COPIES. It never creates, modifies, requires, reads, or deletes the
  * checkout's real portal/config/config.php. The whole tree is torn down on shutdown.
@@ -57,7 +58,9 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exists after the process exits.
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'auth.php', 'client_dashboard.php', 'policy.php', 'alerts.php', 'capabilities.php', 'render.php', 'activity_events.php', 'agent_workspace.php', 'work_queue.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'auth.php', 'client_dashboard.php', 'policy.php', 'alerts.php',
+          'capabilities.php', 'remote_readiness.php', 'render.php', 'activity_events.php',
+          'agent_workspace.php', 'work_queue.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 

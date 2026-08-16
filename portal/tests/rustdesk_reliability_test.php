@@ -99,11 +99,12 @@ run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encod
 ]));
 ok($stored(1, 'rustdesk_pass') === 'EXAMPLE_VERIFIED_PASSWORD', 'verified password stored EXACTLY as reported');
 
-// 3) Garbage / oversized status blobs are ignored (stored value kept).
+// 3) A present malformed status root replaces stale readiness with a bounded non-ready root.
 run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'],
     json_encode(['rustdesk_status' => 'im-a-string-not-an-object']));
 $sj = json_decode((string)$stored(1, 'rustdesk_status_json'), true);
-ok(($sj['provision_status'] ?? '') === 'ok', 'non-object rustdesk_status ignored');
+ok(is_array($sj) && ($sj['provision_status'] ?? 'X') === '' && !isset($sj['remote']),
+    'present non-object rustdesk_status closes stale readiness with a canonical non-ready root');
 run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'],
     json_encode(['rustdesk_status' => ['pad' => str_repeat('x', 5000),
                                        'provision_detail' => str_repeat('y', 5000),

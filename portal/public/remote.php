@@ -1,119 +1,468 @@
 <?php
+/**
+ * Remote-access handoff.
+ *
+ * A macOS GET is always a secret-free readiness page: it never contains the RustDesk
+ * ID, password, or custom launch URI. Windows retains its established direct GET handoff.
+ * A fresh, tenant-owned row and its latest verification receipt are re-evaluated under a
+ * row lock for every Mac POST before any credential is recorded or disclosed.
+ */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
-require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/tenancy.php';
+
 enforce_https();
 $user = require_login();
+$role = (string)($user['role'] ?? '');
+if (!in_array($role, ['admin', 'tech'], true)) {
+    http_response_code(403);
+    exit('Remote access is available only to authorized support staff.');
+}
+
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if (!in_array($method, ['GET', 'POST'], true)) {
+    http_response_code(405);
+    header('Allow: GET, POST');
+    exit('Method not allowed.');
+}
 
 $id = (int)($_GET['id'] ?? 0);
-// Archived endpoints are 404 (same contract as agent.php): a stored RustDesk ID is not
-// proof the endpoint still exists — never offer a remote session to a retired device.
-// Ownership, not existence. This page hands out a REMOTE SESSION, so "the device exists" is the
-// wrong question — through the seam via `clients`, so T-2's tenant predicate lands here unedited.
-$stmt = tenant_prepare(db(), 'SELECT a.* FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id = ? AND a.is_archived = 0');
-$stmt->execute([tenant_require(), $id]);
-$agent = $stmt->fetch();
-if (!$agent) { http_response_code(404); exit('Agent not found.'); }
+$tenantId = tenant_require();
+$pdo = db();
 
-// Remote In currently has accepted Windows and macOS implementations. A stale/forged RustDesk
-// field on Linux, an unsupported OS, or an ambiguous label must never expose stored credentials.
+/** Resolve ownership, archive state, and current generation through the tenant seam. */
+function mp_remote_page_find_agent(PDO $pdo, int $tenantId, int $agentId, bool $forUpdate = false): ?array
+{
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT a.* FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+          WHERE a.id = ? AND a.is_archived = 0 AND a.tenant_id = ?' . ($forUpdate ? ' FOR UPDATE' : '')
+    );
+    $statement->execute([$tenantId, $agentId, $tenantId]);
+    return $statement->fetch() ?: null;
+}
+
+/** A failed controlled test may expose one deliberate admin-only password replacement path. */
+function mp_remote_page_can_replace_credential(array $agent, array $decision): bool
+{
+    return ($decision['state'] ?? '') === 'verification_required'
+        && in_array('last_session_failed', (array)($decision['reason_codes'] ?? []), true)
+        && !empty($decision['credential_entry_allowed'])
+        && !empty($decision['endpoint_launchable'])
+        && !empty($decision['credential_allowed'])
+        && (string)($agent['rustdesk_pass'] ?? '') !== '';
+}
+
+/** Redirect through a secret-free GET after a mutation or refusal. */
+function mp_remote_page_redirect(int $agentId, string $kind, string $message): never
+{
+    $_SESSION['mp_remote_flash'] = [$kind === 'ok' ? 'ok' : 'err', $message];
+    header('Location: remote.php?id=' . $agentId, true, 303);
+    exit;
+}
+
+/** Render the only response that may contain the endpoint credential and launch URI. */
+function mp_remote_page_render_handoff(
+    array $user,
+    array $agent,
+    array $decision,
+    bool $verificationTest,
+    bool $windowsLegacy = false
+): never {
+    $agentId = (int)$agent['id'];
+    $rustDeskId = (string)($agent['rustdesk_id'] ?? '');
+    $password = (string)($agent['rustdesk_pass'] ?? '');
+    $launchUri = 'rustdesk://' . rawurlencode($rustDeskId);
+    $csrf = csrf_token();
+    $online = agent_is_online($agent);
+    $status = json_decode((string)($agent['rustdesk_status_json'] ?? ''), true);
+    $status = is_array($status) ? $status : null;
+    $provisionStatus = $status ? (string)($status['provision_status'] ?? '') : '';
+
+    // The fourth layout flag replaces the baseline cache/referrer headers for this response.
+    layout_header(
+        ($verificationTest ? 'Test remote access' : 'Connect') . ' · '
+            . (string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? 'Computer')),
+        $user,
+        true,
+        true
+    );
+    ?>
+    <div class="page-head">
+      <h2><?= $verificationTest ? 'Controlled remote-access test' : 'Connect to this computer' ?></h2>
+      <a class="btn-ghost" href="remote.php?id=<?= $agentId ?>">&larr; Back</a>
+    </div>
+    <p class="page-sub"><?= $verificationTest
+        ? 'Use this one controlled attempt, then record whether unattended control worked.'
+        : ($windowsLegacy
+            ? 'Open a remote-desktop session to see and control this computer’s screen.'
+            : 'This credential is shown only after the current endpoint generation passed verification.') ?></p>
+
+    <?php if ($windowsLegacy && !$online): ?>
+      <div class="alert alert-warning">This computer hasn't checked in since
+        <b><?= e(time_ago($agent['last_seen_at'] ?? null)) ?></b>. It may be offline, so the connection may fail until it returns.</div>
+    <?php endif; ?>
+    <?php if ($windowsLegacy && $provisionStatus === 'failed'): ?>
+      <div class="alert alert-warning">Remote-access credential setup <b>failed</b>. The stored password may not work.
+        Use “Repair remote-access credentials” on the <a href="agent.php?id=<?= $agentId ?>">device page</a>.</div>
+    <?php elseif ($windowsLegacy && $provisionStatus === 'legacy'): ?>
+      <div class="alert alert-info">This password was stored before apply-verification existed. If RustDesk reports
+        “Wrong password,” use the repair action on the <a href="agent.php?id=<?= $agentId ?>">device page</a>.</div>
+    <?php endif; ?>
+
+    <section class="card remote-card">
+      <div class="creds">
+        <div class="cred">
+          <label>Device ID</label>
+          <div class="copy-row"><code id="rd-id"><?= e($rustDeskId) ?></code>
+            <button type="button" class="btn-sm btn-ghost" data-copy="rd-id">Copy</button></div>
+        </div>
+        <div class="cred">
+          <label>Password (unattended)</label>
+          <?php if ($password !== ''): ?>
+          <div class="copy-row">
+            <span class="mp-secret" data-hidden="1"><code id="rd-pass" data-secret="<?= e($password) ?>">••••••••</code>
+              <button type="button" class="btn-sm btn-ghost" data-reveal="rd-pass">Reveal</button></span>
+            <span id="rd-pass-copy" hidden><?= e($password) ?></span>
+            <button type="button" class="btn-sm btn-ghost" data-copy="rd-pass-copy">Copy</button>
+          </div>
+          <?php else: ?>
+          <div class="copy-row"><span class="muted">Not set yet — configure it on the computer first.</span></div>
+          <?php endif; ?>
+        </div>
+      </div>
+
+      <p style="margin-top:18px"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
+
+      <?php if ($verificationTest): ?>
+      <div class="mp-panel is-info" style="margin-top:18px">
+        <div class="mp-panel-title">Record the result for this exact endpoint generation</div>
+        <div class="mp-panel-sub">Success enables normal Remote In. Failure keeps credentials withheld until a later successful retest.</div>
+        <form method="post" class="inline-form" style="margin-top:12px">
+          <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+          <input type="hidden" name="action" value="record_verification">
+          <input type="hidden" name="generation" value="<?= e((string)$decision['generation']) ?>">
+          <button class="btn-primary" name="outcome" value="success">Unattended control worked</button>
+          <button class="btn-ghost" name="outcome" value="failed">Test failed</button>
+        </form>
+      </div>
+      <?php endif; ?>
+    </section>
+    <?php
+    layout_footer(true);
+    exit;
+}
+
+if ($method === 'POST') {
+    csrf_check();
+    $action = is_string($_POST['action'] ?? null) ? (string)$_POST['action'] : '';
+    $pdo->beginTransaction();
+    try {
+        // Load both facts under the same transaction used by credential/receipt writes.
+        $agent = mp_remote_page_find_agent($pdo, $tenantId, $id, true);
+        if ($agent === null) {
+            $pdo->rollBack();
+            http_response_code(404);
+            exit('Agent not found.');
+        }
+        $receipt = mp_remote_latest_receipt($pdo, $tenantId, $id);
+        $decision = mp_remote_access_decision($agent, $receipt, agent_is_online($agent));
+        if (mp_agent_platform($agent) !== 'macos') {
+            $pdo->rollBack();
+            http_response_code(405);
+            exit('The verification workflow is available only for supported macOS devices.');
+        }
+
+        if ($action === 'record_credential') {
+            if ($role !== 'admin') {
+                $pdo->rollBack();
+                http_response_code(403);
+                exit('Only an administrator can record the unattended credential.');
+            }
+            $currentPassword = (string)($agent['rustdesk_pass'] ?? '');
+            $isReplacement = mp_remote_page_can_replace_credential($agent, $decision);
+            $isInitialCapture = !empty($decision['credential_entry_allowed']) && $currentPassword === '';
+            if (!$isInitialCapture && !$isReplacement) {
+                $pdo->rollBack();
+                mp_remote_page_redirect($id, 'err', 'The endpoint changed or is not ready for credential entry. Review its readiness and try again.');
+            }
+            $password = is_string($_POST['password'] ?? null) ? (string)$_POST['password'] : '';
+            if (!preg_match('/\A[\x21-\x7E]{8,128}\z/D', $password)) {
+                $pdo->rollBack();
+                unset($_POST['password']);
+                mp_remote_page_redirect($id, 'err', 'Use 8–128 printable characters with no spaces. The password was not stored.');
+            }
+            if ($isReplacement && hash_equals($currentPassword, $password)) {
+                $pdo->rollBack();
+                unset($_POST['password']);
+                mp_remote_page_redirect($id, 'err', 'Enter the corrected unattended password before running a new controlled test.');
+            }
+            $passwordDigest = hash('sha256', $password);
+            if ($isReplacement) {
+                $update = $pdo->prepare(
+                    "UPDATE agents SET rustdesk_pass = ?
+                      WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND rustdesk_pass = ?"
+                );
+                $update->execute([$password, $id, $tenantId, $currentPassword]);
+            } else {
+                $update = $pdo->prepare(
+                    "UPDATE agents SET rustdesk_pass = ?
+                      WHERE id = ? AND tenant_id = ? AND is_archived = 0
+                        AND (rustdesk_pass IS NULL OR rustdesk_pass = '')"
+                );
+                $update->execute([$password, $id, $tenantId]);
+            }
+            unset($_POST['password']);
+            $password = '';
+            $currentPassword = '';
+            if ($update->rowCount() !== 1) {
+                $pdo->rollBack();
+                mp_remote_page_redirect($id, 'err', 'The credential or endpoint changed. Nothing was overwritten.');
+            }
+            // Re-read the locked row so the recorded audit follows a proven current write.
+            $agent = mp_remote_page_find_agent($pdo, $tenantId, $id, true);
+            if ($agent === null
+                || !hash_equals($passwordDigest, hash('sha256', (string)($agent['rustdesk_pass'] ?? '')))) {
+                throw new RuntimeException('credential write could not be verified');
+            }
+            $credentialAction = $isReplacement ? 'remote_credential_replaced' : 'remote_credential_recorded';
+            audit((int)$user['id'], $id, $credentialAction,
+                'provider=rustdesk mode=unattended_user source=operator');
+            $pdo->commit();
+            mp_remote_page_redirect(
+                $id,
+                'ok',
+                $isReplacement
+                    ? 'The unattended credential was replaced. Run a new controlled connection test before Remote In can be enabled.'
+                    : 'The unattended credential was recorded. Run the controlled connection test next.'
+            );
+        }
+
+        if ($action === 'test_launch') {
+            if ($role !== 'admin') {
+                $pdo->rollBack();
+                http_response_code(403);
+                exit('Only an administrator can run the verification test.');
+            }
+            if ((empty($decision['test_launch_allowed']) && empty($decision['launch_allowed']))
+                || empty($decision['credential_allowed'])) {
+                $pdo->rollBack();
+                mp_remote_page_redirect($id, 'err', 'The endpoint changed or is no longer eligible for a controlled test.');
+            }
+            $testDetail = 'provider=rustdesk mode=unattended_user generation=' . (string)$decision['generation']
+                . ' source=operator';
+            audit((int)$user['id'], $id, 'remote_test_launch', $testDetail);
+            $pdo->commit();
+            mp_remote_page_render_handoff($user, $agent, $decision, true);
+        }
+
+        if ($action === 'record_verification') {
+            if ($role !== 'admin') {
+                $pdo->rollBack();
+                http_response_code(403);
+                exit('Only an administrator can record verification.');
+            }
+            $generation = is_string($_POST['generation'] ?? null) ? (string)$_POST['generation'] : '';
+            $outcome = is_string($_POST['outcome'] ?? null) ? (string)$_POST['outcome'] : '';
+            if (!preg_match('/\A[a-f0-9]{32}\z/D', $generation)
+                || !in_array($outcome, ['success', 'failed'], true)
+                || !hash_equals((string)($decision['generation'] ?? ''), $generation)
+                || empty($decision['endpoint_launchable'])
+                || empty($decision['credential_allowed'])) {
+                $pdo->rollBack();
+                mp_remote_page_redirect($id, 'err', 'The endpoint generation changed. Run a new controlled test before recording a result.');
+            }
+
+            // A receipt cannot be minted by posting the form fields directly: require this admin's
+            // preceding controlled launch for the exact tenant, agent, and generation.
+            $testDetail = 'provider=rustdesk mode=unattended_user generation=' . $generation . ' source=operator';
+            $test = $pdo->prepare(
+                "SELECT test.id FROM audit_log test
+                  WHERE test.tenant_id = ? AND test.agent_id = ? AND test.user_id = ?
+                    AND test.action = 'remote_test_launch' AND test.detail = ?
+                    AND test.created_at >= UTC_TIMESTAMP() - INTERVAL 15 MINUTE
+                    AND test.id > COALESCE((
+                        SELECT MAX(prior.id) FROM audit_log prior
+                         WHERE prior.tenant_id = ? AND prior.agent_id = ?
+                           AND prior.action IN ('remote_credential_recorded', 'remote_credential_replaced',
+                                                'remote_verification_receipt')
+                    ), 0)
+                  ORDER BY test.created_at DESC, test.id DESC LIMIT 1"
+            );
+            $test->execute([$tenantId, $id, (int)$user['id'], $testDetail, $tenantId, $id]);
+            if ($test->fetchColumn() === false) {
+                $pdo->rollBack();
+                mp_remote_page_redirect($id, 'err', 'Start a new controlled test before recording its result.');
+            }
+            $receiptDetail = mp_remote_receipt_detail($generation, $outcome);
+            if ($receiptDetail === null) {
+                throw new RuntimeException('verification receipt formatter refused validated input');
+            }
+            audit((int)$user['id'], $id, mp_remote_receipt_action(), $receiptDetail);
+            $pdo->commit();
+            mp_remote_page_redirect(
+                $id,
+                $outcome === 'success' ? 'ok' : 'err',
+                $outcome === 'success'
+                    ? 'Remote access was verified for the current endpoint generation.'
+                    : 'The failed test was recorded. Remote credentials remain withheld.'
+            );
+        }
+
+        if ($action === 'launch') {
+            if (empty($decision['launch_allowed']) || empty($decision['credential_allowed'])) {
+                $pdo->rollBack();
+                mp_remote_page_redirect($id, 'err', 'Remote access is no longer ready. Review the current checklist.');
+            }
+            audit((int)$user['id'], $id, 'remote_open',
+                'provider=rustdesk mode=unattended_user source=operator');
+            $pdo->commit();
+            mp_remote_page_render_handoff($user, $agent, $decision, false);
+        }
+
+        $pdo->rollBack();
+        http_response_code(400);
+        exit('Unsupported remote-access action.');
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $error;
+    }
+}
+
+// Resolve GET from a fresh tenant-owned row. The platform branch below preserves Windows behavior.
+$agent = mp_remote_page_find_agent($pdo, $tenantId, $id);
+if ($agent === null) {
+    http_response_code(404);
+    exit('Agent not found.');
+}
+$receipt = mp_remote_latest_receipt($pdo, $tenantId, $id);
+$decision = mp_remote_access_decision($agent, $receipt, agent_is_online($agent));
 $remotePlatform = mp_agent_platform($agent);
 if (!in_array($remotePlatform, ['windows', 'macos'], true)) {
     http_response_code(404);
     exit('Remote access is not available for this device.');
 }
 
-if (!$agent['rustdesk_id']) {
-    layout_header('Connect', $user);
-    echo '<div class="alert alert-info">Remote access is still being set up on this computer — '
-       . 'it usually finishes within about 10 minutes of install. Check back shortly.</div>';
-    echo '<p><a class="btn-ghost" href="agent.php?id=' . $id . '">&larr; Back</a></p>';
-    layout_footer();
-    exit;
+// Windows keeps its established direct GET handoff. M1's receipt/verification workflow is Mac-only.
+if ($remotePlatform === 'windows') {
+    if (empty($agent['rustdesk_id'])) {
+        layout_header('Connect', $user);
+        echo '<div class="alert alert-info">Remote access is still being set up on this computer — '
+           . 'check back after RustDesk reports its device ID.</div>';
+        echo '<p><a class="btn-ghost" href="agent.php?id=' . $id . '">&larr; Back</a></p>';
+        layout_footer();
+        exit;
+    }
+    audit((int)$user['id'], $id, 'remote_open',
+        'provider=rustdesk mode=unattended_user source=operator');
+    mp_remote_page_render_handoff($user, $agent, $decision, false, true);
 }
 
-audit((int)$user['id'], $id, 'remote_open', 'rd=' . $agent['rustdesk_id']);
-$rdUri = 'rustdesk://' . rawurlencode($agent['rustdesk_id']);
+// macOS GET emits no endpoint secret. Even a ready Mac yields only a CSRF form; sensitive-page
+// isolation below also protects credentials an administrator may type into the setup form.
+$flash = $_SESSION['mp_remote_flash'] ?? null;
+unset($_SESSION['mp_remote_flash']);
+$csrf = csrf_token();
+$isMac = true;
+$credentialReplacementAllowed = mp_remote_page_can_replace_credential($agent, $decision);
 
-// Honest pre-flight state: a stored ID/password is NOT proof the endpoint is reachable
-// or that the credential ever applied. Warn before the tech burns time on a dead session.
-$online   = agent_is_online($agent);
-$rdStatus = json_decode((string)($agent['rustdesk_status_json'] ?? ''), true);
-$rdStatus = is_array($rdStatus) ? $rdStatus : null;
-$rdProv   = $rdStatus ? (string)($rdStatus['provision_status'] ?? '') : '';
-
-layout_header('Connect · ' . ($agent['display_name'] ?: $agent['hostname']), $user);
+// The page may contain an unattended-password input even though its initial HTML is secret-free.
+// Treat the whole Mac setup/readiness surface as sensitive so cross-origin scripts cannot observe
+// typed credentials or its CSRF token, and browser/proxy caches never retain the form response.
+layout_header(
+    'Remote access · ' . (string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? 'Computer')),
+    $user,
+    true,
+    true
+);
 ?>
-<?php if (!$online): ?>
-  <div class="alert alert-warning">This computer hasn't checked in since
-    <b><?= e(time_ago($agent['last_seen_at'])) ?></b> — it may be offline or retired, and the
-    connection below will likely fail until it comes back.</div>
-<?php endif; ?>
-<?php if ($rdProv === 'failed'): ?>
-  <div class="alert alert-warning">Remote-access credential setup <b>failed</b> on this endpoint —
-    the password shown below may not work.
-    <span class="muted small"><?= e((string)($rdStatus['provision_detail'] ?? '')) ?></span>
-    <?php if ($remotePlatform === 'windows'): ?>
-    Use “Repair remote-access credentials” on the <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
-    <?php else: ?>
-    Review the setup detail on the <a href="agent.php?id=<?= $id ?>">device page</a>, then complete
-    RustDesk setup locally on the Mac.</div>
-    <?php endif; ?>
-<?php elseif ($rdProv === 'legacy'): ?>
-  <div class="alert alert-info">This password was stored by an older agent before apply-verification
-    existed.
-    <?php if ($remotePlatform === 'windows'): ?>
-    If the remote-desktop app says “Wrong password”, run “Repair remote-access credentials” on the
-    <a href="agent.php?id=<?= $id ?>">device page</a>.</div>
-    <?php else: ?>
-    Confirm the unattended password in RustDesk on the Mac before relying on it.</div>
-    <?php endif; ?>
+<?php if (is_array($flash) && count($flash) === 2): ?>
+  <div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e((string)$flash[1]) ?></div>
 <?php endif; ?>
 <div class="page-head">
-  <h2>Connect · <?= e($agent['display_name'] ?: $agent['hostname']) ?></h2>
-  <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Back</a>
+  <h2>Remote access · <?= e((string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? 'Computer'))) ?></h2>
+  <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Device details</a>
 </div>
-<p class="page-sub">Open a remote-desktop session to see and control this computer’s screen.</p>
 
-<section class="card remote-card">
-  <p>Click <b>Connect to this computer</b> to open a remote-desktop session, or enter the ID and
-     password below in the remote-desktop app.</p>
+<?php if (!empty($decision['reason_codes'])): ?>
+<div class="mp-panel <?= ($decision['state'] ?? 'blocked') === 'blocked' ? 'is-warning' : 'is-info' ?>" role="status">
+  <div class="mp-panel-title"><?= ($decision['state'] ?? 'blocked') === 'verification_required'
+      ? 'One controlled verification is required'
+      : 'Remote access is not ready' ?></div>
+  <div class="mp-panel-sub">Milepost is withholding the launch and stored credential until every required check passes.</div>
+  <ul>
+    <?php foreach ((array)$decision['reason_codes'] as $reasonCode): ?>
+      <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
+    <?php endforeach; ?>
+  </ul>
+</div>
+<?php endif; ?>
 
-  <div class="creds">
-    <div class="cred">
-      <label>Device ID</label>
-      <div class="copy-row"><code id="rd-id"><?= e($agent['rustdesk_id']) ?></code>
-        <button class="btn-sm btn-ghost" data-copy="rd-id">Copy</button></div>
-    </div>
-    <div class="cred">
-      <label>Password (unattended)</label>
-      <?php if ($agent['rustdesk_pass']): ?>
-      <div class="copy-row">
-        <span class="mp-secret" data-hidden="1"><code id="rd-pass" data-secret="<?= e($agent['rustdesk_pass']) ?>">••••••••</code>
-          <button type="button" class="btn-sm btn-ghost" data-reveal="rd-pass">Reveal</button></span>
-        <span id="rd-pass-copy" hidden><?= e($agent['rustdesk_pass']) ?></span>
-        <button class="btn-sm btn-ghost" data-copy="rd-pass-copy">Copy</button></div>
-      <?php else: ?>
-      <div class="copy-row"><span class="muted">Not set yet — it’s applied on the computer itself.</span></div>
-      <?php endif; ?>
-    </div>
-  </div>
-
-  <p style="margin-top:18px">
-    <a class="btn-primary btn-lg" href="<?= e($rdUri) ?>">Connect to this computer</a>
-  </p>
-  <p class="muted small">
-    The button opens the remote-desktop app already installed on your machine. If nothing happens,
-    see “Using the remote-desktop app” below.
-  </p>
-
-  <details class="mp-adv">
-    <summary>Using the remote-desktop app</summary>
-    <p>Remote sessions use the <b>RustDesk</b> client, configured for your 8 West relay. If the
-       Connect button does nothing, open RustDesk manually and paste the Device ID above. Don’t have
-       it installed? Download it from
-       <a href="https://rustdesk.com/" target="_blank" rel="noopener">rustdesk.com</a> and point it
-       at your relay.</p>
-  </details>
-</section>
-<?php layout_footer();
+<?php if (!empty($decision['credential_entry_allowed']) && !$credentialReplacementAllowed): ?>
+  <?php if ($role === 'admin'): ?>
+  <section class="card remote-card">
+    <h3>Record the permanent unattended password</h3>
+    <p>Enter the same password configured locally in RustDesk. Milepost never places it in a URL, command, audit detail, or setup output.</p>
+    <form method="post" autocomplete="off">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="record_credential">
+      <label for="remote-password">Unattended password</label>
+      <input id="remote-password" type="password" name="password" minlength="8" maxlength="128"
+             autocomplete="new-password" required>
+      <button class="btn-primary" style="margin-top:12px">Record credential</button>
+    </form>
+  </section>
+  <?php else: ?>
+  <div class="mp-panel is-info"><div class="mp-panel-title">Administrator setup required</div>
+    <div class="mp-panel-sub">An administrator must record the locally configured unattended password before verification.</div></div>
+  <?php endif; ?>
+<?php elseif (($decision['state'] ?? 'blocked') === 'verification_required'): ?>
+  <?php if ($role === 'admin' && !empty($decision['test_launch_allowed'])): ?>
+  <section class="card remote-card">
+    <h3>Run a controlled connection test</h3>
+    <p>This one-time test reveals the credential in a private, non-cacheable response. Record success only after unattended screen control actually works.</p>
+    <form method="post">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="test_launch">
+      <button class="btn-primary">Start controlled test</button>
+    </form>
+  </section>
+  <?php else: ?>
+  <div class="mp-panel is-info"><div class="mp-panel-title">Administrator verification required</div>
+    <div class="mp-panel-sub">An administrator must complete the controlled test before technicians can connect.</div></div>
+  <?php endif; ?>
+  <?php if ($role === 'admin' && $credentialReplacementAllowed): ?>
+  <section class="card remote-card">
+    <h3>Replace the unattended password</h3>
+    <p>If the failed test was caused by a mistyped portal password, enter the corrected value. A new controlled test is required after replacement.</p>
+    <form method="post" autocomplete="off">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="record_credential">
+      <label for="replacement-remote-password">Corrected unattended password</label>
+      <input id="replacement-remote-password" type="password" name="password" minlength="8" maxlength="128"
+             autocomplete="new-password" required>
+      <button class="btn-ghost" style="margin-top:12px">Replace credential</button>
+    </form>
+  </section>
+  <?php endif; ?>
+<?php elseif (!empty($decision['launch_allowed'])): ?>
+  <section class="card remote-card">
+    <h3>Verified and ready</h3>
+    <p>The endpoint and its latest verification receipt match the current generation. Continue to the private credential handoff.</p>
+    <form method="post" class="inline-form">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="launch">
+      <button class="btn-primary">Continue to Remote In</button>
+    </form>
+    <?php if ($role === 'admin' && !empty($decision['credential_allowed'])): ?>
+    <form method="post" class="inline-form" style="margin-top:10px">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="action" value="test_launch">
+      <button class="btn-ghost">Retest current generation</button>
+    </form>
+    <?php endif; ?>
+  </section>
+<?php elseif ($isMac): ?>
+  <p><a class="btn-ghost" href="agent.php?id=<?= $id ?>">Review Mac setup and readiness details</a></p>
+<?php endif; ?>
+<?php layout_footer(true);

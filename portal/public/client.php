@@ -32,6 +32,7 @@ if ($client === null) render_client_unavailable($user);
 $groups = client_dashboard_group_agents(client_dashboard_find_agents(db(), $clientId), $clientId);
 $agentIds = client_dashboard_agent_ids($groups);
 $live = rt_enabled() ? rt_presence($agentIds, tenant_effective()) : [];
+$remoteReceipts = mp_remote_latest_receipts(db(), tenant_require(), $agentIds);
 $patchFleet = patch_fleet($clientId);
 $patchActive = !empty($patchFleet);
 
@@ -41,6 +42,8 @@ foreach ($groups as &$agents) {
     foreach ($agents as &$agent) {
         $agent['_online'] = agent_is_online_with_presence($agent, $live);
         $agent['_patch'] = $patchFleet[(int)$agent['id']] ?? null;
+        $agent['rustdesk_credential_present'] = (int)($agent['rustdesk_credential_present'] ?? 0) === 1;
+        $agent['_remote_receipt'] = $remoteReceipts[(int)$agent['id']] ?? null;
         $total++;
         if ($agent['_online']) $online++;
     }

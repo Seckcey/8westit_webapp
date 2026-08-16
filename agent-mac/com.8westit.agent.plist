@@ -12,7 +12,7 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/local/bin/milepost-agent</string>
+        <string>/Library/Application Support/8WestIT/AgentRuntime/milepost-agent</string>
     </array>
 
     <key>RunAtLoad</key>

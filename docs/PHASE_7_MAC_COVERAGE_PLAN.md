@@ -1,8 +1,9 @@
 # Phase 7 — Broader Coverage: macOS endpoint support (PLAN)
 
-> **Historical plan.** Its implementation history is useful, but its forward-looking MDM/TCC claims are
-> superseded by `docs/MACOS_LINUX_AGENT_GAMEPLAN.md` (2026-08-14), which reflects Apple's current PPPC and
-> declarative app-settings contracts. Do not use this file alone to authorize new Mac agent work.
+> **Historical plan only.** All status, password-handling, automation, and TCC/PPPC instructions below are
+> obsolete unless the current contracts explicitly repeat them. Use `docs/MACOS_LINUX_AGENT_GAMEPLAN.md`
+> and `docs/MACOS_REMOTE_READINESS_M1.md` (2026-08-14), which reflect Apple's current constraints and the
+> fail-closed verification boundary. Do not use this file to authorize or operate new Mac agent work.
 
 **Status: Slice 7.1 IMPLEMENTED (agent code, merged PR #114 — dogfood on a Mac pending); 7.1b, 7.2, 7.3
 remain PLAN.** This is a forward plan for founder approval; only 7.1's agent code has landed. Phase 7 overall is *Broader coverage* (macOS, Linux, network/SNMP, broader inventory). Founder-chosen
