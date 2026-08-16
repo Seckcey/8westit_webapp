@@ -647,6 +647,28 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" ]]; then
     fi
     mp_die "REFUSED: receipted SNMP interface schema no longer matches the pinned post-state - manual review required"
   fi
+  if [[ "$PRE_DRIFT" == "true" ]]; then
+    mp_die "REFUSED: an existing SNMP interface object does not match the pinned resumable empty prefix - manual review required"
+  fi
+  SNMP_INTERFACES_PARTIAL_RECOVERY="false"
+  if [[ "$PRE_EXISTS" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
+        && INTENT_FIELDS="$(find_verified_snmp_interfaces_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+          || mp_die "could not write the recovered migration receipt"
+        mp_log "MIGRATION RECOVERED: both SNMP interface tables are exact and empty; original backup verified byte-for-byte."
+        mp_log "  receipt: $(basename "$RECEIPT_FILE")"
+        exit 0
+      fi
+      SNMP_INTERFACES_PARTIAL_RECOVERY="true"
+      mp_log "NOTE: an exact empty prefix of the SNMP interface schema exists; resuming only the missing pinned CREATE."
+    else
+      mp_die "REFUSED: SNMP interface schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
+    fi
+  fi
 elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" ]]; then
   # Two CREATEs auto-commit independently. A matching receipt admits legitimate later neighbor rows.
   # Before the first receipt, only an exact empty final state or contiguous prefix can recover, and only
@@ -679,28 +701,6 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" ]]; then
       mp_log "NOTE: an exact empty prefix of the SNMP LLDP schema exists; resuming only the missing pinned CREATE."
     else
       mp_die "REFUSED: SNMP LLDP schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
-    fi
-  fi
-  if [[ "$PRE_DRIFT" == "true" ]]; then
-    mp_die "REFUSED: an existing SNMP interface object does not match the pinned resumable empty prefix - manual review required"
-  fi
-  SNMP_INTERFACES_PARTIAL_RECOVERY="false"
-  if [[ "$PRE_EXISTS" == "true" ]]; then
-    if [[ "$PRE_ROWS" == "0" && ( "$PRE_SCHEMA_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ) ]] \
-        && INTENT_FIELDS="$(find_verified_snmp_interfaces_intent)"; then
-      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
-      if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
-        RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
-        RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
-          || mp_die "could not write the recovered migration receipt"
-        mp_log "MIGRATION RECOVERED: both SNMP interface tables are exact and empty; original backup verified byte-for-byte."
-        mp_log "  receipt: $(basename "$RECEIPT_FILE")"
-        exit 0
-      fi
-      SNMP_INTERFACES_PARTIAL_RECOVERY="true"
-      mp_log "NOTE: an exact empty prefix of the SNMP interface schema exists; resuming only the missing pinned CREATE."
-    else
-      mp_die "REFUSED: SNMP interface schema exists without an exact empty final/prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
     fi
   fi
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
