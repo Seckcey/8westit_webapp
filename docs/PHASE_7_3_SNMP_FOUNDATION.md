@@ -1,18 +1,19 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
-**Production status:** the protected discovery, recurring-health, availability-alert, and current-interface
-foundations are deployed at `94669af321fe3bf5f8345034dd7aa280078640fc`. Agent 1.19.0 is signed and
-published for the exact RPM collector. The bounded health pilot is active for two saved access points; the
-interface canary reached valid learning/current evidence and returned its gate off. The exact-device alert
-policy/delivery canary remains to be completed. Discovery, interface polling outside that completed canary,
-LLDP polling, and SNMPv1/v2c remain off.
+**Production status:** the protected discovery, recurring-health, availability-alert, current-interface,
+and LLDP foundations are deployed at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed,
+published with `fleet_wide=false`, and assigned only to RPM-DC1. The bounded two-device RPM health/LLDP
+canary produced green health and honest `unsupported` LLDP evidence on both access points, with zero
+neighbor rows or guessed links. Signed-in presentation acceptance passed, and every discovery, health,
+interface, LLDP, and v2c gate plus the exact profiles/collectors/leases returned off. The exact-device
+availability-alert policy/open/ack/recovery/delivery canary remains to be completed. Full evidence is in
+[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md).
 
-**Current release slice (source-ready, not production):** this change set adds a separate default-off LLDP
-neighbor and conservative topology snapshot path: an exact-device `lldp_poll` operation, a protected
-two-table migration, bounded IEEE LLDP-MIB collection, latest-neighbor presentation, lifecycle/retention
-cleanup, and agent 1.20.0 source. The migration creates no rows, `lldp_topology_enabled` defaults false,
-1.20.0 is unsigned/unpublished/unassigned, and this branch neither changes the active health pilot nor
-enables any network operation.
+**Current release boundary (deployed, default-off):** LLDP remains a separate exact-device `lldp_poll`
+operation backed by a protected two-table schema, bounded IEEE LLDP-MIB collection, latest-neighbor
+presentation, lifecycle/retention cleanup, and the exact agent 1.20.0 capability. The migration created no
+activation row, `lldp_topology_enabled` defaults false and is false after canary closeout, and there is no
+activation UI.
 
 ## Outcome
 
@@ -366,16 +367,17 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
 
 - complete the exact-device availability-alert policy/open/ack/recovery/delivery canary while keeping
   unrelated devices and tenants out of scope;
-- merge review and green CI for the default-off LLDP slice;
-- run the protected LLDP migration audit and application after a verified backup, followed by a default-off
-  portal deploy and signed-in acceptance against the empty schema;
-- sign and publish agent 1.20.0, approve and assign it only to the exact collector, then separately authorize
-  one exact saved-device LLDP canary and return its gate off after stable/zero/unsupported evidence is honest;
-- intentionally install and operate the bounded retention command if ongoing health/LLDP pilots continue;
+- intentionally install and operate the bounded retention command before any ongoing health/LLDP pilot;
 - extend hardware acceptance across representative SNMPv3 vendors and failure modes; and
 - separately review interface history/charts, richer network alert rules, and traps. Discovery expansion,
   health, interface or LLDP polling, any v2c exception, and every broader rollout remain
   separate owner decisions.
+
+The LLDP merge/CI, protected audit and migration, default-off portal deploy, signed-in empty-schema
+acceptance, agent 1.20.0 signing/publication/exact-agent assignment, and bounded RPM canary are complete.
+Both approved access points returned the safe `unsupported` result, no neighbor row was written, and the
+owner controller returned the whole pilot to a verified off/quiet state. See the 2026-08-16 closeout linked
+at the top of this document.
 
 ## Production prerequisite progress — 2026-08-13
 

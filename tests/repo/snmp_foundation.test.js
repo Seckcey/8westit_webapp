@@ -343,14 +343,14 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
   assert.doesNotMatch(healthPilot, /SELECT[^;]*secret_enc/i);
 });
 
-test('design record separates deployed default-off monitoring from source-ready LLDP', () => {
-  assert.match(design, /Production status:[\s\S]*recurring-health, availability-alert, and current-interface[\s\S]*94669af321fe3bf5f8345034dd7aa280078640fc/i);
-  assert.match(design, /Agent 1\.19\.0 is signed and[\s\S]*published for the exact RPM collector/i);
-  assert.match(design, /health pilot is active[\s\S]*interface canary[\s\S]*returned its gate off/i);
-  assert.match(design, /Current release slice \(source-ready, not production\):[\s\S]*default-off LLDP/i);
-  assert.match(design, /protected[\s\S]*two-table migration[\s\S]*agent 1\.20\.0 source/i);
+test('design record separates deployed default-off monitoring from completed bounded LLDP acceptance', () => {
+  assert.match(design, /Production status:[\s\S]*recurring-health, availability-alert, current-interface,[\s\S]*LLDP[\s\S]*75861577fd0713cf229b166b07140ec06fbee67a/i);
+  assert.match(design, /Agent 1\.20\.0 is signed,[\s\S]*published with `fleet_wide=false`[\s\S]*only to RPM-DC1/i);
+  assert.match(design, /health\/LLDP[\s\S]*green health[\s\S]*`unsupported`[\s\S]*zero[\s\S]*neighbor rows/i);
+  assert.match(design, /Current release boundary \(deployed, default-off\):[\s\S]*separate exact-device `lldp_poll`/i);
+  assert.match(design, /protected two-table schema[\s\S]*agent 1\.20\.0 capability/i);
   assert.match(design, /lldp_topology_enabled` defaults false/i);
-  assert.match(design, /1\.20\.0 is unsigned\/unpublished\/unassigned/i);
+  assert.match(design, /LLDP merge\/CI[\s\S]*protected audit and migration[\s\S]*agent 1\.20\.0 signing\/publication[\s\S]*bounded RPM canary are complete/i);
   assert.match(design, /recurring-health migration adds five empty, directly tenant-owned tables/i);
   assert.match(design, /availability-alert migration adds three empty, directly tenant-owned tables/i);
   assert.match(design, /three-miss[\s\S]*unreachable[\s\S]*fresh successful health report/i);
@@ -369,7 +369,7 @@ test('design record separates deployed default-off monitoring from source-ready 
   assert.match(design, /192\.168\.0\.1\/32/);
   assert.match(design, /failed\/timeout/);
   assert.match(design, /attempted 1, reachable 0, identified 0/i);
-  assert.match(design, /Discovery, interface polling outside that completed canary,[\s\S]*LLDP polling, and SNMPv1\/v2c remain off/i);
+  assert.match(design, /discovery, health,[\s\S]*interface, LLDP, and v2c gate[\s\S]*returned off/i);
   assert.match(design, /Signing run `31736381658`[\s\S]*independently[\s\S]*verified the 1\.17\.1 EXE and both MSIs/i);
   assert.match(design, /Gates 1–5 and the bounded diagnostic-classification canary were complete at that point/i);
   assert.match(design, /two RPM access points respond to bounded SNMPv3 discovery/i);

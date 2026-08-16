@@ -4,25 +4,24 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-15 — **The default-off SNMP health, availability-alert, and current-interface release
-is deployed at `94669af321fe3bf5f8345034dd7aa280078640fc`.** Its protected health, alert, and interface
-migrations were applied with verified release controls. Agent 1.19.0 is signed and published for the exact
-RPM collector. The bounded RPM health pilot is active for two saved access points; the interface canary
-produced honest learning/current evidence and returned its gate off. Discovery, broader interface work,
-LLDP, and v2c remain off. The exact-device availability-alert policy/open/ack/recovery/delivery canary is
-the remaining 1.19 acceptance gate. This is one named-client scope, never fleet-wide authorization.
-**Current accepted production SHA `94669af321fe3bf5f8345034dd7aa280078640fc`; next
-`expected_current_sha=94669af321fe3bf5f8345034dd7aa280078640fc`.**
+Last revised: 2026-08-16 — **The default-off SNMP health, availability-alert, current-interface, and LLDP
+release is deployed at `75861577fd0713cf229b166b07140ec06fbee67a`.** All four protected migrations were
+applied with verified release controls. Agent 1.20.0 is signed, published with `fleet_wide=false`, and
+installed only on RPM-DC1. The bounded two-device RPM health/LLDP canary produced green health plus honest
+`unsupported` LLDP evidence on both access points, wrote zero neighbor rows or guessed edges, passed
+signed-in presentation acceptance, and returned every SNMP gate, profile, collector, lease, marker, and
+timer to off/quiet state. The exact-device availability-alert policy/open/ack/recovery/delivery canary is
+the remaining acceptance gate for this released set. This is one named-client scope, never fleet-wide
+authorization. **Current accepted production SHA `75861577fd0713cf229b166b07140ec06fbee67a`; next
+`expected_current_sha=75861577fd0713cf229b166b07140ec06fbee67a`.** Full LLDP release and canary evidence:
+[`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md).
 
-**Pending default-off LLDP release slice — source-ready, not production:** the branch adds a protected
-two-table LLDP migration, a separate exact-device `lldp_poll` operation, bounded IEEE LLDP-MIB collection,
-latest-neighbor presentation, conservative same-client topology resolution, and agent 1.20.0 source. It
-never treats an LLDP local port number as IF-MIB `ifIndex`, persists no guessed edge, and changes no health
-or availability state. The migration is unapplied, agent 1.20.0 is unsigned/unpublished/unassigned,
-`network_snmp.lldp_topology_enabled` defaults false, and there is no activation UI. No SNMP gate is enabled
-by this work, and it adds no endpoint job, automation, service ticket, SNMP SET, trap listener, or cron.
-Interface history/charts, richer network thresholds/inventory, traps, and broader-vendor acceptance remain
-outside this slice.
+The LLDP boundary remains default-off: a separate exact-device `lldp_poll` operation, bounded IEEE
+LLDP-MIB collection, latest-neighbor presentation, conservative same-client topology resolution, and no
+assumption that an LLDP local port number is IF-MIB `ifIndex`. It persists no guessed edge and changes no
+health or availability state. There is no activation UI, endpoint job, automation, service ticket, SNMP
+SET, trap listener, or new cron. Interface history/charts, richer network thresholds/inventory, traps, and
+broader-vendor acceptance remain outside this released slice.
 
 Previous revision 2026-08-13 — **The default-off Phase 7.3 SNMP foundation and the bounded 1.17.1 diagnostic
 canary are deployed; the UDM Pro attempt is classified safely as `timeout`, while every SNMP runtime feature
@@ -858,8 +857,8 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `94669af321fe3bf5f8345034dd7aa280078640fc`, the protected default-off
-SNMP health, availability-alert, and interface release described at the top of this roadmap. The earlier
+are live. Current production is `75861577fd0713cf229b166b07140ec06fbee67a`, the protected default-off
+SNMP health, availability-alert, interface, and LLDP release described at the top of this roadmap. The earlier
 `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa` client-scoped setup/presentation release and
 `1e29f460a1a186eb2b5ce3ff2ccdd2eb228b240b` SNMP 1.17.1 diagnostic release are historical (PR #330;
 push CI `31735891008`, protected audit `31736157163`, deploy `31736218924`, post-audit `31736306375`;
@@ -1006,7 +1005,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, and latest interface state/current rates are deployed default-off at `94669af321fe3bf5f8345034dd7aa280078640fc`. Agent 1.19.0 is signed/published for the exact RPM collector; bounded health/interface evidence exists, with the alert canary still open. The separate LLDP latest-neighbor/topology implementation and agent 1.20.0 are source-ready but unreleased/default-off. Interface history/charts, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, latest interface state/current rates, and LLDP latest-neighbor/topology are deployed default-off at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed/published only for RPM-DC1; bounded health/interface/LLDP evidence exists, every canary gate is back off, and the alert canary remains open. Interface history/charts, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
