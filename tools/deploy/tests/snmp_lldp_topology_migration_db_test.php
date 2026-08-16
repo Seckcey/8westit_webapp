@@ -110,7 +110,7 @@ try{
     $pdo->exec('INSERT INTO agents(id,tenant_id,client_id)VALUES(101,1,11)');
     $pdo->exec("INSERT INTO network_credentials
       (id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)
-      VALUES(10,1,11,'fixture','v3','auth_priv','u','sha256','aes128','x',1,1)");
+      VALUES(10,1,11,'fixture','v3','auth_priv','u','sha256','aes128',REPEAT(0x41,29),1,1)");
     $pdo->exec("INSERT INTO network_scan_profiles
       (id,tenant_id,client_id,credential_id,name,cidrs_json,protocol_policy,max_hosts,is_enabled)
       VALUES(100,1,11,10,'fixture',JSON_ARRAY('192.168.0.51/32'),'v3_only',1,1)");
