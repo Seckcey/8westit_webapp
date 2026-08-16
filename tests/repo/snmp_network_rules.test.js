@@ -174,8 +174,8 @@ test('CI and the design record preserve release and acceptance gates', () => {
   assert.match(ci, /php tools\/deploy\/tests\/snmp_network_rules_verifier_test\.php/);
   assert.match(ci, /php tools\/deploy\/tests\/snmp_network_rules_migration_db_test\.php/);
   assert.match(ci, /php portal\/tests\/snmp_interfaces_db_test\.php/);
-  assert.match(design, /Source-ready next slice \(not deployed, migrated, or production-accepted\)/);
+  assert.match(design, /Deployed and accepted default-off:[\s\S]*typed exact-interface network rules/);
   assert.match(design, /network_snmp\.rules_enabled/);
   assert.match(design, /Learning, reset, unavailable, missing,[\s\S]*never open or clear an incident/);
-  assert.match(design, /green Linux, Windows, and MySQL CI[\s\S]*protected-audit and apply[\s\S]*signed-in[\s\S]*before any rule policy is enabled/);
+  assert.match(design, /fresh-evidence[\s\S]*open\/streak\/ack\/recovery[\s\S]*every policy and runtime gate is back off/i);
 });
