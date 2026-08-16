@@ -17,6 +17,9 @@ agent-mac/dist/
 agent-mac/milepost-agent
 agent-mac/milepost-agent-*
 
+# Out-of-band signed macOS release artifacts served by the portal — never commit binaries
+portal/installers/mac/
+
 # Logs / scratch
 *.log
 .DS_Store

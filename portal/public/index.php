@@ -33,6 +33,7 @@ $rows = tenant_query(db(),
 // (self-guards; [] when rt disabled / backend down — then we fall back to the heuristic).
 $allIds = array_map(static fn($r) => (int)$r['id'], $rows);
 $live = rt_enabled() ? rt_presence($allIds, tenant_effective()) : [];
+$remoteReceipts = mp_remote_latest_receipts(db(), tenant_require(), $allIds);
 
 /** Online if the agent holds a live real-time connection OR was seen recently (polling).
  *  Real-time presence only ADDS online-ness — it must never demote a polling-online agent:
@@ -55,6 +56,7 @@ foreach ($rows as $r) {
     $r['_online'] = row_online($r, $live);
     $r['_patch']  = $patchFleet[(int)$r['id']] ?? null;
     $r['_patchActive'] = $patchActive;
+    $r['_remote_receipt'] = $remoteReceipts[(int)$r['id']] ?? null;
     if ($r['_patch'] && (int)$r['_patch']['critical_count'] > 0) $needAttn++;
     $cn = $r['client_name'] ?? 'Not linked to a client yet';
     $site = (string)($r['site'] ?? '');

@@ -260,6 +260,9 @@ const SHELLCHECK_SHA256 = '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b
 const SHELLCHECK_URL =
   'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz';
 const SHELLCHECK_SCRIPTS = Object.freeze([
+  'agent-mac/build.sh',
+  'agent-mac/install.sh',
+  'agent-mac/uninstall.sh',
   'tools/deploy/build_migration.sh',
   'tools/deploy/build_release.sh',
   'tools/deploy/confirm_deploy.sh',
@@ -358,13 +361,24 @@ function shellcheckGateViolations(block) {
       !/printf '%s\\n' "\$version_output"/.test(block) ||
       !/"\$installed_version" != "\$shellcheck_version"/.test(block)) add('version-assertion');
 
+  if (!block.includes('rendered_mac_installer="$work_dir/mac-installer-rendered.sh"') ||
+      !block.includes('mp_mac_installer_script(') ||
+      !block.includes('bash -n "$rendered_mac_installer"') ||
+      !/env -u SHELLCHECK_OPTS "\$shellcheck_binary"[\s\S]*?--shell=bash[\s\S]*?"\$rendered_mac_installer"/.test(block)) {
+    add('rendered-mac-installer');
+  }
+
   const scripts = extractShellcheckScripts(block);
   if (!scripts || JSON.stringify(scripts) !== JSON.stringify(SHELLCHECK_SCRIPTS)) add('script-list');
-  if (!/git ls-files -z 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
+  if (!/git ls-files -z 'agent-mac\/\*\.sh' 'tools\/deploy\/\*\.sh' 'tools\/deploy\/tests\/\*\.sh'/.test(block) ||
       !/LC_ALL=C sort -z/.test(block) ||
       !/if \[ "\$\{#tracked_scripts\[@\]\}" -ne "\$\{#expected_scripts\[@\]\}" \]; then/.test(block) ||
       !/"\$\{tracked_scripts\[\$index\]\}" != "\$\{expected_scripts\[\$index\]\}"/.test(block)) {
     add('tracked-list-parity');
+  }
+
+  if (!/for script in "\$\{expected_scripts\[@\]\}"; do[\s\S]*?bash -n "\$script"[\s\S]*?done/.test(block)) {
+    add('script-syntax');
   }
 
   const continuation = String.fromCharCode(92);
@@ -619,6 +633,8 @@ test("the only database service is the tenancy job's digest-pinned, secret-free 
     'the DB job must reference no secret — its throwaway root password is deliberately a public literal');
   assert.match(dbJob, /php\s+portal\/tests\/tenancy_db_test\.php/,
     'the DB job must actually run the two-tenant suite — a service container with no consumer is pure surface');
+  assert.match(dbJob, /php\s+portal\/tests\/remote_readiness_db_test\.php/,
+    'the DB job must execute the Mac Remote In role, tenant, archive, and platform route state machine');
   assert.match(dbJob, /MILEPOST_TEST_DB_ALLOW_DROP:\s*['"]YES['"]/,
     'the destructive scratch-DB suite must receive its explicit drop opt-in');
   assert.match(CODE, /php\s+portal\/tests\/tenancy_pool_preflight_test\.php/,
@@ -907,6 +923,8 @@ test('ShellCheck guard self-test catches pin, checksum, order, list, masking, an
     ['checksum after extraction', safe.replace('sha256sum --check --strict',
       'tar -xJf "$archive" -C "$work_dir"; sha256sum --check --strict'), 'verification-order'],
     ['HTTPS redirect restriction removed', safe.replace("--proto-redir '=https'", '--proto-redir =all'), 'https-only-download'],
+    ['rendered Mac installer syntax check removed', safe.replace('bash -n "$rendered_mac_installer"', 'true'), 'rendered-mac-installer'],
+    ['tracked shell-script syntax check removed', safe.replace('bash -n "$script"', 'true'), 'script-syntax'],
     ['one script omitted from normalized LF', omittedFromLf, 'script-list'],
     ['one script omitted from normalized CRLF', omittedFromCrlf, 'script-list'],
     ['git parity check removed', safe.replace('git ls-files -z', 'printf'), 'tracked-list-parity'],

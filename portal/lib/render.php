@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/capabilities.php';
+require_once __DIR__ . '/remote_readiness.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
 if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260815a');
@@ -74,13 +75,26 @@ function render_agent_patch_state(
     }
 }
 
-/** Render only the already-authorized existing agent-detail or Remote In destinations. */
-function render_agent_operator_action(array $agent, bool $online): void
+/**
+ * Render only the already-authorized existing agent-detail or Remote In destinations.
+ *
+ * The shared readiness helper is authoritative for every surface. A caller may pass the
+ * latest tenant-scoped verification receipt explicitly; list surfaces attach the same
+ * receipt to `_remote_receipt` so this renderer remains convenient without ever querying.
+ */
+function render_agent_operator_action(array $agent, bool $online, ?array $receipt = null): void
 {
     $agentId = (int)($agent['id'] ?? 0);
-    $remoteSurface = in_array(mp_agent_platform($agent), ['windows', 'macos'], true);
-    if ($remoteSurface && $online && !empty($agent['rustdesk_id'])) {
+    if ($receipt === null && isset($agent['_remote_receipt']) && is_array($agent['_remote_receipt'])) {
+        $receipt = $agent['_remote_receipt'];
+    }
+    $remote = mp_remote_access_decision($agent, $receipt, $online);
+    if (!empty($remote['launch_allowed'])) {
         ?><a class="btn-sm btn-primary" href="remote.php?id=<?= $agentId ?>" title="Connect to this computer's screen.">Connect</a><?php
+    } elseif (mp_agent_platform($agent) === 'macos'
+        && (($remote['state'] ?? 'blocked') === 'verification_required'
+            || !empty($remote['credential_entry_allowed']))) {
+        ?><a class="btn-sm btn-ghost" href="remote.php?id=<?= $agentId ?>" title="Finish remote-access verification for this Mac.">Set&nbsp;up</a><?php
     } else {
         ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $agentId ?>">View&nbsp;details</a><?php
     }
@@ -240,9 +254,25 @@ function mp_nav_link(string $href, string $icon, string $label, string $active, 
     echo '</a>';
 }
 
-function layout_header(string $title, ?array $user, bool $showGlobalAlertCount = true): void
+function layout_header(
+    string $title,
+    ?array $user,
+    bool $showGlobalAlertCount = true,
+    bool $sensitiveResponse = false
+): void
 {
     security_headers();   // bootstrap.php — CSP/XFO/nosniff/referrer (+HSTS when on HTTPS)
+    if ($sensitiveResponse && !headers_sent()) {
+        header('Cache-Control: no-store, private, max-age=0');
+        header('Pragma: no-cache');
+        header('Referrer-Policy: no-referrer');
+        // Secret-bearing handoffs never authorize Westy or any other cross-origin script. Replacing
+        // the normal CSP here is deliberate: multiple policy headers can be hard to reason about,
+        // while this response has a small, explicit self-only dependency surface.
+        header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            . "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "
+            . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    }
     $u = $user;
     ?><!doctype html>
 <html lang="en">
@@ -326,7 +356,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
 <?php
 }
 
-function layout_footer(): void
+function layout_footer(bool $sensitiveResponse = false): void
 {
     ?>
 </main>
@@ -334,13 +364,17 @@ function layout_footer(): void
 <?php
     // Phase 6 build 6.0c — Westy chat bubble on every authed page. The renderer fails closed (emits
     // nothing) when signed out, for a non-internal role, or when the assistant is not configured.
-    $__mpWesty = __DIR__ . '/westy.php';
-    if (is_file($__mpWesty)) { require_once $__mpWesty; westy_bubble_render(); }
-    unset($__mpWesty);
+    if (!$sensitiveResponse) {
+        $__mpWesty = __DIR__ . '/westy.php';
+        if (is_file($__mpWesty)) { require_once $__mpWesty; westy_bubble_render(); }
+        unset($__mpWesty);
+    }
 ?>
 <script src="assets/js/app.js?v=<?= MP_ASSET_VER ?>"></script>
+<?php if (!$sensitiveResponse): ?>
 <script src="assets/vendor/driver/driver.js.iife.js?v=1.8.0"></script>
 <script src="assets/js/onboarding-tour.js?v=<?= MP_ASSET_VER ?>"></script>
+<?php endif; ?>
 </body>
 </html>
 <?php

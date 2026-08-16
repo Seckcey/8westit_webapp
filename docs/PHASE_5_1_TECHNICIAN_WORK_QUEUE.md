@@ -20,8 +20,8 @@ A new page `portal/public/work_queue.php` (nav: **Work Queue**), listing, most-u
 - **Recently failed jobs** (`error` / `expired`) → jump to the device.
 
 Each row shows a severity pill, the type, what happened, the computer + client, the age, and a **Go to**
-action — reusing the existing `render_agent_operator_action()` so **Remote In** appears exactly when the
-device is online and has a RustDesk id (otherwise **View details**). Priority ordering: critical alert >
+action — reusing the existing `render_agent_operator_action()` so **Remote In** appears only when the
+central platform/readiness verdict permits it (otherwise **View details**). Priority ordering: critical alert >
 failed job > critical update > warning alert > offline > pending update.
 
 **Filtering / grouping:** segmented type filters (All / Alerts / Offline / Updates / Failed jobs) with live

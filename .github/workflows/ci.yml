@@ -66,8 +66,29 @@ jobs:
         with:
           node-version: '22'
 
-      # No dependency install: these tests use only Node built-ins (node:test, node:fs, node:child_process)
-      # and read-only git. Installing anything here would add supply-chain surface for zero benefit.
+      # Mac M1 is standard-library-only, but its security contract depends on build tags compiling for
+      # both supported Darwin architectures. Pin the action and exact supported Go patch; disable its
+      # cross-run module/build cache so this baseline still carries no mutable cache state.
+      - name: Set up Go for the macOS agent
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.5'
+          cache: false
+
+      - name: Run macOS agent checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd agent-mac
+          go version
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 ./...
+          GOOS=darwin GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/milepost-agent-arm64" .
+          GOOS=darwin GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/milepost-agent-amd64" .
+
+      # No Node dependency install: these tests use only built-ins (node:test, node:fs,
+      # node:child_process) and read-only git.
       - name: Run repository guards
         shell: bash
         run: |
@@ -76,7 +97,7 @@ jobs:
           node --test "tests/repo/*.test.js"
 
   # ── Job 2 ─────────────────────────────────────────────────────────────────────────────────────────
-  # Test-only static analysis of every tracked deployment shell script. The binary is downloaded into the
+  # Test-only static analysis of every tracked deployment and Mac-agent shell script. The binary is downloaded into the
   # runner's ephemeral temp area, authenticated before extraction, and never receives secrets or production
   # access. The explicit list is intentionally duplicated with a git enumeration so additions cannot escape
   # analysis and removals cannot leave a stale, silently ignored entry.
@@ -130,7 +151,23 @@ jobs:
             exit 1
           fi
 
+          # Render the exact hosted Mac installer through its production helper. Syntax-check and
+          # ShellCheck those bytes without issuing a share token, reading config.php, or touching a DB.
+          php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
+          rendered_mac_installer="$work_dir/mac-installer-rendered.sh"
+          php -r 'require "portal/lib/mac_installer.php"; echo mp_mac_installer_script("https://portal.example/milepost", "CI_INSTALL_TICKET", str_repeat("a", 64), str_repeat("b", 64));' \
+            > "$rendered_mac_installer"
+          bash -n "$rendered_mac_installer"
+          env -u SHELLCHECK_OPTS "$shellcheck_binary" \
+            --norc \
+            --shell=bash \
+            --format=gcc \
+            "$rendered_mac_installer"
+
           expected_scripts=(
+            'agent-mac/build.sh'
+            'agent-mac/install.sh'
+            'agent-mac/uninstall.sh'
             'tools/deploy/build_migration.sh'
             'tools/deploy/build_release.sh'
             'tools/deploy/confirm_deploy.sh'
@@ -154,7 +191,7 @@ jobs:
 
           tracked_unsorted="$work_dir/tracked-shell-scripts.unsorted"
           tracked_sorted="$work_dir/tracked-shell-scripts.sorted"
-          git ls-files -z 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' > "$tracked_unsorted"
+          git ls-files -z 'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' > "$tracked_unsorted"
           LC_ALL=C sort -z "$tracked_unsorted" > "$tracked_sorted"
           mapfile -d '' -t tracked_scripts < "$tracked_sorted"
 
@@ -172,6 +209,10 @@ jobs:
               echo "tracked:  ${tracked_scripts[$index]}"
               exit 1
             fi
+          done
+
+          for script in "${expected_scripts[@]}"; do
+            bash -n "$script"
           done
 
           env -u SHELLCHECK_OPTS "$shellcheck_binary" \
@@ -291,6 +332,15 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/client_dashboard_test.php
+
+      # macOS M1: strict, pure Remote In readiness fold. Exercises malformed/stale reports,
+      # endpoint-generation and receipt binding, platform/capability refusal, and the unchanged
+      # Windows compatibility path. No config.php, database, relay, Jamf account, or network.
+      - name: Run macOS Remote In readiness tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/remote_readiness_test.php
 
       # Suite SSO: canonical users.email mapping beats the local-part username row, plus HS256 JWT
       # verify round-trip and every rejection path. DB-free (throwaway config; pure functions only).
@@ -539,6 +589,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/tenancy_db_test.php
+          php portal/tests/remote_readiness_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php

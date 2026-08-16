@@ -58,12 +58,16 @@ return [
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false, the public macOS installer endpoint
     // (public/mac-install.php) does not exist: every request fails closed with a generic 404, and the
     // Add-Computers page shows no Mac one-liner. Flipping it ON is a release — it exposes a new public
-    // download surface (the presence/inventory Mac agent, Slice 7.1). The one-liner it serves carries only
+    // download surface (the Mac M1 presence/inventory/readiness agent). The one-liner it serves carries only
     // a signed share token; the enrollment key is delivered solely over a short-lived ticket, never in the
     // URL. Requires the arch binaries to be present in APP_ROOT/installers/mac/ (placed out-of-band, like
     // the Windows MSI templates).
     'mac_agent' => [
-        'enabled' => false,  // master gate for the macOS installer endpoint + Add-Computers one-liner
+        'enabled'        => false,  // master gate for the macOS installer endpoint + Add-Computers one-liner
+        // REQUIRED when enabled. Pin the exact reviewed build artifacts placed in installers/mac/.
+        // Generate with: shasum -a 256 milepost-agent-arm64 (and milepost-agent-amd64).
+        'sha256_arm64'   => '',
+        'sha256_amd64'   => '',
     ],
 
     // --- RustDesk self-hosted relay (your $5 VPS) ---

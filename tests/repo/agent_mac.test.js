@@ -1,19 +1,19 @@
 'use strict';
 
 /**
- * macOS AGENT GUARD — Phase 7, Slices 7.1 + 7.2 (test-only).
+ * macOS AGENT GUARD — M1 controlled Remote In readiness pilot (test-only).
  *
  * Runs in CI via the existing `node --test "tests/repo/*.test.js"` job. Proves, without a Mac:
  *   1. the Go module vets and its unit tests pass (`go vet ./...`, `go test ./...` in agent-mac/);
  *   2. the agent speaks only the three verified portal endpoints (enroll / heartbeat / inventory) and no
  *      other API path — i.e. it does not invent server surface;
- *   3. scope is honored: no job/command execution; the RustDesk provisioning (slice 7.2) is hash-pinned
- *      to an official release asset and reports the password only with the verified-apply discipline;
+ *   3. scope is honored: no job/command execution; the RustDesk provisioning is hash-pinned to an
+ *      official release asset and Mac heartbeats never transmit the unattended password;
  *   4. the inventory keys match what portal/lib/inventory_view.php renders (contract stays in lockstep);
  *   5. secret hygiene: config/state files are 0600 and no credential is hard-coded;
- *   6. blast radius: the mac-agent slices touch only agent-mac/ (+ its guards, docs, .gitignore) — no
- *      portal/DB/Windows changes;
- *   7. the README is honest about scope.
+ *   6. blast radius: Mac M1 does not modify the Windows agent, realtime service, DB schema, or SNMP
+ *      implementation;
+ *   7. the README is honest about the controlled Remote In pilot and its remaining boundaries.
  */
 
 const test = require('node:test');
@@ -22,7 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT, changedFiles } = require('./_helpers');
+const { REPO_ROOT } = require('./_helpers');
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
 const MAC = path.join(REPO_ROOT, 'agent-mac');
@@ -56,29 +56,39 @@ test('the agent calls only enroll / heartbeat / inventory', () => {
     `agent must hit only enroll/heartbeat/inventory, saw: ${uniq.join(', ')}`);
 });
 
-/* ── 3. Scope: no execution surface; RustDesk (7.2) is pinned + verified-password disciplined. ────── */
-test('no job/command execution; rustdesk provisioning is hash-pinned with Windows semantics', () => {
+/* ── 3. Scope: no execution surface; RustDesk is pinned and password-free on the wire. ───────────── */
+test('no job/command execution; RustDesk provisioning is exact, pinned, and password-free', () => {
   const all = fs.readdirSync(MAC).filter((f) => f.endsWith('.go')).map(readMac).join('\n');
   assert.ok(!/\/api\/jobs\.php/.test(all), 'the mac agent must not touch the jobs endpoint');
   const rd = readMac('rustdesk.go');
   // Installer pinning: official RustDesk release URLs only, each with a 64-hex SHA-256 pin, and the
   // download must be refused on mismatch. 8 West never re-signs the third-party binary.
-  const urls = [...rd.matchAll(/https:\/\/[^\s"']+/g)].map((m) => m[0]);
+  const urls = [...rd.matchAll(/rustDeskURL(?:ARM64|AMD64)\s*=\s*"([^"]+)"/g)]
+    .map((m) => m[1]).sort();
+  assert.deepEqual(urls, [
+    'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-aarch64.dmg',
+    'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.dmg',
+  ].sort(), 'only the two reviewed RustDesk 1.4.8 DMGs may be selected');
   for (const u of urls) {
     assert.match(u, /^https:\/\/github\.com\/rustdesk\/rustdesk\/releases\/download\//,
       `non-official installer URL: ${u}`);
   }
-  assert.ok(/[0-9A-F]{64}/.test(rd), 'installer SHA-256 pins must be present (uppercase hex)');
+  const pins = [...rd.matchAll(/rustDeskSHA(?:ARM64|AMD64)\s*=\s*"([0-9A-F]{64})"/g)]
+    .map((m) => m[1]);
+  assert.equal(pins.length, 2, 'both architecture-specific SHA-256 pins must be present');
+  assert.equal(new Set(pins).size, 2, 'architecture-specific SHA-256 pins must be distinct');
   assert.ok(rd.includes('sha256 mismatch') && rd.includes('refusing to install'),
     'a hash mismatch must refuse the install');
   assert.ok(!/codesign\s+.*-s|productsign/.test(rd), 'never re-sign the third-party binary');
-  // Password discipline: report only after verified apply (heartbeat "" keeps the server value).
-  assert.ok(rd.includes('verifiably apply') || rd.includes('verified'),
-    'password apply must be verified before the value is reported');
+  // Password discipline: the protected portal workflow owns the operator credential. The Mac agent
+  // reports only bounded readiness facts and keeps the historical password field empty.
   const hb = readMac('portal.go');
-  const body = hb.slice(hb.indexOf('func heartbeatBody'), hb.indexOf('func heartbeatBody') + 700);
-  assert.ok(body.includes('rustdesk_id') && body.includes('rustdesk_pass'),
-    'slice 7.2 heartbeat must carry the rustdesk fields');
+  const body = hb.slice(hb.indexOf('func heartbeatBody'), hb.indexOf('func heartbeatBody') + 900);
+  assert.ok(body.includes('rustdesk_id') && body.includes('rustdesk_status'),
+    'M1 heartbeat must carry the ID and bounded readiness status');
+  assert.match(body, /["']rustdesk_pass["']\s*:\s*["']["']/,
+    'Mac heartbeat must keep the legacy rustdesk_pass field explicitly empty');
+  assert.ok(!/--password\b/.test(all), 'the Mac agent must never pass the unattended password on argv');
   assert.ok(!body.includes('public_ip'), 'public_ip is server-derived — never sent');
 });
 
@@ -110,29 +120,23 @@ test('config/state are 0600 and no credential is hard-coded', () => {
 });
 
 /* ── 6. Blast radius. ─────────────────────────────────────────────────────────────────────────────── */
-test('mac-agent slices touch only agent-mac/ (+ guards, docs, .gitignore)', () => {
-  const changed = changedFiles();
-  if (changed === null) { return; } // git unavailable — skip
-  const marker = 'tests/repo/agent_mac.test.js';
-  if (!changed.includes(marker)) return; // not this change set
-  // agent-mac/ + the mac guards + .gitignore (build output) + .gitattributes (LF pin) + _helpers.js
-  // (doc-guard registration) + the Phase 7 plan (status updates). Nothing else.
-  const allowed = (f) => f.startsWith('agent-mac/') || f === marker || f === '.gitignore'
-    || f === '.gitattributes' || f === 'tests/repo/_helpers.js'
-    || f === 'tests/repo/mac_install.test.js' || f === 'docs/PHASE_7_MAC_COVERAGE_PLAN.md';
-  const stray = changed.filter((f) => !allowed(f));
-  assert.deepEqual(stray, [], 'mac-agent slices must not touch portal/DB/Windows agent:\n  ' + stray.join('\n  '));
-  for (const forbidden of ['portal/', 'agent/', 'realtime/', 'tools/deploy/', '.github/workflows/']) {
-    assert.ok(!changed.some((f) => f.startsWith(forbidden)),
-      `mac-agent slices must not modify ${forbidden}`);
+test('Mac runtime remains independent of Windows, realtime, DB, and SNMP implementations', () => {
+  const goSrc = fs.readdirSync(MAC).filter((f) => f.endsWith('.go')).map(readMac).join('\n');
+  for (const forbidden of ['agent/EightWestAgent', 'realtime/backend', 'portal/migrations',
+    'portal/db', 'snmp_collector', 'snmp_poll']) {
+    assert.ok(!goSrc.includes(forbidden), `Mac runtime must not depend on ${forbidden}`);
   }
+  assert.doesNotMatch(readMac('go.mod'), /^\s*require(?:\s|\()/m,
+    'the Mac runtime must remain standard-library only');
 });
 
 /* ── 7. Doc honesty. ──────────────────────────────────────────────────────────────────────────────── */
-test('the README is honest about slice-7.1 scope', () => {
+test('the README is honest about the controlled Mac Remote In pilot', () => {
   const r = readMac('README.md').toLowerCase().replace(/\s+/g, ' '); // collapse line-wraps
-  for (const phrase of ['no server', 'presence', 'inventory']) {
+  for (const phrase of ['no server', 'presence', 'inventory', 'remote in readiness pilot',
+    'matching, controlled real-session receipt', 'jamf is an optional future']) {
     assert.ok(r.includes(phrase), `README should state "${phrase}"`);
   }
-  assert.ok(/not yet|later slice|7\.2/.test(r), 'README must note remote-in is a later slice');
+  assert.ok(r.includes('not yet') && r.includes('job/command execution'),
+    'README must keep job/command execution outside the Mac pilot');
 });

@@ -36,9 +36,11 @@ catch (Throwable $e) { $agents = []; }
 
 $ids  = array_map(static fn ($r) => (int)$r['id'], $agents);
 $live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
+$remoteReceipts = mp_remote_latest_receipts(db(), tenant_require(), $ids);
 $agentsById = [];
 foreach ($agents as $i => $r) {
     $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
+    $agents[$i]['_remote_receipt'] = $remoteReceipts[(int)$r['id']] ?? null;
     $agentsById[(int)$r['id']] = $agents[$i];
 }
 

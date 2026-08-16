@@ -1,14 +1,17 @@
 # macOS and Linux agent game plan
 
-**Status (2026-08-14): planning and safety foundation only.** This document supersedes the forward-looking
-parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. It does not authorize an agent rollout, a database migration, a
-production deployment, or activation of a new capability. Each implementation slice needs its own branch,
-tests, dogfood evidence, and approval gate.
+**Status (2026-08-16): merged safety foundation plus a local current-main M1 replay.** This document
+supersedes the forward-looking parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. M1 remains isolated and unpublished;
+it does not authorize an agent rollout, a database migration, a production deployment, or activation of a
+new capability in production. Each later slice still needs its own branch, tests, dogfood evidence, and
+approval gate.
 
 The current managed-Mac and remote-transport decision is recorded in
 [`MACOS_JAMF_REMOTE_ACCESS_DECISION.md`](MACOS_JAMF_REMOTE_ACCESS_DECISION.md). It selects Jamf Pro for a
 controlled MSP/trial evaluation and Jamf-managed RustDesk as the leading production Remote In candidate,
-with Jamf Remote Assist tested alongside it. That decision does not authorize a purchase or rollout.
+with Jamf Remote Assist tested alongside it. The no-license M1 implementation contract is in
+[`MACOS_REMOTE_READINESS_M1.md`](MACOS_REMOTE_READINESS_M1.md); neither record authorizes a purchase or
+rollout.
 
 ## Executive decision
 
@@ -31,13 +34,15 @@ The recommended order is:
 
 ## What exists today
 
-- `agent-mac` already enrolls, heartbeats, uploads inventory, provisions a pinned RustDesk build, and reports
-  RustDesk state. It runs as a root LaunchDaemon and advertises only `heartbeat_presence` and `inventory`.
-- The portal already has a Mac Remote In path using the reported RustDesk ID and password. The current
-  operator report is that a usable session cannot be established, so the feature is not acceptance-proven.
-- The technician-side link opens `rustdesk://<device-id>`, but the portal cannot prove that the local
-  technician client has the correct 8 West relay and public key. The older Mac plan records that as the last
-  observed dogfood blocker; it must be re-tested rather than assumed current.
+- The branch-local Mac 0.3.0 agent enrolls, heartbeats, uploads inventory, provisions a pinned RustDesk
+  build, and advertises `heartbeat_presence`, `inventory`, and the separately gated
+  `macos_rustdesk_remote_in` readiness surface. It still executes no portal jobs.
+- Branch-local Mac Remote In is no longer authorized by a reported ID/password alone. Normal GET pages are
+  secret-free; launch and credential disclosure require current local facts plus a matching controlled-test
+  receipt for the server-bound endpoint generation. This is not merged, deployed, or acceptance-proven.
+- The controlled test still must prove that the technician client has the correct 8 West relay/public key
+  and that a real screen-and-input session works. The older dogfood failure remains evidence to retest, not
+  a claim that the new path is working.
 - The Mac agent has no job runner, patching, metrics stream, or self-update. No Linux agent exists.
 - The database has `os_name`, not a protected canonical platform field. This first safety slice therefore
   derives a closed `windows | macos | linux | unknown` value conservatively and quarantines `unknown`.
@@ -91,10 +96,11 @@ Keep the existing Go daemon, but make remote access a two-context subsystem:
 - **Signed user-session helper:** launches only in an interactive console session; presents the permission
   and unattended-access setup, opens the exact System Settings panes, and returns explicit completion state
   to the daemon. It must never scrape or modify the TCC database.
-- **Portal readiness model:** report separate facts for agent installed, daemon healthy, RustDesk installed,
-  vendor signature/hash valid, relay host/key matched, service active, console helper active, device ID
-  present, unattended credential verified, Screen Recording consent, Accessibility consent, and last remote
-  session result. “Remote In ready” is true only when every required fact is true for that OS version.
+- **Portal readiness model:** report separate locally observable facts for agent health, RustDesk artifact
+  identity, relay match/reachability, service and serving-session state, device-ID presence, and local
+  credential generation. Do not claim that the Milepost daemon can inspect RustDesk's Apple privacy
+  grants. A matching controlled-session receipt supplies the screen-view, input-control, and unattended
+  evidence. “Remote In ready” is true only when current local facts and that receipt agree.
 - **Technician-side bootstrap:** distribute or configure the supported RustDesk client with the 8 West
   relay and key, then add a local preflight so the portal does not merely open a URI and hope the operator
   client is configured. Never put the unattended password or private material in the URI.
@@ -106,9 +112,11 @@ Keep the existing Go daemon, but make remote access a two-context subsystem:
 - Freeze one supported RustDesk version per architecture and reproduce the failure on a controlled Mac and
   technician workstation.
 - Prove relay reachability, exact relay/key configuration on both ends, daemon/session process state,
-  permission state, unattended-password state, and a real attended then unattended session.
+  unattended-password generation, and a real attended then unattended session. Treat that controlled
+  session as the permission evidence rather than inspecting another app's TCC state from the daemon.
 - Replace generic warning strings with structured readiness fields and an operator checklist.
-- Keep the existing Remote In link available, but label it not ready until the checklist passes.
+- Keep the secret-free Remote In readiness page available, but withhold the normal launch and credential
+  handoff until the checklist and exact-generation controlled test pass.
 
 Acceptance: Intel and Apple Silicon dogfood Macs can be remotely viewed and controlled after reboot and
 user login; a missing permission, credential, relay key, or session helper is identified correctly; no
@@ -209,20 +217,22 @@ Every new agent release must prove:
 
 ## Branch and worktree discipline
 
-This foundation is isolated in `codex/macos-linux-agent-foundation`. Subsequent slices should each start from
-the then-current `origin/main` in their own branch and worktree—for example `codex/macos-remote-readiness`,
-`codex/macos-signed-package`, and `codex/linux-agent-l1`. A developer must not reuse another developer's
-working directory, branch, index, or uncommitted changes. The active SNMP branches remain independent and
-must be merged through their own PRs; future agent work rebases or merges the resulting `main` only after
-those PRs settle and the overlap tests stay green.
+The foundation merged through PR #338 at `7e3c5b6`. M1 was checkpointed as `802f73b` in its original
+worktree, then only that M1 delta was replayed onto `codex/macos-remote-readiness-m1` from the merged
+foundation. The replay preserves the later SNMP health/interface/LLDP paths and Graph mail configuration;
+the original stacked worktree must remain frozen. Subsequent slices should each start from the then-current
+`origin/main` in their own branch and worktree—for example `codex/macos-signed-package` and
+`codex/linux-agent-l1`. A developer must not reuse another developer's working directory, branch, index, or
+uncommitted changes. Any later SNMP branch remains independent and merges through its own PR.
 
-## Decision gates before implementation
+## Decision gates before pilot rollout
 
 1. Pick the supported macOS versions and obtain/confirm the 8 West Apple Developer ID signing identity.
-2. Run the no-customer-data Jamf Pro/MSP and remote-transport pilot defined in
-   `MACOS_JAMF_REMOTE_ACCESS_DECISION.md`. Do not purchase, enroll customer Macs, or add a Jamf runtime/API
-   dependency until its commercial, tenant-isolation, consent, locked-Mac, and support-session gates pass.
+2. Use M1's license-free lab workflow to prove the remote transport first. Run the Jamf Pro/MSP comparison
+   only when demand justifies a trial or quote. Do not purchase, enroll customer Macs, or add a Jamf
+   runtime/API dependency until its commercial, tenant-isolation, consent, locked-Mac, and support-session
+   gates pass.
 3. Inventory the first Linux pilot systems to confirm distro, version, architecture, desktop/headless use,
    and whether remote desktop is actually required.
-4. Approve M1 and L1 as separate implementation PRs. Keep Mac jobs and Linux jobs out until their telemetry
+4. Review M1 and L1 as separate implementation PRs. Keep Mac jobs and Linux jobs out until their telemetry
    and lifecycle foundations are acceptance-proven.

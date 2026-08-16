@@ -1,9 +1,10 @@
 # macOS Jamf and remote-access decision
 
-**Status (2026-08-14): planning decision and pilot specification only.** This record authorizes no Jamf
-purchase, partner application, customer enrollment, Mac agent change, database migration, or production
-deployment. It refines the Mac portion of `MACOS_LINUX_AGENT_GAMEPLAN.md`; each implementation slice still
-requires its own branch, worktree, tests, and approval.
+**Status (2026-08-14): M1 implementation authorized on an isolated development branch; no Jamf purchase,
+partner application, customer enrollment, database migration, merge, or production deployment.** It
+refines the Mac portion of `MACOS_LINUX_AGENT_GAMEPLAN.md`; the implemented M1 contract is recorded in
+`MACOS_REMOTE_READINESS_M1.md`, and every later slice still requires its own branch, worktree, tests, and
+approval.
 
 ## Decision
 
@@ -35,10 +36,9 @@ must not wait on this decision.
 The historical plan said that an MDM PPPC/TCC profile could pre-grant both Screen Recording and
 Accessibility and remove both manual setup steps. That was too broad and is superseded.
 
-The same stale pre-grant wording remains in `agent-mac/README.md` and `agent-mac/rustdesk.go`. This
-foundation PR's scope guard deliberately excludes `agent-mac/`, so M1 must correct that documentation,
-comments, and user-facing status copy before any pilot package is used. Until then, this decision and
-`MACOS_LINUX_AGENT_GAMEPLAN.md` are authoritative.
+M1 corrects the stale pre-grant wording in the Mac agent documentation, comments, and status contract.
+Neither the agent nor the portal claims that the Milepost daemon can inspect privacy grants belonging to
+RustDesk; a controlled real session remains the evidence boundary before normal launch is enabled.
 
 Apple's current contract is narrower:
 
@@ -113,15 +113,15 @@ Assist cannot provide.
 ```mermaid
 flowchart LR
     P["Milepost portal\ntenancy, device record, readiness, audit"]
-    A["Milepost Mac agent\npresence and inventory"]
-    M["Jamf Pro / MSP tenant\nenrollment, packages, profiles, updates"]
-    C["Managed Mac\nMilepost + vendor-signed RustDesk"]
+    A["Milepost Mac agent\npresence, inventory, readiness"]
+    M["Future optional Jamf Pro / MSP tenant\nunlicensed until demand and pilot proof"]
+    C["Supported Mac\nMilepost + vendor-signed RustDesk"]
     R["Milepost-controlled RustDesk\nID and relay services"]
     T["Authorized technician client"]
     J["Jamf Remote Assist\npilot comparison / fallback"]
 
     A -->|"existing HTTPS contract"| P
-    M -->|"Apple MDM / DDM"| C
+    M -.->|"future Apple MDM / DDM"| C
     A --- C
     C <-->|"remote session"| R
     R <-->|"remote session"| T
@@ -134,8 +134,9 @@ Architecture rules:
 - The Milepost Mac agent must remain healthy when Jamf is unavailable. Heartbeat and inventory cannot
   depend on Jamf APIs or Jamf process state.
 - No Jamf API client, APNs certificate, MDM token, or partner credential belongs in the Mac agent.
-- The first M1 implementation needs no Jamf API integration and no database migration. Jamf scopes the lab
-  devices and deploys reviewed artifacts/profiles; Milepost independently reports local readiness.
+- The first M1 implementation needs no Jamf API integration and no database migration. Its no-customer-data
+  lab is manually scoped and deploys only operator-pinned artifacts; Jamf remains a future optional control
+  plane after demand justifies a trial or quote. Milepost independently reports local readiness.
 - Jamf must never receive the Milepost agent bearer token or RustDesk unattended password. The unattended
   password must never appear in a URL, command argument, policy output, audit detail, log, or support ticket.
 - Do not place multiple Milepost customers into an unproven flat Jamf tenant. Production must use either a
@@ -227,13 +228,14 @@ If RustDesk remote transport passes but the Milepost launch contract fails, use 
 console temporarily and evaluate TeamViewer's documented remote-access API before building around an
 undocumented URI. If RustDesk fails locked/login-window reliability, do not ship unattended Mac support.
 
-## Implementation sequence after the pilot
+## Implementation sequence
 
-No items below are authorized by this planning record.
+Only M1 is authorized for branch-local implementation. Later items remain planning only.
 
-1. **M1 - Remote readiness and safe launch.** Keep the existing agent/API/storage shape. Add structured,
-   bounded local readiness; centrally compute portal readiness; block launch and credential display until
-   required facts pass. M1 should not add Jamf credentials, a Jamf API dependency, or a schema migration.
+1. **M1 - Remote readiness and safe launch (locally replayed; validation in progress).** Keep the existing
+   agent/API/storage shape. Add structured, bounded local readiness; centrally compute portal readiness;
+   block launch and credential display until required facts and a matching controlled-session receipt
+   pass. M1 adds no Jamf credentials, Jamf API dependency, or schema migration.
 2. **M2 - Fleet-grade package.** Ship the Milepost daemon and signed login helper in a Developer ID-signed,
    notarized package. Generate OS-appropriate Jamf templates from the exact shipped Milepost and RustDesk
    identities. Keep RustDesk's vendor signature intact.
@@ -245,10 +247,12 @@ No items below are authorized by this planning record.
 5. **L1 - Linux presence/inventory.** Continue on its own branch and worktree from the then-current main.
    Jamf is not a Linux dependency and Mac remote work must not broaden Linux capabilities.
 
-Likely M1 overlap includes `portal/public/api/heartbeat.php`, which is also active in the separate SNMP
-work. Wait for the Mac/Linux foundation PR and the current SNMP work to settle, then start M1 from the new
-`origin/main` in a fresh worktree such as `codex/macos-jamf-remote-pilot`. Do not add M1 implementation to
-the foundation PR or reuse the SNMP working directory.
+The platform foundation merged through PR #338 at `7e3c5b6`. The original M1 worktree was checkpointed at
+`802f73b` and remains frozen; only that M1 delta was replayed onto the fresh
+`codex/macos-remote-readiness-m1` branch rooted at the merged foundation. The replay preserves the later
+SNMP exact-device pilot/window, polling, credential-test, interface, and LLDP behavior plus the Graph mail
+configuration. It is still local and must pass the Mac and current SNMP gates before publication. Never
+reuse an SNMP working directory for M1.
 
 ## Sources checked on 2026-08-14
 

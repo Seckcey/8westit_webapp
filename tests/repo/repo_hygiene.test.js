@@ -38,6 +38,7 @@ const PROHIBITED_NAMES = [
   /(^|\/)\.env$/,                // env files
   /(^|\/)\.env\.[^/]*$/,         // .env.local etc (.env.sample is explicitly allowed below)
   /(^|\/)state\.json$/,          // agent state — holds the bearer token + RustDesk password
+  /(^|\/)portal\/installers\/mac\//, // out-of-band extensionless Mach-O release binaries
 ];
 
 const NAME_ALLOWLIST = [
@@ -196,6 +197,15 @@ test('no prohibited artifact (installer, binary, key material, dump, .env, confi
   }
 
   assert.deepEqual(violations, [], `Prohibited artifact(s) in the change set:\n  ${violations.join('\n  ')}`);
+});
+
+test('the artifact guard rejects extensionless Mac release binaries by staging path', () => {
+  for (const rel of [
+    'portal/installers/mac/milepost-agent-arm64',
+    'portal/installers/mac/milepost-agent-amd64',
+  ]) {
+    assert.ok(PROHIBITED_NAMES.some((re) => re.test(rel)), `${rel} must be prohibited`);
+  }
 });
 
 test('no secret-shaped literal is introduced in the files changed on this branch', (t) => {

@@ -77,6 +77,23 @@ t('D: audit NEVER emits the raw detail (no leak)', !leaks($ad, $SENTINEL));
 $denied = mp_event_from_audit(['id' => 9, 'action' => 'tool_action_denied', 'detail' => 'reason=kill_switch ' . $SENTINEL,
     'created_at' => '2026-07-18 09:00:00', 'user_id' => null, 'au' => null, 'an' => null]);
 t('D: denied action => warning, reason extracted, no leak', $denied['severity'] === 'warning' && $denied['detail'] === 'Reason: kill_switch' && !leaks($denied, $SENTINEL));
+$remoteOk = mp_event_from_audit(['id' => 10, 'action' => 'remote_verification_receipt',
+    'detail' => 'provider=rustdesk mode=unattended_user generation=0123456789abcdef0123456789abcdef outcome=success source=operator ' . $SENTINEL,
+    'created_at' => '2026-07-18 09:00:00', 'user_id' => 1, 'au' => 'admin', 'an' => 'Admin']);
+t('D: successful remote receipt gets fixed safe copy only', $remoteOk['title'] === 'Remote access verified'
+    && $remoteOk['detail'] === 'Current endpoint generation passed.' && !leaks($remoteOk, $SENTINEL));
+$remoteFailed = mp_event_from_audit(['id' => 11, 'action' => 'remote_verification_receipt',
+    'detail' => 'provider=rustdesk mode=unattended_user generation=0123456789abcdef0123456789abcdef outcome=failed source=operator ' . $SENTINEL,
+    'created_at' => '2026-07-18 09:00:00', 'user_id' => 1, 'au' => 'admin', 'an' => 'Admin']);
+t('D: failed remote receipt is a warning and never emits generation/raw detail',
+    $remoteFailed['title'] === 'Remote verification failed' && $remoteFailed['severity'] === 'warning'
+    && $remoteFailed['detail'] === 'Remote In remains withheld.' && !leaks($remoteFailed, $SENTINEL));
+$remoteReplaced = mp_event_from_audit(['id' => 12, 'action' => 'remote_credential_replaced',
+    'detail' => 'provider=rustdesk mode=unattended_user source=operator ' . $SENTINEL,
+    'created_at' => '2026-07-18 09:00:00', 'user_id' => 1, 'au' => 'admin', 'an' => 'Admin']);
+t('D: credential replacement has fixed safe copy and never emits audit detail',
+    $remoteReplaced['title'] === 'Remote credential replaced' && $remoteReplaced['detail'] === ''
+    && !leaks($remoteReplaced, $SENTINEL));
 $unknown = mp_event_from_audit(['id' => 10, 'action' => 'password_reset', 'detail' => $SENTINEL,
     'created_at' => '2026-07-18 09:00:00', 'user_id' => 1, 'au' => 'x', 'an' => '']);
 t('D: a non-keep action maps to generic Activity with empty detail (never the raw string)', $unknown['title'] === 'Activity' && $unknown['detail'] === '' && !leaks($unknown, $SENTINEL));

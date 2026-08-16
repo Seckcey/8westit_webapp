@@ -94,8 +94,11 @@ function client_dashboard_find_client(PDO $pdo, int $clientId): ?array
 function client_dashboard_find_agents(PDO $pdo, int $clientId): array
 {
     $statement = $pdo->prepare(
-        "SELECT id, client_id, site, hostname, display_name, os_name, last_user,
-                rustdesk_id, last_seen_at, heartbeat_secs, is_archived
+        "SELECT id, tenant_id, client_id, site, hostname, display_name, os_name, agent_version, last_user,
+                capabilities_json, rustdesk_id, rustdesk_status_json,
+                CASE WHEN rustdesk_pass IS NOT NULL AND rustdesk_pass <> '' THEN 1 ELSE 0 END
+                    AS rustdesk_credential_present,
+                last_seen_at, heartbeat_secs, is_archived
            FROM agents
           WHERE client_id = ? AND is_archived = 0
           ORDER BY CASE WHEN site = '' THEN 1 ELSE 0 END, site,

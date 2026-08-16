@@ -1,15 +1,19 @@
 #!/bin/bash
-# Milepost macOS agent installer (Slice 7.1 — presence + inventory).
+# Milepost macOS agent 0.3.0 installer (presence, inventory, M1 Remote In readiness).
 #
 # Usage (as root):
-#   sudo ./install.sh --portal https://support.8westit.com --key <64-hex-enrollment-key> [--bin ./dist/milepost-agent]
+#   sudo ./install.sh --portal https://support.8westit.com --key-stdin [--bin ./dist/milepost-agent]
+#   sudo ./install.sh --portal https://support.8westit.com --key-file /var/root/milepost-enrollment.key
 #
-# It installs the binary, writes a root-only config, installs + loads the LaunchDaemon, and the daemon
-# enrolls on first run. Idempotent: re-running updates the binary/config and reloads the daemon.
+# It installs the binary, writes root-only config, runs one bounded heartbeat-first verification, then
+# loads the recovery LaunchDaemon. Idempotent: re-running updates binary/config and reloads the daemon.
 set -euo pipefail
 
 LABEL="com.8westit.agent"
-BIN_DEST="/usr/local/bin/milepost-agent"
+RUNTIME_PARENT="/Library/Application Support/8WestIT"
+RUNTIME_DIR="$RUNTIME_PARENT/AgentRuntime"
+BIN_DEST="/Library/Application Support/8WestIT/AgentRuntime/milepost-agent"
+LEGACY_BIN_DEST="/usr/local/bin/milepost-agent"
 SUPPORT_DIR="/Library/Application Support/8WestIT/Agent"
 LOG_DIR="/Library/Logs/8WestIT"
 PLIST_DEST="/Library/LaunchDaemons/${LABEL}.plist"
@@ -17,12 +21,15 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 PORTAL=""
 KEY=""
+KEY_FILE=""
+KEY_STDIN=0
 BIN_SRC=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --portal) PORTAL="${2:-}"; shift 2 ;;
-    --key)    KEY="${2:-}"; shift 2 ;;
+    --key-file) KEY_FILE="${2:-}"; shift 2 ;;
+    --key-stdin) KEY_STDIN=1; shift ;;
     --bin)    BIN_SRC="${2:-}"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -32,16 +39,61 @@ if [ "$(id -u)" != "0" ]; then
   echo "This installer must run as root (use sudo)." >&2
   exit 1
 fi
-if [ -z "$PORTAL" ] || [ -z "$KEY" ]; then
-  echo "Usage: sudo ./install.sh --portal https://<host> --key <64-hex> [--bin <path>]" >&2
+if [ -z "$PORTAL" ] || { [ -z "$KEY_FILE" ] && [ "$KEY_STDIN" -ne 1 ]; }; then
+  echo "Usage: sudo ./install.sh --portal https://<host> (--key-stdin | --key-file /absolute/root-only/path) [--bin <path>]" >&2
+	exit 2
+fi
+if [ -n "$KEY_FILE" ] && [ "$KEY_STDIN" -eq 1 ]; then
+  echo "Choose exactly one enrollment-key input." >&2
   exit 2
 fi
 case "$PORTAL" in
   https://*) ;;
   *) echo "--portal must be an https:// URL" >&2; exit 2 ;;
 esac
+
+if [ -n "$KEY_FILE" ]; then
+  case "$KEY_FILE" in
+    /*) ;;
+    *) echo "--key-file must be an absolute path." >&2; exit 2 ;;
+  esac
+  if [ -L "$KEY_FILE" ] || [ ! -f "$KEY_FILE" ]; then
+    echo "--key-file must be a non-linked regular file." >&2
+    exit 2
+  fi
+  KEY_META="$(/usr/bin/stat -f '%d:%i:%u:%Lp:%z' "$KEY_FILE")"
+  IFS=: read -r KEY_DEVICE KEY_INODE KEY_UID KEY_MODE KEY_SIZE <<< "$KEY_META"
+  if [ "$KEY_UID" != "0" ] || [ "$KEY_MODE" != "600" ]; then
+    echo "--key-file must be owned by root with mode 0600." >&2
+    exit 2
+  fi
+  case "$KEY_SIZE" in
+    64|65) ;;
+    *) echo "--key-file has an invalid bounded size." >&2; exit 2 ;;
+  esac
+
+  # Open once, then compare the descriptor's identity and metadata with the no-link path check.
+  # This closes the check/open replacement window without ever placing the key in argv.
+  exec 3<"$KEY_FILE"
+  OPEN_META="$(/usr/bin/stat -L -f '%d:%i:%u:%Lp:%z' /dev/fd/3)"
+  if [ "$OPEN_META" != "$KEY_META" ]; then
+    exec 3<&-
+    echo "--key-file changed while it was being opened." >&2
+    exit 2
+  fi
+  KEY="$(/usr/bin/head -c 65 <&3)"
+  exec 3<&-
+else
+  if [ -t 0 ]; then
+    printf 'Enrollment key (input hidden): ' >&2
+    IFS= read -r -s -n 65 KEY || true
+    printf '\n' >&2
+  else
+    IFS= read -r -n 65 KEY || true
+  fi
+fi
 if ! printf '%s' "$KEY" | grep -Eq '^[a-fA-F0-9]{64}$'; then
-  echo "--key must be a 64-character hex enrollment key" >&2; exit 2
+  echo "Enrollment key must be exactly 64 hexadecimal characters." >&2; exit 2
 fi
 
 # Locate the binary: explicit --bin, else ./dist/milepost-agent, else a sibling milepost-agent.
@@ -56,11 +108,26 @@ if [ -z "$BIN_SRC" ] || [ ! -f "$BIN_SRC" ]; then
 fi
 
 echo "==> Installing Milepost macOS agent"
-install -d -m 0755 "$(dirname "$BIN_DEST")"
-install -d -m 0700 "$SUPPORT_DIR"
-install -d -m 0755 "$LOG_DIR"
+install -d -o root -g wheel -m 0755 "$RUNTIME_PARENT"
+install -d -o root -g wheel -m 0755 "$RUNTIME_DIR"
+install -d -o root -g wheel -m 0700 "$SUPPORT_DIR"
+install -d -o root -g wheel -m 0755 "$LOG_DIR"
 
-install -m 0755 "$BIN_SRC" "$BIN_DEST"
+install -o root -g wheel -m 0755 "$BIN_SRC" "$BIN_DEST"
+
+# The daemon and its dropped-user helper both execute this path. Every Milepost-owned component is
+# root-owned, non-writable, and user-traversable; the separate secret directory remains 0700.
+for PROTECTED_PATH in "/Library" "/Library/Application Support" "$RUNTIME_PARENT" "$RUNTIME_DIR" "$BIN_DEST"; do
+  if [ -L "$PROTECTED_PATH" ]; then
+    echo "Protected runtime path is linked: $PROTECTED_PATH" >&2
+    exit 1
+  fi
+  PROTECTED_META="$(/usr/bin/stat -f '%u:%Lp' "$PROTECTED_PATH")"
+  if [ "$PROTECTED_META" != "0:755" ]; then
+    echo "Protected runtime path has unsafe ownership/mode: $PROTECTED_PATH" >&2
+    exit 1
+  fi
+done
 
 # Root-only config carrying the portal URL + enrollment key (used to (re)enroll if the token is lost).
 umask 077
@@ -71,20 +138,32 @@ cat > "$SUPPORT_DIR/config.json" <<JSON
 }
 JSON
 chmod 600 "$SUPPORT_DIR/config.json"
+unset KEY
 
 install -m 0644 "$HERE/com.8westit.agent.plist" "$PLIST_DEST"
 
 # (Re)load the daemon. bootout is best-effort (fails harmlessly if not loaded).
 launchctl bootout system "$PLIST_DEST" 2>/dev/null || true
 
-# Enroll BEFORE starting the daemon: -once persists the agent identity (UUID + token) so the daemon
-# reuses it. Starting the daemon first races a fresh identity against any manual -once run and
-# double-enrolls the machine (duplicate dashboard row). Failure is fine — the daemon will retry.
-"$BIN_DEST" -once || true
+# Run one bounded, heartbeat-first verification before the daemon starts. This persists a single
+# identity and avoids racing two enrollments. Failure remains visible below while the installed
+# resident daemon provides the retry path.
+INITIAL_VERIFICATION_OK=1
+if ! "$BIN_DEST" -once; then
+  INITIAL_VERIFICATION_OK=0
+  echo "==> Agent installed; initial enrollment/Remote In verification is incomplete." >&2
+  echo "    The resident daemon will retry. Review $LOG_DIR/agent.log and Milepost readiness." >&2
+fi
 
 launchctl bootstrap system "$PLIST_DEST"
 launchctl enable "system/${LABEL}" 2>/dev/null || true
+# The protected daemon is now loaded successfully; only now remove the retired admin-writable path.
+rm -f "$LEGACY_BIN_DEST"
 
-echo "==> Installed. The agent will enroll and appear on the Milepost dashboard within ~1 minute."
+if [ "$INITIAL_VERIFICATION_OK" -eq 1 ]; then
+  echo "==> Installed and initial agent verification completed."
+else
+  echo "==> Installed with verification pending; the resident daemon will retry."
+fi
 echo "    Logs: $LOG_DIR/agent.log"
-echo "    Verify now:  sudo $BIN_DEST -once"
+echo "    Daemon status:  sudo launchctl print system/${LABEL}"

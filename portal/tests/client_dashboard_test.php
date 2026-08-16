@@ -129,7 +129,10 @@ function render_agent_patch_state(
 function render_agent_operator_action(array $agent, bool $online): void
 {
     $id = (int)($agent['id'] ?? 0);
-    if ($online && !empty($agent['rustdesk_id'])) {
+    $launchAllowed = array_key_exists('_remote_launch_allowed', $agent)
+        ? $agent['_remote_launch_allowed'] === true
+        : ($online && !empty($agent['rustdesk_id']));
+    if ($launchAllowed) {
         echo '<a href="remote.php?id=' . $id . '">Remote In</a>';
     } else {
         echo '<a href="agent.php?id=' . $id . '">View details</a>';
@@ -249,12 +252,16 @@ check($clientDatabase->statements[0]->boundParameters === [7, 1], 'valid client 
 check($clientDatabase->statements[1]->boundParameters === [999, 1], 'missing client ID is bound, with the tenant in the second slot');
 
 $agentDatabase = new ClientDashboardFakePdo([[
-    ['id' => 11, 'client_id' => 7, 'site' => 'HQ', 'hostname' => 'A', 'display_name' => 'A',
-        'os_name' => 'Windows', 'last_user' => 'User', 'rustdesk_id' => '123',
+    ['id' => 11, 'tenant_id' => 1, 'client_id' => 7, 'site' => 'HQ', 'hostname' => 'A', 'display_name' => 'A',
+        'os_name' => 'Windows', 'agent_version' => '1.17.0', 'last_user' => 'User',
+        'capabilities_json' => '["rustdesk_remote_in"]',
+        'rustdesk_id' => '123', 'rustdesk_status_json' => null, 'rustdesk_credential_present' => 1,
         'last_seen_at' => '2026-07-13 12:00:00', 'heartbeat_secs' => 60, 'is_archived' => 0],
 ]]);
 $selectedAgents = client_dashboard_find_agents($agentDatabase, 7);
 check(count($selectedAgents) === 1 && (int)$selectedAgents[0]['id'] === 11, 'valid client agent lookup returns its controlled rows');
+check(($selectedAgents[0]['agent_version'] ?? '') === '1.17.0',
+    'client agent projection retains the version required by central remote authorization');
 check($agentDatabase->statements[0]->boundParameters === [7], 'agent lookup binds the selected client ID');
 
 $source = file_get_contents(__DIR__ . '/../lib/client_dashboard.php') ?: '';
@@ -268,10 +275,18 @@ check(str_contains($source, "tenant_prepare(\$pdo, 'SELECT id, name FROM clients
     'the tenant-scoped clients read goes through the seam AND carries its tenant predicate');
 check(str_contains($source, 'WHERE client_id = ? AND is_archived = 0'), 'agent lookup binds client and excludes archived rows');
 check(str_contains($source, '$statement->execute([$clientId, tenant_require()])'), 'the clients lookup binds the acting tenant, not just the id');
-foreach (['auth_token_hash', 'rustdesk_pass', 'key_value', 'public_ip', 'local_ip'] as $sensitiveColumn) {
+foreach (['auth_token_hash', 'key_value', 'public_ip', 'local_ip'] as $sensitiveColumn) {
     check(!preg_match('/SELECT[^;]*\b' . preg_quote($sensitiveColumn, '/') . '\b/is', $source),
         $sensitiveColumn . ' is absent from selected route fields');
 }
+check(
+    str_contains($source, "CASE WHEN rustdesk_pass IS NOT NULL AND rustdesk_pass <> '' THEN 1 ELSE 0 END")
+        && str_contains($source, 'AS rustdesk_credential_present')
+        && !preg_match('/SELECT[^;]*(?:^|,)\s*rustdesk_pass\s*(?:,|\s+FROM)/ims', $source),
+    'client rows select only a credential-presence boolean, never the stored credential value'
+);
+check(str_contains($source, 'agent_version'),
+    'client rows select the agent version required to authorize a ready Mac');
 
 echo "== Escaped desktop and responsive rendering ==\n";
 $renderGroups = [
@@ -282,6 +297,7 @@ $renderGroups = [
         'last_user' => 'Alice & Bob',
         'os_name' => 'Windows "Enterprise"',
         'rustdesk_id' => '123456',
+        '_remote_launch_allowed' => true,
         'last_seen_at' => '2026-07-13 12:00:00',
         '_online' => true,
         '_patch' => ['pending_count' => 1],
@@ -325,6 +341,7 @@ check(!str_contains($emptyHtml, '<table'), 'zero-device client renders no empty 
 
 $renderSource = file_get_contents(__DIR__ . '/../lib/render.php') ?: '';
 $indexSource = file_get_contents(__DIR__ . '/../public/index.php') ?: '';
+$clientRouteSource = file_get_contents(__DIR__ . '/../public/client.php') ?: '';
 $cssSource = file_get_contents(__DIR__ . '/../public/assets/css/app.css') ?: '';
 check(
     str_contains($renderSource, "href=\"remote.php?id=<?= \$agentId ?>\"")
@@ -333,6 +350,21 @@ check(
 );
 check(str_contains($indexSource, 'render_agent_patch_state('), 'full and client dashboards share patch-state rendering logic');
 check(str_contains($indexSource, 'agent_is_online_with_presence('), 'full and client dashboards share online-state logic');
+check(str_contains($renderSource, 'mp_remote_access_decision('), 'shared action renderer delegates to central remote readiness');
+check(str_contains($clientRouteSource, 'mp_remote_latest_receipts(')
+    && str_contains($clientRouteSource, "['_remote_receipt']"),
+    'client dashboard attaches the latest tenant-scoped receipt before rendering actions');
+
+$blockedMacGroups = ['HQ' => [[
+    'id' => 12, 'display_name' => 'Mac', 'hostname' => 'MAC', 'last_user' => 'User',
+    'os_name' => 'macOS', 'rustdesk_id' => 'SHOULD-NOT-AUTHORIZE', 'last_seen_at' => '2026-07-13 12:00:00',
+    '_online' => true, '_remote_launch_allowed' => false, '_patch' => null,
+]]];
+ob_start();
+render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], $blockedMacGroups, 1, 1, false);
+$blockedMacHtml = (string)ob_get_clean();
+check(!str_contains($blockedMacHtml, 'remote.php?id=12') && str_contains($blockedMacHtml, 'agent.php?id=12'),
+    'an online Mac with an ID still has no normal Remote In action when central readiness blocks it');
 check(
     preg_match('/@media\s*\(max-width:780px\)\s*\{[\s\S]*?\.page-head\s*\{[^}]*flex-direction:column/i', $cssSource) === 1,
     'mobile breakpoint stacks the client heading and back link'

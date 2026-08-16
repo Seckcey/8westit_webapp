@@ -94,14 +94,16 @@ SHA, with the release tag in a trailing comment for maintainability.
 |---|---|---|
 | `actions/checkout` | `v7.0.0` | `9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0` |
 | `actions/setup-node` | `v6.4.0` | `48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e` |
+| `actions/setup-go` | `v7.0.0` | `b7ad1dad31e06c5925ef5d2fc7ad053ef454303e` |
 | `actions/setup-dotnet` | `v5.4.0` | `26b0ec14cb23fa6904739307f278c14f94c95bf1` |
 
 Each SHA was resolved from the GitHub API and verified to be a real commit in that action's repository —
 not typed from memory.
 
 **No third-party action is used.** PHP 8.3 ships preinstalled on `ubuntu-24.04`, so no `setup-php` action is
-needed — one less supply-chain dependency. The job verifies the interpreter is 8.3.x and fails loudly if the
-image ever changes, rather than silently linting against a different PHP.
+needed. Mac M1 deliberately adds GitHub's SHA-pinned `setup-go` action with exact Go 1.26.5 and caching
+disabled, because the Darwin-only no-follow I/O helpers must compile for both supported architectures.
+The PHP job still verifies 8.3.x and fails loudly if the runner image changes.
 
 ### Why no caches or artifacts
 
@@ -113,7 +115,7 @@ these tests. Both were left out of the baseline on purpose; add either only with
 
 | Job | Runner label | Toolchain |
 |---|---|---|
-| `repo-guards` | `ubuntu-24.04` | Node **22** |
+| `repo-guards` | `ubuntu-24.04` | Node **22**; Go **1.26.5**, vet/test + Darwin arm64/amd64 cross-build |
 | `realtime-backend` | `ubuntu-24.04` | Node **22**, `npm ci --ignore-scripts` |
 | `php-lint` | `ubuntu-24.04` | PHP **8.3** (preinstalled on the image; version asserted) |
 | `agent-windows` | `windows-2022` | .NET SDK **8.0.x** |

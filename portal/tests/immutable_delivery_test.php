@@ -13,6 +13,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/mac_installer.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -247,6 +248,70 @@ t('the real-bootstrap CMD contains no 64-hex key', !preg_match('/[a-f0-9]{64}/',
 // A portal URL requiring CMD-safe handling: a path is fine; metacharacters are refused.
 $cmdPath = id_render_bootstrap_cmd($realPs1, 'https://support.8westit.com/webapp/portal', $ticket);
 t('CMD handles a portal URL with a path segment', strpos($cmdPath, 'https://support.8westit.com/webapp/portal') !== false);
+$safePortalUrls = [
+    'https://portal.example',
+    'https://portal.example:8443/milepost/install',
+];
+foreach ($safePortalUrls as $safePortalUrl) {
+    t('portal URL grammar accepts a normal host, optional port, and safe path: ' . $safePortalUrl,
+        id_portal_url_is_cmd_safe($safePortalUrl));
+}
+$unsafePortalUrls = [
+    'https://portal.example/"$(not-run)',
+    'https://portal.example/$(not-run)',
+    'https://portal.example/`not-run`',
+    "https://portal.example/line\nbreak",
+    'https://portal.example/path?ticket=value',
+    'https://portal.example/#fragment',
+];
+foreach ($unsafePortalUrls as $unsafePortalUrl) {
+    t('portal URL grammar rejects shell, control, query, or fragment syntax',
+        !id_portal_url_is_cmd_safe($unsafePortalUrl));
+}
+
+/* macOS hosted installer: render the exact root-run Bash from one pure helper. */
+$macTicket = implode('', ['CI_', 'INSTALL_', 'TICKET']);
+$macArmSha = str_repeat('a', 64);
+$macAMD64Sha = str_repeat('b', 64);
+$macScript = mp_mac_installer_script(
+    'https://portal.example:8443/milepost',
+    $macTicket,
+    $macArmSha,
+    $macAMD64Sha
+);
+t('Mac installer renders the validated base URL as a POSIX single-quoted literal',
+    strpos($macScript, "BASE='https://portal.example:8443/milepost'") !== false);
+t('Mac installer renders every required value and leaves no template placeholder',
+    strpos($macScript, $macTicket) !== false
+    && strpos($macScript, $macArmSha) !== false
+    && strpos($macScript, $macAMD64Sha) !== false
+    && strpos($macScript, '__MP_') === false);
+t('Mac installer restricts initial and redirected ticket downloads to HTTPS',
+    strpos($macScript, "--proto '=https' --proto-redir '=https' --config -") !== false);
+t('Mac installer supplies the ticket through curl stdin config, never header argv',
+    strpos($macScript, 'header = "Authorization: Milepost-Install ${TICKET}"') !== false
+    && strpos($macScript, '-H "$AUTH"') === false
+    && strpos($macScript, '--header') === false);
+t('Mac binary digest config accepts canonical lowercase SHA-256 only',
+    mp_mac_binary_sha256(['sha256_arm64' => strtoupper($macArmSha)], 'arm64') === $macArmSha
+    && mp_mac_binary_sha256(['sha256_amd64' => 'bad'], 'amd64') === null
+    && mp_mac_binary_sha256(['sha256_arm64' => $macArmSha], 'sparc') === null);
+
+$macRejectsUnsafe = true;
+foreach ([
+    ['https://portal.example/$(not-run)', $macTicket, $macArmSha, $macAMD64Sha],
+    ['https://portal.example', 'bad ticket', $macArmSha, $macAMD64Sha],
+    ['https://portal.example', $macTicket, strtoupper($macArmSha), $macAMD64Sha],
+] as $unsafeMacArgs) {
+    try {
+        mp_mac_installer_script(...$unsafeMacArgs);
+        $macRejectsUnsafe = false;
+    } catch (InvalidArgumentException $e) {
+        // Expected: closed grammar rejects the input before rendering root-run text.
+    }
+}
+t('Mac installer renderer rejects unsafe URL, ticket, and digest inputs', $macRejectsUnsafe);
+
 $threwMeta = false;
 try { id_render_bootstrap_cmd($realPs1, 'https://h/a&b', $ticket); } catch (Throwable $e) { $threwMeta = true; }
 t('CMD rendering refuses a portal URL with CMD metacharacters', $threwMeta);
