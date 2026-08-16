@@ -36,6 +36,7 @@ const agentCollector = read('agent/EightWestAgent/SnmpCollector.cs');
 const installer = read('agent/installer/Product.wxs');
 const workflow = read('.github/workflows/ci.yml');
 const design = read('docs/PHASE_7_3_SNMP_FOUNDATION.md');
+const alertCanary = read('docs/deployment/SNMP_ALERT_CANARY_2026_08_16.md');
 const collectorDbTest = read('portal/tests/snmp_collector_contract_db_test.php');
 const clientSecretsDbTest = read('portal/tests/snmp_client_secrets_db_test.php');
 
@@ -350,10 +351,12 @@ test('design record separates deployed default-off monitoring from completed bou
   assert.match(design, /Current release boundary \(deployed, default-off\):[\s\S]*separate exact-device `lldp_poll`/i);
   assert.match(design, /protected two-table schema[\s\S]*agent 1\.20\.0 capability/i);
   assert.match(design, /lldp_topology_enabled` defaults false/i);
-  assert.match(design, /LLDP merge\/CI[\s\S]*protected audit and migration[\s\S]*agent 1\.20\.0 signing\/publication[\s\S]*bounded RPM canary are complete/i);
+  assert.match(design, /LLDP merge\/CI[\s\S]*protected audit and migration[\s\S]*agent 1\.20\.0 signing\/publication[\s\S]*bounded RPM LLDP canary[\s\S]*availability-alert state-machine canary are complete/i);
   assert.match(design, /recurring-health migration adds five empty, directly tenant-owned tables/i);
   assert.match(design, /availability-alert migration adds three empty, directly tenant-owned tables/i);
   assert.match(design, /three-miss[\s\S]*unreachable[\s\S]*fresh successful health report/i);
+  assert.match(design, /availability-alert state-machine canary[\s\S]*quiet through two misses[\s\S]*third[\s\S]*signed-in acknowledgement[\s\S]*first-fresh-success recovery/i);
+  assert.match(design, /outbound email acceptance remains blocked[\s\S]*MailboxNotEnabledForRESTAPI/i);
   assert.match(design, /existing Alerts and NOC pages/i);
   assert.match(design, /existing `alerts_dispatch\.php`/i);
   assert.match(design, /no new endpoint directive, agent operation, job, automation, service ticket, SNMP socket, or cron/i);
@@ -376,4 +379,14 @@ test('design record separates deployed default-off monitoring from completed bou
   assert.match(design, /broader vendor and[\s\S]*device-family acceptance remains open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
   assert.match(design, /separately review interface history\/charts, richer network alert rules, and traps/i);
+});
+
+test('production alert closeout separates accepted state transitions from blocked outbound delivery', () => {
+  assert.match(alertCanary, /portal[\s\S]*75861577fd0713cf229b166b07140ec06fbee67a/i);
+  assert.match(alertCanary, /poll run 607[\s\S]*first miss[\s\S]*poll run 609[\s\S]*second miss[\s\S]*poll run 612[\s\S]*third miss/i);
+  assert.match(alertCanary, /alert 1[\s\S]*ACKNOWLEDGED[\s\S]*poll run 617[\s\S]*resolution_reason=recovered/i);
+  assert.match(alertCanary, /open delivery four times[\s\S]*recovery delivery once[\s\S]*MailboxNotEnabledForRESTAPI/i);
+  assert.match(alertCanary, /zero pending network-alert deliveries[\s\S]*every SNMP[\s\S]*runtime gate off/i);
+  assert.match(alertCanary, /does[\s\S]*not close outbound-email acceptance/i);
+  assert.doesNotMatch(alertCanary, /auth_secret|privacy_secret|client_secret|smtp_password/i);
 });

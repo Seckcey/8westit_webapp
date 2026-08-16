@@ -100,8 +100,9 @@ The final direct verification found:
 
 ## Remaining SNMP acceptance boundary
 
-This closes the 1.20.0 LLDP release/canary, not the whole future SNMP roadmap. Before any broader
-monitoring rollout, Milepost still needs an exact-device availability-alert open/ack/recovery/delivery
-canary and representative SNMPv3 vendor/failure-mode acceptance. Interface history/charts and error/
-discard rates, richer network rules and inventory, and authenticated trap ingestion remain separate
-future slices. Any new activation remains client-by-client and default-off.
+This closes the 1.20.0 LLDP release/canary, not the whole future SNMP roadmap. The subsequent exact-device
+availability-alert state-machine canary passed through open, signed-in acknowledgement, and recovery; see
+[`SNMP_ALERT_CANARY_2026_08_16.md`](SNMP_ALERT_CANARY_2026_08_16.md). Actual outbound email acceptance is
+still blocked on the configured Graph sender mailbox. Representative SNMPv3 vendor/failure-mode acceptance,
+interface history/charts and error/discard rates, richer network rules and inventory, and authenticated trap
+ingestion remain separate future slices. Any new activation remains client-by-client and default-off.
