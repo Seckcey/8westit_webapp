@@ -1,5 +1,9 @@
 # SNMP interface-history release closeout — 2026-08-16
 
+The capability release is commit `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`; its accepted closeout
+record and maintenance-command comment are deployed at current production commit
+`04f5633af560602e91e826cbf2cf29fb13a2e301`.
+
 ## Accepted release
 
 - Repository commit: `c6716ea5c4b8907b105325adb30681dfcaa0a7f1` (PR #350).
@@ -108,3 +112,24 @@ read-only evidence. This is one named-client hardware result and does not author
 A post-schedule audit again found every `network_snmp` gate false, zero enabled or leased SNMP profiles,
 zero enabled collectors, and zero unfinished health, interface, or LLDP runs. The product-wide alert engine
 remained in its ordinary state, but the independent SNMP alert gate stayed false.
+
+## Closeout record release
+
+PR #351 merged the evidence record and schedule-honesty comment as
+`04f5633af560602e91e826cbf2cf29fb13a2e301`; main CI `31952006859` passed every required Linux, MySQL 8,
+Windows-agent, browser, and Authenticode-readiness job. Read-only protected audit `31952176291` proved the
+live `c6716ea5…` baseline before release. The first deploy attempt, `31952221040`, refused before mutation:
+the cron-install procedure had mistakenly opened the directory/token pilot-operation lock path as a file,
+leaving a root-owned mode-0644 zero-byte regular file. It was verified at the exact external deploy-state
+path with the standard empty-file SHA-256, no pilot window/marker, and no active work, then moved intact to
+`/srv/8west/apps/milepost/deploy-state/.snmp-health-pilot-operation.lock.erroneous-file-20260816T141807Z`.
+The real lock path was proved absent before retry.
+
+Protected deploy `31952321123` then advanced production to `04f5633…`, changed one deployable comment,
+deleted nothing, and preserved rollback material at
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260816T141851Z-04f5633af560602e91e826cbf2cf29fb13a2e301.AiZbNV`.
+Post-deploy audit `31952366312` reported `changed=0`, `deleted=0` and an exact live baseline. The external
+cron definition and its SHA-256 were unchanged across the portal deploy; the deployed maintenance command
+linted clean and the public HTTPS route returned the expected login redirect. A second automatic execution
+at `14:22:01Z`, after the deploy and post-audit, advanced the next older health hour, again found no
+interface bucket to duplicate, closed no stale work, and pruned nothing.

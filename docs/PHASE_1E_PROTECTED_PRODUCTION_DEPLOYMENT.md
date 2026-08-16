@@ -150,6 +150,17 @@ below are retained as historical evidence:
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
 > **Current accepted production (verified by the protected workflow's own gates).**
+> `04f5633af560602e91e826cbf2cf29fb13a2e301` advanced production on 2026-08-16 with the accepted SNMP
+> interface-history closeout record and the maintenance command's schedule-honesty comment. PR #351,
+> main CI `31952006859`, read-only audit `31952176291`, protected deploy `31952321123`, and post-deploy
+> audit `31952366312` all passed; the receiver changed one deployable file, deleted none, preserved a
+> rollback backup/receipt, and then reported `changed=0`, `deleted=0`. An earlier deploy attempt
+> (`31952221040`) safely refused before mutation because an operational setup command had accidentally
+> created a zero-byte regular file at the directory-token pilot lock path. Exact metadata and empty-file
+> SHA-256 were verified; the object was moved intact to a timestamped quarantine name, the operation path
+> was proved clear, and the retry passed. Every SNMP runtime gate remained false throughout.
+>
+> Earlier accepted production, now historical:
 > `c6716ea5c4b8907b105325adb30681dfcaa0a7f1` advanced production on 2026-08-16 through the protected
 > default-off SNMP interface-history migration and portal release. PR #350 and main CI `31949164424`
 > passed, followed by protected migration audit `31949435071`, verified migration/default-off deploy
@@ -250,7 +261,7 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=c6716ea5c4b8907b105325adb30681dfcaa0a7f1`.**
+> **Next `expected_current_sha=04f5633af560602e91e826cbf2cf29fb13a2e301`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in
