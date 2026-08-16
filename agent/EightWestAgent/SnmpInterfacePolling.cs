@@ -23,7 +23,7 @@ namespace EightWest.Agent
         public const int InterfaceDeadlineSec = 60;
         public const int InterfaceBulkMaxRepetitions = 16;
         public const int InterfacePageCeiling = 64;
-        public const string InterfaceReportKind = "milepost-snmp-interface-report-v1";
+        public const string InterfaceReportKind = "milepost-snmp-interface-report-v2";
         public const string FailureDeadline = "deadline";
         public const string FailureInterfaceLimit = "interface_limit";
         public const string FailureCollectorError = "collector_error";
@@ -35,6 +35,10 @@ namespace EightWest.Agent
         public const string IfPhysAddressOid = "1.3.6.1.2.1.2.2.1.6";
         public const string IfAdminStatusOid = "1.3.6.1.2.1.2.2.1.7";
         public const string IfOperStatusOid = "1.3.6.1.2.1.2.2.1.8";
+        public const string IfInDiscardsOid = "1.3.6.1.2.1.2.2.1.13";
+        public const string IfInErrorsOid = "1.3.6.1.2.1.2.2.1.14";
+        public const string IfOutDiscardsOid = "1.3.6.1.2.1.2.2.1.19";
+        public const string IfOutErrorsOid = "1.3.6.1.2.1.2.2.1.20";
         public const string IfNameOid = "1.3.6.1.2.1.31.1.1.1.1";
         public const string IfHcInOctetsOid = "1.3.6.1.2.1.31.1.1.1.6";
         public const string IfHcOutOctetsOid = "1.3.6.1.2.1.31.1.1.1.10";
@@ -52,6 +56,10 @@ namespace EightWest.Agent
             IfPhysAddressOid,
             IfAdminStatusOid,
             IfOperStatusOid,
+            IfInDiscardsOid,
+            IfInErrorsOid,
+            IfOutDiscardsOid,
+            IfOutErrorsOid,
             IfNameOid,
             IfHcInOctetsOid,
             IfHcOutOctetsOid,
@@ -604,6 +612,10 @@ namespace EightWest.Agent
                     || !TryReadMac(parsed[IfPhysAddressOid], index, out var macAddress)
                     || !TryReadRangedInteger(parsed[IfAdminStatusOid], index, 1, 3, out var adminStatus)
                     || !TryReadRangedInteger(parsed[IfOperStatusOid], index, 1, 7, out var operStatus)
+                    || !TryReadCounter32(parsed[IfInDiscardsOid], index, out var inDiscards)
+                    || !TryReadCounter32(parsed[IfInErrorsOid], index, out var inErrors)
+                    || !TryReadCounter32(parsed[IfOutDiscardsOid], index, out var outDiscards)
+                    || !TryReadCounter32(parsed[IfOutErrorsOid], index, out var outErrors)
                     || !TryMapAdminStatus(adminStatus, out var adminStatusWire)
                     || !TryMapOperStatus(operStatus, out var operStatusWire)
                     || !TryReadText(parsed[IfNameOid], index, 255, out var ifName)
@@ -631,6 +643,10 @@ namespace EightWest.Agent
                     ["mac_address"] = macAddress,
                     ["in_octets"] = inOctets,
                     ["out_octets"] = outOctets,
+                    ["in_discards"] = inDiscards.HasValue ? (object)inDiscards.Value : null,
+                    ["in_errors"] = inErrors.HasValue ? (object)inErrors.Value : null,
+                    ["out_discards"] = outDiscards.HasValue ? (object)outDiscards.Value : null,
+                    ["out_errors"] = outErrors.HasValue ? (object)outErrors.Value : null,
                     ["counter_discontinuity_ticks"] = counterDiscontinuityTicks.HasValue
                         ? (object)counterDiscontinuityTicks.Value
                         : null,
@@ -798,6 +814,16 @@ namespace EightWest.Agent
             return true;
         }
 
+        private static bool TryReadCounter32(IDictionary<int, ISnmpData> values, int index,
+            out uint? result)
+        {
+            result = null;
+            if (!values.TryGetValue(index, out var data)) return true;
+            if (!(data is Counter32 counter)) return false;
+            result = counter.ToUInt32();
+            return true;
+        }
+
         private static bool TryReadTimeTicks(IDictionary<int, ISnmpData> values, int index,
             out uint? result)
         {
@@ -953,6 +979,7 @@ namespace EightWest.Agent
             {
                 "if_index", "if_name", "if_descr", "if_alias", "if_type", "admin_status",
                 "oper_status", "high_speed_mbps", "mac_address", "in_octets", "out_octets",
+                "in_discards", "in_errors", "out_discards", "out_errors",
                 "counter_discontinuity_ticks",
             }, StringComparer.Ordinal);
             var indexes = new HashSet<int>();
@@ -977,6 +1004,10 @@ namespace EightWest.Agent
                     || !(row["high_speed_mbps"] == null || row["high_speed_mbps"] is uint)
                     || !WireCounterValid(row["in_octets"])
                     || !WireCounterValid(row["out_octets"])
+                    || !(row["in_discards"] == null || row["in_discards"] is uint)
+                    || !(row["in_errors"] == null || row["in_errors"] is uint)
+                    || !(row["out_discards"] == null || row["out_discards"] is uint)
+                    || !(row["out_errors"] == null || row["out_errors"] is uint)
                     || !(row["counter_discontinuity_ticks"] == null
                         || row["counter_discontinuity_ticks"] is uint)) return false;
                 if (!InterfaceBudgetAvailable(cancelled, remainingMilliseconds, out failureCode))

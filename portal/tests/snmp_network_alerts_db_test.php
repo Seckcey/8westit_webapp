@@ -118,7 +118,7 @@ try {
     foreach (['bootstrap.php','tenancy.php','capabilities.php','snmp_foundation.php',
         'snmp_collector_contract.php','snmp_polling.php','snmp_health_monitoring.php',
         'snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_health_assignment.php',
-        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_network_alerts.php'] as $file) {
+        'snmp_interface_history.php','snmp_interfaces.php','snmp_lldp_topology.php','snmp_network_alerts.php'] as $file) {
         if (!copy(dirname(__DIR__) . '/lib/' . $file, $tmp . '/portal/lib/' . $file)) {
             throw new RuntimeException('fixture copy failed');
         }

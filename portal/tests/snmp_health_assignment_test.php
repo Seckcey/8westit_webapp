@@ -81,7 +81,7 @@ $rows=[
     ['agent_id'=>1,'collector_role'=>'primary','priority_rank'=>1,'last_seen_at'=>'2026-08-14 12:01:00',
         'is_archived'=>0,'os_name'=>'Windows 11','agent_version'=>'1.18.0','capabilities_json'=>'["snmp_collector"]'],
     ['agent_id'=>2,'collector_role'=>'standby','priority_rank'=>2,'last_seen_at'=>'2026-08-14 12:01:00',
-        'is_archived'=>0,'os_name'=>'Windows 11','agent_version'=>'1.20.0','capabilities_json'=>'["snmp_collector"]'],
+        'is_archived'=>0,'os_name'=>'Windows 11','agent_version'=>'1.21.0','capabilities_json'=>'["snmp_collector"]'],
 ];
 $eligible=snmp_health_eligible_candidates($rows,$freshAfter);
 snmp_health_assignment_t('non-canary versions cannot block the exact health canary',

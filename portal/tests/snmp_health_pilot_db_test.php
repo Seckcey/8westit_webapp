@@ -32,7 +32,7 @@ try{
  $clock=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+5 seconds');$seen=snmp_collector_db_time($clock);
  $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");$pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1)');
  $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(11,1)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(111,11)');
- $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)VALUES(101,1,11,111,0,'Microsoft Windows 11','1.20.0',?,'[\"snmp_collector\",\"snmp_interface_polling\",\"snmp_lldp_topology\"]')");$agent->execute([$seen]);
+ $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)VALUES(101,1,11,111,0,'Microsoft Windows 11','1.21.0',?,'[\"snmp_collector\",\"snmp_interface_polling\",\"snmp_lldp_topology\"]')");$agent->execute([$seen]);
  $sealed=snmp_secret_encrypt((string)json_encode([
   'auth_secret'=>implode('-',['fixture','auth']),
   'privacy_secret'=>implode('-',['fixture','privacy']),
@@ -66,7 +66,7 @@ try{
   VALUES(1,100,1000,101,91,'running',NOW(),NOW())");
  snmp_pilot_db_t('running LLDP work closes the activation gate',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);
  $pdo->exec('DELETE FROM network_lldp_runs WHERE tenant_id=1 AND lease_generation=91');
- $pdo->exec("UPDATE agents SET agent_version='1.20.1' WHERE id=101");snmp_pilot_db_t('agent version must be exactly 1.20.0',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);$pdo->exec("UPDATE agents SET agent_version='1.20.0' WHERE id=101");
+ $pdo->exec("UPDATE agents SET agent_version='1.21.1' WHERE id=101");snmp_pilot_db_t('agent version must be exactly 1.21.0',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);$pdo->exec("UPDATE agents SET agent_version='1.21.0' WHERE id=101");
  $started=snmp_health_pilot_db_start($pdo,$spec,$clock,$settings,$pre['contract_targets']);snmp_pilot_db_t('start transaction enables only two exact profiles and collectors',$started===['profiles_enabled'=>2,'collectors_enabled'=>2]
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled=1')->fetchColumn()===2
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_collectors WHERE is_enabled=1')->fetchColumn()===2);

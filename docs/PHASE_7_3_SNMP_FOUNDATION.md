@@ -8,8 +8,10 @@ neighbor rows or guessed links. Signed-in presentation acceptance passed, and ev
 interface, LLDP, and v2c gate plus the exact profiles/collectors/leases returned off. The exact-device
 availability-alert state-machine canary also passed: quiet through two misses, one incident at the third,
 signed-in acknowledgement, first-fresh-success recovery, and one open plus one recovery delivery queued.
-Actual outbound email acceptance remains blocked because Microsoft Graph rejected the configured sender
-mailbox as `MailboxNotEnabledForRESTAPI`. Full evidence is in
+The sender was then moved to a dedicated exact-mailbox Exchange Application RBAC app; a fresh bounded
+incident proved one Graph-accepted open and one Graph-accepted recovery delivery through the normal
+dispatcher, with no duplicate send and every gate returned off. Exchange message-trace indexing for those
+two real alert subjects remains the final provider-delivery evidence. Full evidence is in
 [`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md) and
 [`deployment/SNMP_ALERT_CANARY_2026_08_16.md`](deployment/SNMP_ALERT_CANARY_2026_08_16.md).
 
@@ -201,7 +203,16 @@ The LLDP-topology migration adds two empty, directly tenant-owned tables:
 | `network_lldp_runs` | One generation-fenced exact-device LLDP attempt with local identity, stable-walk evidence, safe terminal state, and server report hash. |
 | `network_lldp_neighbors` | Latest subtype-aware local/remote identity, resolved saved-device/interface references, and missing-state per device. |
 
-The migrations create no rows and change no enable flag. Interface history/charts, richer inventory
+The current source branch adds a separately protected, still-unapplied interface-history migration with
+two more empty, directly tenant-owned tables:
+
+| Table | Purpose |
+|---|---|
+| `network_interface_metric_samples` | One immutable complete-report sample per exact device/run/interface, including traffic and reliability counter evidence plus honest transition state. |
+| `network_interface_metric_rollups` | Exact per-interface hour/day aggregates for six fixed metrics; no cross-interface totals. |
+
+Every migration creates no rows and changes no enable flag. The new history family remains unavailable in
+production until its exact protected migration and default-off release are accepted. Richer inventory
 snapshots, richer network thresholds, and trap ingestion remain later reviewed work.
 
 ## Deployed discovery collector boundary
@@ -262,10 +273,13 @@ profile, collector, credential, capability, and device all agree, and the device
 tests win first, then health checks, then interface work, then LLDP work, then discovery, so interface
 snapshots cannot starve a higher-priority safety or availability check.
 
-Agent 1.19.0 walks only the twelve fixed IF-MIB/IF-X-MIB columns needed for identity, administrative/operational
-state, reported link speed, physical address, 64-bit inbound/outbound octets, and the per-interface
-`ifCounterDiscontinuityTime`, plus `sysUpTime.0`. Counter64 values cross the wire as canonical decimal
-strings and discontinuity evidence crosses as an unsigned TimeTicks value. Each assignment names exactly one saved
+The deployed Agent 1.20.0 walks the twelve fixed IF-MIB/IF-X-MIB columns needed for identity,
+administrative/operational state, reported link speed, physical address, 64-bit inbound/outbound octets,
+and the per-interface `ifCounterDiscontinuityTime`, plus `sysUpTime.0`. The source-ready Agent 1.21.0
+extends that fixed vocabulary—not caller-selected OIDs—with the Counter32 `ifInDiscards`, `ifInErrors`,
+`ifOutDiscards`, and `ifOutErrors` columns and emits `milepost-snmp-interface-report-v2`. Counter64 values
+cross the wire as canonical decimal strings; discontinuity and reliability counters cross as unsigned
+JSON integers or null when the exact MIB column is unsupported. Each assignment names exactly one saved
 non-retired device; its complete snapshot may contain 1–256 interfaces. Devices without high-capacity
 counters are `unavailable`; there is no silent fallback to rollover-prone 32-bit counters.
 
@@ -281,14 +295,23 @@ the same traffic.
 
 This follows RFC 2863's counter-delta rule: a manager discards a delta when the interface's
 `ifCounterDiscontinuityTime` changed between samples. `sysUpTime.0` still fences whole-device reboot, but it
-is not a substitute for this per-interface reset evidence.
+is not a substitute for this per-interface reset evidence. Reliability rates additionally require all
+four Counter32 values, unchanged discontinuity evidence, increasing uptime, and non-regressing counters.
+Because a Counter32 regression is ambiguous, Milepost marks the rate unavailable and never guesses a wrap.
+
+On the source-ready history schema, only a complete fenced report appends samples in the same transaction
+as the latest snapshot. Replays, failures, stale generations, partial reports, and rolled-back writes append
+nothing. The existing CLI-only maintenance command advances bounded complete UTC hour/day rollups and
+retains raw/hour/day evidence for 2/90/730 days. The UI lazily reads one exact tenant/client/device/interface
+series and renders per-interface traffic plus error/discard charts for 6 hours, 24 hours, 7 days, 30 days,
+or 90 days. It never aggregates physical ports, VLANs, bonds, tunnels, or parent/child interfaces.
 
 The Network Integrations page makes one tenant/client-scoped snapshot read and nests the latest state below
 the exact saved device. It calls collection on only for a device still named by the live, validated pilot
 contract. It distinguishes an unapplied schema from no saved snapshot, a failed latest attempt
 from the observation time of a completed snapshot, current from missing interfaces, and all four rate states. It provides no
-chart, history claim, polling or policy toggle, agent action, job, automation, or ticket action. Retired
-devices may show retained latest evidence only and never look actively collected.
+polling or policy toggle, agent action, job, automation, or ticket action. Its optional history disclosure
+is read-only and lazy; retired devices may show retained evidence only and never look actively collected.
 
 The protected interface migration and initial 1.19.0 runtime shipped with `interfaces_enabled=false`.
 The bounded interface canary completed on that release and returned the interface gate off. Agent 1.20.0
@@ -370,11 +393,12 @@ enable a profile, collector, discovery, recurring polling, SNMPv1, or SNMPv2c.
 
 ## Still required before any broader monitoring rollout
 
-- restore an approved working outbound-email sender/transport and complete one actual network-alert
-  delivery acceptance; the exact-device policy/open/ack/recovery state-machine canary is complete;
+- finish provider message-trace confirmation for the already Graph-accepted fresh open/recovery alert
+  messages; the exact-device policy/open/ack/recovery and dispatcher acceptance canaries are complete;
 - intentionally install and operate the bounded retention command before any ongoing health/LLDP pilot;
 - extend hardware acceptance across representative SNMPv3 vendors and failure modes; and
-- separately review interface history/charts, richer network alert rules, and traps. Discovery expansion,
+- complete the protected release and bounded acceptance for the source-ready interface reliability/history
+  slice, then separately review richer network alert rules and traps. Discovery expansion,
   health, interface or LLDP polling, any v2c exception, and every broader rollout remain
   separate owner decisions.
 

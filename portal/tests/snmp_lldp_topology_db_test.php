@@ -67,7 +67,7 @@ try{
     if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
-        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interfaces.php','snmp_lldp_topology.php']as$file)
+        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_interfaces.php','snmp_lldp_topology.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('L',32);$off=['discovery_enabled'=>false,'polling_enabled'=>false,'interfaces_enabled'=>false,
         'lldp_topology_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>base64_encode($master),
@@ -87,8 +87,8 @@ try{
     $clock=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+10 seconds');$seen=$clock->format('Y-m-d H:i:s');
     $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json)
         VALUES(?,?,?,?,?,?,?,?)");
-    $agent->execute([101,1,11,111,'Microsoft Windows 11','1.20.0',$seen,'["snmp_collector","snmp_interface_polling","snmp_lldp_topology"]']);
-    $agent->execute([201,2,21,211,'Microsoft Windows 11','1.20.0',$seen,'["snmp_collector","snmp_lldp_topology"]']);
+    $agent->execute([101,1,11,111,'Microsoft Windows 11','1.21.0',$seen,'["snmp_collector","snmp_interface_polling","snmp_lldp_topology"]']);
+    $agent->execute([201,2,21,211,'Microsoft Windows 11','1.21.0',$seen,'["snmp_collector","snmp_lldp_topology"]']);
     $plain=['auth_secret'=>'fixture-a','privacy_secret'=>'fixture-p'];
     $secret=snmp_secret_encrypt((string)json_encode($plain,JSON_UNESCAPED_SLASHES),$master,1,11,'v3',1);
     $credential=$pdo->prepare("INSERT INTO network_credentials

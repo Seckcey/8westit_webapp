@@ -1,21 +1,23 @@
 <?php
 /**
- * Default-off, exact-device SNMP interface snapshots and current traffic rates.
+ * Default-off, exact-device SNMP interface snapshots, current rates, and bounded history.
  *
  * This is a persistence and assignment boundary only. It opens no network socket, stores no
- * credential plaintext, retains no counter series, and never changes device availability state.
+ * credential plaintext and never changes device availability state.
  */
 declare(strict_types=1);
 require_once __DIR__.'/snmp_health_assignment.php';
 
-const MP_SNMP_INTERFACE_REPORT_KIND = 'milepost-snmp-interface-report-v1';
+const MP_SNMP_INTERFACE_REPORT_KIND = 'milepost-snmp-interface-report-v2';
 const MP_SNMP_INTERFACE_CAPABILITY = 'snmp_interface_polling';
-const MP_SNMP_INTERFACE_AGENT_VERSION = '1.20.0';
+const MP_SNMP_INTERFACE_AGENT_VERSION = '1.21.0';
 const MP_SNMP_INTERFACE_MAX_INTERFACES = 256;
 const MP_SNMP_INTERFACE_INTERVAL_SEC = 900;
 const MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_SEC = 1800;
 const MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_TICKS = MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_SEC * 100;
 const MP_SNMP_UINT64_MAX = '18446744073709551615';
+
+require_once __DIR__.'/snmp_interface_history.php';
 
 /** Exact boolean interface gate layered on the existing polling-only SNMPv3 posture. */
 function snmp_interfaces_enabled(?array $raw = null): bool
@@ -55,7 +57,8 @@ function snmp_interface_runtime_ready(
     if(!snmp_interfaces_enabled($raw)||snmp_polling_master_secret($raw)===null)return false;
     $state=$pilotState??snmp_health_pilot_window_load($now,false);
     if($state===null||snmp_health_pilot_window_sanitize($state,$now,false)===null)return false;
-    return $pdo===null||snmp_interface_schema_available($pdo);
+    return $pdo===null
+        ||(snmp_interface_schema_available($pdo)&&snmp_interface_history_schema_available($pdo));
 }
 
 /** The combined collector build must satisfy the exact pilot identity and dedicated capability. */
@@ -116,7 +119,7 @@ function snmp_interface_client_runtime_device_ids(
 ): array {
     if($tenantId<=0||$clientId<=0)throw new InvalidArgumentException('invalid interface runtime scope');
     if(!snmp_interfaces_enabled($rawSettings)||snmp_polling_master_secret($rawSettings)===null
-        ||!snmp_interface_schema_available($pdo))return[];
+        ||!snmp_interface_schema_available($pdo)||!snmp_interface_history_schema_available($pdo))return[];
     $clock=snmp_collector_now($now);$state=$pilotState??snmp_health_pilot_window_load($clock,false);
     $safe=snmp_health_pilot_window_sanitize($state,$clock,false);
     if($safe===null||$safe['tenant_id']!==$tenantId||$safe['client_id']!==$clientId)return[];
@@ -172,7 +175,8 @@ function snmp_interface_claim(
     ?array $pilotState=null
 ): array {
     if(!snmp_interfaces_enabled($rawSettings))return['status'=>'disabled'];
-    if(!snmp_interface_schema_available($pdo))throw new RuntimeException('SNMP interface schema is unavailable');
+    if(!snmp_interface_schema_available($pdo)||!snmp_interface_history_schema_available($pdo))
+        throw new RuntimeException('SNMP interface schema is unavailable');
     $clock=snmp_collector_now($now);$window=$pilotState??snmp_health_pilot_window_load($clock,false);
     if($window===null||snmp_health_pilot_window_sanitize($window,$clock,false)===null)return['status'=>'disabled'];
     $settings=snmp_foundation_settings($rawSettings);
@@ -259,7 +263,8 @@ function snmp_interface_materialize_assignment(
 ): array {
     $settings=snmp_foundation_settings($rawSettings);$master=snmp_polling_master_secret($rawSettings);
     if(!snmp_interfaces_enabled($rawSettings)||$master===null)throw new RuntimeException('SNMP interface polling is unavailable');
-    if(!snmp_interface_schema_available($pdo))throw new RuntimeException('SNMP interface schema is unavailable');
+    if(!snmp_interface_schema_available($pdo)||!snmp_interface_history_schema_available($pdo))
+        throw new RuntimeException('SNMP interface schema is unavailable');
     $profileId=(int)($lease['profile_id']??0);$generation=(int)($lease['generation']??0);
     $token=(string)($lease['lease_token']??'');$target=snmp_interface_target_sanitize($lease['target']??null);
     if(($lease['operation']??null)!=='interface_poll'||$profileId<=0||$generation<=0
@@ -466,8 +471,8 @@ function snmp_interface_report_sanitize($raw): ?array
     foreach($interfaces as$item){
         if(!is_array($item)||array_is_list($item))return null;
         $itemKeys=array_keys($item);sort($itemKeys);$wanted=['admin_status','counter_discontinuity_ticks',
-            'high_speed_mbps','if_alias','if_descr','if_index','if_name','if_type','in_octets','mac_address',
-            'oper_status','out_octets'];sort($wanted);
+            'high_speed_mbps','if_alias','if_descr','if_index','if_name','if_type','in_discards','in_errors',
+            'in_octets','mac_address','oper_status','out_discards','out_errors','out_octets'];sort($wanted);
         if($itemKeys!==$wanted||filter_var($item['if_index'],FILTER_VALIDATE_INT)===false
             ||(int)$item['if_index']<1||(int)$item['if_index']>2147483647||isset($seen[(int)$item['if_index']]))return null;
         $ifIndex=(int)$item['if_index'];$seen[$ifIndex]=true;
@@ -478,6 +483,10 @@ function snmp_interface_report_sanitize($raw): ?array
         $discontinuity=$item['counter_discontinuity_ticks'];
         if($discontinuity!==null&&(!is_int($discontinuity)
             ||$discontinuity<0||$discontinuity>4294967295))return null;
+        $reliability=[];
+        foreach(['in_discards','in_errors','out_discards','out_errors']as$key){$value=$item[$key];
+            if($value!==null&&(!is_int($value)||$value<0||$value>4294967295))return null;
+            $reliability[$key]=$value===null?null:(int)$value;}
         $admin=is_string($item['admin_status'])?$item['admin_status']:'';
         $oper=is_string($item['oper_status'])?$item['oper_status']:'';
         if(!in_array($admin,['up','down','testing'],true)
@@ -494,6 +503,8 @@ function snmp_interface_report_sanitize($raw): ?array
             'if_type'=>(int)$item['if_type'],'admin_status'=>$admin,'oper_status'=>$oper,
             'high_speed_mbps'=>$high===null?null:(int)$high,'mac_address'=>$mac,
             'in_octets'=>$in,'out_octets'=>$out,
+            'in_discards'=>$reliability['in_discards'],'in_errors'=>$reliability['in_errors'],
+            'out_discards'=>$reliability['out_discards'],'out_errors'=>$reliability['out_errors'],
             'counter_discontinuity_ticks'=>$discontinuity===null?null:(int)$discontinuity];
     }
     usort($clean,static fn(array$a,array$b):int=>$a['if_index']<=>$b['if_index']);
@@ -517,7 +528,8 @@ function snmp_interface_ingest_report(
     ?DateTimeImmutable $now=null,?array $pilotState=null
 ): array {
     if(!snmp_interfaces_enabled($rawSettings))return['status'=>'disabled','interfaces'=>0];
-    if(!snmp_interface_schema_available($pdo))throw new RuntimeException('SNMP interface schema is unavailable');
+    if(!snmp_interface_schema_available($pdo)||!snmp_interface_history_schema_available($pdo))
+        throw new RuntimeException('SNMP interface schema is unavailable');
     $report=snmp_interface_report_sanitize($raw);
     if($report===null)throw new InvalidArgumentException('invalid interface report');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('interface report transaction unavailable');
@@ -587,6 +599,7 @@ function snmp_interface_ingest_report(
         $priorSt->execute([$tenantId,$deviceId]);$priorRows=$priorSt->fetchAll();$prior=[];
         foreach(is_array($priorRows)?$priorRows:[]as$row){$prior[(int)$row['if_index']]=$row;
             if((string)$row['counter_observed_at']>$effectiveAt)$effectiveAt=(string)$row['counter_observed_at'];}
+        $priorSamples=snmp_interface_prior_metric_samples($pdo,$tenantId,$deviceId);
         $upsert=tenant_prepare($pdo,"INSERT INTO network_interfaces
             (tenant_id,device_id,if_index,last_interface_run_id,if_name,if_descr,if_alias,if_type,
              admin_status,oper_status,high_speed_mbps,mac_address,in_octets,out_octets,
@@ -609,11 +622,22 @@ function snmp_interface_ingest_report(
                 (int)$report['sys_uptime_ticks'],$effectiveAt,$item['counter_discontinuity_ticks'],
                 $item['if_type'],$item['mac_address']
             );
+            $identityChanged=snmp_interface_identity_changed(
+                $prior[$ifIndex]??null,$item['if_type'],$item['mac_address']
+            );
+            $reliability=snmp_interface_reliability_transition(
+                $priorSamples[$ifIndex]??null,$item,(int)$report['sys_uptime_ticks'],
+                $item['counter_discontinuity_ticks'],$identityChanged
+            );
             $upsert->execute([$tenantId,$deviceId,$ifIndex,$report['run_id'],$item['if_name'],$item['if_descr'],
                 $item['if_alias'],$item['if_type'],$item['admin_status'],$item['oper_status'],$item['high_speed_mbps'],
                 $item['mac_address'],$item['in_octets'],$item['out_octets'],$item['counter_discontinuity_ticks'],
                 $report['sys_uptime_ticks'],$effectiveAt,$rate['state'],$rate['in_bps'],$rate['out_bps'],
                 $effectiveAt,$effectiveAt]);
+            snmp_interface_metric_sample_insert(
+                $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt,
+                (int)$report['sys_uptime_ticks'],$item,$rate,$reliability
+            );
         }
         if($seen===[]){
             $missing=tenant_prepare($pdo,"UPDATE network_interfaces SET is_present=0,
@@ -829,11 +853,15 @@ function snmp_interface_prune_runs(PDO $pdo,int $tenantId,string $cutoff,int $li
         ||preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$cutoff)!==1)
         throw new InvalidArgumentException('invalid interface retention request');
     if(!snmp_interface_schema_available($pdo))return 0;
+    $historyGuard=snmp_interface_history_lifecycle_schema_present($pdo)
+        ?"AND NOT EXISTS(SELECT 1 FROM network_interface_metric_samples m
+            WHERE m.tenant_id=r.tenant_id AND m.interface_run_id=r.id)":'';
     $ids=tenant_prepare($pdo,"SELECT r.id FROM network_interface_runs r
         WHERE r.tenant_id=? AND r.run_status IN ('completed','failed','cancelled')
           AND r.finished_at<?
           AND NOT EXISTS(SELECT 1 FROM network_interfaces i
             WHERE i.tenant_id=r.tenant_id AND i.last_interface_run_id=r.id)
+          $historyGuard
           AND EXISTS(SELECT 1 FROM network_interface_runs newer
             WHERE newer.tenant_id=r.tenant_id AND newer.device_id=r.device_id
               AND (newer.scheduled_at>r.scheduled_at
@@ -851,10 +879,14 @@ function snmp_interface_retention_backlog(PDO $pdo,int $tenantId,string $cutoff)
     if($tenantId<=0||preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$cutoff)!==1)
         throw new InvalidArgumentException('invalid interface retention request');
     if(!snmp_interface_schema_available($pdo))return false;
+    $historyGuard=snmp_interface_history_lifecycle_schema_present($pdo)
+        ?"AND NOT EXISTS(SELECT 1 FROM network_interface_metric_samples m
+            WHERE m.tenant_id=r.tenant_id AND m.interface_run_id=r.id)":'';
     $st=tenant_prepare($pdo,"SELECT EXISTS(SELECT 1 FROM network_interface_runs r
         WHERE r.tenant_id=? AND r.run_status IN ('completed','failed','cancelled') AND r.finished_at<?
           AND NOT EXISTS(SELECT 1 FROM network_interfaces i
             WHERE i.tenant_id=r.tenant_id AND i.last_interface_run_id=r.id)
+          $historyGuard
           AND EXISTS(SELECT 1 FROM network_interface_runs newer
             WHERE newer.tenant_id=r.tenant_id AND newer.device_id=r.device_id
               AND (newer.scheduled_at>r.scheduled_at
@@ -865,12 +897,14 @@ function snmp_interface_retention_backlog(PDO $pdo,int $tenantId,string $cutoff)
 /**
  * Tenant/client-scoped latest interface presentation model. No table means a protected update is
  * not installed; partial schema is also unavailable and is never queried.
- * @return array{schema_available:bool,devices:array<int,array<string,mixed>>}
+ * @return array{schema_available:bool,history_schema_available:bool,devices:array<int,array<string,mixed>>}
  */
 function snmp_interface_client_snapshot(PDO $pdo,int $tenantId,int $clientId): array
 {
     if($tenantId<=0||$clientId<=0)throw new InvalidArgumentException('invalid interface snapshot scope');
-    if(!snmp_interface_schema_available($pdo))return['schema_available'=>false,'devices'=>[]];
+    if(!snmp_interface_schema_available($pdo))
+        return['schema_available'=>false,'history_schema_available'=>false,'devices'=>[]];
+    $historyAvailable=snmp_interface_history_schema_available($pdo);
     $runs=tenant_prepare($pdo,"SELECT r.id AS run_id,r.device_id,r.run_status,r.failure_code,r.interface_count,
             r.sys_uptime_ticks,r.observed_at,r.finished_at
         FROM network_interface_runs r
@@ -882,12 +916,14 @@ function snmp_interface_client_snapshot(PDO $pdo,int $tenantId,int $clientId): a
         ORDER BY r.device_id",$tenantId);
     $runs->execute([$tenantId,$tenantId,$clientId]);$devices=[];
     foreach($runs->fetchAll()as$row){$deviceId=(int)$row['device_id'];$devices[$deviceId]=[
+        'device_id'=>$deviceId,'history_schema_available'=>$historyAvailable,
         'run_id'=>(int)$row['run_id'],'run_status'=>(string)$row['run_status'],
         'failure_code'=>(string)$row['failure_code'],'interface_count'=>(int)$row['interface_count'],
         'sys_uptime_ticks'=>$row['sys_uptime_ticks']===null?null:(int)$row['sys_uptime_ticks'],
         'observed_at'=>$row['observed_at'],'finished_at'=>$row['finished_at'],'interfaces'=>[],
     ];}
-    $rows=tenant_prepare($pdo,"SELECT i.device_id,i.if_index,i.if_name,i.if_descr,i.if_alias,i.if_type,
+    $rows=tenant_prepare($pdo,"SELECT i.device_id,i.if_index,i.last_interface_run_id,
+            i.if_name,i.if_descr,i.if_alias,i.if_type,
             i.admin_status,i.oper_status,i.high_speed_mbps,i.mac_address,i.in_octets,i.out_octets,
             i.counter_discontinuity_ticks,i.sys_uptime_ticks,i.counter_observed_at,
             i.rate_state,i.in_bps,i.out_bps,i.is_present,
@@ -896,11 +932,38 @@ function snmp_interface_client_snapshot(PDO $pdo,int $tenantId,int $clientId): a
         WHERE i.tenant_id=? AND d.tenant_id=? AND d.client_id=?
         ORDER BY i.device_id,i.is_present DESC,i.if_index",$tenantId);
     $rows->execute([$tenantId,$tenantId,$clientId]);
+    $metricRows=[];
+    if($historyAvailable){
+        $metrics=tenant_prepare($pdo,"SELECT s.device_id,s.if_index,s.interface_run_id,
+                s.in_discards,s.in_errors,s.out_discards,s.out_errors,s.reliability_state,
+                s.in_discards_per_sec,s.in_errors_per_sec,s.out_discards_per_sec,s.out_errors_per_sec
+            FROM network_interface_metric_samples s
+            JOIN network_interfaces i ON i.tenant_id=s.tenant_id AND i.device_id=s.device_id
+              AND i.if_index=s.if_index AND i.last_interface_run_id=s.interface_run_id
+            JOIN network_devices d ON d.tenant_id=s.tenant_id AND d.id=s.device_id
+            WHERE s.tenant_id=? AND d.tenant_id=? AND d.client_id=?
+            ORDER BY s.device_id,s.if_index",$tenantId);
+        $metrics->execute([$tenantId,$tenantId,$clientId]);
+        foreach($metrics->fetchAll()as$metric){
+            $metricDevice=(int)$metric['device_id'];$metricIndex=(int)$metric['if_index'];
+            $metricRows[$metricDevice][$metricIndex]=$metric;
+        }
+    }
     foreach($rows->fetchAll()as$row){$deviceId=(int)$row['device_id'];if(!isset($devices[$deviceId]))continue;
-        foreach(['device_id','if_index','if_type','sys_uptime_ticks','is_present']as$key)$row[$key]=(int)$row[$key];
+        foreach(['device_id','if_index','last_interface_run_id','if_type','sys_uptime_ticks','is_present']as$key)
+            $row[$key]=(int)$row[$key];
         $row['high_speed_mbps']=$row['high_speed_mbps']===null?null:(int)$row['high_speed_mbps'];
         $row['counter_discontinuity_ticks']=$row['counter_discontinuity_ticks']===null
             ?null:(int)$row['counter_discontinuity_ticks'];
+        $metric=$metricRows[$deviceId][$row['if_index']]??null;
+        $metricCurrent=is_array($metric)&&$row['is_present']===1
+            &&$devices[$deviceId]['run_status']==='completed'
+            &&$devices[$deviceId]['run_id']===(int)$metric['interface_run_id'];
+        foreach(['in_discards','in_errors','out_discards','out_errors']as$key)
+            $row[$key]=$metricCurrent&&$metric[$key]!==null?(int)$metric[$key]:null;
+        $row['reliability_state']=$metricCurrent?(string)$metric['reliability_state']:'unavailable';
+        foreach(['in_discards_per_sec','in_errors_per_sec','out_discards_per_sec','out_errors_per_sec']as$key)
+            $row[$key]=$metricCurrent?$metric[$key]:null;
         $devices[$deviceId]['interfaces'][]=$row;}
-    return['schema_available'=>true,'devices'=>$devices];
+    return['schema_available'=>true,'history_schema_available'=>$historyAvailable,'devices'=>$devices];
 }

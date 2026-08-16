@@ -737,6 +737,110 @@
   }
 })();
 
+/* Exact-interface SNMP history. Data stays tenant/client/device/interface scoped server-side;
+   this presentation layer only draws returned rate points and never combines ports. */
+(function () {
+  var triggers = document.querySelectorAll('[data-snmp-interface-history]');
+  if (!triggers.length) return;
+  var ns = 'http://www.w3.org/2000/svg';
+  var chartKeys = {
+    traffic: ['in_bps', 'out_bps'],
+    reliability: ['in_errors_per_sec', 'out_errors_per_sec', 'in_discards_per_sec', 'out_discards_per_sec']
+  };
+
+  function svgNode(name, attrs) {
+    var node = document.createElementNS(ns, name);
+    Object.keys(attrs || {}).forEach(function (key) { node.setAttribute(key, String(attrs[key])); });
+    return node;
+  }
+
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  function draw(svg, payload, kind) {
+    clear(svg); svg.setAttribute('viewBox', '0 0 720 220');
+    var keys = chartKeys[kind], all = [], series = payload.series || {};
+    keys.forEach(function (key) {
+      var points = Array.isArray(series[key]) ? series[key] : [];
+      points.forEach(function (point) {
+        var stamp = String(point.at || '').replace(' ', 'T') + 'Z';
+        var at = Date.parse(stamp), value = Number(point.value);
+        if (isFinite(at) && isFinite(value) && value >= 0) all.push({ key: key, at: at, value: value });
+      });
+    });
+    if (!all.length) {
+      var empty = svgNode('text', { x: 360, y: 112, 'text-anchor': 'middle', class: 'network-interface-chart-empty' });
+      empty.textContent = 'No current-rate samples in this range'; svg.appendChild(empty); return 0;
+    }
+    var minAt = Math.min.apply(null, all.map(function (p) { return p.at; }));
+    var maxAt = Math.max.apply(null, all.map(function (p) { return p.at; }));
+    var maxValue = Math.max.apply(null, all.map(function (p) { return p.value; }));
+    if (maxAt === minAt) maxAt = minAt + 1;
+    if (maxValue <= 0) maxValue = 1;
+    svg.appendChild(svgNode('line', { x1: 48, y1: 190, x2: 706, y2: 190, class: 'network-interface-chart-axis' }));
+    svg.appendChild(svgNode('line', { x1: 48, y1: 18, x2: 48, y2: 190, class: 'network-interface-chart-axis' }));
+    var maxLabel = svgNode('text', { x: 44, y: 20, 'text-anchor': 'end', class: 'network-interface-chart-label' });
+    maxLabel.textContent = maxValue.toLocaleString(undefined, { maximumFractionDigits: 2 }); svg.appendChild(maxLabel);
+    keys.forEach(function (key) {
+      var points = all.filter(function (p) { return p.key === key; }).sort(function (a, b) { return a.at - b.at; });
+      if (!points.length) return;
+      var coords = points.map(function (point) {
+        var x = 48 + ((point.at - minAt) / (maxAt - minAt)) * 658;
+        var y = 190 - (point.value / maxValue) * 162;
+        return x.toFixed(2) + ',' + y.toFixed(2);
+      }).join(' ');
+      svg.appendChild(svgNode('polyline', { points: coords, class: 'network-interface-chart-line is-' + key.replace(/_/g, '-') }));
+    });
+    return all.length;
+  }
+
+  function setRange(panel, range) {
+    var buttons = panel.querySelectorAll('[data-history-range]');
+    for (var i = 0; i < buttons.length; i++) {
+      var active = buttons[i].getAttribute('data-history-range') === range;
+      buttons[i].classList.toggle('is-on', active);
+      buttons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  function load(panel, range) {
+    var state = panel._snmpHistory;
+    if (!state) return;
+    state.sequence = (state.sequence || 0) + 1;
+    var sequence = state.sequence, status = panel.querySelector('[data-history-status]');
+    setRange(panel, range); state.range = range; status.textContent = 'Loading saved interface history…';
+    var query = new URLSearchParams({ client_id: state.clientId, device_id: state.deviceId, if_index: state.ifIndex, range: range });
+    fetch('snmp_interface_history_data.php?' + query.toString(), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+      .then(function (response) { if (!response.ok) throw new Error('request failed'); return response.json(); })
+      .then(function (payload) {
+        if (sequence !== state.sequence || !payload || payload.ok !== true) return;
+        var traffic = draw(panel.querySelector('[data-history-chart="traffic"]'), payload, 'traffic');
+        var reliability = draw(panel.querySelector('[data-history-chart="reliability"]'), payload, 'reliability');
+        var tier = payload.source === 'raw' ? 'raw samples' : String(payload.bucket_kind || 'saved') + ' averages';
+        status.textContent = (traffic + reliability) + ' rate points shown from ' + tier + '. Reset, unavailable, and learning samples are intentionally omitted.';
+      })
+      .catch(function () { if (sequence === state.sequence) status.textContent = 'Interface history could not be loaded.'; });
+  }
+
+  for (var i = 0; i < triggers.length; i++) triggers[i].addEventListener('click', function () {
+    var panel = document.getElementById(this.getAttribute('data-panel-id'));
+    if (!panel) return;
+    panel.hidden = false;
+    panel._snmpHistory = {
+      clientId: this.getAttribute('data-client-id'), deviceId: this.getAttribute('data-device-id'),
+      ifIndex: this.getAttribute('data-if-index'), name: this.getAttribute('data-interface-name'), sequence: 0
+    };
+    var title = panel.querySelector('[data-history-title]');
+    if (title) title.textContent = panel._snmpHistory.name + ' history';
+    load(panel, '24h'); panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  var panels = document.querySelectorAll('.network-interface-history-panel');
+  for (var p = 0; p < panels.length; p++) panels[p].addEventListener('click', function (event) {
+    var button = event.target && event.target.closest ? event.target.closest('[data-history-range]') : null;
+    if (button && this.contains(button)) load(this, button.getAttribute('data-history-range'));
+  });
+})();
+
 /* 8 West IT 365 app drawer — open/close for the Office-style waffle in the topbar.
    Ported from 8 West ID's dropdown behaviour: click toggles, an outside click or Escape closes,
    and aria-expanded always tracks the panel so screen readers are never told the wrong state.
