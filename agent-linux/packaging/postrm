@@ -1,0 +1,70 @@
+#!/bin/sh
+set -eu
+
+if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+
+if [ "${1:-}" = remove ] || [ "${1:-}" = purge ]; then
+  if [ "${1:-}" = purge ]; then
+    systemctl stop milepost-agent.service >/dev/null 2>&1 || true
+    systemctl is-active --quiet milepost-agent.service && { echo "milepost-agent did not stop" >&2; exit 1; }
+  fi
+
+  for SAFE_DIR in /run/milepost-agent /var/lib/milepost-agent /etc/milepost-agent; do
+    [ ! -L "$SAFE_DIR" ] || { echo "unsafe managed directory: $SAFE_DIR" >&2; exit 1; }
+  done
+
+  CONFIG_GID=
+  if [ -d /etc/milepost-agent ]; then
+    CONFIG_DIR_STAT=$(stat -c '%u %g %a' -- /etc/milepost-agent)
+    IFS=' ' read -r CONFIG_DIR_UID CONFIG_GID CONFIG_DIR_MODE <<EOF
+$CONFIG_DIR_STAT
+EOF
+    [ "$CONFIG_DIR_UID" = 0 ] && [ "$CONFIG_GID" -gt 0 ] && [ "$CONFIG_DIR_MODE" = 750 ] \
+      || { echo "unsafe Milepost config directory ownership or mode" >&2; exit 1; }
+    UNSAFE_CONFIG_TEMP=$(find /etc/milepost-agent -mindepth 1 -maxdepth 1 -name '.config.*' \
+      ! \( -type f -links 1 -uid 0 \( \( -gid 0 -perm 0600 \) -o \( -gid "$CONFIG_GID" -perm 0640 \) \) \) \
+      -print -quit)
+    [ -z "$UNSAFE_CONFIG_TEMP" ] || { echo "unsafe stale config temporary file" >&2; exit 1; }
+    find /etc/milepost-agent -mindepth 1 -maxdepth 1 -name '.config.*' -type f -links 1 -uid 0 \
+      \( \( -gid 0 -perm 0600 \) -o \( -gid "$CONFIG_GID" -perm 0640 \) \) -delete
+  fi
+
+  STATE_UID=
+  STATE_GID=
+  if [ -d /var/lib/milepost-agent ]; then
+    STATE_DIR_STAT=$(stat -c '%u %g %a' -- /var/lib/milepost-agent)
+    IFS=' ' read -r STATE_UID STATE_GID STATE_DIR_MODE <<EOF
+$STATE_DIR_STAT
+EOF
+    [ "$STATE_UID" -gt 0 ] && [ "$STATE_GID" -gt 0 ] && [ "$STATE_DIR_MODE" = 700 ] \
+      || { echo "unsafe Milepost state directory ownership or mode" >&2; exit 1; }
+    if [ -n "$CONFIG_GID" ]; then
+      [ "$STATE_GID" = "$CONFIG_GID" ] || { echo "Milepost config/state group mismatch" >&2; exit 1; }
+    fi
+    UNSAFE_STATE_TEMP=$(find /var/lib/milepost-agent -mindepth 1 -maxdepth 1 -name '.milepost-state-*' \
+      ! \( -type f -links 1 -uid "$STATE_UID" -gid "$STATE_GID" -perm 0600 \) -print -quit)
+    [ -z "$UNSAFE_STATE_TEMP" ] || { echo "unsafe stale state temporary file" >&2; exit 1; }
+    find /var/lib/milepost-agent -mindepth 1 -maxdepth 1 -name '.milepost-state-*' -type f -links 1 \
+      -uid "$STATE_UID" -gid "$STATE_GID" -perm 0600 -delete
+  fi
+
+  if [ "${1:-}" = purge ]; then
+    if [ -e /etc/milepost-agent/config.json ] || [ -L /etc/milepost-agent/config.json ]; then
+      [ -n "$CONFIG_GID" ] && [ -f /etc/milepost-agent/config.json ] && [ ! -L /etc/milepost-agent/config.json ] \
+        || { echo "unsafe Milepost config path" >&2; exit 1; }
+      [ "$(stat -c '%u %g %a %h' -- /etc/milepost-agent/config.json)" = "0 $CONFIG_GID 640 1" ] \
+        || { echo "unsafe Milepost config ownership or mode" >&2; exit 1; }
+    fi
+    if [ -e /var/lib/milepost-agent/state.json ] || [ -L /var/lib/milepost-agent/state.json ]; then
+      [ -n "$STATE_UID" ] && [ -f /var/lib/milepost-agent/state.json ] && [ ! -L /var/lib/milepost-agent/state.json ] \
+        || { echo "unsafe Milepost state path" >&2; exit 1; }
+      [ "$(stat -c '%u %g %a %h' -- /var/lib/milepost-agent/state.json)" = "$STATE_UID $STATE_GID 600 1" ] \
+        || { echo "unsafe Milepost state ownership or mode" >&2; exit 1; }
+    fi
+    rm -f -- /run/milepost-agent/agent.lock /var/lib/milepost-agent/state.json \
+      /var/lib/dpkg/milepost-agent.restart-after-upgrade /etc/milepost-agent/config.json
+    rmdir -- /run/milepost-agent /var/lib/milepost-agent /etc/milepost-agent 2>/dev/null || true
+  else
+    rm -f -- /var/lib/dpkg/milepost-agent.restart-after-upgrade
+  fi
+fi

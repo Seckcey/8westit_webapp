@@ -113,8 +113,8 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
 test('macOS keeps Remote In while Linux/unknown lose it and every non-Windows job surface', () => {
   assert.match(AGENT, /\$agentPlatform = mp_agent_platform\(\$agent\);/);
   assert.match(AGENT, /if \(\$isRestrictedPlatform\) \$WS_TAB_ALLOW = \['overview', 'timeline'\];/);
-  assert.match(AGENT, /if \(\$isRestrictedPlatform && !in_array\(\$action, \['update_agent', 'archive'\], true\)\)/,
-    'restricted POSTs must retain only metadata and archive');
+  assert.match(AGENT, /if \(\$isRestrictedPlatform && !in_array\(\$action, \['update_agent', 'reset_token', 'archive'\], true\)\)/,
+    'restricted POSTs retain only metadata, credential reset, and archive');
   assert.match(AGENT, /\$canWake = mp_agent_job_decision\(\$agent, 'wol_send'\)\['ok'\];/,
     'Wake presentation must use the same job contract');
   assert.match(AGENT, /if \(\$hasRemoteSurface && \$online && \$agent\['rustdesk_id'\]\)/,
@@ -124,8 +124,10 @@ test('macOS keeps Remote In while Linux/unknown lose it and every non-Windows jo
   assert.match(AGENT, /\$isWindows \? \$patch : null/);
   assert.match(AGENT, /\$isWindows \? array_map\('mp_event_from_job', \$jobRows\) : \[\]/,
     'restricted summaries must not link to hidden Software or Console tabs');
-  assert.match(AGENT, /<\?php if \(\$isWindows\): \?>[\s\S]*?<summary>Reset agent token<\/summary>/,
-    'token reset must not render where the POST boundary refuses it');
+  assert.match(AGENT, /<summary>Reset agent token<\/summary>/,
+    'credential reset remains available for every enrolled platform');
+  assert.doesNotMatch(AGENT, /<\?php if \(\$isWindows\): \?>\s*<details>\s*<summary>Reset agent token<\/summary>/,
+    'credential reset must not silently regress to a Windows-only presentation');
 
   assert.ok(WORKSPACE.includes("$windowsSurface = !empty($ctx['windowsSurface']);"));
   assert.doesNotMatch(WORKSPACE, /\$isMac|\['isMac'\]/,

@@ -58,6 +58,7 @@ surface to either platform.
 |-------------------------|----------------------------------------|---------------|-------------|
 | `heartbeat_presence`    | Heartbeat + presence                   | windows, macos, linux | — (base) |
 | `inventory`             | Hardware/software inventory            | windows, macos, linux | —        |
+| `linux_host_health`     | Linux host health inventory            | linux         | 0.1.0       |
 | `powershell_jobs`       | Job polling + PowerShell execution     | windows       | —           |
 | `metrics_stream`        | Metric series streaming                | windows       | —           |
 | `rustdesk_remote_in`    | Remote-in (RustDesk)                   | windows       | 1.6.0       |
@@ -69,9 +70,10 @@ surface to either platform.
 | `realtime_ws`           | Real-time channel                      | windows       | —           |
 | `sensor_script_signals` | Script-signal sensor (Phase 6.1, planned) | windows, macos | —      |
 
-`min_version` is recorded **only where the codebase already documents it** (`rustdesk_remote_in` ←
-`rustdesk_agent_min_version()` = 1.6.0; `lan_scan` ← heartbeat.php's "1.7.0+ agents" comment). Every
-other row honestly records no minimum rather than inventing one.
+`min_version` is recorded **only where the codebase documents it**. For example,
+`rustdesk_remote_in` follows `rustdesk_agent_min_version()` = 1.6.0, `lan_scan` follows the heartbeat
+1.7.0 contract, and `linux_host_health` starts with the first L1 binary at 0.1.0. A row with no documented
+floor honestly records no minimum rather than inventing one.
 
 Advertised sets:
 
@@ -82,6 +84,9 @@ Advertised sets:
   `rustdesk_remote_in` row is Windows-platform-scoped because its `min_version` is a **Windows-agent**
   version number (`rustdesk_agent_min_version()`); a Mac row joins when a Mac minimum is documented
   in code.
+- **Linux agent 0.1.0 implementation candidate:** `heartbeat_presence`, `inventory`, and
+  `linux_host_health`. It has no job or Remote In capability. Its package delivery remains default off
+  until the independent artifact and real-host gates in `LINUX_AGENT_L1.md` pass.
 
 ## Files
 
@@ -95,6 +100,7 @@ Advertised sets:
   honesty + read-only, migration presence, both agents advertise, registry/planned-row pins).
 - `agent/EightWestAgent/Worker.cs` + `agent/EightWestAgent.Tests/Program.cs` — advertise + assertions.
 - `agent-mac/portal.go` + `agent-mac/agent_test.go` — advertise + tests.
+- `agent-linux/portal.go` + tests — the default-off Linux 0.1.0 candidate's exact advertised set.
 
 ## Remaining (founder-gated) rollout step
 

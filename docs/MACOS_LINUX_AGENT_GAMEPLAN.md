@@ -1,9 +1,11 @@
 # macOS and Linux agent game plan
 
-**Status (2026-08-14): planning and safety foundation only.** This document supersedes the forward-looking
-parts of `PHASE_7_MAC_COVERAGE_PLAN.md`. It does not authorize an agent rollout, a database migration, a
-production deployment, or activation of a new capability. Each implementation slice needs its own branch,
-tests, dogfood evidence, and approval gate.
+**Status (2026-08-16): safety foundation merged; Mac M1 and Linux L1 remain default-off implementation
+candidates, not releases.** This document supersedes the forward-looking parts of
+`PHASE_7_MAC_COVERAGE_PLAN.md`. It does not authorize an agent rollout, a database migration, a production
+deployment, or activation of a new capability. Each implementation slice needs its own branch, tests,
+dogfood evidence, and approval gate. Linux L1's exact implementation/release contract is in
+[`LINUX_AGENT_L1.md`](LINUX_AGENT_L1.md).
 
 The current managed-Mac and remote-transport decision is recorded in
 [`MACOS_JAMF_REMOTE_ACCESS_DECISION.md`](MACOS_JAMF_REMOTE_ACCESS_DECISION.md). It selects Jamf Pro for a
@@ -38,7 +40,8 @@ The recommended order is:
 - The technician-side link opens `rustdesk://<device-id>`, but the portal cannot prove that the local
   technician client has the correct 8 West relay and public key. The older Mac plan records that as the last
   observed dogfood blocker; it must be re-tested rather than assumed current.
-- The Mac agent has no job runner, patching, metrics stream, or self-update. No Linux agent exists.
+- The Mac agent has no job runner, patching, metrics stream, or self-update. A Linux L1 implementation
+  candidate now exists in its isolated branch, but no Linux artifact or public delivery route is released.
 - The database has `os_name`, not a protected canonical platform field. This first safety slice therefore
   derives a closed `windows | macos | linux | unknown` value conservatively and quarantines `unknown`.
 
@@ -166,13 +169,16 @@ LTS releases, while Debian 13 is current stable and Debian 12 is oldstable. See 
 - Reuse the existing enrollment/heartbeat/inventory API and advertise only implemented capabilities.
 - Report `/etc/os-release`, kernel, architecture, uptime, logged-in sessions, CPU, memory, mounts, disks,
   network interfaces, package inventory, service state, and reboot-required/update counts.
-- Produce versioned `.deb` packages, signed apt-repository metadata, a hardened systemd unit, root-only
-  state, log rotation/journald guidance, and uninstall/purge semantics.
+- Produce versioned `.deb` packages, signed apt-repository metadata, a hardened non-root systemd unit,
+  service-owned `0600` bearer state, root-owned/group-readable configuration, journald guidance, and
+  explicit identity-preserving uninstall versus operator-authorized purge semantics.
 - Add CPU/memory/disk time series only after the portal registry deliberately permits a Linux telemetry
   capability; do not inherit today's Windows-only `metrics_stream` advertisement by renaming the OS.
 
 Acceptance: clean install, upgrade, reboot, network loss, token reset/re-enrollment, and uninstall pass on
-every primary OS/architecture; inventory renders without Windows labels; zero jobs are claimable.
+every primary OS/architecture; inventory renders without Windows labels; zero jobs are claimable. Code and
+portal tests are only the integration gate; signed package evidence and real `amd64`/`arm64` canaries remain
+separate release gates.
 
 #### L2 — Governed operations
 
@@ -216,7 +222,7 @@ working directory, branch, index, or uncommitted changes. The active SNMP branch
 must be merged through their own PRs; future agent work rebases or merges the resulting `main` only after
 those PRs settle and the overlap tests stay green.
 
-## Decision gates before implementation
+## Remaining decision and release gates
 
 1. Pick the supported macOS versions and obtain/confirm the 8 West Apple Developer ID signing identity.
 2. Run the no-customer-data Jamf Pro/MSP and remote-transport pilot defined in
@@ -224,5 +230,5 @@ those PRs settle and the overlap tests stay green.
    dependency until its commercial, tenant-isolation, consent, locked-Mac, and support-session gates pass.
 3. Inventory the first Linux pilot systems to confirm distro, version, architecture, desktop/headless use,
    and whether remote desktop is actually required.
-4. Approve M1 and L1 as separate implementation PRs. Keep Mac jobs and Linux jobs out until their telemetry
-   and lifecycle foundations are acceptance-proven.
+4. Review M1 and L1 as separate PRs. Keep Mac jobs and Linux jobs out until their telemetry and lifecycle
+   foundations are acceptance-proven on real endpoints.

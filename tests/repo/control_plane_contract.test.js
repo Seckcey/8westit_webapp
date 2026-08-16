@@ -141,6 +141,9 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
         // Slice 7.1b (reviewed): macOS one-liner — share token + install ticket, behind the
         // DEFAULT-OFF mac_agent.enabled switch; pinned by tests/repo/mac_install.test.js.
         'mac-install.php',
+        // Linux L1 (reviewed): default-off, signed-share-token entry; package/key downloads use a
+        // short-lived install ticket and the package is architecture/hash/metadata pinned.
+        'linux-install.php',
         // PR 2 (reviewed): LAN push-deploy MSI delivery — short-lived install ticket only
         // (id_* HMAC), template re-verified against the release pin before patching, behind the
         // DEFAULT-OFF lan_deploy.enabled switch; raw key never logged/echoed.

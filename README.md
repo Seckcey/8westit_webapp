@@ -22,6 +22,8 @@ computers and remote into them for support. *Every endpoint, every mile.* Closed
 |-----------|----------|---------|
 | **`portal/`** | AWS EC2 (Ubuntu 24.04, Apache, PHP 8.3.x + MySQL 8.0.46; HostGator/cPanel historical) | Dashboard: online/offline, inventory, run commands, launch remote sessions |
 | **`agent/`** | Client PCs (.NET 4.8 Windows Service, MSI) | Checks in, reports inventory, runs your commands, manages RustDesk |
+| **`agent-mac/`** | Managed Macs (Go LaunchDaemon candidate) | Presence/inventory plus default-off Remote In readiness work; no Mac jobs |
+| **`agent-linux/`** | Debian/Ubuntu hosts (Go systemd candidate) | Default-off L1 presence, inventory, and read-only host health; no jobs or remote access |
 | **`relay/`** | A small Linux VPS | Relays the actual remote-desktop sessions (the one thing HostGator can't host) |
 | **`realtime/`** | The same Linux VPS | *(optional)* Real-time backend — live presence/metrics + instant commands over WebSocket |
 
@@ -222,6 +224,8 @@ web_app/
 │  ├─ EightWestAgent/   C# source
 │  ├─ installer/        Product.wxs
 │  └─ build-agent.ps1
+├─ agent-mac/      Go macOS agent candidate (release-gated; see docs/MACOS_LINUX_AGENT_GAMEPLAN.md)
+├─ agent-linux/    Go Linux L1 candidate (default off; see docs/LINUX_AGENT_L1.md)
 ├─ relay/          RustDesk self-host (docker-compose + guide)
 └─ realtime/       (optional) real-time backend — live presence/metrics + instant commands
    ├─ PHASE1-SPEC.md   full contract

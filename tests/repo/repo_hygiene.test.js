@@ -27,6 +27,7 @@ const { REPO_ROOT, changedFiles } = require('./_helpers');
  * ------------------------------------------------------------------------ */
 const PROHIBITED_EXT = new Set([
   '.msi', '.exe', '.dll', '.cab',          // installers / binaries
+  '.deb', '.rpm', '.pkg', '.dmg',           // Linux/macOS packages and disk images
   '.pfx', '.p12', '.snk', '.key', '.pem',  // signing + private key material
   '.zip', '.7z', '.tar', '.gz',            // archives (deploy bundles)
   '.sql.gz', '.dump', '.bak',              // database dumps / backups
@@ -38,6 +39,9 @@ const PROHIBITED_NAMES = [
   /(^|\/)\.env$/,                // env files
   /(^|\/)\.env\.[^/]*$/,         // .env.local etc (.env.sample is explicitly allowed below)
   /(^|\/)state\.json$/,          // agent state — holds the bearer token + RustDesk password
+  /(^|\/)agent-(?:mac|linux)\/dist\//, // generated agent build/package output
+  /(^|\/)agent-(?:mac|linux)\/milepost-agent(?:-|$)/, // extensionless Go binaries
+  /(^|\/)portal\/installers\/(?:mac|linux)\/milepost-agent-/, // out-of-band release artifacts
 ];
 
 const NAME_ALLOWLIST = [
@@ -177,6 +181,16 @@ function isText(rel) {
   return TEXT_EXT.has(ext) || !ext;
 }
 
+function prohibitedArtifactReasons(rel) {
+  if (NAME_ALLOWLIST.some((re) => re.test(rel))) return [];
+  const lower = rel.toLowerCase();
+  const ext = path.extname(lower);
+  const reasons = [];
+  if (PROHIBITED_EXT.has(ext)) reasons.push(`prohibited extension ${ext}`);
+  if (PROHIBITED_NAMES.some((re) => re.test(rel))) reasons.push('prohibited filename');
+  return reasons;
+}
+
 test('no prohibited artifact (installer, binary, key material, dump, .env, config.php) is added on this branch', (t) => {
   const changed = changedFiles();
   if (changed === null) {
@@ -186,16 +200,37 @@ test('no prohibited artifact (installer, binary, key material, dump, .env, confi
 
   const violations = [];
   for (const rel of changed) {
-    if (NAME_ALLOWLIST.some((re) => re.test(rel))) continue;
-
-    const lower = rel.toLowerCase();
-    const ext = path.extname(lower);
-
-    if (PROHIBITED_EXT.has(ext)) violations.push(`${rel}  (prohibited extension ${ext})`);
-    if (PROHIBITED_NAMES.some((re) => re.test(rel))) violations.push(`${rel}  (prohibited filename)`);
+    for (const reason of prohibitedArtifactReasons(rel)) violations.push(`${rel}  (${reason})`);
   }
 
   assert.deepEqual(violations, [], `Prohibited artifact(s) in the change set:\n  ${violations.join('\n  ')}`);
+});
+
+test('the artifact guard catches current Windows, macOS, and Linux release shapes (guard self-test)', () => {
+  const mustReject = [
+    'portal/installers/agent-template-full.msi',
+    'portal/installers/linux/milepost-agent-amd64.deb',
+    'portal/installers/mac/milepost-agent-arm64',
+    'agent-linux/dist/milepost-agent-linux-amd64',
+    'agent-mac/dist/milepost-agent-macos-arm64',
+    'agent-mac/milepost-agent',
+    'release/Milepost.pkg',
+    'release/Milepost.dmg',
+  ];
+  assert.deepEqual(
+    mustReject.filter((rel) => prohibitedArtifactReasons(rel).length === 0),
+    [],
+    'A forced git add must not bypass package/binary hygiene for any supported platform'
+  );
+
+  for (const rel of [
+    'agent-linux/scripts/package-deb.sh',
+    'agent-linux/README.md',
+    'agent-mac/README.md',
+    'portal/installers/README.txt',
+  ]) {
+    assert.deepEqual(prohibitedArtifactReasons(rel), [], `source/documentation must remain allowed: ${rel}`);
+  }
 });
 
 test('no secret-shaped literal is introduced in the files changed on this branch', (t) => {

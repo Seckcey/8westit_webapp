@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+MARKER=/var/lib/dpkg/milepost-agent.restart-after-upgrade
+WAS_ACTIVE=0
+if systemctl is-active --quiet milepost-agent.service; then
+  WAS_ACTIVE=1
+  systemctl stop milepost-agent.service
+fi
+systemctl is-active --quiet milepost-agent.service && { echo "milepost-agent did not stop" >&2; exit 1; }
+
+if [ "${1:-}" = upgrade ] && [ "$WAS_ACTIVE" -eq 1 ]; then
+  [ -d /var/lib/dpkg ] && [ ! -L /var/lib/dpkg ] || { echo "unsafe dpkg state directory" >&2; exit 1; }
+  [ ! -L "$MARKER" ] || { echo "unsafe upgrade marker" >&2; exit 1; }
+  rm -f -- "$MARKER"
+  umask 077
+  : > "$MARKER"
+  chown root:root "$MARKER"
+  chmod 0600 "$MARKER"
+fi
+
+if [ "${1:-}" = remove ]; then
+  systemctl disable milepost-agent.service >/dev/null 2>&1 || true
+fi

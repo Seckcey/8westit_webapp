@@ -66,9 +66,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
 
-    // Non-Windows agents: allow metadata edits + archive only. Everything else queues or configures
-    // the Windows execution surface and is refused regardless of what the browser submitted.
-    if ($isRestrictedPlatform && !in_array($action, ['update_agent', 'archive'], true)) {
+    // Non-Windows agents: metadata, credential rotation/revocation, and archive are platform-neutral. Every
+    // execution/update action remains refused regardless of what the browser submitted.
+    if ($isRestrictedPlatform && !in_array($action, ['update_agent', 'reset_token', 'archive'], true)) {
         $_SESSION['mp_flash'] = ['err', "Not available for $platformLabel devices — this agent reports presence and inventory only."];
         header('Location: agent.php?id=' . $id);
         exit;
@@ -344,7 +344,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $reset->execute([hash('sha256', random_bytes(32)), $id, tenant_require()]);
             if ($reset->rowCount() === 1) {
                 audit((int)$user['id'], $id, 'token_reset', '');
-                $_SESSION['mp_flash'] = ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];
+                $_SESSION['mp_flash'] = $agentPlatform === 'linux'
+                    ? ['ok', 'Token revoked. This Linux agent will stop on its next request and requires explicit local re-enrollment.']
+                    : ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];
             } else {
                 $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; its token was not changed.'];
             }
@@ -1077,35 +1079,38 @@ $render_recent = function () use ($id, $jobRows): void {
 <?php
 };
 
-$render_inventory = function () use ($invRow, $inventory): void {
+$render_inventory = function () use ($invRow, $inventory, $agentPlatform): void {
 ?>
 <section class="card">
   <h3>Inventory <?php if ($invRow): ?><small class="muted">updated <?= e(time_ago($invRow['updated_at'])) ?></small><?php endif; ?></h3>
   <?php if (!$inventory): ?>
     <p class="muted">No inventory reported yet.</p>
   <?php else: ?>
-    <?php require_once __DIR__ . '/../lib/inventory_view.php'; render_inventory($inventory); ?>
+    <?php require_once __DIR__ . '/../lib/inventory_view.php'; render_inventory($inventory, $agentPlatform); ?>
   <?php endif; ?>
 </section>
 <?php
 };
 
-$render_archive = function () use ($csrf, $isAdmin, $isWindows): void {
+$render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
   // Danger zone (archive + token reset) is admin-only — enforced server-side in the POST
   // dispatch above; this just keeps the UI honest for techs.
   if (!$isAdmin) return;
 ?>
-<?php if ($isWindows): ?>
 <details class="card danger mp-adv mp-adv-danger">
   <summary>Reset agent token</summary>
-  <p class="muted small">Revokes this computer's bearer token — use after a suspected compromise. The agent re-enrolls itself on its next check-in using the enrollment key stored on the device; no reinstall needed.</p>
-  <form method="post" onsubmit="return confirm('Reset the token for this computer? It briefly drops off the dashboard and re-enrolls on its next check-in.');">
+  <?php if ($agentPlatform === 'linux'): ?>
+    <p class="muted small">Revokes this Linux agent's bearer token. On its next request the agent persists a local stop and does not reuse its enrollment key automatically. A local identity replacement or purge/reinstall is required to enroll again.</p>
+    <form method="post" onsubmit="return confirm('Revoke this Linux agent token? The agent will stop and require explicit local re-enrollment.');">
+  <?php else: ?>
+    <p class="muted small">Revokes this computer's bearer token — use after a suspected compromise. The agent re-enrolls itself on its next check-in using the enrollment key stored on the device; no reinstall needed.</p>
+    <form method="post" onsubmit="return confirm('Reset the token for this computer? It briefly drops off the dashboard and re-enrolls on its next check-in.');">
+  <?php endif; ?>
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="reset_token">
     <button class="btn-sm btn-danger">Reset agent token</button>
   </form>
 </details>
-<?php endif; ?>
 <details class="card danger mp-adv mp-adv-danger">
   <summary>Remove this computer from the dashboard</summary>
   <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>

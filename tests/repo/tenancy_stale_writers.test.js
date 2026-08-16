@@ -16,11 +16,13 @@ test('heartbeat serializes every state write with reclaim and rechecks endpoint 
     heartbeat.indexOf("$stmt = db()->prepare('SELECT COUNT(*) FROM jobs")
   );
   const activeLock = gate.indexOf('mp_active_tenant_write(');
-  const agentLock = gate.indexOf('AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const agentLock = gate.indexOf('AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? FOR UPDATE');
+  const tokenBind = gate.indexOf("(string)$agent['auth_token_hash']", agentLock);
   const primary = gate.indexOf('rustdesk_status_json');
   const fallback = gate.lastIndexOf('rustdesk_pass = CASE');
-  assert.ok(activeLock >= 0 && agentLock > activeLock && primary > agentLock && fallback > primary,
-    'heartbeat must lock active tenant, then current endpoint ownership, before either update shape');
+  assert.ok(activeLock >= 0 && agentLock > activeLock && tokenBind > agentLock
+    && primary > tokenBind && fallback > primary,
+  'heartbeat must lock active tenant, then current endpoint ownership and authenticated token, before either update shape');
   assert.equal((gate.match(/WHERE id = \? AND tenant_id = \? AND is_archived = 0/g) || []).length, 3,
     'the ownership lock plus primary and fallback updates must all pin tenant and archive state');
   assert.match(gate, /isolation_record_event\(\s*\$transactionPdo,/,

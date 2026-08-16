@@ -1,0 +1,128 @@
+#!/bin/sh
+set -eu
+set -f
+
+SERVICE=milepost-agent
+SERVICE_GROUP=milepost-agent
+MANUAL_UNIT=/etc/systemd/system/milepost-agent.service
+PACKAGE_BINARY=/usr/lib/milepost-agent/milepost-agent
+
+if [ -e "$MANUAL_UNIT" ] || [ -L "$MANUAL_UNIT" ]; then
+  echo "manual Milepost unit detected; run the manual uninstaller before installing the Debian package" >&2
+  exit 1
+fi
+if [ "${1:-}" = install ] && { [ -e "$PACKAGE_BINARY" ] || [ -L "$PACKAGE_BINARY" ]; }; then
+  echo "pre-existing Milepost binary detected on fresh package install; remove the manual installation first" >&2
+  exit 1
+fi
+
+for REQUIRED_COMMAND in getent groupadd useradd id awk; do
+  command -v "$REQUIRED_COMMAND" >/dev/null 2>&1 \
+    || { echo "$REQUIRED_COMMAND is required to validate the milepost-agent service identity" >&2; exit 1; }
+done
+
+SYS_UID_MAX=$(awk '$1 == "SYS_UID_MAX" { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)
+SYS_GID_MAX=$(awk '$1 == "SYS_GID_MAX" { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)
+case "$SYS_UID_MAX" in ''|*[!0-9]*) SYS_UID_MAX=999 ;; esac
+case "$SYS_GID_MAX" in ''|*[!0-9]*) SYS_GID_MAX=999 ;; esac
+
+if GROUP_ENTRY=$(getent group "$SERVICE_GROUP" 2>/dev/null); then
+  IFS=: read -r FOUND_GROUP _ FOUND_GID FOUND_MEMBERS <<EOF
+$GROUP_ENTRY
+EOF
+  case "$FOUND_GID" in ''|*[!0-9]*) echo "existing milepost-agent group has invalid GID" >&2; exit 1 ;; esac
+  [ "$FOUND_GROUP" = "$SERVICE_GROUP" ] && [ "$FOUND_GID" -gt 0 ] && [ "$FOUND_GID" -le "$SYS_GID_MAX" ] \
+    || { echo "existing milepost-agent group is not a dedicated system group" >&2; exit 1; }
+  [ -z "$FOUND_MEMBERS" ] || { echo "milepost-agent group must not list supplementary members" >&2; exit 1; }
+else
+  groupadd --system "$SERVICE_GROUP"
+fi
+
+if ACCOUNT_ENTRY=$(getent passwd "$SERVICE" 2>/dev/null); then
+  IFS=: read -r FOUND_USER _ FOUND_UID FOUND_PRIMARY_GID _ FOUND_HOME FOUND_SHELL <<EOF
+$ACCOUNT_ENTRY
+EOF
+  case "$FOUND_UID:$FOUND_PRIMARY_GID" in *[!0-9:]*|:*|*:) echo "existing milepost-agent account has invalid IDs" >&2; exit 1 ;; esac
+  case "$FOUND_SHELL" in /usr/sbin/nologin|/sbin/nologin) ;; *) echo "existing milepost-agent account must use nologin" >&2; exit 1 ;; esac
+  EXPECTED_GID=$(getent group "$SERVICE_GROUP" | awk -F: '{print $3}')
+  [ "$FOUND_USER" = "$SERVICE" ] && [ "$FOUND_UID" -gt 0 ] && [ "$FOUND_UID" -le "$SYS_UID_MAX" ] \
+    && [ "$FOUND_PRIMARY_GID" = "$EXPECTED_GID" ] && [ "$FOUND_HOME" = /nonexistent ] \
+    || { echo "existing milepost-agent account is not the expected static system identity" >&2; exit 1; }
+else
+  if [ -x /usr/sbin/nologin ]; then NOLOGIN_SHELL=/usr/sbin/nologin; else NOLOGIN_SHELL=/sbin/nologin; fi
+  [ -x "$NOLOGIN_SHELL" ] || { echo "nologin shell is required" >&2; exit 1; }
+  useradd --system --gid "$SERVICE_GROUP" --home-dir /nonexistent --no-create-home --shell "$NOLOGIN_SHELL" "$SERVICE"
+fi
+
+FINAL_GROUP_ENTRY=$(getent group "$SERVICE_GROUP") \
+  || { echo "could not resolve final milepost-agent group by name" >&2; exit 1; }
+[ "$(printf '%s\n' "$FINAL_GROUP_ENTRY" | awk 'END { print NR }')" -eq 1 ] \
+  || { echo "milepost-agent group name must resolve to exactly one NSS row" >&2; exit 1; }
+IFS=: read -r FINAL_GROUP _ FINAL_GID FINAL_MEMBERS <<EOF
+$FINAL_GROUP_ENTRY
+EOF
+case "$FINAL_GID" in ''|*[!0-9]*) echo "final milepost-agent group has invalid GID" >&2; exit 1 ;; esac
+[ "$FINAL_GROUP" = "$SERVICE_GROUP" ] && [ "$FINAL_GID" -gt 0 ] && [ "$FINAL_GID" -le "$SYS_GID_MAX" ] \
+  || { echo "final milepost-agent group is not a dedicated system group" >&2; exit 1; }
+[ -z "$FINAL_MEMBERS" ] || { echo "milepost-agent group must not list supplementary members" >&2; exit 1; }
+FINAL_GROUP_BY_ID=$(getent group "$FINAL_GID") \
+  || { echo "could not resolve final milepost-agent group by numeric GID" >&2; exit 1; }
+[ "$(printf '%s\n' "$FINAL_GROUP_BY_ID" | awk 'END { print NR }')" -eq 1 ] \
+  && [ "$FINAL_GROUP_BY_ID" = "$FINAL_GROUP_ENTRY" ] \
+  || { echo "milepost-agent GID must resolve uniquely to the service group name" >&2; exit 1; }
+FINAL_ACCOUNT_ENTRY=$(getent passwd "$SERVICE") \
+  || { echo "could not resolve final milepost-agent account by name" >&2; exit 1; }
+[ "$(printf '%s\n' "$FINAL_ACCOUNT_ENTRY" | awk 'END { print NR }')" -eq 1 ] \
+  || { echo "milepost-agent account name must resolve to exactly one NSS row" >&2; exit 1; }
+IFS=: read -r FINAL_USER _ FINAL_UID FINAL_PRIMARY_GID _ FINAL_HOME FINAL_SHELL <<EOF
+$FINAL_ACCOUNT_ENTRY
+EOF
+case "$FINAL_UID:$FINAL_PRIMARY_GID" in *[!0-9:]*|:*|*:) echo "final milepost-agent account has invalid IDs" >&2; exit 1 ;; esac
+case "$FINAL_SHELL" in /usr/sbin/nologin|/sbin/nologin) ;; *) echo "final milepost-agent account must use nologin" >&2; exit 1 ;; esac
+[ "$FINAL_USER" = "$SERVICE" ] && [ "$FINAL_UID" -gt 0 ] && [ "$FINAL_UID" -le "$SYS_UID_MAX" ] \
+  && [ "$FINAL_PRIMARY_GID" = "$FINAL_GID" ] && [ "$FINAL_HOME" = /nonexistent ] \
+  || { echo "final milepost-agent account is not the expected static system identity" >&2; exit 1; }
+[ "$(id -u "$SERVICE")" = "$FINAL_UID" ] && [ "$(id -g "$SERVICE")" = "$FINAL_GID" ] \
+  || { echo "milepost-agent id resolver mismatch" >&2; exit 1; }
+[ "$(id -gn "$SERVICE")" = "$SERVICE_GROUP" ] || { echo "milepost-agent primary group mismatch" >&2; exit 1; }
+[ "$(id -Gn "$SERVICE")" = "$SERVICE_GROUP" ] || { echo "milepost-agent must not have supplementary groups" >&2; exit 1; }
+FINAL_ACCOUNT_BY_ID=$(getent passwd "$FINAL_UID") \
+  || { echo "could not resolve final milepost-agent account by numeric UID" >&2; exit 1; }
+[ "$(printf '%s\n' "$FINAL_ACCOUNT_BY_ID" | awk 'END { print NR }')" -eq 1 ] \
+  && [ "$FINAL_ACCOUNT_BY_ID" = "$FINAL_ACCOUNT_ENTRY" ] \
+  || { echo "milepost-agent UID must resolve uniquely to the service account name" >&2; exit 1; }
+
+FINAL_SHADOW_ENTRY=$(getent shadow "$SERVICE" 2>/dev/null) \
+  || { echo "milepost-agent password state is unavailable" >&2; exit 1; }
+[ "$(printf '%s\n' "$FINAL_SHADOW_ENTRY" | awk 'END { print NR }')" -eq 1 ] \
+  || { echo "milepost-agent shadow name must resolve to exactly one NSS row" >&2; exit 1; }
+IFS=: read -r FINAL_SHADOW_NAME FINAL_PASSWORD_HASH _ <<EOF
+$FINAL_SHADOW_ENTRY
+EOF
+[ "$FINAL_SHADOW_NAME" = "$SERVICE" ] || { echo "milepost-agent shadow resolver mismatch" >&2; exit 1; }
+case "$FINAL_PASSWORD_HASH" in
+  '!'*|'*'*) ;;
+  *) echo "milepost-agent password must remain locked" >&2; exit 1 ;;
+esac
+
+PASSWD_ROWS=$(getent passwd) || { echo "could not enumerate passwd identities" >&2; exit 1; }
+PASSWD_ALIAS=$(printf '%s\n' "$PASSWD_ROWS" | awk -F: -v expected_name="$SERVICE" -v expected_uid="$FINAL_UID" \
+  '$3 == expected_uid && $1 != expected_name { print $1; exit }')
+PASSWD_SELF_COUNT=$(printf '%s\n' "$PASSWD_ROWS" | awk -F: -v expected_name="$SERVICE" -v expected_uid="$FINAL_UID" \
+  '$3 == expected_uid && $1 == expected_name { count++ } END { print count + 0 }')
+PASSWD_NAME_COUNT=$(printf '%s\n' "$PASSWD_ROWS" | awk -F: -v expected_name="$SERVICE" \
+  '$1 == expected_name { count++ } END { print count + 0 }')
+PRIMARY_GID_ALIAS=$(printf '%s\n' "$PASSWD_ROWS" | awk -F: -v expected_name="$SERVICE" -v expected_gid="$FINAL_GID" \
+  '$4 == expected_gid && $1 != expected_name { print $1; exit }')
+[ -z "$PASSWD_ALIAS" ] && [ "$PASSWD_SELF_COUNT" -eq 1 ] && [ "$PASSWD_NAME_COUNT" -eq 1 ] \
+  || { echo "milepost-agent numeric UID must be unique" >&2; exit 1; }
+[ -z "$PRIMARY_GID_ALIAS" ] || { echo "milepost-agent group must not be another account's primary group" >&2; exit 1; }
+GROUP_ROWS=$(getent group) || { echo "could not enumerate group identities" >&2; exit 1; }
+GROUP_ALIAS=$(printf '%s\n' "$GROUP_ROWS" | awk -F: -v expected_name="$SERVICE_GROUP" -v expected_gid="$FINAL_GID" \
+  '$3 == expected_gid && $1 != expected_name { print $1; exit }')
+GROUP_SELF_COUNT=$(printf '%s\n' "$GROUP_ROWS" | awk -F: -v expected_name="$SERVICE_GROUP" -v expected_gid="$FINAL_GID" \
+  '$3 == expected_gid && $1 == expected_name { count++ } END { print count + 0 }')
+GROUP_NAME_COUNT=$(printf '%s\n' "$GROUP_ROWS" | awk -F: -v expected_name="$SERVICE_GROUP" \
+  '$1 == expected_name { count++ } END { print count + 0 }')
+[ -z "$GROUP_ALIAS" ] && [ "$GROUP_SELF_COUNT" -eq 1 ] && [ "$GROUP_NAME_COUNT" -eq 1 ] \
+  || { echo "milepost-agent numeric GID must be unique" >&2; exit 1; }

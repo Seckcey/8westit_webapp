@@ -154,6 +154,9 @@ const ACTIVE_DOC_ROOTS = [
   // Phase 7 macOS agent module README — active documentation (states the live install procedure and
   // the slice-7.1 scope), held to the same current-truth rules.
   'agent-mac/README.md',
+  // Linux L1 module README — active installation, packaging, service-account, and default-off
+  // deployment guidance. It is subject to the same current-truth path and secret guards.
+  'agent-linux/README.md',
   // Operational artifacts installed OUTSIDE the portal (marketing-root compatibility files). Their
   // README states a live production installation procedure, so it is active documentation and is held
   // to the same current-truth rules — a stale path there would be copied onto a live server by hand.

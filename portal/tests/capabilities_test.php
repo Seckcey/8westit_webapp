@@ -31,7 +31,10 @@ check(isset($reg['snmp_lldp_topology']) && $reg['snmp_lldp_topology']['min_versi
 check($reg['rustdesk_remote_in']['min_version'] === '1.6.0', 'A3 rustdesk min matches rustdesk_agent_min_version()');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 12, 'A5 min_version is recorded only where code documents it (twelve, including SNMP 1.17.0, interfaces 1.19.0, and LLDP 1.20.0)');
+check(count($mins) === 13, 'A5 min_version is recorded only where code documents it (thirteen, including Linux L1 and the SNMP floors)');
+check(($reg['linux_host_health']['min_version'] ?? null) === '0.1.0'
+      && ($reg['linux_host_health']['platforms'] ?? null) === ['linux'],
+      'A5a Linux host health is an explicit Linux-only 0.1.0 capability');
 check(($reg['action_patch_install']['min_version'] ?? null) === '1.16.0',
       'A5c truthful Windows patch installation requires agent 1.16.0');
 check(($reg['action_winget_install']['min_version'] ?? null) === '1.16.0',
@@ -95,7 +98,8 @@ check(mp_agent_platform(['os_name' => 'macOS']) === 'macos'
       'D2 Apple labels normalize to macos');
 check(mp_agent_platform(['os_name' => 'Microsoft Windows 11 Pro']) === 'windows',
       'D3 Windows classifies windows');
-check(mp_agent_platform(['os_name' => 'Linux 6.8.0']) === 'linux'
+check(mp_agent_platform(['os_name' => 'Linux']) === 'linux'
+      && mp_agent_platform(['os_name' => 'Linux 6.8.0']) === 'linux'
       && mp_agent_platform(['os_name' => 'Ubuntu 24.04 LTS']) === 'linux'
       && mp_agent_platform(['os_name' => 'Debian GNU/Linux 12']) === 'linux',
       'D4 common Linux labels normalize to linux');
@@ -202,6 +206,14 @@ check(mp_agent_job_decision($windowsAll, 'future_job')['reason'] === 'unknown_jo
 check(mp_agent_supports_capability(['os_name' => 'Ubuntu 24.04', 'capabilities_json' => '["inventory"]'], 'inventory')
       && !mp_agent_supports_capability(['os_name' => 'Ubuntu 24.04', 'capabilities_json' => '["powershell_jobs"]'], 'powershell_jobs'),
       'F9 registry platform scope is enforced in addition to advertisement');
+check(mp_agent_supports_capability(
+          ['os_name' => 'Ubuntu 24.04', 'agent_version' => '0.1.0', 'capabilities_json' => '["linux_host_health"]'],
+          'linux_host_health'
+      ) && !mp_agent_supports_capability(
+          ['os_name' => 'Microsoft Windows 11', 'agent_version' => '0.1.0', 'capabilities_json' => '["linux_host_health"]'],
+          'linux_host_health'
+      ),
+      'F10 Linux health advertisement cannot grant the surface to Windows');
 
 echo "\n" . ($fail === 0 ? 'PHASE 6 R3 CAPABILITY TESTS PASSED' : 'PHASE 6 R3 CAPABILITY TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);
