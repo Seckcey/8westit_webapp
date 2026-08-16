@@ -8,6 +8,7 @@ require_once __DIR__ . '/../lib/snmp_client_presentation.php';
 require_once __DIR__ . '/../lib/snmp_health_assignment.php';
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_interfaces.php';
+require_once __DIR__ . '/../lib/snmp_lldp_topology.php';
 enforce_https();
 
 $rawQuery=array_key_exists('QUERY_STRING',$_SERVER)?(string)$_SERVER['QUERY_STRING']:null;
@@ -77,7 +78,7 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
     $redirect();
 }
 
-$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[],'network_alert_states'=>[],'interface_snapshot'=>['schema_available'=>false,'devices'=>[]]];
+$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[],'network_alert_states'=>[],'interface_snapshot'=>['schema_available'=>false,'devices'=>[]],'lldp_snapshot'=>['schema_available'=>false,'devices'=>[]]];
 try{$data=snmp_client_secret_page_data(db(),tenant_require(),$clientId);}catch(Throwable$e){if(snmp_client_secret_schema_missing($e))$schemaReady=false;else throw$e;}
 if($schemaReady){
     try{$data['health_states']=snmp_health_client_states(db(),tenant_require(),$clientId);}
@@ -92,6 +93,12 @@ $data['interface_snapshot']=$schemaReady
     ?snmp_interface_client_snapshot(db(),tenant_require(),$clientId)
     :['schema_available'=>false,'devices'=>[]];
 $data['interface_runtime_device_ids']=snmp_interface_client_runtime_device_ids(
+    db(),tenant_require(),$clientId
+);
+$data['lldp_snapshot']=$schemaReady
+    ?snmp_lldp_client_snapshot(db(),tenant_require(),$clientId)
+    :['schema_available'=>false,'devices'=>[]];
+$data['lldp_runtime_device_ids']=snmp_lldp_client_runtime_device_ids(
     db(),tenant_require(),$clientId
 );
 $data['monitoring_ready']=snmp_health_runtime_ready(null,db());

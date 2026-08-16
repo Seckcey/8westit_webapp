@@ -471,8 +471,10 @@ jobs:
           php portal/tests/snmp_client_secrets_test.php
           php portal/tests/snmp_network_alerts_test.php
           php portal/tests/snmp_interfaces_test.php
+          php portal/tests/snmp_lldp_topology_test.php
           php tools/deploy/tests/snmp_network_alerts_verifier_test.php
           php tools/deploy/tests/snmp_interfaces_verifier_test.php
+          php tools/deploy/tests/snmp_lldp_topology_verifier_test.php
 
       # LAN push deployment: credential envelope encryption (fail-closed on tamper/rotation), the
       # client-match guard on stored credentials, payload build/validation, and node deployability.
@@ -544,6 +546,7 @@ jobs:
           php tools/deploy/tests/snmp_health_monitoring_migration_db_test.php
           php tools/deploy/tests/snmp_network_alerts_migration_db_test.php
           php tools/deploy/tests/snmp_interfaces_migration_db_test.php
+          php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php
@@ -553,6 +556,7 @@ jobs:
           php portal/tests/snmp_health_pilot_db_test.php
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
+          php portal/tests/snmp_lldp_topology_db_test.php
 
   # ── Job 4 ─────────────────────────────────────────────────────────────────────────────────────────
   agent-windows:
@@ -646,8 +650,9 @@ jobs:
           # 514 -> 530 with the 1.18.0 exact-device health-poll contract and 64-bit wire-ID boundaries.
           # 530 -> 580 with the 1.19.0 bounded interface walk, discontinuity evidence, wire snapshot, credential-lifetime,
           # hard-deadline, cancellation, and bounded-report-transport contracts.
-          if (-not ($output -match 'ALL 580 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 580 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 580 -> 595 with the 1.20.0 bounded LLDP-MIB snapshot, assignment, fencing, and capability contracts.
+          if (-not ($output -match 'ALL 595 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 595 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 5 ─────────────────────────────────────────────────────────────────────────────────────────

@@ -183,7 +183,7 @@ onboarding pipeline.
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
-| **7.3 — SNMP network monitoring** | Finish the combined default-off health, availability-alert, and current-interface-rate release gate, then validate separately authorized named-client canaries. Later slices: interface errors/discards and history, LLDP topology, richer rules/inventory, traps, and broader-vendor acceptance. |
+| **7.3 — SNMP network monitoring** | The default-off health, availability-alert, and current-interface release is deployed at `94669af321fe3bf5f8345034dd7aa280078640fc`; agent 1.19.0 is signed/published for the exact RPM collector, the health pilot is active, and the bounded interface canary passed before its gate returned off. Finish the alert canary and land the separate default-off 1.20.0 LLDP snapshot/topology slice. Later slices: interface errors/discards and history, richer rules/inventory, traps, and broader-vendor acceptance. |
 | **8 — Service operations** | Largely unbuilt |
 | **9 — AI copilot** | Largely unbuilt; the governed-action scaffolding is groundwork, not the capability |
 
@@ -236,12 +236,13 @@ These are real release or product decisions; no document or green test silently 
 
 These need no new product ruling, but their production effects still follow the normal release gate.
 
-- **Finish the default-off SNMP health, availability-alert, and interface release gate.** Land the three
-  protected health, alert, and interface migrations; exact-device health and interface lease/report
-  contracts; combined agent 1.19.0 source; bounded rollup/retention command; and honest client status.
-  Keep all three migrations unapplied, the command unscheduled, the agent unsigned/unassigned, and every
-  new gate off until the corresponding human gates are completed. If 1.18.0 is separately released or
-  started first, stop and verify that named health canary before deploying the 1.19.0 controller/runtime.
+- **Finish SNMP acceptance and the default-off LLDP slice.** Health, availability alerts, interface
+  snapshots, and agent 1.19.0 are released at `94669af321fe3bf5f8345034dd7aa280078640fc` with bounded RPM
+  health/interface evidence. Complete the exact-device alert-policy/delivery canary, then review and land
+  agent 1.20.0 plus the inert two-table LLDP migration, separate `lldp_poll` contract, conservative
+  same-client topology resolution, lifecycle cleanup, and read-only presentation. Keep the LLDP migration
+  unapplied, 1.20.0 unpublished/unassigned, and `lldp_topology_enabled=false` until those protected release
+  gates and the named-device LLDP canary are complete.
 
 - **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads
   `CLOSED`, which now looks stale — but it was left untouched **on purpose**: the guard around it is

@@ -28,11 +28,21 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execSync } = require('node:child_process');
+const { execFileSync, execSync } = require('node:child_process');
 
 const { REPO_ROOT } = require('./_helpers');
 
 function readN(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n'); }
+
+function gitGrepFiles(pattern) {
+  try {
+    return execFileSync('git', ['grep', '-l', '-i', '-E', pattern, '--', 'agent/'],
+      { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (err) {
+    if (err && err.status === 1) return '';
+    throw err;
+  }
+}
 
 const MIG = readN('portal/db/migrations/2026-07-31_phase6_1c_isolation.sql');
 const LIB = readN('portal/lib/isolation.php');
@@ -209,11 +219,11 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
   // the native firewall API name may appear ONLY inside IsolationManager.cs, and the firewall
   // CLI may appear NOWHERE in agent code — containment logic never leaves the guard's reach.
   const AGENT = readN('agent/EightWestAgent/IsolationManager.cs');
-  const out = execSync('git grep -l -E "INetFwPolicy2|FwPolicy2|HNetCfg" -- "agent/" || true', { cwd: REPO_ROOT, encoding: 'utf8' });
+  const out = gitGrepFiles('INetFwPolicy2|FwPolicy2|HNetCfg');
   const apiFiles = out.split('\n').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(apiFiles, ['agent/EightWestAgent/IsolationManager.cs'],
     `the firewall COM API is referenced outside IsolationManager.cs: ${apiFiles.join(', ')}`);
-  const sh = execSync('git grep -l -i -E "netsh|advfirewall" -- "agent/" || true', { cwd: REPO_ROOT, encoding: 'utf8' });
+  const sh = gitGrepFiles('netsh|advfirewall');
   const shFiles = sh.split('\n').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(shFiles, [], `the firewall CLI must appear NOWHERE in agent code: ${shFiles.join(', ')}`);
   // The manager itself must never spawn a process (no shell, ever) — comments stripped, the
@@ -291,7 +301,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.19\.0<\/Version>/, 'the build is 1.19.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
+  assert.match(CSPROJ, /<Version>1\.20\.0<\/Version>/, 'the build is 1.20.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
@@ -332,7 +342,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
   assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
   assert.match(STATE, /public string IsolationCapturedOutbound \{ get; set; \} = "";/, 'the captured profile actions persist (i5 — restorable after any crash)');
-  assert.match(HARNESS, /caps\.Length == 20/, 'the harness pins the 20-key advertised set after adding SNMP interface polling');
+  assert.match(HARNESS, /caps\.Length == 21/, 'the harness pins the 21-key advertised set after adding SNMP LLDP topology');
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');
   assert.match(HARNESS, /IsolationManager\.AllowlistChanged\(/, 'the harness exercises the re-resolve differ');

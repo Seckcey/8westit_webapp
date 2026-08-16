@@ -142,6 +142,8 @@ function tenant_scoped_tables(): array
         'network_devices',
         'network_interface_runs',
         'network_interfaces',
+        'network_lldp_neighbors',
+        'network_lldp_runs',
         'network_poll_run_targets',
         'network_poll_runs',
         'network_scan_profiles',
@@ -1046,6 +1048,20 @@ function mp_network_interface_lifecycle_tables_present(PDO $pdo): bool
     );
 }
 
+/** Additive-deploy compatibility for the optional SNMP LLDP lifecycle surfaces. */
+function mp_network_lldp_lifecycle_tables_present(PDO $pdo): bool
+{
+    return mp_lifecycle_optional_tables_present(
+        $pdo,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+          AND name IN('network_lldp_runs','network_lldp_neighbors')",
+        "SELECT COUNT(*) FROM information_schema.tables
+          WHERE table_schema=DATABASE()
+            AND table_name IN('network_lldp_runs','network_lldp_neighbors')",
+        2
+    );
+}
+
 /**
  * Run one write while holding the target tenant's registry row and proving it is still active.
  * The helper owns a transaction only when the caller does not already have one.
@@ -1230,6 +1246,7 @@ function mp_tenant_lifecycle_atomic(
             'network_poll_runs_cancelled' => 0,
             'network_scan_runs_cancelled' => 0,
             'network_interface_runs_cancelled' => 0,
+            'network_lldp_runs_cancelled' => 0,
             'network_profile_leases_cleared' => 0,
             'svc_outbox_dead_lettered' => 0,
             'jobs_expired' => 0,
@@ -1375,6 +1392,23 @@ function mp_tenant_lifecycle_atomic(
                     throw new TenantLifecycleInvalid('tenant network-interface run shutdown failed');
                 }
                 $counts['network_interface_runs_cancelled'] = $networkInterfaceRuns->rowCount();
+            }
+
+            if (mp_network_lldp_lifecycle_tables_present($pdo)) {
+                $networkLldpRuns = $pdo->prepare(
+                    "UPDATE network_lldp_runs
+                        SET run_status = 'cancelled', failure_code = '', neighbor_count = 0,
+                            sys_uptime_ticks = NULL, remote_table_change_ticks = NULL,
+                            local_chassis_subtype = NULL, local_chassis_id_hex = '',
+                            report_hash = '', observed_at = NULL,
+                            finished_at = GREATEST(started_at, UTC_TIMESTAMP())
+                      WHERE tenant_id = ? AND run_status = 'running'"
+                );
+                if (!$networkLldpRuns instanceof PDOStatement
+                    || $networkLldpRuns->execute([$tenantId]) !== true) {
+                    throw new TenantLifecycleInvalid('tenant network-LLDP run shutdown failed');
+                }
+                $counts['network_lldp_runs_cancelled'] = $networkLldpRuns->rowCount();
             }
 
             if (mp_network_profile_lifecycle_table_present($pdo)) {

@@ -157,17 +157,17 @@ test('foundation helper is pure and enforces closed security vocabulary', () => 
   assert.doesNotMatch(helper, /\b(?:db|tenant_query|tenant_prepare)\s*\(/);
 });
 
-test('combined agent 1.19.0 advertises the registered collector and pins the reviewed dependency', () => {
+test('combined agent 1.20.0 advertises the registered collector and pins the reviewed dependency', () => {
   assert.match(capabilities, /'snmp_collector'\s*=>[^\n]*'min_version'\s*=>\s*'1\.17\.0'/);
   const start = worker.indexOf('AdvertisedCapabilities');
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
-  assert.match(agentProject, /<Version>1\.19\.0<\/Version>/);
+  assert.match(agentProject, /<Version>1\.20\.0<\/Version>/);
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
 });
 
-test('agent 1.19.0 retains fixed non-sensitive SNMP diagnostic categories', () => {
+test('agent 1.20.0 retains fixed non-sensitive SNMP diagnostic categories', () => {
   for (const code of ['timeout', 'auth_report_rejected', 'transport_error', 'protocol_error']) {
     assert.match(agentCollector, new RegExp(`Failure[A-Za-z]+\\s*=\\s*"${code}"`));
     assert.match(polling, new RegExp(`['"]${code}['"]`));
@@ -343,22 +343,25 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
   assert.doesNotMatch(healthPilot, /SELECT[^;]*secret_enc/i);
 });
 
-test('design record separates deployed discovery from branch-ready default-off health, alerts, and interfaces', () => {
-  assert.match(design, /Production status:[\s\S]*safe 1\.17\.1 diagnostic collector/i);
-  assert.match(design, /Current release slice \(branch-ready, not production\):[\s\S]*default-off recurring[\s\S]*device-health monitoring/i);
-  assert.match(design, /protected five-table health\/\s*history migration/i);
-  assert.match(design, /directly tenant-owned availability-alert family:[\s\S]*protected[\s\S]*three-table migration/i);
-  assert.match(design, /third-miss open\/first-success recovery/i);
-  assert.match(design, /existing\s+Alerts and NOC\s+surfaces/i);
-  assert.match(design, /existing alert\s+dispatcher/i);
-  assert.match(design, /protected two-table migration and agent 1\.19\.0 source/i);
-  assert.match(design, /Agent 1\.19\.0 supersedes the signed-but-unpublished\s+and unassigned 1\.18\.0 workflow artifact/i);
-  assert.match(design, /None of the three migrations is applied, no maintenance is[\s\S]*scheduled, 1\.19\.0 is unsigned, unpublished/i);
+test('design record separates deployed default-off monitoring from source-ready LLDP', () => {
+  assert.match(design, /Production status:[\s\S]*recurring-health, availability-alert, and current-interface[\s\S]*94669af321fe3bf5f8345034dd7aa280078640fc/i);
+  assert.match(design, /Agent 1\.19\.0 is signed and[\s\S]*published for the exact RPM collector/i);
+  assert.match(design, /health pilot is active[\s\S]*interface canary[\s\S]*returned its gate off/i);
+  assert.match(design, /Current release slice \(source-ready, not production\):[\s\S]*default-off LLDP/i);
+  assert.match(design, /protected[\s\S]*two-table migration[\s\S]*agent 1\.20\.0 source/i);
+  assert.match(design, /lldp_topology_enabled` defaults false/i);
+  assert.match(design, /1\.20\.0 is unsigned\/unpublished\/unassigned/i);
+  assert.match(design, /recurring-health migration adds five empty, directly tenant-owned tables/i);
+  assert.match(design, /availability-alert migration adds three empty, directly tenant-owned tables/i);
+  assert.match(design, /three-miss[\s\S]*unreachable[\s\S]*fresh successful health report/i);
+  assert.match(design, /existing Alerts and NOC pages/i);
+  assert.match(design, /existing `alerts_dispatch\.php`/i);
   assert.match(design, /no new endpoint directive, agent operation, job, automation, service ticket, SNMP socket, or cron/i);
   assert.match(design, /interface_poll[\s\S]*one exact saved non-retired device[\s\S]*1–256 interfaces/i);
   assert.match(design, /learning[\s\S]*current[\s\S]*reset[\s\S]*unavailable/i);
   assert.match(design, /never summed because physical ports, VLANs, bonds, tunnels/i);
-  assert.match(design, /Agent\s+1\.18\.0 has been signed as a workflow artifact[\s\S]*no evidence that it was published[\s\S]*If it is published, assigned, or started[\s\S]*stop and finish its named health canary verification/i);
+  assert.match(design, /lldp_poll[\s\S]*one exact saved non-retired SNMPv3 device[\s\S]*256 neighbors/i);
+  assert.match(design, /never assumes[\s\S]*lldpRemLocalPortNum == ifIndex/i);
   assert.match(design, /Retire saved device[\s\S]*exact tenant\/client\/device[\s\S]*There is no unretire[\s\S]*activation action/i);
   assert.match(design, /production credential master key is configured/i);
   assert.match(design, /release is preserved outside the application and served-installer trees/i);
@@ -366,11 +369,11 @@ test('design record separates deployed discovery from branch-ready default-off h
   assert.match(design, /192\.168\.0\.1\/32/);
   assert.match(design, /failed\/timeout/);
   assert.match(design, /attempted 1, reachable 0, identified 0/i);
-  assert.match(design, /Discovery, recurring health polling, interface polling, and SNMPv1\/v2c are all off/i);
+  assert.match(design, /Discovery, interface polling outside that completed canary,[\s\S]*LLDP polling, and SNMPv1\/v2c remain off/i);
   assert.match(design, /Signing run `31736381658`[\s\S]*independently[\s\S]*verified the 1\.17\.1 EXE and both MSIs/i);
   assert.match(design, /Gates 1–5 and the bounded diagnostic-classification canary were complete at that point/i);
   assert.match(design, /two RPM access points respond to bounded SNMPv3 discovery/i);
   assert.match(design, /broader vendor and[\s\S]*device-family acceptance remains open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
-  assert.match(design, /separately review LLDP\/topology, interface history\/charts, richer network alert rules, and traps/i);
+  assert.match(design, /separately review interface history\/charts, richer network alert rules, and traps/i);
 });

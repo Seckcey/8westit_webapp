@@ -772,11 +772,15 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .network-device-facts dd,.network-target-facts dd{margin:3px 0 0;font-size:.88rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .network-status-ok{color:var(--green)!important}.network-status-muted{color:var(--slate)!important}
 .network-status-warn{color:var(--amber)!important}.network-status-bad{color:var(--red)!important}
-.network-interface-details{grid-column:1/-1;min-width:0;padding-top:12px;border-top:1px solid var(--line)}
-.network-interface-details>summary{display:flex;justify-content:space-between;gap:12px;cursor:pointer;color:var(--ink);font-weight:700}
-.network-interface-details>summary small{color:var(--slate);font-weight:400}
+.network-interface-details,.network-lldp-details{grid-column:1/-1;min-width:0;padding-top:12px;border-top:1px solid var(--line)}
+.network-interface-details>summary,.network-lldp-details>summary{display:flex;justify-content:space-between;gap:12px;cursor:pointer;color:var(--ink);font-weight:700}
+.network-interface-details>summary small,.network-lldp-details>summary small{color:var(--slate);font-weight:400}
 .network-interface-body{padding-top:12px;overflow-x:auto}
 .network-interface-table{min-width:760px;margin-bottom:0}
+.network-lldp-body{padding-top:12px;overflow-x:auto}
+.network-lldp-table{min-width:760px;margin-bottom:0}
+.network-lldp-adjacency ul{display:flex;flex-wrap:wrap;gap:10px;margin:0;padding:0;list-style:none}
+.network-lldp-adjacency li{display:flex;align-items:center;gap:9px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
 .network-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;margin:16px 0;padding:0;list-style:none}
 .network-steps li{display:flex;gap:12px;align-items:flex-start}
 .network-steps li>span{display:grid;place-items:center;width:28px;height:28px;flex:0 0 auto;border-radius:50%;background:var(--navy-900);color:#fff;font-size:.78rem;font-weight:800}
@@ -831,7 +835,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
   .network-responsive-table td{display:grid;grid-template-columns:minmax(104px,.8fr) minmax(0,1.2fr);gap:12px;padding:7px 0;border:0!important;overflow-wrap:anywhere}
   .network-responsive-table td::before{content:attr(data-label);font-size:.67rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--slate)}
   .network-responsive-table td[data-label="Actions"]:empty{display:none}
-  .network-interface-table{min-width:0}
+  .network-interface-table,.network-lldp-table{min-width:0}
 }
 
 /* ── Phase 6.2b: Westy plan card (policy drafts a human approves) ────────────── */

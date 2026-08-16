@@ -67,6 +67,7 @@ try{
         __DIR__.'/../db/migrations/2026-08-13_phase7_3_snmp_foundation.sql',
         __DIR__.'/../db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
         __DIR__.'/../db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql',
+        __DIR__.'/../db/migrations/2026-08-15_phase7_3_snmp_lldp_topology.sql',
     ]as$path){$sql=file_get_contents($path);if(!is_string($sql))throw new RuntimeException('migration unavailable');
         foreach(snmp_rollup_db_split($sql,'SET NAMES utf8mb4;')as$statement)$pdo->exec($statement);}
 
@@ -143,6 +144,13 @@ try{
       (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
       VALUES(1,100,1000,101,8999,'running',?,?)");
     $staleInterface->execute([$futureInterfaceScheduled,$futureInterfaceStarted]);$staleInterfaceRun=(int)$pdo->lastInsertId();
+
+    /* The same real maintenance entrypoint must close a stale LLDP generation with the identical
+       future-clock clamp; retained topology rows are left untouched by cancellation. */
+    $staleLldp=$pdo->prepare("INSERT INTO network_lldp_runs
+      (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+      VALUES(1,100,1000,101,8999,'running',?,?)");
+    $staleLldp->execute([$futureInterfaceScheduled,$futureInterfaceStarted]);$staleLldpRun=(int)$pdo->lastInsertId();
 
     $generation=7200;
     $addSample=static function(int$tenantId,int$profileId,int$agentId,int$deviceId,int$observed,int$value)
@@ -231,6 +239,12 @@ try{
         &&$staleInterfaceResult['finished_at']>=$staleInterfaceResult['started_at']
         &&$quietInterface['rate_state']==='unavailable'
         &&$quietInterface['in_bps']===null&&$quietInterface['out_bps']===null);
+    $staleLldpState=$pdo->prepare('SELECT run_status,started_at,finished_at FROM network_lldp_runs WHERE tenant_id=1 AND id=?');
+    $staleLldpState->execute([$staleLldpRun]);$staleLldpResult=$staleLldpState->fetch();
+    snmp_rollup_db_t('real cron atomically closes the captured stale LLDP batch with a clock-safe finish',
+        str_contains($invoke1['out'],'lldp_stale_closed=1')
+        &&$staleLldpResult['run_status']==='cancelled'
+        &&$staleLldpResult['finished_at']>=$staleLldpResult['started_at']);
 
     $invoke2=snmp_rollup_db_run_cron($cron);snmp_rollup_db_t('second real cron invocation succeeds',$invoke2['exit']===0);
     snmp_rollup_db_t('an empty-hour gap does not stall the next complete raw hour',

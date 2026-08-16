@@ -23,7 +23,7 @@ try{
  $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
  $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  define('MP_SNMP_APPLIER_PURE_TESTS',true);require_once dirname(__DIR__,2).'/tools/deploy/apply_snmp_foundation_migration.php';
- foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql','2026-08-14_phase7_3_snmp_health_monitoring.sql']as$file){$sql=file_get_contents(dirname(__DIR__).'/db/migrations/'.$file);if(!is_string($sql))throw new RuntimeException('migration unavailable');foreach(mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"],"\n",$sql)))as$statement)$pdo->exec($statement);}
+ foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql','2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql','2026-08-15_phase7_3_snmp_lldp_topology.sql']as$file){$sql=file_get_contents(dirname(__DIR__).'/db/migrations/'.$file);if(!is_string($sql))throw new RuntimeException('migration unavailable');foreach(mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"],"\n",$sql)))as$statement)$pdo->exec($statement);}
  if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture unavailable');$portal=dirname(__DIR__);
  foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_health_assignment.php']as$file)copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file);
  $master=str_repeat('Q',32);$settings=['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'max_profile_hosts'=>4096,'collector_lease_sec'=>180,'collector_stale_after_sec'=>180,'credential_master_key_b64'=>base64_encode($master)];
@@ -32,7 +32,7 @@ try{
  $clock=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+5 seconds');$seen=snmp_collector_db_time($clock);
  $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");$pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1)');
  $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(11,1)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(111,11)');
- $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)VALUES(101,1,11,111,0,'Microsoft Windows 11','1.19.0',?,'[\"snmp_collector\",\"snmp_interface_polling\"]')");$agent->execute([$seen]);
+ $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)VALUES(101,1,11,111,0,'Microsoft Windows 11','1.20.0',?,'[\"snmp_collector\",\"snmp_interface_polling\",\"snmp_lldp_topology\"]')");$agent->execute([$seen]);
  $sealed=snmp_secret_encrypt((string)json_encode([
   'auth_secret'=>implode('-',['fixture','auth']),
   'privacy_secret'=>implode('-',['fixture','privacy']),
@@ -58,7 +58,15 @@ try{
  snmp_pilot_db_t('any other enabled profile closes the global gate',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);$pdo->exec('DELETE FROM network_scan_profiles WHERE id=102');
  $pdo->exec("INSERT INTO network_credential_tests(tenant_id,client_id,credential_id,profile_id,agent_id,target_cidr,request_status)VALUES(1,11,10,100,101,'192.168.0.51/32','queued')");
  snmp_pilot_db_t('queued diagnostic work closes the activation gate',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);$pdo->exec('DELETE FROM network_credential_tests');
- $pdo->exec("UPDATE agents SET agent_version='1.19.1' WHERE id=101");snmp_pilot_db_t('agent version must be exactly 1.19.0',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);$pdo->exec("UPDATE agents SET agent_version='1.19.0' WHERE id=101");
+ $pdo->exec("INSERT INTO network_interface_runs(tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+  VALUES(1,100,1000,101,90,'running',NOW(),NOW())");
+ snmp_pilot_db_t('running interface work closes the activation gate',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);
+ $pdo->exec('DELETE FROM network_interface_runs WHERE tenant_id=1 AND lease_generation=90');
+ $pdo->exec("INSERT INTO network_lldp_runs(tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+  VALUES(1,100,1000,101,91,'running',NOW(),NOW())");
+ snmp_pilot_db_t('running LLDP work closes the activation gate',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);
+ $pdo->exec('DELETE FROM network_lldp_runs WHERE tenant_id=1 AND lease_generation=91');
+ $pdo->exec("UPDATE agents SET agent_version='1.20.1' WHERE id=101");snmp_pilot_db_t('agent version must be exactly 1.20.0',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);$pdo->exec("UPDATE agents SET agent_version='1.20.0' WHERE id=101");
  $started=snmp_health_pilot_db_start($pdo,$spec,$clock,$settings,$pre['contract_targets']);snmp_pilot_db_t('start transaction enables only two exact profiles and collectors',$started===['profiles_enabled'=>2,'collectors_enabled'=>2]
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled=1')->fetchColumn()===2
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_collectors WHERE is_enabled=1')->fetchColumn()===2);
@@ -154,14 +162,23 @@ try{
  $pdo->exec("UPDATE network_device_addresses SET ip_address='192.168.0.52' WHERE tenant_id=1 AND device_id=1000 AND is_primary=1");
  $pdo->exec("UPDATE network_poll_runs SET scheduled_at='2099-01-01 00:00:00',started_at='2099-01-01 00:01:00'
   WHERE tenant_id=1 AND profile_id=101 AND lease_generation=99");
+ $pdo->exec("INSERT INTO network_interface_runs(tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+  VALUES(1,101,1001,101,98,'running','2099-01-01 00:00:00','2099-01-01 00:01:00')");
+ $pdo->exec("INSERT INTO network_lldp_runs(tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+  VALUES(1,101,1001,101,98,'running','2099-01-01 00:00:00','2099-01-01 00:01:00')");
  $stopped=snmp_health_pilot_db_stop($pdo,$spec,true);$run=$pdo->query('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND profile_id=101 AND lease_generation=99')->fetchColumn();
  snmp_pilot_db_t('stop cancels only active health work with a clock-safe finish, disables rows, clears leases and preserves history',$stopped['runs_cancelled']===1&&$run==='cancelled'
+  &&$stopped['interface_runs_cancelled']===1&&$stopped['lldp_runs_cancelled']===1
+  &&(int)$pdo->query("SELECT COUNT(*) FROM network_interface_runs WHERE tenant_id=1 AND profile_id=101
+    AND lease_generation=98 AND run_status='cancelled' AND finished_at>=started_at")->fetchColumn()===1
+  &&(int)$pdo->query("SELECT COUNT(*) FROM network_lldp_runs WHERE tenant_id=1 AND profile_id=101
+    AND lease_generation=98 AND run_status='cancelled' AND finished_at>=started_at")->fetchColumn()===1
   &&(int)$pdo->query("SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=101
     AND lease_generation=99 AND finished_at>=started_at")->fetchColumn()===1
   &&$stopped['target_mapping_drift']===[['profile_id'=>100,'collector_id'=>200,'device_id'=>1000,'ip'=>'192.168.0.51']]
    &&(int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs')->fetchColumn()===5
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled=1 OR lease_owner_agent_id IS NOT NULL')->fetchColumn()===0
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_collectors WHERE is_enabled=1')->fetchColumn()===0);
- $again=snmp_health_pilot_db_stop($pdo,$spec,true);snmp_pilot_db_t('stop is idempotent without deleting history',$again['runs_cancelled']===0&&(int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs')->fetchColumn()===5);
+ $again=snmp_health_pilot_db_stop($pdo,$spec,true);snmp_pilot_db_t('stop is idempotent without deleting history',$again['runs_cancelled']===0&&$again['interface_runs_cancelled']===0&&$again['lldp_runs_cancelled']===0&&(int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs')->fetchColumn()===5);
  $admin->exec("DROP DATABASE IF EXISTS $quoted");$cleanup($root);echo"ALL $passCount CHECKS PASSED; FAIL=$failCount\n";exit($failCount===0?0:1);
 }catch(Throwable$e){fwrite(STDERR,"SNMP pilot DB test failed\n");try{if(isset($admin))$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$ignored){}exit(1);}

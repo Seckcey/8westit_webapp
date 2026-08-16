@@ -59,7 +59,7 @@ test('latest interface disclosure stays nested under its exact saved device and 
     assert.ok(presentation.includes(label), `rate state ${label} is visible`);
   }
   assert.doesNotMatch(presentation, /<canvas|Total traffic|aggregate traffic|sum(?:med)? traffic/i);
-  assert.match(css, /\.network-interface-details\{grid-column:1\/-1/,
+  assert.match(css, /\.network-interface-details,\.network-lldp-details\{grid-column:1\/-1/,
     'device-level disclosure must span the two-column saved-device layout');
   assert.doesNotMatch(render, /MP_ASSET_VER',\s*'20260814b'/,
     'the interface CSS change must advance the cache-busting asset version');
@@ -185,13 +185,14 @@ test('pilot stop serializes tenant and exact profiles before cancelling shared-l
     'stop refuses partial profile ownership before any cancellation');
 });
 
-test('design and roadmap state the default-off, unshipped, current-only boundary', () => {
+test('design and roadmap state the released exact-scope, default-off current-only boundary', () => {
   assert.match(design, /network_snmp\.interfaces_enabled` gate with no activation control/i);
   assert.match(design, /Rates are stored and shown per direction and per interface only/i);
   assert.match(design, /never summed because physical ports, VLANs, bonds, tunnels/i);
-  assert.match(design, /None of the three migrations is applied/i);
-  assert.match(design, /1\.19\.0 is unsigned, unpublished, and unassigned/i);
-  assert.match(roadmap, /None of the three migrations has been applied/i);
-  assert.match(roadmap, /No SNMP gate is enabled by this work/i);
-  assert.match(roadmap, /interface history\/charts[\s\S]*remain outside this slice/i);
+  assert.match(design, /protected interface migration and 1\.19\.0 runtime shipped with `interfaces_enabled=false`/i);
+  assert.match(design, /1\.19\.0[\s\S]*signed\/published for the exact RPM collector/i);
+  assert.match(roadmap, /1\.19\.0 is signed and published for the exact[\s\S]*RPM collector/i);
+  assert.match(roadmap, /interface canary[\s\S]*returned its gate off/i);
+  assert.match(roadmap, /No SNMP gate is enabled\s+by this work/i);
+  assert.match(roadmap, /interface history\/charts[\s\S]*remain\s+outside this slice/i);
 });

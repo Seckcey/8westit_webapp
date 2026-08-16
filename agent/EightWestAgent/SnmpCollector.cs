@@ -20,7 +20,7 @@ namespace EightWest.Agent
 {
     /// <summary>
     /// Default-off, lease-fenced SNMP collector. Credentials and lease material exist only in
-    /// memory for one discovery, health, or interface cycle. The network surface is UDP/161 plus
+    /// memory for one discovery, health, interface, or LLDP cycle. The network surface is UDP/161 plus
     /// fixed GET/GET BULK allowlists; this class contains no SET request path.
     /// </summary>
     public static partial class SnmpCollector
@@ -167,6 +167,17 @@ namespace EightWest.Agent
                                 snapshot.TryToReport(assignment, out reportBody);
                             }
                         }
+                        else if (assignment.Operation == OperationLldpPoll)
+                        {
+                            var topology = LldpPoll(assignment, credential);
+                            if (topology != null)
+                            {
+                                reportAllowed = topology.CanReport;
+                                reportCancelled = topology.IsCancelled;
+                                reportRemainingMilliseconds = topology.ReportRemainingMilliseconds;
+                                topology.TryToReport(assignment, out reportBody);
+                            }
+                        }
                         else
                         {
                             reportBody = Scan(assignment, credential).ToReport(assignment);
@@ -180,6 +191,15 @@ namespace EightWest.Agent
                         {
                             Log.Warn("SNMP interface poll failed before a complete snapshot was available.");
                             reportBody = InterfacePollResult.Failed("collector_error").ToReport(assignment);
+                        }
+                        else if (assignment.Operation == OperationLldpPoll)
+                        {
+                            Log.Warn("SNMP LLDP poll failed before a complete snapshot was available.");
+                            var failedTopology = LldpPollResult.Failed(FailureCollectorError);
+                            reportAllowed = failedTopology.CanReport;
+                            reportCancelled = failedTopology.IsCancelled;
+                            reportRemainingMilliseconds = failedTopology.ReportRemainingMilliseconds;
+                            failedTopology.TryToReport(assignment, out reportBody);
                         }
                         else
                         {
@@ -198,7 +218,8 @@ namespace EightWest.Agent
                         reportAllowed,
                         reportCancelled,
                         reportRemainingMilliseconds,
-                        assignment.Operation == OperationInterfacePoll);
+                        assignment.Operation == OperationInterfacePoll
+                            || assignment.Operation == OperationLldpPoll);
                 }
             }
             catch (ApiException ex) when (ex.StatusCode == 401) { Log.Warn("SNMP collector token rejected; heartbeat will re-enroll."); }
@@ -534,7 +555,8 @@ namespace EightWest.Agent
         {
             if (string.IsNullOrWhiteSpace(operation)) return OperationDiscovery;
             return operation == OperationDiscovery || operation == OperationHealthPoll
-                || operation == OperationInterfacePoll ? operation : "";
+                || operation == OperationInterfacePoll || operation == OperationLldpPoll
+                ? operation : "";
         }
 
         private static bool TryPositiveLong(object value, out long result)
@@ -692,7 +714,8 @@ namespace EightWest.Agent
             assignment = null; credential = null; if (lease == null) return false;
             var candidate = Assignment.Parse(lease); if (candidate == null) return false;
             if (!TryOpenCredentialEnvelope(Dict(lease, "credential"), bearer, candidate.ProfileId, candidate.Generation, out credential)) return false;
-            if (candidate.Operation == OperationInterfacePoll && credential.Protocol != "v3")
+            if ((candidate.Operation == OperationInterfacePoll || candidate.Operation == OperationLldpPoll)
+                && credential.Protocol != "v3")
             {
                 credential.Clear(); credential = null; return false;
             }
@@ -710,19 +733,19 @@ namespace EightWest.Agent
             Func<bool> reportAllowed = null,
             Func<bool> reportCancelled = null,
             Func<int> reportRemainingMilliseconds = null,
-            bool boundedInterfaceReport = false)
+            bool boundedSnapshotReport = false)
         {
             // Interface results must retain the exact Stopwatch-backed fence created by their
             // poll. If an exceptional path lacks that fence, fail closed instead of falling back
             // to the generic fixed-timeout API behavior used by discovery and health reports.
-            if (boundedInterfaceReport
+            if (boundedSnapshotReport
                 && (reportCancelled == null || reportRemainingMilliseconds == null)) return;
             for (var i = 0; i < 3 && !_cancel && ReportGuardAllows(reportAllowed); i++)
             {
                 try
                 {
                     if (!ReportGuardAllows(reportAllowed)) return;
-                    if (boundedInterfaceReport)
+                    if (boundedSnapshotReport)
                     {
                         if (!Client().TryPostBounded(
                                 "/api/snmp_report.php",
@@ -824,6 +847,7 @@ namespace EightWest.Agent
             public string LeaseToken="",Operation=OperationDiscovery;public List<string>Cidrs=new List<string>();
             public List<HealthTarget>HealthTargets=new List<HealthTarget>();
             public InterfaceTarget InterfaceTarget;
+            public InterfaceTarget LldpTarget;
             public static Assignment Parse(Dictionary<string, object> lease)
             {
                 if(lease==null
@@ -837,6 +861,7 @@ namespace EightWest.Agent
                     Cidrs=Strings(lease.ContainsKey("cidrs")?lease["cidrs"]:null),
                     HealthTargets=ParseHealthTargets(lease.ContainsKey("targets")?lease["targets"]:null),
                     InterfaceTarget=ParseInterfaceTarget(lease.ContainsKey("target")?lease["target"]:null),
+                    LldpTarget=ParseInterfaceTarget(lease.ContainsKey("target")?lease["target"]:null),
                     MaxHosts=Math.Min(HardMaxHosts,Math.Max(1,(int)Num(limits,"max_hosts",HardMaxHosts))),
                     MaxConcurrency=Math.Min(HardMaxConcurrency,Math.Max(1,(int)Num(limits,"max_concurrency",16))),
                     TimeoutMs=Math.Min(HardMaxTimeoutMs,Math.Max(250,(int)Num(limits,"timeout_ms",1000))),
@@ -847,6 +872,7 @@ namespace EightWest.Agent
                 if(a.ProfileId<=0||a.RunId<=0||a.Generation<=0||a.LeaseToken.Length!=43||a.Operation.Length==0)return null;
                 if(a.Operation==OperationHealthPoll)return a.HealthTargets.Count>0?a:null;
                 if(a.Operation==OperationInterfacePoll)return a.InterfaceTarget!=null?a:null;
+                if(a.Operation==OperationLldpPoll)return a.LldpTarget!=null?a:null;
                 return ExpandCidrs(a.Cidrs,a.MaxHosts).Count>0?a:null;
             }
         }

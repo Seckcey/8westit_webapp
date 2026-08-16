@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../lib/tenancy.php';
 require_once __DIR__ . '/../../lib/snmp_client_secrets.php';
 require_once __DIR__ . '/../../lib/snmp_health_assignment.php';
 require_once __DIR__ . '/../../lib/snmp_interfaces.php';
+require_once __DIR__ . '/../../lib/snmp_lldp_topology.php';
 enforce_https();
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST')json_err('POST required',405);
 $agent=require_agent();tenant_bind(tenant_of_agent($agent));
@@ -19,16 +20,24 @@ try{
         $isTest=($claim['status']??'')==='assigned';
         $isHealth=false;
         $isInterface=false;
+        $isLldp=false;
         if(!$isTest){
             $healthReady=snmp_health_runtime_ready(null,db());
             if(snmp_interfaces_enabled()&&!snmp_interface_schema_available(db()))
                 throw new RuntimeException('SNMP interface schema is unavailable');
-            $interfaceReady=snmp_interface_runtime_ready(null,db());$discoveryReady=snmp_polling_runtime_ready();
-            if(!$healthReady&&!$interfaceReady&&!$discoveryReady)json_out(['ok'=>true,'status'=>'disabled']);
+            if(snmp_lldp_enabled()&&!snmp_lldp_schema_available(db()))
+                throw new RuntimeException('SNMP LLDP schema is unavailable');
+            $interfaceReady=snmp_interface_runtime_ready(null,db());
+            $lldpReady=snmp_lldp_runtime_ready(null,db());$discoveryReady=snmp_polling_runtime_ready();
+            if(!$healthReady&&!$interfaceReady&&!$lldpReady&&!$discoveryReady)
+                json_out(['ok'=>true,'status'=>'disabled']);
             if($healthReady){$claim=snmp_health_claim(db(),(int)$agent['id']);$isHealth=($claim['status']??'')==='assigned';}
             if(!$isHealth&&$interfaceReady){$claim=snmp_interface_claim(db(),(int)$agent['id']);
                 $isInterface=($claim['status']??'')==='assigned';}
-            if(!$isHealth&&!$isInterface&&$discoveryReady)$claim=snmp_collector_claim(db(),(int)$agent['id']);
+            if(!$isHealth&&!$isInterface&&$lldpReady){$claim=snmp_lldp_claim(db(),(int)$agent['id']);
+                $isLldp=($claim['status']??'')==='assigned';}
+            if(!$isHealth&&!$isInterface&&!$isLldp&&$discoveryReady)
+                $claim=snmp_collector_claim(db(),(int)$agent['id']);
         }
         if(($claim['status']??'')!=='assigned')json_out(['ok'=>true]+$claim);
         $bearer=bearer_token()??'';
@@ -38,11 +47,14 @@ try{
                 ?snmp_health_materialize_assignment(db(),(int)$agent['id'],$bearer,$claim['lease'])
                 :($isInterface
                     ?snmp_interface_materialize_assignment(db(),(int)$agent['id'],$bearer,$claim['lease'])
-                    :snmp_polling_materialize_assignment(db(),(int)$agent['id'],$bearer,$claim['lease'])));}
+                    :($isLldp
+                        ?snmp_lldp_materialize_assignment(db(),(int)$agent['id'],$bearer,$claim['lease'])
+                        :snmp_polling_materialize_assignment(db(),(int)$agent['id'],$bearer,$claim['lease']))));}
         catch(Throwable$e){
             try{
                 if($isTest)snmp_credential_test_release(db(),(int)$agent['id'],(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
                 elseif($isInterface)snmp_interface_release(db(),(int)$agent['id'],(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
+                elseif($isLldp)snmp_lldp_release(db(),(int)$agent['id'],(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
                 else snmp_collector_release(db(),(int)$agent['id'],(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
             }catch(Throwable$ignored){}
             throw$e;
@@ -57,6 +69,9 @@ try{
         }elseif($isInterface){
             $lease['operation']='interface_poll';$lease['target']=$material['target'];
             $lease['limits']=['max_interfaces'=>MP_SNMP_INTERFACE_MAX_INTERFACES,'deadline_sec'=>60];
+        }elseif($isLldp){
+            $lease['operation']='lldp_poll';$lease['target']=$material['target'];
+            $lease['limits']=['max_neighbors'=>MP_SNMP_LLDP_MAX_NEIGHBORS,'deadline_sec'=>60];
         }else{
             $lease['operation']='discovery';
             $lease['limits']=['max_hosts'=>4096,'max_concurrency'=>32,'timeout_ms'=>1000,
@@ -73,6 +88,8 @@ try{
         if(!empty($health['matched'])){unset($health['matched']);json_out(['ok'=>true]+$health);}
         $interface=snmp_interface_renew(db(),(int)$agent['id'],$token,$generation);
         if(!empty($interface['matched'])){unset($interface['matched']);json_out(['ok'=>true]+$interface);}
+        $lldp=snmp_lldp_renew(db(),(int)$agent['id'],$token,$generation);
+        if(!empty($lldp['matched'])){unset($lldp['matched']);json_out(['ok'=>true]+$lldp);}
         json_out(['ok'=>true]+snmp_collector_renew(db(),(int)$agent['id'],$token,null,null,$generation));
     }
     if($action==='release'){

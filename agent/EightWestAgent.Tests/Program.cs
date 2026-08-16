@@ -1953,6 +1953,177 @@ namespace EightWest.Agent.Tests
                     && !(bool)failedInterfaceReport["is_truncated"],
                 "a failed interface attempt cannot masquerade as a partial or availability-health report");
 
+            Console.WriteLine("== SNMP LLDP topology: fixed MIB, bounded paging, full snapshots ==");
+            var expectedLldpColumns = new[]
+            {
+                SnmpCollector.LldpLocalPortSubtypeOid,
+                SnmpCollector.LldpLocalPortIdOid,
+                SnmpCollector.LldpLocalPortDescOid,
+                SnmpCollector.LldpRemoteChassisSubtypeOid,
+                SnmpCollector.LldpRemoteChassisIdOid,
+                SnmpCollector.LldpRemotePortSubtypeOid,
+                SnmpCollector.LldpRemotePortIdOid,
+                SnmpCollector.LldpRemotePortDescOid,
+                SnmpCollector.LldpRemoteSystemNameOid,
+                SnmpCollector.LldpRemoteSystemDescOid,
+                SnmpCollector.LldpRemoteCapabilitiesSupportedOid,
+                SnmpCollector.LldpRemoteCapabilitiesEnabledOid,
+            };
+            Assert(SnmpCollector.LldpColumnOids.SequenceEqual(expectedLldpColumns)
+                    && SnmpCollector.LldpColumnOids.Distinct().Count() == 12
+                    && SnmpCollector.LldpColumnOids.All(SnmpCollector.IsLldpPollOid)
+                    && SnmpCollector.IsLldpPollOid(SnmpCollector.HealthUptimeOid)
+                    && SnmpCollector.IsLldpPollOid(SnmpCollector.LldpLastChangeOid)
+                    && !SnmpCollector.IsLldpPollOid("1.3.6.1.2.1.2.2"),
+                "LLDP uses exactly the fixed IEEE scalar and local/remote column allowlist");
+            Assert(SnmpCollector.LldpFenceCoherent(100, 101, 90, 90)
+                    && !SnmpCollector.LldpFenceCoherent(101, 100, 90, 90)
+                    && !SnmpCollector.LldpFenceCoherent(100, 101, 90, 91),
+                "LLDP completion requires monotonic uptime and unchanged remote-table timestamp");
+
+            var lldpRepeated = SnmpCollector.TryPageLldpColumn(
+                SnmpCollector.LldpRemoteChassisIdOid,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier(root + ".1.17.1"), new OctetString("a")),
+                    new Variable(new ObjectIdentifier(root + ".1.17.1"), new OctetString("b")),
+                }),
+                () => false, () => 60000, out _, out var lldpRepeatedFailure);
+            Assert(!lldpRepeated && lldpRepeatedFailure == SnmpCollector.FailureProtocolError,
+                "LLDP pager rejects repeated or non-advancing OIDs");
+            var lldpOutOfTree = SnmpCollector.TryPageLldpColumn(
+                SnmpCollector.LldpRemoteChassisIdOid,
+                (root, cursor, timeout) => SnmpCollector.InterfaceBulkPage.Success(new List<Variable>
+                {
+                    new Variable(new ObjectIdentifier("1.3.6.1.2.1.1.1.0"), new OctetString("end")),
+                }),
+                () => false, () => 60000, out var lldpOutOfTreeValues, out var lldpOutOfTreeFailure);
+            Assert(lldpOutOfTree && lldpOutOfTreeValues.Count == 0 && lldpOutOfTreeFailure == "none",
+                "LLDP pager treats the first strict out-of-subtree varbind as an empty column end");
+            var lldpLimitPage = SnmpCollector.TryPageLldpColumn(
+                SnmpCollector.LldpRemoteChassisIdOid,
+                (root, cursor, timeout) =>
+                {
+                    var start = cursor == root ? 1 : int.Parse(cursor.Split('.').Last()) + 1;
+                    return SnmpCollector.InterfaceBulkPage.Success(Enumerable.Range(start, 16)
+                        .Select(i => new Variable(new ObjectIdentifier(root + ".1.17." + i),
+                            new OctetString("x"))).ToList());
+                },
+                () => false, () => 60000, out _, out var lldpLimitFailure);
+            Assert(!lldpLimitPage && lldpLimitFailure == SnmpCollector.FailureNeighborLimit,
+                "LLDP pager rejects the 257th remote row without returning a partial snapshot");
+            var lldpCancelledPager = SnmpCollector.TryPageLldpColumn(
+                SnmpCollector.LldpRemoteChassisIdOid,
+                (root, cursor, timeout) => throw new InvalidOperationException("must not request"),
+                () => true, () => 60000, out _, out var lldpCancelledFailure);
+            Assert(!lldpCancelledPager && lldpCancelledFailure == SnmpCollector.FailureCancelled,
+                "LLDP pager checks cancellation before every network request");
+
+            var lldpColumns = SnmpCollector.LldpColumnOids.ToDictionary(
+                oid => oid, oid => (IList<Variable>)new List<Variable>(), StringComparer.Ordinal);
+            lldpColumns[SnmpCollector.LldpLocalPortSubtypeOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpLocalPortSubtypeOid + ".17"),
+                    new Integer32(5)),
+            };
+            lldpColumns[SnmpCollector.LldpLocalPortIdOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpLocalPortIdOid + ".17"),
+                    new OctetString("eth0")),
+            };
+            lldpColumns[SnmpCollector.LldpLocalPortDescOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpLocalPortDescOid + ".17"),
+                    new OctetString("Uplink")),
+            };
+            var lldpRemoteSuffix = ".123.17.1";
+            lldpColumns[SnmpCollector.LldpRemoteChassisSubtypeOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemoteChassisSubtypeOid + lldpRemoteSuffix),
+                    new Integer32(4)),
+            };
+            lldpColumns[SnmpCollector.LldpRemoteChassisIdOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemoteChassisIdOid + lldpRemoteSuffix),
+                    new OctetString(new byte[] { 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff })),
+            };
+            lldpColumns[SnmpCollector.LldpRemotePortSubtypeOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemotePortSubtypeOid + lldpRemoteSuffix),
+                    new Integer32(5)),
+            };
+            lldpColumns[SnmpCollector.LldpRemotePortIdOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemotePortIdOid + lldpRemoteSuffix),
+                    new OctetString("port1")),
+            };
+            lldpColumns[SnmpCollector.LldpRemotePortDescOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemotePortDescOid + lldpRemoteSuffix),
+                    new OctetString("Port 1")),
+            };
+            lldpColumns[SnmpCollector.LldpRemoteSystemNameOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemoteSystemNameOid + lldpRemoteSuffix),
+                    new OctetString("Core Switch")),
+            };
+            lldpColumns[SnmpCollector.LldpRemoteCapabilitiesSupportedOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemoteCapabilitiesSupportedOid + lldpRemoteSuffix),
+                    new OctetString(new byte[] { 0x14 })),
+            };
+            lldpColumns[SnmpCollector.LldpRemoteCapabilitiesEnabledOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.LldpRemoteCapabilitiesEnabledOid + lldpRemoteSuffix),
+                    new OctetString(new byte[] { 0x14 })),
+            };
+            Assert(SnmpCollector.TryBuildLldpNeighbors(lldpColumns, out var lldpNeighbors,
+                        out var lldpBuildFailure)
+                    && lldpBuildFailure == "none" && lldpNeighbors.Count == 1
+                    && (int)lldpNeighbors[0]["local_port_num"] == 17
+                    && (string)lldpNeighbors[0]["local_port_id_hex"] == "65746830"
+                    && (string)lldpNeighbors[0]["remote_chassis_id_hex"] == "aabbccddeeff"
+                    && (string)lldpNeighbors[0]["remote_system_name"] == "Core Switch"
+                    && (string)lldpNeighbors[0]["remote_system_desc"] == "",
+                "LLDP rows align the exact remote tuple with subtype-aware local port evidence");
+            var emptyLldpColumns = SnmpCollector.LldpColumnOids.ToDictionary(
+                oid => oid, oid => (IList<Variable>)new List<Variable>(), StringComparer.Ordinal);
+            Assert(SnmpCollector.TryBuildLldpNeighbors(emptyLldpColumns,
+                        out var zeroLldpNeighbors, out var zeroLldpFailure)
+                    && zeroLldpNeighbors.Count == 0 && zeroLldpFailure == "none",
+                "required LLDP scalars plus empty tables produce a truthful zero-neighbor snapshot");
+            var mismatchedLldpColumns = lldpColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            mismatchedLldpColumns[SnmpCollector.LldpRemotePortIdOid] = new List<Variable>();
+            Assert(!SnmpCollector.TryBuildLldpNeighbors(mismatchedLldpColumns, out _,
+                        out var mismatchedLldpFailure)
+                    && mismatchedLldpFailure == SnmpCollector.FailureProtocolError,
+                "missing mandatory remote-column evidence rejects the full LLDP snapshot");
+
+            Assert(SnmpCollector.TryBuildLldpReport(30, 10, 7, 4, new string('L', 43),
+                        "completed", "none", 200, 150, 4, "001122aabbcc", lldpNeighbors,
+                        () => false, () => 60000, out var lldpReport, out var lldpReportFailure)
+                    && lldpReportFailure == "none"
+                    && (string)lldpReport["kind"] == SnmpCollector.LldpReportKind
+                    && (string)lldpReport["status"] == "completed"
+                    && ((IList<Dictionary<string, object>>)lldpReport["neighbors"]).Count == 1
+                    && !(bool)lldpReport["is_truncated"],
+                "LLDP completed wire report is exact, full, and explicitly non-truncated");
+            Assert(SnmpCollector.TryBuildLldpReport(30, 10, 7, 4, new string('L', 43),
+                        "failed", SnmpCollector.FailureUnsupported, null, null, null, "", lldpNeighbors,
+                        () => false, () => 60000, out var unsupportedLldpReport, out _)
+                    && (string)unsupportedLldpReport["status"] == "failed"
+                    && (string)unsupportedLldpReport["failure_code"] == SnmpCollector.FailureUnsupported
+                    && unsupportedLldpReport["sys_uptime_ticks"] == null
+                    && ((IList<Dictionary<string, object>>)unsupportedLldpReport["neighbors"]).Count == 0,
+                "unsupported LLDP MIB emits safe terminal evidence and no partial neighbors");
+            Assert(!SnmpCollector.TryBuildLldpReport(30, 10, 7, 4, new string('L', 43),
+                        "completed", "none", 200, 150, 4, "001122aabbcc", lldpNeighbors,
+                        () => true, () => 60000, out var cancelledLldpReport, out var cancelledLldpReportFailure)
+                    && cancelledLldpReport == null
+                    && cancelledLldpReportFailure == SnmpCollector.FailureCancelled,
+                "LLDP final report assembly fails closed when the cycle cancellation fence closes");
+
             var cancelAfterParseCredential = SnmpCollector.Credential.Parse(
                 new Dictionary<string, object>
                 {
@@ -2020,6 +2191,34 @@ namespace EightWest.Agent.Tests
                     && interfaceV2Arguments[2] == null && interfaceV2Arguments[3] == null,
                 "interface_poll rejects v2c after clearing the decrypted credential working copy");
 
+            var lldpAssignmentLease = new Dictionary<string, object>(interfaceAssignmentLease)
+            {
+                ["operation"] = SnmpCollector.OperationLldpPoll,
+                ["limits"] = new Dictionary<string, object>
+                    { ["max_neighbors"] = 256, ["deadline_sec"] = 60 },
+            };
+            var lldpAssignmentArguments = new object[] { lldpAssignmentLease, bearer, null, null };
+            var lldpAssignmentParsed = parseAssignment != null
+                && (bool)parseAssignment.Invoke(null, lldpAssignmentArguments);
+            var parsedLldpAssignment = lldpAssignmentArguments[2];
+            Assert(lldpAssignmentParsed && parsedLldpAssignment != null
+                    && (string)parsedLldpAssignment.GetType().GetField("Operation")
+                        .GetValue(parsedLldpAssignment) == SnmpCollector.OperationLldpPoll
+                    && ((SnmpCollector.InterfaceTarget)parsedLldpAssignment.GetType()
+                        .GetField("LldpTarget").GetValue(parsedLldpAssignment)).DeviceId == largeDeviceId,
+                "a lease-bound LLDP assignment accepts exactly one server-selected saved device");
+            if (lldpAssignmentArguments[3] is SnmpCollector.Credential parsedLldpCredential)
+                parsedLldpCredential.Clear();
+            var lldpV2Lease = new Dictionary<string, object>(lldpAssignmentLease)
+            {
+                ["credential"] = interfaceV2Envelope,
+            };
+            var lldpV2Arguments = new object[] { lldpV2Lease, bearer, null, null };
+            Assert(parseAssignment != null
+                    && !(bool)parseAssignment.Invoke(null, lldpV2Arguments)
+                    && lldpV2Arguments[2] == null && lldpV2Arguments[3] == null,
+                "lldp_poll rejects v2c after clearing the decrypted credential working copy");
+
             var discoveryV2Lease = new Dictionary<string, object>
             {
                 ["profile_id"] = largeProfileId,
@@ -2040,11 +2239,11 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.19.0", "the interface-polling agent reports version 1.19.0");
+            Assert(Worker.Version == "1.20.0", "the LLDP-capable agent reports version 1.20.0");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 20, "exactly 20 capabilities advertised after interface polling ships");
+            Assert(caps.Length == 21, "exactly 21 capabilities advertised after LLDP topology ships");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -2069,6 +2268,8 @@ namespace EightWest.Agent.Tests
                 "the default-off, lease-fenced SNMP collector is advertised (1.17.0+)");
             Assert(caps.Contains("snmp_interface_polling"),
                 "the exact-device interface snapshot capability is advertised (1.19.0+)");
+            Assert(caps.Contains("snmp_lldp_topology"),
+                "the exact-device LLDP topology capability is advertised (1.20.0+)");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 

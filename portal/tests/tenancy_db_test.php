@@ -251,6 +251,17 @@ $ddl = [
         in_bps DECIMAL(30,4) NULL, out_bps DECIMAL(30,4) NULL,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (tenant_id,device_id,if_index)) ENGINE=InnoDB",
+    "CREATE TABLE network_lldp_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, profile_id INT NOT NULL, device_id BIGINT NOT NULL,
+        run_status VARCHAR(16) NOT NULL DEFAULT 'running', failure_code VARCHAR(32) NOT NULL DEFAULT '',
+        neighbor_count INT NOT NULL DEFAULT 0, sys_uptime_ticks BIGINT NULL,
+        remote_table_change_ticks BIGINT NULL, local_chassis_subtype INT NULL,
+        local_chassis_id_hex VARCHAR(510) NOT NULL DEFAULT '', report_hash CHAR(64) NOT NULL DEFAULT '',
+        observed_at DATETIME NULL, started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at DATETIME NULL) ENGINE=InnoDB",
+    "CREATE TABLE network_lldp_neighbors (tenant_id INT NOT NULL DEFAULT 1, device_id BIGINT NOT NULL,
+        neighbor_key CHAR(64) NOT NULL, is_present TINYINT NOT NULL DEFAULT 1,
+        PRIMARY KEY (tenant_id,device_id,neighbor_key)) ENGINE=InnoDB",
     "CREATE TABLE network_alert_policies (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, device_id BIGINT NOT NULL,
         is_enabled TINYINT NOT NULL DEFAULT 0, notifications_enabled TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB",
@@ -970,6 +981,8 @@ $pdo->exec("INSERT INTO network_interface_runs (id,tenant_id,profile_id,device_i
     (32,3,31,3001,'running',0,NULL,'',NULL,'2099-01-01 00:01:00',NULL)");
 $pdo->exec("INSERT INTO network_interfaces (tenant_id,device_id,if_index,rate_state,in_bps,out_bps)
     VALUES (3,3001,1,'current',12.0000,34.0000)");
+$pdo->exec("INSERT INTO network_lldp_runs (id,tenant_id,profile_id,device_id,run_status,started_at)
+    VALUES (32,3,31,3001,'running','2099-01-01 00:01:00')");
 $pdo->exec("INSERT INTO svc_outbox
     (id,tenant_id,alert_id,attempts,max_attempts,next_attempt_at,delivered_at,last_error) VALUES
     (31,3,301,0,3,NULL,NULL,NULL),
@@ -1030,6 +1043,7 @@ t('lifecycle collision: refusal rolls back status, ownership, hierarchy, key, wo
     && $pdo->query("SELECT rate_state FROM network_interfaces
         WHERE tenant_id=3 AND device_id=3001 AND if_index=1")->fetchColumn() === 'current'
     && $pdo->query("SELECT run_status FROM network_interface_runs WHERE id=32")->fetchColumn() === 'running'
+    && $pdo->query("SELECT run_status FROM network_lldp_runs WHERE id=32")->fetchColumn() === 'running'
     && (int)$pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=31")->fetchColumn() === 301
     && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=31")->fetchColumn() === 0
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 0
@@ -1056,6 +1070,7 @@ t('lifecycle suspend: every changed surface reports an exact nonzero count',
     && $suspendResult['network_poll_runs_cancelled'] === 2
     && $suspendResult['network_scan_runs_cancelled'] === 2
     && $suspendResult['network_interface_runs_cancelled'] === 1
+    && $suspendResult['network_lldp_runs_cancelled'] === 1
     && $suspendResult['network_profile_leases_cleared'] === 1
     && $suspendResult['svc_outbox_dead_lettered'] === 1
     && $suspendResult['jobs_expired'] === 3
@@ -1204,7 +1219,7 @@ $zeroReactivationCounts = true;
 foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped',
           'network_alert_deliveries_skipped','network_alert_policies_disabled','svc_outbox_dead_lettered',
           'network_poll_runs_cancelled','network_scan_runs_cancelled',
-          'network_interface_runs_cancelled','network_profile_leases_cleared',
+          'network_interface_runs_cancelled','network_lldp_runs_cancelled','network_profile_leases_cleared',
           'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted','patch_schedules_disabled'] as $countKey) {
     $zeroReactivationCounts = $zeroReactivationCounts && $reactivateResult[$countKey] === 0;
 }
@@ -1223,6 +1238,7 @@ t('lifecycle reactivate: only status changes; no device, key, or old work is res
         WHERE tenant_id=3 AND device_id=3001 AND rate_state='unavailable'
           AND in_bps IS NULL AND out_bps IS NULL")->fetchColumn() === 1
     && $pdo->query("SELECT run_status FROM network_interface_runs WHERE id=32")->fetchColumn() === 'cancelled'
+    && $pdo->query("SELECT run_status FROM network_lldp_runs WHERE id=32")->fetchColumn() === 'cancelled'
     && $pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=31")->fetchColumn() === null
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE tenant_id=1 AND name='8 West Reclaimed Devices'")->fetchColumn() === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_reactivate'")->fetchColumn() === 1
@@ -1251,6 +1267,8 @@ $pdo->exec("INSERT INTO network_scan_runs
     (id,tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at)
     VALUES (41,4,41,401,'running','2099-01-01 00:00:00','2099-01-01 00:01:00')");
 $pdo->exec("INSERT INTO network_interface_runs (id,tenant_id,profile_id,device_id,run_status)
+    VALUES (41,4,41,4001,'running')");
+$pdo->exec("INSERT INTO network_lldp_runs (id,tenant_id,profile_id,device_id,run_status)
     VALUES (41,4,41,4001,'running')");
 $pdo->exec("INSERT INTO svc_outbox (id,tenant_id,alert_id,attempts,max_attempts) VALUES (41,4,401,1,4)");
 $pdo->exec("INSERT INTO jobs (id,agent_id,status) VALUES (41,401,'running')");
@@ -1297,6 +1315,7 @@ t('lifecycle rollback: job, tool, patch, alert, and svc cancellation all revert'
     && $pdo->query("SELECT run_status FROM network_scan_runs WHERE id=41")->fetchColumn() === 'running'
     && $pdo->query("SELECT finished_at FROM network_scan_runs WHERE id=41")->fetchColumn() === null
     && $pdo->query("SELECT run_status FROM network_interface_runs WHERE id=41")->fetchColumn() === 'running'
+    && $pdo->query("SELECT run_status FROM network_lldp_runs WHERE id=41")->fetchColumn() === 'running'
     && (int)$pdo->query("SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=41")->fetchColumn() === 401
     && (int)$pdo->query("SELECT attempts FROM svc_outbox WHERE id=41")->fetchColumn() === 1
     && $pdo->query("SELECT next_attempt_at FROM svc_outbox WHERE id=41")->fetchColumn() === null
@@ -1831,9 +1850,27 @@ t('lifecycle mixed deploy: a partially present optional family fails closed and 
     && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1101")->fetchColumn() === 'pending'
     && !$pdo->inTransaction());
 
+// A separately deployed LLDP family must follow the same strict absent-vs-partial rule.
+$pdo->exec('DROP TABLE network_interface_runs');
+$pdo->exec('DROP TABLE network_lldp_neighbors');
+$partialLldpFamilyFailure = '';
+try {
+    mp_tenant_lifecycle_atomic($pdo, $legacyTenantId, 'suspend', static function (): void {});
+} catch (TenantLifecycleInvalid $e) {
+    $partialLldpFamilyFailure = $e->getMessage();
+}
+t('lifecycle mixed deploy: a partially present LLDP family fails closed and rolls back',
+    $partialLldpFamilyFailure === 'tenant lifecycle schema family is incomplete'
+    && $pdo->query("SELECT status FROM tenants WHERE id=$legacyTenantId")->fetchColumn() === 'active'
+    && (int)$pdo->query("SELECT tenant_id FROM agents WHERE id=1101")->fetchColumn() === $legacyTenantId
+    && (int)$pdo->query("SELECT is_active FROM enrollment_keys WHERE id=111")->fetchColumn() === 1
+    && $pdo->query("SELECT status FROM alert_deliveries WHERE id=1101")->fetchColumn() === 'pending'
+    && !$pdo->inTransaction());
+
 $legacyAbsentNetworkTables = [
     'network_alert_deliveries', 'network_alerts', 'network_alert_policies',
     'network_interface_runs', 'network_interfaces',
+    'network_lldp_neighbors', 'network_lldp_runs',
     'network_device_metric_rollups', 'network_device_metric_samples', 'network_device_poll_state',
     'network_poll_run_targets', 'network_poll_runs', 'network_device_addresses', 'network_devices',
     'network_scan_runs', 'network_collectors', 'network_scan_profiles',
@@ -1861,7 +1898,7 @@ $legacyOptionalCountsZero = true;
 foreach ([
     'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
-    'network_interface_runs_cancelled', 'network_profile_leases_cleared',
+    'network_interface_runs_cancelled', 'network_lldp_runs_cancelled','network_profile_leases_cleared',
 ] as $countKey) {
     $legacyOptionalCountsZero = $legacyOptionalCountsZero && $legacyResult[$countKey] === 0;
 }

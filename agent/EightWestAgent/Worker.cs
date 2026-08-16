@@ -32,7 +32,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.19.0";
+            return "1.20.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -624,6 +624,7 @@ namespace EightWest.Agent
             "lan_scan",
             "snmp_collector",
             "snmp_interface_polling",
+            "snmp_lldp_topology",
             "self_update_signed",
             "realtime_ws",
             "sensor_av_posture",

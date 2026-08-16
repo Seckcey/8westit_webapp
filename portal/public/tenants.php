@@ -102,6 +102,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                                 . ' network_poll_runs=' . $counts['network_poll_runs_cancelled']
                                 . ' network_scan_runs=' . $counts['network_scan_runs_cancelled']
                                 . ' network_interface_runs=' . $counts['network_interface_runs_cancelled']
+                                . ' network_lldp_runs=' . $counts['network_lldp_runs_cancelled']
                                 . ' network_profile_leases=' . $counts['network_profile_leases_cleared']
                                 . ' svc=' . $counts['svc_outbox_dead_lettered']
                                 . ' jobs=' . $counts['jobs_expired']
@@ -113,8 +114,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     }
                 );
                 $snmpRunSummary = (int)$result['network_poll_runs_cancelled'] . ' health, '
-                    . (int)$result['network_scan_runs_cancelled'] . ' discovery, and '
-                    . (int)$result['network_interface_runs_cancelled'] . ' interface run(s)';
+                    . (int)$result['network_scan_runs_cancelled'] . ' discovery, '
+                    . (int)$result['network_interface_runs_cancelled'] . ' interface, and '
+                    . (int)$result['network_lldp_runs_cancelled'] . ' LLDP run(s)';
                 if ($transition === 'suspend') {
                     $_SESSION['mp_flash'] = ['ok', 'Suspended. ' . (int)$result['agents_reclaimed']
                         . ' device(s) moved to the reserved 8 West client; enrollment and pending work were stopped. SNMP stopped: '

@@ -10,7 +10,7 @@ require_once __DIR__.'/snmp_health_assignment.php';
 
 const MP_SNMP_INTERFACE_REPORT_KIND = 'milepost-snmp-interface-report-v1';
 const MP_SNMP_INTERFACE_CAPABILITY = 'snmp_interface_polling';
-const MP_SNMP_INTERFACE_AGENT_VERSION = '1.19.0';
+const MP_SNMP_INTERFACE_AGENT_VERSION = '1.20.0';
 const MP_SNMP_INTERFACE_MAX_INTERFACES = 256;
 const MP_SNMP_INTERFACE_INTERVAL_SEC = 900;
 const MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_SEC = 1800;

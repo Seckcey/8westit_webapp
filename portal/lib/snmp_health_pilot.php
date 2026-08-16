@@ -13,7 +13,7 @@ require_once __DIR__ . '/snmp_health_pilot_stop.php';
 const MP_SNMP_HEALTH_PILOT_KIND = 'milepost-snmp-health-pilot-v1';
 const MP_SNMP_HEALTH_PILOT_CONFIRM = 'START_BOUNDED_SNMPV3_HEALTH_PILOT';
 const MP_SNMP_HEALTH_PILOT_LOCK = 'milepost:snmp-health-pilot';
-const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.19.0';
+const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.20.0';
 const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
 if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
     '/srv/8west/apps/milepost/snmp-health-pilot-window.json');
@@ -283,7 +283,7 @@ function snmp_health_pilot_config_kill_polling(string$source):?string
     return$updated;
 }
 
-/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,key_ready:bool} */
+/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,lldp_off:bool,key_ready:bool} */
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
@@ -292,9 +292,11 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):arr
     /* Interface collection is a later, separately approved gate. Absence is its documented false
        default; a true value must never hitchhike on the health controller's polling transition. */
     $interfaces=($raw['interfaces_enabled']??false)===false;
+    $lldp=($raw['lldp_topology_enabled']??false)===false;
     $key=snmp_polling_master_secret($raw)!==null;
-    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$key,'discovery_off'=>$discovery,
-        'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,'key_ready'=>$key];
+    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$lldp&&$key,'discovery_off'=>$discovery,
+        'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,
+        'lldp_off'=>$lldp,'key_ready'=>$key];
 }
 
 function snmp_health_pilot_utc(string$value):?DateTimeImmutable
@@ -528,6 +530,11 @@ function snmp_health_pilot_active_ids(PDO$pdo,int$tenantId,string$kind):array
         $statement=tenant_prepare($pdo,"SELECT id FROM network_interface_runs
             WHERE tenant_id=? AND run_status='running' ORDER BY id",$tenantId);
     }
+    elseif($kind==='lldp_runs'){
+        if(!snmp_collector_lldp_runs_available($pdo))return[];
+        $statement=tenant_prepare($pdo,"SELECT id FROM network_lldp_runs
+            WHERE tenant_id=? AND run_status='running' ORDER BY id",$tenantId);
+    }
     else throw new InvalidArgumentException('invalid fixed active query');
     $statement->execute([$tenantId]);$rows=$statement->fetchAll(PDO::FETCH_COLUMN);
     return array_map('intval',is_array($rows)?$rows:[]);
@@ -548,7 +555,7 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
     $checks=['tenant_active'=>false,'client_match'=>false,'agent_match'=>false,'agent_exact_version'=>false,
         'agent_fresh_capable'=>false,'all_profiles_off'=>false,'all_collectors_off'=>false,'all_leases_clear'=>false,
         'no_credential_tests'=>false,'no_discovery_work'=>false,'no_health_work'=>false,
-        'no_interface_work'=>false,'exact_targets'=>false];
+        'no_interface_work'=>false,'no_lldp_work'=>false,'exact_targets'=>false];
     $tenant=tenant_prepare($pdo,'SELECT t.status,c.id AS client_id FROM tenants t JOIN clients c ON c.tenant_id=t.id WHERE t.id=? AND c.tenant_id=? AND c.id=?',$safe['tenant_id']);
     $tenant->execute([$safe['tenant_id'],$safe['tenant_id'],$safe['client_id']]);$owner=$tenant->fetch();
     $checks['tenant_active']=is_array($owner)&&(string)$owner['status']==='active';
@@ -570,6 +577,7 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
     /* Code may precede the additive interface migration; the fixed probe makes absence quiet while
        any present running interface generation blocks a new pilot start. */
     $checks['no_interface_work']=snmp_health_pilot_global_quiet($pdo,'interface_runs');
+    $checks['no_lldp_work']=snmp_health_pilot_global_quiet($pdo,'lldp_runs');
 
     $observed=[];$contracts=[];$exact=true;
     foreach($safe['targets']as$target){
@@ -711,6 +719,16 @@ function snmp_health_pilot_db_stop(PDO$pdo,array$spec,bool$stateScopeMatched=fal
             $cancelInterfaces->execute(array_merge([$safe['tenant_id']],$profileIds));
             $interfacesCancelled=$cancelInterfaces->rowCount();
         }
+        $lldpCancelled=0;
+        if(snmp_collector_lldp_runs_available($pdo)){
+            $cancelLldp=tenant_prepare($pdo,"UPDATE network_lldp_runs
+                SET run_status='cancelled',failure_code='',neighbor_count=0,sys_uptime_ticks=NULL,
+                    remote_table_change_ticks=NULL,local_chassis_subtype=NULL,local_chassis_id_hex='',
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running'",$safe['tenant_id']);
+            $cancelLldp->execute(array_merge([$safe['tenant_id']],$profileIds));
+            $lldpCancelled=$cancelLldp->rowCount();
+        }
         $disabled=[];foreach($safe['targets']as$t){
             if(isset($disabled[$t['profile_id']]))continue;$disabled[$t['profile_id']]=true;
             $c=tenant_prepare($pdo,'UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=? AND id=? AND profile_id=? AND agent_id=?',$safe['tenant_id']);
@@ -728,6 +746,7 @@ function snmp_health_pilot_db_stop(PDO$pdo,array$spec,bool$stateScopeMatched=fal
         $verify->execute(array_merge([$safe['tenant_id'],$safe['client_id']],$profileIds));
         if((int)$verify->fetchColumn()!==0)throw new RuntimeException('pilot stop verification refused');
         $pdo->commit();return['runs_cancelled'=>$cancelled,'interface_runs_cancelled'=>$interfacesCancelled,
+            'lldp_runs_cancelled'=>$lldpCancelled,
             'profiles_disabled'=>count($profileIds),
             'leases_cleared'=>count($profileIds),'target_mapping_drift'=>$mappingDrift];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}

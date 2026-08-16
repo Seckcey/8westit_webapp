@@ -176,7 +176,7 @@ snmp_pilot_t('expired, offset, wrong-duration and extra-key state fail closed',
  &&snmp_health_pilot_window_sanitize($state+['note'=>'x'],$clock)===null);
 snmp_pilot_t('window target projection contains only exact device and IP pairs',
  snmp_health_pilot_window_targets($state,1,1,10,2,$clock)===[['device_id'=>1,'ip'=>'192.168.0.145']]);
-$canary=['os_name'=>'Microsoft Windows 11','agent_version'=>'1.19.0','capabilities_json'=>'["snmp_collector","snmp_interface_polling"]'];
+$canary=['os_name'=>'Microsoft Windows 11','agent_version'=>'1.20.0','capabilities_json'=>'["snmp_collector","snmp_interface_polling","snmp_lldp_topology"]'];
 snmp_pilot_t('pilot canary identity requires the exact agent version and capability',
  snmp_health_pilot_agent_exact($canary)
  &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.19.1']))

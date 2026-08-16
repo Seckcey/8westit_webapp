@@ -348,6 +348,7 @@ return [
         'polling_enabled'   => false,
         // Read-only IF-MIB/IF-X-MIB snapshots for exact saved devices. No activation UI exists.
         'interfaces_enabled'=> false,
+        'lldp_topology_enabled'=> false,
         'allow_v2c'         => false,
         // Server-side incident gate. Exact-device policies and alerts.enabled remain independent.
         'alerts_enabled'    => false,

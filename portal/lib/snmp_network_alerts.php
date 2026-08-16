@@ -523,6 +523,18 @@ function snmp_network_device_retire(
                     $deviceRetiredAt
                 );
             }
+            if (!function_exists('snmp_lldp_cancel_device_runs')) {
+                $lldpLibrary = __DIR__ . '/snmp_lldp_topology.php';
+                if (is_file($lldpLibrary)) require_once $lldpLibrary;
+            }
+            if (function_exists('snmp_lldp_cancel_device_runs')) {
+                snmp_lldp_cancel_device_runs(
+                    $transactionPdo,
+                    $tenantId,
+                    $deviceId,
+                    $deviceRetiredAt
+                );
+            }
 
             if ($changed) {
                 $retire = tenant_prepare(

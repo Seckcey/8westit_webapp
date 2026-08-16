@@ -137,6 +137,14 @@ if [[ "$selection" == "phase7_3_snmp_interfaces" ]]; then
     || { echo "REFUSED: sync and hash-check the SNMP interfaces server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "phase7_3_snmp_lldp_topology" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: SNMP LLDP migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SNMP LLDP TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the SNMP LLDP server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -195,6 +203,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     phase7_3_snmp_interfaces)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION'"; exit 1; }
+      ;;
+    phase7_3_snmp_lldp_topology)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;
