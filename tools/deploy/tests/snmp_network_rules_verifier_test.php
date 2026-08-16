@@ -13,8 +13,8 @@ snmp_nrule_verifier_t('migration bytes exist',is_string($migration));if(!is_stri
 $normalized=str_replace(["\r\n","\r"],"\n",$migration);
 $statements=mp_snmp_nrule_mig_split(mp_snmp_nrule_mig_exec_section($normalized));
 snmp_nrule_verifier_t('full and executable migration pins match independently',
-    strlen($normalized)===11649&&hash('sha256',$normalized)===MP_SNMP_NRULE_MIG_FULL_SHA256
-    &&strlen(mp_snmp_nrule_mig_exec_section($normalized))===10433
+    strlen($normalized)===11586&&hash('sha256',$normalized)===MP_SNMP_NRULE_MIG_FULL_SHA256
+    &&strlen(mp_snmp_nrule_mig_exec_section($normalized))===10370
     &&mp_snmp_nrule_mig_exec_sha($normalized)===MP_SNMP_NRULE_MIG_EXEC_SHA256);
 snmp_nrule_verifier_t('payload is exactly two session statements plus four CREATEs',
     mp_snmp_nrule_mig_payload_shape($statements)&&count($statements)===6
@@ -45,9 +45,10 @@ foreach($checks as$tableChecks)foreach($tableChecks as$expression)
     $canonical=$canonical&&!str_starts_with(mp_snmp_ifh_mig_norm_expression($expression),'!invalid-');
 snmp_nrule_verifier_t('every expected CHECK has a semantic canonical form',$canonical);
 $lifecycle=$checks['network_rule_alerts']['ck_netrulealert_lifecycle'];
-$weakerLifecycle=str_replace("(acked_by IS NULL OR acked_at IS NOT NULL) AND ",'',$lifecycle);
+$weakerLifecycle=str_replace(" AND acked_at IS NOT NULL",'',$lifecycle);
 snmp_nrule_verifier_t('ack and resolution lifecycle weakening is rejected',
-    mp_snmp_ifh_mig_norm_expression($lifecycle)!==mp_snmp_ifh_mig_norm_expression($weakerLifecycle));
+    !str_contains($lifecycle,'acked_by')
+    &&mp_snmp_ifh_mig_norm_expression($lifecycle)!==mp_snmp_ifh_mig_norm_expression($weakerLifecycle));
 $policy=$checks['network_rule_policies']['ck_netrulepolicy_shape'];
 snmp_nrule_verifier_t('hysteresis and notification-gate weakening is rejected',
     mp_snmp_ifh_mig_norm_expression($policy)!==mp_snmp_ifh_mig_norm_expression(

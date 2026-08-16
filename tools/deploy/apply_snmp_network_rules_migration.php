@@ -8,8 +8,8 @@ require_once __DIR__.'/apply_snmp_interface_history_migration.php';
 const MP_SNMP_NRULE_MIG_ID='phase7_3_snmp_network_rules';
 const MP_SNMP_NRULE_MIG_TABLE='network_rule_policies';
 const MP_SNMP_NRULE_MIG_REPO_PATH='portal/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql';
-const MP_SNMP_NRULE_MIG_EXEC_SHA256='031533e21bd3575fbd866938b1b606ed8cc2c258cf47a03978de3e604c33e8b3';
-const MP_SNMP_NRULE_MIG_FULL_SHA256='63853b7ec1fb9791df9ed013c666c904f2aead246b1ec2e6f29c957a46e856fb';
+const MP_SNMP_NRULE_MIG_EXEC_SHA256='8cebee6b62f552a2c7c78e9f788555aa0884bebe16691b9e711b923751b53b9e';
+const MP_SNMP_NRULE_MIG_FULL_SHA256='312a59743b9f51dd4ae6fd29649f8cf5b50d8e5fb3a1809ff09b9abee83a457a';
 const MP_SNMP_NRULE_MIG_MODE='100644';
 const MP_SNMP_NRULE_MIG_MARKER='SET NAMES utf8mb4;';
 const MP_SNMP_NRULE_MIG_LOCK='milepost:migration:phase7_3_snmp_network_rules';
@@ -191,10 +191,10 @@ function mp_snmp_nrule_mig_expected_checks():array
         'network_rule_states'=>['ck_netrulestate_shape'=>$state],
         'network_rule_alerts'=>[
             'ck_netrulealert_shape'=>$alertShape,
-            'ck_netrulealert_lifecycle'=>"(acked_by IS NULL OR acked_at IS NOT NULL) AND ((status = 'open'"
+            'ck_netrulealert_lifecycle'=>"(status = 'open'"
                 ." AND acked_at IS NULL AND resolved_at IS NULL AND resolution_reason = '') OR (status = 'acked'"
                 ." AND acked_at IS NOT NULL AND resolved_at IS NULL AND resolution_reason = '') OR"
-                ." (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> ''))",
+                ." (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')",
             'ck_netrulealert_times'=>'last_observed_at >= opened_at AND (acked_at IS NULL OR acked_at >= opened_at)'
                 .' AND (resolved_at IS NULL OR resolved_at >= opened_at)'
                 .' AND (resolved_at IS NULL OR acked_at IS NULL OR resolved_at >= acked_at)'

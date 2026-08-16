@@ -160,14 +160,11 @@ CREATE TABLE IF NOT EXISTS network_rule_alerts (
     )
   ),
   CONSTRAINT ck_netrulealert_lifecycle CHECK (
-    (acked_by IS NULL OR acked_at IS NOT NULL)
-    AND (
     (status = 'open' AND acked_at IS NULL
       AND resolved_at IS NULL AND resolution_reason = '')
     OR (status = 'acked' AND acked_at IS NOT NULL
       AND resolved_at IS NULL AND resolution_reason = '')
     OR (status = 'resolved' AND resolved_at IS NOT NULL AND resolution_reason <> '')
-    )
   ),
   CONSTRAINT ck_netrulealert_times CHECK (
     last_observed_at >= opened_at

@@ -80,8 +80,8 @@ const MIGSNMPIFH_REL = 'portal/db/migrations/2026-08-16_phase7_3_snmp_interface_
 const PINSNMPIFH_FULL = 'd05c35c4a7d474b832b81affad1a16f581f3a5ac15f491cebe7c6077d6c7a1da';
 const PINSNMPIFH_EXEC = '8dff1f3c230dd2b0ff338407242f788bb242b2d40629e68dab0654b5131fa359';
 const MIGSNMPNRULES_REL = 'portal/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql';
-const PINSNMPNRULES_FULL = '63853b7ec1fb9791df9ed013c666c904f2aead246b1ec2e6f29c957a46e856fb';
-const PINSNMPNRULES_EXEC = '031533e21bd3575fbd866938b1b606ed8cc2c258cf47a03978de3e604c33e8b3';
+const PINSNMPNRULES_FULL = '312a59743b9f51dd4ae6fd29649f8cf5b50d8e5fb3a1809ff09b9abee83a457a';
+const PINSNMPNRULES_EXEC = '8cebee6b62f552a2c7c78e9f788555aa0884bebe16691b9e711b923751b53b9e';
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -1148,7 +1148,7 @@ test('php lint and the pure SNMP interface-history verifier pass', (t) => {
 
 test('the SNMP network-rule migration and both pin authorities match exactly', () => {
   const bytes = Buffer.from(readN(MIGSNMPNRULES_REL), 'utf8');
-  assert.equal(bytes.length, 11649, 'SNMP network-rule migration byte-size drift');
+  assert.equal(bytes.length, 11586, 'SNMP network-rule migration byte-size drift');
   assert.equal(sha256(bytes), PINSNMPNRULES_FULL, 'SNMP network-rule full SHA-256 drift');
   const marker = Buffer.from('SET NAMES utf8mb4;');
   const idx = bytes.indexOf(marker);
