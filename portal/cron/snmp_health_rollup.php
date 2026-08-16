@@ -2,10 +2,11 @@
 /**
  * CLI-only retention and rollup maintenance for recurring SNMP health metrics.
  *
- * Nothing schedules this file. If scheduling is separately approved, the current EC2 path is
- * /srv/8west/apps/milepost/current/cron/snmp_health_rollup.php. It refuses to run unless an operator
- * chooses exactly --dry-run (read-only counts) or --apply (idempotent rollups followed by bounded
- * pruning). The SNMP polling gate and every profile/collector remain unchanged.
+ * Production scheduling is an explicit runtime operation recorded in the interface-history closeout;
+ * migration/deploy never installs or activates it. The current EC2 path is
+ * /srv/8west/apps/milepost/current/cron/snmp_health_rollup.php. It refuses to run unless an operator or
+ * the reviewed schedule chooses exactly --dry-run (read-only counts) or --apply (idempotent rollups
+ * followed by bounded pruning). The SNMP polling gate and every profile/collector remain unchanged.
  */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(403);exit("Forbidden\n");}

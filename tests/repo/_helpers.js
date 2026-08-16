@@ -28,10 +28,11 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
  *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
  *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
  */
-const CURRENT_PRODUCTION_SHA = '75861577fd0713cf229b166b07140ec06fbee67a';
+const CURRENT_PRODUCTION_SHA = 'c6716ea5c4b8907b105325adb30681dfcaa0a7f1';
 
 /** Superseded accepted-production SHAs, newest first. HISTORICAL EVIDENCE — never "current", never erased. */
 const HISTORICAL_PRODUCTION_SHAS = Object.freeze([
+  '75861577fd0713cf229b166b07140ec06fbee67a',  // Default-off SNMP LLDP release (superseded by the interface-history/agent 1.21.0 release, 2026-08-16)
   '94669af321fe3bf5f8345034dd7aa280078640fc',  // Default-off SNMP health/alerts/interfaces release (superseded by the LLDP/agent 1.20.0 release, 2026-08-16)
   '252a25d789f1ed3d5de8930b398cde1f7a8a9bfa',  // Client-scoped SNMP setup/presentation + site-lineage hotfix (superseded by the health/alerts/interfaces release, 2026-08-15)
   '6b239f440a9f81ad795c23b0cdec1a017e8e40bd',  // Default-off SNMP foundation PRs #323/#326 (superseded by the client presentation release and hotfix, 2026-08-14)

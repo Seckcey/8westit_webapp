@@ -1,19 +1,22 @@
 # Phase 7.3 — SNMP network discovery and monitoring foundation
 
 **Production status:** the protected discovery, recurring-health, availability-alert, current-interface,
-and LLDP foundations are deployed at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed,
-published with `fleet_wide=false`, and assigned only to RPM-DC1. The bounded two-device RPM health/LLDP
-canary produced green health and honest `unsupported` LLDP evidence on both access points, with zero
-neighbor rows or guessed links. Signed-in presentation acceptance passed, and every discovery, health,
-interface, LLDP, and v2c gate plus the exact profiles/collectors/leases returned off. The exact-device
-availability-alert state-machine canary also passed: quiet through two misses, one incident at the third,
-signed-in acknowledgement, first-fresh-success recovery, and one open plus one recovery delivery queued.
-The sender was then moved to a dedicated exact-mailbox Exchange Application RBAC app; a fresh bounded
-incident proved one Graph-accepted open and one Graph-accepted recovery delivery through the normal
-dispatcher, with no duplicate send and every gate returned off. Exchange message-trace indexing for those
-two real alert subjects remains the final provider-delivery evidence. Full evidence is in
+LLDP, and interface-history foundations are deployed at `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`.
+Agent 1.21.0 is signed, published with `fleet_wide=false`, and assigned only to RPM-DC1. The bounded
+two-device history canary appended 72 immutable rows across four complete reports and proved honest
+baseline-to-current traffic plus reliability rates for all 18 interfaces on each AP. Discovery, LLDP, and
+availability alerts stayed quiet; every runtime gate and exact profile/collector/lease returned off. The
+discovery, health, availability-alert, interface, LLDP, and v2c gates all returned off. The
+earlier alert CRITICAL and RESOLVED subjects are now provider-traced as delivered from the dedicated
+exact-mailbox Exchange Application RBAC app. Full evidence is in
+[`deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md`](deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md),
 [`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md) and
 [`deployment/SNMP_ALERT_CANARY_2026_08_16.md`](deployment/SNMP_ALERT_CANARY_2026_08_16.md).
+
+The exact-device availability-alert state-machine canary stayed quiet through two misses, opened on the
+third miss, accepted a signed-in acknowledgement, and auto-resolved on the first-fresh-success recovery.
+Its real CRITICAL and RESOLVED messages were then provider-traced as delivered without generating another
+incident or notification.
 
 **Current release boundary (deployed, default-off):** LLDP remains a separate exact-device `lldp_poll`
 operation backed by a protected two-table schema, bounded IEEE LLDP-MIB collection, latest-neighbor
@@ -203,17 +206,17 @@ The LLDP-topology migration adds two empty, directly tenant-owned tables:
 | `network_lldp_runs` | One generation-fenced exact-device LLDP attempt with local identity, stable-walk evidence, safe terminal state, and server report hash. |
 | `network_lldp_neighbors` | Latest subtype-aware local/remote identity, resolved saved-device/interface references, and missing-state per device. |
 
-The current source branch adds a separately protected, still-unapplied interface-history migration with
-two more empty, directly tenant-owned tables:
+The deployed interface-history migration added two more directly tenant-owned tables. They were empty at
+protected apply and received rows only during the separately started bounded canary:
 
 | Table | Purpose |
 |---|---|
 | `network_interface_metric_samples` | One immutable complete-report sample per exact device/run/interface, including traffic and reliability counter evidence plus honest transition state. |
 | `network_interface_metric_rollups` | Exact per-interface hour/day aggregates for six fixed metrics; no cross-interface totals. |
 
-Every migration creates no rows and changes no enable flag. The new history family remains unavailable in
-production until its exact protected migration and default-off release are accepted. Richer inventory
-snapshots, richer network thresholds, and trap ingestion remain later reviewed work.
+Every migration creates no rows and changes no enable flag. The history family remains unavailable before
+its complete exact schema is present. Richer inventory snapshots, richer network thresholds, and trap
+ingestion remain later reviewed work.
 
 ## Deployed discovery collector boundary
 
@@ -258,10 +261,12 @@ check** or **Missed 2 checks**; the third consecutive failure shows **Not respon
 check immediately restores **Responding**. The page separately labels the latest monitoring check and the
 last discovery scan so users do not mistake saved inventory for active monitoring.
 
-`portal/cron/snmp_health_rollup.php` is an operator-run maintenance command, not an installed schedule.
-Each invocation advances at most one complete UTC hour and one complete UTC day, never aggregates the
-current partial bucket, closes only provably stale generations, and prunes in fixed batches after the
-required rollup exists. It requires an explicit `--dry-run` or `--apply` argument and changes no SNMP gate.
+`portal/cron/snmp_health_rollup.php` is the bounded maintenance command for health, interface, and LLDP
+retention. Each invocation advances at most one complete UTC hour and one complete UTC day, never
+aggregates the current partial bucket, closes only provably stale generations, and prunes in fixed batches
+after the required rollup exists. It requires an explicit `--dry-run` or `--apply` argument and changes no
+SNMP gate. The accepted production schedule and its external log are recorded in the interface-history
+closeout; scheduling remains an explicit runtime operation rather than a migration side effect.
 
 ## Interface-snapshot boundary in this release slice
 
@@ -273,10 +278,10 @@ profile, collector, credential, capability, and device all agree, and the device
 tests win first, then health checks, then interface work, then LLDP work, then discovery, so interface
 snapshots cannot starve a higher-priority safety or availability check.
 
-The deployed Agent 1.20.0 walks the twelve fixed IF-MIB/IF-X-MIB columns needed for identity,
+The deployed Agent 1.21.0 walks the fixed IF-MIB/IF-X-MIB columns needed for identity,
 administrative/operational state, reported link speed, physical address, 64-bit inbound/outbound octets,
-and the per-interface `ifCounterDiscontinuityTime`, plus `sysUpTime.0`. The source-ready Agent 1.21.0
-extends that fixed vocabulary—not caller-selected OIDs—with the Counter32 `ifInDiscards`, `ifInErrors`,
+and the per-interface `ifCounterDiscontinuityTime`, plus `sysUpTime.0`. It extends that fixed
+vocabulary—not caller-selected OIDs—with the Counter32 `ifInDiscards`, `ifInErrors`,
 `ifOutDiscards`, and `ifOutErrors` columns and emits `milepost-snmp-interface-report-v2`. Counter64 values
 cross the wire as canonical decimal strings; discontinuity and reliability counters cross as unsigned
 JSON integers or null when the exact MIB column is unsupported. Each assignment names exactly one saved
@@ -299,7 +304,7 @@ is not a substitute for this per-interface reset evidence. Reliability rates add
 four Counter32 values, unchanged discontinuity evidence, increasing uptime, and non-regressing counters.
 Because a Counter32 regression is ambiguous, Milepost marks the rate unavailable and never guesses a wrap.
 
-On the source-ready history schema, only a complete fenced report appends samples in the same transaction
+On the deployed history schema, only a complete fenced report appends samples in the same transaction
 as the latest snapshot. Replays, failures, stale generations, partial reports, and rolled-back writes append
 nothing. The existing CLI-only maintenance command advances bounded complete UTC hour/day rollups and
 retains raw/hour/day evidence for 2/90/730 days. The UI lazily reads one exact tenant/client/device/interface
@@ -313,10 +318,12 @@ from the observation time of a completed snapshot, current from missing interfac
 polling or policy toggle, agent action, job, automation, or ticket action. Its optional history disclosure
 is read-only and lazy; retired devices may show retained evidence only and never look actively collected.
 
-The protected interface migration and initial 1.19.0 runtime shipped with `interfaces_enabled=false`.
+The protected interface migrations and initial 1.19.0 runtime shipped with `interfaces_enabled=false`.
 The bounded interface canary completed on that release and returned the interface gate off. Agent 1.20.0
 has since superseded it only on the exact RPM collector while retaining the reviewed interface contract.
-This is one named-client acceptance result, not broader rollout authorization.
+Agent 1.21.0 has since superseded 1.20.0 on that same exact collector. Its bounded canary proved the
+immutable history, six lazy chart series, and learning-to-current reliability contract; the interface gate
+was then returned false. This is one named-client acceptance result, not broader rollout authorization.
 
 ## LLDP neighbor/topology boundary in this release slice
 
