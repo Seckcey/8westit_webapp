@@ -58,16 +58,16 @@ $pdo->exec("DELETE FROM inventory"); $pdo->exec("DELETE FROM agents"); $pdo->exe
 $pdo->prepare("INSERT INTO users (id, username, password_hash, full_name, role) VALUES (1,'t_admin',?, 'Test Admin','admin'), (2,'t_tech',?, 'Test Tech','tech')")
     ->execute([password_hash('x', PASSWORD_DEFAULT), password_hash('x', PASSWORD_DEFAULT)]);
 $mkAgent = $pdo->prepare(
-    "INSERT INTO agents (id, agent_uid, auth_token_hash, hostname, agent_version, rustdesk_id, rustdesk_pass,
-                         rustdesk_status_json, last_seen_at, heartbeat_secs, is_archived)
-     VALUES (?,?,?,?,?,?,?,?,?,60,?)");
-$mkAgent->execute([1, 'uid-online-000000000000000000000001', hash('sha256', 'tok1'), 'PC-ONLINE',  '1.6.0', '123456789', 'KEEP-ME', null, date('Y-m-d H:i:s'), 0]);
-$mkAgent->execute([2, 'uid-archv-000000000000000000000002', hash('sha256', 'tok2'), 'PC-ARCHIVED','1.6.0', '999888777', 'OLDPASS', null, date('Y-m-d H:i:s'), 1]);
-$mkAgent->execute([3, 'uid-offln-000000000000000000000003', hash('sha256', 'tok3'), 'PC-OFFLINE', '1.6.0', '111222333', 'OLDPASS', null, date('Y-m-d H:i:s', time() - 86400), 0]);
-$mkAgent->execute([4, 'uid-faild-000000000000000000000004', hash('sha256', 'tok4'), 'PC-FAILED',  '1.6.0', '444555666', 'OLDPASS',
+    "INSERT INTO agents (id, agent_uid, auth_token_hash, hostname, agent_version, os_name, capabilities_json,
+                         rustdesk_id, rustdesk_pass, rustdesk_status_json, last_seen_at, heartbeat_secs, is_archived)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,60,?)");
+$mkAgent->execute([1, 'uid-online-000000000000000000000001', hash('sha256', 'tok1'), 'PC-ONLINE',  '1.6.0', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '123456789', 'KEEP-ME', null, date('Y-m-d H:i:s'), 0]);
+$mkAgent->execute([2, 'uid-archv-000000000000000000000002', hash('sha256', 'tok2'), 'PC-ARCHIVED','1.6.0', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '999888777', 'OLDPASS', null, date('Y-m-d H:i:s'), 1]);
+$mkAgent->execute([3, 'uid-offln-000000000000000000000003', hash('sha256', 'tok3'), 'PC-OFFLINE', '1.6.0', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '111222333', 'OLDPASS', null, date('Y-m-d H:i:s', time() - 86400), 0]);
+$mkAgent->execute([4, 'uid-faild-000000000000000000000004', hash('sha256', 'tok4'), 'PC-FAILED',  '1.6.0', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '444555666', 'OLDPASS',
     json_encode(['provision_status' => 'failed', 'provision_detail' => 'service not ready: RustDesk service did not reach Running in time']),
     date('Y-m-d H:i:s'), 0]);
-$mkAgent->execute([5, 'uid-encod-000000000000000000000005', hash('sha256', 'tok5'), 'PC-ENCODE',  '1.6.0', '12 34', 'P', null, date('Y-m-d H:i:s'), 0]);
+$mkAgent->execute([5, 'uid-encod-000000000000000000000005', hash('sha256', 'tok5'), 'PC-ENCODE',  '1.6.0', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '12 34', 'P', null, date('Y-m-d H:i:s'), 0]);
 echo "  seeded 2 users, 5 agents\n";
 
 $ADMIN = ['uid' => 1, 'csrf' => 'testcsrf'];
@@ -293,6 +293,13 @@ run_page('api/jobs.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
     'output' => 'RustDesk update: expected 1.4.9 but installed version is 1.4.8 (was 1.4.8) ...']));
 ok($pdo->query("SELECT status FROM jobs WHERE id=$uid2")->fetchColumn() === 'error',
     'failed update reports an actionable error status');
+
+echo "== capability heartbeat absence vs explicit empty ==\n";
+ok($stored(1, 'capabilities_json') === '["rustdesk_remote_in"]',
+    'heartbeats that omit capabilities preserve the prior advertised set');
+run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode(['capabilities' => []]));
+ok($stored(1, 'capabilities_json') === '[]',
+    'an explicit empty capability report clears the prior advertised execution surface');
 
 echo "\n" . ($FAIL === 0 ? "ALL $PASS PORTAL ASSERTIONS PASSED" : "$FAIL FAILED / $PASS passed") . "\n";
 exit($FAIL === 0 ? 0 : 1);

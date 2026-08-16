@@ -67,10 +67,10 @@ $capJson = '';
 $capabilityStorageKey = 'capabilities_json';
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
-    if ($capSet !== []) {
-        $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);
-        if ($enc !== false && strlen($enc) <= 4000) $capJson = $enc;
-    }
+    // An explicit [] is meaningful: this build reports no execution surface, so clear any
+    // capability set retained from an older installation. Only an ABSENT key preserves storage.
+    $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);
+    if ($enc !== false && strlen($enc) <= 4000) $capJson = $enc;
 }
 
 // Phase 6.1c: MEASURED isolation state (founder-ruled D5 "Option B" — the badge follows the

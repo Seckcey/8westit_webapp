@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/alerts.php';
+require_once __DIR__ . '/capabilities.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
 if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20260815a');
@@ -77,7 +78,8 @@ function render_agent_patch_state(
 function render_agent_operator_action(array $agent, bool $online): void
 {
     $agentId = (int)($agent['id'] ?? 0);
-    if ($online && !empty($agent['rustdesk_id'])) {
+    $remoteSurface = in_array(mp_agent_platform($agent), ['windows', 'macos'], true);
+    if ($remoteSurface && $online && !empty($agent['rustdesk_id'])) {
         ?><a class="btn-sm btn-primary" href="remote.php?id=<?= $agentId ?>" title="Connect to this computer's screen.">Connect</a><?php
     } else {
         ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $agentId ?>">View&nbsp;details</a><?php

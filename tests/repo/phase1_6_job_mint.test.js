@@ -67,7 +67,7 @@ test('jobs.php locks active tenant then current agent before minting', () => {
     'the locked tenant row must be rechecked as exactly active');
 
   const tenantLock = LIB_FLAT.indexOf('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
-  const agentLock = LIB_FLAT.indexOf('SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const agentLock = LIB_FLAT.indexOf('SELECT id, os_name, capabilities_json FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
   const insert = LIB_FLAT.indexOf("$sql = 'INSERT INTO jobs (");
   assert.ok(tenantLock >= 0 && agentLock > tenantLock && insert > agentLock,
     'required order is tenant lock, then owned-agent lock, then INSERT');
@@ -149,6 +149,7 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/lib/jobs.php',
   'portal/tests/jobs_lib_test.php',
   'portal/tests/job_dispatch_test.php',
+  'portal/tests/tool_lifecycle_guard_test.php',
   'portal/tests/tenancy_db_test.php',
 ]);
 

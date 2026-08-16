@@ -153,12 +153,14 @@ try {
         if ($existing) {
             $stmt = $pdo->prepare(
                 'UPDATE agents SET auth_token_hash=?, hostname=?, os_name=?, os_version=?,
-                    agent_version=?, client_id=COALESCE(client_id, ?),
+                    agent_version=?, capabilities_json=NULL, client_id=COALESCE(client_id, ?),
                     site = CASE WHEN site = \'\' THEN ? ELSE site END,
                     tags = CASE WHEN tags = \'\' THEN ? ELSE tags END,
                     is_archived=0
                  WHERE id=? AND tenant_id=?'
             );
+            // Re-attachment can replace the installed binary. Clear the previous build's claimed
+            // execution surface until this installation sends its first capability heartbeat.
             $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $ek['client_id'],
                             $kSite, $kTags, $existing['id'], $tenantId]);
             $agentId = (int)$existing['id'];

@@ -24,6 +24,10 @@
  * each caller must remember.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/capabilities.php';
+
+/** Typed refusal used when the platform/capability snapshot changes before a real-time push. */
+final class MpJobContractRefused extends RuntimeException {}
 
 /**
  * Mint one jobs row and return its id (the canonical idempotency key). Fail-closed: an invalid
@@ -39,6 +43,9 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
 {
     if ($agentId <= 0) {
         throw new InvalidArgumentException('mp_job_insert: agent id must be positive');
+    }
+    if (!array_key_exists($jobType, mp_job_requirements())) {
+        throw new InvalidArgumentException('mp_job_insert: unknown job type');
     }
     $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id']);
     if ($unknown) {
@@ -98,11 +105,20 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             throw new RuntimeException('mp_job_insert: tenant is not active');
         }
         $agent = $pdo->prepare(
-            'SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+            'SELECT id, os_name, capabilities_json
+               FROM agents
+              WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
         );
-        if (!$agent instanceof PDOStatement || $agent->execute([$agentId, $tenantId]) !== true
-            || $agent->fetchColumn() === false) {
+        if (!$agent instanceof PDOStatement || $agent->execute([$agentId, $tenantId]) !== true) {
             throw new RuntimeException('mp_job_insert: agent is no longer owned by the active tenant');
+        }
+        $agentRow = $agent->fetch();
+        if (!is_array($agentRow)) {
+            throw new RuntimeException('mp_job_insert: agent is no longer owned by the active tenant');
+        }
+        $decision = mp_agent_job_decision($agentRow, $jobType);
+        if (!$decision['ok']) {
+            throw new RuntimeException('mp_job_insert: agent job contract refused ' . $decision['reason']);
         }
 
         $sql = 'INSERT INTO jobs (' . implode(', ', $cols) . ') VALUES (' . implode(',', $vals) . ')';
@@ -157,18 +173,45 @@ function mp_job_active_tenant_effect(
             throw new RuntimeException('mp_job_active_tenant_effect: tenant is not active');
         }
         $agent = $pdo->prepare(
-            'SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+            'SELECT id, os_name, capabilities_json
+               FROM agents
+              WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
         );
-        if (!$agent instanceof PDOStatement || $agent->execute([$agentId, $tenantId]) !== true
-            || $agent->fetchColumn() === false) {
+        if (!$agent instanceof PDOStatement || $agent->execute([$agentId, $tenantId]) !== true) {
+            throw new RuntimeException('mp_job_active_tenant_effect: agent ownership changed');
+        }
+        $agentRow = $agent->fetch();
+        if (!is_array($agentRow)) {
             throw new RuntimeException('mp_job_active_tenant_effect: agent ownership changed');
         }
         $job = $pdo->prepare(
-            "SELECT id FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running' FOR UPDATE"
+            "SELECT id, job_type FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running' FOR UPDATE"
         );
-        if (!$job instanceof PDOStatement || $job->execute([$jobId, $agentId]) !== true
-            || $job->fetchColumn() === false) {
+        if (!$job instanceof PDOStatement || $job->execute([$jobId, $agentId]) !== true) {
             throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');
+        }
+        $jobRow = $job->fetch();
+        if (!is_array($jobRow)) {
+            throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');
+        }
+
+        // Capabilities and platform can change after the initial mint (for example a re-enrollment
+        // racing the RT path). Re-check both under the same agent/job locks immediately before the
+        // external side effect. A refusal is terminalized, never pushed and never put back on poll.
+        $decision = mp_agent_job_decision($agentRow, (string)$jobRow['job_type']);
+        if (!$decision['ok']) {
+            $deny = $pdo->prepare(
+                "UPDATE jobs SET status='expired', finished_at=NOW(), output=?
+                  WHERE id=? AND agent_id=? AND status='running'"
+            );
+            if (!$deny instanceof PDOStatement
+                || $deny->execute(['Refused by the agent platform and capability contract.', $jobId, $agentId]) !== true) {
+                throw new RuntimeException('mp_job_active_tenant_effect: refusal update failed');
+            }
+            if (!$pdo->commit()) throw new RuntimeException('mp_job_active_tenant_effect: refusal commit failed');
+            throw new MpJobContractRefused(
+                'mp_job_active_tenant_effect: agent job contract refused ' . $decision['reason']
+            );
         }
 
         $result = $effect($pdo);

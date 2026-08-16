@@ -45,10 +45,16 @@ test('governed tool transitions preserve lifecycle expiry under stale completion
     tools.indexOf('function tool_invocation_link_dispatched'),
     tools.indexOf('function tool_invoke')
   );
-  assert.match(link, /CASE WHEN status='approved' THEN 'dispatched' ELSE status END/,
-    'linking an expired invocation must preserve its terminal status');
+  const invocationLock = link.indexOf("SELECT status, job_id, reason FROM tool_invocations");
+  const jobLock = link.indexOf("SELECT status FROM jobs WHERE id=?");
+  assert.ok(invocationLock >= 0 && jobLock > invocationLock,
+    'the late-link transaction must lock invocation before job to match lifecycle ordering');
   assert.match(link, /status IN \('approved','expired'\)/,
     'only the two expected post-dispatch states may receive the immutable job link');
+  assert.match(link, /'done' => 'done',[\s\S]*'error' => 'error',[\s\S]*'expired' => 'expired'/,
+    'a job that terminalized before linking must immediately terminalize its invocation');
+  assert.match(link, /\$invStatus === 'expired'[\s\S]*\? 'expired'/,
+    'linking must preserve an earlier tenant-lifecycle expiry');
   assert.match(tools, /tool_invocation_mark_dispatch_failed\(db\(\), \$invId\)/);
   assert.match(tools, /tool_invocation_link_dispatched\(db\(\), \$invId, \$jobId\)/);
 });

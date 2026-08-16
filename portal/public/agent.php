@@ -42,19 +42,21 @@ if ((int)($agent['isolated'] ?? 0) === 1) {
     $isoBadge = mp_isolation_badge($agent['isolated'], $isoInv);
 }
 
-// macOS device (Phase 7 Slice 7.1): presence + inventory ONLY. The Mac agent has no execution
-// surface — it never polls jobs, and PowerShell/CMD, Windows Update, winget, RustDesk repair/update,
-// and the MSI auto-update are Windows-agent features (remote-in is Slice 7.2, paused). The page shows
-// only Mac-relevant cards, and the POST allowlist below refuses execution actions SERVER-SIDE —
-// hiding a button is never the boundary. Detection: the Mac agent reports os_name from
-// `sw_vers -productName` ("macOS"); Windows agents report "Microsoft Windows …".
-$isMac = stripos((string)$agent['os_name'], 'mac') !== false
-      || stripos((string)$agent['os_name'], 'darwin') !== false;
+// Closed-world platform boundary. Every existing execution/update surface on this page is a
+// Windows-agent feature. macOS, Linux, and unknown devices remain presence/inventory-only until a
+// future agent advertises deliberately added platform-specific capabilities. The POST boundary is
+// authoritative; hiding the controls is only the matching presentation.
+$agentPlatform = mp_agent_platform($agent);
+$isWindows = $agentPlatform === 'windows';
+$isRestrictedPlatform = !$isWindows;
+$platformLabel = ['macos' => 'macOS', 'linux' => 'Linux', 'unknown' => 'unknown-platform'][$agentPlatform] ?? 'Windows';
+$hasRemoteSurface = $isWindows || $agentPlatform === 'macos';
+$canWake = mp_agent_job_decision($agent, 'wol_send')['ok'];
 
 $WS_TAB_ALLOW = ['overview','actions','console','software','scripts','timeline']; // Phase 5 Tier B tab allowlist
-// macOS: narrow to the SUBSET whose content exists for a Mac. Never a new tab — the Phase 5.2
+// Non-Windows: narrow to the subset whose content exists without a Windows execution surface.
 // guard pins the full list above, and this only ever removes entries.
-if ($isMac) $WS_TAB_ALLOW = ['overview', 'timeline'];
+if ($isRestrictedPlatform) $WS_TAB_ALLOW = ['overview', 'timeline'];
 
 // Typed flash survives the Post/Redirect/Get below via the session: ['ok'|'err', msg]. On the GET
 // render, $flash holds that array (or null); every POST branch stashes it directly and redirects.
@@ -64,11 +66,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? '';
 
-    // macOS: allow only metadata edits + archive. Every other action on this page queues Windows
-    // work (jobs the Mac agent never polls, or MSI/RustDesk mechanics that don't exist on a Mac) —
-    // refuse them here regardless of what the browser submitted.
-    if ($isMac && !in_array($action, ['update_agent', 'archive'], true)) {
-        $_SESSION['mp_flash'] = ['err', 'Not available for macOS devices — the Mac agent reports presence and inventory only.'];
+    // Non-Windows agents: allow metadata edits + archive only. Everything else queues or configures
+    // the Windows execution surface and is refused regardless of what the browser submitted.
+    if ($isRestrictedPlatform && !in_array($action, ['update_agent', 'archive'], true)) {
+        $_SESSION['mp_flash'] = ['err', "Not available for $platformLabel devices — this agent reports presence and inventory only."];
         header('Location: agent.php?id=' . $id);
         exit;
     }
@@ -548,7 +549,7 @@ $isAdmin      = (($user['role'] ?? '') === 'admin');
 $updatePending = ($devTarget !== '' && version_compare($devTarget, $curVer === '' ? '0' : $curVer, '>'));
 // The button is shown only when an admin can actually act: feature on, a global target set,
 // and that global target is strictly newer than what this agent is currently running.
-$canPushUpdate = !$isMac && $isAdmin && $auEnabled && $globalTarget !== ''
+$canPushUpdate = $isWindows && $isAdmin && $auEnabled && $globalTarget !== ''
     && version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>');   // MSI push — Windows agents only
 
 // ── RustDesk (remote access) reliability state for the System card.
@@ -568,7 +569,7 @@ $rdTarget   = trim((string)($ru['target_version'] ?? ''));
 // Server-enforced 1.6.0+ gate (lib/rustdesk.php); also drives the button UI below.
 $rdAgentOk  = rustdesk_agent_supported((string)($agent['agent_version'] ?? ''));
 // Update button: agent new enough AND feature configured AND version differs from the pin.
-$canRdUpdate = !$isMac && $isAdmin && $rdAgentOk && !empty($ru['enabled']) && $rdTarget !== ''
+$canRdUpdate = $isWindows && $isAdmin && $rdAgentOk && !empty($ru['enabled']) && $rdTarget !== ''
     && trim((string)($ru['installer_url'] ?? '')) !== ''
     && preg_match('/^[0-9a-f]{64}$/i', trim((string)($ru['sha256'] ?? '')))
     && $rdVer !== '' && $rdVer !== $rdTarget;
@@ -579,7 +580,7 @@ layout_header($agent['display_name'] ?: $agent['hostname'], $user);
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
    Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
 
-$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge): void {
+$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $hasRemoteSurface): void {
 ?>
 <div class="page-head">
   <h2>
@@ -590,21 +591,21 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
     <?php endif; ?>
   </h2>
   <div>
-    <?php if ($online && $agent['rustdesk_id']): ?>
+    <?php if ($hasRemoteSurface && $online && $agent['rustdesk_id']): ?>
       <a class="btn-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Remote In</a>
     <?php endif; ?>
-    <?php if (!$online && $wolMac !== '' && $wolSender): ?>
+    <?php if ($canWake && !$online && $wolMac !== '' && $wolSender): ?>
       <form method="post" class="inline-form" style="display:inline">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="wol_send">
         <button class="btn-primary" title="Broadcast a Wake-on-LAN packet to this computer's NIC via <?= e($wolSender['hostname'] ?: ('agent #' . $wolSender['id'])) ?> (online on the same /24). The machine must have WoL enabled in BIOS/NIC settings.">Wake</button>
       </form>
-    <?php elseif (!$online && lan_enabled()): ?>
+    <?php elseif ($canWake && !$online && lan_enabled()): ?>
       <span class="muted small"><?= $wolMac === ''
           ? 'No wake: no MAC on record yet (needs one inventory report).'
           : 'No wake: no online agent on this computer\'s /24 to send the packet.' ?></span>
     <?php endif; ?>
-    <?php if ($wolVerdict['state'] !== 'none'): ?>
+    <?php if ($canWake && $wolVerdict['state'] !== 'none'): ?>
       <span class="muted small" style="display:block;margin-top:.35rem"><?= e(lan_wake_verdict_text($wolVerdict)) ?></span>
     <?php endif; ?>
     <a class="back-link" href="index.php">&larr; Dashboard</a>
@@ -851,29 +852,29 @@ $render_rd_repair = function () use ($csrf): void {
 <?php
 };
 
-$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdFailed, $rdWarnings, $rdTarget, $canRdUpdate, $rdAgentOk, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isMac): void {
+$render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdFailed, $rdWarnings, $rdTarget, $canRdUpdate, $rdAgentOk, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface): void {
 ?>
   <section class="card" style="align-self:start">
     <h3>Device details</h3>
-    <?php if ($rdFailed): ?>
+    <?php if ($hasRemoteSurface && $rdFailed): ?>
       <div class="alert alert-warning">Remote-access credential setup <b>failed</b> on this computer —
         the stored password was NOT changed and remote sessions may not connect.
         <span class="muted small"><?= e((string)($rdStatus['provision_detail'] ?? '')) ?></span>
-        <?php if ($isAdmin && $agent['rustdesk_id'] && $rdAgentOk): ?>
+        <?php if ($isWindows && $isAdmin && $agent['rustdesk_id'] && $rdAgentOk): ?>
           <?php $render_rd_repair(); ?>
-        <?php elseif ($isAdmin && !$rdAgentOk): ?>
+        <?php elseif ($isWindows && $isAdmin && !$rdAgentOk): ?>
           <span class="muted small">Fixing this needs Milepost agent <?= e(rustdesk_agent_min_version()) ?> or newer on this computer — update the agent first.</span>
         <?php endif; ?>
       </div>
     <?php endif; ?>
-    <?php if ($rdUpdStatus === 'postponed'): ?>
+    <?php if ($isWindows && $rdUpdStatus === 'postponed'): ?>
       <div class="alert alert-info">The last RustDesk update was <b>postponed</b> — someone was in a remote
         session on this computer, so nothing was changed. It can safely be run again later.</div>
-    <?php elseif ($rdUpdStatus === 'failed'): ?>
+    <?php elseif ($isWindows && $rdUpdStatus === 'failed'): ?>
       <div class="alert alert-warning">The last RustDesk update <b>did not complete</b> on this computer.
         <span class="muted small"><?= e($rdUpdDetail) ?></span></div>
     <?php endif; ?>
-    <?php foreach ($rdWarnings as $w): ?>
+    <?php foreach ($hasRemoteSurface ? $rdWarnings : [] as $w): ?>
       <div class="alert alert-warning">Remote-access configuration: <?= e($w) ?></div>
     <?php endforeach; ?>
     <dl class="kv">
@@ -890,7 +891,7 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
         <dt>Local IP</dt><dd><?= e($agent['local_ip'] ?: '—') ?></dd>
         <dt>Monitoring software version</dt><dd>
           <?= e($curVer ?: '—') ?>
-          <?php if (!$isMac && $auEnabled && $globalTarget !== ''): // MSI auto-update annotations are Windows-only ?>
+          <?php if ($isWindows && $auEnabled && $globalTarget !== ''): // MSI auto-update annotations are Windows-only ?>
             <?php if ($updatePending): ?>
               <span class="tag tag-queued">update pending → <?= e($devTarget) ?></span>
             <?php elseif (version_compare($globalTarget, $curVer === '' ? '0' : $curVer, '>')): ?>
@@ -900,7 +901,7 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
             <?php endif; ?>
           <?php endif; ?>
         </dd>
-        <?php if (!$isMac): // RustDesk rows are Windows-agent surfaces (Mac remote-in is Slice 7.2, paused) ?>
+        <?php if ($hasRemoteSurface): // Read-only remote-in status exists for Windows and macOS ?>
         <dt>Remote-access ID</dt><dd><?= e($agent['rustdesk_id'] ?: 'not reported') ?></dd>
         <dt>Remote client (RustDesk)</dt><dd>
           <?= e($rdVer !== '' ? $rdVer : 'version not reported') ?>
@@ -928,11 +929,11 @@ $render_system = function () use ($online, $agent, $curVer, $auEnabled, $globalT
               <?= e((string)($rdStatus['update_detail'] ?? '')) ?> <?= e((string)($rdStatus['update_at'] ?? '')) ?></span>
           <?php endif; ?>
         </dd>
-        <?php endif; /* !$isMac RustDesk rows */ ?>
+        <?php endif; /* Windows/macOS read-only remote-in status */ ?>
       </dl>
-      <?php if ($isAdmin && $agent['rustdesk_id'] && $rdAgentOk && !$rdFailed): ?>
+      <?php if ($isWindows && $isAdmin && $agent['rustdesk_id'] && $rdAgentOk && !$rdFailed): ?>
         <?php $render_rd_repair(); /* on failure the same form renders inside the warning banner above */ ?>
-      <?php elseif ($isAdmin && $agent['rustdesk_id'] && !$rdAgentOk): ?>
+      <?php elseif ($isWindows && $isAdmin && $agent['rustdesk_id'] && !$rdAgentOk): ?>
       <p class="muted small">Remote-access credential repair and RustDesk updates need Milepost agent
         <?= e(rustdesk_agent_min_version()) ?> or newer — this computer runs
         <?= e(trim((string)$agent['agent_version']) !== '' ? $agent['agent_version'] : 'an unknown version') ?>.
@@ -1089,11 +1090,12 @@ $render_inventory = function () use ($invRow, $inventory): void {
 <?php
 };
 
-$render_archive = function () use ($csrf, $isAdmin): void {
+$render_archive = function () use ($csrf, $isAdmin, $isWindows): void {
   // Danger zone (archive + token reset) is admin-only — enforced server-side in the POST
   // dispatch above; this just keeps the UI honest for techs.
   if (!$isAdmin) return;
 ?>
+<?php if ($isWindows): ?>
 <details class="card danger mp-adv mp-adv-danger">
   <summary>Reset agent token</summary>
   <p class="muted small">Revokes this computer's bearer token — use after a suspected compromise. The agent re-enrolls itself on its next check-in using the enrollment key stored on the device; no reinstall needed.</p>
@@ -1103,6 +1105,7 @@ $render_archive = function () use ($csrf, $isAdmin): void {
     <button class="btn-sm btn-danger">Reset agent token</button>
   </form>
 </details>
+<?php endif; ?>
 <details class="card danger mp-adv mp-adv-danger">
   <summary>Remove this computer from the dashboard</summary>
   <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>
@@ -1263,8 +1266,14 @@ if (workspace_enabled()) {
         // platform that has no Windows Update surface.
         // Phase 1.6 R2: rows flow through the SHARED event mappers first — the summary renders the
         // same event the Timeline renders from the same row (no third dialect).
-        'summary' => mp_workspace_summary($online, array_map('mp_event_from_alert', $alertsOpen), $patch, patch_enabled() && !$isMac, array_map('mp_event_from_job', $jobRows)),
-        'isMac' => $isMac,
+        'summary' => mp_workspace_summary(
+            $online,
+            array_map('mp_event_from_alert', $alertsOpen),
+            $isWindows ? $patch : null,
+            patch_enabled() && $isWindows,
+            $isWindows ? array_map('mp_event_from_job', $jobRows) : []
+        ),
+        'windowsSurface' => $isWindows,
         'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
         'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,
         'system' => $render_system, 'quickactions' => $render_quickactions, 'runcmd' => $render_runcmd,
@@ -1276,9 +1285,9 @@ if (workspace_enabled()) {
         // gates on vuln.enabled and renders nothing while off.
         'vuln' => $render_vuln,
     ]);
-} elseif ($isMac) {
-    // Classic layout, macOS device: presence + inventory cards only (no patch/winget/actions/
-    // console/scripts — see the $isMac note at the top; the POST allowlist is the boundary).
+} elseif ($isRestrictedPlatform) {
+    // Classic layout, non-Windows device: presence + inventory cards only. The POST allowlist is
+    // the authoritative boundary for patching, actions, console, and scripts.
     $render_pagehead();
     $render_flash();
     echo "\r\n";

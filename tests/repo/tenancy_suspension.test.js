@@ -285,10 +285,15 @@ test('RT dispatch holds the lifecycle lock through the external push and fallbac
   const agentLock = effect.indexOf('AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
   const jobLock = effect.indexOf("status = 'running' FOR UPDATE");
   const invoke = effect.indexOf('$result = $effect($pdo)');
-  const commit = effect.indexOf('$pdo->commit()');
+  const commit = effect.indexOf('$pdo->commit()', invoke);
   assert.ok(tenantLock >= 0 && agentLock > tenantLock && jobLock > agentLock
     && invoke > jobLock && commit > invoke,
   'the tenant, endpoint, and running job must remain locked through the external effect');
+  const refusalUpdate = effect.indexOf("status='expired'");
+  const refusalCommit = effect.indexOf('$pdo->commit()', refusalUpdate);
+  const refusalThrow = effect.indexOf('throw new MpJobContractRefused', refusalCommit);
+  assert.ok(refusalUpdate > jobLock && refusalCommit > refusalUpdate && refusalThrow > refusalCommit,
+    'a platform/capability loss must commit terminal refusal before the typed exception leaves the gate');
 
   const dispatch = readN('portal/lib/job_dispatch.php');
   const mint = dispatch.indexOf('mp_job_insert($pdo');

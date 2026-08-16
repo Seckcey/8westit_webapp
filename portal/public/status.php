@@ -10,7 +10,7 @@ if (!current_user()) json_err('Unauthorized', 401);
 // T-7: the grid is tenant-bounded. `agents` carries its own tenant_id (ruling R3) but sits outside
 // the closed world, so the predicate is explicit on a raw prepare — the same shape as index.php's
 // read, which this endpoint's rows must mirror exactly (the poller repaints index.php's grid).
-$st = db()->prepare('SELECT id, last_seen_at, heartbeat_secs, last_user, public_ip, rustdesk_id FROM agents WHERE is_archived=0 AND tenant_id=?');
+$st = db()->prepare('SELECT id, os_name, last_seen_at, heartbeat_secs, last_user, public_ip, rustdesk_id FROM agents WHERE is_archived=0 AND tenant_id=?');
 $st->execute([tenant_require()]);
 $rows = $st->fetchAll();
 
@@ -35,7 +35,7 @@ foreach ($rows as $r) {
         'last_seen' => time_ago($r['last_seen_at']),
         'user'      => $r['last_user'] ?: '—',
         'public_ip' => $r['public_ip'] ?: '—',
-        'can_remote'=> (bool)$r['rustdesk_id'],
+        'can_remote'=> in_array(mp_agent_platform($r), ['windows', 'macos'], true) && (bool)$r['rustdesk_id'],
     ];
 }
 json_out(['ok' => true, 'agents' => $out]);

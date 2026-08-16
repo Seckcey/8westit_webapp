@@ -34,7 +34,7 @@ function work_queue_recent_failed_jobs(int $limit = 40): array
     try {
         $st = tenant_prepare(db(),
             "SELECT j.id, j.agent_id, j.job_type, j.status, j.created_at, j.finished_at,
-                    a.hostname, a.display_name, a.rustdesk_id, a.last_seen_at, a.heartbeat_secs,
+                    a.hostname, a.display_name, a.os_name, a.rustdesk_id, a.last_seen_at, a.heartbeat_secs,
                     c.name AS client_name
                FROM jobs j
                JOIN agents a ON a.id = j.agent_id AND a.is_archived = 0 AND a.tenant_id = ?

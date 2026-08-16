@@ -36,22 +36,98 @@ function tool_invocation_mark_dispatch_failed(PDO $pdo, int $invocationId): bool
 }
 
 /**
- * Link a minted job without reviving a lifecycle-expired invocation.
- * If this wins first, lifecycle later expires `dispatched`. If lifecycle wins first, the immutable
- * job link is recorded while the status and lifecycle reason stay expired.
+ * Link a minted job without reviving a lifecycle-expired invocation or missing a fast terminal job.
+ *
+ * The invocation deliberately locks before the job. Tenant lifecycle transitions update governed
+ * invocations before jobs, and the RT requeue path commits its job decision before closing the
+ * invocation. That shared order avoids an invocation<->job deadlock. The job status is then read
+ * under lock, so a result/refusal that beat this late link is reflected immediately instead of
+ * leaving the ledger stranded as `dispatched` forever.
  */
 function tool_invocation_link_dispatched(PDO $pdo, int $invocationId, int $jobId): bool
 {
     if ($invocationId <= 0 || $jobId <= 0) return false;
+    if ($pdo->inTransaction()) {
+        throw new RuntimeException('tool invocation link requires a standalone transaction');
+    }
+    if (!$pdo->beginTransaction() || !$pdo->inTransaction()) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw new RuntimeException('tool invocation link transaction unavailable');
+    }
+
+    try {
+        $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $inv = $pdo->prepare(
+            "SELECT status, job_id, reason FROM tool_invocations
+              WHERE id=? AND status IN ('approved','expired')" . $lock
+        );
+        if (!$inv instanceof PDOStatement || $inv->execute([$invocationId]) !== true) {
+            throw new RuntimeException('tool invocation link could not lock invocation');
+        }
+        $invRow = $inv->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($invRow)
+            || ($invRow['job_id'] !== null && (int)$invRow['job_id'] !== $jobId)) {
+            $pdo->rollBack();
+            return false;
+        }
+
+        $job = $pdo->prepare('SELECT status FROM jobs WHERE id=?' . $lock);
+        if (!$job instanceof PDOStatement || $job->execute([$jobId]) !== true) {
+            throw new RuntimeException('tool invocation link could not lock job');
+        }
+        $jobStatus = $job->fetchColumn();
+        if (!is_string($jobStatus)
+            || !in_array($jobStatus, ['queued', 'running', 'done', 'error', 'expired'], true)) {
+            $pdo->rollBack();
+            return false;
+        }
+
+        $invStatus = (string)$invRow['status'];
+        $nextStatus = $invStatus === 'expired'
+            ? 'expired'
+            : match ($jobStatus) {
+                'done' => 'done',
+                'error' => 'error',
+                'expired' => 'expired',
+                default => 'dispatched',
+            };
+        $reason = $invRow['reason'];
+        if ($invStatus === 'approved' && $jobStatus === 'expired') $reason = 'job expired';
+
+        $update = $pdo->prepare(
+            "UPDATE tool_invocations
+                SET job_id=?, status=?, reason=?
+              WHERE id=? AND status=? AND (job_id IS NULL OR job_id=?)"
+        );
+        if (!$update instanceof PDOStatement
+            || $update->execute([$jobId, $nextStatus, $reason, $invocationId, $invStatus, $jobId]) !== true
+            || $update->rowCount() !== 1) {
+            $pdo->rollBack();
+            return false;
+        }
+        if (!$pdo->commit()) throw new RuntimeException('tool invocation link commit failed');
+        return true;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * Close one already-linked invocation after its job was committed expired.
+ * This intentionally touches only tool_invocations: the late-link seam owns the invocation->job
+ * lock order and will observe the terminal job itself when it wins the race.
+ */
+function tool_invocation_expire_for_job(PDO $pdo, int $jobId): int
+{
+    if ($jobId <= 0) return 0;
     $st = $pdo->prepare(
         "UPDATE tool_invocations
-            SET job_id=?,
-                status=CASE WHEN status='approved' THEN 'dispatched' ELSE status END
-          WHERE id=? AND status IN ('approved','expired')"
+            SET status='expired', reason='job expired', decided_at=COALESCE(decided_at, CURRENT_TIMESTAMP)
+          WHERE job_id=? AND status IN ('approved','dispatched')"
     );
-    return $st instanceof PDOStatement
-        && $st->execute([$jobId, $invocationId]) === true
-        && $st->rowCount() === 1;
+    if (!$st instanceof PDOStatement || $st->execute([$jobId]) !== true) return 0;
+    return $st->rowCount();
 }
 
 if (defined('MP_TOOLS_LIFECYCLE_SEAM_ONLY') && MP_TOOLS_LIFECYCLE_SEAM_ONLY === true) return;
@@ -427,7 +503,8 @@ function tool_invocation_close_for_job(int $jobId, string $jobStatus): void
 
 /**
  * Close tool invocations whose linked job has EXPIRED (the job-expiry sweep in api/jobs.php does not
- * post a result, so those invocations would otherwise stay 'dispatched' forever). Set-based, idempotent,
+ * post a result, so those invocations would otherwise stay 'dispatched' forever). It reads candidate
+ * ids before invocation-only exact updates; idempotent and
  * defensive — sets status='expired' with a clear reason and preserves the job_id link. Also self-heals
  * any previously-expired-but-unclosed invocation for the agent.
  */
@@ -435,11 +512,18 @@ function tool_close_expired_invocations(int $agentId): void
 {
     if ($agentId <= 0) return;
     try {
-        db()->prepare(
-            "UPDATE tool_invocations ti JOIN jobs j ON j.id = ti.job_id
-                SET ti.status='expired', ti.reason='job expired', ti.decided_at=COALESCE(ti.decided_at, NOW())
-              WHERE j.agent_id=? AND j.status='expired' AND ti.status IN ('dispatched','approved')"
-        )->execute([$agentId]);
+        $pdo = db();
+        $find = $pdo->prepare(
+            "SELECT DISTINCT ti.job_id
+               FROM tool_invocations ti JOIN jobs j ON j.id = ti.job_id
+              WHERE j.agent_id=? AND j.status='expired'
+                AND ti.status IN ('dispatched','approved')"
+        );
+        if (!$find instanceof PDOStatement || $find->execute([$agentId]) !== true) return;
+        $jobIds = $find->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($jobIds as $expiredJobId) {
+            tool_invocation_expire_for_job($pdo, (int)$expiredJobId);
+        }
     } catch (Throwable $e) { /* tool tables optional / not migrated — never break the poll */ }
 }
 

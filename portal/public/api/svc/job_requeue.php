@@ -6,16 +6,17 @@
  * so the next 60s poll claims it. Only affects rows still status='running'.
  *
  * Request:  { agent_id, job_id, tenant_id? }
- * Response: { ok:true }
+ * Response: { ok:true, requeued:bool, refused:bool }
  *
  * Phase 7 / T-5 (blocker 3): tenant derived from the portal's own agents row; the channel's claim
- * must match or the requeue refuses, audited. A refused requeue leaves the job 'running' — the
- * backend does NOT retry (its outbox entry is already deleted before it posts here); the backstop
- * is the portal's poll-time expiry sweep in api/jobs.php, which fires when the agent next polls.
+ * must match or the requeue refuses, audited. A platform/capability refusal terminalizes the row
+ * as expired and closes any linked governed-tool invocation; it is never returned to polling.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
+require_once __DIR__ . '/../../../lib/capabilities.php';
+require_once __DIR__ . '/../../../lib/tools.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -37,14 +38,65 @@ if (!$gate['ok']) {
 }
 tenant_bind($gate['tenant_id']);
 
-$stmt = db()->prepare(
-    'UPDATE jobs SET status=\'queued\', picked_at=NULL, delivered_via=\'poll\'
-      WHERE id=? AND agent_id=? AND status=\'running\''
-);
-$stmt->execute([$jobId, $agentId]);
-
-if ($stmt->rowCount() > 0) {
-    audit(null, $agentId, 'job_requeue', "job=$jobId");
+$pdo = db();
+$requeued = false;
+$refused = false;
+$row = null;
+try {
+    if ($pdo->inTransaction() || !$pdo->beginTransaction() || !$pdo->inTransaction()) {
+        throw new RuntimeException('job requeue transaction unavailable');
+    }
+    // Match lifecycle and mint lock order: tenant first, then agent/job. A suspension that wins
+    // cannot be followed by a stale requeue onto the polling floor.
+    $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
+    $tenant->execute([$gate['tenant_id']]);
+    if ($tenant->fetchColumn() !== 'active') {
+        throw new RuntimeException('job requeue tenant is no longer active');
+    }
+    $lock = $pdo->prepare(
+        "SELECT a.os_name, a.capabilities_json, j.job_type
+           FROM agents a JOIN jobs j ON j.agent_id = a.id
+          WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0
+            AND j.id=? AND j.status='running' FOR UPDATE"
+    );
+    $lock->execute([$agentId, $gate['tenant_id'], $jobId]);
+    $row = $lock->fetch();
+    if (is_array($row)) {
+        $decision = mp_agent_job_decision($row, (string)$row['job_type']);
+        if ($decision['ok']) {
+            $stmt = $pdo->prepare(
+                "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'
+                  WHERE id=? AND agent_id=? AND status='running'"
+            );
+            $stmt->execute([$jobId, $agentId]);
+            $requeued = $stmt->rowCount() > 0;
+        } else {
+            $stmt = $pdo->prepare(
+                "UPDATE jobs SET status='expired', finished_at=NOW(), output=?
+                  WHERE id=? AND agent_id=? AND status='running'"
+            );
+            $stmt->execute(['Refused by the agent platform and capability contract.', $jobId, $agentId]);
+            $refused = $stmt->rowCount() > 0;
+        }
+    }
+    if (!$pdo->commit()) throw new RuntimeException('job requeue commit failed');
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    json_err('Could not requeue job', 503);
 }
 
-json_out(['ok' => true]);
+// Close after releasing the job lock and target only this job. The late invocation-link seam locks
+// invocation then job; if the link has not landed yet it will see the committed expiry itself.
+if ($refused) {
+    try { tool_invocation_expire_for_job($pdo, $jobId); }
+    catch (Throwable $e) { /* optional tool tables must never break the requeue disposition */ }
+}
+
+if ($requeued) {
+    audit(null, $agentId, 'job_requeue', "job=$jobId");
+} elseif ($refused) {
+    $platform = is_array($row) ? mp_agent_platform($row) : 'unknown';
+    audit(null, $agentId, 'job_contract_refuse', "platform=$platform job=$jobId source=requeue");
+}
+
+json_out(['ok' => true, 'requeued' => $requeued, 'refused' => $refused]);

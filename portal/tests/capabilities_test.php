@@ -51,12 +51,15 @@ check(isset($reg['sensor_usb_storage']) && $reg['sensor_usb_storage']['min_versi
       && $reg['sensor_usb_storage']['platforms'] === ['windows'],
       'A10 the shipped 6.2b usb-storage sensor row records its 1.15.0 minimum, Windows-only');
 foreach ($reg as $k => $m) {
-    $okp = $m['platforms'] !== [] && count(array_diff($m['platforms'], ['windows', 'mac'])) === 0;
+    $okp = $m['platforms'] !== [] && count(array_diff($m['platforms'], ['windows', 'macos', 'linux'])) === 0;
     if (!$okp) { check(false, "A6 platforms valid for $k"); break; }
 }
 check(true, 'A6 every registry row scopes to known platforms');
-check(in_array('mac', $reg['inventory']['platforms'], true) && !in_array('mac', $reg['powershell_jobs']['platforms'], true),
-      'A7 Mac honestly scopes to presence/inventory (never execution)');
+check(in_array('macos', $reg['inventory']['platforms'], true)
+      && in_array('linux', $reg['inventory']['platforms'], true)
+      && !in_array('macos', $reg['powershell_jobs']['platforms'], true)
+      && !in_array('linux', $reg['powershell_jobs']['platforms'], true),
+      'A7 macOS and Linux honestly scope to presence/inventory, never Windows execution');
 
 /* ── B. sanitizer ──────────────────────────────────────────────────────────────────── */
 check(mp_capabilities_sanitize(null) === [], 'B1 non-array input sanitizes to empty');
@@ -74,16 +77,36 @@ check(mp_capabilities_from_stored('') === [], 'C2 empty cell decodes empty');
 check(mp_capabilities_from_stored('not json') === [], 'C3 invalid JSON decodes empty, never throws');
 check(mp_capabilities_from_stored('{"a":1}') === [], 'C4 object JSON (not a list) decodes empty');
 check(mp_capabilities_from_stored('["lan_scan","bogus"]') === ['lan_scan'], 'C5 stored sets re-sanitize on read');
+check(!mp_capabilities_stored_reported(null) && !mp_capabilities_stored_reported('')
+      && !mp_capabilities_stored_reported('not json') && !mp_capabilities_stored_reported('{"a":1}')
+      && mp_capabilities_stored_reported('[]') && mp_capabilities_stored_reported('["bogus"]'),
+      'C5b explicit JSON lists are reported even when the sanitized capability set is empty');
 check(mp_agent_has_capability(['capabilities_json' => '["action_patch_install"]'], 'action_patch_install'),
       'C6 known advertised action capability is accepted');
 check(!mp_agent_has_capability(['capabilities_json' => '["action_patch_install"]'], 'invented_action'),
       'C7 unknown action capability is always refused');
 
 /* ── D. platform classifier ────────────────────────────────────────────────────────── */
-check(mp_agent_platform(['os_name' => 'macOS']) === 'mac', 'D1 macOS classifies mac');
-check(mp_agent_platform(['os_name' => 'Darwin Kernel Version 24']) === 'mac', 'D2 darwin classifies mac');
-check(mp_agent_platform(['os_name' => 'Microsoft Windows 11 Pro']) === 'windows', 'D3 Windows classifies windows');
-check(mp_agent_platform(['os_name' => '']) === 'windows', 'D4 unknown OS defaults windows (Linux is Phase 7)');
+check(mp_platform_values() === ['windows', 'macos', 'linux', 'unknown'],
+      'D1 closed platform vocabulary includes an explicit unknown quarantine state');
+check(mp_agent_platform(['os_name' => 'macOS']) === 'macos'
+      && mp_agent_platform(['os_name' => 'Mac OS X 14.6']) === 'macos'
+      && mp_agent_platform(['os_name' => 'Darwin Kernel Version 24']) === 'macos',
+      'D2 Apple labels normalize to macos');
+check(mp_agent_platform(['os_name' => 'Microsoft Windows 11 Pro']) === 'windows',
+      'D3 Windows classifies windows');
+check(mp_agent_platform(['os_name' => 'Linux 6.8.0']) === 'linux'
+      && mp_agent_platform(['os_name' => 'Ubuntu 24.04 LTS']) === 'linux'
+      && mp_agent_platform(['os_name' => 'Debian GNU/Linux 12']) === 'linux',
+      'D4 common Linux labels normalize to linux');
+check(mp_agent_platform(['os_name' => '']) === 'unknown'
+      && mp_agent_platform(['os_name' => 'FreeBSD 14']) === 'unknown',
+      'D5 blank and unsupported labels quarantine as unknown');
+check(mp_agent_platform(['os_name' => 'Windows Subsystem for Linux']) === 'unknown',
+      'D6 mixed-family labels quarantine as unknown');
+check(mp_agent_platform(['platform' => 'windows', 'os_name' => 'macOS']) === 'unknown'
+      && mp_agent_platform(['platform' => 'unknown', 'os_name' => 'Microsoft Windows 11']) === 'unknown',
+      'D7 a future persisted platform cannot override a conflict or unknown state');
 
 /* ── E. snapshot fold ──────────────────────────────────────────────────────────────── */
 $fleet = [
@@ -123,11 +146,62 @@ $fleet2[3]['capabilities_json'] = '["heartbeat_presence"]';
 $snap2 = noc_capability_snapshot($fleet2);
 check($snap2['rows']['lan_scan']['below_min'] === 1, 'E9 unknown version is never counted below a minimum');
 check($snap2['rows']['lan_scan']['not_reported'] === 0, 'E10 the now-reporting device leaves not_reported');
+$fleet3 = $fleet;
+$fleet3[3]['capabilities_json'] = '[]';
+$snap3 = noc_capability_snapshot($fleet3);
+check($snap3['agents_reporting'] === 4 && $snap3['rows']['lan_scan']['not_reported'] === 0,
+      'E10b an explicit empty capability list is reported, not legacy absence');
 check(noc_capability_snapshot([])['agents_total'] === 0, 'E11 empty fleet folds cleanly (cannot tell "healthy" from "none")');
 check($r['sensor_av_posture']['advertised'] === 0 && $r['sensor_av_posture']['below_min'] === 2
       && $r['sensor_av_posture']['not_reported'] === 1,
       'E12 the 6.1a sensor row folds honestly (0 advertised; both reporting Windows devices sit below its 1.10.0 minimum; the NULL-set device counts not-reported)');
 
 /* ── result ────────────────────────────────────────────────────────────────────────── */
+/* F. platform + capability job contract */
+$requirements = mp_job_requirements();
+$expectedJobs = [
+    'powershell', 'cmd', 'restart', 'message', 'rustdesk_refresh', 'patch_scan',
+    'patch_install', 'patch_rollback', 'winget_scan', 'winget_install', 'rustdesk_update',
+    'lan_scan', 'wol_send', 'lan_deploy', 'host_isolate', 'host_isolate_lift',
+];
+check(array_keys($requirements) === $expectedJobs, 'F1 every current jobs enum type is covered exactly once');
+$contractShapeOk = true;
+foreach ($requirements as $requirement) {
+    $contractShapeOk = $contractShapeOk
+        && $requirement['platforms'] === ['windows']
+        && isset($reg[$requirement['capability']]);
+}
+check($contractShapeOk, 'F2 every current job is explicitly Windows-only and names a registered capability');
+
+$allJobCaps = array_values(array_unique(array_column($requirements, 'capability')));
+$windowsAll = [
+    'os_name' => 'Microsoft Windows 11 Pro',
+    'capabilities_json' => json_encode($allJobCaps),
+];
+$allAllowed = true;
+foreach ($expectedJobs as $jobType) {
+    $allAllowed = $allAllowed && mp_agent_job_decision($windowsAll, $jobType)['ok'];
+}
+check($allAllowed, 'F3 Windows with every required advertised capability may receive every current job type');
+
+$windowsShellOnly = [
+    'os_name' => 'Microsoft Windows 11 Pro',
+    'capabilities_json' => '["powershell_jobs"]',
+];
+check(mp_agent_allowed_job_types($windowsShellOnly) === ['powershell', 'cmd', 'restart', 'message'],
+      'F4 allowed-job projection grants only the types backed by the exact advertised set');
+check(mp_agent_job_decision(['os_name' => 'Microsoft Windows 11 Pro', 'capabilities_json' => '[]'], 'powershell')['reason'] === 'capability_missing',
+      'F5 Windows without the required advertisement is denied');
+check(mp_agent_job_decision(['os_name' => 'macOS', 'capabilities_json' => '["powershell_jobs"]'], 'powershell')['reason'] === 'platform_not_allowed'
+      && mp_agent_job_decision(['os_name' => 'Ubuntu 24.04', 'capabilities_json' => '["powershell_jobs"]'], 'powershell')['reason'] === 'platform_not_allowed',
+      'F6 forged Windows capability names cannot grant macOS or Linux execution');
+check(mp_agent_job_decision(['os_name' => '', 'capabilities_json' => '["powershell_jobs"]'], 'powershell')['reason'] === 'unknown_platform',
+      'F7 unknown platform is denied even with a forged capability');
+check(mp_agent_job_decision($windowsAll, 'future_job')['reason'] === 'unknown_job_type',
+      'F8 an unregistered future job type is denied');
+check(mp_agent_supports_capability(['os_name' => 'Ubuntu 24.04', 'capabilities_json' => '["inventory"]'], 'inventory')
+      && !mp_agent_supports_capability(['os_name' => 'Ubuntu 24.04', 'capabilities_json' => '["powershell_jobs"]'], 'powershell_jobs'),
+      'F9 registry platform scope is enforced in addition to advertisement');
+
 echo "\n" . ($fail === 0 ? 'PHASE 6 R3 CAPABILITY TESTS PASSED' : 'PHASE 6 R3 CAPABILITY TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

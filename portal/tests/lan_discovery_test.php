@@ -5,7 +5,7 @@
  *   php portal/tests/lan_discovery_test.php
  *
  * DB-free, web-server-free, and fully ISOLATED FROM THE CHECKOUT: builds a private portal tree
- * in the OS temp dir, copies the ACTUAL bootstrap.php + lan.php into it, and writes a test-only
+ * in the OS temp dir, copies the ACTUAL bootstrap.php + capabilities.php + lan.php into it, and writes a test-only
  * config.php INSIDE that tree. The pure surface (gate helpers, MAC/subnet normalization, report
  * sanitization) is proven with injected config and no database; the DB-touching upsert is thin
  * PDO plumbing by design (mp_job_insert philosophy) and is covered by the sanitize contract here.
@@ -49,7 +49,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'lan.php'] as $f) {
+foreach (['bootstrap.php', 'capabilities.php', 'lan.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 if (file_put_contents($root . '/portal/config/config.php', "<?php\nreturn [];\n") === false) {
@@ -207,25 +207,33 @@ $onlineIds = static function (array $ids): callable {
     return static function (array $r) use ($ids): bool { return in_array((int)($r['id'] ?? 0), $ids, true); };
 };
 
-$dc1  = ['id' => 10, 'hostname' => 'RPM-DC1',  'os_name' => 'Microsoft Windows Server 2016 Standard', 'local_ip' => '',             'discovered_ip' => '192.168.0.5'];
-$win  = ['id' => 2,  'hostname' => 'DESK',     'os_name' => 'Microsoft Windows 11 Pro',               'local_ip' => '192.168.0.83', 'discovered_ip' => ''];
-$mac  = ['id' => 9,  'hostname' => 'Mac mini', 'os_name' => 'macOS',                                  'local_ip' => '192.168.0.195','discovered_ip' => ''];
-$away = ['id' => 3,  'hostname' => 'OTHER',    'os_name' => 'Microsoft Windows 11 Pro',               'local_ip' => '10.0.0.4',     'discovered_ip' => ''];
+$lanCap = json_encode(['lan_scan']);
+$dc1  = ['id' => 10, 'hostname' => 'RPM-DC1',  'os_name' => 'Microsoft Windows Server 2016 Standard', 'capabilities_json' => $lanCap, 'local_ip' => '',             'discovered_ip' => '192.168.0.5'];
+$win  = ['id' => 2,  'hostname' => 'DESK',     'os_name' => 'Microsoft Windows 11 Pro',               'capabilities_json' => $lanCap, 'local_ip' => '192.168.0.83', 'discovered_ip' => ''];
+$mac  = ['id' => 9,  'hostname' => 'Mac mini', 'os_name' => 'macOS',                                  'capabilities_json' => $lanCap, 'local_ip' => '192.168.0.195','discovered_ip' => ''];
+$linux = ['id' => 8, 'hostname' => 'LINUX',    'os_name' => 'Ubuntu 26.04 LTS',                       'capabilities_json' => $lanCap, 'local_ip' => '192.168.0.196','discovered_ip' => ''];
+$noCap = ['id' => 7, 'hostname' => 'OLD-WIN',  'os_name' => 'Microsoft Windows 11 Pro',               'capabilities_json' => null,    'local_ip' => '192.168.0.197','discovered_ip' => ''];
+$away = ['id' => 3,  'hostname' => 'OTHER',    'os_name' => 'Microsoft Windows 11 Pro',               'capabilities_json' => $lanCap, 'local_ip' => '10.0.0.4',     'discovered_ip' => ''];
 
 $pick = lan_pick_wol_sender([$dc1], '192.168.0', $always);
 t('sender found via discovered ip when local_ip is blank', $pick !== null && (int)$pick['id'] === 10);
 t('sender ignored when its discovered ip is on another /24',
     lan_pick_wol_sender([$away], '192.168.0', $always) === null);
 t('sender must be online', lan_pick_wol_sender([$dc1], '192.168.0', $never) === null);
-t('mac agents can never send', lan_pick_wol_sender([$mac], '192.168.0', $always) === null);
-t('mac agent skipped, windows agent chosen',
-    (lan_pick_wol_sender([$mac, $win], '192.168.0', $always)['id'] ?? 0) === 2);
+t('mac agents can never send even with a forged Windows capability',
+    lan_pick_wol_sender([$mac], '192.168.0', $always) === null);
+t('linux agents can never inherit the Windows sender contract',
+    lan_pick_wol_sender([$linux], '192.168.0', $always) === null);
+t('Windows agents must advertise the exact LAN capability',
+    lan_pick_wol_sender([$noCap], '192.168.0', $always) === null);
+t('restricted agents are skipped and a capable Windows agent is chosen',
+    (lan_pick_wol_sender([$mac, $linux, $noCap, $win], '192.168.0', $always)['id'] ?? 0) === 2);
 t('offline candidate skipped, online one chosen',
     (lan_pick_wol_sender([$dc1, $win], '192.168.0', $onlineIds([2]))['id'] ?? 0) === 2);
 t('no candidates at all', lan_pick_wol_sender([], '192.168.0', $always) === null);
 t('empty subnet matches nobody', lan_pick_wol_sender([$dc1, $win], '', $always) === null);
 t('candidate with no usable address skipped',
-    lan_pick_wol_sender([['id' => 4, 'os_name' => 'Microsoft Windows 11 Pro', 'local_ip' => '', 'discovered_ip' => '']], '192.168.0', $always) === null);
+    lan_pick_wol_sender([['id' => 4, 'os_name' => 'Microsoft Windows 11 Pro', 'capabilities_json' => $lanCap, 'local_ip' => '', 'discovered_ip' => '']], '192.168.0', $always) === null);
 
 /* ── Matching a discovered node to a managed agent ──────────────────────────────
  * The link was made ONLY by `agents.local_ip = node.ip`. With local_ip blank on most of the fleet

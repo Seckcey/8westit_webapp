@@ -88,8 +88,15 @@ test('lib/capabilities.php is pure and carries the tested signatures', () => {
     'function mp_capabilities_registry(): array',
     'function mp_capabilities_sanitize($value): array',
     'function mp_capabilities_from_stored($json): array',
+    'function mp_capabilities_stored_reported($json): bool',
     'function mp_agent_has_capability(array $agentRow, string $capability): bool',
+    'function mp_platform_values(): array',
+    'function mp_platform_from_os_name(string $osName): string',
     'function mp_agent_platform(array $agentRow): string',
+    'function mp_agent_supports_capability(array $agentRow, string $capability): bool',
+    'function mp_job_requirements(): array',
+    'function mp_agent_job_decision(array $agentRow, string $jobType): array',
+    'function mp_agent_allowed_job_types(array $agentRow): array',
     'function noc_capability_snapshot(array $agents): array',
   ]) {
     assert.ok(LIB.includes(sig), `missing signature: ${sig}`);
@@ -174,7 +181,7 @@ test('the Mac agent advertises its honest surface (presence + inventory) and tes
 
 test('the spec records the doctrine (constant set, receipt sanitize, zero-support honesty)', () => {
   for (const phrase of [/compile-time constant/i, /whitelist/i, /never hidden/i,
-    /visibility is not authorization/i, /founder-gated/i]) {
+    /job contract consumes the registry as authorization/i, /founder-gated/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);
   }
 });

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 /**
- * Phase 6 readiness R3 — agent capability fleet-visibility (READ-ONLY, PURE).
+ * Agent capability registry, fleet visibility, and platform/job authorization contract (PURE).
  *
  * The known-capability registry, the receipt-time sanitizer, and the NOC coverage fold.
  * Design doc: docs/PHASE_6_R3_CAPABILITY_VISIBILITY.md.
@@ -14,13 +14,14 @@ declare(strict_types=1);
  *  - The snapshot is a PURE fold (the noc_version_snapshot() pattern): unknown versions are never
  *    counted "below" a minimum; capabilities with no recorded minimum show no number; a capability
  *    zero agents advertise is displayed as 0, never hidden.
- *  - Visibility only: nothing here can enable, roll out, or enforce anything.
+ *  - Capability reporting remains visibility-only, but platform/capability decisions below are a
+ *    load-bearing authorization boundary for job mint, claim, real-time delivery, and requeue.
  */
 
 /**
  * The known-capability universe. Keyed by capability key; each row:
  *   label       human-facing name for the NOC card
- *   platforms   fleet platforms the capability can exist on ('windows' | 'mac')
+ *   platforms   fleet platforms the capability can exist on ('windows' | 'macos' | 'linux')
  *   min_version the version_compare minimum WHERE THE CODEBASE ALREADY DOCUMENTS ONE, else null
  *               (null renders "no minimum recorded" — never an invented number)
  *
@@ -29,8 +30,8 @@ declare(strict_types=1);
 function mp_capabilities_registry(): array
 {
     return [
-        'heartbeat_presence' => ['label' => 'Heartbeat + presence',          'platforms' => ['windows', 'mac'], 'min_version' => null],
-        'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'mac'], 'min_version' => null],
+        'heartbeat_presence' => ['label' => 'Heartbeat + presence',          'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
+        'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         'powershell_jobs'    => ['label' => 'Job polling + PowerShell',      'platforms' => ['windows'],        'min_version' => null],
         'metrics_stream'     => ['label' => 'Metric series streaming',       'platforms' => ['windows'],        'min_version' => null],
         // 1.6.0 = rustdesk_agent_min_version() (portal/lib/rustdesk.php) — documented in code.
@@ -56,7 +57,7 @@ function mp_capabilities_registry(): array
         // The planned Phase 6.1 sensor. Nothing advertises it yet: the zero-support honesty path is
         // exercised from day one (the kickoff acceptance: a capability zero agents support displays
         // honestly rather than being hidden).
-        'sensor_script_signals' => ['label' => 'Script-signal sensor (6.1, planned)', 'platforms' => ['windows', 'mac'], 'min_version' => null],
+        'sensor_script_signals' => ['label' => 'Script-signal sensor (6.1, planned)', 'platforms' => ['windows', 'macos'], 'min_version' => null],
         // Phase 6.1b ransomware canary + write-velocity sensing. 1.12.0 = the first agent build
         // shipping the sampler (Worker.AdvertisedCapabilities + RwCanary.cs) — the minimum is
         // recorded where the codebase documents it, per the R3 doctrine (min moved null -> 1.12.0
@@ -102,8 +103,9 @@ function mp_capabilities_sanitize($value): array
 }
 
 /**
- * Decode a stored agents.capabilities_json cell into a sanitized set. '' / NULL / invalid JSON → []
- * (the honest "never reported" state).
+ * Decode a stored agents.capabilities_json cell into a sanitized set. '' / NULL / invalid JSON → [].
+ * Use mp_capabilities_stored_reported() when the caller must distinguish an explicit [] report
+ * from the legacy "never reported" state.
  *
  * @param mixed $json stored cell
  * @return array<int, string>
@@ -113,7 +115,16 @@ function mp_capabilities_from_stored($json): array
     $j = trim((string)$json);
     if ($j === '') return [];
     $d = json_decode($j, true);
-    return is_array($d) ? mp_capabilities_sanitize($d) : [];
+    return is_array($d) && array_is_list($d) ? mp_capabilities_sanitize($d) : [];
+}
+
+/** True when storage contains a valid JSON list, including the meaningful explicit empty list. */
+function mp_capabilities_stored_reported($json): bool
+{
+    $j = trim((string)$json);
+    if ($j === '') return false;
+    $d = json_decode($j, true);
+    return is_array($d) && array_is_list($d);
 }
 
 /** True only when the agent advertised a known capability in its stored, sanitized set. */
@@ -123,22 +134,138 @@ function mp_agent_has_capability(array $agentRow, string $capability): bool
     return in_array($capability, mp_capabilities_from_stored($agentRow['capabilities_json'] ?? ''), true);
 }
 
+/** The closed platform vocabulary. `unknown` is an explicit quarantine state. */
+function mp_platform_values(): array
+{
+    return ['windows', 'macos', 'linux', 'unknown'];
+}
+
 /**
- * Fleet platform classifier — mirrors agent.php's $isMac detection (the Mac agent reports os_name
- * from `sw_vers -productName`; Windows agents report "Microsoft Windows …"). Windows is the default:
- * Linux agents are Phase 7 greenfield and would classify 'windows' here until they exist.
+ * Normalize a legacy agents.os_name value into the closed platform vocabulary. PURE.
+ *
+ * A label that names more than one family (for example "Windows Subsystem for Linux") is
+ * ambiguous and therefore `unknown`. Unsupported systems and blank/malformed labels are also
+ * `unknown`; absence can never grant the Windows execution surface.
+ */
+function mp_platform_from_os_name(string $osName): string
+{
+    $os = strtolower(trim($osName));
+    if ($os === '') return 'unknown';
+
+    $families = [];
+    if (strpos($os, 'windows') !== false) $families[] = 'windows';
+    if (strpos($os, 'macos') !== false
+        || strpos($os, 'mac os') !== false
+        || strpos($os, 'os x') !== false
+        || strpos($os, 'darwin') !== false
+        || strpos($os, 'macintosh') !== false) {
+        $families[] = 'macos';
+    }
+    if (preg_match('/\b(linux|ubuntu|debian|fedora|centos|rhel|red hat|rocky|almalinux|alpine|arch|suse|nixos|gentoo)\b/', $os) === 1) {
+        $families[] = 'linux';
+    }
+
+    $families = array_values(array_unique($families));
+    return count($families) === 1 ? $families[0] : 'unknown';
+}
+
+/**
+ * Fleet platform classifier. A future persisted `platform` value is authoritative only when it is
+ * canonical and does not contradict a recognizable os_name. Rows without that column (today's
+ * schema and legacy fixtures) derive conservatively from os_name. Nothing defaults to Windows.
  */
 function mp_agent_platform(array $agentRow): string
 {
-    $os = strtolower((string)($agentRow['os_name'] ?? ''));
-    if (strpos($os, 'mac') !== false || strpos($os, 'darwin') !== false) return 'mac';
-    return 'windows';
+    $derived = mp_platform_from_os_name((string)($agentRow['os_name'] ?? ''));
+    if (!array_key_exists('platform', $agentRow)) return $derived;
+
+    $stored = strtolower(trim((string)$agentRow['platform']));
+    if (!in_array($stored, mp_platform_values(), true) || $stored === 'unknown') return 'unknown';
+    if ($derived !== 'unknown' && $derived !== $stored) return 'unknown';
+    return $stored;
+}
+
+/**
+ * Authorization-level capability check: advertisement alone is insufficient. The normalized
+ * platform must also be one on which the registry says that capability can exist.
+ */
+function mp_agent_supports_capability(array $agentRow, string $capability): bool
+{
+    $meta = mp_capabilities_registry()[$capability] ?? null;
+    if (!is_array($meta)) return false;
+    $platform = mp_agent_platform($agentRow);
+    if ($platform === 'unknown' || !in_array($platform, $meta['platforms'], true)) return false;
+    return mp_agent_has_capability($agentRow, $capability);
+}
+
+/**
+ * Closed contract for every job type the current jobs table can hold. All existing job handlers
+ * execute Windows-specific code. Future Linux/macOS operations must receive new, explicit job
+ * types and capabilities; they never inherit a Windows type by omission.
+ *
+ * @return array<string, array{platforms: array<int, string>, capability: string}>
+ */
+function mp_job_requirements(): array
+{
+    return [
+        'powershell'        => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
+        'cmd'               => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
+        'restart'           => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
+        'message'           => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
+        'rustdesk_refresh'  => ['platforms' => ['windows'], 'capability' => 'rustdesk_remote_in'],
+        'patch_scan'        => ['platforms' => ['windows'], 'capability' => 'patch_scan'],
+        'patch_install'     => ['platforms' => ['windows'], 'capability' => 'action_patch_install'],
+        'patch_rollback'    => ['platforms' => ['windows'], 'capability' => 'action_patch_install'],
+        'winget_scan'       => ['platforms' => ['windows'], 'capability' => 'winget_scan'],
+        'winget_install'    => ['platforms' => ['windows'], 'capability' => 'action_winget_install'],
+        'rustdesk_update'   => ['platforms' => ['windows'], 'capability' => 'rustdesk_remote_in'],
+        'lan_scan'          => ['platforms' => ['windows'], 'capability' => 'lan_scan'],
+        'wol_send'          => ['platforms' => ['windows'], 'capability' => 'lan_scan'],
+        'lan_deploy'        => ['platforms' => ['windows'], 'capability' => 'lan_scan'],
+        'host_isolate'      => ['platforms' => ['windows'], 'capability' => 'action_host_isolate'],
+        'host_isolate_lift' => ['platforms' => ['windows'], 'capability' => 'action_host_isolate'],
+    ];
+}
+
+/**
+ * Decide whether one agent may receive one job type. PURE and fail-closed.
+ *
+ * @return array{ok: bool, reason: string, platform: string, capability: string}
+ */
+function mp_agent_job_decision(array $agentRow, string $jobType): array
+{
+    $req = mp_job_requirements()[$jobType] ?? null;
+    $platform = mp_agent_platform($agentRow);
+    if (!is_array($req)) {
+        return ['ok' => false, 'reason' => 'unknown_job_type', 'platform' => $platform, 'capability' => ''];
+    }
+    $capability = (string)$req['capability'];
+    if ($platform === 'unknown') {
+        return ['ok' => false, 'reason' => 'unknown_platform', 'platform' => $platform, 'capability' => $capability];
+    }
+    if (!in_array($platform, $req['platforms'], true)) {
+        return ['ok' => false, 'reason' => 'platform_not_allowed', 'platform' => $platform, 'capability' => $capability];
+    }
+    if (!mp_agent_supports_capability($agentRow, $capability)) {
+        return ['ok' => false, 'reason' => 'capability_missing', 'platform' => $platform, 'capability' => $capability];
+    }
+    return ['ok' => true, 'reason' => 'ok', 'platform' => $platform, 'capability' => $capability];
+}
+
+/** @return array<int, string> job types this exact platform/capability snapshot may receive. */
+function mp_agent_allowed_job_types(array $agentRow): array
+{
+    $out = [];
+    foreach (array_keys(mp_job_requirements()) as $jobType) {
+        if (mp_agent_job_decision($agentRow, $jobType)['ok']) $out[] = $jobType;
+    }
+    return $out;
 }
 
 /**
  * NOC capability coverage snapshot (READ-ONLY, PURE).
  *
- * Folds fleet rows (capabilities_json + agent_version + os_name) into a capability × fleet matrix.
+ * Folds fleet rows (capabilities_json + agent_version + normalized platform) into a capability × fleet matrix.
  * Per registry capability, scoped to the platforms it can exist on:
  *   advertised    devices whose stored set includes it
  *   not_reported  devices with NO stored set at all (old agent / pre-rollout — never interpreted)
@@ -169,8 +296,9 @@ function noc_capability_snapshot(array $agents): array
     $reporting = 0;
     foreach ($agents as $a) {
         $total++;
-        $set = mp_capabilities_from_stored($a['capabilities_json'] ?? '');
-        $reported = $set !== [];
+        $stored = $a['capabilities_json'] ?? '';
+        $set = mp_capabilities_from_stored($stored);
+        $reported = mp_capabilities_stored_reported($stored);
         if ($reported) $reporting++;
         $platform = mp_agent_platform($a);
         $ver = trim((string)($a['agent_version'] ?? ''));

@@ -155,13 +155,19 @@ class Dispatcher {
   /** Requeue an undeliverable/refused RT job back to the polling path. */
   async _requeue(agentId, jobId, tenantId = null) {
     try {
-      await this.portal.post('job_requeue', {
+      const resp = await this.portal.post('job_requeue', {
         agent_id: agentId,
         job_id: jobId,
         // T-5: the tenant recorded at delivery time; omitted when unknown.
         ...(tenantId != null ? { tenant_id: tenantId } : {}),
       }, { priority: true });
-      this.log.info('job requeued to poll', { agent_id: agentId, job_id: jobId });
+      if (resp && resp.refused === true) {
+        this.log.info('job requeue refused by portal contract', { agent_id: agentId, job_id: jobId });
+      } else if (resp && resp.requeued === true) {
+        this.log.info('job requeued to poll', { agent_id: agentId, job_id: jobId });
+      } else {
+        this.log.info('job requeue no longer applicable', { agent_id: agentId, job_id: jobId });
+      }
     } catch (e) {
       this.log.warn('job_requeue failed', { agent_id: agentId, job_id: jobId, code: e.code });
     }
