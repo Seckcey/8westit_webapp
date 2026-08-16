@@ -344,10 +344,10 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
   assert.doesNotMatch(healthPilot, /SELECT[^;]*secret_enc/i);
 });
 
-test('design record separates deployed default-off monitoring from completed bounded LLDP acceptance', () => {
-  assert.match(design, /Production status:[\s\S]*recurring-health, availability-alert, current-interface,[\s\S]*LLDP[\s\S]*75861577fd0713cf229b166b07140ec06fbee67a/i);
-  assert.match(design, /Agent 1\.20\.0 is signed,[\s\S]*published with `fleet_wide=false`[\s\S]*only to RPM-DC1/i);
-  assert.match(design, /health\/LLDP[\s\S]*green health[\s\S]*`unsupported`[\s\S]*zero[\s\S]*neighbor rows/i);
+test('design record separates deployed default-off monitoring from bounded acceptance evidence', () => {
+  assert.match(design, /Production status:[\s\S]*recurring-health, availability-alert, current-interface,[\s\S]*LLDP,[\s\S]*interface-history[\s\S]*c6716ea5c4b8907b105325adb30681dfcaa0a7f1/i);
+  assert.match(design, /Agent 1\.21\.0 is signed,[\s\S]*published with `fleet_wide=false`[\s\S]*only to RPM-DC1/i);
+  assert.match(design, /two-device history canary[\s\S]*72 immutable rows[\s\S]*baseline-to-current/i);
   assert.match(design, /Current release boundary \(deployed, default-off\):[\s\S]*separate exact-device `lldp_poll`/i);
   assert.match(design, /protected two-table schema[\s\S]*agent 1\.20\.0 capability/i);
   assert.match(design, /lldp_topology_enabled` defaults false/i);
@@ -357,7 +357,7 @@ test('design record separates deployed default-off monitoring from completed bou
   assert.match(design, /three-miss[\s\S]*unreachable[\s\S]*fresh successful health report/i);
   assert.match(design, /availability-alert state-machine canary[\s\S]*quiet through two misses[\s\S]*third[\s\S]*signed-in acknowledgement[\s\S]*first-fresh-success recovery/i);
   assert.match(design,
-    /dedicated exact-mailbox Exchange Application RBAC app[\s\S]*Graph-accepted open[\s\S]*Graph-accepted recovery[\s\S]*message-trace indexing/i);
+    /dedicated[\s\S]*exact-mailbox Exchange Application RBAC app[\s\S]*CRITICAL and RESOLVED[\s\S]*provider-traced as delivered/i);
   assert.match(design, /existing Alerts and NOC pages/i);
   assert.match(design, /existing `alerts_dispatch\.php`/i);
   assert.match(design, /no new endpoint directive, agent operation, job, automation, service ticket, SNMP socket, or cron/i);
