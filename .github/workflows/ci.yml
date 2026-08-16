@@ -660,8 +660,10 @@ jobs:
           MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
         run: |
           set -euo pipefail
-          php portal/tests/tenancy_db_test.php
+          # The self-contained macOS fixture deliberately recreates the selected throwaway database.
+          # Run it before the canonical tenancy fixture that later suites consume.
           php portal/tests/remote_readiness_db_test.php
+          php portal/tests/tenancy_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php

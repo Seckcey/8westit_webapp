@@ -132,8 +132,13 @@ test('Linux portal tests and shell artifacts are wired into test-only CI with th
     'php portal/tests/linux_installer_test.php',
     'php portal/tests/linux_inventory_db_test.php',
   ]) assert.ok(CI.includes(command), `CI must execute ${command}`);
-  const databaseRun = CI.slice(CI.indexOf('php portal/tests/tenancy_db_test.php'), CI.indexOf('\n\n  # ── Job 4'));
+  const databaseRun = CI.slice(CI.indexOf('php portal/tests/remote_readiness_db_test.php'), CI.indexOf('\n\n  # ── Job 4'));
   assert.ok(databaseRun.length > 0, 'the database-suite run block must be readable');
+  const remoteIndex = databaseRun.indexOf('php portal/tests/remote_readiness_db_test.php');
+  const tenancyIndex = databaseRun.indexOf('php portal/tests/tenancy_db_test.php');
+  const linuxIndex = databaseRun.indexOf('php portal/tests/linux_inventory_db_test.php');
+  assert.ok(remoteIndex >= 0 && remoteIndex < tenancyIndex && tenancyIndex < linuxIndex,
+    'macOS readiness must recreate its fixture before tenancy establishes the canonical DB consumed by Linux');
   assert.equal(databaseRun.trim().split(/\r?\n/).at(-1)?.trim(), 'php portal/tests/linux_inventory_db_test.php',
     'the additive Linux write-fence suite must run last so its throwaway-only ALTERs cannot affect existing suites');
   for (const script of LINUX_EXECUTABLES) {
