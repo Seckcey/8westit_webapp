@@ -220,8 +220,9 @@ protected apply and received rows only during the separately started bounded can
 | `network_interface_metric_samples` | One immutable complete-report sample per exact device/run/interface, including traffic and reliability counter evidence plus honest transition state. |
 | `network_interface_metric_rollups` | Exact per-interface hour/day aggregates for six fixed metrics; no cross-interface totals. |
 
-The source-ready typed-rule migration adds four empty, directly tenant-owned tables. It has not yet been
-applied in production:
+The protected typed-rule migration added four directly tenant-owned tables. It was applied in production
+and accepted default-off during the bounded network-rules canary; every policy and runtime gate was returned
+to off at closeout:
 
 | Table | Purpose |
 |---|---|
@@ -390,7 +391,7 @@ can resolve them. Optional open/recovery delivery reuses the existing `alerts_di
 email/webhook senders. The alert path inserts no endpoint job, automation run, service ticket, or service
 outbox row; adds no endpoint directive or agent operation; opens no SNMP socket; and installs no new cron.
 
-## Typed exact-interface rule boundary (source-ready, not yet released)
+## Typed exact-interface rule boundary (deployed and accepted default-off)
 
 `portal/lib/snmp_network_rules.php` evaluates four fixed rule kinds: administratively-up link down,
 per-direction utilization, Counter32 error rate, and Counter32 discard rate. Numeric policies may choose
