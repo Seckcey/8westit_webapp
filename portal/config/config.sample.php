@@ -343,8 +343,8 @@ return [
 
     // --- Network SNMP discovery + monitoring (Phase 7.3 foundation) ---
     // FIVE SEPARATE HARD GATES — ALL DEFAULT OFF. A 1.17.0+ authenticated Windows collector may
-    // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+; bounded
-    // interface snapshots require 1.19.0+. Discovery, health, interfaces, and availability incidents
+    // perform bounded identity discovery; exact saved-device health polling requires 1.18.0+; the
+    // combined interface-history collector release is 1.21.0. Discovery, health, interfaces, and availability incidents
     // have independent emergency stops. SNMPv2c is a separate explicit legacy exception: v3 authPriv
     // remains the default.
     // Credentials live only in the encrypted database envelope; never put a community, auth secret,
@@ -364,6 +364,9 @@ return [
         'health_raw_days'  => 30,  // exact health samples; bounded 2..90
         'health_hour_days' => 180, // hourly rollups; bounded 31..366
         'health_day_days'  => 730, // daily rollups; bounded 181..1825
+        'interface_history_raw_days'  => 2,   // exact per-interface samples; bounded 1..14
+        'interface_history_hour_days' => 90,  // per-interface hourly rollups; bounded 7..365
+        'interface_history_day_days'  => 730, // per-interface daily rollups; bounded 90..1825
         // Dedicated 32-byte random key, standard Base64. Required before the runtime directive is
         // emitted. Keep only in ignored config.php; never reuse app_secret/service_secret.
         'credential_master_key_b64' => '',

@@ -11,7 +11,7 @@ require_once __DIR__ . '/snmp_interfaces.php';
 
 const MP_SNMP_LLDP_REPORT_KIND = 'milepost-snmp-lldp-report-v1';
 const MP_SNMP_LLDP_CAPABILITY = 'snmp_lldp_topology';
-const MP_SNMP_LLDP_AGENT_VERSION = '1.20.0';
+const MP_SNMP_LLDP_AGENT_VERSION = '1.21.0';
 const MP_SNMP_LLDP_MAX_NEIGHBORS = 256;
 const MP_SNMP_LLDP_INTERVAL_SEC = 3600;
 

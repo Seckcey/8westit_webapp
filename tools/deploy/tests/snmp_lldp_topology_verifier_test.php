@@ -16,8 +16,8 @@ snmp_lldp_verifier_t('migration bytes exist',is_string($migration));if(!is_strin
 $normalized=str_replace(["\r\n","\r"],"\n",$migration);
 $statements=mp_snmp_lldp_mig_split(mp_snmp_lldp_mig_exec_section($normalized));
 snmp_lldp_verifier_t('full and executable migration pins match independently',
-    strlen($migration)===9358&&hash('sha256',$migration)===MP_SNMP_LLDP_MIG_FULL_SHA256
-    &&mp_snmp_lldp_mig_exec_sha($migration)===MP_SNMP_LLDP_MIG_EXEC_SHA256);
+    strlen($normalized)===9358&&hash('sha256',$normalized)===MP_SNMP_LLDP_MIG_FULL_SHA256
+    &&mp_snmp_lldp_mig_exec_sha($normalized)===MP_SNMP_LLDP_MIG_EXEC_SHA256);
 snmp_lldp_verifier_t('payload is exactly two session statements plus two CREATEs',
     mp_snmp_lldp_mig_payload_shape($statements)&&count($statements)===4
     &&count(array_filter($statements,static fn(string$s):bool=>str_starts_with($s,'CREATE TABLE IF NOT EXISTS ')))===2);

@@ -1216,6 +1216,10 @@ namespace EightWest.Agent.Tests
                 SnmpCollector.IfPhysAddressOid,
                 SnmpCollector.IfAdminStatusOid,
                 SnmpCollector.IfOperStatusOid,
+                SnmpCollector.IfInDiscardsOid,
+                SnmpCollector.IfInErrorsOid,
+                SnmpCollector.IfOutDiscardsOid,
+                SnmpCollector.IfOutErrorsOid,
                 SnmpCollector.IfNameOid,
                 SnmpCollector.IfHcInOctetsOid,
                 SnmpCollector.IfHcOutOctetsOid,
@@ -1223,16 +1227,20 @@ namespace EightWest.Agent.Tests
                 SnmpCollector.IfAliasOid,
                 SnmpCollector.IfCounterDiscontinuityTimeOid,
             };
-            Assert(SnmpCollector.InterfaceColumnOids.Length == 12
-                    && SnmpCollector.InterfaceColumnOids.Distinct().Count() == 12
+            Assert(SnmpCollector.InterfaceColumnOids.Length == 16
+                    && SnmpCollector.InterfaceColumnOids.Distinct().Count() == 16
                     && SnmpCollector.InterfaceColumnOids.SequenceEqual(fixedInterfaceColumnOids)
                     && SnmpCollector.InterfaceColumnOids.All(SnmpCollector.IsInterfacePollOid)
                     && SnmpCollector.IsInterfacePollOid(SnmpCollector.HealthUptimeOid)
                     && SnmpCollector.IfCounterDiscontinuityTimeOid
                         == "1.3.6.1.2.1.31.1.1.1.19"
+                    && SnmpCollector.IfInDiscardsOid == "1.3.6.1.2.1.2.2.1.13"
+                    && SnmpCollector.IfInErrorsOid == "1.3.6.1.2.1.2.2.1.14"
+                    && SnmpCollector.IfOutDiscardsOid == "1.3.6.1.2.1.2.2.1.19"
+                    && SnmpCollector.IfOutErrorsOid == "1.3.6.1.2.1.2.2.1.20"
                     && !SnmpCollector.IsInterfacePollOid("1.3.6.1.2.1.2.2.1.10")
                     && !SnmpCollector.IsInterfacePollOid("1.3.6.1.2.1.2.2.1.16"),
-                "interface polling is fixed to sysUpTime and exactly twelve ordered reviewed columns, including ifCounterDiscontinuityTime and no Counter32 fallback OIDs");
+                "interface polling is fixed to sysUpTime and exactly sixteen ordered reviewed columns, including four reliability Counter32 values, ifCounterDiscontinuityTime, and no Counter32 traffic fallback OIDs");
             Assert(SnmpCollector.InterfaceMaxInterfaces == 256
                     && SnmpCollector.InterfaceTimeoutMs == 1500
                     && SnmpCollector.InterfaceRetries == 1
@@ -1510,6 +1518,28 @@ namespace EightWest.Agent.Tests
                 new Variable(new ObjectIdentifier(SnmpCollector.IfOperStatusOid + ".1"), new Integer32(1)),
                 new Variable(new ObjectIdentifier(SnmpCollector.IfOperStatusOid + ".2"), new Integer32(2)),
             };
+            interfaceColumns[SnmpCollector.IfInDiscardsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfInDiscardsOid + ".1"),
+                    new Counter32(0U)),
+                new Variable(new ObjectIdentifier(SnmpCollector.IfInDiscardsOid + ".2"),
+                    new Counter32(uint.MaxValue)),
+            };
+            interfaceColumns[SnmpCollector.IfInErrorsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfInErrorsOid + ".1"),
+                    new Counter32(1U)),
+            };
+            interfaceColumns[SnmpCollector.IfOutDiscardsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfOutDiscardsOid + ".1"),
+                    new Counter32(2U)),
+            };
+            interfaceColumns[SnmpCollector.IfOutErrorsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfOutErrorsOid + ".1"),
+                    new Counter32(3U)),
+            };
             interfaceColumns[SnmpCollector.IfNameOid] = new List<Variable>
             {
                 new Variable(new ObjectIdentifier(SnmpCollector.IfNameOid + ".1"), new OctetString("Gi0/1")),
@@ -1551,11 +1581,46 @@ namespace EightWest.Agent.Tests
                     && (string)interfaceRows[0]["admin_status"] == "up"
                     && (string)interfaceRows[0]["oper_status"] == "up"
                     && (string)interfaceRows[1]["oper_status"] == "down"
+                    && (uint)interfaceRows[0]["in_discards"] == 0U
+                    && (uint)interfaceRows[1]["in_discards"] == uint.MaxValue
+                    && (uint)interfaceRows[0]["in_errors"] == 1U
+                    && (uint)interfaceRows[0]["out_discards"] == 2U
+                    && (uint)interfaceRows[0]["out_errors"] == 3U
+                    && interfaceRows[1]["in_errors"] == null
+                    && interfaceRows[1]["out_discards"] == null
+                    && interfaceRows[1]["out_errors"] == null
                     && (uint)interfaceRows[0]["counter_discontinuity_ticks"] == 0U
                     && (uint)interfaceRows[1]["counter_discontinuity_ticks"] == uint.MaxValue
                     && interfaceRows[1]["in_octets"] == null
                     && interfaceRows[1]["out_octets"] == null,
                 "full snapshots sort by ifIndex, preserve both UInt32 TimeTicks boundaries, canonically serialize UInt64 counters, and retain unavailable HC counters as null");
+
+            var missingReliabilityColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            foreach (var reliabilityOid in new[]
+            {
+                SnmpCollector.IfInDiscardsOid, SnmpCollector.IfInErrorsOid,
+                SnmpCollector.IfOutDiscardsOid, SnmpCollector.IfOutErrorsOid,
+            }) missingReliabilityColumns[reliabilityOid] = new List<Variable>();
+            Assert(SnmpCollector.TryBuildInterfaceRows(missingReliabilityColumns,
+                        out var missingReliabilityRows, out var missingReliabilityFailure)
+                    && missingReliabilityFailure == "none"
+                    && missingReliabilityRows.Count == 2
+                    && missingReliabilityRows.All(row => row["in_discards"] == null
+                        && row["in_errors"] == null && row["out_discards"] == null
+                        && row["out_errors"] == null),
+                "unsupported reliability columns remain explicit null values in an otherwise complete snapshot");
+
+            var wrongReliabilityTypeColumns = interfaceColumns.ToDictionary(
+                pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
+            wrongReliabilityTypeColumns[SnmpCollector.IfInErrorsOid] = new List<Variable>
+            {
+                new Variable(new ObjectIdentifier(SnmpCollector.IfInErrorsOid + ".1"), new Gauge32(1U)),
+            };
+            Assert(!SnmpCollector.TryBuildInterfaceRows(wrongReliabilityTypeColumns, out _,
+                        out var wrongReliabilityFailure)
+                    && wrongReliabilityFailure == SnmpCollector.FailureProtocolError,
+                "non-Counter32 error or discard data rejects the full snapshot rather than being retyped");
 
             var missingDiscontinuityColumns = interfaceColumns.ToDictionary(
                 pair => pair.Key, pair => (IList<Variable>)pair.Value.ToList(), StringComparer.Ordinal);
@@ -1761,6 +1826,7 @@ namespace EightWest.Agent.Tests
             {
                 "if_index", "if_name", "if_descr", "if_alias", "if_type", "admin_status",
                 "oper_status", "high_speed_mbps", "mac_address", "in_octets", "out_octets",
+                "in_discards", "in_errors", "out_discards", "out_errors",
                 "counter_discontinuity_ticks",
             }, StringComparer.Ordinal);
             Assert(interfaceReportKeys.SetEquals(interfaceReport.Keys)
@@ -1772,7 +1838,7 @@ namespace EightWest.Agent.Tests
                     && (string)((IList<Dictionary<string, object>>)interfaceReport["interfaces"])[0]["oper_status"] == "up"
                     && (long)interfaceReport["device_id"] == largeDeviceId
                     && !(bool)interfaceReport["is_truncated"],
-                "a completed interface report has only the agreed v1 full-snapshot wire keys");
+                "a completed interface report has only the agreed v2 full-snapshot wire keys");
 
             var wrongDiscontinuityWireRows = interfaceRows
                 .Select(row => new Dictionary<string, object>(row)).ToList();
@@ -2239,7 +2305,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.20.0", "the LLDP-capable agent reports version 1.20.0");
+            Assert(Worker.Version == "1.21.0", "the interface-history-capable agent reports version 1.21.0");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

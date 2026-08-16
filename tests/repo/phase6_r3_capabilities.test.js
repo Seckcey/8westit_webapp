@@ -165,7 +165,7 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.20\.0<\/Version>/, 'the capability-advertising build is 1.20.0 with bounded SNMP LLDP topology');
+  assert.match(CSPROJ, /<Version>1\.21\.0<\/Version>/, 'the capability-advertising build is 1.21.0 with bounded SNMP interface history');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
   assert.match(HARNESS, /caps\.Length == 21/, 'the harness must pin the 21-key set (the prior 20 plus LLDP topology)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');

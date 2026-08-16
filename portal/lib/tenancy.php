@@ -140,6 +140,8 @@ function tenant_scoped_tables(): array
         'network_device_metric_samples',
         'network_device_poll_state',
         'network_devices',
+        'network_interface_metric_rollups',
+        'network_interface_metric_samples',
         'network_interface_runs',
         'network_interfaces',
         'network_lldp_neighbors',

@@ -22,6 +22,17 @@ the same app was denied with HTTP 403 for a second valid shared mailbox, the adm
 accepted a message, and Exchange message trace reported the exact test as `Delivered`. This closes the
 transport blocker without rewriting or releasing the earlier SNMP delivery rows.
 
+A second, newly generated exact-device incident then closed the Milepost dispatcher seam itself. Alert 2
+opened at the authentic third miss; delivery 3 was accepted exactly once through the ordinary network-alert
+outbox and Graph transport. After the original credential was restored and the supported controller stop/
+restart refreshed the fenced pilot contract, poll run 630 produced the first fresh success, resolved alert 2
+as recovered, and delivery 4 was accepted exactly once. No skipped row was reopened and no duplicate was
+sent. The exact policy, pilot, and global gates were returned off, the pilot was stopped, and the production
+config was restored to exact SHA-256
+`2a83e2e83f1ae289dc07257c37980e3fd0b85e7c1ec85e976b5ce4aa2e1d1deb`. Exchange message trace for the two
+real alert subjects had not indexed by the final check, so provider-delivery trace remains separate from
+the completed application-to-Graph acceptance.
+
 ## Bounded scope and controls
 
 - tenant 1 / client 1;
@@ -71,10 +82,11 @@ the recovery delivery once. Microsoft Graph returned HTTP 404 with `MailboxNotEn
 Neither row was marked sent. Once the alert gate was disabled, both still-pending canary rows were atomically
 terminalized as skipped with the gate-off reason, leaving zero pending network-alert deliveries.
 
-The REST-capable sender and the common Milepost `mailer_send()` transport are now accepted. A later bounded
-exact-device incident may be used to prove the full SNMP dispatcher-to-mailbox integration, but must create
-new evidence rather than reopening the skipped rows from this canary. Credentials or mailbox secrets must
-not be requested, copied, or recorded in this document or chat.
+The REST-capable sender, common Milepost `mailer_send()` transport, and fresh SNMP dispatcher path are now
+accepted through Graph. The second incident created new evidence rather than reopening either skipped row:
+one open and one recovery delivery were each accepted exactly once. Exchange message trace for those two
+real subjects remains pending. Credentials or mailbox secrets must not be requested, copied, or recorded in
+this document or chat.
 
 ## Final production posture
 
@@ -91,6 +103,7 @@ The final read-only audit at `2026-08-16T08:56:48Z` verified:
 - zero running health, interface, LLDP, or credential-test work; and
 - no pilot window, stop marker, operation lock, or active auto-stop timer.
 
-This closes the Milepost application-behavior acceptance for the released availability-alert slice and the
-shared outbound-email transport. It does not retroactively turn the skipped canary deliveries into sent rows,
-or close broader-vendor acceptance or any later SNMP roadmap slice.
+This closes Milepost application behavior and application-to-Graph acceptance for the released
+availability-alert slice. It does not retroactively turn the first canary's skipped deliveries into sent
+rows, substitute for provider trace of the two fresh real-alert subjects, or close broader-vendor acceptance
+or any later SNMP roadmap slice.

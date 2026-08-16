@@ -8,7 +8,7 @@ file_put_contents($fixture . '/lib/bootstrap.php', "<?php\nfunction cfg(string \
 $portal = dirname(__DIR__);
 foreach (['snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
     'snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php',
-    'snmp_health_assignment.php','snmp_interfaces.php','snmp_lldp_topology.php'] as $file) {
+    'snmp_health_assignment.php','snmp_interface_history.php','snmp_interfaces.php','snmp_lldp_topology.php'] as $file) {
     if (!copy($portal . '/lib/' . $file, $fixture . '/lib/' . $file)) {
         fwrite(STDERR, "fixture copy failed\n"); exit(2);
     }
@@ -118,13 +118,13 @@ snmp_lldp_t('assignment target is exactly one saved private-address device',
 $agent = [
     'is_archived' => 0,
     'os_name' => 'Microsoft Windows 11',
-    'agent_version' => '1.20.0',
+    'agent_version' => '1.21.0',
     'last_seen_at' => '2026-08-15 12:00:00',
     'capabilities_json' => '["snmp_collector","snmp_lldp_topology"]',
 ];
 snmp_lldp_t('only the exact LLDP build with the dedicated capability is supported',
     snmp_lldp_agent_supported($agent)
-    && !snmp_lldp_agent_supported(array_replace($agent, ['agent_version' => '1.20.1']))
+    && !snmp_lldp_agent_supported(array_replace($agent, ['agent_version' => '1.21.1']))
     && !snmp_lldp_agent_supported(array_replace($agent, ['capabilities_json' => '["snmp_collector"]'])));
 
 $valid = snmp_lldp_report_sanitize(snmp_lldp_report());

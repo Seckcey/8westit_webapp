@@ -13,6 +13,9 @@ const presentation = read('portal/lib/snmp_client_presentation.php');
 const page = read('portal/public/network_integrations.php');
 const networkAlerts = read('portal/lib/snmp_network_alerts.php');
 const interfaces = read('portal/lib/snmp_interfaces.php');
+const interfaceHistory = read('portal/lib/snmp_interface_history.php');
+const interfaceHistoryData = read('portal/public/snmp_interface_history_data.php');
+const appJs = read('portal/public/assets/js/app.js');
 const collectorContract = read('portal/lib/snmp_collector_contract.php');
 const healthAssignment = read('portal/lib/snmp_health_assignment.php');
 const pilot = read('portal/lib/snmp_health_pilot.php');
@@ -24,6 +27,7 @@ const design = read('docs/PHASE_7_3_SNMP_FOUNDATION.md');
 const roadmap = read('docs/MILEPOST_PRODUCT_ROADMAP.md');
 const controlPlane = read('docs/contracts/CONTROL_PLANE_API_V1.md');
 const interfaceMigration = read('portal/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql');
+const interfaceHistoryMigration = read('portal/db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql');
 const interfaceCollector = read('agent/EightWestAgent/SnmpInterfacePolling.cs');
 
 test('interface collection is an exact default-off gate with no activation UI', () => {
@@ -47,7 +51,7 @@ test('page makes one helper-owned tenant/client snapshot read and embeds no inte
   assert.doesNotMatch(page, /\b(?:FROM|JOIN|UPDATE|INTO)\s+network_interface_(?:runs|interfaces)\b/i);
 });
 
-test('latest interface disclosure stays nested under its exact saved device and is not a chart or total', () => {
+test('latest interface disclosure and lazy history stay nested under the exact saved device and never total ports', () => {
   const articleStart = presentation.indexOf('<article class="network-device-row"');
   const interfaceRender = presentation.indexOf('render_snmp_client_interfaces(', articleStart);
   const articleEnd = presentation.indexOf('</article>', articleStart);
@@ -59,6 +63,8 @@ test('latest interface disclosure stays nested under its exact saved device and 
     assert.ok(presentation.includes(label), `rate state ${label} is visible`);
   }
   assert.doesNotMatch(presentation, /<canvas|Total traffic|aggregate traffic|sum(?:med)? traffic/i);
+  assert.match(presentation, /Exact saved interface only\. Ports are never combined\./);
+  assert.match(presentation, /foreach\(\['6h','24h','7d','30d','90d'\]as\$range\)/);
   assert.match(css, /\.network-interface-details,\.network-lldp-details\{grid-column:1\/-1/,
     'device-level disclosure must span the two-column saved-device layout');
   assert.doesNotMatch(render, /MP_ASSET_VER',\s*'20260814b'/,
@@ -78,6 +84,11 @@ test('current rates require exact per-interface discontinuity evidence end to en
   assert.match(interfaceCollector,
     /IfCounterDiscontinuityTimeOid\s*=\s*"1\.3\.6\.1\.2\.1\.31\.1\.1\.1\.19"/);
   assert.match(interfaceCollector, /\["counter_discontinuity_ticks"\]/);
+  for (const oid of [
+    '1.3.6.1.2.1.2.2.1.13', '1.3.6.1.2.1.2.2.1.14',
+    '1.3.6.1.2.1.2.2.1.19', '1.3.6.1.2.1.2.2.1.20',
+  ]) assert.ok(interfaceCollector.includes(oid), `fixed reliability OID ${oid} is collected`);
+  assert.match(interfaceCollector, /milepost-snmp-interface-report-v2/);
   assert.match(interfaces,
     /\$priorDiscontinuity[\s\S]*!==\$counterDiscontinuityTicks[\s\S]*'state'=>'reset'/,
     'a changed IF-MIB discontinuity value must suppress the delta as reset evidence');
@@ -90,15 +101,44 @@ test('current rates require exact per-interface discontinuity evidence end to en
   assert.match(controlPlane,
     /ifCounterDiscontinuityTime[\s\S]*cannot produce a current rate/);
   assert.match(controlPlane,
+    /Counter32 `ifInDiscards`[\s\S]*Counter32 regression is unavailable rather than a guessed wrap/);
+  assert.match(controlPlane,
     /`interface_poll` carries one exact saved non-retired device[\s\S]*256-interface and 60-second limits/);
 });
 
-test('both interface tables are in the direct-tenant closed world', () => {
+test('all four interface snapshot and history tables are in the direct-tenant closed world', () => {
   const start = tenancy.indexOf('function tenant_scoped_tables');
   const block = tenancy.slice(start, tenancy.indexOf('];', start));
   assert.match(block, /'network_interface_runs'/);
   assert.match(block, /'network_interfaces'/);
+  assert.match(block, /'network_interface_metric_samples'/);
+  assert.match(block, /'network_interface_metric_rollups'/);
   assert.match(tenancy, /function mp_network_interface_lifecycle_tables_present[\s\S]*network_interface_runs[\s\S]*network_interfaces/);
+});
+
+test('interface history is immutable, bounded, exact-scoped, and presentation-only', () => {
+  assert.match(interfaceHistory, /function snmp_interface_history_source\(string \$range\)/);
+  for (const range of ['6h', '24h', '7d', '30d', '90d']) {
+    assert.match(interfaceHistory, new RegExp(`'${range}'\\s*=>`), `range ${range} is server-owned`);
+  }
+  assert.match(interfaceHistory,
+    /SELECT i\.if_name,i\.if_alias,i\.if_descr FROM network_interfaces i[\s\S]*d\.tenant_id=\? AND d\.client_id=\?/,
+    'chart reads re-prove exact tenant/client/device ownership');
+  assert.match(interfaceHistory, /LIMIT 2048/);
+  assert.match(interfaceHistory, /LIMIT 5000/,
+    'each raw or rollup series has a hard row ceiling');
+  assert.match(interfaceHistoryData, /require_admin\(\)/);
+  assert.match(interfaceHistoryData, /\(\$_SERVER\['REQUEST_METHOD'\]\?\?''\)!=='GET'/);
+  assert.match(interfaceHistoryData, /client_dashboard_find_client\(db\(\),\$clientId\)===null/);
+  assert.match(appJs, /fetch\('snmp_interface_history_data\.php\?' \+ query\.toString\(\)/);
+  assert.match(appJs, /document\.createElementNS\(ns, name\)/);
+  assert.match(appJs, /while \(node\.firstChild\) node\.removeChild\(node\.firstChild\)/,
+    'history SVG is constructed from fixed DOM nodes rather than server markup');
+  assert.match(interfaceHistoryMigration,
+    /UNIQUE KEY uq_netifmetricsample_run_interface[\s\S]*tenant_id, device_id, interface_run_id, if_index/);
+  assert.doesNotMatch(interfaceHistoryMigration,
+    /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|TRUNCATE)\b/im,
+    'the protected schema is inert and additive');
 });
 
 test('one-way device retirement cancels interface work before the device becomes retired', () => {
@@ -185,7 +225,7 @@ test('pilot stop serializes tenant and exact profiles before cancelling shared-l
     'stop refuses partial profile ownership before any cancellation');
 });
 
-test('design and roadmap state the released exact-scope, default-off current-only boundary', () => {
+test('design and roadmap separate the released current snapshot from source-ready history', () => {
   assert.match(design, /network_snmp\.interfaces_enabled` gate with no activation control/i);
   assert.match(design, /Rates are stored and shown per direction and per interface only/i);
   assert.match(design, /never summed because physical ports, VLANs, bonds, tunnels/i);
@@ -194,5 +234,8 @@ test('design and roadmap state the released exact-scope, default-off current-onl
   assert.match(roadmap, /Agent 1\.20\.0 is signed,[\s\S]*published with `fleet_wide=false`[\s\S]*only on RPM-DC1/i);
   assert.match(roadmap, /health\/LLDP canary[\s\S]*returned every SNMP gate[\s\S]*off\/quiet state/i);
   assert.match(roadmap, /LLDP boundary remains default-off[\s\S]*There is no activation UI/i);
-  assert.match(roadmap, /interface history\/charts[\s\S]*remain\s+outside this (?:released )?slice/i);
+  assert.match(design, /Agent 1\.21\.0[\s\S]*ifInDiscards[\s\S]*milepost-snmp-interface-report-v2/);
+  assert.match(design, /2\/90\/730 days/);
+  assert.match(roadmap,
+    /source-ready 1\.21\.0 slice[\s\S]*still-unapplied[\s\S]*not part of the accepted production release/i);
 });

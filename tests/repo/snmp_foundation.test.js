@@ -158,17 +158,17 @@ test('foundation helper is pure and enforces closed security vocabulary', () => 
   assert.doesNotMatch(helper, /\b(?:db|tenant_query|tenant_prepare)\s*\(/);
 });
 
-test('combined agent 1.20.0 advertises the registered collector and pins the reviewed dependency', () => {
+test('combined agent 1.21.0 advertises the registered collector and pins the reviewed dependency', () => {
   assert.match(capabilities, /'snmp_collector'\s*=>[^\n]*'min_version'\s*=>\s*'1\.17\.0'/);
   const start = worker.indexOf('AdvertisedCapabilities');
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
-  assert.match(agentProject, /<Version>1\.20\.0<\/Version>/);
+  assert.match(agentProject, /<Version>1\.21\.0<\/Version>/);
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
 });
 
-test('agent 1.20.0 retains fixed non-sensitive SNMP diagnostic categories', () => {
+test('agent 1.21.0 retains fixed non-sensitive SNMP diagnostic categories', () => {
   for (const code of ['timeout', 'auth_report_rejected', 'transport_error', 'protocol_error']) {
     assert.match(agentCollector, new RegExp(`Failure[A-Za-z]+\\s*=\\s*"${code}"`));
     assert.match(polling, new RegExp(`['"]${code}['"]`));
@@ -356,7 +356,8 @@ test('design record separates deployed default-off monitoring from completed bou
   assert.match(design, /availability-alert migration adds three empty, directly tenant-owned tables/i);
   assert.match(design, /three-miss[\s\S]*unreachable[\s\S]*fresh successful health report/i);
   assert.match(design, /availability-alert state-machine canary[\s\S]*quiet through two misses[\s\S]*third[\s\S]*signed-in acknowledgement[\s\S]*first-fresh-success recovery/i);
-  assert.match(design, /outbound email acceptance remains blocked[\s\S]*MailboxNotEnabledForRESTAPI/i);
+  assert.match(design,
+    /dedicated exact-mailbox Exchange Application RBAC app[\s\S]*Graph-accepted open[\s\S]*Graph-accepted recovery[\s\S]*message-trace indexing/i);
   assert.match(design, /existing Alerts and NOC pages/i);
   assert.match(design, /existing `alerts_dispatch\.php`/i);
   assert.match(design, /no new endpoint directive, agent operation, job, automation, service ticket, SNMP socket, or cron/i);
@@ -378,16 +379,20 @@ test('design record separates deployed default-off monitoring from completed bou
   assert.match(design, /two RPM access points respond to bounded SNMPv3 discovery/i);
   assert.match(design, /broader vendor and[\s\S]*device-family acceptance remains open/i);
   assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
-  assert.match(design, /separately review interface history\/charts, richer network alert rules, and traps/i);
+  assert.match(design, /source-ready interface reliability\/history[\s\S]*richer network alert rules and traps/i);
 });
 
-test('production alert closeout preserves skipped rows while recording accepted scoped mail transport', () => {
+test('production alert closeout preserves skipped rows and records fresh dispatcher acceptance', () => {
   assert.match(alertCanary, /portal[\s\S]*75861577fd0713cf229b166b07140ec06fbee67a/i);
   assert.match(alertCanary, /poll run 607[\s\S]*first miss[\s\S]*poll run 609[\s\S]*second miss[\s\S]*poll run 612[\s\S]*third miss/i);
   assert.match(alertCanary, /alert 1[\s\S]*ACKNOWLEDGED[\s\S]*poll run 617[\s\S]*resolution_reason=recovered/i);
   assert.match(alertCanary, /open delivery four times[\s\S]*recovery delivery once[\s\S]*MailboxNotEnabledForRESTAPI/i);
   assert.match(alertCanary, /zero pending network-alert deliveries[\s\S]*every SNMP[\s\S]*runtime gate off/i);
   assert.match(alertCanary, /milepost@8westit\.com[\s\S]*Application Mail\.Send[\s\S]*no configured Entra API[\s\S]*HTTP 403[\s\S]*\/email_test\.php[\s\S]*Delivered/i);
-  assert.match(alertCanary, /does not retroactively turn the skipped canary deliveries into sent rows/i);
+  assert.match(alertCanary,
+    /Alert 2[\s\S]*delivery 3 was accepted exactly once[\s\S]*poll run 630[\s\S]*delivery 4 was accepted exactly once/i);
+  assert.match(alertCanary,
+    /2a83e2e83f1ae289dc07257c37980e3fd0b85e7c1ec85e976b5ce4aa2e1d1deb[\s\S]*message trace[\s\S]*pending/i);
+  assert.match(alertCanary, /does not retroactively turn the first canary's skipped deliveries into sent/i);
   assert.doesNotMatch(alertCanary, /auth_secret|privacy_secret|client_secret|smtp_password/i);
 });

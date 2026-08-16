@@ -8,7 +8,7 @@ file_put_contents($fixture.'/lib/bootstrap.php',"<?php\nfunction cfg(string \$ke
 $portal=dirname(__DIR__);
 foreach(['snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
     'snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php',
-    'snmp_health_assignment.php','snmp_interfaces.php']as$file){
+    'snmp_health_assignment.php','snmp_interface_history.php','snmp_interfaces.php']as$file){
     if(!copy($portal.'/lib/'.$file,$fixture.'/lib/'.$file)){fwrite(STDERR,"fixture copy failed\n");exit(2);}
 }
 require$fixture.'/lib/snmp_interfaces.php';
@@ -21,6 +21,7 @@ function snmp_if_report(array$replace=[]):array{
             'if_index'=>1,'if_name'=>'Ethernet1','if_descr'=>'Uplink','if_alias'=>'Core',
             'if_type'=>6,'admin_status'=>'up','oper_status'=>'up','high_speed_mbps'=>1000,
             'mac_address'=>'001122aabbcc','in_octets'=>'18446744073709550000','out_octets'=>'9000',
+            'in_discards'=>4,'in_errors'=>2,'out_discards'=>3,'out_errors'=>1,
             'counter_discontinuity_ticks'=>75000,
         ]]];
     return array_replace($base,$replace);
@@ -53,15 +54,34 @@ $interfaceSchema->exec('CREATE TABLE network_interfaces(id INTEGER PRIMARY KEY)'
 snmp_if_t('retirement schema probe accepts true absence and refuses partial interface families',
     $interfaceAbsent&&$interfacePartialRefused&&snmp_interface_lifecycle_schema_present($interfaceSchema));
 
+$historySchema=new PDO('sqlite::memory:');
+$historySchema->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
+$historyAbsent=!snmp_interface_history_lifecycle_schema_present($historySchema);
+$historySchema->exec('CREATE TABLE network_interface_metric_samples(id INTEGER PRIMARY KEY)');
+$historyPartialRefused=false;
+try{snmp_interface_history_lifecycle_schema_present($historySchema);}catch(TenantLifecycleInvalid $e){$historyPartialRefused=true;}
+$historySchema->exec('CREATE TABLE network_interface_metric_rollups(id INTEGER PRIMARY KEY)');
+snmp_if_t('history lifecycle probe accepts true absence and refuses partial metric families',
+    $historyAbsent&&$historyPartialRefused&&snmp_interface_history_lifecycle_schema_present($historySchema));
+
+$retention=snmp_interface_history_retention();
+snmp_if_t('interface history sources and retention are bounded by fixed truthful tiers',
+    $retention===['raw_days'=>2,'hour_days'=>90,'day_days'=>730]
+    &&snmp_interface_history_retention_is_sane($retention)
+    &&snmp_interface_history_source('6h')['source']==='raw'
+    &&snmp_interface_history_source('30d')['bucket_kind']==='hour'
+    &&snmp_interface_history_source('90d')['bucket_kind']==='day'
+    &&snmp_interface_history_source('1y')===null);
+
 snmp_if_t('assignment target is exactly one saved private-address device',
     snmp_interface_target_sanitize(['device_id'=>11,'ip'=>'192.168.0.51'])===['device_id'=>11,'ip'=>'192.168.0.51']
     &&snmp_interface_target_sanitize(['device_id'=>11,'ip'=>'8.8.8.8'])===null
     &&snmp_interface_target_sanitize(['device_id'=>11,'ip'=>'192.168.0.51','oid'=>'1.3.6'])===null);
-$agent=['is_archived'=>0,'os_name'=>'Microsoft Windows 11','agent_version'=>'1.20.0',
+$agent=['is_archived'=>0,'os_name'=>'Microsoft Windows 11','agent_version'=>'1.21.0',
     'last_seen_at'=>'2026-08-14 12:00:00','capabilities_json'=>'["snmp_collector","snmp_interface_polling"]'];
 snmp_if_t('only the exact combined pilot build with dedicated capability is supported',
     snmp_interface_agent_supported($agent)
-    &&!snmp_interface_agent_supported(array_replace($agent,['agent_version'=>'1.20.1']))
+    &&!snmp_interface_agent_supported(array_replace($agent,['agent_version'=>'1.21.1']))
     &&!snmp_interface_agent_supported(array_replace($agent,['capabilities_json'=>'["snmp_collector"]'])));
 
 snmp_if_t('Counter64 input is a canonical unsigned decimal string only',
@@ -101,6 +121,24 @@ snmp_if_t('material ifIndex identity change learns a new baseline instead of car
     &&snmp_interface_rate_transition($prior,'10000','11000',190000,'2026-08-14 12:15:00',75000,6,'ffeeddccbbaa')['state']==='learning'
     &&snmp_interface_rate_transition($prior,'10000','11000',190000,'2026-08-14 12:15:00',75001,7,'001122aabbcc')['state']==='learning');
 
+$priorMetric=['sys_uptime_ticks'=>100000,'counter_discontinuity_ticks'=>75000,
+    'in_discards'=>1,'in_errors'=>2,'out_discards'=>3,'out_errors'=>4];
+$currentMetric=['in_discards'=>10,'in_errors'=>11,'out_discards'=>12,'out_errors'=>13];
+$reliability=snmp_interface_reliability_transition($priorMetric,$currentMetric,190000,75000,false);
+snmp_if_t('continuous Counter32 reliability evidence yields exact per-second rates without port aggregation',
+    $reliability===['state'=>'current','in_discards_per_sec'=>'0.010000','in_errors_per_sec'=>'0.010000',
+        'out_discards_per_sec'=>'0.010000','out_errors_per_sec'=>'0.010000']);
+snmp_if_t('reliability first sighting and identity change learn while reboot or discontinuity changes reset',
+    snmp_interface_reliability_transition(null,$currentMetric,190000,75000,false)['state']==='learning'
+    &&snmp_interface_reliability_transition($priorMetric,$currentMetric,190000,75000,true)['state']==='learning'
+    &&snmp_interface_reliability_transition($priorMetric,$currentMetric,99999,75000,false)['state']==='reset'
+    &&snmp_interface_reliability_transition($priorMetric,$currentMetric,190000,75001,false)['state']==='reset');
+snmp_if_t('missing evidence, same-generation Counter32 regression and unsafe intervals are unavailable without wrap guesses',
+    snmp_interface_reliability_transition($priorMetric,array_replace($currentMetric,['in_errors'=>null]),190000,75000,false)['state']==='unavailable'
+    &&snmp_interface_reliability_transition($priorMetric,array_replace($currentMetric,['in_errors'=>1]),190000,75000,false)['state']==='unavailable'
+    &&snmp_interface_reliability_transition($priorMetric,$currentMetric,190000,null,false)['state']==='unavailable'
+    &&snmp_interface_reliability_transition($priorMetric,$currentMetric,300001,75000,false)['state']==='unavailable');
+
 $valid=snmp_interface_report_sanitize(snmp_if_report());
 $validWithoutDiscontinuity=snmp_interface_report_sanitize(array_replace_recursive(
     snmp_if_report(),['interfaces'=>[0=>['counter_discontinuity_ticks'=>null]]]
@@ -114,6 +152,8 @@ $validMaxDiscontinuity=snmp_interface_report_sanitize(array_replace_recursive(
 snmp_if_t('completed report accepts one full fixed-column snapshot and sorts by ifIndex',
     is_array($valid)&&count($valid['interfaces'])===1
     &&$valid['interfaces'][0]['in_octets']==='18446744073709550000'
+    &&$valid['interfaces'][0]['in_discards']===4
+    &&$valid['interfaces'][0]['out_errors']===1
     &&$valid['interfaces'][0]['counter_discontinuity_ticks']===75000
     &&is_array($validWithoutDiscontinuity)
     &&$validWithoutDiscontinuity['interfaces'][0]['counter_discontinuity_ticks']===null
@@ -135,6 +175,10 @@ $negativeDiscontinuity=snmp_if_report();$negativeDiscontinuity['interfaces'][0][
 $stringDiscontinuity=snmp_if_report();$stringDiscontinuity['interfaces'][0]['counter_discontinuity_ticks']='75000';
 $boolDiscontinuity=snmp_if_report();$boolDiscontinuity['interfaces'][0]['counter_discontinuity_ticks']=true;
 $floatDiscontinuity=snmp_if_report();$floatDiscontinuity['interfaces'][0]['counter_discontinuity_ticks']=75000.0;
+$stringReliability=snmp_if_report();$stringReliability['interfaces'][0]['in_errors']='2';
+$overflowReliability=snmp_if_report();$overflowReliability['interfaces'][0]['out_discards']=4294967296;
+$unsupportedReliability=snmp_if_report();foreach(['in_discards','in_errors','out_discards','out_errors']as$key)
+    $unsupportedReliability['interfaces'][0][$key]=null;
 snmp_if_t('Counter32-shaped numbers, invalid discontinuity ticks, raw statuses, MACs and ifTypes are refused',
     snmp_interface_report_sanitize($numericCounter)===null&&snmp_interface_report_sanitize($badMac)===null
     &&snmp_interface_report_sanitize($badType)===null&&snmp_interface_report_sanitize($numericStatus)===null
@@ -142,15 +186,21 @@ snmp_if_t('Counter32-shaped numbers, invalid discontinuity ticks, raw statuses, 
     &&snmp_interface_report_sanitize($negativeDiscontinuity)===null
     &&snmp_interface_report_sanitize($stringDiscontinuity)===null
     &&snmp_interface_report_sanitize($boolDiscontinuity)===null
-    &&snmp_interface_report_sanitize($floatDiscontinuity)===null);
+    &&snmp_interface_report_sanitize($floatDiscontinuity)===null
+    &&snmp_interface_report_sanitize($stringReliability)===null
+    &&snmp_interface_report_sanitize($overflowReliability)===null
+    &&snmp_interface_report_sanitize($unsupportedReliability)!==null);
 $failed=snmp_if_report(['status'=>'failed','failure_code'=>'interface_limit','sys_uptime_ticks'=>null,'interfaces'=>[]]);
 snmp_if_t('bounded failure is evidence without a partial snapshot',snmp_interface_report_sanitize($failed)!==null);
 $sameToken=snmp_interface_report_sanitize(array_replace(snmp_if_report(),['lease_token'=>str_repeat('b',43)]));
 $changed=snmp_interface_report_sanitize(array_replace_recursive(snmp_if_report(),
     ['interfaces'=>[0=>['counter_discontinuity_ticks'=>75001]]]));
+$reliabilityChanged=snmp_interface_report_sanitize(array_replace_recursive(snmp_if_report(),
+    ['interfaces'=>[0=>['in_errors'=>3]]]));
 snmp_if_t('canonical replay hash omits lease token but detects discontinuity-evidence drift',
     snmp_interface_report_fingerprint($valid)===snmp_interface_report_fingerprint($sameToken)
-    &&snmp_interface_report_fingerprint($valid)!==snmp_interface_report_fingerprint($changed));
+    &&snmp_interface_report_fingerprint($valid)!==snmp_interface_report_fingerprint($changed)
+    &&snmp_interface_report_fingerprint($valid)!==snmp_interface_report_fingerprint($reliabilityChanged));
 
 $migration=file_get_contents($portal.'/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql');
 snmp_if_t('migration is exactly two additive zero-row tables with tightened invariants',
@@ -161,13 +211,25 @@ snmp_if_t('migration is exactly two additive zero-row tables with tightened inva
     &&str_contains($migration,'counter_discontinuity_ticks BIGINT UNSIGNED NULL')
     &&str_contains($migration,'counter_discontinuity_ticks IS NULL OR counter_discontinuity_ticks <= 4294967295')
     &&substr_count($migration,'AND counter_discontinuity_ticks IS NOT NULL')===2
-    &&str_contains($migration,"rate_state IN ('learning','reset') AND is_present = 1\n      AND in_octets IS NOT NULL AND out_octets IS NOT NULL"));
+    &&preg_match("/rate_state IN \\('learning','reset'\\) AND is_present = 1\\R\\s+AND in_octets IS NOT NULL AND out_octets IS NOT NULL/",$migration)===1);
+
+$historyMigration=file_get_contents($portal.'/db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql');
+snmp_if_t('history migration is exactly two inert tenant-owned tables with per-interface reliability evidence',
+    is_string($historyMigration)&&preg_match_all('/^CREATE TABLE IF NOT EXISTS /m',$historyMigration)===2
+    &&preg_match('/^\s*(?:INSERT|UPDATE|DELETE|ALTER|DROP)\b/im',preg_replace('~/\*.*?\*/~s','',$historyMigration))!==1
+    &&str_contains($historyMigration,'network_interface_metric_samples')
+    &&str_contains($historyMigration,'network_interface_metric_rollups')
+    &&str_contains($historyMigration,"ENUM('in_bps','out_bps','in_discards_per_sec',")
+    &&str_contains($historyMigration,'out_errors_per_sec')
+    &&str_contains($historyMigration,'uq_netifmetricsample_run_interface')
+    &&str_contains($historyMigration,'FOREIGN KEY (tenant_id, device_id, interface_run_id)'));
 
 $claimApi=file_get_contents($portal.'/public/api/snmp_collector.php');
 $reportApi=file_get_contents($portal.'/public/api/snmp_report.php');
 $pilotLib=file_get_contents($portal.'/lib/snmp_health_pilot.php');
 $rollup=file_get_contents($portal.'/cron/snmp_health_rollup.php');
 $interfaceLib=file_get_contents($portal.'/lib/snmp_interfaces.php');
+$historyLib=file_get_contents($portal.'/lib/snmp_interface_history.php');
 snmp_if_t('collector API preserves credential-test then health then interface then discovery priority',
     is_string($claimApi)
     &&strpos($claimApi,'snmp_credential_test_claim')<strpos($claimApi,'snmp_health_claim')
@@ -178,6 +240,11 @@ snmp_if_t('report route, shared pilot stop/preflight and retention are explicitl
     &&is_string($pilotLib)&&str_contains($pilotLib,"'no_interface_work'")
     &&str_contains($pilotLib,"'interface_runs_cancelled'")
     &&is_string($rollup)&&str_contains($rollup,"snmp_interface_prune_runs(\$pdo,\$tenantId,\$cuts['raw'])"));
+snmp_if_t('day rollups and old-hour pruning require a complete recovered hourly set',
+    is_string($historyLib)
+    &&str_contains($historyLib,'HAVING d.sample_count IS NULL OR d.sample_count<>SUM(h.sample_count)')
+    &&str_contains($historyLib,'SELECT NOT EXISTS(SELECT 1 FROM network_interface_metric_samples s')
+    &&str_contains($historyLib,'d0.sample_count=(SELECT SUM(h1.sample_count)'));
 snmp_if_t('producer paths lock the active tenant first and presentation exposes exact-device runtime scope',
     function_exists('snmp_interface_client_runtime_device_ids')&&is_string($interfaceLib)
     &&substr_count($interfaceLib,'snmp_interface_active_agent_context($pdo,')===4

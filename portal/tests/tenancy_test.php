@@ -84,7 +84,8 @@ foreach (['clients','users','policies','policy_assignments','script_schedules','
           'network_alert_deliveries','network_alert_policies','network_alerts',
           'network_credential_tests','network_credentials',
           'network_device_addresses','network_device_metric_rollups','network_device_metric_samples',
-          'network_device_poll_state','network_devices','network_interface_runs','network_interfaces',
+          'network_device_poll_state','network_devices','network_interface_metric_rollups',
+          'network_interface_metric_samples','network_interface_runs','network_interfaces',
           'network_lldp_neighbors','network_lldp_runs',
           'network_poll_run_targets','network_poll_runs',
           'network_scan_profiles','network_scan_runs'] as $must) {

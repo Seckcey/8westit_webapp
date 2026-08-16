@@ -65,76 +65,62 @@ bash "$DEPLOY/build_migration.sh" "$(cd "$ROOT" && git rev-parse HEAD)" phase7_3
   || { echo "  [FAIL] could not build the SNMP health-monitoring migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
 ARCHIVESNMPHEALTH="$PKGSNMPHEALTH/milepost-migration.tar.gz"
 
-# The network-alert migration may be under review in an uncommitted worktree when this harness is run.
-# Build every alert scenario package from a private throwaway git tree containing the exact current pinned files, so
-# production's git-tree-only packager is still exercised without modifying the developer's index or refs.
+# The network-alert migration is already tracked. Package the immutable Git blob from the real target commit so
+# worktree EOL filters cannot alter the byte-pinned release artifact.
 ARCHIVESNMPALERTS=""
 if [[ "$SCEN" == snmp_network_alerts_* ]]; then
-  PACKAGING_ROOT="$WORK/snmp-alerts-packaging"
-  mkdir -p "$PACKAGING_ROOT/tools/deploy" "$PACKAGING_ROOT/portal/db/migrations"
-  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
-    "$PACKAGING_ROOT/tools/deploy/"
-  cp "$ROOT/portal/db/migrations/2026-08-14_phase7_3_snmp_network_alerts.sql" \
-    "$PACKAGING_ROOT/portal/db/migrations/"
-  git -C "$PACKAGING_ROOT" init -q
-  git -C "$PACKAGING_ROOT" config core.autocrlf false
-  git -C "$PACKAGING_ROOT" add tools/deploy portal/db/migrations
-  git -C "$PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
-    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
-  SNMP_ALERTS_TARGET="$(git -C "$PACKAGING_ROOT" rev-parse HEAD)"
+  SNMP_ALERTS_TARGET="$(cd "$ROOT" && git rev-parse HEAD)"
   PKGSNMPALERTS="$WORK/pkgsnmpalerts"; mkdir -p "$PKGSNMPALERTS"
-  ( cd "$PACKAGING_ROOT" && bash tools/deploy/build_migration.sh "$SNMP_ALERTS_TARGET" \
-    phase7_3_snmp_network_alerts "$PKGSNMPALERTS" ) >/dev/null 2>&1 \
+  bash "$DEPLOY/build_migration.sh" "$SNMP_ALERTS_TARGET" \
+    phase7_3_snmp_network_alerts "$PKGSNMPALERTS" >/dev/null 2>&1 \
     || { echo "  [FAIL] could not build the SNMP network-alert migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
   ARCHIVESNMPALERTS="$PKGSNMPALERTS/milepost-migration.tar.gz"
 fi
 
-# Build the in-review interface migration from a private git tree for the same reason as the network-alert
-# slice above: exercise the production git-tree packager without staging or committing developer work.
+# The interface migration is also tracked; package its immutable Git blob directly.
 ARCHIVESNMPINTERFACES=""
 if [[ "$SCEN" == snmp_interfaces_* ]]; then
-  SNMP_INTERFACES_PACKAGING_ROOT="$WORK/snmp-interfaces-packaging"
-  mkdir -p "$SNMP_INTERFACES_PACKAGING_ROOT/tools/deploy" \
-    "$SNMP_INTERFACES_PACKAGING_ROOT/portal/db/migrations"
-  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
-    "$SNMP_INTERFACES_PACKAGING_ROOT/tools/deploy/"
-  cp "$ROOT/portal/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql" \
-    "$SNMP_INTERFACES_PACKAGING_ROOT/portal/db/migrations/"
-  git -C "$SNMP_INTERFACES_PACKAGING_ROOT" init -q
-  git -C "$SNMP_INTERFACES_PACKAGING_ROOT" config core.autocrlf false
-  git -C "$SNMP_INTERFACES_PACKAGING_ROOT" add tools/deploy portal/db/migrations
-  git -C "$SNMP_INTERFACES_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
-    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
-  SNMP_INTERFACES_TARGET="$(git -C "$SNMP_INTERFACES_PACKAGING_ROOT" rev-parse HEAD)"
+  SNMP_INTERFACES_TARGET="$(cd "$ROOT" && git rev-parse HEAD)"
   PKGSNMPINTERFACES="$WORK/pkgsnmpinterfaces"; mkdir -p "$PKGSNMPINTERFACES"
-  ( cd "$SNMP_INTERFACES_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
-    "$SNMP_INTERFACES_TARGET" phase7_3_snmp_interfaces "$PKGSNMPINTERFACES" ) >/dev/null 2>&1 \
+  bash "$DEPLOY/build_migration.sh" "$SNMP_INTERFACES_TARGET" \
+    phase7_3_snmp_interfaces "$PKGSNMPINTERFACES" >/dev/null 2>&1 \
     || { echo "  [FAIL] could not build the SNMP interfaces migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
   ARCHIVESNMPINTERFACES="$PKGSNMPINTERFACES/milepost-migration.tar.gz"
 fi
 
-# Build the in-review LLDP migration from a private git tree for the same reason as the network-alert
-# slice above: exercise the production git-tree packager without staging or committing developer work.
+# The LLDP migration is tracked; package its immutable Git blob directly.
 ARCHIVESNMPLLDP=""
 if [[ "$SCEN" == snmp_lldp_* ]]; then
-  SNMP_LLDP_PACKAGING_ROOT="$WORK/snmp-lldp-packaging"
-  mkdir -p "$SNMP_LLDP_PACKAGING_ROOT/tools/deploy" \
-    "$SNMP_LLDP_PACKAGING_ROOT/portal/db/migrations"
-  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
-    "$SNMP_LLDP_PACKAGING_ROOT/tools/deploy/"
-  cp "$ROOT/portal/db/migrations/2026-08-15_phase7_3_snmp_lldp_topology.sql" \
-    "$SNMP_LLDP_PACKAGING_ROOT/portal/db/migrations/"
-  git -C "$SNMP_LLDP_PACKAGING_ROOT" init -q
-  git -C "$SNMP_LLDP_PACKAGING_ROOT" config core.autocrlf false
-  git -C "$SNMP_LLDP_PACKAGING_ROOT" add tools/deploy portal/db/migrations
-  git -C "$SNMP_LLDP_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
-    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
-  SNMP_LLDP_TARGET="$(git -C "$SNMP_LLDP_PACKAGING_ROOT" rev-parse HEAD)"
+  SNMP_LLDP_TARGET="$(cd "$ROOT" && git rev-parse HEAD)"
   PKGSNMPLLDP="$WORK/pkgsnmplldp"; mkdir -p "$PKGSNMPLLDP"
-  ( cd "$SNMP_LLDP_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
-    "$SNMP_LLDP_TARGET" phase7_3_snmp_lldp_topology "$PKGSNMPLLDP" ) >/dev/null 2>&1 \
+  bash "$DEPLOY/build_migration.sh" "$SNMP_LLDP_TARGET" \
+    phase7_3_snmp_lldp_topology "$PKGSNMPLLDP" >/dev/null 2>&1 \
     || { echo "  [FAIL] could not build the SNMP LLDP migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
   ARCHIVESNMPLLDP="$PKGSNMPLLDP/milepost-migration.tar.gz"
+fi
+
+# Build the in-review interface-history migration from a private git tree so the production packager is
+# exercised without staging or committing developer work.
+ARCHIVESNMPIFH=""
+if [[ "$SCEN" == snmp_interface_history_* ]]; then
+  SNMP_IFH_PACKAGING_ROOT="$WORK/snmp-interface-history-packaging"
+  mkdir -p "$SNMP_IFH_PACKAGING_ROOT/tools/deploy" \
+    "$SNMP_IFH_PACKAGING_ROOT/portal/db/migrations"
+  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
+    "$SNMP_IFH_PACKAGING_ROOT/tools/deploy/"
+  cp "$ROOT/portal/db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql" \
+    "$SNMP_IFH_PACKAGING_ROOT/portal/db/migrations/"
+  git -C "$SNMP_IFH_PACKAGING_ROOT" init -q
+  git -C "$SNMP_IFH_PACKAGING_ROOT" config core.autocrlf false
+  git -C "$SNMP_IFH_PACKAGING_ROOT" add tools/deploy portal/db/migrations
+  git -C "$SNMP_IFH_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
+    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
+  SNMP_IFH_TARGET="$(git -C "$SNMP_IFH_PACKAGING_ROOT" rev-parse HEAD)"
+  PKGSNMPIFH="$WORK/pkgsnmpifh"; mkdir -p "$PKGSNMPIFH"
+  ( cd "$SNMP_IFH_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
+    "$SNMP_IFH_TARGET" phase7_3_snmp_interface_history "$PKGSNMPIFH" ) >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the SNMP interface-history migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVESNMPIFH="$PKGSNMPIFH/milepost-migration.tar.gz"
 fi
 
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
@@ -168,6 +154,14 @@ SNMP_LLDP_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schema_
 SNMP_LLDP_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":2,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_lldp_runs","network_lldp_neighbors"],"rows_by_table":{"network_lldp_runs":1,"network_lldp_neighbors":1},"drift":false,"mismatches":[]}'
 SNMP_LLDP_INTRO_DRIFT='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":["network_lldp_runs"],"rows_by_table":{"network_lldp_runs":0},"drift":true,"mismatches":["network_lldp_runs column set or order mismatch"]}'
 SNMP_LLDP_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_lldp_runs","network_lldp_neighbors"],"rows_by_table":{"network_lldp_runs":0,"network_lldp_neighbors":0},"drift":false,"mismatches":[]}'
+
+# Interface history is another exact two-table additive family with the same resumable-prefix contract.
+SNMP_IFH_INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":true,"present_tables":[],"rows_by_table":[],"drift":false,"mismatches":[]}'
+SNMP_IFH_INTRO_PREFIX='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":true,"present_tables":["network_interface_metric_samples"],"rows_by_table":{"network_interface_metric_samples":0},"drift":false,"mismatches":[]}'
+SNMP_IFH_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_interface_metric_samples","network_interface_metric_rollups"],"rows_by_table":{"network_interface_metric_samples":0,"network_interface_metric_rollups":0},"drift":false,"mismatches":[]}'
+SNMP_IFH_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":2,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_interface_metric_samples","network_interface_metric_rollups"],"rows_by_table":{"network_interface_metric_samples":1,"network_interface_metric_rollups":1},"drift":false,"mismatches":[]}'
+SNMP_IFH_INTRO_DRIFT='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":["network_interface_metric_samples"],"rows_by_table":{"network_interface_metric_samples":0},"drift":true,"mismatches":["network_interface_metric_samples column set or order mismatch"]}'
+SNMP_IFH_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_interface_metric_samples","network_interface_metric_rollups"],"rows_by_table":{"network_interface_metric_samples":0,"network_interface_metric_rollups":0},"drift":false,"mismatches":[]}'
 
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
@@ -235,6 +229,12 @@ run_migrate_snmp_lldp() { # <mode> — same, for the two-table SNMP LLDP package
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESNMPLLDP" 2>&1)"; RC=$?
 }
 
+run_migrate_snmp_interface_history() { # <mode> — same, for the two-table SNMP interface-history package
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESNMPIFH" 2>&1)"; RC=$?
+}
+
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
   local id="${1:-phase4a4_approval_table}" sha="${2:-}"
   [[ -n "$sha" ]] || sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase4a4_approval_table exec_sha256')"
@@ -281,7 +281,7 @@ seed_snmp_network_alerts_intent() {
   printf '%s\n' '-- pre-DDL verified SNMP network-alert backup' 'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
   sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
   size="$(wc -c < "$backup" | tr -d ' ')"
-  exec_sha="$(cd "$PACKAGING_ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_network_alerts exec_sha256')"
+  exec_sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_network_alerts exec_sha256')"
   cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
 {
   "kind": "milepost-migration-intent",
@@ -306,7 +306,7 @@ seed_snmp_network_alerts_receipt() {
   backup="$BK/milepost-dbbackup-$ts-$target.sql"
   printf '%s\n' '-- verified SNMP network-alert receipt backup' 'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
   sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
-  exec_sha="$(cd "$PACKAGING_ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_network_alerts exec_sha256')"
+  exec_sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_network_alerts exec_sha256')"
   cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
 {
   "kind": "milepost-migration-receipt",
@@ -331,7 +331,7 @@ seed_snmp_interfaces_intent() {
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
   sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
   size="$(wc -c < "$backup" | tr -d ' ')"
-  exec_sha="$(cd "$SNMP_INTERFACES_PACKAGING_ROOT" && bash -c \
+  exec_sha="$(cd "$ROOT" && bash -c \
     'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_interfaces exec_sha256')"
   cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
 {
@@ -358,7 +358,7 @@ seed_snmp_interfaces_receipt() {
   printf '%s\n' '-- verified SNMP interfaces receipt backup' \
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
   sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
-  exec_sha="$(cd "$SNMP_INTERFACES_PACKAGING_ROOT" && bash -c \
+  exec_sha="$(cd "$ROOT" && bash -c \
     'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_interfaces exec_sha256')"
   cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
 {
@@ -384,7 +384,7 @@ seed_snmp_lldp_intent() {
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
   sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
   size="$(wc -c < "$backup" | tr -d ' ')"
-  exec_sha="$(cd "$SNMP_LLDP_PACKAGING_ROOT" && bash -c \
+  exec_sha="$(cd "$ROOT" && bash -c \
     'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_lldp_topology exec_sha256')"
   cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
 {
@@ -411,13 +411,66 @@ seed_snmp_lldp_receipt() {
   printf '%s\n' '-- verified SNMP LLDP receipt backup' \
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
   sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
-  exec_sha="$(cd "$SNMP_LLDP_PACKAGING_ROOT" && bash -c \
+  exec_sha="$(cd "$ROOT" && bash -c \
     'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_lldp_topology exec_sha256')"
   cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
 {
   "kind": "milepost-migration-receipt",
   "migrationId": "phase7_3_snmp_lldp_topology",
   "table": "network_lldp_runs",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_snmp_interface_history_intent() {
+  local target ts backup sha size exec_sha
+  target="$SNMP_IFH_TARGET"
+  ts="20260816T080000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified SNMP interface-history backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$SNMP_IFH_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_interface_history exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "phase7_3_snmp_interface_history",
+  "table": "network_interface_metric_samples",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
+JSON
+}
+
+seed_snmp_interface_history_receipt() {
+  local target ts backup sha exec_sha
+  target="$SNMP_IFH_TARGET"
+  ts="20260816T090000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified SNMP interface-history receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$SNMP_IFH_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field phase7_3_snmp_interface_history exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "phase7_3_snmp_interface_history",
+  "table": "network_interface_metric_samples",
   "checksum": "$exec_sha",
   "targetSha": "$target",
   "appliedAtUtc": "$ts",
@@ -776,6 +829,119 @@ case "$SCEN" in
       || fail "SNMP LLDP drift refusal changed the original intent"
     [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
       || fail "SNMP LLDP drift refusal wrote a receipt"
+    finish ;;
+
+  snmp_interface_history_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVESNMPIFH" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "SNMP interface-history audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "SNMP interface-history audit did not print the plan"
+    grep -q "no database connection" <<<"$OUT" \
+      || fail "SNMP interface-history audit did not state it does not connect"
+    grep -qi "network_interface_metric_samples" <<<"$OUT" \
+      || fail "SNMP interface-history audit did not name the anchor table"
+    grep -qi "every activation gate remains off" <<<"$OUT" \
+      || fail "SNMP interface-history audit did not state activation remains off"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "SNMP interface-history audit wrote under the backup root"
+    finish ;;
+
+  snmp_interface_history_apply_success)
+    printf '%s' "$SNMP_IFH_INTRO_ABSENT" > "$STUB_INTROSPECT"
+    printf '%s' "$SNMP_IFH_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_snmp_interface_history apply
+    (( RC == 0 )) || fail "SNMP interface-history fresh apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" \
+      || fail "SNMP interface-history fresh apply did not report success: $OUT"
+    grep -qi "no target or schedule created" <<<"$OUT" \
+      || fail "SNMP interface-history fresh apply did not preserve the inert boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history fresh apply did not preserve exactly one backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history fresh apply did not write exactly one bounded intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history fresh apply did not write exactly one bounded receipt"
+    grep -q '"migrationId": "phase7_3_snmp_interface_history"' \
+      "$BK"/milepost-migration-intent-*.json \
+      || fail "SNMP interface-history fresh intent names the wrong migration"
+    grep -q '"verification": "backup_verified"' "$BK"/milepost-migration-intent-*.json \
+      || fail "SNMP interface-history fresh intent does not bind a verified backup"
+    grep -q '"verification": "ok"' "$BK"/milepost-migration-receipt-*.json \
+      || fail "SNMP interface-history fresh receipt is not verified"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] \
+      || fail "SNMP interface-history fresh apply left the backup credentials file behind"
+    finish ;;
+
+  snmp_interface_history_prefix_resume)
+    printf '%s' "$SNMP_IFH_INTRO_PREFIX" > "$STUB_INTROSPECT"
+    printf '%s' "$SNMP_IFH_APPLY_OK" > "$STUB_APPLY"
+    seed_snmp_interface_history_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_interface_history apply
+    (( RC == 0 )) || fail "SNMP interface-history exact-prefix resume exited $RC: $OUT"
+    grep -q "exact empty prefix" <<<"$OUT" \
+      || fail "SNMP interface-history exact-prefix resume was not reported: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" \
+      || fail "SNMP interface-history exact-prefix resume did not finish: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "SNMP interface-history prefix resume created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history prefix resume replaced or duplicated the original intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history prefix resume did not write exactly one receipt"
+    finish ;;
+
+  snmp_interface_history_receipt_gap_recovery)
+    printf '%s' "$SNMP_IFH_INTRO_EXACT_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_snmp_interface_history_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_interface_history apply
+    (( RC == 0 )) || fail "SNMP interface-history receipt-gap recovery exited $RC: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" \
+      || fail "SNMP interface-history receipt-gap recovery was not reported: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "SNMP interface-history receipt-gap recovery created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history receipt-gap recovery replaced or duplicated the original intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history receipt-gap recovery did not write exactly one receipt"
+    finish ;;
+
+  snmp_interface_history_already_applied_retry)
+    printf '%s' "$SNMP_IFH_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_snmp_interface_history_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_interface_history apply
+    (( RC == 0 )) || fail "SNMP interface-history idempotent retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "SNMP interface-history idempotent retry was not reported: $OUT"
+    grep -q "2 non-empty tables preserved" <<<"$OUT" \
+      || fail "SNMP interface-history idempotent retry did not preserve the non-empty-table count: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "SNMP interface-history idempotent retry created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
+      || fail "SNMP interface-history idempotent retry created a new intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history idempotent retry replaced or duplicated its matching receipt"
+    finish ;;
+
+  snmp_interface_history_drift_refuses)
+    printf '%s' "$SNMP_IFH_INTRO_DRIFT" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_snmp_interface_history_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_snmp_interface_history apply
+    (( RC != 0 )) || fail "SNMP interface-history drift should refuse even with a valid recovery intent"
+    grep -q "does not match the pinned resumable empty prefix" <<<"$OUT" \
+      || fail "SNMP interface-history drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "SNMP interface-history drift refusal created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "SNMP interface-history drift refusal changed the original intent"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
+      || fail "SNMP interface-history drift refusal wrote a receipt"
     finish ;;
 
   migrate_audit)
