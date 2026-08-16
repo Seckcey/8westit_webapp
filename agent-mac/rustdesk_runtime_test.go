@@ -2264,6 +2264,7 @@ func TestRunCycleReenrollQueuesFreshProvisionGeneration(t *testing.T) {
 }
 
 func TestProcessRestartAndOnceSendExplicitBlockedReadinessFirst(t *testing.T) {
+	t.Setenv("MP_AGENT_DIR", t.TempDir())
 	// runOnce may publish a second fail-closed status while its console-transition guard is
 	// unwinding. Buffer those requests so the test server never deadlocks the client before
 	// the assertion can inspect the first heartbeat (Linux CI exposed this scheduling path).
