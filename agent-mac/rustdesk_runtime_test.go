@@ -2467,10 +2467,11 @@ func TestConsoleSupervisorPreservesABAEpochWhenNotificationCoalesces(t *testing.
 			return consoleSession{User: "alice", UID: 501}
 		}
 	}
-	var stops atomic.Int32
+	cleanupStarted := make(chan struct{})
+	var cleanupOnce sync.Once
 	run := func(_ context.Context, _ time.Duration, _ string, args ...string) (string, error) {
 		if len(args) > 0 && args[0] == "bootout" {
-			stops.Add(1)
+			cleanupOnce.Do(func() { close(cleanupStarted) })
 		}
 		if len(args) > 0 && args[0] == "print" {
 			return "not loaded", errors.New("not loaded")
@@ -2485,8 +2486,13 @@ func TestConsoleSupervisorPreservesABAEpochWhenNotificationCoalesces(t *testing.
 	for time.Now().Before(deadline) {
 		event := supervisor.latestEvent()
 		if event.Epoch >= 2 {
-			if event.Epoch != 2 || event.Session.UID != 501 || stops.Load() == 0 {
-				t.Fatalf("coalesced A-B-A state wrong: event=%+v stops=%d", event, stops.Load())
+			if event.Epoch != 2 || event.Session.UID != 501 || event.Transition == nil {
+				t.Fatalf("coalesced A-B-A state wrong: event=%+v", event)
+			}
+			select {
+			case <-cleanupStarted:
+			case <-time.After(time.Second):
+				t.Fatal("coalesced A-B-A transition did not begin local cleanup")
 			}
 			return
 		}
