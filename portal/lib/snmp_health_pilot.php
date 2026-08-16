@@ -13,7 +13,7 @@ require_once __DIR__ . '/snmp_health_pilot_stop.php';
 const MP_SNMP_HEALTH_PILOT_KIND = 'milepost-snmp-health-pilot-v1';
 const MP_SNMP_HEALTH_PILOT_CONFIRM = 'START_BOUNDED_SNMPV3_HEALTH_PILOT';
 const MP_SNMP_HEALTH_PILOT_LOCK = 'milepost:snmp-health-pilot';
-const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.20.0';
+const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.21.0';
 const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
 if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
     '/srv/8west/apps/milepost/snmp-health-pilot-window.json');

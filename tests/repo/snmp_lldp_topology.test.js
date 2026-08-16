@@ -27,7 +27,7 @@ const CI = read('.github/workflows/ci.yml');
 test('LLDP is a separate exact-version capability and exact default-off gate', () => {
   assert.match(LIB, /MP_SNMP_LLDP_REPORT_KIND = 'milepost-snmp-lldp-report-v1'/);
   assert.match(LIB, /MP_SNMP_LLDP_CAPABILITY = 'snmp_lldp_topology'/);
-  assert.match(LIB, /MP_SNMP_LLDP_AGENT_VERSION = '1\.20\.0'/);
+  assert.match(LIB, /MP_SNMP_LLDP_AGENT_VERSION = '1\.21\.0'/);
   assert.match(LIB, /MP_SNMP_LLDP_INTERVAL_SEC = 3600/);
   assert.match(LIB, /\['lldp_topology_enabled'\] \?\? false\) === true/);
   assert.match(read('portal/config/config.sample.php'), /'lldp_topology_enabled'\s*=>\s*false/);
@@ -142,5 +142,5 @@ test('CI executes LLDP pure, runtime DB, verifier, migration DB, and Windows har
     'php tools/deploy/tests/snmp_lldp_topology_verifier_test.php',
     'php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php',
   ]) assert.ok(CI.includes(command), `CI is missing ${command}`);
-  assert.match(CI, /ALL 595 ASSERTIONS PASSED/);
+  assert.match(CI, /ALL 597 ASSERTIONS PASSED/);
 });

@@ -12,8 +12,10 @@ installed only on RPM-DC1. The bounded two-device RPM health/LLDP canary produce
 signed-in presentation acceptance, and returned every SNMP gate, profile, collector, lease, marker, and
 timer to off/quiet state. The exact-device availability-alert state machine also passed quiet-through-two,
 third-miss open, signed-in acknowledgement, first-fresh-success recovery, and idempotent delivery enqueue/
-retry acceptance. Actual outbound email remains unaccepted because Graph rejected the configured sender
-mailbox as `MailboxNotEnabledForRESTAPI`. This is one named-client scope, never fleet-wide authorization.
+retry acceptance. After moving to a dedicated exact-mailbox Exchange Application RBAC app, a fresh bounded
+incident also produced one Graph-accepted open and one Graph-accepted recovery message through the normal
+dispatcher with no duplicate; provider message-trace indexing for those two real alert subjects remains
+pending. This is one named-client scope, never fleet-wide authorization.
 **Current accepted production SHA `75861577fd0713cf229b166b07140ec06fbee67a`; next
 `expected_current_sha=75861577fd0713cf229b166b07140ec06fbee67a`.** Full LLDP release and canary evidence:
 [`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md). Alert evidence:
@@ -23,8 +25,10 @@ The LLDP boundary remains default-off: a separate exact-device `lldp_poll` opera
 LLDP-MIB collection, latest-neighbor presentation, conservative same-client topology resolution, and no
 assumption that an LLDP local port number is IF-MIB `ifIndex`. It persists no guessed edge and changes no
 health or availability state. There is no activation UI, endpoint job, automation, service ticket, SNMP
-SET, trap listener, or new cron. Interface history/charts, richer network thresholds/inventory, traps, and
-broader-vendor acceptance remain outside this released slice.
+SET, trap listener, or new cron. A source-ready 1.21.0 slice now adds fixed per-interface error/discard
+counters, immutable samples, bounded hour/day rollups, and lazy per-interface charts behind a still-unapplied
+protected migration; it is not part of the accepted production release yet. Richer network thresholds/
+inventory, traps, and broader-vendor acceptance remain outside the released boundary.
 
 Previous revision 2026-08-15 — `94669af321fe3bf5f8345034dd7aa280078640fc` deployed the protected
 default-off health, availability-alert, and current-interface release before LLDP was added. Agent 1.19.0
@@ -1013,7 +1017,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, latest interface state/current rates, and LLDP latest-neighbor/topology are deployed default-off at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed/published only for RPM-DC1; bounded health/interface/LLDP evidence exists, and the availability-alert state-machine canary passed through open, signed-in acknowledgement, and recovery. Every canary gate is back off. Actual outbound email acceptance is blocked on the configured Graph sender mailbox. Interface history/charts, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, latest interface state/current rates, and LLDP latest-neighbor/topology are deployed default-off at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed/published only for RPM-DC1; bounded health/interface/LLDP evidence exists, and the availability-alert canary passed open, signed-in acknowledgement, recovery, plus a later one-open/one-recovery Graph dispatcher send with no duplicate. Every canary gate is back off; message trace for the real alert subjects remains pending. Agent 1.21.0 interface error/discard evidence, immutable history, rollups, and charts are source-ready behind an unapplied protected migration. Their release/acceptance, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 

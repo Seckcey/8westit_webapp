@@ -183,7 +183,7 @@ onboarding pipeline.
 | **3 — Patch & software** | Ring rollout, health-gated promotion, automatic rollback, full compliance reporting, licence management |
 | **4 / 4A — Automation** | Complete capability coverage, hardening and production acceptance. Approved scheduled and event automation already runs; this is not activation from zero. Current measured posture lives only in the roadmap. |
 | **5 — Remote tools & technician UX** | Remaining background tools, remote-session hardening/recording/audit, mobile app, command palette |
-| **7.3 — SNMP network monitoring** | Health, availability alerts, current interfaces, and default-off LLDP are deployed at `75861577fd0713cf229b166b07140ec06fbee67a`; agent 1.20.0 is signed/published only for RPM-DC1. The bounded health/interface/LLDP evidence and exact-device alert open/ack/recovery state-machine canary are closed, and every runtime gate is back off. Actual outbound email acceptance is blocked on the configured Graph sender mailbox. Later slices: interface errors/discards and history, richer rules/inventory, traps, and broader-vendor acceptance. |
+| **7.3 — SNMP network monitoring** | Health, availability alerts, current interfaces, and default-off LLDP are deployed at `75861577fd0713cf229b166b07140ec06fbee67a`; agent 1.20.0 is signed/published only for RPM-DC1. The bounded health/interface/LLDP evidence and exact-device alert open/ack/recovery canary are closed, and a fresh incident sent one Graph-accepted open plus recovery message through the normal dispatcher with no duplicate; provider trace for those real subjects is still pending. Every runtime gate is back off. Agent 1.21.0 interface errors/discards, immutable history/rollups, and per-interface charts are source-ready behind an unapplied protected migration. Later slices: richer rules/inventory, traps, and broader-vendor acceptance. |
 | **8 — Service operations** | Largely unbuilt |
 | **9 — AI copilot** | Largely unbuilt; the governed-action scaffolding is groundwork, not the capability |
 
@@ -236,13 +236,15 @@ These are real release or product decisions; no document or green test silently 
 
 These need no new product ruling, but their production effects still follow the normal release gate.
 
-- **Finish SNMP outbound-email acceptance after the alert closeout.** Health, availability alerts,
+- **Finish SNMP provider trace and release the interface-history slice.** Health, availability alerts,
   interface snapshots, LLDP, and agent 1.20.0 are released at
   `75861577fd0713cf229b166b07140ec06fbee67a`. The bounded health/interface/LLDP evidence and the exact-device
   alert quiet-through-two/open-at-three/signed-in-ack/fresh-success-recovery behavior are complete, with all
-  gates returned off. Graph rejected the configured sender mailbox as `MailboxNotEnabledForRESTAPI`, so one
-  actual provider-accepted and received email remains required after an approved mailbox/transport repair.
-  The later engineering queue remains interface errors/discards and history, richer rules/inventory,
+  gates returned off. A dedicated exact-mailbox Exchange Application RBAC app now sent one fresh open and
+  one recovery message through the ordinary dispatcher with no duplicate; message trace for those real
+  subjects still needs to settle. Agent 1.21.0 fixed error/discard counters, strict no-wrap rate evidence,
+  immutable samples, bounded rollups, and lazy per-interface charts are source-ready behind an unapplied
+  migration. After protected release and bounded acceptance, the queue remains richer rules/inventory,
   authenticated traps, and broader-vendor acceptance.
 
 - **Rename the signing manifest's `gateStatus` field** (small, engineering-led). It still reads

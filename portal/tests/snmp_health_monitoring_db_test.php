@@ -195,7 +195,7 @@ try {
         'snmp_collector_contract.php', 'snmp_polling.php', 'snmp_network_alerts.php',
         'snmp_health_monitoring.php',
         'snmp_health_pilot_stop.php', 'snmp_health_pilot.php', 'snmp_health_assignment.php',
-        'snmp_interfaces.php', 'snmp_lldp_topology.php',
+        'snmp_interface_history.php', 'snmp_interfaces.php', 'snmp_lldp_topology.php',
     ] as $file) {
         if (!@copy($portal . '/lib/' . $file, $fixtureRoot . '/portal/lib/' . $file)) {
             throw new RuntimeException("SNMP health fixture copy failed: $file");
@@ -261,8 +261,8 @@ try {
         (id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)
         VALUES(?,?,?,?,0,'Microsoft Windows 11',?,?,?)");
     $agents->execute([101,1,11,111,'1.17.1',$seenAt,'["snmp_collector"]']);
-    $agents->execute([102,1,11,111,'1.20.0',$seenAt,'["snmp_collector"]']);
-    $agents->execute([201,2,21,211,'1.20.0',$seenAt,'["snmp_collector"]']);
+    $agents->execute([102,1,11,111,'1.21.0',$seenAt,'["snmp_collector"]']);
+    $agents->execute([201,2,21,211,'1.21.0',$seenAt,'["snmp_collector"]']);
 
     $sealed1 = snmp_secret_encrypt(
         json_encode([
@@ -486,7 +486,7 @@ try {
             $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['pollOnly'],$GLOBALS['pilotState']
         ))
         && (int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=100')->fetchColumn() === 0);
-    $pdo->exec("UPDATE agents SET agent_version='1.20.0' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.21.0' WHERE tenant_id=1 AND id=102");
     snmp_health_db_t('materialization refuses SNMPv2c gate drift before decrypting a credential',
         snmp_health_db_throws(static fn() => snmp_health_materialize_assignment(
             $GLOBALS['pdo'], 102, str_repeat('B',43), $GLOBALS['firstLease'], $GLOBALS['v2cDrift'],$GLOBALS['pilotState']
@@ -621,7 +621,7 @@ try {
         ))
         && $pdo->query('SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND id='.(int)$material['run_id'])->fetchColumn()==='running'
         && (int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn()===0);
-    $pdo->exec("UPDATE agents SET agent_version='1.20.0' WHERE tenant_id=1 AND id=102");
+    $pdo->exec("UPDATE agents SET agent_version='1.21.0' WHERE tenant_id=1 AND id=102");
     $stored = snmp_health_ingest_report($pdo, 102, $successReport, $pollOnly, $reportClock,$pilotState);
     $states = $pdo->query("SELECT device_id,current_status,consecutive_failures,last_failure_code,
             sys_uptime_ticks,response_ms FROM network_device_poll_state

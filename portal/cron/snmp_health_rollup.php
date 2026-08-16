@@ -18,10 +18,16 @@ $line=static function(string$message):void{fwrite(STDOUT,'['.gmdate('Y-m-d H:i:s
 try{$pdo=db();$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$configured:[];
     $retention=snmp_health_retention($raw);if(!snmp_health_retention_is_sane($retention))throw new RuntimeException('invalid retention');
     $clock=time();$cuts=snmp_health_retention_cutoffs($clock,$raw);
+    $interfaceHistoryRetention=snmp_interface_history_retention($raw);
+    if(!snmp_interface_history_retention_is_sane($interfaceHistoryRetention))
+        throw new RuntimeException('invalid interface history retention');
+    $interfaceHistoryCuts=snmp_interface_history_cutoffs($clock,$raw);
     $currentHour=gmdate('Y-m-d H:00:00',$clock);$currentDay=gmdate('Y-m-d 00:00:00',$clock);
     $interfaceReady=snmp_interface_schema_available($pdo);
+    $interfaceHistoryReady=$interfaceReady&&snmp_interface_history_lifecycle_schema_present($pdo);
     $lldpReady=snmp_lldp_schema_available($pdo);
-    $result=mp_run_active_tenants($pdo,function()use($pdo,$dry,$cuts,$currentHour,$currentDay,$line,$interfaceReady,$lldpReady):void{
+    $result=mp_run_active_tenants($pdo,function()use($pdo,$dry,$cuts,$interfaceHistoryCuts,$currentHour,$currentDay,
+        $line,$interfaceReady,$interfaceHistoryReady,$lldpReady):void{
         $tenantId=tenant_require();
         if($dry){
             $raw=tenant_prepare($pdo,'SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=? AND observed_at<?',$tenantId);
@@ -38,17 +44,33 @@ try{$pdo=db();$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$con
                     WHERE s.tenant_id=r.tenant_id AND s.last_poll_run_id=r.id)",$tenantId);
             $runs->execute([$tenantId,$cuts['raw']]);
             $interfaceRuns=0;
+            $interfaceHistoryRaw=0;$interfaceHistoryHour=0;$interfaceHistoryDay=0;
             if($interfaceReady){
+                $interfaceHistoryRunGuard=$interfaceHistoryReady
+                    ?"AND NOT EXISTS(SELECT 1 FROM network_interface_metric_samples m
+                        WHERE m.tenant_id=r.tenant_id AND m.interface_run_id=r.id)":'';
                 $ifRuns=tenant_prepare($pdo,"SELECT COUNT(*) FROM network_interface_runs r
                     WHERE r.tenant_id=? AND r.run_status IN ('completed','failed','cancelled')
                       AND r.finished_at<?
                       AND NOT EXISTS(SELECT 1 FROM network_interfaces i
                         WHERE i.tenant_id=r.tenant_id AND i.last_interface_run_id=r.id)
+                      $interfaceHistoryRunGuard
                       AND EXISTS(SELECT 1 FROM network_interface_runs newer
                         WHERE newer.tenant_id=r.tenant_id AND newer.device_id=r.device_id
                           AND (newer.scheduled_at>r.scheduled_at
                             OR (newer.scheduled_at=r.scheduled_at AND newer.id>r.id)))",$tenantId);
                 $ifRuns->execute([$tenantId,$cuts['raw']]);$interfaceRuns=(int)$ifRuns->fetchColumn();
+            }
+            if($interfaceHistoryReady){
+                $ifRaw=tenant_prepare($pdo,"SELECT COUNT(*) FROM network_interface_metric_samples
+                    WHERE tenant_id=? AND observed_at<?",$tenantId);
+                $ifRaw->execute([$tenantId,$interfaceHistoryCuts['raw']]);$interfaceHistoryRaw=(int)$ifRaw->fetchColumn();
+                $ifHour=tenant_prepare($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+                    WHERE tenant_id=? AND bucket_kind='hour' AND bucket_start<?",$tenantId);
+                $ifHour->execute([$tenantId,$interfaceHistoryCuts['hour']]);$interfaceHistoryHour=(int)$ifHour->fetchColumn();
+                $ifDay=tenant_prepare($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+                    WHERE tenant_id=? AND bucket_kind='day' AND bucket_start<?",$tenantId);
+                $ifDay->execute([$tenantId,$interfaceHistoryCuts['day']]);$interfaceHistoryDay=(int)$ifDay->fetchColumn();
             }
             $lldpRuns=0;
             if($lldpReady){
@@ -66,7 +88,9 @@ try{$pdo=db();$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$con
             $line('tenant '.$tenantId.' dry-run: raw='.(int)$raw->fetchColumn()
                 .' hourly='.(int)$hour->fetchColumn().' daily='.(int)$day->fetchColumn()
                 .' poll_runs='.(int)$runs->fetchColumn().' interface_runs='.$interfaceRuns
-                .' lldp_runs='.$lldpRuns.' rows would be pruned');
+                .' interface_raw='.$interfaceHistoryRaw.' interface_hourly='.$interfaceHistoryHour
+                .' interface_daily='.$interfaceHistoryDay
+                .' lldp_runs='.$lldpRuns.' aged candidates found; apply remains representation-gated');
             return;
         }
         /* A collector crash must not leave a run permanently running. Only rows whose exact
@@ -169,6 +193,17 @@ try{$pdo=db();$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$con
             WHERE tenant_id=? AND bucket_kind='day' AND bucket_start<?
             ORDER BY bucket_start,metric_key LIMIT 5000",$tenantId);
         $pruneDay->execute([$tenantId,$cuts['day']]);
+        $interfaceHourBucket=null;$interfaceDayBucket=null;
+        $interfaceHistoryPruned=['raw'=>0,'hour'=>0,'day'=>0];
+        if($interfaceHistoryReady){
+            $interfaceHourBucket=snmp_interface_history_roll_hour($pdo,$tenantId,$currentHour);
+            $interfaceDayBucket=snmp_interface_history_roll_day(
+                $pdo,$tenantId,$currentDay,$interfaceHourBucket
+            );
+            $interfaceHistoryPruned=snmp_interface_history_prune(
+                $pdo,$tenantId,$interfaceHistoryCuts
+            );
+        }
         $runIds=tenant_prepare($pdo,"SELECT r.id FROM network_poll_runs r
             WHERE r.tenant_id=? AND r.run_status IN ('completed','partial','failed','cancelled')
               AND r.finished_at<? AND NOT EXISTS(SELECT 1 FROM network_device_poll_state s
@@ -202,6 +237,9 @@ try{$pdo=db();$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$con
         if($interfaceReady){
             $interfaceRetentionBacklog=snmp_interface_retention_backlog($pdo,$tenantId,$cuts['raw'])?1:0;
         }
+        $interfaceHistoryBacklog=$interfaceHistoryReady&&snmp_interface_history_backlog(
+            $pdo,$tenantId,$currentHour,$currentDay,$interfaceHistoryCuts
+        )?1:0;
         $lldpRetentionBacklog=$lldpReady&&snmp_lldp_retention_backlog($pdo,$tenantId,$cuts['raw'])?1:0;
         $hourBacklog=tenant_prepare($pdo,'SELECT EXISTS(SELECT 1 FROM network_device_metric_samples
             WHERE tenant_id=? AND observed_at>=? AND observed_at<? LIMIT 1)',$tenantId);
@@ -235,15 +273,22 @@ try{$pdo=db();$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$con
         }
         $moreWork=$retentionBacklog||(int)$hourBacklog->fetchColumn()||(int)$dayBacklog->fetchColumn()
             ||(int)$staleBacklog->fetchColumn()||$interfaceRetentionBacklog||$interfaceStaleBacklog
+            ||$interfaceHistoryBacklog
             ||$lldpRetentionBacklog||$lldpStaleBacklog;
         $line('tenant '.$tenantId.' apply: stale_closed='.$staleClosed
             .' interface_stale_closed='.$staleInterfacesClosed.' lldp_stale_closed='.$staleLldpClosed
             .' raw_pruned='.$pruneRaw->rowCount()
             .' hourly_pruned='.$pruneHour->rowCount().' daily_pruned='.$pruneDay->rowCount()
             .' poll_runs_pruned='.$runsPruned.' interface_runs_pruned='.$interfaceRunsPruned
+            .' interface_raw_pruned='.$interfaceHistoryPruned['raw']
+            .' interface_hourly_pruned='.$interfaceHistoryPruned['hour']
+            .' interface_daily_pruned='.$interfaceHistoryPruned['day']
             .' lldp_runs_pruned='.$lldpRunsPruned
             .' hour_bucket='.($hourBucket===''?'none':$hourBucket)
-            .' day_bucket='.($dayBucket===''?'none':$dayBucket).' more_work='.($moreWork?1:0));
+            .' day_bucket='.($dayBucket===''?'none':$dayBucket)
+            .' interface_hour_bucket='.($interfaceHourBucket??'none')
+            .' interface_day_bucket='.($interfaceDayBucket??'none')
+            .' more_work='.($moreWork?1:0));
     });
     if(($result['exit_code']??1)!==0)throw new RuntimeException('tenant work failed');
     $line($dry?'done (read-only dry-run)':'done (rollups refreshed and retention applied)');

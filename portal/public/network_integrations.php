@@ -78,7 +78,7 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
     $redirect();
 }
 
-$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[],'network_alert_states'=>[],'interface_snapshot'=>['schema_available'=>false,'devices'=>[]],'lldp_snapshot'=>['schema_available'=>false,'devices'=>[]]];
+$schemaReady=true;$healthSchemaReady=true;$data=['credentials'=>[],'profiles'=>[],'sites'=>[],'agents'=>[],'tests'=>[],'receipts'=>[],'devices'=>[],'health_states'=>[],'network_alert_states'=>[],'interface_snapshot'=>['schema_available'=>false,'history_schema_available'=>false,'devices'=>[]],'lldp_snapshot'=>['schema_available'=>false,'devices'=>[]]];
 try{$data=snmp_client_secret_page_data(db(),tenant_require(),$clientId);}catch(Throwable$e){if(snmp_client_secret_schema_missing($e))$schemaReady=false;else throw$e;}
 if($schemaReady){
     try{$data['health_states']=snmp_health_client_states(db(),tenant_require(),$clientId);}
@@ -91,7 +91,7 @@ if($data['network_alert_schema_ready']){
 }
 $data['interface_snapshot']=$schemaReady
     ?snmp_interface_client_snapshot(db(),tenant_require(),$clientId)
-    :['schema_available'=>false,'devices'=>[]];
+    :['schema_available'=>false,'history_schema_available'=>false,'devices'=>[]];
 $data['interface_runtime_device_ids']=snmp_interface_client_runtime_device_ids(
     db(),tenant_require(),$clientId
 );

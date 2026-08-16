@@ -19,9 +19,9 @@ if (!is_string($migration)) $migration='';
 $normalized = str_replace(["\r\n","\r"],"\n",$migration);
 $statements = mp_snmp_if_mig_split(mp_snmp_if_mig_exec_section($normalized));
 snmp_if_verifier_t('full and executable migration pins match independently',
-    strlen($migration) === 8337
-    && hash('sha256',$migration) === MP_SNMP_IF_MIG_FULL_SHA256
-    && mp_snmp_if_mig_exec_sha($migration) === MP_SNMP_IF_MIG_EXEC_SHA256);
+    strlen($normalized) === 8337
+    && hash('sha256',$normalized) === MP_SNMP_IF_MIG_FULL_SHA256
+    && mp_snmp_if_mig_exec_sha($normalized) === MP_SNMP_IF_MIG_EXEC_SHA256);
 snmp_if_verifier_t('payload is exactly two session statements plus two CREATEs',
     mp_snmp_if_mig_payload_shape($statements)
     && count($statements) === 4

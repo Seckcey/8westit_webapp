@@ -251,6 +251,10 @@ $ddl = [
         in_bps DECIMAL(30,4) NULL, out_bps DECIMAL(30,4) NULL,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (tenant_id,device_id,if_index)) ENGINE=InnoDB",
+    "CREATE TABLE network_interface_metric_samples (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_interface_metric_rollups (id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE network_lldp_runs (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, profile_id INT NOT NULL, device_id BIGINT NOT NULL,
         run_status VARCHAR(16) NOT NULL DEFAULT 'running', failure_code VARCHAR(32) NOT NULL DEFAULT '',
@@ -1869,6 +1873,7 @@ t('lifecycle mixed deploy: a partially present LLDP family fails closed and roll
 
 $legacyAbsentNetworkTables = [
     'network_alert_deliveries', 'network_alerts', 'network_alert_policies',
+    'network_interface_metric_rollups', 'network_interface_metric_samples',
     'network_interface_runs', 'network_interfaces',
     'network_lldp_neighbors', 'network_lldp_runs',
     'network_device_metric_rollups', 'network_device_metric_samples', 'network_device_poll_state',

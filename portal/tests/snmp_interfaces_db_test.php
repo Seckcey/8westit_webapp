@@ -15,11 +15,14 @@ $quoted='`'.$schema.'`';$dsn="mysql:host=$host;port=$port;charset=utf8mb4";$pass
 function snmp_if_db_t(string$name,bool$ok):void{global$passes,$fails;if($ok){$passes++;echo"ok $name\n";}else{$fails++;echo"FAIL $name\n";}}
 function snmp_if_db_throws(callable$fn):bool{try{$fn();}catch(Throwable$e){return true;}return false;}
 function snmp_if_db_row(
-    int$index,?string$in,?string$out,string$mac='001122aabbcc',?int$discontinuity=75000
+    int$index,?string$in,?string$out,string$mac='001122aabbcc',?int$discontinuity=75000,
+    ?int$inDiscards=1,?int$inErrors=2,?int$outDiscards=3,?int$outErrors=4
 ):array{return[
     'if_index'=>$index,'if_name'=>'Ethernet'.$index,'if_descr'=>'Interface '.$index,'if_alias'=>$index===1?'Uplink':'Access',
     'if_type'=>6,'admin_status'=>'up','oper_status'=>'up','high_speed_mbps'=>1000,
     'mac_address'=>$mac,'in_octets'=>$in,'out_octets'=>$out,
+    'in_discards'=>$inDiscards,'in_errors'=>$inErrors,
+    'out_discards'=>$outDiscards,'out_errors'=>$outErrors,
     'counter_discontinuity_ticks'=>$discontinuity,
 ];}
 function snmp_if_db_report(array$material,array$lease,int$deviceId,int$uptime,array$interfaces):array{return[
@@ -66,7 +69,7 @@ try{
     $portal=dirname(__DIR__);
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
-        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interfaces.php']as$file)
+        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_interfaces.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('M',32);$off=['discovery_enabled'=>false,'polling_enabled'=>false,'interfaces_enabled'=>false,
         'allow_v2c'=>false,'credential_master_key_b64'=>base64_encode($master),'collector_lease_sec'=>180,
@@ -78,6 +81,11 @@ try{
     snmp_if_db_t('interface schema probe is a code-before-migration no-op',!snmp_interface_schema_available($pdo));
     $apply($pdo,dirname(__DIR__).'/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql');
     snmp_if_db_t('both additive interface tables make the exact schema probe ready',snmp_interface_schema_available($pdo));
+    snmp_if_db_t('v2 interface runtime stays unavailable before both history tables exist',
+        !snmp_interface_history_schema_available($pdo));
+    $apply($pdo,dirname(__DIR__).'/db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql');
+    snmp_if_db_t('both additive history tables make the v2 report contract ready',
+        snmp_interface_history_schema_available($pdo));
 
     $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active'),(2,'active')");
     $pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1),(2,2)');
@@ -86,8 +94,8 @@ try{
     $clock=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+10 seconds');$seen=$clock->format('Y-m-d H:i:s');
     $agents=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json)
         VALUES(?,?,?,?,?,?,?,?)");
-    $agents->execute([101,1,11,111,'Microsoft Windows 11','1.20.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
-    $agents->execute([201,2,21,211,'Microsoft Windows 11','1.20.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
+    $agents->execute([101,1,11,111,'Microsoft Windows 11','1.21.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
+    $agents->execute([201,2,21,211,'Microsoft Windows 11','1.21.0',$seen,'["snmp_collector","snmp_interface_polling"]']);
     $secret=snmp_secret_encrypt('{"auth_secret":"fixture-a","privacy_secret":"fixture-p"}',$master,1,11,'v3',1);
     $credential=$pdo->prepare("INSERT INTO network_credentials
         (id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)
@@ -224,13 +232,24 @@ try{
         $stored['status']==='stored'&&count($rows)===2&&$rows[0]['rate_state']==='learning'
         &&$rows[1]['rate_state']==='learning'&&(int)$rows[0]['counter_discontinuity_ticks']===75000
         &&(int)$rows[1]['counter_discontinuity_ticks']===75000
-        &&(int)$rows[0]['last_interface_run_id']===(int)$material['run_id']);
+        &&(int)$rows[0]['last_interface_run_id']===(int)$material['run_id']
+        &&(int)$pdo->query("SELECT COUNT(*) FROM network_interface_metric_samples
+            WHERE interface_run_id=".(int)$material['run_id']." AND reliability_state='learning'")->fetchColumn()===2);
+    $currentWithoutRatesRefused=snmp_if_db_throws(static fn()=>$pdo->exec("UPDATE network_interface_metric_samples
+        SET reliability_state='current' WHERE interface_run_id=".(int)$material['run_id']." AND if_index=1"));
+    $counterOverflowRefused=snmp_if_db_throws(static fn()=>$pdo->exec("UPDATE network_interface_metric_samples
+        SET in_errors=4294967296 WHERE interface_run_id=".(int)$material['run_id']." AND if_index=1"));
+    snmp_if_db_t('history schema refuses fabricated current rates and Counter32 overflow',
+        $currentWithoutRatesRefused&&$counterOverflowRefused
+        &&$pdo->query("SELECT reliability_state FROM network_interface_metric_samples
+            WHERE interface_run_id=".(int)$material['run_id']." AND if_index=1")->fetchColumn()==='learning');
     $replay=snmp_interface_ingest_report($pdo,101,$first,$on,$clock->modify('+2 seconds'),$window);
     $drift=$first;$drift['interfaces'][0]['counter_discontinuity_ticks']=75001;
     snmp_if_db_t('canonical terminal replay is idempotent while discontinuity-evidence drift is refused',
         $replay['status']==='already_reported'&&snmp_if_db_throws(
             static fn()=>snmp_interface_ingest_report($pdo,101,$drift,$on,$clock->modify('+2 seconds'),$window))
-        &&(int)$pdo->query('SELECT counter_discontinuity_ticks FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetchColumn()===75000);
+        &&(int)$pdo->query('SELECT counter_discontinuity_ticks FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetchColumn()===75000
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_metric_samples')->fetchColumn()===2);
     $released=snmp_interface_release($pdo,101,(string)$lease['lease_token'],(int)$lease['generation']);
     snmp_if_db_t('interface-specific release clears a terminal generation lease without invalidating its completed snapshot',
         ($released['status']??'')==='released'
@@ -247,10 +266,15 @@ try{
     $second=snmp_if_db_report($material2,$lease2,1000,190000,[snmp_if_db_row(1,'10000','11000')]);
     snmp_interface_ingest_report($pdo,101,$second,$on,$clock2->modify('+1 second'),$window);
     $present=$pdo->query('SELECT counter_discontinuity_ticks,rate_state,in_bps,out_bps,is_present FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetch();
+    $presentMetric=$pdo->query("SELECT reliability_state,in_errors_per_sec,out_errors_per_sec
+        FROM network_interface_metric_samples WHERE interface_run_id=".(int)$material2['run_id']." AND if_index=1")->fetch();
     $missing=$pdo->query('SELECT rate_state,is_present,missing_since,last_interface_run_id FROM network_interfaces WHERE device_id=1000 AND if_index=2')->fetch();
     snmp_if_db_t('second full snapshot computes current rates and marks omitted interface missing without rewriting its evidence FK',
         $present['rate_state']==='current'&&(int)$present['counter_discontinuity_ticks']===75000
         &&(string)$present['in_bps']==='80.0000'&&(string)$present['out_bps']==='80.0000'
+        &&$presentMetric['reliability_state']==='current'
+        &&(string)$presentMetric['in_errors_per_sec']==='0.000000'
+        &&(string)$presentMetric['out_errors_per_sec']==='0.000000'
         &&(int)$missing['is_present']===0&&$missing['rate_state']==='unavailable'&&$missing['missing_since']!==null
         &&(int)$missing['last_interface_run_id']===(int)$material['run_id']);
     $learningWithoutInRefused=snmp_if_db_throws(static fn()=>$pdo->exec("UPDATE network_interfaces
@@ -288,13 +312,15 @@ try{
     $claim4=snmp_interface_claim($pdo,101,$clock4,$on,$window);$lease4=$claim4['lease']??[];
     $material4=snmp_interface_materialize_assignment($pdo,101,$bearer,$lease4,$on,$window,$clock4);
     $resetReport=snmp_if_db_report($material4,$lease4,1000,280000,[
-        snmp_if_db_row(1,'20000','21000','001122aabbcc',75001),
+        snmp_if_db_row(1,'20000','21000','001122aabbcc',75001,10,20,30,40),
     ]);
     snmp_interface_ingest_report($pdo,101,$resetReport,$on,$clock4->modify('+1 second'),$window);
     $resetRow=$pdo->query('SELECT counter_discontinuity_ticks,rate_state,in_bps,out_bps FROM network_interfaces WHERE device_id=1000 AND if_index=1')->fetch();
     snmp_if_db_t('changed discontinuity evidence resets despite rising uptime and counters without fabricating a rate',
         $resetRow['rate_state']==='reset'&&(int)$resetRow['counter_discontinuity_ticks']===75001
-        &&$resetRow['in_bps']===null&&$resetRow['out_bps']===null);
+        &&$resetRow['in_bps']===null&&$resetRow['out_bps']===null
+        &&$pdo->query("SELECT reliability_state FROM network_interface_metric_samples
+            WHERE interface_run_id=".(int)$material4['run_id']." AND if_index=1")->fetchColumn()==='reset');
     snmp_interface_release($pdo,101,(string)$lease4['lease_token'],(int)$lease4['generation']);
 
     $clock5=$clock4->modify('+902 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock5->format('Y-m-d H:i:s')]);
@@ -307,13 +333,18 @@ try{
     snmp_interface_ingest_report($pdo,101,$unavailableReport,$on,$clock5->modify('+1 second'),$window);
     $unavailableRows=$pdo->query('SELECT if_index,counter_discontinuity_ticks,rate_state,in_bps,out_bps
         FROM network_interfaces WHERE device_id=1000 ORDER BY if_index')->fetchAll();
+    $unavailableMetrics=$pdo->query("SELECT if_index,reliability_state,in_errors_per_sec
+        FROM network_interface_metric_samples WHERE interface_run_id=".(int)$material5['run_id'].' ORDER BY if_index')->fetchAll();
     snmp_if_db_t('missing current HC or discontinuity evidence persists unavailable with no fabricated fallback',
         count($unavailableRows)===2&&$unavailableRows[0]['rate_state']==='unavailable'
         &&(int)$unavailableRows[0]['counter_discontinuity_ticks']===75001
         &&$unavailableRows[0]['in_bps']===null&&$unavailableRows[0]['out_bps']===null
         &&$unavailableRows[1]['rate_state']==='unavailable'
         &&$unavailableRows[1]['counter_discontinuity_ticks']===null
-        &&$unavailableRows[1]['in_bps']===null&&$unavailableRows[1]['out_bps']===null);
+        &&$unavailableRows[1]['in_bps']===null&&$unavailableRows[1]['out_bps']===null
+        &&$unavailableMetrics[0]['reliability_state']==='unavailable'
+        &&$unavailableMetrics[0]['in_errors_per_sec']===null
+        &&$unavailableMetrics[1]['reliability_state']==='unavailable');
     snmp_interface_release($pdo,101,(string)$lease5['lease_token'],(int)$lease5['generation']);
 
     $clock6=$clock5->modify('+902 seconds');$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([$clock6->format('Y-m-d H:i:s')]);
@@ -321,6 +352,7 @@ try{
     $material6=snmp_interface_materialize_assignment($pdo,101,$bearer,$lease6,$on,$window,$clock6);
     $beforeRollback=$pdo->query('SELECT if_index,last_interface_run_id,counter_discontinuity_ticks
         FROM network_interfaces WHERE device_id=1000 ORDER BY if_index')->fetchAll();
+    $samplesBeforeRollback=(int)$pdo->query('SELECT COUNT(*) FROM network_interface_metric_samples')->fetchColumn();
     $pdo->exec("CREATE TRIGGER fail_interface_two BEFORE UPDATE ON network_interfaces FOR EACH ROW
         BEGIN IF NEW.if_index=2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='forced interface fixture failure'; END IF; END");
     $rollbackReport=snmp_if_db_report($material6,$lease6,1000,460000,[
@@ -335,6 +367,7 @@ try{
         FROM network_interfaces WHERE device_id=1000 ORDER BY if_index')->fetchAll();
     snmp_if_db_t('forced second-row failure rolls back the full snapshot and leaves run reportable',
         $rolledBack&&$afterRollback===$beforeRollback
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_metric_samples')->fetchColumn()===$samplesBeforeRollback
         &&$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$material6['run_id'])->fetchColumn()==='running');
     $pdo->exec("UPDATE network_interfaces SET in_octets=40000,out_octets=41000,
         counter_discontinuity_ticks=75001,rate_state='current',in_bps=12.0000,out_bps=34.0000
@@ -436,11 +469,14 @@ try{
         &&(int)$pdo->query('SELECT COUNT(*) FROM network_interface_runs WHERE id IN ('.(int)$material5['run_id'].','.(int)$material2['run_id'].','.(int)$material10['run_id'].')')->fetchColumn()===3);
 
     $snapshot=snmp_interface_client_snapshot($pdo,1,11);
-    snmp_if_db_t('client snapshot remains tenant-scoped and presents retained discontinuity evidence',
-        $snapshot['schema_available']===true&&isset($snapshot['devices'][1000])
+    snmp_if_db_t('client snapshot remains tenant-scoped and does not label retained rates current after retirement',
+        $snapshot['schema_available']===true&&$snapshot['history_schema_available']===true
+        &&isset($snapshot['devices'][1000])
         &&count($snapshot['devices'][1000]['interfaces'])===2
         &&$snapshot['devices'][1000]['interfaces'][0]['counter_discontinuity_ticks']===75001
-        &&$snapshot['devices'][1000]['interfaces'][1]['counter_discontinuity_ticks']===null);
+        &&$snapshot['devices'][1000]['interfaces'][1]['counter_discontinuity_ticks']===null
+        &&$snapshot['devices'][1000]['interfaces'][0]['reliability_state']==='unavailable'
+        &&$snapshot['devices'][1000]['interfaces'][0]['in_errors_per_sec']===null);
 
     /* A partial additive family is not equivalent to pre-migration absence. Retirement must roll
        back before changing a different saved device, even when network alerts are genuinely absent. */

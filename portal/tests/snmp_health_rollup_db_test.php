@@ -67,6 +67,7 @@ try{
         __DIR__.'/../db/migrations/2026-08-13_phase7_3_snmp_foundation.sql',
         __DIR__.'/../db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
         __DIR__.'/../db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql',
+        __DIR__.'/../db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql',
         __DIR__.'/../db/migrations/2026-08-15_phase7_3_snmp_lldp_topology.sql',
     ]as$path){$sql=file_get_contents($path);if(!is_string($sql))throw new RuntimeException('migration unavailable');
         foreach(snmp_rollup_db_split($sql,'SET NAMES utf8mb4;')as$statement)$pdo->exec($statement);}
@@ -139,6 +140,31 @@ try{
       VALUES(1,1000,1,?,'Ethernet1','Uplink','WAN',6,'up','up',1000,'001122aabbcc',
        1000,2000,500,9000,?,'current',12.0000,34.0000,1,NULL,?,?)");
     $interfaceRow->execute([$completedInterfaceId,$past,$past,$past]);
+    $interfaceGeneration=9500;
+    $addInterfaceSample=static function(
+        int$tenantId,int$profileId,int$agentId,int$deviceId,int$observed,int$value
+    )use($pdo,&$interfaceGeneration):int{
+        $at=gmdate('Y-m-d H:i:s',$observed);$interfaceGeneration++;
+        $run=$pdo->prepare("INSERT INTO network_interface_runs
+          (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,failure_code,
+           interface_count,sys_uptime_ticks,report_hash,scheduled_at,started_at,observed_at,finished_at)
+          VALUES(?,?,?,?,?,'completed','',1,100000,REPEAT('d',64),?,?,?,?)");
+        $run->execute([$tenantId,$profileId,$deviceId,$agentId,$interfaceGeneration,$at,$at,$at,$at]);
+        $runId=(int)$pdo->lastInsertId();
+        $sample=$pdo->prepare("INSERT INTO network_interface_metric_samples
+          (tenant_id,device_id,if_index,interface_run_id,observed_at,sys_uptime_ticks,
+           counter_discontinuity_ticks,in_octets,out_octets,in_discards,in_errors,out_discards,out_errors,
+           traffic_state,in_bps,out_bps,reliability_state,in_discards_per_sec,in_errors_per_sec,
+           out_discards_per_sec,out_errors_per_sec)
+          VALUES(?,?,1,?,?,100000,500,1000,2000,1,2,3,4,'current',?,?,'current',?,?,?,?)");
+        $sample->execute([$tenantId,$deviceId,$runId,$at,$value,$value,$value,$value,$value,$value]);
+        return$runId;
+    };
+    $addInterfaceSample(1,100,101,1000,$hourA+600,10);
+    $addInterfaceSample(1,100,101,1000,$hourA+1200,20);
+    $addInterfaceSample(1,100,101,1000,$hourB+600,30);
+    $addInterfaceSample(1,100,101,1000,$currentHour,999);
+    $addInterfaceSample(2,200,201,2000,$hourA+600,100);
     $futureInterfaceScheduled='2099-01-01 00:00:00';$futureInterfaceStarted='2099-01-01 00:01:00';
     $staleInterface=$pdo->prepare("INSERT INTO network_interface_runs
       (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
@@ -189,7 +215,8 @@ try{
     $cron=$tempRoot.DIRECTORY_SEPARATOR.'cron'.DIRECTORY_SEPARATOR.'snmp_health_rollup.php';
     copy(__DIR__.'/../cron/snmp_health_rollup.php',$cron);
     $config=['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],
-        'tenancy'=>['mode'=>'pool'],'network_snmp'=>['health_raw_days'=>2,'health_hour_days'=>31,'health_day_days'=>181],
+        'tenancy'=>['mode'=>'pool'],'network_snmp'=>['health_raw_days'=>2,'health_hour_days'=>31,'health_day_days'=>181,
+            'interface_history_raw_days'=>2,'interface_history_hour_days'=>31,'interface_history_day_days'=>181],
         'force_https'=>false];
     $configPath=$tempRoot.DIRECTORY_SEPARATOR.'config'.DIRECTORY_SEPARATOR.'config.php';
     file_put_contents($configPath,"<?php\nreturn ".var_export($config,true).";\n");@chmod($configPath,0600);
@@ -209,6 +236,21 @@ try{
         &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE tenant_id=1 AND bucket_kind='hour' AND bucket_start=?",[$bBucket])==='0');
     snmp_rollup_db_t('tenant aggregates remain isolated',
         (float)$tenantOneA['average_value']===15.0&&(float)$tenantTwoA['average_value']===100.0);
+    $ifA1=$pdo->prepare("SELECT sample_count,value_sum,average_value FROM network_interface_metric_rollups
+      WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='hour'
+        AND bucket_start=? AND metric_key='in_bps'");
+    $ifA1->execute([$aBucket]);$tenantOneInterfaceA=$ifA1->fetch();
+    $ifA2=$pdo->prepare("SELECT sample_count,value_sum,average_value FROM network_interface_metric_rollups
+      WHERE tenant_id=2 AND device_id=2000 AND if_index=1 AND bucket_kind='hour'
+        AND bucket_start=? AND metric_key='in_bps'");
+    $ifA2->execute([$aBucket]);$tenantTwoInterfaceA=$ifA2->fetch();
+    snmp_rollup_db_t('interface history rolls every fixed metric for one exact interface without cross-tenant aggregation',
+        is_array($tenantOneInterfaceA)&&(int)$tenantOneInterfaceA['sample_count']===2
+        &&(float)$tenantOneInterfaceA['value_sum']===30.0&&(float)$tenantOneInterfaceA['average_value']===15.0
+        &&is_array($tenantTwoInterfaceA)&&(int)$tenantTwoInterfaceA['sample_count']===1
+        &&(float)$tenantTwoInterfaceA['average_value']===100.0
+        &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+          WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='hour' AND bucket_start=?",[$aBucket])==='6');
     snmp_rollup_db_t('current UTC hour and day are never materialized',
         snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE bucket_kind='hour' AND bucket_start=?",[$currentHourAt])==='0'
         &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE bucket_kind='day' AND bucket_start=?",[$currentDayAt])==='0');
@@ -216,6 +258,12 @@ try{
     snmp_rollup_db_t('raw pruning waits for its hourly aggregate',
         snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1 AND observed_at>=? AND observed_at<?",[$aBucket,gmdate('Y-m-d H:i:s',$hourA+3600)])==='0'
         &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE tenant_id=1 AND bucket_kind='hour' AND bucket_start=?",[$aBucket])==='1');
+    snmp_rollup_db_t('interface raw pruning waits for all six exact hourly metrics',
+        snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_samples
+          WHERE tenant_id=1 AND observed_at>=? AND observed_at<?",[$aBucket,gmdate('Y-m-d H:i:s',$hourA+3600)])==='0'
+        &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+          WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='day'
+            AND bucket_start=?",[gmdate('Y-m-d 00:00:00',$hourA)])==='6');
     snmp_rollup_db_t('hourly pruning waits for its daily aggregate',
         snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE tenant_id=1 AND bucket_kind='hour' AND bucket_start>=? AND bucket_start<?",[$oldDayAt,$oldDayNextAt])==='0'
         &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE tenant_id=1 AND bucket_kind='day' AND bucket_start=?",[$oldDayAt])==='1');
@@ -249,6 +297,9 @@ try{
     $invoke2=snmp_rollup_db_run_cron($cron);snmp_rollup_db_t('second real cron invocation succeeds',$invoke2['exit']===0);
     snmp_rollup_db_t('an empty-hour gap does not stall the next complete raw hour',
         snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE tenant_id=1 AND bucket_kind='hour' AND bucket_start=?",[$bBucket])==='1');
+    snmp_rollup_db_t('interface rollup independently advances its next complete per-interface hour',
+        snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+          WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='hour' AND bucket_start=?",[$bBucket])==='6');
     snmp_rollup_db_t('only one complete day advances per invocation',
         snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE tenant_id=1 AND bucket_kind='day' AND bucket_start=?",[$oldDayNextAt])==='1'
         &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_device_metric_rollups WHERE tenant_id=1 AND bucket_kind='day' AND bucket_start=?",[gmdate('Y-m-d 00:00:00',$hourA)])==='0');
@@ -264,13 +315,52 @@ try{
     $snapshot=$pdo->query("SELECT tenant_id,device_id,bucket_kind,bucket_start,metric_key,sample_count,
       minimum_value,maximum_value,value_sum,average_value,first_observed_at,last_observed_at
       FROM network_device_metric_rollups ORDER BY tenant_id,device_id,bucket_kind,bucket_start,metric_key")->fetchAll();
+    $interfaceSnapshot=$pdo->query("SELECT tenant_id,device_id,if_index,bucket_kind,bucket_start,metric_key,
+      sample_count,minimum_value,maximum_value,value_sum,average_value,first_observed_at,last_observed_at
+      FROM network_interface_metric_rollups ORDER BY tenant_id,device_id,if_index,bucket_kind,bucket_start,metric_key")->fetchAll();
     $invoke4=snmp_rollup_db_run_cron($cron);snmp_rollup_db_t('no-work rerun succeeds',$invoke4['exit']===0);
     $after=$pdo->query("SELECT tenant_id,device_id,bucket_kind,bucket_start,metric_key,sample_count,
       minimum_value,maximum_value,value_sum,average_value,first_observed_at,last_observed_at
       FROM network_device_metric_rollups ORDER BY tenant_id,device_id,bucket_kind,bucket_start,metric_key")->fetchAll();
-    snmp_rollup_db_t('no-work rerun is idempotent',$after===$snapshot);
+    $interfaceAfter=$pdo->query("SELECT tenant_id,device_id,if_index,bucket_kind,bucket_start,metric_key,
+      sample_count,minimum_value,maximum_value,value_sum,average_value,first_observed_at,last_observed_at
+      FROM network_interface_metric_rollups ORDER BY tenant_id,device_id,if_index,bucket_kind,bucket_start,metric_key")->fetchAll();
+    snmp_rollup_db_t('no-work rerun is idempotent',$after===$snapshot&&$interfaceAfter===$interfaceSnapshot);
     snmp_rollup_db_t('current raw samples remain untouched for both tenants',
         snmp_rollup_db_scalar($pdo,'SELECT COUNT(*) FROM network_device_metric_samples WHERE observed_at>=?',[$currentHourAt])==='2');
+    snmp_rollup_db_t('current interface sample remains raw and is never materialized into the open hour',
+        snmp_rollup_db_scalar($pdo,'SELECT COUNT(*) FROM network_interface_metric_samples WHERE observed_at>=?',[$currentHourAt])==='1'
+        &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+          WHERE bucket_kind='hour' AND bucket_start=?",[$currentHourAt])==='0');
+
+    /* Crash-recovery shape: an old day with two sample-bearing hours must not publish a partial day or
+       release its first hourly aggregate after only one bounded maintenance invocation. */
+    $partialDay=$currentDay-60*86400;$partialHourA=$partialDay+8*3600;$partialHourB=$partialDay+9*3600;
+    $addInterfaceSample(1,100,101,1000,$partialHourA+600,7);
+    $addInterfaceSample(1,100,101,1000,$partialHourB+600,11);
+    $partialDayAt=gmdate('Y-m-d 00:00:00',$partialDay);
+    $partialHourAAt=gmdate('Y-m-d H:00:00',$partialHourA);
+    $partialHourBAt=gmdate('Y-m-d H:00:00',$partialHourB);
+    $invoke5=snmp_rollup_db_run_cron($cron);
+    snmp_rollup_db_t('partial old day first pass succeeds without publishing or pruning incomplete day evidence',
+        $invoke5['exit']===0
+        &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+          WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='hour'
+            AND bucket_start=?",[$partialHourAAt])==='6'
+        &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+          WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='day'
+            AND bucket_start=?",[$partialDayAt])==='0');
+    $invoke6=snmp_rollup_db_run_cron($cron);
+    $completePartialDay=$pdo->prepare("SELECT sample_count,value_sum FROM network_interface_metric_rollups
+      WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='day'
+        AND bucket_start=? AND metric_key='in_bps'");
+    $completePartialDay->execute([$partialDayAt]);$partialDayRow=$completePartialDay->fetch();
+    snmp_rollup_db_t('second pass publishes the complete day before releasing both old hourly rows',
+        $invoke6['exit']===0&&is_array($partialDayRow)&&(int)$partialDayRow['sample_count']===2
+        &&(float)$partialDayRow['value_sum']===18.0
+        &&snmp_rollup_db_scalar($pdo,"SELECT COUNT(*) FROM network_interface_metric_rollups
+          WHERE tenant_id=1 AND device_id=1000 AND if_index=1 AND bucket_kind='hour'
+            AND bucket_start IN (?,?)",[$partialHourAAt,$partialHourBAt])==='0');
 }catch(Throwable$e){fwrite(STDERR,'SNMP health rollup DB test error: '.$e->getMessage()."\n");$fails++;}
 finally{
     if($tempRoot!=='')snmp_rollup_db_remove_tree($tempRoot);
