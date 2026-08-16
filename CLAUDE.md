@@ -96,7 +96,7 @@ ambiguous.
 | **Apache DocumentRoot** (`support.8westit.com`) | **`/srv/8west/apps/milepost/current/public`** — the application root plus `/public` (founder-confirmed 2026-07-17; the read-only EC2 audit must re-verify from the live SAPI) |
 | **External application-log location** (outside every deployable + web-served tree) | `/srv/8west/logs/applications` |
 | **Deployment state / backups / locks** (outside the application root) | `/srv/8west/apps/milepost/deploy-state/` |
-| **Canonical cron definition** | `/etc/cron.d/milepost` (the five canonical scripts run from `…/current/cron/`) |
+| **Canonical cron definition** | `/etc/cron.d/milepost` (reviewed scripts run from `…/current/cron/`; exact accepted entries belong in deployment closeout evidence rather than a stale count here) |
 | **Installer storage** (repo tree; served OUTSIDE the DocumentRoot on EC2) | `portal/installers/` |
 | Marketing / front site (separate product) | on the EC2 host, separate from the Milepost application root |
 

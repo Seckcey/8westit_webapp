@@ -4,20 +4,19 @@
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-08-16 — **The default-off SNMP health, availability-alert, current-interface, and LLDP
-release is deployed at `75861577fd0713cf229b166b07140ec06fbee67a`.** All four protected migrations were
-applied with verified release controls. Agent 1.20.0 is signed, published with `fleet_wide=false`, and
-installed only on RPM-DC1. The bounded two-device RPM health/LLDP canary produced green health plus honest
-`unsupported` LLDP evidence on both access points, wrote zero neighbor rows or guessed edges, passed
-signed-in presentation acceptance, and returned every SNMP gate, profile, collector, lease, marker, and
-timer to off/quiet state. The exact-device availability-alert state machine also passed quiet-through-two,
-third-miss open, signed-in acknowledgement, first-fresh-success recovery, and idempotent delivery enqueue/
-retry acceptance. After moving to a dedicated exact-mailbox Exchange Application RBAC app, a fresh bounded
-incident also produced one Graph-accepted open and one Graph-accepted recovery message through the normal
-dispatcher with no duplicate; provider message-trace indexing for those two real alert subjects remains
-pending. This is one named-client scope, never fleet-wide authorization.
-**Current accepted production SHA `75861577fd0713cf229b166b07140ec06fbee67a`; next
-`expected_current_sha=75861577fd0713cf229b166b07140ec06fbee67a`.** Full LLDP release and canary evidence:
+Last revised: 2026-08-16 — **The default-off SNMP health, availability-alert, current-interface, LLDP, and
+per-interface history release is deployed at `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`.** All five protected
+migrations were applied through verified release controls. Agent 1.21.0 is signed, immutable-published with
+`fleet_wide=false`, and installed only on RPM-DC1. The bounded two-device history canary appended 72 exact
+interface samples across four completed reports and proved honest baseline-to-current traffic plus
+error/discard rates on all 18 interfaces per AP. Discovery, LLDP, and availability alerts remained quiet,
+and the canary returned every SNMP gate, profile, collector, lease, marker, and timer to off/quiet state.
+The earlier real alert CRITICAL and RESOLVED messages are now provider-traced as delivered, closing the
+remaining mail evidence gap. This is one named-client scope, never fleet-wide authorization.
+**Current accepted production SHA `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`; next
+`expected_current_sha=c6716ea5c4b8907b105325adb30681dfcaa0a7f1`.** Interface-history evidence:
+[`deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md`](deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md).
+Full LLDP release and canary evidence:
 [`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md). Alert evidence:
 [`deployment/SNMP_ALERT_CANARY_2026_08_16.md`](deployment/SNMP_ALERT_CANARY_2026_08_16.md).
 
@@ -25,10 +24,15 @@ The LLDP boundary remains default-off: a separate exact-device `lldp_poll` opera
 LLDP-MIB collection, latest-neighbor presentation, conservative same-client topology resolution, and no
 assumption that an LLDP local port number is IF-MIB `ifIndex`. It persists no guessed edge and changes no
 health or availability state. There is no activation UI, endpoint job, automation, service ticket, SNMP
-SET, trap listener, or new cron. A source-ready 1.21.0 slice now adds fixed per-interface error/discard
-counters, immutable samples, bounded hour/day rollups, and lazy per-interface charts behind a still-unapplied
-protected migration; it is not part of the accepted production release yet. Richer network thresholds/
-inventory, traps, and broader-vendor acceptance remain outside the released boundary.
+SET or trap listener. Agent 1.21.0 adds fixed per-interface error/discard counters, immutable samples,
+bounded hour/day rollups, and lazy per-interface charts. Richer network thresholds/inventory, traps, and
+broader-vendor acceptance remain outside the released boundary.
+
+Previous revision 2026-08-16 — `75861577fd0713cf229b166b07140ec06fbee67a` deployed the protected
+default-off LLDP migration and portal release before per-interface reliability history was added. Agent
+1.20.0 was signed and published only for RPM-DC1; its bounded two-device LLDP canary persisted safe
+`unsupported` evidence with zero guessed neighbors and returned all gates off. That accepted production
+SHA is historical after the interface-history and agent 1.21.0 release.
 
 Previous revision 2026-08-15 — `94669af321fe3bf5f8345034dd7aa280078640fc` deployed the protected
 default-off health, availability-alert, and current-interface release before LLDP was added. Agent 1.19.0
@@ -869,8 +873,8 @@ bootstrapped on EC2: dedicated `mpdeploy` receiver identity (forced command, pin
 fail-closed on 104 discrepancies (103 mode-only + `.user.ini`) which were reconciled by approved plan, then
 `AUDIT OK` (run 29640186108) and the controlled adoption `ADOPT OK` (run 29640303064) recorded accepted
 baseline `28b8d537…`. **The EC2 tree IS the accepted protected-deployment baseline**, and protected deploys
-are live. Current production is `75861577fd0713cf229b166b07140ec06fbee67a`, the protected default-off
-SNMP health, availability-alert, interface, and LLDP release described at the top of this roadmap. The earlier
+are live. Current production is `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`, the protected default-off
+SNMP health, availability-alert, interface-history, and LLDP release described at the top of this roadmap. The earlier
 `252a25d789f1ed3d5de8930b398cde1f7a8a9bfa` client-scoped setup/presentation release and
 `1e29f460a1a186eb2b5ce3ff2ccdd2eb228b240b` SNMP 1.17.1 diagnostic release are historical (PR #330;
 push CI `31735891008`, protected audit `31736157163`, deploy `31736218924`, post-audit `31736306375`;
@@ -1017,7 +1021,7 @@ See [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBAS
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health, retained uptime/reachability/response history, separately tenant-owned availability incidents, latest interface state/current rates, and LLDP latest-neighbor/topology are deployed default-off at `75861577fd0713cf229b166b07140ec06fbee67a`. Agent 1.20.0 is signed/published only for RPM-DC1; bounded health/interface/LLDP evidence exists, and the availability-alert canary passed open, signed-in acknowledgement, recovery, plus a later one-open/one-recovery Graph dispatcher send with no duplicate. Every canary gate is back off; message trace for the real alert subjects remains pending. Agent 1.21.0 interface error/discard evidence, immutable history, rollups, and charts are source-ready behind an unapplied protected migration. Their release/acceptance, richer network thresholds, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, and LLDP latest-neighbor/topology are deployed default-off at `c6716ea5c4b8907b105325adb30681dfcaa0a7f1`. Agent 1.21.0 is signed/published only for RPM-DC1; bounded health/interface-history/LLDP evidence exists and every canary gate is back off. Richer network thresholds/inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **PARTIAL.** Phase 8.1 Safeharbor ticketing is live; the broader original service-operations phase remains predominantly unbuilt. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 

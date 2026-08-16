@@ -225,17 +225,18 @@ test('pilot stop serializes tenant and exact profiles before cancelling shared-l
     'stop refuses partial profile ownership before any cancellation');
 });
 
-test('design and roadmap separate the released current snapshot from source-ready history', () => {
+test('design and roadmap record the default-off accepted interface-history release', () => {
   assert.match(design, /network_snmp\.interfaces_enabled` gate with no activation control/i);
   assert.match(design, /Rates are stored and shown per direction and per interface only/i);
   assert.match(design, /never summed because physical ports, VLANs, bonds, tunnels/i);
-  assert.match(design, /protected interface migration and initial 1\.19\.0 runtime shipped with `interfaces_enabled=false`/i);
+  assert.match(design, /protected interface migrations and initial 1\.19\.0 runtime shipped with `interfaces_enabled=false`/i);
   assert.match(design, /Agent 1\.20\.0[\s\S]*superseded it only on the exact RPM collector/i);
-  assert.match(roadmap, /Agent 1\.20\.0 is signed,[\s\S]*published with `fleet_wide=false`[\s\S]*only on RPM-DC1/i);
-  assert.match(roadmap, /health\/LLDP canary[\s\S]*returned every SNMP gate[\s\S]*off\/quiet state/i);
+  assert.match(design, /Agent 1\.21\.0[\s\S]*superseded 1\.20\.0 on that same exact collector/i);
+  assert.match(roadmap, /Agent 1\.21\.0 is signed,[\s\S]*immutable-published with[\s\S]*`fleet_wide=false`[\s\S]*installed only on RPM-DC1/i);
+  assert.match(roadmap, /history canary[\s\S]*72 exact[\s\S]*interface samples[\s\S]*every SNMP gate[\s\S]*off\/quiet state/i);
   assert.match(roadmap, /LLDP boundary remains default-off[\s\S]*There is no activation UI/i);
   assert.match(design, /Agent 1\.21\.0[\s\S]*ifInDiscards[\s\S]*milepost-snmp-interface-report-v2/);
   assert.match(design, /2\/90\/730 days/);
   assert.match(roadmap,
-    /source-ready 1\.21\.0 slice[\s\S]*still-unapplied[\s\S]*not part of the accepted production release/i);
+    /Agent 1\.21\.0 adds fixed per-interface error\/discard counters[\s\S]*bounded hour\/day rollups[\s\S]*lazy per-interface charts/i);
 });
