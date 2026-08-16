@@ -23,6 +23,11 @@ health or availability state. There is no activation UI, endpoint job, automatio
 SET, trap listener, or new cron. Interface history/charts, richer network thresholds/inventory, traps, and
 broader-vendor acceptance remain outside this released slice.
 
+Previous revision 2026-08-15 — `94669af321fe3bf5f8345034dd7aa280078640fc` deployed the protected
+default-off health, availability-alert, and current-interface release before LLDP was added. Agent 1.19.0
+was signed and published only for RPM-DC1; the bounded health/interface evidence passed, with interface
+collection returned off. That accepted production SHA is historical after the 2026-08-16 LLDP release.
+
 Previous revision 2026-08-13 — **The default-off Phase 7.3 SNMP foundation and the bounded 1.17.1 diagnostic
 canary are deployed; the UDM Pro attempt is classified safely as `timeout`, while every SNMP runtime feature
 is off.** The foundation first deployed at `6b239f440a9f81ad795c23b0cdec1a017e8e40bd`.

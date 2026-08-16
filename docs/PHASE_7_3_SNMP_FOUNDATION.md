@@ -286,9 +286,10 @@ from the observation time of a completed snapshot, current from missing interfac
 chart, history claim, polling or policy toggle, agent action, job, automation, or ticket action. Retired
 devices may show retained latest evidence only and never look actively collected.
 
-The protected interface migration and 1.19.0 runtime shipped with `interfaces_enabled=false`. Agent 1.19.0
-is now signed/published for the exact RPM collector; its bounded interface canary completed and returned
-the interface gate off. This is one named-client acceptance result, not broader rollout authorization.
+The protected interface migration and initial 1.19.0 runtime shipped with `interfaces_enabled=false`.
+The bounded interface canary completed on that release and returned the interface gate off. Agent 1.20.0
+has since superseded it only on the exact RPM collector while retaining the reviewed interface contract.
+This is one named-client acceptance result, not broader rollout authorization.
 
 ## LLDP neighbor/topology boundary in this release slice
 
