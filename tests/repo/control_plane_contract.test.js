@@ -11,8 +11,14 @@
  *   2. CLASS TRUTH: each documented class implies auth markers the endpoint's code must actually
  *      contain (session/json/csrf/admin/agent/service). A doc that flatters an endpoint fails.
  *   3. CONTAINMENT: require_service() only under api/svc/, require_agent() only under api/ (non-svc),
- *      enforce_https() everywhere (logout.php exempted), and any endpoint with NO recognized auth
- *      marker must be on the closed public-special list.
+ *      each dedicated authenticator confined to its one endpoint, enforce_https() everywhere
+ *      (logout.php exempted), and any endpoint with NO recognized auth marker must be on the closed
+ *      public-special list.
+ *
+ * Adding an auth mechanism is deliberately a change to THIS file as well as to the doc. That is the
+ * design: a new endpoint cannot become authenticated in the guard's eyes by inventing a function
+ * name, so "no recognized auth marker" keeps meaning "nobody has reviewed how this one is
+ * protected". `export-service` (A03-F08) was added that way, alongside `provisioning-service`.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -26,7 +32,7 @@ const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
-  'agent', 'service', 'provisioning-service', 'public-special',
+  'agent', 'service', 'provisioning-service', 'export-service', 'public-special',
 ]);
 
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
@@ -105,6 +111,22 @@ test('each documented class matches the auth markers actually present in the cod
         if (!endpoint.startsWith('api/svc/')) bad.push(`${endpoint}: provisioning service lives under api/svc/`);
         if (has(/require_service\(/)) bad.push(`${endpoint}: provisioning must not reuse RT service auth`);
         break;
+      // A03-F08. Same shape as provisioning-service and for the same reason: a second consumer of
+      // the service channel with a different blast radius gets its own credential, so one stolen
+      // secret compromises one channel. Read-only, so it is also asserted to have no write markers —
+      // the projection lives in lib/, and an endpoint that started issuing INSERTs would be a
+      // different thing wearing this class's name.
+      case 'export-service':
+        if (!has(/mp_logbook_export_authenticate\(/)) {
+          bad.push(`${endpoint}: export-service without its dedicated authenticator`);
+        }
+        if (!endpoint.startsWith('api/svc/')) bad.push(`${endpoint}: export service lives under api/svc/`);
+        if (has(/require_service\(/)) bad.push(`${endpoint}: export must not reuse RT service auth`);
+        if (has(/mp_tenant_provision_authenticate\(/)) bad.push(`${endpoint}: export must not reuse provisioning auth`);
+        if (has(/\b(INSERT|UPDATE|DELETE)\s+(INTO|FROM)?/i)) {
+          bad.push(`${endpoint}: export-service is read-only and this endpoint writes`);
+        }
+        break;
       case 'public-special':
         break; // membership itself is the assertion; containment below limits the list
     }
@@ -126,11 +148,14 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/mp_tenant_provision_authenticate\(/.test(src) && endpoint !== 'api/svc/tenant_provision.php') {
       bad.push(`${endpoint}: provisioning authenticator outside its one closed endpoint`);
     }
+    if (/mp_logbook_export_authenticate\(/.test(src) && endpoint !== 'api/svc/logbook_export.php') {
+      bad.push(`${endpoint}: Logbook export authenticator outside its one closed endpoint`);
+    }
     if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php') {
       bad.push(`${endpoint}: missing enforce_https()`);
     }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
-    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(/.test(src);
+    const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(/.test(src);
     if (!authed && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }

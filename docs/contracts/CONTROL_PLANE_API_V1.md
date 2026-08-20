@@ -120,6 +120,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `api/svc/job_requeue.php` | service | RT→poll demotion after failed WS delivery (`agent_id`-bound). |
+| `api/svc/logbook_export.php` | export-service | Default-off, **read-only** Logbook export (A03-F08): clients, agents, and detected LAN nodes. Its own credential, never `service_secret`, so a leak of one channel does not surrender the other. Tenant comes from `logbook_export.tenant_id`; a `tenant_id` in the request body is refused rather than ignored. The projection is an allowlist, so no credential, remote-control identity, or logged-in user can travel. Writes only its replay nonce and one audit row. |
 | `api/svc/job_result.php` | service | Job result persistence from the RT channel. |
 | `api/svc/metrics_snapshot.php` | service | Throttled, batched live-metrics persistence — the RT backend's only write path. |
 | `api/svc/tenant_provision.php` | provisioning-service | Default-off 8 West ID MSP registry admission. Exact `{correlation_id,slug,name}` contract; 201 create, 200 exact active retry, fixed 400/401/409/503 refusals. Reserved slugs refuse; retries never reactivate suspended/closed tenants. |
@@ -151,7 +152,13 @@ new endpoint file that is not added here — or that matches no known auth class
 - Every endpoint calls `enforce_https()` (exception: `logout.php`, which only destroys the session).
 - `require_service()` appears **only** under `api/svc/`; `require_agent()` appears **only** under
   `api/` (non-svc). The dedicated provisioning authenticator appears only in
-  `api/svc/tenant_provision.php`. None ever appears in a session surface.
+  `api/svc/tenant_provision.php`, and the dedicated Logbook export authenticator only in
+  `api/svc/logbook_export.php`. None ever appears in a session surface.
+- **Each consumer of the service channel has its own credential.** The real-time backend has
+  `service_secret`; 8 West ID has `tenant_provisioning.secret`; Logbook has
+  `logbook_export.secret`. They are not interchangeable, and the guard enforces that by refusing an
+  endpoint that mixes two mechanisms. One stolen secret compromises one channel, and the audit log
+  can say which system called.
 - The real-time backend has no database: its writes exist only as `service` endpoints above.
 - `jobs.id` stays the canonical idempotency key; jobs rows are minted only via `mp_job_insert()`
   (see `docs/PHASE_1_6_2_JOB_MINT_HELPER.md`) plus the two frozen engine sites.
