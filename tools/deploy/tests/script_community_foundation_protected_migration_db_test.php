@@ -349,6 +349,7 @@ try {
     $pdo = scfmp_reset_fixture(
         $admin, $quotedSchema, $serverDsn, $schema, $user, $dbSecret, $options, $catalogStatements
     );
+    $pdo->exec('ALTER TABLE scripts DROP FOREIGN KEY fk_scripts_tenant');
     $pdo->exec('ALTER TABLE tenants MODIFY id INT UNSIGNED NOT NULL');
     $tenantDrift = scfm_migration_snapshot($pdo, $schema);
     scfmp_check('tenant id anchor drift is refused before first CREATE',
