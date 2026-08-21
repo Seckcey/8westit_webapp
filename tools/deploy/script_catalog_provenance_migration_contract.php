@@ -473,7 +473,7 @@ function scp_expected_foreign_keys(string $schema): array
             'ref' => ['id'],
             'unique_schema' => $schema,
             'unique' => 'PRIMARY',
-            'update' => 'RESTRICT',
+            'update' => 'NO ACTION',
             'delete' => 'RESTRICT',
             'match' => 'NONE',
         ],
