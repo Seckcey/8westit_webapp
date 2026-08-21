@@ -1524,7 +1524,7 @@ case "$SCEN" in
       || fail "backup finalizer changed bytes through the raced symlink-to-directory"
     [[ "$(find "$symlink_target" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' ')" == "1" ]] \
       || fail "backup finalizer wrote a new file through the raced symlink-to-directory"
-    [[ "$(find "$symlink_collision" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' ')" == "1" ]] \
+    [[ "$(find -L "$symlink_collision" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' ')" == "1" ]] \
       || fail "backup finalizer wrote inside the raced symlink target path"
     grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "backup symlink-directory collision reached selected DDL"
 
