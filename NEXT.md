@@ -97,9 +97,10 @@ rather than in the slice, on purpose.
   advisory-locking protected applier, and migration-first release plumbing are source-built, but the
   migration is **not applied or deployed to production** and has no successful live receipt. Production
   tooling synchronization, confirmation, backup, protected apply, receipt verification, and portal release
-  remain separate authorization gates. The next dark community slice now defines immutable publication,
-  withdrawal, and imported-copy attribution in source; its migration is also unapplied and the tenant-facing
-  sharing flow remains a separate UI/runtime slice.
+  remain separate authorization gates. The dark community foundation now defines application-contract
+  immutable publications, append-only withdrawals, and imported-copy attribution in source. Its own fixed,
+  checksum-pinned protected path is also source-built, but the migration is unapplied and has no production
+  receipt; the tenant-facing sharing flow remains a separate UI/runtime slice.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -178,8 +179,9 @@ guard now makes the migration mandatory before any portal bytes containing the v
 the migration itself creates no policies, outcomes, jobs, approvals, or activation. The built-in catalog
 provenance migration is a separate, also-undeployed database change. Its protected path is implemented in
 source but has not been production-applied or receipted, and remains mandatory before the provenance-aware
-portal release. V2 accepts only a current catalog revision copied into a script owned by the automation's
-tenant—legacy or NULL/shared scripts do not become eligible by matching a name or body.
+portal release. The community foundation is a third ordered, also-undeployed protected migration and cannot
+precede those two. V2 accepts only a current built-in catalog revision copied into a script owned by the
+automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
 ### Community script library — dark foundation built; tenant flow next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
@@ -193,9 +195,13 @@ now adds immutable publication snapshots, source-tenant attribution, a separate 
 community-copy provenance, approval-fingerprint binding, and database/pure tests. It is documented in
 [`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). It adds no publish action,
 cross-tenant browse/import query, or Mine / Community / Built-in UI, and its migration has no protected
-production path or live receipt yet. Those tenant-facing actions, executed two-tenant race proofs, and the
-protected migration release are the next slices. Every import must create a private, inert tenant-owned copy
-and never grant execution approval.
+live production receipt yet. Its fixed checksum-pinned path, exact S1/S2 empty-prefix recovery, confirmation, and
+tool-synchronization gates are implemented in source only. The authorized production shape is three ordered
+database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation), followed by one final
+community-tail portal deploy that idempotently re-verifies all receipts and live schema before streaming code.
+Server synchronization, protected apply, receipt verification, tenant-facing actions, and executed two-tenant
+race proofs remain future gates. Every import must create a private, inert tenant-owned copy and never grant
+execution approval.
 
 ## Larger phases still open
 

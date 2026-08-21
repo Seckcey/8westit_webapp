@@ -443,8 +443,9 @@ jobs:
           php portal/tests/jobs_lib_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php
-          php tools/deploy/tests/script_catalog_provenance_verifier_test.php
           php tools/deploy/tests/self_healing_v2_verifier_test.php
+          php tools/deploy/tests/script_catalog_provenance_verifier_test.php
+          php tools/deploy/tests/script_community_foundation_verifier_test.php
 
       # Phase 6.0a: script-signal alerts — marker contract, attribution gating, error-run inertness,
       # and the open/refresh/resolve choreography. DB-free (stubs + capture double): no config.php,
@@ -689,8 +690,11 @@ jobs:
           # Run it before the canonical tenancy fixture that later suites consume.
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
+          php tools/deploy/tests/self_healing_v2_migration_db_test.php
+          php tools/deploy/tests/self_healing_v2_runtime_db_test.php
           php tools/deploy/tests/script_catalog_provenance_migration_db_test.php
           php tools/deploy/tests/script_community_foundation_migration_db_test.php
+          php tools/deploy/tests/script_community_foundation_protected_migration_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
@@ -701,8 +705,6 @@ jobs:
           php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php
           php tools/deploy/tests/snmp_interface_history_migration_db_test.php
           php tools/deploy/tests/snmp_network_rules_migration_db_test.php
-          php tools/deploy/tests/self_healing_v2_migration_db_test.php
-          php tools/deploy/tests/self_healing_v2_runtime_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php

@@ -127,7 +127,8 @@ test('CI runs both pure and MySQL proofs exactly once', () => {
 test('the handoff is honest about the dark, unapplied boundary', () => {
   const doc = read(rel.doc).toLowerCase();
   for (const phrase of ['implemented in source only', 'no page', 'no data insert, update, delete, or backfill',
-    'never silently delete or rewrite', 'one protected migration per release']) {
+    'never silently delete or rewrite', 'three separate database-only',
+    'they build or stream no portal bytes', 'one later portal deploy']) {
     assert.ok(doc.includes(phrase), `community foundation doc must state: ${phrase}`);
   }
   assert.ok(!/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(doc), 'the doc must contain no infrastructure address');

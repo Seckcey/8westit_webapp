@@ -20,16 +20,17 @@ on:
         required: true
         type: string
       mode:
-        description: 'audit (read-only), adopt (first-EC2 state-only bootstrap), or deploy.'
+        description: 'audit (read-only release), adopt (state-only bootstrap), migrate (one DB migration only), or deploy.'
         required: true
         type: choice
         options:
           - audit
           - adopt
+          - migrate
           - deploy
         default: audit
       confirmation:
-        description: "deploy → DEPLOY MILEPOST PRODUCTION; adopt → ADOPT MILEPOST EC2 BASELINE"
+        description: "deploy → DEPLOY MILEPOST PRODUCTION; adopt → ADOPT MILEPOST EC2 BASELINE; migrate → MIGRATE MILEPOST DATABASE ONLY"
         required: false
         type: string
       # Optional protected DB migration, applied BEFORE the portal deploy. FIXED single selection only —
@@ -61,9 +62,10 @@ on:
           - phase7_3_snmp_network_rules
           - self_healing_v2
           - script_catalog_provenance
+          - script_community_foundation
         default: none
       migration_confirmation:
-        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION; SNMP health → APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION; SNMP network alerts → APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION; SNMP interfaces → APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION; SNMP LLDP → APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION; SNMP interface history → APPLY MILEPOST PHASE7_3 SNMP INTERFACE HISTORY MIGRATION; SNMP network rules → APPLY MILEPOST PHASE7_3 SNMP NETWORK RULES MIGRATION; Self-Healing v2 → APPLY MILEPOST SELF HEALING V2 MIGRATION; script catalog provenance → APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION"
+        description: "Exact phrase per selection: tenant provisioning → APPLY MILEPOST TENANT PROVISIONING MIGRATION; onboarding → APPLY MILEPOST ONBOARDING TUTORIAL STATE MIGRATION; SNMP foundation → APPLY MILEPOST PHASE7_3 SNMP FOUNDATION MIGRATION; SNMP client secrets → APPLY MILEPOST PHASE7_3 SNMP CLIENT SECRETS MIGRATION; SNMP health → APPLY MILEPOST PHASE7_3 SNMP HEALTH MONITORING MIGRATION; SNMP network alerts → APPLY MILEPOST PHASE7_3 SNMP NETWORK ALERTS MIGRATION; SNMP interfaces → APPLY MILEPOST PHASE7_3 SNMP INTERFACES MIGRATION; SNMP LLDP → APPLY MILEPOST PHASE7_3 SNMP LLDP TOPOLOGY MIGRATION; SNMP interface history → APPLY MILEPOST PHASE7_3 SNMP INTERFACE HISTORY MIGRATION; SNMP network rules → APPLY MILEPOST PHASE7_3 SNMP NETWORK RULES MIGRATION; Self-Healing v2 → APPLY MILEPOST SELF HEALING V2 MIGRATION; script catalog provenance → APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION; script community foundation → APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION"
         required: false
         type: string
       migration_server_tooling_confirmation:
@@ -146,7 +148,24 @@ jobs:
             || { echo "REFUSED: adopt is state-only — no migration recovery may accompany it"; exit 1; }
           echo "adopt: no migration selected (state-only bootstrap)"
 
+      # MIGRATE is database-only: exactly one fixed protected migration, no incident recovery, no portal
+      # release package, no receiver audit/deploy command, and therefore no deployment-state mutation.
+      - name: Gate database-only migrate inputs
+        if: ${{ inputs.mode == 'migrate' }}
+        shell: bash
+        env:
+          MP_MIGRATION: ${{ inputs.migration }}
+          MP_MIGRATION_RECOVERY: ${{ inputs.migration_recovery }}
+        run: |
+          set -euo pipefail
+          [[ "$MP_MIGRATION" != "none" ]] \
+            || { echo "REFUSED: migrate mode requires exactly one protected migration"; exit 1; }
+          [[ "$MP_MIGRATION_RECOVERY" == "none" ]] \
+            || { echo "REFUSED: migrate mode cannot run incident recovery"; exit 1; }
+          echo "migrate: one protected migration selected; portal release is disabled"
+
       - name: Build the release package (git-tracked deployable files only)
+        if: ${{ inputs.mode != 'migrate' }}
         shell: bash
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -222,7 +241,7 @@ jobs:
           set -euo pipefail
           bash tools/deploy/revalidate_after_approval.sh
 
-      - name: Confirm the deploy phrase (deploy mode only)
+      - name: Confirm the workflow mode phrase
         shell: bash
         env:
           MODE: ${{ inputs.mode }}
@@ -232,6 +251,7 @@ jobs:
           bash tools/deploy/confirm_deploy.sh
 
       - name: Verify the release artifact against its detached checksum
+        if: ${{ inputs.mode != 'migrate' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -256,7 +276,8 @@ jobs:
       - name: Confirm migration phrase and server-tool sync
         shell: bash
         env:
-          MP_MIGRATION_MODE: ${{ inputs.mode == 'deploy' && 'apply' || 'audit' }}
+          MP_MIGRATION_MODE: ${{ (inputs.mode == 'deploy' || inputs.mode == 'migrate') && 'apply' || 'audit' }}
+          MP_RELEASE_MODE: ${{ inputs.mode }}
           MP_MIGRATION_SELECTION: ${{ inputs.migration }}
           MP_MIGRATION_CONFIRMATION: ${{ inputs.migration_confirmation }}
           MP_MIGRATION_TARGET_SHA: ${{ inputs.expected_sha }}
@@ -315,12 +336,13 @@ jobs:
         if: ${{ inputs.migration != 'none' }}
         shell: bash
         env:
-          MODE: ${{ inputs.mode == 'deploy' && 'migrate-apply' || 'migrate-audit' }}
+          MODE: ${{ (inputs.mode == 'deploy' || inputs.mode == 'migrate') && 'migrate-apply' || 'migrate-audit' }}
         run: |
           set -euo pipefail
           bash tools/deploy/run_remote.sh "$RUNNER_TEMP/release/migration/milepost-migration.tar.gz"
 
       - name: Stream the release to the restricted receiver (audit/deploy)
+        if: ${{ inputs.mode != 'migrate' }}
         shell: bash
         env:
           MODE: ${{ inputs.mode }}

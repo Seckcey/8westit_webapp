@@ -10,13 +10,13 @@
  *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
  *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED nineteen-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *   3. the mechanism is a FIXED twenty-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
  *      tenant_provision_requests + onboarding_tutorial_state + phase3_recurring_patching +
  *      phase7_3_snmp_foundation + phase7_3_snmp_client_secrets + phase7_3_snmp_health_monitoring +
  *      phase7_3_snmp_network_alerts + phase7_3_snmp_interfaces + phase7_3_snmp_lldp_topology +
  *      phase7_3_snmp_interface_history + phase7_3_snmp_network_rules + self_healing_v2 +
- *      script_catalog_provenance) with a
+ *      script_catalog_provenance + script_community_foundation) with a
  *      DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
  *      never prints credentials.
  */
@@ -91,6 +91,10 @@ const MIGCATALOGPROVENANCE_REL = 'portal/db/migrations/2026-08-21_script_catalog
 const PINCATALOGPROVENANCE_FULL = '740135dfc58fd0d394a31e165c2d5e25b24ad4ea9a1ea12f6eeb1639e17794a0';
 const PINCATALOGPROVENANCE_EXEC = 'c53b81f0f8edf4c8b3cc5ff3e285ac532140901f95aea26942f7b3e3d20273f4';
 const PINCATALOGPROVENANCE_SIZE = 1653;
+const MIGCOMMUNITYFOUNDATION_REL = 'portal/db/migrations/2026-08-21_script_community_foundation.sql';
+const PINCOMMUNITYFOUNDATION_FULL = '5b7aa32a969394b3cd9657d3e7caaa8361a0b8aadaa3111008f0dd39fbcea548';
+const PINCOMMUNITYFOUNDATION_EXEC = 'eed7f84f23e0f3b97bbff6042e65ecf28d4a8edfbf9a5457856b44117b909906';
+const PINCOMMUNITYFOUNDATION_SIZE = 6952;
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -113,6 +117,8 @@ const PHPASELFHEALINGV2 = readN('tools/deploy/apply_self_healing_v2_migration.ph
 const SELFHEALINGV2_CONTRACT = readN('tools/deploy/self_healing_v2_migration_contract.php');
 const PHPACATALOGPROVENANCE = readN('tools/deploy/apply_script_catalog_provenance_migration.php');
 const CATALOGPROVENANCE_CONTRACT = readN('tools/deploy/script_catalog_provenance_migration_contract.php');
+const PHPACOMMUNITYFOUNDATION = readN('tools/deploy/apply_script_community_foundation_migration.php');
+const COMMUNITYFOUNDATION_CONTRACT = readN('tools/deploy/script_community_foundation_migration_contract.php');
 const REMOTE = readN('tools/deploy/remote_migrate.sh');
 const RECEIVER = readN('tools/deploy/receiver.sh');
 const CONFIRM = readN('tools/deploy/confirm_migration.sh');
@@ -159,12 +165,16 @@ const SCENARIOS = [
   'self_healing_v2_bad_archive_refuses',
   'self_healing_v2_hash_mismatch_refuses',
   'self_healing_v2_backup_refuses',
+  'self_healing_v2_backup_target_type_collision_refuses',
   'self_healing_v2_apply_success',
   'self_healing_v2_prefix_resume',
   'self_healing_v2_nonempty_prefix_refuses',
   'self_healing_v2_wrong_order_refuses',
   'self_healing_v2_receipt_gap_recovery',
+  'self_healing_v2_historical_intent_recovery',
   'self_healing_v2_populated_idempotent_retry',
+  'self_healing_v2_historical_target_retry',
+  'self_healing_v2_tampered_receipt_backup_refuses',
   'script_catalog_provenance_bad_archive_refuses',
   'script_catalog_provenance_hash_mismatch_refuses',
   'script_catalog_provenance_backup_refuses',
@@ -174,6 +184,28 @@ const SCENARIOS = [
   'script_catalog_provenance_populated_without_receipt_refuses',
   'script_catalog_provenance_populated_idempotent_retry',
   'script_catalog_provenance_receipted_drift_refuses',
+  'script_catalog_provenance_missing_self_healing_refuses',
+  'script_catalog_provenance_drifted_self_healing_refuses',
+  'script_catalog_provenance_historical_self_healing_receipt_accepts',
+  'script_catalog_provenance_same_second_evidence_survives',
+  'script_catalog_provenance_tampered_self_healing_backup_refuses',
+  'script_community_foundation_bad_archive_refuses',
+  'script_community_foundation_hash_mismatch_refuses',
+  'script_community_foundation_backup_refuses',
+  'script_community_foundation_audit',
+  'script_community_foundation_apply_success',
+  'script_community_foundation_s1_resume',
+  'script_community_foundation_historical_s1_resume',
+  'script_community_foundation_s2_resume',
+  'script_community_foundation_wrong_order_refuses',
+  'script_community_foundation_nonempty_prefix_refuses',
+  'script_community_foundation_reserved_collision_refuses',
+  'script_community_foundation_receipt_gap_recovery',
+  'script_community_foundation_populated_without_receipt_refuses',
+  'script_community_foundation_populated_idempotent_retry',
+  'script_community_foundation_receipted_drift_refuses',
+  'script_community_foundation_missing_catalog_refuses',
+  'script_community_foundation_drifted_catalog_refuses',
   'migrate_audit',
   'migrate_apply_success',
   'pilot_window_refuses_apply',
@@ -381,12 +413,16 @@ test('Self-Healing v2 protected-runner scenarios pin the full fail-closed two-ta
     'self_healing_v2_bad_archive_refuses',
     'self_healing_v2_hash_mismatch_refuses',
     'self_healing_v2_backup_refuses',
+    'self_healing_v2_backup_target_type_collision_refuses',
     'self_healing_v2_apply_success',
     'self_healing_v2_prefix_resume',
     'self_healing_v2_nonempty_prefix_refuses',
     'self_healing_v2_wrong_order_refuses',
     'self_healing_v2_receipt_gap_recovery',
+    'self_healing_v2_historical_intent_recovery',
     'self_healing_v2_populated_idempotent_retry',
+    'self_healing_v2_historical_target_retry',
+    'self_healing_v2_tampered_receipt_backup_refuses',
   ]) {
     assert.match(MIGRATION_SCENARIOS, new RegExp(`\\n  ${scenario}\\)`),
       `missing protected-runner case for ${scenario}`);
@@ -419,6 +455,11 @@ test('script-catalog provenance protected-runner scenarios pin additive no-backf
     'script_catalog_provenance_populated_without_receipt_refuses',
     'script_catalog_provenance_populated_idempotent_retry',
     'script_catalog_provenance_receipted_drift_refuses',
+    'script_catalog_provenance_missing_self_healing_refuses',
+    'script_catalog_provenance_drifted_self_healing_refuses',
+    'script_catalog_provenance_historical_self_healing_receipt_accepts',
+    'script_catalog_provenance_same_second_evidence_survives',
+    'script_catalog_provenance_tampered_self_healing_backup_refuses',
   ]) {
     assert.match(MIGRATION_SCENARIOS, new RegExp(`\\n  ${scenario}\\)`),
       `missing protected-runner case for ${scenario}`);
@@ -429,6 +470,136 @@ test('script-catalog provenance protected-runner scenarios pin additive no-backf
     'a partial provenance object set must be represented as non-resumable drift');
   assert.match(MIGRATION_SCENARIOS, /CATALOG_PROVENANCE_INTRO_EXACT_POPULATED=.*"row_count":1/,
     'a populated final schema must have a bounded receipt-only fixture');
+});
+
+test('script-community foundation protected-runner scenarios pin S1/S2 and receipt-only recovery', () => {
+  assert.match(MIGRATION_SCENARIOS, /if \[\[ "\$SCEN" == script_community_foundation_\* \]\]; then/,
+    'every community scenario must use its immutable-blob package builder');
+  assert.match(MIGRATION_SCENARIOS, /run_migrate_script_community_foundation\(\)/,
+    'community scenarios must use their dedicated protected runner');
+  assert.match(MIGRATION_SCENARIOS, /seed_script_community_foundation_intent\(\)/,
+    'S1/S2 and receipt-gap recovery must use an identity-bound pre-DDL intent');
+  assert.match(MIGRATION_SCENARIOS, /seed_script_community_foundation_receipt\(\)/,
+    'populated idempotency must use an identity-bound strict receipt');
+  for (const scenario of [
+    'script_community_foundation_bad_archive_refuses',
+    'script_community_foundation_hash_mismatch_refuses',
+    'script_community_foundation_backup_refuses',
+    'script_community_foundation_audit',
+    'script_community_foundation_apply_success',
+    'script_community_foundation_s1_resume',
+    'script_community_foundation_historical_s1_resume',
+    'script_community_foundation_s2_resume',
+    'script_community_foundation_wrong_order_refuses',
+    'script_community_foundation_nonempty_prefix_refuses',
+    'script_community_foundation_reserved_collision_refuses',
+    'script_community_foundation_receipt_gap_recovery',
+    'script_community_foundation_populated_without_receipt_refuses',
+    'script_community_foundation_populated_idempotent_retry',
+    'script_community_foundation_receipted_drift_refuses',
+    'script_community_foundation_missing_catalog_refuses',
+    'script_community_foundation_drifted_catalog_refuses',
+  ]) {
+    assert.match(MIGRATION_SCENARIOS, new RegExp(`\\n  ${scenario}\\)`),
+      `missing protected-runner case for ${scenario}`);
+  }
+  assert.match(MIGRATION_SCENARIOS, /COMMUNITY_INTRO_S1=.*"recovery_state":"S1".*"row_count":0.*"row_count_is_bounded_surface_presence":true/,
+    'S1 must be modeled as the exact empty publications-only prefix');
+  assert.match(MIGRATION_SCENARIOS, /COMMUNITY_INTRO_S2=.*"recovery_state":"S2".*"row_count":0.*"row_count_is_bounded_surface_presence":true/,
+    'S2 must be modeled as the exact empty publications-plus-withdrawals prefix');
+  assert.match(MIGRATION_SCENARIOS, /COMMUNITY_INTRO_DRIFT=.*"recovery_state":"DRIFT".*"drift":true/,
+    'wrong-order objects must be represented as non-resumable drift');
+  assert.match(MIGRATION_SCENARIOS, /COMMUNITY_INTRO_NONEMPTY_PREFIX=.*"row_count":1.*"drift":true/,
+    'a nonempty prefix must have a bounded refusal fixture');
+  assert.match(MIGRATION_SCENARIOS, /COMMUNITY_INTRO_RESERVED_COLLISION=.*"reserved_prefix_row_count":1.*"reserved community catalog-key prefix already present before scripts extension"/,
+    'a preexisting reserved-key collision must fail before backup');
+  const communityFixtureStart = MIGRATION_SCENARIOS.indexOf("COMMUNITY_INTRO_S0='");
+  const communityFixtureEnd = MIGRATION_SCENARIOS.indexOf('\n\nSTUB_INTROSPECT=', communityFixtureStart);
+  assert.ok(communityFixtureStart >= 0 && communityFixtureEnd > communityFixtureStart,
+    'community canned introspection block must remain present');
+  const communityFixtures = MIGRATION_SCENARIOS.slice(communityFixtureStart, communityFixtureEnd);
+  assert.doesNotMatch(communityFixtures, /row_count_is_community_table_count|present_tables|rows_by_table/,
+    'community canned JSON must use the same bounded presence keys as the protected contract');
+  assert.match(MIGRATION_SCENARIOS, /script-community foundation S1 resume created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /script-community foundation S2 resume created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /script-community foundation S3 recovery created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /script-community foundation populated retry created a new backup/);
+});
+
+test('ordered feature migrations require strong historical receipts and exact live predecessors', () => {
+  assert.match(REMOTE, /find_strong_migration_receipt\(\) \{ # <pinned-migration-id>/,
+    'the runner must expose one generic pinned historical receipt verifier');
+  assert.match(REMOTE, /verify_exact_receipted_prerequisite\(\) \{ # <pinned-id> <pinned-applier> <label>/,
+    'ordered migrations must compose receipt and live-schema verification');
+  assert.match(REMOTE,
+    /"\$MIG_ID" == "\$MPM_ID_SCRIPT_CATALOG_PROVENANCE"[\s\S]*verify_exact_receipted_prerequisite "\$MPM_ID_SELF_HEALING_V2"/,
+    'catalog provenance must require exact receipted Self-Healing v2');
+  assert.match(REMOTE,
+    /"\$MIG_ID" == "\$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION"[\s\S]*verify_exact_receipted_prerequisite "\$MPM_ID_SELF_HEALING_V2"[\s\S]*MPM_ID_SCRIPT_CATALOG_PROVENANCE/,
+    'community foundation must require both ordered predecessors');
+  assert.match(REMOTE,
+    /PRE_RECOVERY_STATE" == "S0"[\s\S]*PRE_RECOVERY_STATE" == "S2"[\s\S]*apply_script_catalog_provenance_migration\.php/,
+    'community S0/S1/S2 must live-verify the exact catalog predecessor');
+  assert.match(REMOTE,
+    /live schema superseded by selected community S3 contract/,
+    'community S3 must use its exact successor contract instead of deadlocking on the pre-community catalog shape');
+  for (const idVar of [
+    'SELF_HEALING_V2_RECEIPT',
+    'SCRIPT_CATALOG_PROVENANCE_RECEIPT',
+    'SCRIPT_COMMUNITY_FOUNDATION_RECEIPT',
+  ]) {
+    assert.match(REMOTE, new RegExp(`${idVar}="\\$\\(find_strong_migration_receipt "\\$MIG_ID"\\)"`),
+      `${idVar} must accept a verified historical target for the same immutable migration`);
+  }
+  assert.match(REMOTE, /find_verified_historical_feature_intent\(\)/,
+    'receipt-gap recovery must have a feature-only historical intent verifier');
+  for (const helper of [
+    'find_verified_self_healing_v2_intent',
+    'find_verified_script_catalog_provenance_intent',
+    'find_verified_script_community_foundation_intent',
+  ]) {
+    assert.match(REMOTE, new RegExp(`${helper}\\(\\) \\{\\n  find_verified_historical_feature_intent`),
+      `${helper} must preserve a valid earlier-target pre-DDL rollback identity`);
+  }
+  assert.match(REMOTE,
+    /write_migration_receipt\(\) \{ # <timestamp> <backup-basename> <backup-sha256> \[receipt-target-sha\]/,
+    'receipt recovery must be able to retain its verified historical intent/backup target');
+  assert.match(MIGRATION_SCENARIOS, /Self-Healing v2 second historical retry did not use the recovered receipt/,
+    'the historical receipt-gap scenario must verify the recovered receipt on a second retry');
+  assert.match(MIGRATION_SCENARIOS, /script-community second historical S1 retry did not use the recovered receipt/,
+    'the historical partial-resume scenario must verify the shared final receipt writer on a second S3 retry');
+  assert.match(REMOTE, /reserve_evidence_slot\(\) \{ # <preferred-utc> <target-sha> <all\|receipt>/,
+    'same-target runs must reserve the next collision-free closed timestamp identity');
+  assert.match(REMOTE,
+    /BACKUP_TMP="\$\(mktemp[\s\S]*ln -T -- "\$BACKUP_TMP" "\$BACKUP_FILE"/,
+    'logical backups must publish from a private temp file through an atomic no-clobber link');
+  assert.match(REMOTE,
+    /receipt_tmp="\$\(mktemp[\s\S]*ln -T -- "\$receipt_tmp" "\$receipt_file"/,
+    'receipts must finalize without replacing an existing same-second receipt');
+  assert.match(REMOTE,
+    /INTENT_TMP="\$\(mktemp[\s\S]*ln -T -- "\$INTENT_TMP" "\$INTENT_FILE"/,
+    'pre-DDL intents must finalize without replacing an existing same-second intent');
+  assert.doesNotMatch(REMOTE, /mv -f -- "\$(?:receipt_tmp|INTENT_TMP)"/,
+    'receipt and intent evidence must never use force-replace finalization');
+  assert.match(MIGRATION_SCENARIOS, /same-second catalog apply changed the predecessor backup bytes/,
+    'the fixed-clock collision scenario must prove predecessor backup bytes survive');
+  assert.match(MIGRATION_SCENARIOS, /same-second catalog apply changed the predecessor receipt bytes/,
+    'the fixed-clock collision scenario must prove predecessor receipt bytes survive');
+  assert.match(MIGRATION_SCENARIOS, /backup finalizer followed or wrote inside the raced target directory/,
+    'the backup race fixture must prove a directory target is never followed');
+  assert.match(MIGRATION_SCENARIOS, /backup finalizer changed bytes through the raced symlink-to-directory/,
+    'the backup race fixture must prove a symlink-to-directory target is never followed');
+  assert.match(MIGRATION_SCENARIOS, /intent finalizer followed or wrote inside the raced target directory/,
+    'the intent race fixture must prove a directory target is never followed before DDL');
+
+  const legacyStart = REMOTE.indexOf('find_matching_onboarding_receipt()');
+  const legacyEnd = REMOTE.indexOf('\n}\n\n# Ordered feature prerequisites', legacyStart);
+  assert.ok(legacyStart >= 0 && legacyEnd > legacyStart, 'target-bound legacy receipt verifier must remain present');
+  const legacyVerifier = REMOTE.slice(legacyStart, legacyEnd);
+  assert.match(legacyVerifier, /\$j\["targetSha"\]!==\$argv\[5\]/,
+    'unrelated tutorial/SNMP receipt callers must remain bound to the selected target');
+  assert.match(legacyVerifier, /"\$TARGET_SHA"/,
+    'the legacy strong verifier must continue receiving the current selected target');
 });
 
 test('the migration file matches the pinned full + executable-section SHA-256', () => {
@@ -1479,10 +1650,87 @@ test('php lint passes on the script-catalog provenance protected migration tooli
   }
 });
 
+test('the script-community foundation migration, shell catalog, and sole PHP contract authority match exactly', () => {
+  const bytes = Buffer.from(readN(MIGCOMMUNITYFOUNDATION_REL), 'utf8');
+  assert.equal(bytes.length, PINCOMMUNITYFOUNDATION_SIZE, 'community tracked blob byte-size drift');
+  assert.equal(sha256(bytes), PINCOMMUNITYFOUNDATION_FULL, 'community full SHA-256 drift');
+  const marker = Buffer.from('SET NAMES utf8mb4;');
+  const idx = bytes.indexOf(marker);
+  assert.ok(idx >= 0, 'community migration must retain its executable section');
+  assert.equal(sha256(bytes.subarray(idx)), PINCOMMUNITYFOUNDATION_EXEC,
+    'community executable SHA-256 drift');
+
+  assert.ok(LIBM.includes('MPM_ID_SCRIPT_COMMUNITY_FOUNDATION="script_community_foundation"'));
+  assert.ok(LIBM.includes('MPM_REPO_PATH_SCRIPT_COMMUNITY_FOUNDATION="' + MIGCOMMUNITYFOUNDATION_REL + '"'));
+  assert.ok(LIBM.includes('MPM_FULL_SHA256_SCRIPT_COMMUNITY_FOUNDATION="' + PINCOMMUNITYFOUNDATION_FULL + '"'));
+  assert.ok(LIBM.includes('MPM_EXEC_SHA256_SCRIPT_COMMUNITY_FOUNDATION="' + PINCOMMUNITYFOUNDATION_EXEC + '"'));
+  assert.ok(LIBM.includes('MPM_MODE_SCRIPT_COMMUNITY_FOUNDATION="100644"'));
+  assert.ok(LIBM.includes('MPM_SIZE_BYTES_SCRIPT_COMMUNITY_FOUNDATION="' + PINCOMMUNITYFOUNDATION_SIZE + '"'));
+  assert.ok(LIBM.includes('MPM_MAX_BYTES_SCRIPT_COMMUNITY_FOUNDATION="65536"'));
+  assert.ok(LIBM.includes('MPM_TABLE_SCRIPT_COMMUNITY_FOUNDATION="script_community_publications"'));
+  assert.match(LIBM, /id" == "\$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION"/,
+    'mpm_field must give community foundation its own explicit catalog branch');
+  assert.match(LIBM, /migration\/\$basecommunity/,
+    'the archive allow-list must admit only the pinned community basename');
+  assert.match(LIBM,
+    /MPM_REPO_PATH_SCRIPT_COMMUNITY_FOUNDATION[\s\S]*MPM_ID_SCRIPT_COMMUNITY_FOUNDATION/,
+    'the reverse basename mapping must resolve the community id');
+  assert.match(LIBM, /size" != "\$MPM_SIZE_BYTES_SCRIPT_COMMUNITY_FOUNDATION"/,
+    'the runner must enforce the exact tracked community blob size');
+
+  for (const [name, value] of [
+    ['MP_SCFM_MIGRATION_ID', 'script_community_foundation'],
+    ['MP_SCFM_MIGRATION_REPO_PATH', MIGCOMMUNITYFOUNDATION_REL],
+    ['MP_SCFM_MIGRATION_START_MARKER', 'SET NAMES utf8mb4;'],
+    ['MP_SCFM_MIGRATION_FULL_SHA256', PINCOMMUNITYFOUNDATION_FULL],
+    ['MP_SCFM_MIGRATION_EXEC_SHA256', PINCOMMUNITYFOUNDATION_EXEC],
+    ['MP_SCFM_MIGRATION_MODE', '100644'],
+    ['MP_SCFM_MIGRATION_SIZE_BYTES', String(PINCOMMUNITYFOUNDATION_SIZE)],
+    ['MP_SCFM_MIGRATION_MAX_BYTES', '65536'],
+    ['MP_SCFM_MIGRATION_LOCK', 'milepost:migration:script_community_foundation'],
+    ['MP_SCFM_APPLY_CONFIRMATION', 'APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION'],
+    ['MP_SCFM_TOOL_SYNC_CONFIRMATION_PREFIX', 'SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR '],
+    ['MP_SCFM_PUBLICATIONS_TABLE', 'script_community_publications'],
+    ['MP_SCFM_WITHDRAWALS_TABLE', 'script_community_withdrawals'],
+  ]) {
+    const escaped = value.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+    assert.match(COMMUNITYFOUNDATION_CONTRACT,
+      new RegExp('const\\s+' + name + '\\s*=\\s*[\\\'"]?' + escaped + '[\\\'"]?\\s*;'),
+      'sole community PHP contract authority must pin ' + name);
+  }
+  assert.match(PHPACOMMUNITYFOUNDATION,
+    /require_once __DIR__\s*\.\s*['"]\/script_community_foundation_migration_contract\.php['"]/,
+    'the community applier must consume the sole PHP migration contract authority');
+  assert.match(REMOTE, /-f "\$HERE\/apply_script_community_foundation_migration\.php"/,
+    'the all-applier preflight must require the community applier');
+  assert.match(REMOTE, /-f "\$HERE\/script_community_foundation_migration_contract\.php"/,
+    'the all-applier preflight must require the community contract');
+  assert.match(REMOTE,
+    /"\$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION"\) APPLIER="\$HERE\/apply_script_community_foundation_migration\.php"/,
+    'the pinned community id must dispatch only to its dedicated applier');
+});
+
+test('php lint passes on the script-community foundation protected migration tooling', (t) => {
+  for (const rel of [
+    'tools/deploy/script_community_foundation_migration_contract.php',
+    'tools/deploy/apply_script_community_foundation_migration.php',
+  ]) {
+    try { execFileSync('php', ['-l', rel], { cwd: REPO_ROOT }); }
+    catch (e) {
+      if (e && e.code === 'ENOENT') {
+        if (IN_CI) assert.fail('php unavailable in CI');
+        t.skip('php not available');
+        return;
+      }
+      assert.fail('php -l failed for ' + rel + ':\n' + (e.stdout || '') + (e.stderr || ''));
+    }
+  }
+});
+
 test('script-catalog provenance recovery is atomic, empty-before-receipt, and receipt-aware', () => {
   assert.match(REMOTE, /elif \[\[ "\$MIG_ID" == "\$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \]\]; then/,
     'provenance needs an explicit pre-state branch');
-  assert.match(REMOTE, /SCRIPT_CATALOG_PROVENANCE_RECEIPT="\$\(find_matching_onboarding_receipt\)"/,
+  assert.match(REMOTE, /SCRIPT_CATALOG_PROVENANCE_RECEIPT="\$\(find_strong_migration_receipt "\$MIG_ID"\)"/,
     'populated retries must require the strict identity-bound receipt verifier');
   assert.match(REMOTE, /"\$PRE_DRIFT" == "true" \|\| "\$PRE_PARTIAL_CREATE_OK" == "true"/,
     'partial or malformed provenance objects must fail before backup or apply');
@@ -1494,10 +1742,40 @@ test('script-catalog provenance recovery is atomic, empty-before-receipt, and re
     'fresh apply must explicitly close the no-backfill postcondition');
 });
 
+test('script-community foundation recovery admits only exact empty S1/S2 and receipt-bound S3', () => {
+  assert.match(REMOTE, /elif \[\[ "\$MIG_ID" == "\$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" \]\]; then/,
+    'community foundation needs an explicit hybrid pre-state branch');
+  assert.match(REMOTE,
+    /SCRIPT_COMMUNITY_FOUNDATION_RECEIPT="\$\(find_strong_migration_receipt "\$MIG_ID"\)"/,
+    'populated retries must require the strict identity-bound receipt verifier');
+  assert.match(REMOTE,
+    /"\$PRE_DRIFT" == "true" \|\| "\$PRE_RECOVERY_STATE" == "DRIFT"[\s\S]*wrong-order, malformed, nonempty-prefix, reserved-prefix-colliding/,
+    'wrong-order, nonempty, reserved-prefix, and malformed states must fail before backup');
+  assert.match(REMOTE,
+    /"\$PRE_RECOVERY_STATE" == "S1" \|\| "\$PRE_RECOVERY_STATE" == "S2"[\s\S]*"\$PRE_PARTIAL_CREATE_OK" == "true" && "\$PRE_ROWS" == "0"[\s\S]*find_verified_script_community_foundation_intent/,
+    'only exact empty S1/S2 plus the original verified intent may resume');
+  assert.match(REMOTE, /SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY="true"/,
+    'S1/S2 recovery must set its dedicated original-backup reuse marker');
+  assert.match(REMOTE,
+    /\$\{SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false\}" == "true"[\s\S]*BACKUP_FILE="\$MP_BACKUP_ROOT\/\$RECOVERY_BACKUP_BASE"/,
+    'the community recovery marker must reuse the original verified backup');
+  assert.match(REMOTE,
+    /\$\{SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY:-false\}" != "true"[\s\S]*INTENT_FILE="\$MP_BACKUP_ROOT\/milepost-migration-intent-/,
+    'S1/S2 recovery must suppress creation of a replacement intent');
+  assert.match(REMOTE,
+    /"\$PRE_RECOVERY_STATE" == "S3"[\s\S]*"\$PRE_ROWS" == "0"[\s\S]*find_verified_script_community_foundation_intent/,
+    'receipt-gap recovery must require exact empty S3 plus the original verified intent');
+  assert.match(REMOTE, /populated script-community S3 exists without a matching receipt/,
+    'populated S3 without its strict receipt must fail closed');
+  assert.match(REMOTE,
+    /MIGRATION APPLIED: immutable script-community publication\/withdrawal evidence[\s\S]*no backfill, executable script, approval, schedule, automation, job, dispatch, or activation created/,
+    'fresh/resumed apply must explicitly close the empty and inert postcondition');
+});
+
 test('Self-Healing v2 protected recovery is policies-first, empty-before-receipt, and receipt-aware', () => {
   assert.match(REMOTE, /elif \[\[ "\$MIG_ID" == "\$MPM_ID_SELF_HEALING_V2" \]\]; then/,
     'Self-Healing v2 needs an explicit pre-state branch');
-  assert.match(REMOTE, /SELF_HEALING_V2_RECEIPT="\$\(find_matching_onboarding_receipt\)"/,
+  assert.match(REMOTE, /SELF_HEALING_V2_RECEIPT="\$\(find_strong_migration_receipt "\$MIG_ID"\)"/,
     'populated retries must require the strict identity-bound receipt verifier');
   assert.match(REMOTE, /"\$PRE_DRIFT" == "true"[\s\S]*pinned resumable empty policies-first prefix/,
     'malformed and outcomes-first states must fail before backup or apply');
@@ -1512,8 +1790,8 @@ test('Self-Healing v2 protected recovery is policies-first, empty-before-receipt
     'fresh/resumed apply must explicitly close the two-table empty postcondition');
 });
 
-test('the catalog is a fixed nineteen-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY nineteen migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the catalog is a fixed twenty-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY twenty migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
@@ -1526,7 +1804,8 @@ test('the catalog is a fixed nineteen-id selection with no arbitrary path/SQL/co
   // inert exact-device LLDP topology snapshot family, the sixteenth is bounded per-interface
   // metric history and rollups, the seventeenth is the default-off typed network-rule family, and the
   // eighteenth is the inert two-table Self-Healing v2 policy/outcome verification family, and the
-  // nineteenth is additive script-catalog provenance for tenant-owned copy-on-import identity). The guard
+  // nineteenth is additive script-catalog provenance for tenant-owned copy-on-import identity, and the
+  // twentieth is the dark script-community publication/withdrawal/private-copy foundation). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
   const knownBlock = (LIBM.match(/mpm_is_known_id\(\)\s*\{([\s\S]*?)\n\}/) || [])[1] || '';
   const knownIds = knownBlock.match(/\$MPM_ID_[A-Z0-9_]+/g) || [];
@@ -1537,7 +1816,8 @@ test('the catalog is a fixed nineteen-id selection with no arbitrary path/SQL/co
     '$MPM_ID_PHASE7_3_SNMP_CLIENT', '$MPM_ID_PHASE7_3_SNMP_HEALTH', '$MPM_ID_PHASE7_3_SNMP_ALERTS',
     '$MPM_ID_PHASE7_3_SNMP_INTERFACES', '$MPM_ID_PHASE7_3_SNMP_LLDP', '$MPM_ID_PHASE7_3_SNMP_IFH',
     '$MPM_ID_PHASE7_3_SNMP_NRULES', '$MPM_ID_SELF_HEALING_V2', '$MPM_ID_SCRIPT_CATALOG_PROVENANCE',
-  ], 'mpm_is_known_id must accept exactly the nineteen pinned identifiers (and nothing else)');
+    '$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION',
+  ], 'mpm_is_known_id must accept exactly the twenty pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
@@ -1557,16 +1837,17 @@ test('the catalog is a fixed nineteen-id selection with no arbitrary path/SQL/co
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_NRULES="phase7_3_snmp_network_rules"'), 'the SNMP network-rule migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_SELF_HEALING_V2="self_healing_v2"'), 'the Self-Healing v2 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_SCRIPT_CATALOG_PROVENANCE="script_catalog_provenance"'), 'the script-catalog provenance migration id must be pinned');
-  // Exactly nineteen catalog ids exist; growth requires this guard to change intentionally.
+  assert.ok(LIBM.includes('MPM_ID_SCRIPT_COMMUNITY_FOUNDATION="script_community_foundation"'), 'the script-community foundation migration id must be pinned');
+  // Exactly twenty catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_SCRIPT_CATALOG_PROVENANCE="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_TENANT_PROVISION="'],
-    'the catalog must contain EXACTLY the nineteen pinned migration ids');
+    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_SCRIPT_CATALOG_PROVENANCE="', 'MPM_ID_SCRIPT_COMMUNITY_FOUNDATION="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_TENANT_PROVISION="'],
+    'the catalog must contain EXACTLY the twenty pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 19, 'mpm_field must branch explicitly on all nineteen ids');
+  assert.equal([...new Set(fieldIds)].length, 20, 'mpm_field must branch explicitly on all twenty ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
@@ -1640,23 +1921,33 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM,
     /SYNCED MILEPOST SCRIPT CATALOG PROVENANCE TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'script-catalog provenance must require a target-SHA-bound server-tool sync attestation');
+  assert.match(CONFIRM, /APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION/,
+    'script-community foundation must require its distinct phrase');
+  assert.match(CONFIRM, /script_community_foundation\)/,
+    'the gate must branch on the script-community foundation selection');
+  assert.match(CONFIRM,
+    /SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'script-community foundation must require a target-SHA-bound server-tool sync attestation');
   assert.match(CONFIRM, /self_healing_v2_marker="portal\/db\/migrations\/2026-08-21_self_healing_v2\.sql"/,
     'the mandatory first-release gate must pin the Self-Healing v2 migration marker');
-  assert.match(CONFIRM,
-    /\$\{MP_MIGRATION_TARGET_SHA\}:\$self_healing_v2_marker[\s\S]*! git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$self_healing_v2_marker"/,
-    'the first-release gate must compare the target marker against the accepted production marker');
-  assert.match(CONFIRM,
-    /\[\[ "\$selection" == "self_healing_v2" \]\][\s\S]{0,220}must be applied before the first portal release/,
-    'a first target with Self-Healing v2 must refuse none or any different migration');
   assert.match(CONFIRM,
     /script_catalog_provenance_marker="portal\/db\/migrations\/2026-08-21_script_catalog_provenance\.sql"/,
     'the mandatory first-release gate must pin the script-catalog provenance marker');
   assert.match(CONFIRM,
-    /\$\{MP_MIGRATION_TARGET_SHA\}:\$script_catalog_provenance_marker[\s\S]*! git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$script_catalog_provenance_marker"/,
-    'the provenance first-release gate must compare target against the accepted production marker');
+    /script_community_foundation_marker="portal\/db\/migrations\/2026-08-21_script_community_foundation\.sql"/,
+    'the mandatory first-release gate must pin the script-community foundation marker');
   assert.match(CONFIRM,
-    /\[\[ "\$selection" == "script_catalog_provenance" \]\][\s\S]{0,220}must be applied before the first portal release/,
-    'a first target with provenance must refuse none or any different migration');
+    /"self_healing_v2:\$self_healing_v2_marker"[\s\S]*"script_catalog_provenance:\$script_catalog_provenance_marker"[\s\S]*"script_community_foundation:\$script_community_foundation_marker"/,
+    'the first-release gate must enumerate the ordered feature chain without skipping a predecessor');
+  assert.match(CONFIRM,
+    /\$\{MP_MIGRATION_TARGET_SHA\}:\$chain_marker[\s\S]*! git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$chain_marker"[\s\S]*pending_chain\+=\("\$chain_selection"\)/,
+    'each ordered marker must be pending only when target has it and the accepted production commit does not');
+  assert.match(CONFIRM,
+    /selected_pending=0[\s\S]*for pending_selection in "\$\{pending_chain\[@\]\}"[\s\S]*selected_pending == 1/,
+    'database-only migrate mode must select exactly one member of the pending chain');
+  assert.match(CONFIRM,
+    /pending_tail_index=\$\(\( \$\{#pending_chain\[@\]\} - 1 \)\)[\s\S]*required_release_selection="\$\{pending_chain\[\$pending_tail_index\]\}"[\s\S]*latest newly introduced Self-Healing\/script-library chain member/,
+    'release-capable modes must prove the latest pending chain tail before streaming portal bytes');
   // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
   assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
   assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');
@@ -1672,6 +1963,8 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE6_1C JOBS ENUM MIGRATION'), 'the deploy gate must not accept the 6.1c jobs-enum migration phrase');
   assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE7 T2 TENANCY MIGRATION'), 'the deploy gate must not accept the T-2 migration phrase');
   assert.ok(!deployConfirm.includes('APPLY MILEPOST PHASE7 T6 TENANT SETTINGS MIGRATION'), 'the deploy gate must not accept the T-6 migration phrase');
+  assert.ok(!deployConfirm.includes('APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION'),
+    'the portal deploy gate must not accept the script-community migration phrase');
 });
 
 test('the receiver allow-lists the deploy + migration commands and dispatches migration to remote_migrate.sh', () => {
