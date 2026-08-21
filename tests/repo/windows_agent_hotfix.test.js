@@ -83,6 +83,10 @@ test('CI contains executable cross-architecture upgrade and repair proof', () =>
   assert.match(integration,
     /\$occupiedPaths = @\([\s\S]*?Where-Object \{ Test-Path -LiteralPath \$_ \}[\s\S]*?\)\s*if \(\$existingProducts\.Count/,
     'the strict-mode preflight must preserve zero/one/many occupied paths as an array');
+  assert.match(integration, /\/l!ae /,
+    'rollback evidence needs only flushed action-start and error logging');
+  assert.doesNotMatch(integration, /\$arguments\s*=\s*[^\n]*\/l\*v/i,
+    'the upgrade proof must not request a verbose MSI log that can expose legacy enrollment data');
   assert.match(CI, /Invoke-CrossArchitectureUpgradeTest\.ps1/);
 });
 

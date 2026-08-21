@@ -243,6 +243,12 @@ credentials, change Avast, restart services, install software, or create an
 output file. Review the console report before sharing it through a support
 channel.
 
+Do not attach a raw verbose Windows Installer (`/L*V`) log from a legacy
+1.21.0 upgrade. Verbose property/action data can include enrollment material.
+Prefer the read-only report above. If Windows Installer action ordering is
+specifically required, request only flushed action-start and error logging
+(`/L!AE`) and still review/redact that log before sharing it.
+
 Optional bounded collection parameters:
 
 ```powershell

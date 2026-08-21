@@ -204,7 +204,11 @@ function Invoke-MsiInstallExpectingFailure {
         [Parameter(Mandatory)][string]$LogPath,
         [string[]]$SensitiveValues = @()
     )
-    $arguments = '/i "' + $Path + '" /qn /norestart /l*v "' + $LogPath + '"'
+    # Action-start + error logging is sufficient to prove ordering and the expected
+    # 1603 without asking Windows Installer to emit verbose property/action data.
+    # Legacy 1.21.0 registry values can contain enrollment material, so /l*v is
+    # deliberately forbidden for this diagnostic proof.
+    $arguments = '/i "' + $Path + '" /qn /norestart /l!ae "' + $LogPath + '"'
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
     if ($process.ExitCode -ne 1603) {
