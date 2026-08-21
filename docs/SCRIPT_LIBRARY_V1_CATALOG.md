@@ -139,13 +139,14 @@ An imported script is inert library content:
   backfill, audits the production-shaped base, applies/idempotently rechecks the exact schema, refuses
   a concurrent advisory lock holder, and fails closed on protected-object drift.
 
-## Future (not in this slice)
+## Community sharing track
 
-The fields in this foundation identify imports from the **built-in, code-reviewed catalog only**.
-Immutable community publication snapshots, source-tenant attribution, withdrawal, moderation, and a
-Mine / Community / Built-in UI remain future slices. There is currently no way for one tenant to publish
-a script for another tenant to browse or import. Future sharing must continue to copy into a private
-tenant-owned row; ordinary script/execution queries must never be widened to read another tenant's
-mutable source row. Category columns and script parameters are also future work. The AI Scripting
-Assistant continues to save its own scripts through its existing reviewed path; the built-in catalog
-remains separate, human-authored content.
+These fields still identify imports from the **built-in, code-reviewed catalog**. The separate dark
+community foundation now defines immutable publication snapshots, source-tenant attribution, withdrawal,
+and the additional provenance required on a future community copy; see
+[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md). That migration is source-only and
+unapplied, and there is still no page or route for one tenant to publish, browse, withdraw, or import a
+community script. The later tenant-facing flow must copy into a private tenant-owned row; ordinary
+script/execution queries must never be widened to read another tenant's mutable source row. Category
+columns, moderation, and script parameters remain future work. The AI Scripting Assistant continues to
+save through its existing reviewed path; the built-in catalog remains separate human-authored content.

@@ -121,11 +121,48 @@ function automation_approval_script_fingerprint(array $s): string
     // Preserve every historical fingerprint byte-for-byte while provenance is absent. Once an explicit
     // catalog import/adoption stamps provenance, bind the stable source identity and revision. A partial,
     // malformed, or global provenance claim fails closed; the operational import timestamp is validated but
-    // deliberately not fingerprinted.
+    // deliberately not fingerprinted. Community copies use a separate contract and bind both sides of the
+    // publication relationship so neither a different importer nor a different publisher/publication can
+    // inherit an approval.
     $catalogKey = $s['catalog_key'] ?? null;
     $catalogRevision = $s['catalog_revision'] ?? null;
     $catalogImportedAt = $s['catalog_imported_at'] ?? null;
+    $communityPublicationId = $s['community_publication_id'] ?? null;
+    $communityPublisherTenantId = $s['community_publisher_tenant_id'] ?? null;
     $hasAny = $catalogKey !== null || $catalogRevision !== null || $catalogImportedAt !== null;
+    $hasAnyCommunity = $communityPublicationId !== null || $communityPublisherTenantId !== null;
+
+    if ($hasAnyCommunity) {
+        $positiveDecimal = static function ($value, string $maximum): ?string {
+            if (!is_int($value) && !is_string($value)) return null;
+            if (is_int($value) && $value <= 0) return null;
+            $raw = is_int($value) ? (string)$value : $value;
+            if (preg_match('/^[1-9][0-9]*$/D', $raw) !== 1) return null;
+            if (strlen($raw) > strlen($maximum)
+                || (strlen($raw) === strlen($maximum) && strcmp($raw, $maximum) > 0)) return null;
+            return $raw;
+        };
+        $tenantId = $positiveDecimal($s['tenant_id'] ?? null, '4294967295');
+        $publisherTenantId = $positiveDecimal($communityPublisherTenantId, '4294967295');
+        $publicationId = $positiveDecimal($communityPublicationId, '18446744073709551615');
+        if ($tenantId === null || $publisherTenantId === null || $publicationId === null
+            || $tenantId === $publisherTenantId
+            || !is_string($catalogKey)
+            || preg_match('/^community_[0-9a-f]{32}$/D', $catalogKey) !== 1
+            || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1
+            || !function_exists('mp_catalog_imported_at_valid')
+            || !mp_catalog_imported_at_valid($catalogImportedAt)) return '';
+        $pairs[] = ['community_contract', 'v1'];
+        $pairs[] = ['tenant_id', $tenantId];
+        $pairs[] = ['community_publisher_tenant_id', $publisherTenantId];
+        $pairs[] = ['community_publication_id', $publicationId];
+        $pairs[] = ['catalog_key', $catalogKey];
+        $pairs[] = ['catalog_revision', $catalogRevision];
+        return mp_approval_canon($pairs);
+    }
+
+    // The community_ namespace can only be claimed by the complete community contract above.
+    if (is_string($catalogKey) && strncmp($catalogKey, 'community_', 10) === 0) return '';
     if ($hasAny) {
         if (!is_string($catalogKey) || preg_match('/^[a-z0-9_]{3,64}$/D', $catalogKey) !== 1
             || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1

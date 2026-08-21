@@ -60,6 +60,13 @@ $script = [
 ];
 $profile = mp_catalog_self_heal_profile_for_script($script);
 sht('exact imported script resolves one approved self-heal profile', is_array($profile));
+sht('NULL community columns preserve built-in self-heal eligibility and fingerprint bytes',
+    is_array(mp_catalog_self_heal_profile_for_script(array_merge($script, [
+        'community_publication_id' => null, 'community_publisher_tenant_id' => null,
+    ])))
+    && automation_approval_script_fingerprint(array_merge($script, [
+        'community_publication_id' => null, 'community_publisher_tenant_id' => null,
+    ])) === automation_approval_script_fingerprint($script));
 sht('global or unprovenanced scripts cannot resolve a self-heal profile',
     mp_catalog_self_heal_profile_for_script(array_merge($script, ['tenant_id' => null])) === null
     && mp_catalog_self_heal_profile_for_script(array_diff_key($script,
@@ -72,6 +79,17 @@ sht('local body, name, and description edits cannot resolve a self-heal profile'
     mp_catalog_self_heal_profile_for_script(array_merge($script, ['body' => $script['body'] . "\n# drift"])) === null
     && mp_catalog_self_heal_profile_for_script(array_merge($script, ['name' => 'Local rename'])) === null
     && mp_catalog_self_heal_profile_for_script(array_merge($script, ['description' => 'Local edit'])) === null);
+sht('community provenance cannot acquire a built-in self-heal profile even with exact built-in bytes',
+    mp_catalog_self_heal_profile_for_script(array_merge($script, [
+        'community_publication_id' => 51, 'community_publisher_tenant_id' => 9,
+    ])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($script, [
+        'community_publication_id' => 51,
+    ])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($script, [
+        'catalog_key' => 'community_' . str_repeat('a', 32),
+        'community_publication_id' => 51, 'community_publisher_tenant_id' => 9,
+    ])) === null);
 $bound = self_healing_v2_profile_bind(41, $profile ?? [], 'svc_running:Spooler');
 sht('approved profile binds its exact alert identity', !empty($bound['ok']));
 $automation = [
