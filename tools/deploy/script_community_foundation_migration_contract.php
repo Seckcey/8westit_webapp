@@ -290,6 +290,7 @@ final class ScfmExpressionParser
         $aliases = [
             'character_length' => 'char_length',
             'char_length' => 'char_length',
+            'length' => 'octet_length',
             'octet_length' => 'octet_length',
             'left' => 'left',
             'substring' => 'substring',

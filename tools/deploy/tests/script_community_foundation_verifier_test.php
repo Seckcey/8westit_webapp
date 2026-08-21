@@ -575,5 +575,18 @@ $test('CHECK canonicalizer accepts MySQL backticks charset introducers functions
     scfm_normalize_expression($mysqlRenderedKey)
 );
 
+$mysqlRenderedSnapshot = "((char_length(`name`) between 1 and 160)"
+    . " and (char_length(`platform`) between 1 and 40)"
+    . " and (`platform` = `language`)"
+    . " and (length(`body`) between 1 and 262144)"
+    . " and (((`risk_level` = _utf8mb4'low') and (`review_required` = 0))"
+    . " or ((`risk_level` in (_utf8mb4'medium',_utf8mb4'high'))"
+    . " and (`review_required` = 1))))";
+$test('CHECK canonicalizer accepts MySQL byte-length rendering for the publication snapshot',
+    scfm_normalize_expression($mysqlRenderedSnapshot)
+        === $publications['checks']['ck_scriptcommunitypub_snapshot'],
+    scfm_normalize_expression($mysqlRenderedSnapshot)
+);
+
 echo "ALL $pass CHECKS PASSED; FAIL=$fail\n";
 exit($fail === 0 ? 0 : 1);
