@@ -1,4 +1,4 @@
-# Script Library v1.2 — Built-in Script Catalog (code-defined, import-on-demand)
+# Script Library v1.3 — Built-in Script Catalog (code-defined, copy-on-import)
 
 **Status: implemented in code. Importing adds inert library rows only; it activates nothing.**
 The catalog/import portion adds **no migration** (the existing `scripts` table is reused as-is), flips
@@ -71,6 +71,10 @@ Import (CSRF-protected POST, admin-only, PRG) creates or updates rows in the **`
 - **Create**: a plain human-authored library row — `generated_by_ai=0`, `ai_review_status='none'`,
   `review_required=1` for medium/high risk (the standing review policy), `created_by` = the importing
   admin.
+- **Exclude shared DB rows from adoption targets**: a product-shipped row with `tenant_id = NULL` is
+  never updated or copied by id. Canonical bytes come from the reviewed code catalog, and import
+  creates a separate row stamped with the importing tenant. If a shared row and a tenant-owned copy
+  have the same name, only the tenant-owned copy can be updated.
 - **Update** (an entry previously imported whose catalog version has since changed, or whose library
   copy was hand-edited): overwrites body/description/language/risk with the catalog version, bumps
   `version`, and re-asserts human provenance. The page labels these **"differs (import overwrites)"**
@@ -78,6 +82,10 @@ Import (CSRF-protected POST, admin-only, PRG) creates or updates rows in the **`
 - **Refuse**: an entry whose name collides with an **AI-generated** library script is skipped — a
   catalog import must never silently replace an AI script or mask its review status. Rename one first.
 - **Idempotent**: re-importing an up-to-date entry writes nothing.
+- **Atomic and truthful**: a selected batch commits as one transaction. Every create/update must
+  affect exactly one tenant-owned row at the version the operator reviewed; a stale, concurrently
+  edited, or wrong-tenant target rolls the entire batch back and is reported as a failure instead of
+  a false "updated" count.
 
 **Import activates nothing.** The import path writes to no other table — never `script_schedules`,
 `automations`, or `jobs` — touches no `is_enabled` anywhere, and calls no dispatch/toggle/enable
@@ -97,7 +105,8 @@ An imported script is inert library content:
   keys; strict five-profile schema, exact trigger identities, canonical-row fail-closed lookup, and
   staging/reparse/InstallerCache protections; plus prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
-  (create/update/idempotence, provenance, AI-conflict refusal, full-catalog end-to-end). Skips the DB section only when
+  (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict
+  refusal, full-catalog end-to-end). Skips the DB section only when
   `pdo_sqlite` is missing locally; **CI enforces it runs**.
 - `tests/repo/script_catalog.test.js` — repo guard: runs the PHP test in CI, pins the import-only SQL
   surface, the lib's purity (one parameterized-PDO function, no `db()`), the page's admin-first /
@@ -105,6 +114,9 @@ An imported script is inert library content:
 
 ## Future (not in this slice)
 
-Per-tenant catalogs, category columns, script parameters, and catalog versioning beyond the material
-fingerprint are all future work. The AI Scripting Assistant continues to save its own scripts through
-its existing reviewed path; the catalog is deliberately separate, human-authored content.
+Persisted stable catalog identity/revision, immutable community publication snapshots, source-tenant
+attribution, withdrawal, and a Mine / Community / Built-in UI are future slices. Imports will continue
+to copy into private tenant-owned rows; ordinary script/execution queries must never be widened to read
+another tenant's source row. Category columns and script parameters are also future work. The AI
+Scripting Assistant continues to save its own scripts through its existing reviewed path; the catalog
+is deliberately separate, human-authored content.

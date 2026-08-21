@@ -1,6 +1,6 @@
 <?php
 /**
- * Milepost — Script Library v1.1: Built-in Script Catalog (ADMIN-ONLY import surface).
+ * Milepost — Script Library v1.3: Built-in Script Catalog (ADMIN-ONLY copy-on-import surface).
  *
  * Shows the code-defined catalog of common operational scripts (portal/lib/script_catalog.php) grouped by
  * category, with each entry's FULL body visible for review before import, and lets an administrator import
@@ -32,13 +32,14 @@ $problems = mp_catalog_validate($catalog);
 
 /** name => existing library row (only the fields the status/plan logic needs). */
 $loadExistingByName = static function (): array {
-    $by = [];
     try {
-        foreach (tenant_query(db(), 'SELECT id, name, language, body, generated_by_ai FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [tenant_require()]) as $r) {
-            $by[(string)$r['name']] = $r;
-        }
+        $tenantId = tenant_require();
+        $rows = tenant_query(db(), 'SELECT id, tenant_id, name, language, body, generated_by_ai, version FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [$tenantId]);
+        return mp_catalog_owned_rows_by_name($rows, $tenantId);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
     } catch (Throwable $e) { /* tolerate a pre-migration DB: everything shows as not imported */ }
-    return $by;
+    return [];
 };
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {

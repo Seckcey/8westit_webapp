@@ -1,6 +1,6 @@
 <?php
 /**
- * Milepost — Script Library v1.2: the BUILT-IN SCRIPT CATALOG (code-defined, import-on-demand).
+ * Milepost — Script Library v1.3: the BUILT-IN SCRIPT CATALOG (code-defined, copy-on-import).
  *
  * A curated, versioned catalog of common operational scripts, defined HERE in code (the repository is
  * the source of truth — the future shared/multitenant "global library"), and imported into the database
@@ -1352,8 +1352,35 @@ function mp_catalog_entry_status(array $entry, ?array $row): string
 }
 
 /**
+ * PURE target index for copy-on-import.
+ *
+ * Catalog/library reads deliberately include product-shipped rows (`tenant_id IS NULL`) as well as
+ * the current tenant's private rows. Canonical import bytes come from the reviewed code catalog; a
+ * shared database row is never an update target. This helper therefore returns only rows owned by
+ * $tenantId, keyed by name. Foreign rows are ignored defensively even though the production query
+ * never requests them.
+ *
+ * @param iterable<array<string,mixed>> $rows
+ * @return array<string,array<string,mixed>>
+ */
+function mp_catalog_owned_rows_by_name(iterable $rows, int $tenantId): array
+{
+    if ($tenantId <= 0) return [];
+    $owned = [];
+    foreach ($rows as $row) {
+        if (!is_array($row) || !array_key_exists('tenant_id', $row) || $row['tenant_id'] === null
+            || (int)$row['tenant_id'] !== $tenantId) continue;
+        $name = (string)($row['name'] ?? '');
+        if ($name === '') continue;
+        $owned[$name] = $row;
+    }
+    return $owned;
+}
+
+/**
  * PURE import plan for the selected keys. $existingByName: name => row (needs id, name, language, body,
- * generated_by_ai). Returns ['create'=>[entries], 'update'=>[[entry,row_id]], 'skip'=>[[key,reason]]] —
+ * generated_by_ai, version). Returns
+ * ['create'=>[entries], 'update'=>[[entry,row_id,expected_version]], 'skip'=>[[key,reason]]] —
  * unknown keys and AI-name conflicts are skipped with a reason, up-to-date entries skip as 'up_to_date'.
  */
 function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $existingByName): array
@@ -1367,7 +1394,7 @@ function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $exis
         $row = $existingByName[(string)$e['name']] ?? null;
         switch (mp_catalog_entry_status($e, $row)) {
             case 'not_imported': $plan['create'][] = $e; break;
-            case 'differs':      $plan['update'][] = [$e, (int)$row['id']]; break;
+            case 'differs':      $plan['update'][] = [$e, (int)$row['id'], (int)($row['version'] ?? 0)]; break;
             case 'up_to_date':   $plan['skip'][]   = [$k, 'up_to_date']; break;
             case 'conflict_ai':  $plan['skip'][]   = [$k, 'conflict_ai']; break;
         }
@@ -1398,27 +1425,41 @@ function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $exis
 function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): array
 {
     $created = 0; $updated = 0;
+    $ownsTransaction = false;
     try {
+        if ($pdo->inTransaction()) {
+            throw new RuntimeException('catalog import requires its own transaction');
+        }
+        if (!$pdo->beginTransaction()) throw new RuntimeException('catalog import transaction did not start');
+        $ownsTransaction = true;
         $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?)");
-        $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=? AND tenant_id=?");
+        $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=? AND tenant_id=? AND version=?");
         foreach ($plan['create'] ?? [] as $e) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
             $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, $uid]);
+            if ($ins->rowCount() !== 1) throw new RuntimeException('catalog import create did not affect one row');
             $created++;
         }
-        foreach ($plan['update'] ?? [] as [$e, $rowId]) {
+        foreach ($plan['update'] ?? [] as [$e, $rowId, $expectedVersion]) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $upd->execute([$e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, (int)$rowId, $tenantId]);
+            $upd->execute([$e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, (int)$rowId, $tenantId, (int)$expectedVersion]);
+            if ($upd->rowCount() !== 1) throw new RuntimeException('catalog import update did not affect one owned row');
             $updated++;
         }
+        if (!$pdo->commit()) throw new RuntimeException('catalog import transaction did not commit');
+        $ownsTransaction = false;
         return ['ok' => true, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => null];
     } catch (TenantScopeMissing|TenantNotScoped $e) {
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // NEVER swallowed. A tenancy refusal is not an import failure: reported as "Import failed."
         // it tells the operator the DATABASE rejected the write, when nothing was ever asked of the
         // database — and the honest 42S22 branch below would then point them at a production
         // migration they do not need. Let it escape: fail closed, loudly, where it can be seen.
         throw $e;
     } catch (Throwable $e) {
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        // The batch is atomic, so rolled-back intent is never reported as a persisted create/update.
+        $created = 0; $updated = 0;
         // Server-side detail goes to the private PHP log ONLY (bounded; never surfaced to the UI).
         $code = $e instanceof PDOException ? (string)$e->getCode() : '';
         error_log('[milepost] script catalog import failed (SQLSTATE ' . $code . '): '
