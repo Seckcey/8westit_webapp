@@ -20,6 +20,14 @@
  * Nothing here writes to a domain table. The single INSERT is the replay nonce, which is shared with
  * every other service channel so there is one nonce store rather than two that can disagree.
  *
+ * ## It depends on the tenancy seam without including it
+ *
+ * `tenant_prepare()` lives in `lib/tenancy.php`, which the endpoint requires and this file does not —
+ * the same arrangement `lib/inventory.php` already uses. Keeping the `require` out of here is what
+ * lets the test suite exercise every projection and every refusal against an in-memory SQLite
+ * fixture, with no `config.php`, no MySQL and no bootstrap. The test supplies a minimal seam of its
+ * own, exactly as `inventory_test.php` does.
+ *
  * ## The tenant comes from the credential
  *
  * `logbook_export.tenant_id` decides what is visible, and a `tenant_id` in a request body is a hard
@@ -206,28 +214,55 @@ function mp_logbook_export_fetch(PDO $pdo, int $tenantId, array $request): array
     $limit = (int) ($request['limit'] ?? 200);
     if ($limit < 1 || $limit > MP_LOGBOOK_EXPORT_MAX_LIMIT) throw new LogbookExportInvalid('invalid request');
 
-    $sql = match ($kind) {
-        'clients' => 'SELECT c.id, c.name, c.created_at,
-                (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id AND a.is_archived = 0) AS agent_count
-             FROM clients c
-             WHERE c.tenant_id = :tenant AND c.id > :cursor
-             ORDER BY c.id LIMIT :limit',
-        'agents' => 'SELECT a.id, a.agent_uid, a.client_id, a.site, a.hostname, a.display_name,
-                a.os_name, a.os_version, a.agent_version, a.local_ip, a.public_ip, a.last_seen_at,
-                a.is_archived, i.data_json, i.updated_at AS inventory_updated_at
-             FROM agents a
-             LEFT JOIN inventory i ON i.agent_id = a.id
-             WHERE a.tenant_id = :tenant AND a.id > :cursor
-             ORDER BY a.id LIMIT :limit',
-        'lan_nodes' => 'SELECT n.id, n.client_id, n.ip, n.mac, n.hostname, n.os_guess, n.open_ports,
-                n.is_online, n.is_gateway, n.matched_agent_id, n.first_seen_at, n.last_seen_at
-             FROM lan_nodes n
-             JOIN clients c ON c.id = n.client_id AND c.tenant_id = :tenant
-             WHERE n.id > :cursor
-             ORDER BY n.id LIMIT :limit',
+    // Two things about the shape of what follows, both required rather than stylistic.
+    //
+    // **The SQL is written INTO each call** rather than selected into a variable and prepared once.
+    // `tests/repo/tenancy_predicates.test.js` reads these call sites statically to prove every query
+    // carries its tenant predicate, and it cannot read a variable. A raw driver call with variable
+    // SQL is invisible to every static guard — which is how `alerts_list()` came to join a scoped
+    // table unnoticed. Three literals cost some repetition and buy a predicate a reviewer and a
+    // machine can both see.
+    //
+    // **Anything reaching `clients` goes through the tenancy seam.** `tenant_prepare()` refuses a
+    // statement whose scoped tables carry no tenant predicate, before the driver is touched, and it
+    // takes the tenant explicitly — which is exactly right here, because ours comes from the
+    // credential and never from an ambient session.
+    //
+    // The agents query does NOT go through the seam, and that is not an omission: `agents`,
+    // `inventory` and `lan_nodes` are not on `tenant_scoped_tables()` (they inherit their owner),
+    // so the seam would refuse the statement for touching nothing it scopes. It still carries
+    // `a.tenant_id = :tenant`, because the column exists and filtering on it is the correct read.
+    $statement = match ($kind) {
+        'clients' => tenant_prepare(
+            $pdo,
+            'SELECT c.id, c.name, c.created_at,
+                    (SELECT COUNT(*) FROM agents a WHERE a.client_id = c.id AND a.is_archived = 0) AS agent_count
+               FROM clients c
+              WHERE c.tenant_id = :tenant AND c.id > :cursor
+              ORDER BY c.id LIMIT :limit',
+            $tenantId
+        ),
+        'agents' => $pdo->prepare(
+            'SELECT a.id, a.agent_uid, a.client_id, a.site, a.hostname, a.display_name,
+                    a.os_name, a.os_version, a.agent_version, a.local_ip, a.public_ip, a.last_seen_at,
+                    a.is_archived, i.data_json, i.updated_at AS inventory_updated_at
+               FROM agents a
+               LEFT JOIN inventory i ON i.agent_id = a.id
+              WHERE a.tenant_id = :tenant AND a.id > :cursor
+              ORDER BY a.id LIMIT :limit'
+        ),
+        'lan_nodes' => tenant_prepare(
+            $pdo,
+            'SELECT n.id, n.client_id, n.ip, n.mac, n.hostname, n.os_guess, n.open_ports,
+                    n.is_online, n.is_gateway, n.matched_agent_id, n.first_seen_at, n.last_seen_at
+               FROM lan_nodes n
+               JOIN clients c ON c.id = n.client_id AND c.tenant_id = :tenant
+              WHERE n.id > :cursor
+              ORDER BY n.id LIMIT :limit',
+            $tenantId
+        ),
     };
 
-    $statement = $pdo->prepare($sql);
     if (!$statement instanceof PDOStatement) throw new LogbookExportUnavailable('query failed');
     $statement->bindValue(':tenant', $tenantId, PDO::PARAM_INT);
     $statement->bindValue(':cursor', $cursor, PDO::PARAM_INT);
