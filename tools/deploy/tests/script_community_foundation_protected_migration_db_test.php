@@ -365,8 +365,8 @@ try {
     $pdo = scfmp_reset_fixture(
         $admin, $quotedSchema, $serverDsn, $schema, $user, $dbSecret, $options, $catalogStatements
     );
+    $pdo->exec('ALTER TABLE scripts DROP FOREIGN KEY fk_scripts_user');
     $pdo->exec('ALTER TABLE scripts
-        DROP FOREIGN KEY fk_scripts_user,
         ADD CONSTRAINT fk_scripts_user FOREIGN KEY (created_by)
             REFERENCES users(id) ON DELETE CASCADE ON UPDATE NO ACTION');
     $userForeignKeyDrift = scfm_migration_snapshot($pdo, $schema);
@@ -394,8 +394,8 @@ try {
         id INT UNSIGNED NOT NULL,
         PRIMARY KEY (id)
     ) ENGINE=InnoDB");
+    $pdo->exec('ALTER TABLE scripts DROP FOREIGN KEY fk_scripts_user');
     $pdo->exec("ALTER TABLE scripts
-        DROP FOREIGN KEY fk_scripts_user,
         ADD CONSTRAINT fk_scripts_user FOREIGN KEY (created_by)
             REFERENCES $quotedCaseVariant.users(id) ON DELETE SET NULL ON UPDATE NO ACTION");
     $caseVariantForeignKeyDrift = scfm_migration_snapshot($pdo, $schema);
