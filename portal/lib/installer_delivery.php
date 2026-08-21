@@ -618,22 +618,145 @@ function id_portal_url_is_cmd_safe(string $url): bool
 const ID_CMD_CHUNK = 4000;
 
 /**
+ * PowerShell 5.1 source executed only by the trusted elevated PowerShell process.
+ *
+ * The unelevated trusted PowerShell caller replaces the fixed placeholders with the base64 path,
+ * SHA-256 of one locked snapshot of the complete downloaded CMD, and the renderer-pinned SHA-256 of
+ * its exact inert payload suffix. The elevated process then opens that path once with sharing that
+ * denies write/delete, verifies both bindings, and parses the portal, ticket, and bootstrap from those
+ * exact in-memory payload bytes. It never asks elevated cmd.exe to reopen or execute the user-writable
+ * batch file.
+ */
+function id_elevated_handoff_source(): string
+{
+    return <<<'MP_ELEVATED_POWERSHELL'
+$ErrorActionPreference='Stop'
+$self=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__MP_SELF_B64__'))
+$expectFile='__MP_EXPECT_FILE_SHA__'
+$expectPayload='__MP_EXPECT_PAYLOAD_SHA__'
+try {
+    if ([string]::IsNullOrWhiteSpace($self) -or
+        $expectFile -notmatch '^[0-9a-f]{64}$' -or
+        $expectPayload -notmatch '^[0-9a-f]{64}$') {
+        throw 'invalid handoff binding'
+    }
+    $stream=[IO.File]::Open($self,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        if ($stream.Length -lt 1 -or $stream.Length -gt 1048576) { throw 'invalid handoff size' }
+        $bytes=New-Object byte[] ([int]$stream.Length)
+        $offset=0
+        while ($offset -lt $bytes.Length) {
+            $read=$stream.Read($bytes,$offset,$bytes.Length-$offset)
+            if ($read -le 0) { throw 'short handoff read' }
+            $offset += $read
+        }
+    } finally {
+        $stream.Dispose()
+    }
+    $lineEnd=[Array]::IndexOf($bytes,[byte]10)
+    if ($lineEnd -lt 1 -or $bytes[$lineEnd-1] -ne 13 -or $lineEnd+1 -ge $bytes.Length) {
+        throw 'invalid handoff layout'
+    }
+    $payloadOffset=$lineEnd+1
+    $payloadLength=$bytes.Length-$payloadOffset
+    $hasher=[Security.Cryptography.SHA256]::Create()
+    try {
+        $actualFile=([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()
+    } finally {
+        $hasher.Dispose()
+    }
+    $hasher=[Security.Cryptography.SHA256]::Create()
+    try {
+        $actualPayload=([BitConverter]::ToString(
+            $hasher.ComputeHash($bytes,$payloadOffset,$payloadLength))).Replace('-','').ToLowerInvariant()
+    } finally {
+        $hasher.Dispose()
+    }
+    if (-not [string]::Equals($actualFile,$expectFile,[StringComparison]::Ordinal) -or
+        -not [string]::Equals($actualPayload,$expectPayload,[StringComparison]::Ordinal)) {
+        throw 'handoff digest mismatch'
+    }
+
+    $payloadText=[Text.Encoding]::UTF8.GetString($bytes,$payloadOffset,$payloadLength)
+    $lines=$payloadText -split '\r?\n'
+    $portalPrefix='::MP_PORTAL_B64:'
+    $ticketPrefix='::MP_TICKET_B64:'
+    $scriptPrefix='::MP_SCRIPT_B64:'
+    $portalRows=@($lines | Where-Object { $_.StartsWith($portalPrefix,[StringComparison]::Ordinal) })
+    $ticketRows=@($lines | Where-Object { $_.StartsWith($ticketPrefix,[StringComparison]::Ordinal) })
+    $scriptRows=@($lines | Where-Object { $_.StartsWith($scriptPrefix,[StringComparison]::Ordinal) })
+    if ($portalRows.Count -ne 1 -or $ticketRows.Count -ne 1 -or $scriptRows.Count -lt 1) {
+        throw 'invalid handoff records'
+    }
+    $portal64=$portalRows[0].Substring($portalPrefix.Length)
+    $ticket64=$ticketRows[0].Substring($ticketPrefix.Length)
+    if ($portal64 -notmatch '^[A-Za-z0-9+/]+={0,2}$' -or
+        $ticket64 -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
+        throw 'invalid handoff data'
+    }
+    $builder=New-Object Text.StringBuilder
+    foreach ($row in $scriptRows) {
+        $part=$row.Substring($scriptPrefix.Length)
+        if ($part.Length -lt 1 -or $part.Length -gt 4000 -or $part -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
+            throw 'invalid handoff script record'
+        }
+        [void]$builder.Append($part)
+    }
+    $portal=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($portal64))
+    $ticket=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ticket64))
+    $scriptText=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($builder.ToString()))
+    $block=[ScriptBlock]::Create($scriptText)
+    & $block -PortalBaseUrl $portal -Ticket $ticket
+    exit 0
+} catch {
+    Write-Host 'Milepost: the secure administrator handoff failed before installation.' -ForegroundColor Red
+    exit 1
+}
+MP_ELEVATED_POWERSHELL;
+}
+
+/**
+ * PowerShell 5.1 source executed by the trusted inbox PowerShell named on the CMD's already-parsed
+ * first line. The payload digest placeholder is replaced by PHP before download; unlike the complete
+ * file digest calculated later for cross-UAC coherence, this digest is a renderer-owned trust anchor.
+ */
+function id_outer_handoff_source(): string
+{
+    $source = <<<'MP_OUTER_POWERSHELL'
+$ErrorActionPreference='Stop';$rc=1;$cancelled=$false;$launcherFailed=$false;try{
+$self=$env:MP_SELF;$payloadExpect='__MP_RENDERED_PAYLOAD_SHA__';if([string]::IsNullOrWhiteSpace($self)-or $payloadExpect -notmatch '^[0-9a-f]{64}$'){throw 'binding'};
+$stream=[IO.File]::Open($self,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{if($stream.Length -lt 1 -or $stream.Length -gt 1048576){throw 'size'};$bytes=New-Object byte[] ([int]$stream.Length);$offset=0;while($offset -lt $bytes.Length){$read=$stream.Read($bytes,$offset,$bytes.Length-$offset);if($read -le 0){throw 'read'};$offset+=$read}}finally{$stream.Dispose()};
+$lineEnd=[Array]::IndexOf($bytes,[byte]10);if($lineEnd -lt 1 -or $bytes[$lineEnd-1] -ne 13 -or $lineEnd+1 -ge $bytes.Length){throw 'layout'};$payloadOffset=$lineEnd+1;$payloadLength=$bytes.Length-$payloadOffset;
+$hasher=[Security.Cryptography.SHA256]::Create();try{$fileExpect=([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()};$hasher=[Security.Cryptography.SHA256]::Create();try{$payloadActual=([BitConverter]::ToString($hasher.ComputeHash($bytes,$payloadOffset,$payloadLength))).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()};if(-not [string]::Equals($payloadActual,$payloadExpect,[StringComparison]::Ordinal)){throw 'payload'};
+$payloadText=[Text.Encoding]::UTF8.GetString($bytes,$payloadOffset,$payloadLength);$lines=$payloadText -split '\r?\n';$prefix='::MP_HANDOFF_B64:';$rows=@($lines|Where-Object{$_.StartsWith($prefix,[StringComparison]::Ordinal)});if($rows.Count -lt 1){throw 'records'};$builder=New-Object Text.StringBuilder;foreach($row in $rows){$part=$row.Substring($prefix.Length);if($part.Length -lt 1 -or $part.Length -gt 4000 -or $part -notmatch '^[A-Za-z0-9+/]+={0,2}$'){throw 'record'};[void]$builder.Append($part)};$template=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($builder.ToString()));
+$path64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($self));$child=$template.Replace('__MP_SELF_B64__',$path64).Replace('__MP_EXPECT_FILE_SHA__',$fileExpect).Replace('__MP_EXPECT_PAYLOAD_SHA__',$payloadExpect);if($child.Contains('__MP_')){throw 'placeholder'};$trustedPs=Join-Path $PSHOME 'powershell.exe';if(-not [IO.File]::Exists($trustedPs)){throw 'runtime'};$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child));$arguments='-NoProfile -EncodedCommand '+$encoded;$identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity);
+if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){$process=Start-Process -FilePath $trustedPs -ArgumentList $arguments -NoNewWindow -Wait -PassThru -ErrorAction Stop}else{Write-Host 'Milepost needs Windows administrator approval before it downloads or writes anything.';$process=Start-Process -FilePath $trustedPs -ArgumentList $arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop};$rc=[int]$process.ExitCode
+}catch [ComponentModel.Win32Exception]{$launcherFailed=$true;if($_.Exception.NativeErrorCode -eq 1223){$cancelled=$true;$rc=1223}else{$rc=1}}catch{$launcherFailed=$true;$rc=1};if($rc -eq 3010){Write-Host 'Milepost installation completed; restart Windows to finish.'}elseif($rc -ne 0){if($cancelled){Write-Host 'Milepost installation was canceled. Nothing was downloaded or written.' -ForegroundColor Red}elseif($launcherFailed){Write-Host 'Milepost could not start the secure administrator handoff. Nothing was changed.' -ForegroundColor Red}else{Write-Host ('Milepost installation failed with exit code '+$rc+'.') -ForegroundColor Red;Write-Host 'Safe result log: C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log' -ForegroundColor Yellow};[void](Read-Host 'Press Enter to close')};exit $rc
+MP_OUTER_POWERSHELL;
+
+    $lines = preg_split('/\r\n|\r|\n/', trim($source));
+    if (!is_array($lines)) {
+        throw new RuntimeException('could not compact secure handoff source');
+    }
+    return implode('', array_map(static fn(string $line): string => trim($line), $lines));
+}
+
+/**
  * Render the downloadable .cmd that bootstraps the install. The CMD carries ONLY the short-lived
  * ticket and the non-secret HTTPS portal URL — never the enrollment key, an artifact filesystem
  * path, a signer secret, or a URL-embedded authorization token.
  *
  * Reconstruction is NON-CUMULATIVE: the bootstrap PowerShell ($ps1Content) is base64-encoded and
- * emitted as independent `echo` records into a private pipe. Each line's expanded length is bounded,
- * so it never approaches CMD's command-length limit. The elevated inbox Windows PowerShell process
- * joins and decodes those records in memory; no user-writable temporary script is created or executed.
+ * emitted as independent inert data records after the CMD's exit. Each line's expanded length is
+ * bounded, so it never approaches CMD's command-length limit.
  *
- * Before setting the ticket, the CMD derives cmd.exe and Windows PowerShell 5.1 from cmd.exe's own
- * `__APPDIR__` dynamic path, checks its token, and re-launches only
- * its own path through UAC when needed. The elevated command line contains the script path plus a
- * non-secret marker — never the ticket, enrollment key, Authorization header, or manifest data.
- * Ticket and portal reach PowerShell via CMD environment variables (`$env:MP_*`), never interpolated
- * into the PowerShell command string. Failure and UAC-cancellation paths remain visible, and the exact
- * child/PowerShell result code is propagated out of the CMD.
+ * The CMD derives cmd.exe and Windows PowerShell 5.1 from cmd.exe's own `__APPDIR__` dynamic path.
+ * The first line embeds a renderer-computed SHA-256 of the exact inert payload suffix. Trusted
+ * unelevated PowerShell verifies that pinned digest against one locked snapshot before elevation,
+ * extracts the digest-bound elevated helper, and passes a complete-file digest only as an additional
+ * coherence binding. Elevated PowerShell revalidates both digests before parsing/executing the same
+ * payload bytes in memory. Elevated cmd.exe never reopens the batch, and no executable temp file is
+ * staged. Failure and UAC-cancellation paths remain visible, and the child result code is propagated.
  */
 function id_render_bootstrap_cmd(string $ps1Content, string $portalBaseUrl, string $ticket): string
 {
@@ -643,97 +766,38 @@ function id_render_bootstrap_cmd(string $ps1Content, string $portalBaseUrl, stri
     if (!preg_match('/^[A-Za-z0-9_.-]+$/', $ticket)) {
         throw new InvalidArgumentException('ticket has an unexpected shape');
     }
-    $b64 = base64_encode($ps1Content);            // standard base64 alphabet is CMD-echo-safe (A-Za-z0-9+/=)
+    $b64 = base64_encode($ps1Content);
     $chunks = str_split($b64, ID_CMD_CHUNK);
+    $portalB64 = base64_encode($portalBaseUrl);
+    $ticketB64 = base64_encode($ticket);
+    $elevatedChunks = str_split(base64_encode(id_elevated_handoff_source()), ID_CMD_CHUNK);
 
-    $lines = [];
-    $lines[] = '@echo off';
-    $lines[] = 'setlocal EnableExtensions DisableDelayedExpansion';
-    // Remove an inherited environment shadow so CMD exposes its own executable directory through
-    // the __APPDIR__ dynamic variable. Every child interpreter is then an absolute inbox binary,
-    // never a same-named executable from Downloads, the current directory, PATH, or ComSpec.
-    $lines[] = 'set "__APPDIR__="';
-    $lines[] = 'set "MP_APPDIR=%__APPDIR__%"';
-    $lines[] = 'if not defined MP_APPDIR goto mp_trusted_runtime_failed';
-    $lines[] = 'set "MP_CMD=%MP_APPDIR%cmd.exe"';
-    $lines[] = 'set "MP_PS=%MP_APPDIR%WindowsPowerShell\v1.0\powershell.exe"';
-    $lines[] = 'if not exist "%MP_CMD%" goto mp_trusted_runtime_failed';
-    $lines[] = 'if not exist "%MP_PS%" goto mp_trusted_runtime_failed';
-    $lines[] = 'set "ComSpec=%MP_CMD%"';
-    $lines[] = 'set "MP_SELF=%~f0"';
-    // Read-only token check. Nothing has been downloaded, created, deleted, or written at this point.
-    $adminCheck = '$id=[Security.Principal.WindowsIdentity]::GetCurrent();'
-        . '$p=New-Object Security.Principal.WindowsPrincipal($id);'
-        . 'if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 0}else{exit 1}';
-    $lines[] = '"%MP_PS%" -NoProfile -Command "' . $adminCheck . '"';
-    $lines[] = 'if "%ERRORLEVEL%"=="0" goto mp_elevated';
-    $lines[] = 'if /I "%~1"=="--mp-elevated" goto mp_elevation_failed';
-    $lines[] = 'echo Milepost needs Windows administrator approval before it downloads or writes anything.';
-    // Only MP_SELF crosses the UAC boundary. The ticket is deliberately not set until :mp_elevated.
-    $elevate = 'try{'
-        . 'if($env:MP_SELF -match \'[%&|<>^!]\' -or $env:MP_SELF.Contains([char]34)){exit 87};'
-        . '$q=[char]34;$a=\'/d /c \'+$q+$q+$env:MP_SELF+$q+\' --mp-elevated\'+$q;'
-        . '$p=Start-Process -FilePath $env:MP_CMD -ArgumentList $a -Verb RunAs -Wait -PassThru -ErrorAction Stop;'
-        . 'exit $p.ExitCode'
-        . '}catch [ComponentModel.Win32Exception]{if($_.Exception.NativeErrorCode -eq 1223){exit 1223};exit 1}'
-        . 'catch{exit 1}';
-    $lines[] = '"%MP_PS%" -NoProfile -Command "' . $elevate . '"';
-    $lines[] = 'set "MP_RC=%ERRORLEVEL%"';
-    $lines[] = 'if "%MP_RC%"=="1223" goto mp_uac_cancelled';
-    $lines[] = 'if "%MP_RC%"=="0" goto mp_parent_done';
-    $lines[] = 'if "%MP_RC%"=="3010" goto mp_parent_done';
-    $lines[] = 'echo.';
-    $lines[] = 'echo Milepost installation failed with exit code %MP_RC%.';
-    $lines[] = 'echo The elevated window shows the safe failure stage.';
-    $lines[] = 'echo If protected storage was created, the durable result is:';
-    $lines[] = 'echo C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log';
-    $lines[] = 'pause';
-    $lines[] = ':mp_parent_done';
-    $lines[] = 'endlocal & exit /b %MP_RC%';
-    $lines[] = ':mp_uac_cancelled';
-    $lines[] = 'echo.';
-    $lines[] = 'echo Milepost installation was canceled at the Windows administrator prompt.';
-    $lines[] = 'echo Milepost did not download or write anything.';
-    $lines[] = 'pause';
-    $lines[] = 'endlocal & exit /b 1223';
-    $lines[] = ':mp_elevation_failed';
-    $lines[] = 'echo.';
-    $lines[] = 'echo Milepost could not establish administrator access. Nothing was downloaded or written.';
-    $lines[] = 'pause';
-    $lines[] = 'endlocal & exit /b 5';
-    $lines[] = ':mp_elevated';
-    $lines[] = 'set "MP_TICKET=' . $ticket . '"';
-    $lines[] = 'set "MP_PORTAL=' . $portalBaseUrl . '"';
-    $lines[] = '(';
-    foreach ($chunks as $c) {
-        // Standard base64 contains no CMD grouping/metacharacters, so each bounded line is pipe-safe.
-        $lines[] = 'echo ' . $c;
+    $records = [];
+    foreach ($elevatedChunks as $c) {
+        $records[] = '::MP_HANDOFF_B64:' . $c;
     }
-    // Decode and execute the exact bootstrap bytes inside the trusted elevated PowerShell process.
-    // The ticket and portal remain process environment/arguments in memory; neither enters its command line.
-    $ps = '$ErrorActionPreference=' . "'Stop';"
-        . '$b=($input -join ' . "''" . ');'
-        . '$raw=[Convert]::FromBase64String($b);'
-        . '$text=[Text.Encoding]::UTF8.GetString($raw);'
-        . '$block=[ScriptBlock]::Create($text);'
-        . '& $block -PortalBaseUrl $env:MP_PORTAL -Ticket $env:MP_TICKET';
-    $lines[] = ') | "%MP_PS%" -NoProfile -Command "' . $ps . '"';
-    $lines[] = 'set "MP_RC=%ERRORLEVEL%"';
-    $lines[] = 'set "MP_TICKET="';
-    $lines[] = 'if "%MP_RC%"=="0" goto mp_child_done';
-    $lines[] = 'if "%MP_RC%"=="3010" goto mp_child_done';
-    $lines[] = 'echo.';
-    $lines[] = 'echo Milepost installation failed with exit code %MP_RC%.';
-    $lines[] = 'echo Safe result log: C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log';
-    $lines[] = 'echo Existing Milepost data was left untouched when storage safety could not be proven.';
-    $lines[] = 'pause';
-    $lines[] = ':mp_child_done';
-    $lines[] = 'endlocal & exit /b %MP_RC%';
-    $lines[] = ':mp_trusted_runtime_failed';
-    $lines[] = 'echo.';
-    $lines[] = 'echo Milepost could not locate the trusted Windows command and PowerShell runtimes.';
-    $lines[] = 'echo Nothing was downloaded or written. Contact 8 West IT support.';
-    $lines[] = 'pause';
-    $lines[] = 'endlocal & exit /b 1';
-    return implode("\r\n", $lines) . "\r\n";
+    $records[] = '::MP_PORTAL_B64:' . $portalB64;
+    $records[] = '::MP_TICKET_B64:' . $ticketB64;
+    foreach ($chunks as $c) {
+        $records[] = '::MP_SCRIPT_B64:' . $c;
+    }
+    $payload = implode("\r\n", $records) . "\r\n";
+    $payloadSha256 = hash('sha256', $payload);
+
+    // The one-shot loader below is the first and only executable batch line. CMD parses that complete
+    // line before executing any part of it, so a same-user process cannot replace a later elevation
+    // line while an already-elevated cmd.exe consumes this user-writable file line by line. Clearing
+    // __APPDIR__ and CALL's second expansion derive Windows PowerShell beside the already-running
+    // inbox cmd.exe atomically on that same parsed line. Every following nonempty line is inert data.
+    $handoff = str_replace('__MP_RENDERED_PAYLOAD_SHA__', $payloadSha256, id_outer_handoff_source());
+    if (str_contains($handoff, '__MP_RENDERED_PAYLOAD_SHA__') || str_contains($handoff, '"') || str_contains($handoff, '%')) {
+        throw new RuntimeException('secure handoff source contains an unsafe or unresolved token');
+    }
+
+    $firstLine = '@setlocal EnableExtensions DisableDelayedExpansion'
+        . ' & set "MP_SELF=%~f0"'
+        . ' & set "__APPDIR__="'
+        . ' & call "%%__APPDIR__%%WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "' . $handoff . '"'
+        . ' & call exit /b %%ERRORLEVEL%%';
+    return $firstLine . "\r\n" . $payload;
 }

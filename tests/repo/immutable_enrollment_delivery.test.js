@@ -185,13 +185,22 @@ test('the drift monitor accepts only evidence the live manifest would accept', (
 test('the CMD renderer is NON-cumulative (independent chunks, exit-code propagation)', () => {
   const lib = read(LIB);
   const i = lib.indexOf('function id_render_bootstrap_cmd');
-  const fn = lib.slice(i, lib.indexOf("\n}", i));
+  const fn = lib.slice(i);
   assert.ok(i > 0 && fn.length > 0, 'id_render_bootstrap_cmd must exist');
   assert.ok(!/MP_B64\s*=\s*%MP_B64%/.test(fn), 'the renderer must NOT self-append %MP_B64% (cumulative expansion overflows the CMD limit)');
-  assert.ok(/\$lines\[\] = 'echo ' \. \$c/.test(fn), 'the renderer must emit independent bounded base64 records');
-  assert.ok(/\$input -join[\s\S]*ScriptBlock\]::Create[\s\S]*\) \| "%MP_PS%"/.test(fn),
-    'the renderer must decode and execute the bootstrap in memory through the trusted PowerShell path');
-  assert.ok(/exit \/b %MP_RC%/.test(fn), 'the CMD must propagate the PowerShell exit code');
+  assert.match(fn, /\$records\[\] = '::MP_SCRIPT_B64:' \. \$c/,
+    'the renderer must emit independent bounded inert base64 records');
+  assert.match(fn, /\$payloadSha256 = hash\('sha256', \$payload\)/,
+    'the renderer must pin the exact inert payload before emitting the first line');
+  assert.match(fn, /call "%%__APPDIR__%%WindowsPowerShell\\v1\.0\\powershell\.exe"[\s\S]*call exit \/b %%ERRORLEVEL%%/,
+    'the only executable line must use trusted inbox PowerShell and propagate its exact exit code');
+  const outerStart = lib.indexOf("MP_OUTER_POWERSHELL'");
+  const outer = lib.slice(outerStart, lib.indexOf('MP_OUTER_POWERSHELL;', outerStart));
+  assert.ok(outer.indexOf('Equals($payloadActual,$payloadExpect') > 0
+    && outer.indexOf('Equals($payloadActual,$payloadExpect') < outer.indexOf('Start-Process -FilePath $trustedPs'),
+  'the renderer-pinned payload digest must be verified before UAC starts any child');
+  assert.match(lib, /\$payloadText=\[Text\.Encoding\]::UTF8\.GetString\(\$bytes,\$payloadOffset,\$payloadLength\)[\s\S]*ScriptBlock\]::Create\(\$scriptText\)/,
+    'the elevated helper must decode and execute only the doubly verified in-memory payload bytes');
   assert.doesNotMatch(fn, /MP_B64F|MP_PS1|%TEMP%|mkdir|rmdir|del \/|\.ps1"/,
     'the renderer must not stage an executable bootstrap in user-writable storage');
   assert.ok(/id_portal_url_is_cmd_safe/.test(lib), 'the portal URL must be validated CMD-safe rather than raw-interpolated');

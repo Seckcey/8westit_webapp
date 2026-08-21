@@ -174,40 +174,126 @@ Describe 'Windows Installer API invocation (no secret-bearing process command li
     }
 }
 
-Describe 'Generated CMD in-memory decoder compatibility' {
-    It 'executes through trusted inbox runtimes without a policy override and propagates the child exit code' {
+Describe 'Generated CMD renderer-pinned elevated handoff compatibility' {
+    It 'executes the exact elevated source from one verified snapshot and rejects a post-hash replacement' {
         $deliverySource = Get-Content (Resolve-Path "$PSScriptRoot/../lib/installer_delivery.php") -Raw
         $deliverySource | Should -Not -Match '-ExecutionPolicy'
-        $deliverySource | Should -Match '\) \| "%MP_PS%" -NoProfile -Command'
+        $deliverySource | Should -Match 'Start-Process -FilePath \$trustedPs'
+        $deliverySource | Should -Not -Match 'Start-Process -FilePath \$env:MP_CMD'
+        $deliverySource | Should -Not -Match '--mp-elevated|:mp_elevated'
+
+        $sourceMatch = [regex]::Match($deliverySource,
+            "(?s)return <<<'MP_ELEVATED_POWERSHELL'\r?\n(?<body>.*?)\r?\nMP_ELEVATED_POWERSHELL;")
+        $sourceMatch.Success | Should -BeTrue
+        $elevatedSource = $sourceMatch.Groups['body'].Value
+        $elevatedSource | Should -Match '\[IO\.FileShare\]::Read'
+        $elevatedSource | Should -Match 'ComputeHash\(\$bytes\)'
+        $elevatedSource | Should -Match 'ComputeHash\(\$bytes,\$payloadOffset,\$payloadLength\)'
+        $elevatedSource | Should -Match '\$payloadText=\[Text\.Encoding\]::UTF8\.GetString\(\$bytes,\$payloadOffset,\$payloadLength\)'
 
         $benignScript = "param([string]`$PortalBaseUrl,[string]`$Ticket)`nexit 37`n"
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($benignScript))
-        $decoder = '$ErrorActionPreference=''Stop'';$b=($input -join '''');' +
-            '$raw=[Convert]::FromBase64String($b);$text=[Text.Encoding]::UTF8.GetString($raw);' +
-            '$block=[ScriptBlock]::Create($text);' +
-            '& $block -PortalBaseUrl $env:MP_PORTAL -Ticket $env:MP_TICKET'
-        $cmdPath = Join-Path ([IO.Path]::GetTempPath()) ('mp-decoder-' + [guid]::NewGuid().ToString('N') + '.cmd')
+        $script64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($benignScript))
+        $portal64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('https://support.example.test'))
+        $ticket64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('benign.test-ticket'))
+        $cmdPath = Join-Path ([IO.Path]::GetTempPath()) ('mp-handoff-' + [guid]::NewGuid().ToString('N') + '.cmd')
         $cmdText = @(
             '@echo off',
-            'setlocal EnableExtensions DisableDelayedExpansion',
-            'set "__APPDIR__="',
-            'set "MP_APPDIR=%__APPDIR__%"',
-            'set "MP_PS=%MP_APPDIR%WindowsPowerShell\v1.0\powershell.exe"',
-            'set "MP_PORTAL=https://support.example.test"',
-            'set "MP_TICKET=benign.test-ticket"',
-            '(',
-            ('echo ' + $encoded),
-            (') | "%MP_PS%" -NoProfile -Command "' + $decoder + '"'),
-            'set "MP_RC=%ERRORLEVEL%"',
-            'endlocal & exit /b %MP_RC%'
+            'exit /b 0',
+            ('::MP_PORTAL_B64:' + $portal64),
+            ('::MP_TICKET_B64:' + $ticket64),
+            ('::MP_SCRIPT_B64:' + $script64)
         ) -join "`r`n"
 
         try {
             [IO.File]::WriteAllText($cmdPath, $cmdText + "`r`n", [Text.Encoding]::ASCII)
-            $trustedCmd = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
-            & $trustedCmd /d /c "`"$cmdPath`""
+            $snapshot = [IO.File]::ReadAllBytes($cmdPath)
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            try {
+                $expectFile = ([BitConverter]::ToString($hasher.ComputeHash($snapshot))).Replace('-', '').ToLowerInvariant()
+            } finally {
+                $hasher.Dispose()
+            }
+            $lineEnd = [Array]::IndexOf($snapshot, [byte]10)
+            $payloadOffset = $lineEnd + 1
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            try {
+                $expectPayload = ([BitConverter]::ToString(
+                    $hasher.ComputeHash($snapshot, $payloadOffset, $snapshot.Length - $payloadOffset))).Replace('-', '').ToLowerInvariant()
+            } finally {
+                $hasher.Dispose()
+            }
+            $path64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($cmdPath))
+            $child = $elevatedSource.Replace('__MP_SELF_B64__', $path64).
+                Replace('__MP_EXPECT_FILE_SHA__', $expectFile).
+                Replace('__MP_EXPECT_PAYLOAD_SHA__', $expectPayload)
+            $child | Should -Not -Match '__MP_'
+            $encodedChild = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+            $trustedPs = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+
+            & $trustedPs -NoProfile -EncodedCommand $encodedChild
             $LASTEXITCODE | Should -Be 37
+
+            # Model a same-user racer replacing the downloaded CMD after the unelevated snapshot/hash
+            # but before the elevated process opens it. The old digest must reject the new bytes.
+            [IO.File]::AppendAllText($cmdPath, "::MP_SCRIPT_B64:QQ==`r`n", [Text.Encoding]::ASCII)
+            & $trustedPs -NoProfile -EncodedCommand $encodedChild
+            $LASTEXITCODE | Should -Be 1
         } finally {
+            Remove-Item -LiteralPath $cmdPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'refuses a payload rewrite before the outer snapshot without starting an elevated child' {
+        $deliverySource = Get-Content (Resolve-Path "$PSScriptRoot/../lib/installer_delivery.php") -Raw
+        $outerMatch = [regex]::Match($deliverySource,
+            '(?s)\$source = <<<''MP_OUTER_POWERSHELL''\r?\n(?<body>.*?)\r?\nMP_OUTER_POWERSHELL;')
+        $outerMatch.Success | Should -BeTrue
+        $outerSource = (($outerMatch.Groups['body'].Value -split '\r?\n') |
+            ForEach-Object { $_.Trim() }) -join ''
+        $outerSource | Should -Match '\$payloadExpect=''__MP_RENDERED_PAYLOAD_SHA__'''
+        $outerSource | Should -Match '\[IO\.FileShare\]::Read'
+        $outerSource.IndexOf('Equals($payloadActual,$payloadExpect') |
+            Should -BeLessThan $outerSource.IndexOf('Start-Process -FilePath $trustedPs')
+
+        $template64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('unused pinned helper'))
+        $originalPayload = @(
+            ('::MP_HANDOFF_B64:' + $template64),
+            '::MP_PORTAL_B64:aHR0cHM6Ly9zdXBwb3J0LmV4YW1wbGUudGVzdA==',
+            '::MP_TICKET_B64:YmVuaWduLnRlc3QtdGlja2V0',
+            '::MP_SCRIPT_B64:QQ=='
+        ) -join "`r`n"
+        $originalPayload += "`r`n"
+        $payloadBytes = [Text.Encoding]::ASCII.GetBytes($originalPayload)
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try {
+            $payloadDigest = ([BitConverter]::ToString($hasher.ComputeHash($payloadBytes))).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $hasher.Dispose()
+        }
+
+        $cmdPath = Join-Path ([IO.Path]::GetTempPath()) ('mp-outer-' + [guid]::NewGuid().ToString('N') + '.cmd')
+        $sentinelPath = $cmdPath + '.started'
+        $oldSelf = $env:MP_SELF
+        try {
+            [IO.File]::WriteAllText($cmdPath, "@echo off`r`n" + $originalPayload, [Text.Encoding]::ASCII)
+            # The attacker rewrites the suffix before trusted outer PowerShell opens its snapshot.
+            [IO.File]::AppendAllText($cmdPath, "::MP_SCRIPT_B64:Qg==`r`n", [Text.Encoding]::ASCII)
+
+            $instrumented = $outerSource.Replace('__MP_RENDERED_PAYLOAD_SHA__', $payloadDigest).
+                Replace('Start-Process', 'Test-MpStartProcess').
+                Replace('Read-Host', 'Write-Host')
+            $sentinelLiteral = $sentinelPath.Replace("'", "''")
+            $probe = "function Test-MpStartProcess { [CmdletBinding()] param([string]`$FilePath,[string]`$ArgumentList,[switch]`$NoNewWindow,[switch]`$Wait,[switch]`$PassThru,[string]`$Verb) [IO.File]::WriteAllText('$sentinelLiteral','started'); [pscustomobject]@{ ExitCode = 0 } }`n" + $instrumented
+            $encodedProbe = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+            $trustedPs = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+            $env:MP_SELF = $cmdPath
+
+            & $trustedPs -NoProfile -EncodedCommand $encodedProbe
+            $LASTEXITCODE | Should -Be 1
+            Test-Path -LiteralPath $sentinelPath | Should -BeFalse
+        } finally {
+            $env:MP_SELF = $oldSelf
+            Remove-Item -LiteralPath $sentinelPath -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $cmdPath -Force -ErrorAction SilentlyContinue
         }
     }
