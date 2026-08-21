@@ -442,6 +442,7 @@ jobs:
           php portal/tests/jobs_lib_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php
+          php tools/deploy/tests/script_catalog_provenance_verifier_test.php
           php tools/deploy/tests/self_healing_v2_verifier_test.php
 
       # Phase 6.0a: script-signal alerts — marker contract, attribution gating, error-run inertness,

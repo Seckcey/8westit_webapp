@@ -10,12 +10,13 @@
  *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
  *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED eighteen-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *   3. the mechanism is a FIXED nineteen-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
  *      tenant_provision_requests + onboarding_tutorial_state + phase3_recurring_patching +
  *      phase7_3_snmp_foundation + phase7_3_snmp_client_secrets + phase7_3_snmp_health_monitoring +
  *      phase7_3_snmp_network_alerts + phase7_3_snmp_interfaces + phase7_3_snmp_lldp_topology +
- *      phase7_3_snmp_interface_history + phase7_3_snmp_network_rules + self_healing_v2) with a
+ *      phase7_3_snmp_interface_history + phase7_3_snmp_network_rules + self_healing_v2 +
+ *      script_catalog_provenance) with a
  *      DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
  *      never prints credentials.
  */
@@ -86,6 +87,10 @@ const MIGSELFHEALINGV2_REL = 'portal/db/migrations/2026-08-21_self_healing_v2.sq
 const PINSELFHEALINGV2_FULL = '95ff13edced5d729dbe1b6d8f2ee0c19a53472ff4f68c0e64cd56e92e4f80a6f';
 const PINSELFHEALINGV2_EXEC = '59ed10ce30a28518e0293e05d114f0ead2808d384392225c8844005ef7775853';
 const PINSELFHEALINGV2_SIZE = 7408;
+const MIGCATALOGPROVENANCE_REL = 'portal/db/migrations/2026-08-21_script_catalog_provenance.sql';
+const PINCATALOGPROVENANCE_FULL = '740135dfc58fd0d394a31e165c2d5e25b24ad4ea9a1ea12f6eeb1639e17794a0';
+const PINCATALOGPROVENANCE_EXEC = 'c53b81f0f8edf4c8b3cc5ff3e285ac532140901f95aea26942f7b3e3d20273f4';
+const PINCATALOGPROVENANCE_SIZE = 1653;
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -106,6 +111,8 @@ const PHPASNMPIFH = readN('tools/deploy/apply_snmp_interface_history_migration.p
 const PHPASNMPNRULES = readN('tools/deploy/apply_snmp_network_rules_migration.php');
 const PHPASELFHEALINGV2 = readN('tools/deploy/apply_self_healing_v2_migration.php');
 const SELFHEALINGV2_CONTRACT = readN('tools/deploy/self_healing_v2_migration_contract.php');
+const PHPACATALOGPROVENANCE = readN('tools/deploy/apply_script_catalog_provenance_migration.php');
+const CATALOGPROVENANCE_CONTRACT = readN('tools/deploy/script_catalog_provenance_migration_contract.php');
 const REMOTE = readN('tools/deploy/remote_migrate.sh');
 const RECEIVER = readN('tools/deploy/receiver.sh');
 const CONFIRM = readN('tools/deploy/confirm_migration.sh');
@@ -158,6 +165,15 @@ const SCENARIOS = [
   'self_healing_v2_wrong_order_refuses',
   'self_healing_v2_receipt_gap_recovery',
   'self_healing_v2_populated_idempotent_retry',
+  'script_catalog_provenance_bad_archive_refuses',
+  'script_catalog_provenance_hash_mismatch_refuses',
+  'script_catalog_provenance_backup_refuses',
+  'script_catalog_provenance_apply_success',
+  'script_catalog_provenance_partial_refuses',
+  'script_catalog_provenance_receipt_gap_recovery',
+  'script_catalog_provenance_populated_without_receipt_refuses',
+  'script_catalog_provenance_populated_idempotent_retry',
+  'script_catalog_provenance_receipted_drift_refuses',
   'migrate_audit',
   'migrate_apply_success',
   'pilot_window_refuses_apply',
@@ -382,6 +398,37 @@ test('Self-Healing v2 protected-runner scenarios pin the full fail-closed two-ta
     'outcomes-first must be represented as non-resumable drift');
   assert.match(MIGRATION_SCENARIOS, /SELF_HEALING_V2_INTRO_PREFIX_POPULATED=.*"row_count":1/,
     'a nonempty pre-receipt prefix must have a bounded refusal fixture');
+});
+
+test('script-catalog provenance protected-runner scenarios pin additive no-backfill recovery', () => {
+  assert.match(MIGRATION_SCENARIOS, /if \[\[ "\$SCEN" == script_catalog_provenance_\* \]\]; then/,
+    'every provenance scenario must use its immutable-blob package builder');
+  assert.match(MIGRATION_SCENARIOS, /run_migrate_script_catalog_provenance\(\)/,
+    'provenance scenarios must use their dedicated protected runner');
+  assert.match(MIGRATION_SCENARIOS, /seed_script_catalog_provenance_intent\(\)/,
+    'provenance recovery must use an identity-bound pre-DDL intent');
+  assert.match(MIGRATION_SCENARIOS, /seed_script_catalog_provenance_receipt\(\)/,
+    'provenance idempotency must use an identity-bound strict receipt');
+  for (const scenario of [
+    'script_catalog_provenance_bad_archive_refuses',
+    'script_catalog_provenance_hash_mismatch_refuses',
+    'script_catalog_provenance_backup_refuses',
+    'script_catalog_provenance_apply_success',
+    'script_catalog_provenance_partial_refuses',
+    'script_catalog_provenance_receipt_gap_recovery',
+    'script_catalog_provenance_populated_without_receipt_refuses',
+    'script_catalog_provenance_populated_idempotent_retry',
+    'script_catalog_provenance_receipted_drift_refuses',
+  ]) {
+    assert.match(MIGRATION_SCENARIOS, new RegExp(`\\n  ${scenario}\\)`),
+      `missing protected-runner case for ${scenario}`);
+  }
+  assert.match(MIGRATION_SCENARIOS, /provenance receipt-gap recovery created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /provenance populated idempotent retry created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /CATALOG_PROVENANCE_INTRO_PARTIAL=.*"drift":true/,
+    'a partial provenance object set must be represented as non-resumable drift');
+  assert.match(MIGRATION_SCENARIOS, /CATALOG_PROVENANCE_INTRO_EXACT_POPULATED=.*"row_count":1/,
+    'a populated final schema must have a bounded receipt-only fixture');
 });
 
 test('the migration file matches the pinned full + executable-section SHA-256', () => {
@@ -1361,6 +1408,92 @@ test('php lint passes on the Self-Healing v2 protected migration tooling', (t) =
   }
 });
 
+test('the script-catalog provenance migration, shell catalog, and sole PHP contract authority match exactly', () => {
+  const bytes = Buffer.from(readN(MIGCATALOGPROVENANCE_REL), 'utf8');
+  assert.equal(bytes.length, PINCATALOGPROVENANCE_SIZE, 'provenance tracked blob byte-size drift');
+  assert.equal(sha256(bytes), PINCATALOGPROVENANCE_FULL, 'provenance full SHA-256 drift');
+  const marker = Buffer.from('SET NAMES utf8mb4;');
+  const idx = bytes.indexOf(marker);
+  assert.ok(idx >= 0, 'provenance migration must retain its executable section');
+  assert.equal(sha256(bytes.subarray(idx)), PINCATALOGPROVENANCE_EXEC,
+    'provenance executable SHA-256 drift');
+
+  assert.ok(LIBM.includes('MPM_ID_SCRIPT_CATALOG_PROVENANCE="script_catalog_provenance"'));
+  assert.ok(LIBM.includes(`MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE="${MIGCATALOGPROVENANCE_REL}"`));
+  assert.ok(LIBM.includes(`MPM_FULL_SHA256_SCRIPT_CATALOG_PROVENANCE="${PINCATALOGPROVENANCE_FULL}"`));
+  assert.ok(LIBM.includes(`MPM_EXEC_SHA256_SCRIPT_CATALOG_PROVENANCE="${PINCATALOGPROVENANCE_EXEC}"`));
+  assert.ok(LIBM.includes('MPM_MODE_SCRIPT_CATALOG_PROVENANCE="100644"'));
+  assert.ok(LIBM.includes(`MPM_SIZE_BYTES_SCRIPT_CATALOG_PROVENANCE="${PINCATALOGPROVENANCE_SIZE}"`));
+  assert.ok(LIBM.includes('MPM_TABLE_SCRIPT_CATALOG_PROVENANCE="scripts"'));
+  assert.match(LIBM, /id" == "\$MPM_ID_SCRIPT_CATALOG_PROVENANCE"/,
+    'mpm_field must give provenance its own explicit catalog branch');
+  assert.match(LIBM, /migration\/\$basecatalogprovenance/,
+    'the archive allow-list must admit only the pinned provenance basename');
+  assert.match(LIBM, /MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE[\s\S]*MPM_ID_SCRIPT_CATALOG_PROVENANCE/,
+    'the reverse basename mapping must resolve the provenance id');
+  assert.match(LIBM, /size" != "\$MPM_SIZE_BYTES_SCRIPT_CATALOG_PROVENANCE"/,
+    'the runner must enforce the exact tracked provenance blob size');
+
+  for (const [name, value] of [
+    ['MP_SCP_MIGRATION_ID', 'script_catalog_provenance'],
+    ['MP_SCP_MIGRATION_REPO_PATH', MIGCATALOGPROVENANCE_REL],
+    ['MP_SCP_MIGRATION_TABLE', 'scripts'],
+    ['MP_SCP_MIGRATION_START_MARKER', 'SET NAMES utf8mb4;'],
+    ['MP_SCP_MIGRATION_FULL_SHA256', PINCATALOGPROVENANCE_FULL],
+    ['MP_SCP_MIGRATION_EXEC_SHA256', PINCATALOGPROVENANCE_EXEC],
+    ['MP_SCP_MIGRATION_MODE', '100644'],
+    ['MP_SCP_MIGRATION_SIZE_BYTES', String(PINCATALOGPROVENANCE_SIZE)],
+    ['MP_SCP_MIGRATION_MAX_BYTES', '65536'],
+    ['MP_SCP_MIGRATION_LOCK', 'milepost:migration:script_catalog_provenance'],
+  ]) {
+    assert.match(CATALOGPROVENANCE_CONTRACT,
+      new RegExp(`const\\s+${name}\\s*=\\s*['"]?${value.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}['"]?\\s*;`),
+      `sole provenance PHP contract authority must pin ${name}`);
+  }
+  assert.match(PHPACATALOGPROVENANCE,
+    /require_once __DIR__\s*\.\s*['"]\/script_catalog_provenance_migration_contract\.php['"]/,
+    'the provenance applier must consume the sole PHP contract authority');
+  assert.match(REMOTE, /-f "\$HERE\/apply_script_catalog_provenance_migration\.php"/,
+    'the all-applier preflight must require the provenance applier');
+  assert.match(REMOTE, /-f "\$HERE\/script_catalog_provenance_migration_contract\.php"/,
+    'the all-applier preflight must require the provenance contract');
+  assert.match(REMOTE,
+    /"\$MPM_ID_SCRIPT_CATALOG_PROVENANCE"\) APPLIER="\$HERE\/apply_script_catalog_provenance_migration\.php"/,
+    'the pinned provenance id must dispatch only to its dedicated applier');
+});
+
+test('php lint passes on the script-catalog provenance protected migration tooling', (t) => {
+  for (const rel of [
+    'tools/deploy/script_catalog_provenance_migration_contract.php',
+    'tools/deploy/apply_script_catalog_provenance_migration.php',
+  ]) {
+    try { execFileSync('php', ['-l', rel], { cwd: REPO_ROOT }); }
+    catch (e) {
+      if (e && e.code === 'ENOENT') {
+        if (IN_CI) assert.fail('php unavailable in CI');
+        t.skip('php not available');
+        return;
+      }
+      assert.fail(`php -l failed for ${rel}:\n${(e.stdout || '') + (e.stderr || '')}`);
+    }
+  }
+});
+
+test('script-catalog provenance recovery is atomic, empty-before-receipt, and receipt-aware', () => {
+  assert.match(REMOTE, /elif \[\[ "\$MIG_ID" == "\$MPM_ID_SCRIPT_CATALOG_PROVENANCE" \]\]; then/,
+    'provenance needs an explicit pre-state branch');
+  assert.match(REMOTE, /SCRIPT_CATALOG_PROVENANCE_RECEIPT="\$\(find_matching_onboarding_receipt\)"/,
+    'populated retries must require the strict identity-bound receipt verifier');
+  assert.match(REMOTE, /"\$PRE_DRIFT" == "true" \|\| "\$PRE_PARTIAL_CREATE_OK" == "true"/,
+    'partial or malformed provenance objects must fail before backup or apply');
+  assert.match(REMOTE, /"\$PRE_SCHEMA_OK" == "true"[\s\S]*"\$PRE_ROWS" == "0"[\s\S]*find_verified_script_catalog_provenance_intent/,
+    'receipt-gap recovery must require an exact empty final state and verified intent');
+  assert.match(REMOTE, /populated \$TABLE catalog-provenance schema exists without a matching receipt/,
+    'a populated final schema without its receipt must fail closed');
+  assert.match(REMOTE, /MIGRATION APPLIED:[^\n]*(?:no backfill|zero provenance)/i,
+    'fresh apply must explicitly close the no-backfill postcondition');
+});
+
 test('Self-Healing v2 protected recovery is policies-first, empty-before-receipt, and receipt-aware', () => {
   assert.match(REMOTE, /elif \[\[ "\$MIG_ID" == "\$MPM_ID_SELF_HEALING_V2" \]\]; then/,
     'Self-Healing v2 needs an explicit pre-state branch');
@@ -1379,8 +1512,8 @@ test('Self-Healing v2 protected recovery is policies-first, empty-before-receipt
     'fresh/resumed apply must explicitly close the two-table empty postcondition');
 });
 
-test('the catalog is a fixed eighteen-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY eighteen migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the catalog is a fixed nineteen-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY nineteen migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
@@ -1392,10 +1525,19 @@ test('the catalog is a fixed eighteen-id selection with no arbitrary path/SQL/co
   // fourteenth is the inert bounded interface snapshot/rate resource family, the fifteenth is the
   // inert exact-device LLDP topology snapshot family, the sixteenth is bounded per-interface
   // metric history and rollups, the seventeenth is the default-off typed network-rule family, and the
-  // eighteenth is the inert two-table Self-Healing v2 policy/outcome verification family). The guard
+  // eighteenth is the inert two-table Self-Healing v2 policy/outcome verification family, and the
+  // nineteenth is additive script-catalog provenance for tenant-owned copy-on-import identity). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
-  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE3_PATCHING" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_CLIENT" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_HEALTH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_ALERTS" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_INTERFACES" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_LLDP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_IFH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_NRULES" \|\| "\$\{1:-\}" == "\$MPM_ID_SELF_HEALING_V2" \]\]/.test(LIBM),
-    'mpm_is_known_id must accept exactly the eighteen pinned identifiers (and nothing else)');
+  const knownBlock = (LIBM.match(/mpm_is_known_id\(\)\s*\{([\s\S]*?)\n\}/) || [])[1] || '';
+  const knownIds = knownBlock.match(/\$MPM_ID_[A-Z0-9_]+/g) || [];
+  assert.deepEqual(knownIds, [
+    '$MPM_ID_PHASE4A4', '$MPM_ID_PHASE4A8', '$MPM_ID_PHASE6_1C', '$MPM_ID_PHASE6_1C_JE',
+    '$MPM_ID_PHASE7_T2', '$MPM_ID_PHASE7_T6', '$MPM_ID_TENANT_PROVISION',
+    '$MPM_ID_ONBOARDING_TUTORIAL', '$MPM_ID_PHASE3_PATCHING', '$MPM_ID_PHASE7_3_SNMP',
+    '$MPM_ID_PHASE7_3_SNMP_CLIENT', '$MPM_ID_PHASE7_3_SNMP_HEALTH', '$MPM_ID_PHASE7_3_SNMP_ALERTS',
+    '$MPM_ID_PHASE7_3_SNMP_INTERFACES', '$MPM_ID_PHASE7_3_SNMP_LLDP', '$MPM_ID_PHASE7_3_SNMP_IFH',
+    '$MPM_ID_PHASE7_3_SNMP_NRULES', '$MPM_ID_SELF_HEALING_V2', '$MPM_ID_SCRIPT_CATALOG_PROVENANCE',
+  ], 'mpm_is_known_id must accept exactly the nineteen pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
@@ -1414,16 +1556,17 @@ test('the catalog is a fixed eighteen-id selection with no arbitrary path/SQL/co
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_IFH="phase7_3_snmp_interface_history"'), 'the SNMP interface-history migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_NRULES="phase7_3_snmp_network_rules"'), 'the SNMP network-rule migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_SELF_HEALING_V2="self_healing_v2"'), 'the Self-Healing v2 migration id must be pinned');
-  // Exactly eighteen catalog ids exist; growth requires this guard to change intentionally.
+  assert.ok(LIBM.includes('MPM_ID_SCRIPT_CATALOG_PROVENANCE="script_catalog_provenance"'), 'the script-catalog provenance migration id must be pinned');
+  // Exactly nineteen catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_TENANT_PROVISION="'],
-    'the catalog must contain EXACTLY the eighteen pinned migration ids');
+    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_SCRIPT_CATALOG_PROVENANCE="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_TENANT_PROVISION="'],
+    'the catalog must contain EXACTLY the nineteen pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 18, 'mpm_field must branch explicitly on all eighteen ids');
+  assert.equal([...new Set(fieldIds)].length, 19, 'mpm_field must branch explicitly on all nineteen ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
@@ -1490,6 +1633,13 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM,
     /SYNCED MILEPOST SELF HEALING V2 TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'Self-Healing v2 must require a target-SHA-bound server-tool sync attestation');
+  assert.match(CONFIRM, /APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION/,
+    'script-catalog provenance must require its distinct phrase');
+  assert.match(CONFIRM, /script_catalog_provenance\)/,
+    'the gate must branch on the script-catalog provenance selection');
+  assert.match(CONFIRM,
+    /SYNCED MILEPOST SCRIPT CATALOG PROVENANCE TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'script-catalog provenance must require a target-SHA-bound server-tool sync attestation');
   assert.match(CONFIRM, /self_healing_v2_marker="portal\/db\/migrations\/2026-08-21_self_healing_v2\.sql"/,
     'the mandatory first-release gate must pin the Self-Healing v2 migration marker');
   assert.match(CONFIRM,
@@ -1498,6 +1648,15 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM,
     /\[\[ "\$selection" == "self_healing_v2" \]\][\s\S]{0,220}must be applied before the first portal release/,
     'a first target with Self-Healing v2 must refuse none or any different migration');
+  assert.match(CONFIRM,
+    /script_catalog_provenance_marker="portal\/db\/migrations\/2026-08-21_script_catalog_provenance\.sql"/,
+    'the mandatory first-release gate must pin the script-catalog provenance marker');
+  assert.match(CONFIRM,
+    /\$\{MP_MIGRATION_TARGET_SHA\}:\$script_catalog_provenance_marker[\s\S]*! git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$script_catalog_provenance_marker"/,
+    'the provenance first-release gate must compare target against the accepted production marker');
+  assert.match(CONFIRM,
+    /\[\[ "\$selection" == "script_catalog_provenance" \]\][\s\S]{0,220}must be applied before the first portal release/,
+    'a first target with provenance must refuse none or any different migration');
   // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
   assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
   assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');

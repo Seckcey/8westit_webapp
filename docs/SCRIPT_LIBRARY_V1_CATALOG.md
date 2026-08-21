@@ -3,10 +3,13 @@
 **Status: implemented in code. Importing adds inert library rows only; it activates nothing.**
 The built-in provenance foundation adds a separately protected, additive database migration
 (`portal/db/migrations/2026-08-21_script_catalog_provenance.sql`) for three nullable `scripts` fields:
-the stable catalog key, exact catalog revision, and import timestamp. That migration exists in the
-repository but **has not been applied or deployed**; applying it requires its own
-reviewed migration package, confirmation, backup, receipt, and release gate. The application and migration
-therefore remain source-ready, not live. This changes no Phase 4A activation posture: **no automation is
+the stable catalog key, exact catalog revision, and import timestamp. The checksum-pinned contract,
+exact verifier, advisory-locking protected applier, and migration-first release plumbing are implemented
+in source, but the migration **has not been applied or deployed to production**. There is no live-schema
+or successful production receipt evidence. Production still requires tooling synchronization, explicit
+confirmation, backup, the protected apply, an exact receipt, and a separately authorized portal release.
+The application, migration, and protected plumbing therefore remain source-ready, not live. This changes
+no Phase 4A activation posture: **no automation is
 production-ready** (`production_ready` remains false), both automation master gates stay wherever the
 operator set them (DEFAULT-OFF in code), and catalog import creates no approval decision. The separate
 Self-Healing v2 storage migration does not change this import boundary.
@@ -128,6 +131,13 @@ An imported script is inert library content:
 - `tests/repo/script_catalog.test.js` — repo guard: runs the PHP test in CI, pins the import-only SQL
   surface, the lib's purity (one parameterized-PDO function, no `db()`), the page's admin-first /
   CSRF / single-action / PRG shape, the unchanged hub POST action set, and this document's honesty.
+- `tools/deploy/tests/script_catalog_provenance_verifier_test.php` — DB-free contract proof for the
+  checksum-pinned payload, exact MySQL metadata signature, protected-object drift classification,
+  prerequisite audit, and exact fresh/final idempotency decisions for the single atomic ALTER.
+- `tools/deploy/tests/script_catalog_provenance_migration_db_test.php` — real throwaway MySQL 8.0.46
+  proof that the production contract preserves every existing script value, performs no provenance
+  backfill, audits the production-shaped base, applies/idempotently rechecks the exact schema, refuses
+  a concurrent advisory lock holder, and fails closed on protected-object drift.
 
 ## Future (not in this slice)
 
