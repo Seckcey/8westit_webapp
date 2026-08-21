@@ -2,12 +2,29 @@
 # Milepost deploy — MIGRATION confirmation-phrase gate (Phase 4A.4 / 4A.8 / 6.1c / 7 T-2). The migration apply mode
 # requires an exact phrase that is DISTINCT from the code-deployment phrase AND distinct per pinned
 # migration, so a deploy confirmation can never trigger a migration and one migration's phrase can never
-# confirm another. Migration audit (plan-only) needs no phrase. Both values arrive via the environment and
-# are never interpolated into a shell string. An unknown selection fails closed.
+# confirm another. Migration audit (plan-only) needs no phrase. The release mode is passed separately so a
+# database-only migrate run can stage one protected migration without weakening release prerequisites.
+# Values arrive via the environment and are never interpolated into a shell string. Unknown modes or
+# selections fail closed.
 set -euo pipefail
 : "${MP_MIGRATION_MODE:?}"
+: "${MP_RELEASE_MODE:?}"
 [[ "$MP_MIGRATION_MODE" == "audit" || "$MP_MIGRATION_MODE" == "apply" ]] \
   || { echo "REFUSED: migration mode must be audit or apply"; exit 1; }
+case "$MP_RELEASE_MODE" in
+  audit|adopt)
+    [[ "$MP_MIGRATION_MODE" == "audit" ]] \
+      || { echo "REFUSED: audit/adopt release mode requires migration audit mode"; exit 1; }
+    ;;
+  deploy|migrate)
+    [[ "$MP_MIGRATION_MODE" == "apply" ]] \
+      || { echo "REFUSED: deploy/migrate release mode requires migration apply mode"; exit 1; }
+    ;;
+  *)
+    echo "REFUSED: unknown release mode '$MP_RELEASE_MODE'" >&2
+    exit 1
+    ;;
+esac
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
@@ -19,7 +36,7 @@ selection="${MP_MIGRATION_SELECTION:-}"
 # a successful guarded release makes that path part of the accepted baseline, ordinary later no-migration
 # releases remain possible. Arguments are fixed/validated and never evaluated as shell source.
 provision_marker="portal/db/migrations/2026-08-10_tenant_provision_requests.sql"
-if [[ -f "$REPO_ROOT/$provision_marker" ]]; then
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$provision_marker" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
   [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -36,7 +53,7 @@ fi
 # require that migration before any portal stream; later releases may select none once the accepted
 # production commit already contains this marker path.
 onboarding_marker="portal/db/migrations/2026-08-12_onboarding_tutorial_state.sql"
-if [[ -f "$REPO_ROOT/$onboarding_marker" ]]; then
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$onboarding_marker" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
   [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -52,7 +69,7 @@ fi
 # The recurring-patching runtime queries its schedule table from the existing one-minute rollout cron.
 # The first release containing that runtime must therefore apply the pinned additive migration first.
 patching_marker="portal/db/migrations/2026-08-12_phase3_recurring_patch_plans.sql"
-if [[ -f "$REPO_ROOT/$patching_marker" ]]; then
+if [[ "$MP_RELEASE_MODE" != "migrate" && -f "$REPO_ROOT/$patching_marker" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
   [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -65,12 +82,17 @@ if [[ -f "$REPO_ROOT/$patching_marker" ]]; then
   fi
 fi
 
-# Self-Healing v2 runtime code reads the two outcome-verification tables. A target tree that introduces
-# the pinned migration must apply it before any portal bytes stream. Gate on the target commit itself (not
-# merely this checkout's working tree), and allow ordinary migration=none deploys only after the accepted
-# production commit already contains the same marker.
+# Self-Healing v2, catalog provenance, and community sharing landed as one ordered migration chain. A
+# database-only migrate run may stage exactly one newly introduced member at a time; the remote verifier
+# enforces schema/receipt prerequisites between members. A release-capable audit/deploy must select the
+# newest introduced member so the final idempotent pass proves the chain tail before portal bytes stream.
 self_healing_v2_marker="portal/db/migrations/2026-08-21_self_healing_v2.sql"
-if [[ -f "$REPO_ROOT/$self_healing_v2_marker" ]]; then
+script_catalog_provenance_marker="portal/db/migrations/2026-08-21_script_catalog_provenance.sql"
+script_community_foundation_marker="portal/db/migrations/2026-08-21_script_community_foundation.sql"
+pending_chain=()
+if [[ -f "$REPO_ROOT/$self_healing_v2_marker" \
+      || -f "$REPO_ROOT/$script_catalog_provenance_marker" \
+      || -f "$REPO_ROOT/$script_community_foundation_marker" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
   [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -79,34 +101,38 @@ if [[ -f "$REPO_ROOT/$self_healing_v2_marker" ]]; then
     || { echo "REFUSED: target SHA is not a local commit"; exit 1; }
   git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
     || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
-  if git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$self_healing_v2_marker" 2>/dev/null \
-      && ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$self_healing_v2_marker" 2>/dev/null; then
-    [[ "$selection" == "self_healing_v2" ]] \
-      || { echo "REFUSED: self_healing_v2 must be applied before the first portal release that contains Self-Healing v2"; exit 1; }
-  fi
+  for chain_entry in \
+    "self_healing_v2:$self_healing_v2_marker" \
+    "script_catalog_provenance:$script_catalog_provenance_marker" \
+    "script_community_foundation:$script_community_foundation_marker"; do
+    chain_selection="${chain_entry%%:*}"
+    chain_marker="${chain_entry#*:}"
+    if git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$chain_marker" 2>/dev/null \
+        && ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$chain_marker" 2>/dev/null; then
+      pending_chain+=("$chain_selection")
+    fi
+  done
 fi
 
-# Built-in catalog provenance runtime reads the additive scripts metadata. On the first release whose
-# target commit contains the pinned migration, require that migration before portal bytes stream. Once the
-# accepted production commit contains the marker, ordinary later migration=none releases remain possible.
-script_catalog_provenance_marker="portal/db/migrations/2026-08-21_script_catalog_provenance.sql"
-if [[ -f "$REPO_ROOT/$script_catalog_provenance_marker" ]]; then
-  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
-    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
-  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
-    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
-  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}^{commit}" 2>/dev/null \
-    || { echo "REFUSED: target SHA is not a local commit"; exit 1; }
-  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
-    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
-  if git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$script_catalog_provenance_marker" 2>/dev/null \
-      && ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$script_catalog_provenance_marker" 2>/dev/null; then
-    [[ "$selection" == "script_catalog_provenance" ]] \
-      || { echo "REFUSED: script_catalog_provenance must be applied before the first portal release that contains built-in catalog provenance runtime"; exit 1; }
+if (( ${#pending_chain[@]} > 0 )); then
+  if [[ "$MP_RELEASE_MODE" == "migrate" ]]; then
+    selected_pending=0
+    for pending_selection in "${pending_chain[@]}"; do
+      [[ "$selection" == "$pending_selection" ]] && selected_pending=1
+    done
+    (( selected_pending == 1 )) \
+      || { echo "REFUSED: migrate mode must stage exactly one newly introduced member of the pending Self-Healing/script-library chain"; exit 1; }
+  elif [[ "$MP_RELEASE_MODE" == "audit" || "$MP_RELEASE_MODE" == "deploy" ]]; then
+    pending_tail_index=$(( ${#pending_chain[@]} - 1 ))
+    required_release_selection="${pending_chain[$pending_tail_index]}"
+    [[ "$selection" == "$required_release_selection" ]] \
+      || { echo "REFUSED: release requires migration=$required_release_selection, the latest newly introduced Self-Healing/script-library chain member"; exit 1; }
   fi
 fi
 
 if [[ "$selection" == "none" ]]; then
+  [[ "$MP_RELEASE_MODE" != "migrate" ]] \
+    || { echo "REFUSED: migrate mode requires exactly one protected migration"; exit 1; }
   echo "no protected migration selected"
   exit 0
 fi
@@ -218,6 +244,14 @@ if [[ "$selection" == "script_catalog_provenance" ]]; then
     || { echo "REFUSED: sync and hash-check the script-catalog provenance server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "script_community_foundation" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: script-community foundation migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the script-community foundation server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -296,6 +330,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     script_catalog_provenance)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION'"; exit 1; }
+      ;;
+    script_community_foundation)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

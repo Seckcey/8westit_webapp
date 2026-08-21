@@ -68,8 +68,36 @@ key, and exact revision. Partial or forged community provenance fails closed.
 - `portal/tests/self_healing_integration_test.php` proves community imports are not v2-eligible.
 - `tools/deploy/tests/script_community_foundation_migration_db_test.php` executes the migration against a
   throwaway MySQL 8.0.46 database and proves preservation, constraints, attribution, and withdrawal behavior.
+- `tools/deploy/tests/script_community_foundation_protected_migration_db_test.php` executes the production
+  contract/applier through exact S0, S1, S2, and S3 states against the same disposable MySQL service.
+- `tools/deploy/tests/script_community_foundation_verifier_test.php` proves the protected migration's pinned
+  payload, prerequisite, exact-schema, empty-prefix, and fail-closed recovery classifications without a live DB.
 - `tests/repo/script_community.test.js` pins the dark boundary and ensures execution surfaces never read the
   shared publication tables.
+
+## Protected migration path — source-built, not applied
+
+The migration is now the twentieth fixed protected selection, `script_community_foundation`. Its migration,
+contract, applier, archive metadata, and recovery behavior are checksum-pinned; it still has no production
+receipt and has not been applied or deployed. It accepts no caller-provided SQL, path, database, or command.
+
+An authorized migration run uses two separate, exact confirmations plus a target-bound synchronization attestation:
+
+- database-only workflow confirmation: `MIGRATE MILEPOST DATABASE ONLY`
+- migration confirmation: `APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION`
+- server-tool synchronization: `SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR <target-sha>`
+
+Before plan or apply, the applier must prove that the connected database principal has effective,
+schema-wide `TRIGGER` privilege. Without that proof MySQL can hide trigger definitions from metadata, so
+the migration refuses instead of treating an incomplete view as trigger-free. Preflight and final
+verification reject every trigger on the three participating tables, every extra `scripts` CHECK, and any
+non-allowlisted `scripts` unique key or foreign key that could change tenant-copy behavior.
+
+MySQL DDL may stop after the exact empty publications-only prefix (S1), or after the exact empty publications
+plus withdrawals prefix while `scripts` is still pre-community (S2). Only those two ordered, empty states are
+resumable, and only when the original intent and backup verify. The protected runner marks either path with
+`SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY`; a populated prefix, wrong order, altered object, missing intent,
+or mismatched backup is drift and is refused before further DDL.
 
 ## Remaining slices and production gates
 
@@ -89,7 +117,12 @@ Before those routes can ship, that slice must also:
 Database CHECKs provide coarse shape protection; the locked adapter must re-run the stricter pure validation
 before every publication, withdrawal, or import write.
 
-This migration also needs its own checksum-pinned protected deployment path before any production apply.
-Production ordering is strict: Self-Healing v2 storage first, built-in catalog provenance
-second, and this community foundation third, one protected migration per release. Applying a schema does not
-authorize a portal release, shared publishing, a gate change, an automatic fix, or a canary.
+The checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
+confirmation, backup verification, protected apply, receipt verification, and any portal release remain
+separate human-authorized gates. The future production sequence is strict: three separate database-only
+`migrate` runs apply Self-Healing v2 storage first, built-in catalog provenance second, and this community
+foundation third. Those runs package and apply one fixed migration each; they build or stream no portal bytes
+and do not change accepted deployment state. One later portal deploy must select the community tail again so
+the protected runner idempotently re-verifies the complete receipted chain before any portal bytes stream.
+Applying this schema does not authorize a portal release, shared publishing, a gate change, an automatic fix,
+or a canary.

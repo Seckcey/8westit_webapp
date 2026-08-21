@@ -170,6 +170,31 @@ if [[ "$SCEN" == script_catalog_provenance_* ]]; then
   ARCHIVECATALOGPROVENANCE="$PKGCATALOGPROVENANCE/milepost-migration.tar.gz"
 fi
 
+# Script-community foundation is in-review in this worktree. Build its immutable payload from an isolated
+# Git tree so the production packager sees the exact LF-normalized blob without staging developer work.
+ARCHIVECOMMUNITY=""
+if [[ "$SCEN" == script_community_foundation_* ]]; then
+  COMMUNITY_PACKAGING_ROOT="$WORK/script-community-packaging"
+  mkdir -p "$COMMUNITY_PACKAGING_ROOT/tools/deploy" \
+    "$COMMUNITY_PACKAGING_ROOT/portal/db/migrations"
+  cp "$DEPLOY/build_migration.sh" "$DEPLOY/lib.sh" "$DEPLOY/migration_lib.sh" \
+    "$COMMUNITY_PACKAGING_ROOT/tools/deploy/"
+  cp "$ROOT/portal/db/migrations/2026-08-21_script_community_foundation.sql" \
+    "$COMMUNITY_PACKAGING_ROOT/portal/db/migrations/"
+  git -C "$COMMUNITY_PACKAGING_ROOT" init -q
+  # Normalize the copied Windows checkout to the same LF bytes that production packages from Git.
+  git -C "$COMMUNITY_PACKAGING_ROOT" config core.autocrlf input
+  git -C "$COMMUNITY_PACKAGING_ROOT" add tools/deploy portal/db/migrations
+  git -C "$COMMUNITY_PACKAGING_ROOT" -c user.name='Milepost Migration Test' \
+    -c user.email='migration-test@invalid.example' commit -qm 'fixture'
+  COMMUNITY_TARGET="$(git -C "$COMMUNITY_PACKAGING_ROOT" rev-parse HEAD)"
+  PKGCOMMUNITY="$WORK/pkgcommunity"; mkdir -p "$PKGCOMMUNITY"
+  ( cd "$COMMUNITY_PACKAGING_ROOT" && bash tools/deploy/build_migration.sh \
+    "$COMMUNITY_TARGET" script_community_foundation "$PKGCOMMUNITY" ) >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the script-community foundation migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVECOMMUNITY="$PKGCOMMUNITY/milepost-migration.tar.gz"
+fi
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -235,8 +260,24 @@ CATALOG_PROVENANCE_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true
 CATALOG_PROVENANCE_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":1,"row_count_is_provenance_row_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"drift":false,"mismatches":[]}'
 CATALOG_PROVENANCE_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_provenance_row_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"drift":false,"mismatches":[]}'
 
+# Community recovery is a four-state hybrid: S0 is the exact prerequisite, S1/S2 are exact empty ordered
+# CREATE prefixes, and S3 is the complete CREATE/CREATE/ALTER state. Any other ordering/shape is DRIFT.
+COMMUNITY_INTRO_S0='{"action":"introspect","recovery_state":"S0","table_exists":false,"schema_ok":false,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_objects":[],"drift":false,"mismatches":["script community foundation absent"]}'
+COMMUNITY_INTRO_S1='{"action":"introspect","recovery_state":"S1","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":false,"column_ok":false,"partial_create_ok":true,"present_objects":["table:script_community_publications"],"drift":false,"mismatches":["withdrawals table and scripts extension absent"]}'
+COMMUNITY_INTRO_S2='{"action":"introspect","recovery_state":"S2","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":false,"column_ok":false,"partial_create_ok":true,"present_objects":["table:script_community_publications","table:script_community_withdrawals"],"drift":false,"mismatches":["scripts extension absent"]}'
+COMMUNITY_INTRO_S3_EMPTY='{"action":"introspect","recovery_state":"S3","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_objects":["table:script_community_publications","table:script_community_withdrawals","column:community_publication_id","column:community_publisher_tenant_id","index:idx_scripts_community_publication","index:idx_scripts_community_publisher_tenant","foreign-key:fk_scripts_community_publication","foreign-key:fk_scripts_community_publisher_tenant"],"drift":false,"mismatches":[]}'
+COMMUNITY_INTRO_S3_POPULATED='{"action":"introspect","recovery_state":"S3","table_exists":true,"schema_ok":true,"row_count":2,"row_count_is_bounded_surface_presence":true,"publication_row_count":1,"withdrawal_row_count":1,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_objects":["table:script_community_publications","table:script_community_withdrawals","column:community_publication_id","column:community_publisher_tenant_id","index:idx_scripts_community_publication","index:idx_scripts_community_publisher_tenant","foreign-key:fk_scripts_community_publication","foreign-key:fk_scripts_community_publisher_tenant"],"drift":false,"mismatches":[]}'
+COMMUNITY_INTRO_DRIFT='{"action":"introspect","recovery_state":"DRIFT","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_objects":["table:script_community_withdrawals"],"drift":true,"mismatches":["withdrawals table exists before publications table"]}'
+COMMUNITY_INTRO_NONEMPTY_PREFIX='{"action":"introspect","recovery_state":"DRIFT","table_exists":true,"schema_ok":false,"row_count":1,"row_count_is_bounded_surface_presence":true,"publication_row_count":1,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_objects":["table:script_community_publications"],"drift":true,"mismatches":["partial publications table is nonempty"]}'
+COMMUNITY_INTRO_RESERVED_COLLISION='{"action":"introspect","recovery_state":"DRIFT","table_exists":false,"schema_ok":false,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":1,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_objects":[],"drift":true,"mismatches":["reserved community catalog-key prefix already present before scripts extension"]}'
+COMMUNITY_APPLY_OK='{"action":"apply","ok":true,"recovery_state":"S3","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_bounded_surface_presence":true,"publication_row_count":0,"withdrawal_row_count":0,"community_script_row_count":0,"reserved_prefix_row_count":0,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_objects":["table:script_community_publications","table:script_community_withdrawals","column:community_publication_id","column:community_publisher_tenant_id","index:idx_scripts_community_publication","index:idx_scripts_community_publisher_tenant","foreign-key:fk_scripts_community_publication","foreign-key:fk_scripts_community_publisher_tenant"],"drift":false,"mismatches":[]}'
+
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
+STUB_SELF_HEALING_PREREQ="$WORK/introspect-self-healing-prerequisite.json"
+STUB_CATALOG_PREREQ="$WORK/introspect-catalog-prerequisite.json"
+printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_EMPTY" > "$STUB_SELF_HEALING_PREREQ"
+printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_EMPTY" > "$STUB_CATALOG_PREREQ"
 
 # ── MP_PHP stub: pass -r snippets and the DB-free subcommands (validate-manifest / backup-defaults) to REAL
 #    php; serve introspect/apply from the canned files. ───────────────────────────────────────────────────
@@ -245,7 +286,18 @@ cat > "$PHP_STUB" <<STUB
 #!/usr/bin/env bash
 if [[ "\${1:-}" == "-r" ]]; then exec php "\$@"; fi
 case "\${2:-}" in
-  introspect) cat "$STUB_INTROSPECT" ;;
+  introspect)
+    base="\$(basename -- "\${1:-}")"
+    if [[ "\$base" == "apply_self_healing_v2_migration.php" \
+          && "\${MP_STUB_SELECTED_ID:-}" != "self_healing_v2" ]]; then
+      cat "$STUB_SELF_HEALING_PREREQ"
+    elif [[ "\$base" == "apply_script_catalog_provenance_migration.php" \
+            && "\${MP_STUB_SELECTED_ID:-}" != "script_catalog_provenance" ]]; then
+      cat "$STUB_CATALOG_PREREQ"
+    else
+      cat "$STUB_INTROSPECT"
+    fi
+    ;;
   apply)      cat "$STUB_APPLY" ;;
   validate-manifest|backup-defaults) exec php "\$@" ;;
   *) echo "php-stub: unexpected subcommand \${2:-}" >&2; exit 1 ;;
@@ -259,10 +311,34 @@ cat > "$DUMP_STUB" <<'STUB'
 #!/usr/bin/env bash
 # args include --defaults-extra-file=<file> ... --databases <name>; we only simulate a dump on stdout.
 if [[ "${MP_STUB_DUMP_FAIL:-0}" == "1" ]]; then echo "mysqldump: simulated failure" >&2; exit 2; fi
+if [[ -n "${MP_STUB_BACKUP_COLLISION_PATH:-}" ]]; then
+  case "${MP_STUB_BACKUP_COLLISION_KIND:-directory}" in
+    directory) mkdir -- "$MP_STUB_BACKUP_COLLISION_PATH" ;;
+    symlink) ln -s -- "${MP_STUB_BACKUP_COLLISION_TARGET:?}" "$MP_STUB_BACKUP_COLLISION_PATH" ;;
+    *) echo "unknown backup collision kind" >&2; exit 2 ;;
+  esac
+fi
+if [[ -n "${MP_STUB_INTENT_COLLISION_PATH:-}" ]]; then
+  mkdir -- "$MP_STUB_INTENT_COLLISION_PATH"
+fi
 echo "-- fake logical backup (hermetic stub)"
 echo "CREATE DATABASE IF NOT EXISTS acct_rmm;"
 STUB
 chmod +x "$DUMP_STUB"
+
+# Fixed UTC clock used only by same-second evidence-collision scenarios. The protected runner still does
+# all timestamp allocation itself; this stub merely makes its preferred second deterministic.
+FIXED_TIME_BIN="$WORK/fixed-time-bin"; mkdir -p "$FIXED_TIME_BIN"
+cat > "$FIXED_TIME_BIN/date" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-u" && "${2:-}" == "+%Y%m%dT%H%M%SZ" && -n "${MP_STUB_FIXED_TIME:-}" ]]; then
+  printf '%s\n' "$MP_STUB_FIXED_TIME"
+  exit 0
+fi
+echo "fixed-date stub received an unexpected invocation" >&2
+exit 2
+STUB
+chmod +x "$FIXED_TIME_BIN/date"
 
 run_migrate() { # <mode>  -> captures combined output in $OUT, status in $RC
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
@@ -315,14 +391,27 @@ run_migrate_snmp_network_rules() { # <mode> — same, for the four-table SNMP ne
 
 run_migrate_self_healing_v2() { # <mode> — same, for the two-table Self-Healing v2 package
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
-        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=self_healing_v2 \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
 }
 
 run_migrate_script_catalog_provenance() { # <mode> — same, for the additive scripts provenance package
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
-        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=script_catalog_provenance \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVECATALOGPROVENANCE" 2>&1)"; RC=$?
+}
+
+run_migrate_script_catalog_provenance_fixed_time() { # <mode> <YYYYmmddTHHMMSSZ>
+  OUT="$(PATH="$FIXED_TIME_BIN:$PATH" MP_STUB_FIXED_TIME="$2" \
+        MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=script_catalog_provenance \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVECATALOGPROVENANCE" 2>&1)"; RC=$?
+}
+
+run_migrate_script_community_foundation() { # <mode> — hybrid CREATE/CREATE/ALTER community package
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=script_community_foundation \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVECOMMUNITY" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -624,7 +713,7 @@ JSON
 
 seed_self_healing_v2_intent() {
   local target ts backup sha size exec_sha
-  target="$SELF_HEALING_V2_TARGET"; ts="20260821T100000Z"
+  target="${1:-$SELF_HEALING_V2_TARGET}"; ts="${2:-20260821T100000Z}"
   backup="$BK/milepost-dbbackup-$ts-$target.sql"
   printf '%s\n' '-- pre-DDL verified Self-Healing v2 backup' \
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
@@ -651,7 +740,8 @@ JSON
 
 seed_self_healing_v2_receipt() {
   local target ts backup sha exec_sha
-  target="$SELF_HEALING_V2_TARGET"; ts="20260821T110000Z"
+  target="${1:-${SELF_HEALING_V2_TARGET:-$(cd "$ROOT" && git rev-parse HEAD)}}"
+  ts="${2:-20260821T110000Z}"
   backup="$BK/milepost-dbbackup-$ts-$target.sql"
   printf '%s\n' '-- verified Self-Healing v2 receipt backup' \
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
@@ -669,6 +759,31 @@ seed_self_healing_v2_receipt() {
   "backupFile": "$(basename "$backup")",
   "backupSha256": "$sha",
   "verification": "ok"
+}
+JSON
+}
+
+seed_self_healing_v2_intent_for_existing_backup() { # <target> <timestamp>
+  local target="${1:?target required}" ts="${2:?timestamp required}" backup sha size exec_sha
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  [[ -f "$backup" ]] || { echo "missing seeded predecessor backup" >&2; return 1; }
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field self_healing_v2 exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "self_healing_v2",
+  "table": "automation_v2_policies",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
 }
 JSON
 }
@@ -702,7 +817,7 @@ JSON
 
 seed_script_catalog_provenance_receipt() {
   local target ts backup sha exec_sha
-  target="$CATALOG_PROVENANCE_TARGET"; ts="20260821T130000Z"
+  target="${CATALOG_PROVENANCE_TARGET:-$(cd "$ROOT" && git rev-parse HEAD)}"; ts="20260821T130000Z"
   backup="$BK/milepost-dbbackup-$ts-$target.sql"
   printf '%s\n' '-- verified script-catalog provenance receipt backup' \
     'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
@@ -722,6 +837,77 @@ seed_script_catalog_provenance_receipt() {
   "verification": "ok"
 }
 JSON
+}
+
+seed_script_community_foundation_intent() {
+  local target ts backup sha size exec_sha
+  target="${1:-$COMMUNITY_TARGET}"; ts="${2:-20260821T140000Z}"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified script-community foundation backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$COMMUNITY_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field script_community_foundation exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "script_community_foundation",
+  "table": "script_community_publications",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
+JSON
+}
+
+seed_script_community_foundation_receipt() {
+  local target ts backup sha exec_sha
+  target="$COMMUNITY_TARGET"; ts="20260821T150000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified script-community foundation receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$COMMUNITY_PACKAGING_ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field script_community_foundation exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "script_community_foundation",
+  "table": "script_community_publications",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_script_catalog_provenance_prerequisites() {
+  seed_self_healing_v2_receipt
+}
+
+seed_script_community_foundation_prerequisites() {
+  seed_self_healing_v2_receipt
+  seed_script_catalog_provenance_receipt
+}
+
+migration_receipt_count() { # <migration-id>
+  local wanted="${1:?migration id required}" f count=0
+  for f in "$BK"/milepost-migration-receipt-*.json; do
+    [[ -f "$f" ]] || continue
+    if grep -Eq '"migrationId"[[:space:]]*:[[:space:]]*"'"$wanted"'"' "$f"; then
+      count=$((count + 1))
+    fi
+  done
+  printf '%s\n' "$count"
 }
 
 case "$SCEN" in
@@ -1291,12 +1477,74 @@ case "$SCEN" in
     printf '%s' "$SELF_HEALING_V2_APPLY_OK" > "$STUB_APPLY"
     OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
           MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
+          MP_STUB_SELECTED_ID=self_healing_v2 \
           bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
     (( RC != 0 )) || fail "Self-Healing v2 should refuse when its backup fails"
     grep -qi "backup failed" <<<"$OUT" || fail "Self-Healing v2 backup refusal was not explicit: $OUT"
     grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "Self-Healing v2 applied after backup failure"
     [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
       || fail "Self-Healing v2 wrote a receipt after backup failure"
+    finish ;;
+
+  self_healing_v2_backup_target_type_collision_refuses)
+    fixed_ts=20260821T180000Z
+    target="$SELF_HEALING_V2_TARGET"
+    printf '%s' "$SELF_HEALING_V2_INTRO_ABSENT" > "$STUB_INTROSPECT"
+    printf '%s' "$SELF_HEALING_V2_APPLY_OK" > "$STUB_APPLY"
+
+    directory_collision="$BK/milepost-dbbackup-$fixed_ts-$target.sql"
+    OUT="$(PATH="$FIXED_TIME_BIN:$PATH" MP_STUB_FIXED_TIME="$fixed_ts" \
+          MP_STUB_BACKUP_COLLISION_PATH="$directory_collision" MP_STUB_BACKUP_COLLISION_KIND=directory \
+          MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=self_healing_v2 \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "Self-Healing v2 accepted a directory raced into its reserved backup target"
+    grep -qi "without clobbering existing evidence" <<<"$OUT" \
+      || fail "backup directory-collision refusal was not explicit: $OUT"
+    [[ -d "$directory_collision" && -z "$(find "$directory_collision" -mindepth 1 -print 2>/dev/null)" ]] \
+      || fail "backup finalizer followed or wrote inside the raced target directory"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "backup directory collision reached selected DDL"
+
+    symlink_target="$WORK/backup-symlink-target"; mkdir -p "$symlink_target"
+    printf '%s\n' 'predecessor directory sentinel' > "$symlink_target/sentinel"
+    sentinel_sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$symlink_target/sentinel")"
+    symlink_collision="$BK/milepost-dbbackup-20260821T180001Z-$target.sql"
+    OUT="$(PATH="$FIXED_TIME_BIN:$PATH" MP_STUB_FIXED_TIME="$fixed_ts" \
+          MP_STUB_BACKUP_COLLISION_PATH="$symlink_collision" MP_STUB_BACKUP_COLLISION_KIND=symlink \
+          MP_STUB_BACKUP_COLLISION_TARGET="$symlink_target" \
+          MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=self_healing_v2 \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "Self-Healing v2 accepted a symlink-to-directory raced into its reserved backup target"
+    grep -qi "without clobbering existing evidence" <<<"$OUT" \
+      || fail "backup symlink-directory collision refusal was not explicit: $OUT"
+    [[ -L "$symlink_collision" || -d "$symlink_collision" ]] \
+      || fail "backup finalizer replaced the raced symlink target path"
+    [[ "$sentinel_sha" == "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$symlink_target/sentinel")" ]] \
+      || fail "backup finalizer changed bytes through the raced symlink-to-directory"
+    [[ "$(find "$symlink_target" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "backup finalizer wrote a new file through the raced symlink-to-directory"
+    [[ "$(find "$symlink_collision" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "backup finalizer wrote inside the raced symlink target path"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "backup symlink-directory collision reached selected DDL"
+
+    intent_collision="$BK/milepost-migration-intent-20260821T180002Z-$target.json"
+    OUT="$(PATH="$FIXED_TIME_BIN:$PATH" MP_STUB_FIXED_TIME="$fixed_ts" \
+          MP_STUB_INTENT_COLLISION_PATH="$intent_collision" \
+          MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_SELECTED_ID=self_healing_v2 \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "Self-Healing v2 accepted a directory raced into its reserved intent target"
+    grep -qi "intent without clobbering existing evidence" <<<"$OUT" \
+      || fail "intent directory-collision refusal was not explicit: $OUT"
+    [[ -d "$intent_collision" && -z "$(find "$intent_collision" -mindepth 1 -print 2>/dev/null)" ]] \
+      || fail "intent finalizer followed or wrote inside the raced target directory"
+    [[ -s "$BK/milepost-dbbackup-20260821T180002Z-$target.sql" ]] \
+      || fail "intent collision did not preserve the already-finalized selected backup"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "intent directory collision reached selected DDL"
+    [[ "$(migration_receipt_count self_healing_v2)" == "0" \
+       && -z "$(find "$BK" -type f -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
+      || fail "backup target-type collision wrote intent or receipt evidence"
     finish ;;
 
   self_healing_v2_apply_success)
@@ -1379,6 +1627,29 @@ case "$SCEN" in
       || fail "Self-Healing v2 receipt-gap recovery lacks exactly one receipt"
     finish ;;
 
+  self_healing_v2_historical_intent_recovery)
+    printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    historical_target=3333333333333333333333333333333333333333
+    seed_self_healing_v2_intent "$historical_target" 20260820T100000Z
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC == 0 )) || fail "Self-Healing v2 rejected a valid historical pre-DDL intent: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" \
+      || fail "Self-Healing v2 historical receipt-gap recovery was not reported: $OUT"
+    [[ -n "$(find "$BK" -name "milepost-migration-receipt-*-$historical_target.json" 2>/dev/null)" ]] \
+      || fail "Self-Healing v2 recovery did not preserve the historical intent/backup target identity"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 historical receipt-gap recovery created a new backup"
+
+    run_migrate_self_healing_v2 apply
+    (( RC == 0 )) || fail "Self-Healing v2 could not verify its recovered historical receipt: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "Self-Healing v2 second historical retry did not use the recovered receipt: $OUT"
+    [[ "$(migration_receipt_count self_healing_v2)" == "1" ]] \
+      || fail "Self-Healing v2 historical recovery duplicated its receipt"
+    finish ;;
+
   self_healing_v2_populated_idempotent_retry)
     printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
     printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
@@ -1396,6 +1667,33 @@ case "$SCEN" in
       || fail "Self-Healing v2 populated idempotent retry created an intent"
     [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
       || fail "Self-Healing v2 populated idempotent retry replaced or duplicated its receipt"
+    finish ;;
+
+  self_healing_v2_historical_target_retry)
+    printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_self_healing_v2_receipt 2222222222222222222222222222222222222222 20260820T120000Z
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC == 0 )) || fail "Self-Healing v2 rejected its valid historical-target receipt: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "Self-Healing v2 historical-target retry was not reported: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 historical-target retry created a new backup"
+    finish ;;
+
+  self_healing_v2_tampered_receipt_backup_refuses)
+    printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_self_healing_v2_receipt
+    printf '%s\n' 'tampered after current receipt' >> "$BK"/milepost-dbbackup-20260821T110000Z-*.sql
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC != 0 )) || fail "Self-Healing v2 accepted a receipt whose referenced backup changed"
+    grep -Eqi "receipt|verified.*backup|manual review" <<<"$OUT" \
+      || fail "Self-Healing v2 tampered-receipt-backup refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 tampered-receipt-backup refusal created a new backup"
     finish ;;
 
   script_catalog_provenance_bad_archive_refuses)
@@ -1429,20 +1727,114 @@ case "$SCEN" in
     [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "script-catalog provenance bad hash touched the backup root"
     finish ;;
 
+  script_catalog_provenance_missing_self_healing_refuses)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_script_catalog_provenance apply
+    (( RC != 0 )) || fail "script-catalog provenance should require a receipted Self-Healing v2 predecessor"
+    grep -Eqi "Self-Healing v2.*prerequisite.*receipt|prerequisite lacks" <<<"$OUT" \
+      || fail "script-catalog provenance missing-predecessor refusal was not explicit: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "script-catalog provenance applied without Self-Healing v2"
+    [[ -z "$(find "$BK" -name 'milepost-dbbackup-*.sql' 2>/dev/null)" ]] \
+      || fail "script-catalog provenance missing-predecessor refusal created a selected backup"
+    finish ;;
+
+  script_catalog_provenance_drifted_self_healing_refuses)
+    seed_script_catalog_provenance_prerequisites
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
+    printf '%s' "$SELF_HEALING_V2_INTRO_WRONG_ORDER" > "$STUB_SELF_HEALING_PREREQ"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_catalog_provenance apply
+    (( RC != 0 )) || fail "script-catalog provenance should refuse a drifted Self-Healing v2 predecessor"
+    grep -Eqi "Self-Healing v2.*live schema.*drift" <<<"$OUT" \
+      || fail "script-catalog provenance predecessor-drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-catalog provenance predecessor-drift refusal created a selected backup"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "0" ]] \
+      || fail "script-catalog provenance predecessor-drift refusal wrote its receipt"
+    finish ;;
+
+  script_catalog_provenance_historical_self_healing_receipt_accepts)
+    seed_self_healing_v2_receipt 1111111111111111111111111111111111111111 20260820T110000Z
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_script_catalog_provenance apply
+    (( RC == 0 )) || fail "script-catalog provenance rejected a valid historical-target Self-Healing v2 receipt: $OUT"
+    grep -q "verified migration prerequisite: Self-Healing v2" <<<"$OUT" \
+      || fail "script-catalog provenance did not verify the historical predecessor receipt: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" \
+      || fail "script-catalog provenance did not apply after its historical predecessor verified: $OUT"
+    finish ;;
+
+  script_catalog_provenance_same_second_evidence_survives)
+    fixed_ts=20260821T170000Z
+    target="$CATALOG_PROVENANCE_TARGET"
+    seed_self_healing_v2_receipt "$target" "$fixed_ts"
+    seed_self_healing_v2_intent_for_existing_backup "$target" "$fixed_ts"
+    predecessor_backup="$BK/milepost-dbbackup-$fixed_ts-$target.sql"
+    predecessor_receipt="$BK/milepost-migration-receipt-$fixed_ts-$target.json"
+    predecessor_intent="$BK/milepost-migration-intent-$fixed_ts-$target.json"
+    predecessor_backup_sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$predecessor_backup")"
+    predecessor_receipt_sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$predecessor_receipt")"
+    predecessor_intent_sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$predecessor_intent")"
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+
+    run_migrate_script_catalog_provenance_fixed_time apply "$fixed_ts"
+    (( RC == 0 )) || fail "same-second catalog apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" \
+      || fail "same-second catalog apply did not report success: $OUT"
+    [[ "$predecessor_backup_sha" == "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$predecessor_backup")" ]] \
+      || fail "same-second catalog apply changed the predecessor backup bytes"
+    [[ "$predecessor_receipt_sha" == "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$predecessor_receipt")" ]] \
+      || fail "same-second catalog apply changed the predecessor receipt bytes"
+    [[ "$predecessor_intent_sha" == "$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$predecessor_intent")" ]] \
+      || fail "same-second catalog apply changed the predecessor intent bytes"
+    [[ -f "$BK/milepost-dbbackup-20260821T170001Z-$target.sql" \
+       && -f "$BK/milepost-migration-intent-20260821T170001Z-$target.json" \
+       && -f "$BK/milepost-migration-receipt-20260821T170001Z-$target.json" ]] \
+      || fail "same-second catalog apply did not allocate the next closed timestamp identity"
+    [[ "$(migration_receipt_count self_healing_v2)" == "1" \
+       && "$(migration_receipt_count script_catalog_provenance)" == "1" ]] \
+      || fail "same-second catalog apply lost or duplicated predecessor/selected receipts"
+    [[ -z "$(find "$BK" \( -name '.mp-migration-evidence-*' -o -name '.mp-*.tmp.*' \) -print 2>/dev/null)" ]] \
+      || fail "same-second catalog apply left a temporary evidence reservation or file"
+    finish ;;
+
+  script_catalog_provenance_tampered_self_healing_backup_refuses)
+    seed_script_catalog_provenance_prerequisites
+    printf '%s\n' 'tampered after predecessor receipt' >> "$BK"/milepost-dbbackup-20260821T110000Z-*.sql
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_catalog_provenance apply
+    (( RC != 0 )) || fail "script-catalog provenance should refuse a predecessor receipt whose backup changed"
+    grep -Eqi "Self-Healing v2.*prerequisite.*receipt|prerequisite lacks" <<<"$OUT" \
+      || fail "script-catalog provenance tampered-predecessor refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-catalog provenance tampered-predecessor refusal created a selected backup"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "0" ]] \
+      || fail "script-catalog provenance tampered-predecessor refusal wrote its receipt"
+    finish ;;
+
   script_catalog_provenance_backup_refuses)
+    seed_script_catalog_provenance_prerequisites
     printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
     printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
     OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
           MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
+          MP_STUB_SELECTED_ID=script_catalog_provenance \
           bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVECATALOGPROVENANCE" 2>&1)"; RC=$?
     (( RC != 0 )) || fail "script-catalog provenance should refuse when its backup fails"
     grep -qi "backup failed" <<<"$OUT" || fail "script-catalog provenance backup refusal was not explicit: $OUT"
     grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "script-catalog provenance applied after backup failure"
-    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
-      || fail "script-catalog provenance wrote a receipt after backup failure"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "0" ]] \
+      || fail "script-catalog provenance wrote its receipt after backup failure"
     finish ;;
 
   script_catalog_provenance_apply_success)
+    seed_script_catalog_provenance_prerequisites
     printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
     printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
     run_migrate_script_catalog_provenance apply
@@ -1450,12 +1842,12 @@ case "$SCEN" in
     grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "script-catalog provenance fresh apply did not report success: $OUT"
     grep -qi "no backfill\|zero provenance" <<<"$OUT" \
       || fail "script-catalog provenance fresh apply did not state its inert no-backfill boundary: $OUT"
-    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
-      || fail "script-catalog provenance fresh apply lacks exactly one backup"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "2" ]] \
+      || fail "script-catalog provenance fresh apply lacks its selected backup plus prerequisite backup"
     [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
       || fail "script-catalog provenance fresh apply lacks exactly one intent"
-    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
-      || fail "script-catalog provenance fresh apply lacks exactly one receipt"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "1" ]] \
+      || fail "script-catalog provenance fresh apply lacks exactly one selected receipt"
     grep -q '"migrationId": "script_catalog_provenance"' "$BK"/milepost-migration-intent-*.json \
       || fail "script-catalog provenance intent has the wrong migration id"
     [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] \
@@ -1463,6 +1855,7 @@ case "$SCEN" in
     finish ;;
 
   script_catalog_provenance_partial_refuses)
+    seed_script_catalog_provenance_prerequisites
     printf '%s' "$CATALOG_PROVENANCE_INTRO_PARTIAL" > "$STUB_INTROSPECT"
     printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
     seed_script_catalog_provenance_intent
@@ -1473,11 +1866,12 @@ case "$SCEN" in
       || fail "script-catalog provenance partial-state refusal was not explicit: $OUT"
     after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
     [[ "$before" == "$after" ]] || fail "script-catalog provenance partial refusal created a new backup"
-    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
-      || fail "script-catalog provenance partial refusal wrote a receipt"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "0" ]] \
+      || fail "script-catalog provenance partial refusal wrote its receipt"
     finish ;;
 
   script_catalog_provenance_receipt_gap_recovery)
+    seed_script_catalog_provenance_prerequisites
     printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_EMPTY" > "$STUB_INTROSPECT"
     printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
     seed_script_catalog_provenance_intent
@@ -1487,22 +1881,28 @@ case "$SCEN" in
     grep -q "MIGRATION RECOVERED" <<<"$OUT" || fail "script-catalog provenance receipt-gap recovery was not reported: $OUT"
     after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
     [[ "$before" == "$after" ]] || fail "script-catalog provenance receipt-gap recovery created a new backup"
-    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
-      || fail "script-catalog provenance receipt-gap recovery lacks exactly one receipt"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "1" ]] \
+      || fail "script-catalog provenance receipt-gap recovery lacks exactly one selected receipt"
     finish ;;
 
   script_catalog_provenance_populated_without_receipt_refuses)
+    seed_script_catalog_provenance_prerequisites
     printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
     printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
     run_migrate_script_catalog_provenance apply
     (( RC != 0 )) || fail "script-catalog provenance should refuse populated schema without a receipt"
     grep -Eqi "receipt|populated|manual review" <<<"$OUT" \
       || fail "script-catalog provenance populated-without-receipt refusal was not explicit: $OUT"
-    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
-      || fail "script-catalog provenance populated-without-receipt touched the backup root"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] \
+      || fail "script-catalog provenance populated-without-receipt created a selected backup"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "0" ]] \
+      || fail "script-catalog provenance populated-without-receipt wrote its receipt"
     finish ;;
 
   script_catalog_provenance_populated_idempotent_retry)
+    seed_script_catalog_provenance_prerequisites
     printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
     printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
     seed_script_catalog_provenance_receipt
@@ -1517,11 +1917,12 @@ case "$SCEN" in
     [[ "$before" == "$after" ]] || fail "script-catalog provenance populated idempotent retry created a new backup"
     [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
       || fail "script-catalog provenance populated idempotent retry created an intent"
-    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
-      || fail "script-catalog provenance populated idempotent retry replaced or duplicated its receipt"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "1" ]] \
+      || fail "script-catalog provenance populated idempotent retry replaced or duplicated its selected receipt"
     finish ;;
 
   script_catalog_provenance_receipted_drift_refuses)
+    seed_script_catalog_provenance_prerequisites
     printf '%s' "$CATALOG_PROVENANCE_INTRO_PARTIAL" > "$STUB_INTROSPECT"
     printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
     seed_script_catalog_provenance_receipt
@@ -1532,8 +1933,301 @@ case "$SCEN" in
       || fail "script-catalog provenance receipted-drift refusal was not explicit: $OUT"
     after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
     [[ "$before" == "$after" ]] || fail "script-catalog provenance receipted drift created a new backup"
-    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
-      || fail "script-catalog provenance receipted drift replaced or duplicated its receipt"
+    [[ "$(migration_receipt_count script_catalog_provenance)" == "1" ]] \
+      || fail "script-catalog provenance receipted drift replaced or duplicated its selected receipt"
+    finish ;;
+
+  script_community_foundation_bad_archive_refuses)
+    BAD="$WORK/script-community-bad-archive"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVECOMMUNITY" -C "$BAD/pkg"
+    printf '%s\n' '-- unapproved extra payload' > "$BAD/pkg/migration/unapproved.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-community foundation should refuse an archive with an extra payload"
+    grep -Eqi "archive|entry|member|refused" <<<"$OUT" \
+      || fail "script-community foundation bad archive refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "script-community foundation bad archive touched the backup root"
+    finish ;;
+
+  script_community_foundation_hash_mismatch_refuses)
+    BAD="$WORK/script-community-bad-hash"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVECOMMUNITY" -C "$BAD/pkg"
+    sed -i '0,/script_community_publications/s//script_community_publicationx/' \
+      "$BAD/pkg/migration/2026-08-21_script_community_foundation.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-community foundation should refuse a checksum-mismatched payload"
+    grep -qi "checksum mismatch" <<<"$OUT" \
+      || fail "script-community foundation hash refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "script-community foundation bad hash touched the backup root"
+    finish ;;
+
+  script_community_foundation_missing_catalog_refuses)
+    seed_self_healing_v2_receipt
+    printf '%s' "$COMMUNITY_INTRO_S0" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC != 0 )) || fail "script-community foundation should require the receipted catalog predecessor"
+    grep -Eqi "script-catalog provenance.*prerequisite.*receipt|prerequisite lacks" <<<"$OUT" \
+      || fail "script-community foundation missing-catalog refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation missing-catalog refusal created a selected backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "0" ]] \
+      || fail "script-community foundation missing-catalog refusal wrote its receipt"
+    finish ;;
+
+  script_community_foundation_drifted_catalog_refuses)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S0" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PARTIAL" > "$STUB_CATALOG_PREREQ"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC != 0 )) || fail "script-community foundation should refuse a drifted catalog predecessor"
+    grep -Eqi "script-catalog provenance.*live schema.*drift" <<<"$OUT" \
+      || fail "script-community foundation catalog-drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation catalog-drift refusal created a selected backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "0" ]] \
+      || fail "script-community foundation catalog-drift refusal wrote its receipt"
+    finish ;;
+
+  script_community_foundation_backup_refuses)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S0" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
+          MP_STUB_SELECTED_ID=script_community_foundation \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVECOMMUNITY" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-community foundation should refuse when its backup fails"
+    grep -qi "backup failed" <<<"$OUT" \
+      || fail "script-community foundation backup refusal was not explicit: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "script-community foundation applied after backup failure"
+    [[ "$(migration_receipt_count script_community_foundation)" == "0" ]] \
+      || fail "script-community foundation wrote its receipt after backup failure"
+    finish ;;
+
+  script_community_foundation_audit)
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          bash "$DEPLOY/remote_migrate.sh" audit "$ARCHIVECOMMUNITY" 2>&1)"; RC=$?
+    (( RC == 0 )) || fail "script-community foundation audit exited $RC: $OUT"
+    grep -q "MIGRATION AUDIT" <<<"$OUT" || fail "script-community foundation audit did not print the plan"
+    grep -qi "immutable.*publication\|copy-on-import" <<<"$OUT" \
+      || fail "script-community foundation audit lost its immutable copy-on-import boundary: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "script-community foundation audit wrote under the backup root"
+    finish ;;
+
+  script_community_foundation_apply_success)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S0" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_script_community_foundation apply
+    (( RC == 0 )) || fail "script-community foundation S0 apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "script-community foundation S0 apply did not report success: $OUT"
+    grep -qi "no backfill\|no.*executable script" <<<"$OUT" \
+      || fail "script-community foundation S0 apply lost its inert boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "3" ]] \
+      || fail "script-community foundation S0 apply lacks its selected backup plus two prerequisite backups"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-community foundation S0 apply lacks exactly one intent"
+    [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
+      || fail "script-community foundation S0 apply lacks exactly one selected receipt"
+    grep -q '"migrationId": "script_community_foundation"' "$BK"/milepost-migration-intent-*.json \
+      || fail "script-community foundation S0 intent has the wrong migration id"
+    finish ;;
+
+  script_community_foundation_s1_resume)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S1" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    seed_script_community_foundation_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC == 0 )) || fail "script-community foundation S1 resume exited $RC: $OUT"
+    grep -q "exact empty script-community S1" <<<"$OUT" \
+      || fail "script-community foundation S1 resume was not explicit: $OUT"
+    grep -q "withdrawals CREATE and the scripts ALTER" <<<"$OUT" \
+      || fail "script-community foundation S1 resume did not bound the remaining DDL: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation S1 resume created a new backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
+      || fail "script-community foundation S1 resume lacks exactly one selected receipt"
+    finish ;;
+
+  script_community_foundation_historical_s1_resume)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S1" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    historical_target=4444444444444444444444444444444444444444
+    seed_script_community_foundation_intent "$historical_target" 20260820T140000Z
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC == 0 )) || fail "script-community historical S1 resume exited $RC: $OUT"
+    grep -q "exact empty script-community S1" <<<"$OUT" \
+      || fail "script-community historical S1 resume was not explicit: $OUT"
+    [[ -n "$(find "$BK" -name "milepost-migration-receipt-*-$historical_target.json" 2>/dev/null)" ]] \
+      || fail "script-community S1 resume did not preserve the historical intent/backup target identity"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community historical S1 resume created a new backup"
+
+    printf '%s' "$COMMUNITY_INTRO_S3_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate_script_community_foundation apply
+    (( RC == 0 )) || fail "script-community could not verify its recovered historical S1 receipt: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "script-community second historical S1 retry did not use the recovered receipt: $OUT"
+    [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
+      || fail "script-community historical S1 recovery duplicated its selected receipt"
+    finish ;;
+
+  script_community_foundation_s2_resume)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S2" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    seed_script_community_foundation_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC == 0 )) || fail "script-community foundation S2 resume exited $RC: $OUT"
+    grep -q "exact empty script-community S2" <<<"$OUT" \
+      || fail "script-community foundation S2 resume was not explicit: $OUT"
+    grep -q "only the scripts ALTER" <<<"$OUT" \
+      || fail "script-community foundation S2 resume did not bound the remaining DDL: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation S2 resume created a new backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
+      || fail "script-community foundation S2 resume lacks exactly one selected receipt"
+    finish ;;
+
+  script_community_foundation_wrong_order_refuses)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    seed_script_community_foundation_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC != 0 )) || fail "script-community foundation should refuse wrong-order state"
+    grep -Eqi "wrong-order|drift|manual review" <<<"$OUT" \
+      || fail "script-community foundation wrong-order refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation wrong-order refusal created a new backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "0" ]] \
+      || fail "script-community foundation wrong-order refusal wrote its receipt"
+    finish ;;
+
+  script_community_foundation_nonempty_prefix_refuses)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_NONEMPTY_PREFIX" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    seed_script_community_foundation_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC != 0 )) || fail "script-community foundation should refuse a nonempty prefix"
+    grep -Eqi "nonempty-prefix|drift|manual review" <<<"$OUT" \
+      || fail "script-community foundation nonempty-prefix refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation nonempty-prefix refusal created a new backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "0" ]] \
+      || fail "script-community foundation nonempty-prefix refusal wrote its receipt"
+    finish ;;
+
+  script_community_foundation_reserved_collision_refuses)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_RESERVED_COLLISION" > "$STUB_INTROSPECT"
+    printf '%s' "$COMMUNITY_APPLY_OK" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC != 0 )) || fail "script-community foundation should refuse a reserved community_ collision"
+    grep -Eqi "reserved-prefix|collision|drift|manual review" <<<"$OUT" \
+      || fail "script-community foundation reserved-prefix refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] \
+      || fail "script-community foundation reserved-prefix refusal created a selected backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "0" ]] \
+      || fail "script-community foundation reserved-prefix refusal wrote its receipt"
+    finish ;;
+
+  script_community_foundation_receipt_gap_recovery)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S3_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_community_foundation_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC == 0 )) || fail "script-community foundation S3 receipt-gap recovery exited $RC: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" \
+      || fail "script-community foundation S3 receipt-gap recovery was not reported: $OUT"
+    grep -q "ALTER was not rerun" <<<"$OUT" \
+      || fail "script-community foundation S3 recovery did not prove no ALTER replay: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation S3 recovery created a new backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
+      || fail "script-community foundation S3 recovery lacks exactly one selected receipt"
+    finish ;;
+
+  script_community_foundation_populated_without_receipt_refuses)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S3_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC != 0 )) || fail "script-community foundation should refuse populated S3 without a receipt"
+    grep -Eqi "populated|receipt|manual review" <<<"$OUT" \
+      || fail "script-community foundation populated-without-receipt refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] \
+      || fail "script-community foundation populated-without-receipt created a selected backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "0" ]] \
+      || fail "script-community foundation populated-without-receipt wrote its receipt"
+    finish ;;
+
+  script_community_foundation_populated_idempotent_retry)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_S3_POPULATED" > "$STUB_INTROSPECT"
+    # The selected S3 contract supersedes the catalog applier's frozen pre-community scripts shape.
+    # If the runner incorrectly introspects that older shape here, this deliberate drift fixture fails.
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PARTIAL" > "$STUB_CATALOG_PREREQ"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_community_foundation_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC == 0 )) || fail "script-community foundation populated retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "script-community foundation populated retry was not reported: $OUT"
+    grep -q "2 non-empty community data surfaces preserved" <<<"$OUT" \
+      || fail "script-community foundation populated retry lost its bounded surface count: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation populated retry created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
+      || fail "script-community foundation populated retry created an intent"
+    [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
+      || fail "script-community foundation populated retry replaced or duplicated its selected receipt"
+    finish ;;
+
+  script_community_foundation_receipted_drift_refuses)
+    seed_script_community_foundation_prerequisites
+    printf '%s' "$COMMUNITY_INTRO_DRIFT" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_community_foundation_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_community_foundation apply
+    (( RC != 0 )) || fail "script-community foundation should refuse drift after receipt"
+    grep -Eqi "receipted|no longer matches|manual review" <<<"$OUT" \
+      || fail "script-community foundation receipted-drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-community foundation receipted drift created a new backup"
+    [[ "$(migration_receipt_count script_community_foundation)" == "1" ]] \
+      || fail "script-community foundation receipted drift replaced or duplicated its selected receipt"
     finish ;;
 
   migrate_audit)
