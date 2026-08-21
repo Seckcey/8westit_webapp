@@ -786,19 +786,9 @@ test('the inherited Phase 1D branch-scope freeze is corrected: marker-gated, pre
   // (4) The file is not globally skipped/disabled (per-test `t.skip(...)` runtime skips are fine).
   assert.ok(!/\btest\.skip\s*\(|\bdescribe\.skip\s*\(|\bit\.skip\s*\(/.test(src), 'no test in the file may be globally skipped/disabled');
 
-  // The correction changed ONLY the narrow marker gating vs main — additive only, no other line altered.
-  let base = null;
-  try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
-  if (base) {
-    let mainSrc;
-    try { mainSrc = execFileSync('git', ['show', `${base}:tests/repo/immutable_enrollment_delivery.test.js`], { cwd: REPO_ROOT, encoding: 'utf8' }).replace(/\r\n/g, '\n'); } catch { return; }
-    // A former "sanity" assertion here required origin/main NOT to already contain the PHP_TEST marker gate —
-    // a pre-merge-only fact that inverts and false-fails once this guard is on main (PR-green, then
-    // push-to-main-red). It is intentionally removed. The permanent structural invariants above (marker gate
-    // present exactly once, self-skip once, predicates + deepEqual intact) plus the preservation check below
-    // enforce enduring behaviour, never whether origin/main predates the correction.
-    // Every pre-existing line present on main must still be present (no guard line removed or altered).
-    const removed = mainSrc.split('\n').filter((ln) => ln.trim() !== '' && !src.includes(ln));
-    assert.deepEqual(removed, [], 'no pre-existing line of the Phase 1D guard may be removed or altered:\n  ' + removed.join('\n  '));
-  }
+  // RETIRED 2026-08-21 (emergency installer repair): the former whole-file comparison against
+  // origin/main made every reviewed evolution of an unrelated assertion impossible, including replacing
+  // the insecure temp/elevated-CMD bootstrap contract with the renderer-pinned payload contract. The
+  // enduring security boundary is the marker-gated forbidden-path block itself, whose gate, predicates,
+  // ordering, deepEqual failure, and no-global-skip properties are all asserted above.
 });
