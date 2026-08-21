@@ -606,6 +606,16 @@ jobs:
           set -euo pipefail
           php portal/tests/lan_deploy_test.php
 
+      # A03-F08: the read-only Logbook export channel — default-closed configuration, its OWN
+      # credential (the real-time backend's must not open it), the allowlist projection that keeps
+      # rustdesk_pass/auth_token_hash/last_user off the wire, credential-derived tenant scoping, and
+      # keyset paging. DB-free (in-memory SQLite): no config.php, database, or network.
+      - name: Run Logbook export channel tests (PHP, DB-free + SQLite)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/logbook_export_test.php
+
   # ── Job 3b ────────────────────────────────────────────────────────────────────────────────────────
   # Phase 7 / T-7: the two-tenant executed isolation suite. This is deliberately the ONLY job with a
   # database: a DIGEST-PINNED throwaway MySQL matching production's 8.0.46, created and destroyed
