@@ -97,8 +97,9 @@ rather than in the slice, on purpose.
   advisory-locking protected applier, and migration-first release plumbing are source-built, but the
   migration is **not applied or deployed to production** and has no successful live receipt. Production
   tooling synchronization, confirmation, backup, protected apply, receipt verification, and portal release
-  remain separate authorization gates. Immutable community publication and tenant-facing sharing remain
-  separate schema/UI slices.
+  remain separate authorization gates. The next dark community slice now defines immutable publication,
+  withdrawal, and imported-copy attribution in source; its migration is also unapplied and the tenant-facing
+  sharing flow remains a separate UI/runtime slice.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -180,19 +181,21 @@ source but has not been production-applied or receipted, and remains mandatory b
 portal release. V2 accepts only a current catalog revision copied into a script owned by the automation's
 tenant—legacy or NULL/shared scripts do not become eligible by matching a name or body.
 
-### Community script library — current sharing track
-Atera-style sharing remains a future product track: a tenant's script would stay private unless explicitly
-published, and an approved immutable publication would be visible to other tenants to import. It is designed in
+### Community script library — dark foundation built; tenant flow next
+Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
+published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
 roughly one Phase 6 slice — because the hard safety work already exists: an imported script is inert
 until an operator approves that exact revision, and the 4A.5 risk classification runs on import.
 Import **copies**, never links, so a publisher can never edit a script already running in someone
-else's fleet. NULL/shared rows are now copy-on-import and cannot overwrite a tenant's row. The current
-provenance foundation covers only the 8 West built-in catalog and tenant-owned copies; it adds no publish
-action, community snapshot store, cross-tenant browse/import query, or Mine / Community / Built-in UI.
-Immutable publication revisions, source-tenant attribution, withdrawal/moderation, and the tenant-facing
-flow remain later work. Any future import must still create a private, inert tenant-owned copy and never
-grant execution approval.
+else's fleet. NULL/shared rows are copy-on-import and cannot overwrite a tenant's row. The dark foundation
+now adds immutable publication snapshots, source-tenant attribution, a separate withdrawal record, exact
+community-copy provenance, approval-fingerprint binding, and database/pure tests. It is documented in
+[`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). It adds no publish action,
+cross-tenant browse/import query, or Mine / Community / Built-in UI, and its migration has no protected
+production path or live receipt yet. Those tenant-facing actions, executed two-tenant race proofs, and the
+protected migration release are the next slices. Every import must create a private, inert tenant-owned copy
+and never grant execution approval.
 
 ## Larger phases still open
 

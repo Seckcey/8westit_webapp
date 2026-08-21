@@ -1218,6 +1218,12 @@ function mp_catalog_self_heal_profile_for_script(array $script): ?array
     $catalogKey = $script['catalog_key'] ?? null;
     $catalogRevision = $script['catalog_revision'] ?? null;
     $catalogImportedAt = $script['catalog_imported_at'] ?? null;
+    $communityPublicationId = $script['community_publication_id'] ?? null;
+    $communityPublisherTenantId = $script['community_publisher_tenant_id'] ?? null;
+    // Community publications are an independent supply-chain surface. They can never acquire a product
+    // built-in repair profile, including a forged/partial tuple whose execution bytes resemble a built-in.
+    if ($communityPublicationId !== null || $communityPublisherTenantId !== null
+        || (is_string($catalogKey) && strncmp($catalogKey, 'community_', 10) === 0)) return null;
     if ((!is_int($tenantId) && !is_string($tenantId)) || (int)$tenantId <= 0
         || !is_string($catalogKey) || $catalogKey === ''
         || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1

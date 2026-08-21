@@ -439,6 +439,7 @@ jobs:
         run: |
           set -euo pipefail
           php portal/tests/script_catalog_test.php
+          php portal/tests/script_community_test.php
           php portal/tests/jobs_lib_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php
@@ -689,6 +690,7 @@ jobs:
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php tools/deploy/tests/script_catalog_provenance_migration_db_test.php
+          php tools/deploy/tests/script_community_foundation_migration_db_test.php
           php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
           php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
           php tools/deploy/tests/snmp_foundation_migration_db_test.php
