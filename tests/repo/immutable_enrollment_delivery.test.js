@@ -188,9 +188,12 @@ test('the CMD renderer is NON-cumulative (independent chunks, exit-code propagat
   const fn = lib.slice(i, lib.indexOf("\n}", i));
   assert.ok(i > 0 && fn.length > 0, 'id_render_bootstrap_cmd must exist');
   assert.ok(!/MP_B64\s*=\s*%MP_B64%/.test(fn), 'the renderer must NOT self-append %MP_B64% (cumulative expansion overflows the CMD limit)');
-  assert.ok(/>>"%MP_B64F%" echo /.test(fn), 'the renderer must append independent base64 chunks to a temp file');
+  assert.ok(/\$lines\[\] = 'echo ' \. \$c/.test(fn), 'the renderer must emit independent bounded base64 records');
+  assert.ok(/\$input -join[\s\S]*ScriptBlock\]::Create[\s\S]*\) \| "%MP_PS%"/.test(fn),
+    'the renderer must decode and execute the bootstrap in memory through the trusted PowerShell path');
   assert.ok(/exit \/b %MP_RC%/.test(fn), 'the CMD must propagate the PowerShell exit code');
-  assert.ok(/rmdir \/s \/q "%MP_DIR%"/.test(fn), 'the CMD must remove its working directory');
+  assert.doesNotMatch(fn, /MP_B64F|MP_PS1|%TEMP%|mkdir|rmdir|del \/|\.ps1"/,
+    'the renderer must not stage an executable bootstrap in user-writable storage');
   assert.ok(/id_portal_url_is_cmd_safe/.test(lib), 'the portal URL must be validated CMD-safe rather than raw-interpolated');
 });
 
@@ -249,6 +252,30 @@ test('no agent runtime C#, Product.wxs, or migration is changed by this branch',
   // forbids an agent-C#/Product.wxs/migration change WITHIN a Phase 1D diff, and self-skips on other sprints.
   // (Authorized narrow correction — Phase 4A.4.)
   if (!changed.includes(PHP_TEST)) { t.skip('not the Phase 1D change set'); return; }
+  // The 1.21.2 emergency fixes the immutable launcher and the optional RustDesk runtime together.
+  // Keep that exception closed over the exact reviewed runtime paths and two independent regression
+  // markers; any other agent C#, Product.wxs sibling, or migration still reaches the original freeze.
+  const emergencyMarkers = [
+    'tests/repo/windows_agent_hotfix.test.js',
+    'tests/repo/rustdesk_relay_lifecycle.test.js',
+  ];
+  const emergencyAllowed = new Set([
+    'agent/EightWestAgent/AgentState.cs',
+    'agent/EightWestAgent/RustDeskManager.cs',
+    'agent/EightWestAgent/Worker.cs',
+    'agent/installer/Product.wxs',
+  ]);
+  if (emergencyMarkers.every((f) => changed.includes(f))) {
+    const emergencyForbidden = changed.filter((f) =>
+      (/^agent\/EightWestAgent\/.*\.cs$/.test(f) ||
+       /Product\.wxs$/.test(f) ||
+       /^portal\/db\/migrations\//.test(f)) &&
+      !emergencyAllowed.has(f));
+    assert.deepEqual(emergencyForbidden, [],
+      'the 1.21.2 emergency may modify only its exact reviewed agent/Product paths and no migration: ' +
+      emergencyForbidden.join(', '));
+    return;
+  }
   const forbidden = changed.filter((f) =>
     /^agent\/EightWestAgent\/.*\.cs$/.test(f) ||
     /Product\.wxs$/.test(f) ||

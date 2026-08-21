@@ -614,8 +614,7 @@ function id_portal_url_is_cmd_safe(string $url): bool
     return (bool)preg_match('#^https://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/\-]*)?$#', $url);
 }
 
-/** Per-chunk length of the embedded base64. Kept well under the ~8191 CMD expanded-line limit even
- *  after `%MP_B64F%` expands to a long temp path. */
+/** Per-chunk length of the embedded base64. Kept well under CMD's ~8191 expanded-line limit. */
 const ID_CMD_CHUNK = 4000;
 
 /**
@@ -624,14 +623,17 @@ const ID_CMD_CHUNK = 4000;
  * path, a signer secret, or a URL-embedded authorization token.
  *
  * Reconstruction is NON-CUMULATIVE: the bootstrap PowerShell ($ps1Content) is base64-encoded and
- * written as INDEPENDENT chunks appended to a temp file (`>>"%MP_B64F%" echo <chunk>`). Each emitted
- * line's expanded length is bounded (path + one chunk), so it never approaches the CMD command-length
- * limit — unlike the old `set "MP_B64=%MP_B64%<chunk>"` self-append, whose expansion grew per line.
- * PowerShell reads the file, strips whitespace, and base64-decodes it back to the exact PS1 bytes.
+ * emitted as independent `echo` records into a private pipe. Each line's expanded length is bounded,
+ * so it never approaches CMD's command-length limit. The elevated inbox Windows PowerShell process
+ * joins and decodes those records in memory; no user-writable temporary script is created or executed.
  *
+ * Before setting the ticket, the CMD derives cmd.exe and Windows PowerShell 5.1 from cmd.exe's own
+ * `__APPDIR__` dynamic path, checks its token, and re-launches only
+ * its own path through UAC when needed. The elevated command line contains the script path plus a
+ * non-secret marker — never the ticket, enrollment key, Authorization header, or manifest data.
  * Ticket and portal reach PowerShell via CMD environment variables (`$env:MP_*`), never interpolated
- * into the PowerShell command string. The encoded temp file, decoded PS1, and working directory are
- * removed on every path, and the PowerShell exit code is propagated out of the CMD.
+ * into the PowerShell command string. Failure and UAC-cancellation paths remain visible, and the exact
+ * child/PowerShell result code is propagated out of the CMD.
  */
 function id_render_bootstrap_cmd(string $ps1Content, string $portalBaseUrl, string $ticket): string
 {
@@ -643,36 +645,95 @@ function id_render_bootstrap_cmd(string $ps1Content, string $portalBaseUrl, stri
     }
     $b64 = base64_encode($ps1Content);            // standard base64 alphabet is CMD-echo-safe (A-Za-z0-9+/=)
     $chunks = str_split($b64, ID_CMD_CHUNK);
-    $suffix = bin2hex(random_bytes(8));           // unique working-dir name per download
 
     $lines = [];
     $lines[] = '@echo off';
-    $lines[] = 'setlocal EnableExtensions';
+    $lines[] = 'setlocal EnableExtensions DisableDelayedExpansion';
+    // Remove an inherited environment shadow so CMD exposes its own executable directory through
+    // the __APPDIR__ dynamic variable. Every child interpreter is then an absolute inbox binary,
+    // never a same-named executable from Downloads, the current directory, PATH, or ComSpec.
+    $lines[] = 'set "__APPDIR__="';
+    $lines[] = 'set "MP_APPDIR=%__APPDIR__%"';
+    $lines[] = 'if not defined MP_APPDIR goto mp_trusted_runtime_failed';
+    $lines[] = 'set "MP_CMD=%MP_APPDIR%cmd.exe"';
+    $lines[] = 'set "MP_PS=%MP_APPDIR%WindowsPowerShell\v1.0\powershell.exe"';
+    $lines[] = 'if not exist "%MP_CMD%" goto mp_trusted_runtime_failed';
+    $lines[] = 'if not exist "%MP_PS%" goto mp_trusted_runtime_failed';
+    $lines[] = 'set "ComSpec=%MP_CMD%"';
+    $lines[] = 'set "MP_SELF=%~f0"';
+    // Read-only token check. Nothing has been downloaded, created, deleted, or written at this point.
+    $adminCheck = '$id=[Security.Principal.WindowsIdentity]::GetCurrent();'
+        . '$p=New-Object Security.Principal.WindowsPrincipal($id);'
+        . 'if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 0}else{exit 1}';
+    $lines[] = '"%MP_PS%" -NoProfile -Command "' . $adminCheck . '"';
+    $lines[] = 'if "%ERRORLEVEL%"=="0" goto mp_elevated';
+    $lines[] = 'if /I "%~1"=="--mp-elevated" goto mp_elevation_failed';
+    $lines[] = 'echo Milepost needs Windows administrator approval before it downloads or writes anything.';
+    // Only MP_SELF crosses the UAC boundary. The ticket is deliberately not set until :mp_elevated.
+    $elevate = 'try{'
+        . 'if($env:MP_SELF -match \'[%&|<>^!]\' -or $env:MP_SELF.Contains([char]34)){exit 87};'
+        . '$q=[char]34;$a=\'/d /c \'+$q+$q+$env:MP_SELF+$q+\' --mp-elevated\'+$q;'
+        . '$p=Start-Process -FilePath $env:MP_CMD -ArgumentList $a -Verb RunAs -Wait -PassThru -ErrorAction Stop;'
+        . 'exit $p.ExitCode'
+        . '}catch [ComponentModel.Win32Exception]{if($_.Exception.NativeErrorCode -eq 1223){exit 1223};exit 1}'
+        . 'catch{exit 1}';
+    $lines[] = '"%MP_PS%" -NoProfile -Command "' . $elevate . '"';
+    $lines[] = 'set "MP_RC=%ERRORLEVEL%"';
+    $lines[] = 'if "%MP_RC%"=="1223" goto mp_uac_cancelled';
+    $lines[] = 'if "%MP_RC%"=="0" goto mp_parent_done';
+    $lines[] = 'if "%MP_RC%"=="3010" goto mp_parent_done';
+    $lines[] = 'echo.';
+    $lines[] = 'echo Milepost installation failed with exit code %MP_RC%.';
+    $lines[] = 'echo The elevated window shows the safe failure stage.';
+    $lines[] = 'echo If protected storage was created, the durable result is:';
+    $lines[] = 'echo C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log';
+    $lines[] = 'pause';
+    $lines[] = ':mp_parent_done';
+    $lines[] = 'endlocal & exit /b %MP_RC%';
+    $lines[] = ':mp_uac_cancelled';
+    $lines[] = 'echo.';
+    $lines[] = 'echo Milepost installation was canceled at the Windows administrator prompt.';
+    $lines[] = 'echo Milepost did not download or write anything.';
+    $lines[] = 'pause';
+    $lines[] = 'endlocal & exit /b 1223';
+    $lines[] = ':mp_elevation_failed';
+    $lines[] = 'echo.';
+    $lines[] = 'echo Milepost could not establish administrator access. Nothing was downloaded or written.';
+    $lines[] = 'pause';
+    $lines[] = 'endlocal & exit /b 5';
+    $lines[] = ':mp_elevated';
     $lines[] = 'set "MP_TICKET=' . $ticket . '"';
     $lines[] = 'set "MP_PORTAL=' . $portalBaseUrl . '"';
-    $lines[] = 'set "MP_DIR=%TEMP%\\mp-ib-' . $suffix . '"';
-    $lines[] = 'set "MP_B64F=%MP_DIR%\\b.b64"';
-    $lines[] = 'set "MP_PS1=%MP_DIR%\\b.ps1"';
-    $lines[] = 'if exist "%MP_DIR%" rmdir /s /q "%MP_DIR%"';
-    $lines[] = 'mkdir "%MP_DIR%"';
+    $lines[] = '(';
     foreach ($chunks as $c) {
-        // Each line is independent: `>>"<file>" echo <chunk>` — expanded length is path + chunk, constant.
-        $lines[] = '>>"%MP_B64F%" echo ' . $c;
+        // Standard base64 contains no CMD grouping/metacharacters, so each bounded line is pipe-safe.
+        $lines[] = 'echo ' . $c;
     }
-    // Decode the reconstructed base64 (whitespace stripped) to the PS1 and run it with the ticket/portal
-    // from the environment. -ExecutionPolicy Bypass is scoped to this one process only.
+    // Decode and execute the exact bootstrap bytes inside the trusted elevated PowerShell process.
+    // The ticket and portal remain process environment/arguments in memory; neither enters its command line.
     $ps = '$ErrorActionPreference=' . "'Stop';"
-        . '$b=[IO.File]::ReadAllText($env:MP_B64F) -replace ' . "'\\s',''" . ';'
-        . '[IO.File]::WriteAllBytes($env:MP_PS1,[Convert]::FromBase64String($b));'
-        . '& $env:MP_PS1 -PortalBaseUrl $env:MP_PORTAL -Ticket $env:MP_TICKET';
-    $lines[] = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' . $ps . '"';
+        . '$b=($input -join ' . "''" . ');'
+        . '$raw=[Convert]::FromBase64String($b);'
+        . '$text=[Text.Encoding]::UTF8.GetString($raw);'
+        . '$block=[ScriptBlock]::Create($text);'
+        . '& $block -PortalBaseUrl $env:MP_PORTAL -Ticket $env:MP_TICKET';
+    $lines[] = ') | "%MP_PS%" -NoProfile -Command "' . $ps . '"';
     $lines[] = 'set "MP_RC=%ERRORLEVEL%"';
-    // Cleanup on EVERY path: encoded temp file, decoded PS1, and the whole working directory.
-    $lines[] = 'del /f /q "%MP_B64F%" "%MP_PS1%" 2>nul';
-    $lines[] = 'rmdir /s /q "%MP_DIR%" 2>nul';
     $lines[] = 'set "MP_TICKET="';
-    $lines[] = 'set "MP_B64F="';
-    // Propagate the PowerShell result out of the CMD.
+    $lines[] = 'if "%MP_RC%"=="0" goto mp_child_done';
+    $lines[] = 'if "%MP_RC%"=="3010" goto mp_child_done';
+    $lines[] = 'echo.';
+    $lines[] = 'echo Milepost installation failed with exit code %MP_RC%.';
+    $lines[] = 'echo Safe result log: C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log';
+    $lines[] = 'echo Existing Milepost data was left untouched when storage safety could not be proven.';
+    $lines[] = 'pause';
+    $lines[] = ':mp_child_done';
     $lines[] = 'endlocal & exit /b %MP_RC%';
+    $lines[] = ':mp_trusted_runtime_failed';
+    $lines[] = 'echo.';
+    $lines[] = 'echo Milepost could not locate the trusted Windows command and PowerShell runtimes.';
+    $lines[] = 'echo Nothing was downloaded or written. Contact 8 West IT support.';
+    $lines[] = 'pause';
+    $lines[] = 'endlocal & exit /b 1';
     return implode("\r\n", $lines) . "\r\n";
 }

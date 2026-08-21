@@ -161,6 +161,52 @@ t('CMD contains no raw enrollment key (no 64-hex)', !preg_match('/[a-f0-9]{64}/'
 t('CMD does not embed an artifact filesystem path', strpos($cmd, $tmp) === false && stripos($cmd, 'installers\\agent-template') === false);
 t('CMD does not put the ticket in a URL query', !preg_match('#\?[^\"]*' . preg_quote($ticket, '#') . '#', $cmd));
 t('CMD reads ticket/portal from env, not interpolated into the PS command', strpos($cmd, '$env:MP_TICKET') !== false && strpos($cmd, '$env:MP_PORTAL') !== false);
+t('CMD pins every interpreter to cmd.exe own trusted inbox directory',
+    strpos($cmd, 'set "__APPDIR__="') !== false
+    && strpos($cmd, 'set "MP_CMD=%MP_APPDIR%cmd.exe"') !== false
+    && strpos($cmd, 'set "MP_PS=%MP_APPDIR%WindowsPowerShell\v1.0\powershell.exe"') !== false
+    && strpos($cmd, 'set "ComSpec=%MP_CMD%"') !== false
+    && strpos($cmd, 'Start-Process -FilePath $env:MP_CMD') !== false
+    && !preg_match('/^powershell\b/im', $cmd));
+t('CMD avoids execution-policy overrides that endpoint security can reject',
+    strpos($cmd, '-ExecutionPolicy') === false
+    && substr_count($cmd, '"%MP_PS%" -NoProfile -Command') === 3);
+$elevatedLabel = strpos($cmd, ':mp_elevated');
+$preElevation = $elevatedLabel === false ? $cmd : substr($cmd, 0, $elevatedLabel);
+t('CMD performs the UAC handoff before setting the ticket', $elevatedLabel !== false
+    && strpos($preElevation, $ticket) === false
+    && strpos($preElevation, 'MP_TICKET') === false
+    && strpos($cmd, 'set "MP_TICKET=' . $ticket . '"') > $elevatedLabel);
+t('CMD performs no bootstrap filesystem or network mutation before elevation',
+    !preg_match('/(?:mkdir|rmdir|del \/|installer_manifest|installer_artifact|Invoke-WebRequest|Invoke-RestMethod)/i', $preElevation));
+$elevationLine = '';
+foreach (explode("\r\n", $cmd) as $cmdLine) {
+    if (strpos($cmdLine, '-Verb RunAs') !== false) { $elevationLine = $cmdLine; break; }
+}
+t('UAC command line contains only the script-path handoff, never install secrets',
+    $elevationLine !== ''
+    && strpos($elevationLine, '$env:MP_SELF') !== false
+    && strpos($elevationLine, $ticket) === false
+    && stripos($elevationLine, 'MP_TICKET') === false
+    && stripos($elevationLine, 'ENROLLKEY') === false
+    && stripos($elevationLine, 'Authorization') === false
+    && stripos($elevationLine, 'manifest') === false);
+t('CMD handles UAC cancellation visibly before returning the cancellation code',
+    strpos($cmd, 'if "%MP_RC%"=="1223" goto mp_uac_cancelled') !== false
+    && strpos($cmd, 'Milepost installation was canceled') !== false
+    && strpos($cmd, 'pause') !== false
+    && strpos($cmd, 'exit /b 1223') !== false);
+t('CMD keeps install failures visible and names the durable safe result log',
+    strpos($cmd, 'Milepost installation failed with exit code %MP_RC%.') !== false
+    && strpos($cmd, 'C:\\ProgramData\\8WestIT\\InstallerCache\\MilepostInstallerResult.log') !== false
+    && substr_count($cmd, 'pause') >= 3);
+t('CMD propagates the elevated child and PowerShell result codes',
+    substr_count($cmd, 'endlocal & exit /b %MP_RC%') >= 2);
+t('CMD reconstructs and executes the bootstrap in memory without a user-writable script',
+    strpos($cmd, '$b=($input -join') !== false
+    && strpos($cmd, '[ScriptBlock]::Create($text)') !== false
+    && strpos($cmd, ') | "%MP_PS%"') !== false
+    && !preg_match('/(?:%TEMP%|MP_B64F|MP_PS1|\.ps1"|mkdir|rmdir|del \/)/i', $cmd));
 
 try { id_render_bootstrap_cmd($ps1, 'http://insecure', $ticket); $threw = false; } catch (Throwable $e) { $threw = true; }
 t('CMD rendering refuses a non-https portal', $threw);
@@ -232,15 +278,15 @@ $cmdLines = explode("\r\n", $cmdReal);
 $sub200 = str_repeat('X', 200);
 $maxExpanded = 0;
 foreach ($cmdLines as $ln) {
-    $ex = str_replace(['%MP_B64F%', '%MP_PS1%', '%MP_DIR%', '%TEMP%', '%ERRORLEVEL%', '%MP_RC%', '%MP_TICKET%', '%MP_PORTAL%'],
-        [$sub200 . '\\mp-ib-XXXXXXXX\\b.b64', $sub200 . '\\mp-ib-XXXXXXXX\\b.ps1', $sub200 . '\\mp-ib-XXXXXXXX', $sub200, '2147483647', '2147483647', $ticket, 'https://support.8westit.com'], $ln);
+    $ex = str_replace(['%MP_APPDIR%', '%MP_CMD%', '%MP_PS%', '%MP_SELF%', '%ERRORLEVEL%', '%MP_RC%', '%MP_TICKET%', '%MP_PORTAL%'],
+        [$sub200, $sub200 . '\\cmd.exe', $sub200 . '\\powershell.exe', $sub200 . '\\installer.cmd', '2147483647', '2147483647', $ticket, 'https://support.8westit.com'], $ln);
     $maxExpanded = max($maxExpanded, strlen($ex));
 }
 t('every emitted CMD line stays under the 8191 expanded-command limit', $maxExpanded < 8191);
 // Reconstruct the base64 from the independent chunk lines and decode byte-for-byte back to the PS1.
 $reB64 = '';
 foreach ($cmdLines as $ln) {
-    if (preg_match('/^>>"%MP_B64F%" echo (.+)$/', $ln, $mm)) { $reB64 .= $mm[1]; }
+    if (preg_match('/^echo ([A-Za-z0-9+\/]+={0,2})$/', $ln, $mm)) { $reB64 .= $mm[1]; }
 }
 t('the CMD reconstructs the bootstrap PS1 byte-for-byte', base64_decode($reB64) === $realPs1);
 t('the real-bootstrap CMD carries the ticket', strpos($cmdReal, $ticket) !== false);
