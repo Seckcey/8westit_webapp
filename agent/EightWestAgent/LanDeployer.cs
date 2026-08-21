@@ -493,7 +493,7 @@ namespace EightWest.Agent
             {
                 // Transport/HTTP failures land here (a 3xx is a normal response, handled above).
                 // Delete any partial so a future job's cache check can never pick up torn bytes.
-                error = "download failed: " + ex.Message;
+                error = "download failed: " + RuntimeDiagnostics.DescribeException(ex);
                 try
                 {
                     var leftover = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -923,8 +923,7 @@ namespace EightWest.Agent
                 using (var sr = new StreamReader(fs))
                 {
                     string result = null;
-                    var t = new Thread(() => { try { result = sr.ReadToEnd(); } catch { } }) { IsBackground = true };
-                    t.Start();
+                    var t = BackgroundWork.Start("LanDeployPipeRead", () => result = sr.ReadToEnd());
                     return t.Join(capMs) ? result : null;
                 }
             }

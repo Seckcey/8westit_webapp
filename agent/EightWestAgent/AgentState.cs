@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
@@ -58,6 +59,14 @@ namespace EightWest.Agent
         public string RustDeskProvisionStatus { get; set; } = "";
         public string RustDeskProvisionDetail { get; set; } = "";
         public string RustDeskProvisionAtUtc { get; set; } = "";
+
+        /// <summary>
+        /// Persistent optional-provisioning retry ledger. A blocked/quarantined installer must
+        /// not be relaunched immediately after every Milepost service restart. The Worker applies
+        /// a bounded 10m/30m/1h/2h/6h schedule and clears it after verified success.
+        /// </summary>
+        public int RustDeskProvisionFailureCount { get; set; } = 0;
+        public string RustDeskProvisionNextAttemptAtUtc { get; set; } = "";
 
         /// <summary>Last controlled RustDesk update outcome ("" | "ok" | "failed") + sanitized detail.</summary>
         public string RustDeskUpdateStatus { get; set; } = "";
@@ -159,25 +168,52 @@ namespace EightWest.Agent
         // JavaScriptSerializer skips it (never leaks into state.json; no [ScriptIgnore]).
         private readonly object _updateLock = new object();
 
-        private static string Dir =>
+        // Assertion-harness seam. Null in production; tests point it at an isolated temp folder.
+        public static string StorageDirectoryOverrideForTests;
+
+        private static string Dir => StorageDirectoryOverrideForTests ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                          "8WestIT", "Agent");
 
         private static string FilePath => Path.Combine(Dir, "state.json");
+        private static string BackupFilePath => Path.Combine(Dir, "state.json.bak");
+
+        // Static: an old background worker and a newly loaded AgentState must still serialize
+        // access to the one machine file. An instance lock cannot protect that handoff.
+        private static readonly object FileGate = new object();
 
         public static AgentState Load()
         {
+            lock (FileGate)
+            {
+                AgentState loaded;
+                if (TryLoadFile(FilePath, out loaded)) return loaded;
+
+                if (File.Exists(FilePath))
+                    RuntimeDiagnostics.Phase("state_primary_invalid");
+
+                if (TryLoadFile(BackupFilePath, out loaded))
+                {
+                    RuntimeDiagnostics.Phase("state_recovered_from_backup");
+                    return loaded;
+                }
+
+                return new AgentState();
+            }
+        }
+
+        private static bool TryLoadFile(string path, out AgentState state)
+        {
+            state = null;
             try
             {
-                if (File.Exists(FilePath))
-                {
-                    var s = new JavaScriptSerializer().Deserialize<AgentState>(File.ReadAllText(FilePath))
-                            ?? new AgentState();
-                    return NormalizeLoaded(s);
-                }
+                if (!File.Exists(path)) return false;
+                var parsed = new JavaScriptSerializer().Deserialize<AgentState>(File.ReadAllText(path));
+                if (parsed == null) return false;
+                state = NormalizeLoaded(parsed);
+                return true;
             }
-            catch { /* fall through to new */ }
-            return new AgentState();
+            catch { return false; }
         }
 
         /// <summary>
@@ -196,6 +232,8 @@ namespace EightWest.Agent
             if (s.RustDeskProvisionStatus == null) s.RustDeskProvisionStatus = "";
             if (s.RustDeskProvisionDetail == null) s.RustDeskProvisionDetail = "";
             if (s.RustDeskProvisionAtUtc == null) s.RustDeskProvisionAtUtc = "";
+            if (s.RustDeskProvisionFailureCount < 0) s.RustDeskProvisionFailureCount = 0;
+            if (s.RustDeskProvisionNextAttemptAtUtc == null) s.RustDeskProvisionNextAttemptAtUtc = "";
             if (s.RustDeskRelayHost == null) s.RustDeskRelayHost = "";
             if (s.RustDeskRelayKey == null) s.RustDeskRelayKey = "";
             if (s.RustDeskUpdateStatus == null) s.RustDeskUpdateStatus = "";
@@ -249,6 +287,39 @@ namespace EightWest.Agent
         public string ReportablePassword()
             => RustDeskPasswordApplied ? (RustDeskPassword ?? "") : "";
 
+        /// <summary>Pure retry schedule: first failure 10m, then 30m, 1h, 2h, capped at 6h.</summary>
+        public static TimeSpan RustDeskProvisionRetryDelay(int consecutiveFailures)
+        {
+            if (consecutiveFailures <= 1) return TimeSpan.FromMinutes(10);
+            if (consecutiveFailures == 2) return TimeSpan.FromMinutes(30);
+            if (consecutiveFailures == 3) return TimeSpan.FromHours(1);
+            if (consecutiveFailures == 4) return TimeSpan.FromHours(2);
+            return TimeSpan.FromHours(6);
+        }
+
+        /// <summary>Pure/mutating seam; caller persists with Save/SaveStateQuiet.</summary>
+        public TimeSpan ApplyRustDeskProvisionFailure(DateTime nowUtc)
+        {
+            if (RustDeskProvisionFailureCount < int.MaxValue) RustDeskProvisionFailureCount++;
+            var delay = RustDeskProvisionRetryDelay(RustDeskProvisionFailureCount);
+            RustDeskProvisionNextAttemptAtUtc = nowUtc.ToUniversalTime().Add(delay).ToString("o");
+            return delay;
+        }
+
+        public bool ShouldAttemptRustDeskProvision(DateTime nowUtc)
+        {
+            if (!DateTime.TryParse(RustDeskProvisionNextAttemptAtUtc, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var next)) return true;
+            return nowUtc.ToUniversalTime() >= next.ToUniversalTime();
+        }
+
+        /// <summary>Pure/mutating seam; caller persists with Save/SaveStateQuiet.</summary>
+        public void ResetRustDeskProvisionBackoff()
+        {
+            RustDeskProvisionFailureCount = 0;
+            RustDeskProvisionNextAttemptAtUtc = "";
+        }
+
         /// <summary>
         /// Apply a portal RustDesk directive to durable state. Pure/no I/O so callers can save
         /// once and tests can prove that identical heartbeats do not churn state or restart the
@@ -266,19 +337,40 @@ namespace EightWest.Agent
             return true;
         }
 
-        // Serializes Save() end-to-end: multiple threads persist state (main loop, RT,
-        // patch/winget/RustDesk background ops). Also taken around the list locks so the
-        // serializer can never walk SeenJobIds/ResultOutbox mid-mutation.
-        private readonly object _saveLock = new object();
-
         public void Save()
         {
-            lock (_saveLock)
-            lock (SeenJobIds)
-            lock (ResultOutbox)
+            lock (FileGate)
             {
+                string json;
+                lock (SeenJobIds)
+                lock (ResultOutbox)
+                    json = new JavaScriptSerializer().Serialize(this);
+
                 Directory.CreateDirectory(Dir);
-                File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(this));
+                var tempPath = Path.Combine(Dir, "state.json.tmp."
+                    + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    // Same-volume, write-through staging: the live state file is never opened
+                    // with truncate semantics. Flush(true) pushes data before the atomic rename.
+                    using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write,
+                               FileShare.None, 4096, FileOptions.WriteThrough))
+                    using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                    {
+                        writer.Write(json);
+                        writer.Flush();
+                        stream.Flush(true);
+                    }
+
+                    if (File.Exists(FilePath))
+                        File.Replace(tempPath, FilePath, BackupFilePath, ignoreMetadataErrors: true);
+                    else
+                        File.Move(tempPath, FilePath);
+                }
+                finally
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                }
             }
         }
 

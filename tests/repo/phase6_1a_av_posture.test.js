@@ -123,7 +123,7 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(COLLECTOR, /AddAvPostureSeries\(series\);/, 'the collector frames include the AV series');
   assert.match(COLLECTOR, /if \(!_avPostureEnabled\) return;/, 'disabled => zero av_* samples');
   assert.match(COLLECTOR, /_avPostureCache = AvPosture\.Sample\(\);/, 'WMI is queried only on the directive cadence');
-  assert.match(CSPROJ, /<Version>1\.21\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is 1.21.0 with bounded SNMP interface history');
+  assert.match(CSPROJ, /<Version>1\.21\.1<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is the 1.21.1 Windows hotfix');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
   assert.match(HARNESS, /caps\.Length == 21/, 'the harness pins the advertised set at 21 after adding SNMP LLDP topology');
@@ -141,7 +141,7 @@ test('the Mac agent remains outside 6.1a while its later M1 remote capability st
 
 test('CI runs the hermetic suite and pins the moved assertion count', () => {
   assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 597 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 597 after bounded SNMP interface history coverage');
+  assert.match(CI, /ALL 735 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 735 after the Windows hotfix coverage');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
   for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
     assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);

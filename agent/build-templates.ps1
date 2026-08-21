@@ -55,9 +55,14 @@ $binDir  = Join-Path $root "EightWestAgent\bin\$Configuration\net48"
 $instDir = Join-Path $root "installer"
 $outDir  = Join-Path $root "dist\templates"
 $signer  = Join-Path $root "signing\Invoke-MilepostAuthenticode.ps1"
+$validator = Join-Path $root "Test-MilepostMsi.ps1"
+$rustDeskValidator = Join-Path $root "Test-RustDeskInstaller.ps1"
+$httpsDownloader = Join-Path $root "Invoke-MilepostHttpsDownload.ps1"
 $rdUrl   = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe"
 # SHA-256 of the exact file above (must match RustDeskManager.DefaultInstallerSha256).
 $rdSha   = "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2"
+. $httpsDownloader
+$null = Assert-MilepostHttpsDownloadUri -Url $rdUrl
 
 # 64-char placeholder - MUST stay identical to PLACEHOLDER in portal/public/download.php.
 $placeholder = "8WESTIT-ENROLLKEY-PLACEHOLDER-" + ("0" * (64 - "8WESTIT-ENROLLKEY-PLACEHOLDER-".Length))
@@ -142,18 +147,18 @@ if ($needRustDesk) {
   }
   if (-not (Test-Path $rdLocal)) {
     Write-Host "==> Downloading RustDesk client to bundle (~24 MB)" -ForegroundColor Cyan
-    $ProgressPreference = "SilentlyContinue"
-    Invoke-WebRequest $rdUrl -OutFile $rdLocal
+    $null = Invoke-MilepostHttpsDownload -Url $rdUrl -OutFile $rdLocal
   }
-  # HARD hash gate: a corrupted/tampered download must never be baked into the template. RustDesk keeps
-  # its own vendor signature and is NEVER re-signed by 8 West IT.
-  $haveSha = (Get-FileHash $rdLocal -Algorithm SHA256).Hash
-  if ($haveSha -ne $rdSha) {
+  # HARD integrity + publisher gate: require the exact pinned upstream bytes AND PURSLANE's trusted
+  # Authenticode signature. RustDesk keeps that signature and is NEVER re-signed by 8 West IT.
+  try {
+    $rdValidation = & $rustDeskValidator -Path $rdLocal -ExpectedSha256 $rdSha
+  } catch {
     Remove-Item $rdLocal -Force
-    throw "rustdesk-setup.exe SHA-256 mismatch (got $haveSha, pinned $rdSha) - file deleted; NOT bundling."
+    throw "rustdesk-setup.exe failed pinned hash/vendor-signature validation; file deleted; NOT bundling. $($_.Exception.Message)"
   }
   Write-Host ("==> Bundling RustDesk {0}  SHA-256 {1} (verified, vendor-signed, not re-signed)" -f `
-    (Get-Item $rdLocal).VersionInfo.ProductVersion, $haveSha) -ForegroundColor Gray
+    (Get-Item $rdLocal).VersionInfo.ProductVersion, $rdValidation.Sha256) -ForegroundColor Gray
 } else {
   Write-Host "==> Lite-only build: RustDesk is NOT downloaded or bundled." -ForegroundColor Gray
 }
@@ -164,11 +169,13 @@ foreach ($v in $variants) {
   $msi = Join-Path $outDir "agent-template-$v.msi"
   Write-Host "==> Building $v template" -ForegroundColor Cyan
   if ($v -eq 'full') {
-    wix build $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
+    wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
   } else {
-    wix build $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
+    wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$instDir" -o $msi
   }
   if ($LASTEXITCODE -ne 0) { throw "wix build ($v template) failed (exit $LASTEXITCODE)." }
+  & $validator -MsiPath $msi -ExpectedVersion $msiVer
+  if ($LASTEXITCODE -ne 0) { throw "MSI validation ($v template) failed." }
   $builtMsis += $msi
 }
 

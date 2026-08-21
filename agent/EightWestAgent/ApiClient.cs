@@ -83,6 +83,10 @@ namespace EightWest.Agent
             if (boundStreamTimeout) req.ReadWriteTimeout = Math.Max(1, timeoutMilliseconds);
             req.UserAgent = "EightWestAgent/" + Worker.Version;
             req.Accept = "application/json";
+            // Enrollment bodies and authenticated requests both carry secrets. The Milepost API
+            // serves responses directly; never let framework redirects replay either credential
+            // or body to another endpoint.
+            req.AllowAutoRedirect = false;
             if (auth && !string.IsNullOrEmpty(_token))
                 req.Headers["Authorization"] = "Bearer " + _token;
             return req;
@@ -117,6 +121,9 @@ namespace EightWest.Agent
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var sr = new StreamReader(resp.GetResponseStream()))
                 {
+                    var statusCode = (int)resp.StatusCode;
+                    if (statusCode >= 300 && statusCode < 400)
+                        throw new ApiException(statusCode, "redirect_refused");
                     RequireBudget(cancelled, remainingMilliseconds);
                     var raw = sr.ReadToEnd();
                     RequireBudget(cancelled, remainingMilliseconds);
@@ -133,12 +140,14 @@ namespace EightWest.Agent
                     using (var sr = new StreamReader(resp.GetResponseStream()))
                     {
                         RequireBudget(cancelled, remainingMilliseconds);
-                        var msg = sr.ReadToEnd();
+                        // Server-controlled bodies can reflect enrollment keys, bearer tokens,
+                        // URLs, or deployment tickets. Status is sufficient for all callers.
+                        sr.ReadToEnd();
                         RequireBudget(cancelled, remainingMilliseconds);
-                        throw new ApiException((int)resp.StatusCode, msg);
+                        throw new ApiException((int)resp.StatusCode, "request_failed");
                     }
                 }
-                throw new ApiException(0, ex.Message);
+                throw new ApiException(0, RuntimeDiagnostics.DescribeException(ex));
             }
         }
 

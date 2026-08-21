@@ -822,7 +822,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 486 must pass)
+      - name: Run the assertion harness (all 735 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -882,8 +882,24 @@ jobs:
           # 530 -> 580 with the 1.19.0 bounded interface walk, discontinuity evidence, wire snapshot, credential-lifetime,
           # hard-deadline, cancellation, and bounded-report-transport contracts.
           # 595 -> 597 with the 1.21.0 fixed interface reliability counters and report contract.
-          if (-not ($output -match 'ALL 597 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 597 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 597 -> 655 with the 1.21.1 Windows hotfix (58 pins: secret-safe diagnostics, read-only
+          # Avast detection, bounded RustDesk retries and structured installer outcomes, the pinned
+          # hash + vendor-signature execution gate, cross-view registry migration, cached telemetry,
+          # and outer background-failure containment).
+          # 655 -> 688 with the final 1.21.1 runtime hardening (33 pins: crash-atomic state recovery,
+          # protected executable staging, stop-aware execution gates, stale-work fencing, and the
+          # rollback-safe legacy config.json migration/cleanup contract).
+          # 688 -> 693 with the post-commit migration boundary (five pins: MSI-default precedence,
+          # explicit canonical precedence, durable commit marker, and bounded file/registry cleanup retries).
+          # 693 -> 709 with the final CloudCare boundary review (16 pins: Worker-level RustDesk
+          # failure isolation, bounded HTTPS redirect policy, secret-safe URL diagnostics, and
+          # no-redirect authenticated API requests).
+          # 709 -> 719 with protected runtime staging ancestry and launch-boundary ACL pins;
+          # the ignored developer RustDesk artifact is intentionally not part of this pure harness.
+          # 719 -> 724 with propagated child-ACE rejection and a clean-checkout source guard.
+          # 726 -> 735 with the no-redirect realtime handshake and token-isolation coverage.
+          if (-not ($output -match 'ALL 735 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 735 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────
@@ -894,7 +910,7 @@ jobs:
   authenticode-readiness:
     name: Authenticode readiness
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -917,6 +933,16 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           wix --version
 
+      # Compile the production Product.wxs into a real x64 MSI and a deliberate x86 negative-control
+      # fixture. The MSI database validator must accept the first and reject the second; source-text
+      # searches are not accepted as architecture proof. It also inspects the CI-only x64 rollback
+      # probe and proves its Type-19 failure is sequenced after RemoveExistingProducts.
+      - name: Prove produced MSI architecture (real WiX artifacts)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/installer/tests/Test-InstallerArchitecture.ps1
+
       # Deterministic signing-policy unit tests: digest-evidence parsing (SHA-256 accepted, SHA-1 and
       # missing rejected), /sm certificate-store selection, and manifest enforcement (RustDesk, versioned
       # copies, unknown and out-of-repo artifacts rejected). No certificate, no signtool, no network.
@@ -926,9 +952,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           ./agent/signing/MilepostSigningPolicy.Tests.ps1
 
-      # Phase 1D: Pester tests for the immutable installer bootstrap. Every network / hashing / signature
-      # / process-launch / cleanup seam is mocked, so nothing real is downloaded, hashed, or installed.
-      - name: Run immutable installer bootstrap tests (Pester)
+      # Phase 1D bootstrap tests, the bounded build-time HTTPS downloader tests, and the read-only
+      # endpoint-diagnostics support suite. Network, hashing, signature, process-launch, registry,
+      # service, event-log, and cleanup seams are mocked; no test contacts production.
+      - name: Run Windows bootstrap, downloader, and support-tool tests (Pester)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -941,7 +968,74 @@ jobs:
           }
           Import-Module Pester -RequiredVersion $pesterVersion -Force
           $result = Invoke-Pester -Path portal/tests/ImmutableInstallerBootstrap.Tests.ps1 -Output Detailed -PassThru
-          if ($result.FailedCount -gt 0) { throw "Pester reported $($result.FailedCount) failure(s)." }
+          if ($result.FailedCount -gt 0) {
+            throw "Bootstrap Pester suite reported $($result.FailedCount) failure(s)."
+          }
+          $downloadResult = Invoke-Pester -Path agent/Invoke-MilepostHttpsDownload.Tests.ps1 -Output Detailed -PassThru
+          if ($downloadResult.FailedCount -gt 0) {
+            throw "HTTPS downloader Pester suite reported $($downloadResult.FailedCount) failure(s)."
+          }
+          $supportResult = Invoke-Pester -Path agent/support/Get-MilepostEndpointDiagnostics.Tests.ps1 -Output Detailed -PassThru
+          if ($supportResult.FailedCount -gt 0) {
+            throw "Endpoint-diagnostics Pester suite reported $($supportResult.FailedCount) failure(s)."
+          }
+
+      # Clean-checkout proof of the exact third-party payload shipped in the Full MSI. This is kept
+      # separate from the pure assertion harness: it performs one public GitHub HTTPS download using
+      # Milepost's bounded/manual redirect helper, then enforces both the pinned 1.4.8 SHA-256 and the
+      # trusted upstream PURSLANE Authenticode signature. The disposable file is never cached/uploaded.
+      - name: Prove pinned RustDesk 1.4.8 artifact trust (clean download)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rustDeskUrl = 'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe'
+          $rustDeskSha256 = 'F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2'
+          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'RUNNER_TEMP is unavailable.' }
+          $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+          $downloadPath = [IO.Path]::GetFullPath((Join-Path $runnerTemp `
+            ('milepost-rustdesk-1.4.8-' + [guid]::NewGuid().ToString('N') + '.exe')))
+          if (-not [string]::Equals([IO.Path]::GetDirectoryName($downloadPath), $runnerTemp,
+              [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'RustDesk CI download path failed its RUNNER_TEMP scope check.'
+          }
+
+          try {
+            . ./agent/Invoke-MilepostHttpsDownload.ps1
+            $download = Invoke-MilepostHttpsDownload -Url $rustDeskUrl -OutFile $downloadPath `
+              -MaximumRedirects 5 -TimeoutSec 600 -MaximumBytes 67108864
+            $validation = & ./agent/Test-RustDeskInstaller.ps1 -Path $downloadPath `
+              -ExpectedSha256 $rustDeskSha256
+            if ($validation.Sha256 -cne $rustDeskSha256 -or
+                $validation.SignatureStatus -cne 'Valid' -or
+                $validation.Publisher -cne 'PURSLANE') {
+              throw 'RustDesk CI artifact validation returned an unexpected result.'
+            }
+            Write-Host ("RustDesk 1.4.8 trust proof passed: bytes={0} redirects={1}" -f `
+              $download.Bytes, $download.Redirects)
+          }
+          finally {
+            if (Test-Path -LiteralPath $downloadPath) {
+              Remove-Item -LiteralPath $downloadPath -Force -ErrorAction Stop
+            }
+          }
+          if (Test-Path -LiteralPath $downloadPath) {
+            throw 'RustDesk CI artifact cleanup failed.'
+          }
+
+      # windows-2022 hosted runners are ephemeral, elevated administrators. The script additionally
+      # refuses any machine with a pre-existing Milepost product/service/path/config, uses only a fake
+      # generated enrollment identity plus https://127.0.0.1, and applies an exact temporary outbound
+      # block to the fixture executable. Cleanup removes that rule only after the service is absent;
+      # otherwise it deliberately leaves the block for runner teardown and fails the job closed.
+      # It deletes the old MSI source, forces failure after early old-product removal, and proves complete
+      # 1.21.0 rollback (file hashes, both registry views, ProgramData, and legacy config.json). It then
+      # proves file-only identity migration, successful x86 -> x64 cleanup, and retained-source repair.
+      # Exact released-artifact and CloudCare endpoint validation remain explicit manual acceptance gates.
+      - name: Prove rollback, x86-to-x64 upgrade, and retained-source repair
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./agent/installer/tests/Invoke-CrossArchitectureUpgradeTest.ps1
 
       # The readiness test builds the real Release exe, signs + verifies exe and Lite MSI with an ephemeral
       # cert (created in LocalMachine\My so signing exercises /sm), asserts the digest evidence is SHA256,

@@ -15,8 +15,25 @@ namespace EightWest.Agent
             AutoLog = true;
         }
 
-        protected override void OnStart(string[] args) => _worker.Start();
-        protected override void OnStop() => _worker.Stop();
-        protected override void OnShutdown() => _worker.Stop();
+        protected override void OnStart(string[] args)
+        {
+            RuntimeDiagnostics.Phase("service_onstart_entered");
+            _worker.Start();
+            RuntimeDiagnostics.Phase("service_worker_queued");
+        }
+
+        protected override void OnStop()
+        {
+            RuntimeDiagnostics.Phase("service_onstop_entered");
+            _worker.Stop();
+            RuntimeDiagnostics.Phase("service_onstop_completed");
+        }
+
+        protected override void OnShutdown()
+        {
+            RuntimeDiagnostics.Phase("service_onshutdown_entered");
+            _worker.Stop();
+            RuntimeDiagnostics.Phase("service_onshutdown_completed");
+        }
     }
 }
