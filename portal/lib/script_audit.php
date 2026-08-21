@@ -53,8 +53,9 @@ function mp_script_risk_catalogue(): array
         ],
         'service_disruption' => [
             'label'   => 'Service / process disruption',
-            'finding' => 'Stops or reconfigures services or processes; requires explicit review.',
-            'patterns' => ['/\bStop-Service\b/i', '/\bSet-Service\b/i', '/\bsc\s+delete\b/i', '/\bnet\s+stop\b/i',
+            'finding' => 'Starts, stops, restarts, or reconfigures services or processes; requires explicit review.',
+            'patterns' => ['/\bStart-Service\b/i', '/\bStop-Service\b/i', '/\bRestart-Service\b/i',
+                           '/\bSet-Service\b/i', '/\bsc\s+delete\b/i', '/\bnet\s+stop\b/i',
                            '/\bStop-Process\b/i', '/\btaskkill\b/i'],
         ],
         'shutdown_reboot' => [

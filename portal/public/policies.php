@@ -22,6 +22,9 @@ $user = require_admin();
 
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 $tab = in_array($_GET['tab'] ?? '', ['groups', 'policies', 'assignments'], true) ? $_GET['tab'] : 'groups';
+$policyWrite = static function (callable $write): mixed {
+    return mp_active_tenant_write(db(), tenant_require(), $write);
+};
 
 /** Redirect back to the page (PRG) keeping the active section. */
 function pol_redirect(string $tab): void
@@ -75,11 +78,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $id = (int)($_POST['id'] ?? 0);
             // Members are detached by the FK (group_id SET NULL) and any group-scoped assignments
             // cascade away with nothing to match — refresh every member's etag AFTER the delete.
-            $members = policy_agents_for_scope('group', $id);
-            tenant_prepare(db(), 'DELETE FROM policy_assignments WHERE scope_type = \'group\' AND scope_id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
-            tenant_prepare(db(), 'DELETE g FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?')
-                ->execute([tenant_require(), $id]);
-            foreach ($members as $aid) refresh_agent_policy_etag($aid);
+            $tid = tenant_require();
+            $members = $policyWrite(static function (PDO $pdo) use ($id, $tid): array {
+                $members = policy_agents_for_scope('group', $id);
+                tenant_prepare($pdo, 'DELETE FROM policy_assignments WHERE scope_type = \'group\' AND scope_id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
+                tenant_prepare($pdo, 'DELETE g FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?')
+                    ->execute([tenant_require(), $id]);
+                foreach ($members as $aid) refresh_agent_policy_etag($aid);
+                return $members;
+            });
             audit($uid, null, 'policy_group_delete', 'group=' . $id . ' members=' . count($members));
             $_SESSION['mp_flash'] = ['ok', 'Group deleted. Its computers are now ungrouped.'];
             pol_redirect('groups');
@@ -154,20 +161,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 // authorable dimension and preserve every server-only/unknown key already on the
                 // row (mirrors alerts_action.php / patches_action.php). A blind overwrite here
                 // would silently erase fleet-wide alert thresholds or patch rings.
-                $cur = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ?');
-                $cur->execute([$id, tenant_require()]);
-                $existing = $cur->fetchColumn();
-                if ($existing === false) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
-                $curDoc = json_decode((string)$existing, true);
-                if (!is_array($curDoc)) $curDoc = [];
-                foreach (policy_admin_authorable_keys() as $ak) unset($curDoc[$ak]);   // drop the old authorable dimension
-                $merged = array_merge($curDoc, $v['doc']);                              // overlay the validated one; server-only keys survive
-                tenant_prepare(db(), 'UPDATE policies SET name = ?, description = ?, doc_json = ? WHERE id = ? AND tenant_id = ?')
-                    ->execute([$name, $desc, json_encode($merged, JSON_UNESCAPED_SLASHES), $id, tenant_require()]);
-                // A changed doc affects every scope this policy is assigned to — refresh each agent once.
-                $sc = tenant_prepare(db(), 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1 AND tenant_id = ?');
-                $sc->execute([$id, tenant_require()]);
-                policy_refresh_scope_rows($sc->fetchAll());
+                $tid = tenant_require();
+                $updated = $policyWrite(static function (PDO $pdo) use ($id, $tid, $name, $desc, $v): bool {
+                    $cur = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ? FOR UPDATE');
+                    $cur->execute([$id, $tid]);
+                    $existing = $cur->fetchColumn();
+                    if ($existing === false) return false;
+                    $curDoc = json_decode((string)$existing, true);
+                    if (!is_array($curDoc)) $curDoc = [];
+                    foreach (policy_admin_authorable_keys() as $ak) unset($curDoc[$ak]);
+                    $merged = array_merge($curDoc, $v['doc']);
+                    tenant_prepare($pdo, 'UPDATE policies SET name = ?, description = ?, doc_json = ? WHERE id = ? AND tenant_id = ?')
+                        ->execute([$name, $desc, json_encode($merged, JSON_UNESCAPED_SLASHES), $id, $tid]);
+                    $sc = tenant_prepare($pdo, 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1 AND tenant_id = ? FOR UPDATE');
+                    $sc->execute([$id, $tid]);
+                    policy_refresh_scope_rows($sc->fetchAll());
+                    return true;
+                });
+                if (!$updated) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
                 audit($uid, null, 'policy_save', 'policy=' . $id);
                 $_SESSION['mp_flash'] = ['ok', 'Policy updated.'];
             } else {
@@ -182,29 +193,33 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         if ($action === 'policy_delete') {
             $id = (int)($_POST['id'] ?? 0);
-            $cur = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ?');
-            $cur->execute([$id, tenant_require()]);
-            $existing = $cur->fetchColumn();
-            if ($existing === false) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
-            $sc = tenant_prepare(db(), 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND tenant_id = ?');
-            $sc->execute([$id, tenant_require()]);
-            $scopes = $sc->fetchAll();
-            $doc = json_decode((string)$existing, true);
-            if (!is_array($doc)) $doc = [];
-            $remaining = $doc;
-            foreach (policy_admin_authorable_keys() as $ak) unset($remaining[$ak]);
-            if ($remaining === []) {
-                // Pure operational policy — remove the row (assignments cascade).
-                tenant_prepare(db(), 'DELETE FROM policies WHERE id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
-                $msg = 'Policy deleted.';
-            } else {
-                // Shared row: strip ONLY the operational keys and keep the row + its assignments so
-                // the Alerts/Updates settings it also carries are never destroyed here.
-                tenant_prepare(db(), 'UPDATE policies SET doc_json = ? WHERE id = ? AND tenant_id = ?')
-                    ->execute([json_encode($remaining, JSON_UNESCAPED_SLASHES), $id, tenant_require()]);
-                $msg = 'Removed this policy\'s operational settings; its alert/update settings were kept (manage those on their own pages).';
-            }
-            policy_refresh_scope_rows($scopes);
+            $tid = tenant_require();
+            $deleted = $policyWrite(static function (PDO $pdo) use ($id, $tid): ?array {
+                $cur = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ? FOR UPDATE');
+                $cur->execute([$id, $tid]);
+                $existing = $cur->fetchColumn();
+                if ($existing === false) return null;
+                $sc = tenant_prepare($pdo, 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND tenant_id = ? FOR UPDATE');
+                $sc->execute([$id, $tid]);
+                $scopes = $sc->fetchAll();
+                $doc = json_decode((string)$existing, true);
+                if (!is_array($doc)) $doc = [];
+                $remaining = $doc;
+                foreach (policy_admin_authorable_keys() as $ak) unset($remaining[$ak]);
+                if ($remaining === []) {
+                    tenant_prepare($pdo, 'DELETE FROM policies WHERE id = ? AND tenant_id = ?')->execute([$id, $tid]);
+                    $msg = 'Policy deleted.';
+                } else {
+                    tenant_prepare($pdo, 'UPDATE policies SET doc_json = ? WHERE id = ? AND tenant_id = ?')
+                        ->execute([json_encode($remaining, JSON_UNESCAPED_SLASHES), $id, $tid]);
+                    $msg = 'Removed this policy\'s operational settings; its alert/update settings were kept (manage those on their own pages).';
+                }
+                policy_refresh_scope_rows($scopes);
+                return ['scopes' => $scopes, 'message' => $msg];
+            });
+            if ($deleted === null) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
+            $scopes = $deleted['scopes'];
+            $msg = $deleted['message'];
             audit($uid, null, 'policy_delete', 'policy=' . $id . ' scopes=' . count($scopes));
             $_SESSION['mp_flash'] = ['ok', $msg];
             pol_redirect('policies');
@@ -226,22 +241,34 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         if ($action === 'assign_toggle' || $action === 'assign_delete') {
             $id = (int)($_POST['id'] ?? 0);
-            $row = tenant_prepare(db(), 'SELECT id, scope_type, scope_id, is_enabled FROM policy_assignments WHERE id = ? AND tenant_id = ?');
-            $row->execute([$id, tenant_require()]);
-            $a = $row->fetch();
+            $tid = tenant_require();
+            $mutation = $policyWrite(static function (PDO $pdo) use ($id, $tid, $action): ?array {
+                $row = tenant_prepare($pdo, 'SELECT id, scope_type, scope_id, is_enabled FROM policy_assignments WHERE id = ? AND tenant_id = ? FOR UPDATE');
+                $row->execute([$id, $tid]);
+                $a = $row->fetch();
+                if (!$a) return null;
+                if ($action === 'assign_toggle') {
+                    $to = ((int)($_POST['is_enabled'] ?? 0) === 1) ? 1 : 0;
+                    tenant_prepare($pdo, 'UPDATE policy_assignments SET is_enabled = ? WHERE id = ? AND tenant_id = ?')->execute([$to, $id, $tid]);
+                    $message = $to === 1 ? 'Assignment enabled.' : 'Assignment disabled.';
+                } else {
+                    tenant_prepare($pdo, 'DELETE FROM policy_assignments WHERE id = ? AND tenant_id = ?')->execute([$id, $tid]);
+                    $to = null;
+                    $message = 'Assignment removed.';
+                }
+                policy_refresh_scope_etags((string)$a['scope_type'], $a['scope_id'] === null ? null : (int)$a['scope_id']);
+                return ['row' => $a, 'to' => $to, 'message' => $message];
+            });
+            $a = $mutation['row'] ?? null;
             if (!$a) { $_SESSION['mp_flash'] = ['err', 'Unknown assignment.']; pol_redirect('assignments'); }
             if ($action === 'assign_toggle') {
-                // Absolute target value (idempotent) so a refresh/Back can't re-toggle.
-                $to = ((int)($_POST['is_enabled'] ?? 0) === 1) ? 1 : 0;
-                tenant_prepare(db(), 'UPDATE policy_assignments SET is_enabled = ? WHERE id = ? AND tenant_id = ?')->execute([$to, $id, tenant_require()]);
+                $to = (int)$mutation['to'];
                 $_SESSION['mp_flash'] = ['ok', $to === 1 ? 'Assignment enabled.' : 'Assignment disabled.'];
                 audit($uid, null, 'policy_assign_toggle', 'assignment=' . $id . ' to=' . $to);
             } else {
-                tenant_prepare(db(), 'DELETE FROM policy_assignments WHERE id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
                 $_SESSION['mp_flash'] = ['ok', 'Assignment removed.'];
                 audit($uid, null, 'policy_assign_delete', 'assignment=' . $id);
             }
-            policy_refresh_scope_etags((string)$a['scope_type'], $a['scope_id'] === null ? null : (int)$a['scope_id']);
             pol_redirect('assignments');
         }
 

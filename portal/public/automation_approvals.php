@@ -406,7 +406,13 @@ if ($mpGuide): ?>
     [$lbl, $cls] = $badge($eff);
     [$slbl, $scls] = $badge((string)$ctx['script_state']);
     $token = $issueReviewToken($ctx);
-    $trig = $sub === null ? '' : ((((string)($sub['match_rule'] ?? '')) !== '' ? ('alert contains “' . (string)$sub['match_rule'] . '”') : 'any alert') . (((string)($sub['match_severity'] ?? 'any')) !== 'any' ? (' · ' . (string)$sub['match_severity']) : ''));
+    $v2Policy = $sub !== null && is_array($sub['v2_policy'] ?? null) ? $sub['v2_policy'] : null;
+    $validV2 = $v2Policy !== null && $scr !== null
+        && automation_approval_v2_contract_valid('automation', $sub, $scr);
+    $trig = $sub === null ? '' : ($v2Policy !== null
+        ? ('exact alert “' . (string)$v2Policy['match_rule_key'] . '”')
+        : ((((string)($sub['match_rule'] ?? '')) !== '' ? ('legacy alert contains “' . (string)$sub['match_rule'] . '”') : 'legacy: any alert')));
+    if ($sub !== null && ((string)($sub['match_severity'] ?? 'any')) !== 'any') $trig .= ' · ' . (string)$sub['match_severity'];
   ?>
     <div class="mp-panel<?= $focus === ('automation-' . $auid) ? ' mp-focus' : '' ?>" id="automation-<?= $auid ?>" style="margin-top:10px">
       <?php if ($sub === null): ?>
@@ -417,6 +423,15 @@ if ($mpGuide): ?>
       <div class="mp-panel-sub muted small">
         script: <?= e($scr !== null ? (string)($scr['name'] ?? '') : ('#' . (int)($sub['script_id'] ?? 0) . ' (missing)')) ?> <span class="tag <?= e($scls) ?>"><?= e('script: ' . $slbl) ?></span>
         · <?= e($trig) ?> · <?= e($fmtScope($sub)) ?> · cooldown <?= (int)($sub['cooldown_min'] ?? 0) ?> min · max/day <?= (int)($sub['max_per_day'] ?? 0) ?> · currently <?= !empty($sub['is_enabled']) ? 'On' : 'Off' ?>
+        <?php if ($validV2): ?>
+          · <b>Outcome-verified v2</b>
+          · verify <?= (int)$v2Policy['verification_timeout_min'] ?> min
+          · circuit <?= (int)$v2Policy['circuit_failure_limit'] ?>/<?= (int)$v2Policy['circuit_window_min'] ?> min
+          · tenant max <?= (int)$v2Policy['tenant_hourly_cap'] ?>/hour
+          · must be online within <?= (int)$v2Policy['eligible_seen_within_min'] ?> min
+        <?php elseif ($v2Policy !== null): ?>
+          · <b>V2 blocked: the saved script, trigger, or safety profile no longer matches the approved catalog entry</b>
+        <?php else: ?> · legacy trigger; alert recovery is not tracked<?php endif; ?>
         <?php if (!empty($sub['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
       <?= $decisionUi($ctx, $token, $focus === ('automation-' . $auid)) ?>

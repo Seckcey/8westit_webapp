@@ -297,6 +297,19 @@ t('M: demotion SQL resets to the polling queue',
 t('M: demotion binds only the job id', $pdo->executed[0]['params'] === [42]);
 t('M: completed job guard remains', strpos($pdo->executed[0]['sql'], "AND status='running'") !== false);
 
+/* N. Result normalization is closed-world and never invents done/0 from malformed JSON. */
+t('N: canonical done result is accepted',
+    mp_job_result_normalize(['status' => 'done', 'exit_code' => 0]) === ['status' => 'done', 'exit_code' => 0]);
+t('N: canonical error result with omitted exit code is accepted',
+    mp_job_result_normalize(['status' => 'error']) === ['status' => 'error', 'exit_code' => null]);
+t('N: unknown status is refused', mp_job_result_normalize(['status' => 'garbage', 'exit_code' => 0]) === null);
+t('N: string exit code is refused rather than coerced',
+    mp_job_result_normalize(['status' => 'done', 'exit_code' => '0']) === null);
+t('N: nonnumeric exit code is refused rather than becoming zero',
+    mp_job_result_normalize(['status' => 'done', 'exit_code' => 'garbage']) === null);
+t('N: out-of-range database integer is refused',
+    mp_job_result_normalize(['status' => 'error', 'exit_code' => 2147483648]) === null);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6.2 JOB-MINT TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 1.6.2 JOB-MINT TESTS PASSED: all $PASS checks passed.\n";

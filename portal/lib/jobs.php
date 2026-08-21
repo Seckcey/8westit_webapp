@@ -30,6 +30,28 @@ require_once __DIR__ . '/capabilities.php';
 final class MpJobContractRefused extends RuntimeException {}
 
 /**
+ * Validate the agent-supplied terminal result fields without coercion.  Unknown statuses and
+ * non-integer exit codes are protocol errors; silently converting them to done/0 would invent a
+ * successful execution and poison every downstream outcome/circuit decision.
+ *
+ * @return array{status:string,exit_code:?int}|null
+ */
+function mp_job_result_normalize(array $input): ?array
+{
+    $status = $input['status'] ?? null;
+    if (!is_string($status) || !in_array($status, ['done', 'error'], true)) return null;
+
+    $exit = null;
+    if (array_key_exists('exit_code', $input) && $input['exit_code'] !== null) {
+        if (!is_int($input['exit_code'])
+            || $input['exit_code'] < -2147483648
+            || $input['exit_code'] > 2147483647) return null;
+        $exit = $input['exit_code'];
+    }
+    return ['status' => $status, 'exit_code' => $exit];
+}
+
+/**
  * Mint one jobs row and return its id (the canonical idempotency key). Fail-closed: an invalid
  * target or an option outside the reviewed vocabulary throws — it never silently mints a row in an
  * unreviewed shape.

@@ -431,6 +431,19 @@ jobs:
           set -euo pipefail
           php portal/tests/suite_auth_policy_test.php
 
+      # Self-Healing v2 Slice 1 stays dark: these tests cover the expanded canonical library, exact
+      # trigger/profile contract, Windows-only endpoint boundary, outcome state machine, approval drift,
+      # and the passive deployment verifier. No database, jobs, agents, migration, or deployment is touched.
+      - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          php portal/tests/script_catalog_test.php
+          php portal/tests/jobs_lib_test.php
+          php portal/tests/self_healing_test.php
+          php portal/tests/self_healing_integration_test.php
+          php tools/deploy/tests/self_healing_v2_verifier_test.php
+
       # Phase 6.0a: script-signal alerts — marker contract, attribution gating, error-run inertness,
       # and the open/refresh/resolve choreography. DB-free (stubs + capture double): no config.php,
       # database, email, or svc_outbox.
@@ -684,6 +697,8 @@ jobs:
           php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php
           php tools/deploy/tests/snmp_interface_history_migration_db_test.php
           php tools/deploy/tests/snmp_network_rules_migration_db_test.php
+          php tools/deploy/tests/self_healing_v2_migration_db_test.php
+          php tools/deploy/tests/self_healing_v2_runtime_db_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php

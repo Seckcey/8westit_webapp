@@ -17,6 +17,9 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
+require_once __DIR__ . '/../../../lib/jobs.php';
+$mpSelfHealingLib = __DIR__ . '/../../../lib/self_healing.php';
+if (is_file($mpSelfHealingLib)) require_once $mpSelfHealingLib;
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -25,8 +28,10 @@ require_service();
 $in      = read_json_body();
 $agentId = (int)($in['agent_id'] ?? 0);
 $jobId   = (int)($in['job_id'] ?? 0);
-$status  = ($in['status'] ?? '') === 'error' ? 'error' : 'done';
-$exit    = isset($in['exit_code']) ? (int)$in['exit_code'] : null;
+$result  = mp_job_result_normalize($in);
+if ($result === null) json_err('status or exit_code is invalid', 400);
+$status  = $result['status'];
+$exit    = $result['exit_code'];
 $output  = (string)($in['output'] ?? '');
 if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
@@ -70,5 +75,13 @@ if (!$already) {
         if (is_file($sigLib)) { require_once $sigLib; script_signal_handle_completion(db(), $jobId, $agentId, $status, $output); }
     } catch (Throwable $e) { /* signal evaluation must never break the result write */ }
 }
+
+// Run even for an idempotent already-terminal delivery: it is a cheap chance to converge an outcome whose
+// first hook was missed. The passive verifier remains the backstop, and this can never break the receipt.
+try {
+    if (function_exists('self_healing_v2_job_completion_update')) {
+        self_healing_v2_job_completion_update(db(), $jobId, $agentId);
+    }
+} catch (Throwable $e) { /* outcome convergence must never break the job result write */ }
 
 json_out(['ok' => true, 'already' => $already]);

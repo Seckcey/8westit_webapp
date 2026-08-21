@@ -233,9 +233,13 @@ alerts_evaluate($pdo, 1, [['cpu', '', 99]], mp_t($T0, 110));
 $cpu = mp_alert_row($pdo, 1, 'cpu');
 check($cpu !== null && $cpu['status'] === 'open', 'C1a second cpu episode open');
 check(alert_manual_resolve((int)$cpu['id'], $pdo) === true, 'C1b manual resolve works');
-$st = $pdo->prepare("SELECT breach_level FROM alert_state WHERE agent_id=1 AND rule_key='cpu'");
+$st = $pdo->prepare("SELECT breach_level, last_eval_at FROM alert_state WHERE agent_id=1 AND rule_key='cpu'");
 $st->execute();
-check($st->fetchColumn() === 'none', 'C1c non-canary state resets — a still-breaching value starts a fresh for_min');
+$manualReset = $st->fetch(PDO::FETCH_ASSOC);
+check(is_array($manualReset) && $manualReset['breach_level'] === 'none',
+      'C1c non-canary state resets — a still-breaching value starts a fresh for_min');
+check(is_array($manualReset) && $manualReset['last_eval_at'] === null,
+      'C1d manual resolve clears telemetry time — a human-forced none is never fresh healing evidence');
 
 /* ── result ─────────────────────────────────────────────────────────────────────────────────── */
 echo "\n" . ($fail === 0 ? 'ALERT STATE MACHINE TESTS PASSED' : 'ALERT STATE MACHINE TESTS FAILED') . " ($pass pass, $fail fail)\n";

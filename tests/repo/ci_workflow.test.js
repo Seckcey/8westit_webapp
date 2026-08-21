@@ -849,6 +849,12 @@ test('the required test commands are actually present', () => {
     ['tenant cron fault-isolation tests', /php portal\/tests\/tenant_cron_fanout_test\.php/],
     ['svc dispatch terminal-receipt contract tests', /php portal\/tests\/svc_dispatch_driver_test\.php/],
     ['recurring-patching migration DB test', /php tools\/deploy\/tests\/phase3_recurring_patching_migration_db_test\.php/],
+    ['self-healing catalog contract tests', /php portal\/tests\/script_catalog_test\.php/],
+    ['self-healing lifecycle tests', /php portal\/tests\/self_healing_test\.php/],
+    ['self-healing catalog integration tests', /php portal\/tests\/self_healing_integration_test\.php/],
+    ['self-healing protected pure verifier', /php tools\/deploy\/tests\/self_healing_v2_verifier_test\.php/],
+    ['self-healing protected migration DB test', /php tools\/deploy\/tests\/self_healing_v2_migration_db_test\.php/],
+    ['self-healing runtime concurrency DB test', /php tools\/deploy\/tests\/self_healing_v2_runtime_db_test\.php/],
     ['SNMP collector pure contract test', /php portal\/tests\/snmp_collector_contract_test\.php/],
     ['SNMP polling pure protocol test', /php portal\/tests\/snmp_polling_test\.php/],
     ['SNMP health pilot pure safety test', /php portal\/tests\/snmp_health_pilot_test\.php/],
@@ -894,6 +900,42 @@ test('the required test commands are actually present', () => {
   assert.ok(
     phpLintBlock.indexOf(dashboardCommand) > phpLintBlock.indexOf('php portal/tests/immutable_delivery_test.php'),
     'the client-dashboard contract command must run after immutable delivery inside php-lint'
+  );
+
+  for (const command of [
+    'php portal/tests/script_catalog_test.php',
+    'php portal/tests/self_healing_test.php',
+    'php portal/tests/self_healing_integration_test.php',
+    'php tools/deploy/tests/self_healing_v2_verifier_test.php',
+  ]) {
+    assert.equal(
+      phpLintBlock.split(/\r?\n/).filter((line) => line.trim() === command).length,
+      1,
+      `${command} must appear exactly once inside the php-lint job`
+    );
+  }
+
+  const dbJob = jobBlock(CODE, 'portal-db-tenancy');
+  const selfHealingDbCommand = 'php tools/deploy/tests/self_healing_v2_migration_db_test.php';
+  const selfHealingRuntimeDbCommand = 'php tools/deploy/tests/self_healing_v2_runtime_db_test.php';
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === selfHealingDbCommand).length,
+    1,
+    'the self-healing migration DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.ok(
+    dbJob.indexOf(selfHealingDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the self-healing migration DB test must run before the intentionally-last Linux write-fence suite'
+  );
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === selfHealingRuntimeDbCommand).length,
+    1,
+    'the self-healing runtime concurrency DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.ok(
+    dbJob.indexOf(selfHealingDbCommand) < dbJob.indexOf(selfHealingRuntimeDbCommand)
+      && dbJob.indexOf(selfHealingRuntimeDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the self-healing runtime DB proof must follow its migration proof and precede the last Linux suite'
   );
 
   const removed = RAW.replace(/^\s*php portal\/tests\/client_dashboard_test\.php\s*$/m, '');
