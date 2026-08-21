@@ -5,6 +5,9 @@
  * This process NEVER dispatches, retries, enables, approves, or disables anything. It continues to
  * reconcile already-recorded outcomes even while the event-automation master switch is off, so a kill
  * switch cannot strand honest recovery evidence.
+ *
+ * Future EC2 cron (install only at the separately authorized dark-deploy gate):
+ *   * * * * * /usr/bin/php /srv/8west/apps/milepost/current/cron/automation_verify.php >/dev/null 2>&1
  */
 declare(strict_types=1);
 
