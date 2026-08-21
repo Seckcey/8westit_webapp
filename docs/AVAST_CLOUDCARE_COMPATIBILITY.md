@@ -243,11 +243,13 @@ credentials, change Avast, restart services, install software, or create an
 output file. Review the console report before sharing it through a support
 channel.
 
-Do not attach a raw verbose Windows Installer (`/L*V`) log from a legacy
-1.21.0 upgrade. Verbose property/action data can include enrollment material.
-Prefer the read-only report above. If Windows Installer action ordering is
-specifically required, request only flushed action-start and error logging
-(`/L!AE`) and still review/redact that log before sharing it.
+Do not collect or share a Windows Installer log from an enrollment-bearing
+customer install. A legacy verbose (`/L*V`) log can include enrollment
+material. Prefer the read-only report above. Milepost CI uses bounded status
+and error logging only with synthetic identity data plus an automated secret
+scan. If action-order evidence is specifically required, reproduce the upgrade
+with synthetic identity data in an isolated lab; do not collect that diagnostic
+from a customer endpoint.
 
 Optional bounded collection parameters:
 

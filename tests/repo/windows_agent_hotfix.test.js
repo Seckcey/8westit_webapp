@@ -83,16 +83,36 @@ test('CI contains executable cross-architecture upgrade and repair proof', () =>
   assert.match(integration,
     /\$occupiedPaths = @\([\s\S]*?Where-Object \{ Test-Path -LiteralPath \$_ \}[\s\S]*?\)\s*if \(\$existingProducts\.Count/,
     'the strict-mode preflight must preserve zero/one/many occupied paths as an array');
-  assert.match(integration, /\/l!ae /,
-    'rollback evidence needs only flushed action-start and error logging');
+  assert.match(integration, /\/l!ie /,
+    'rollback evidence needs only flushed status and error logging');
   assert.doesNotMatch(integration, /\$arguments\s*=\s*[^\n]*\/l\*v/i,
     'the upgrade proof must not request a verbose MSI log that can expose legacy enrollment data');
-  assert.ok(integration.includes("'(?m)^Action [^\\r\\n]*:\\s*RemoveExistingProducts\\.[^\\r\\n]*\\r?$'"),
-    'the parser must use the documented action-start record for RemoveExistingProducts');
-  assert.ok(integration.includes("'(?m)^Action [^\\r\\n]*:\\s*ForceRollbackAfterRemove\\.[^\\r\\n]*\\r?$'"),
-    'the rollback action must use the same bounded action-start record parser');
-  assert.doesNotMatch(integration, /\^Action start/,
-    'the action-only log does not use the verbose-log Action start spelling');
+  assert.ok(integration.includes("'(?im)^Action start [^\\r\\n]*: RemoveExistingProducts\\.\\s*$'"),
+    'the parser must require the exact RemoveExistingProducts start record');
+  assert.ok(integration.includes("'(?im)^Action start [^\\r\\n]*: ForceRollbackAfterRemove\\.\\s*$'"),
+    'the parser must require the exact rollback-action start record');
+
+  const removeStart = /^Action start [^\r\n]*: RemoveExistingProducts\.\s*$/im;
+  const failureStart = /^Action start [^\r\n]*: ForceRollbackAfterRemove\.\s*$/im;
+  const valid = 'Action start 3:10:01: RemoveExistingProducts.\r\n' +
+    'Action ended 3:10:01: RemoveExistingProducts. Return value 1.\r\n' +
+    'Action start 3:10:02: ForceRollbackAfterRemove.\r\n';
+  const hasOrderedStarts = (log) => {
+    const remove = removeStart.exec(log);
+    const failure = failureStart.exec(log);
+    return Boolean(remove && failure && failure.index > remove.index);
+  };
+  assert.ok(hasOrderedStarts(valid),
+    'documented status records must prove the action order');
+  assert.equal(hasOrderedStarts(
+    'Action start 3:10:01: ForceRollbackAfterRemove.\n' +
+    'Action start 3:10:02: RemoveExistingProducts.\n'), false,
+    'reversed action records must not prove transactional sequencing');
+  const endedOnly = 'Action ended 3:10:01: RemoveExistingProducts. Return value 1.\n' +
+    'Action ended 3:10:02: ForceRollbackAfterRemove. Return value 3.\n';
+  assert.doesNotMatch(endedOnly, removeStart);
+  assert.doesNotMatch(endedOnly, failureStart);
+  assert.doesNotMatch('CI rollback proof: failure after RemoveExistingProducts.', removeStart);
   assert.match(CI, /Invoke-CrossArchitectureUpgradeTest\.ps1/);
 });
 

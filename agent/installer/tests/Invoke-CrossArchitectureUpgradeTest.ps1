@@ -204,11 +204,11 @@ function Invoke-MsiInstallExpectingFailure {
         [Parameter(Mandatory)][string]$LogPath,
         [string[]]$SensitiveValues = @()
     )
-    # Action-start + error logging is sufficient to prove ordering and the expected
+    # Status + error logging is sufficient to prove ordering and the expected
     # 1603 without asking Windows Installer to emit verbose property/action data.
     # Legacy 1.21.0 registry values can contain enrollment material, so /l*v is
     # deliberately forbidden for this diagnostic proof.
-    $arguments = '/i "' + $Path + '" /qn /norestart /l!ae "' + $LogPath + '"'
+    $arguments = '/i "' + $Path + '" /qn /norestart /l!ie "' + $LogPath + '"'
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
     if ($process.ExitCode -ne 1603) {
@@ -224,13 +224,12 @@ function Invoke-MsiInstallExpectingFailure {
             throw 'Forced-rollback MSI log exposed a value that must remain hidden.'
         }
     }
-    # INSTALLMESSAGE_ACTIONSTART is documented as
-    # "Action <time>: <name>. <description>". The /la-only record type keeps
-    # these exact action names from being confused with property/action data.
+    # /li emits bounded status records, including the exact action-start lines
+    # needed here. Do not accept action-ended or error-description mentions.
     $removeStart = [regex]::Match($log,
-        '(?m)^Action [^\r\n]*:\s*RemoveExistingProducts\.[^\r\n]*\r?$')
+        '(?im)^Action start [^\r\n]*: RemoveExistingProducts\.\s*$')
     $failureStart = [regex]::Match($log,
-        '(?m)^Action [^\r\n]*:\s*ForceRollbackAfterRemove\.[^\r\n]*\r?$')
+        '(?im)^Action start [^\r\n]*: ForceRollbackAfterRemove\.\s*$')
     if (-not $removeStart.Success -or -not $failureStart.Success -or
         $failureStart.Index -le $removeStart.Index) {
         throw 'MSI execution evidence does not show the forced failure after RemoveExistingProducts.'
