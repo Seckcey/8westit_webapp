@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS automation_v2_policies (
   ),
   CONSTRAINT ck_autov2policy_times CHECK (updated_at >= created_at),
   CONSTRAINT fk_autov2policy_automation FOREIGN KEY (automation_id)
-    REFERENCES automations(id) ON DELETE CASCADE
+    REFERENCES automations(id) ON DELETE CASCADE ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS automation_run_outcomes (
@@ -163,5 +163,5 @@ CREATE TABLE IF NOT EXISTS automation_run_outcomes (
     AND (terminal_at IS NULL OR evidence_observed_at IS NULL OR terminal_at >= evidence_observed_at)
   ),
   CONSTRAINT fk_autorunoutcome_run FOREIGN KEY (automation_run_id)
-    REFERENCES automation_runs(id) ON DELETE RESTRICT
+    REFERENCES automation_runs(id) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

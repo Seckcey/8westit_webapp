@@ -13,8 +13,8 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 const MP_SHV2_MIGRATION_REPO_PATH = 'portal/db/migrations/2026-08-21_self_healing_v2.sql';
 const MP_SHV2_MIGRATION_START_MARKER = 'SET NAMES utf8mb4;';
-const MP_SHV2_MIGRATION_FULL_SHA256 = 'f242dddcdcae3154d22ef4a34d9768600b182c1720406c32a1b9098234db8c41';
-const MP_SHV2_MIGRATION_EXEC_SHA256 = 'f93217c4ba0c09b42f487b8e0e63adf0efa8a41924f94ad58ef89ca8fec86b46';
+const MP_SHV2_MIGRATION_FULL_SHA256 = '95ff13edced5d729dbe1b6d8f2ee0c19a53472ff4f68c0e64cd56e92e4f80a6f';
+const MP_SHV2_MIGRATION_EXEC_SHA256 = '59ed10ce30a28518e0293e05d114f0ead2808d384392225c8844005ef7775853';
 
 /** @return list<string> */
 function shv2_tables(): array
@@ -226,13 +226,13 @@ function shv2_payload_errors(string $sql): array
     $flat = preg_replace('/\s+/', ' ', $createOnly) ?: '';
     $required = [
         'PRIMARY KEY (automation_id)',
-        'FOREIGN KEY (automation_id) REFERENCES automations(id) ON DELETE CASCADE',
+        'FOREIGN KEY (automation_id) REFERENCES automations(id) ON DELETE CASCADE ON UPDATE RESTRICT',
         'CHAR_LENGTH(match_metric_key) BETWEEN 1 AND 40',
         'CHAR_LENGTH(match_instance) BETWEEN 1 AND 64',
         'verification_timeout_min BETWEEN 1 AND 1440',
         'PRIMARY KEY (automation_run_id)',
         'KEY idx_autorunoutcome_state_due (outcome_state, verification_due_at, automation_run_id)',
-        'FOREIGN KEY (automation_run_id) REFERENCES automation_runs(id) ON DELETE RESTRICT',
+        'FOREIGN KEY (automation_run_id) REFERENCES automation_runs(id) ON DELETE RESTRICT ON UPDATE RESTRICT',
         "approval_fingerprint REGEXP '^[0-9a-f]{64}$'",
         "outcome_state = 'no_fresh_evidence' AND reason_code = 'no_fresh_evidence'",
         "outcome_state = 'not_healed' AND reason_code IN ('alert_still_open','verification_timeout')",
