@@ -105,10 +105,29 @@ Creating or editing any automation still leaves it **Off**. An imported catalog 
 policy must use a byte-current, human-authored catalog script and one of that script's exact approved triggers;
 legacy aliases and modified copies are not eligible.
 
+## Protected migration plumbing
+
+The repository now contains the protected `self_healing_v2` migration path needed before any portal release
+that includes this runtime. It pins the exact migration bytes, verifies the complete two-table schema (including
+the actual named CHECK clauses), checks both parent tables for foreign-key compatibility before the first
+auto-committing CREATE, and writes a receipt only after a verified backup and an exact empty post-state.
+
+MySQL can commit the first CREATE even if the second later fails. Recovery therefore never claims transaction
+rollback: it may resume only from the exact empty `automation_v2_policies`-only prefix with the original,
+identity-bound pre-DDL intent and byte-verified backup. Outcomes-first, populated-before-receipt, malformed,
+or receipted-but-drifted states are refused for manual review. A mandatory first-release gate also refuses
+`migration=none` (or a different migration) when the target introduces Self-Healing v2 and the accepted live
+commit does not yet contain its migration marker.
+
+This is deployment plumbing, not a deployment. The production-side tools have not been synchronized, the
+migration has not been applied, portal code has not been streamed, the passive verifier has not been scheduled,
+and no policy, approval, automation, job, or outcome has been created by this work.
+
 ## Separate gates after Slice 1
 
-1. Review and merge the implementation PR.
-2. Build and approve the protected migration/deployment plumbing.
+1. Review and merge the implementation PR. **Complete in PR #362.**
+2. Review and merge the protected migration/deployment plumbing, then synchronize and hash-check its exact
+   server-side tools as one reviewed unit. **Implemented in code; production synchronization is not done.**
 3. Reconcile the current production host, checkout, exact SHA, database state, cron inventory, automation
    switches, enabled rows, and approval inventory.
 4. Deploy dark: apply the pinned migration first, deploy code second, install the passive verifier schedule,

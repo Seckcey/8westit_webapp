@@ -2,7 +2,7 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently fourteen entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# FIXED, hardcoded allow-list (currently eighteen entries: the 4A.4 approval table, the 4A.8 ENUM widen that
 # adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
 # 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, the
 # Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
@@ -239,9 +239,22 @@ MPM_MODE_PHASE7_3_SNMP_NRULES="100644"
 MPM_MAX_BYTES_PHASE7_3_SNMP_NRULES="65536"
 MPM_TABLE_PHASE7_3_SNMP_NRULES="network_rule_policies"
 
+# Self-Healing v2 outcome verification: two additive tables owned through the existing automations and
+# automation_runs tenant lineage. The migration inserts no policy/outcome rows and enables no automation,
+# approval, dispatch, or repair. Its two CREATEs can auto-commit independently, so the protected runner
+# admits only the exact empty policies-first prefix when recovering an interrupted first application.
+MPM_ID_SELF_HEALING_V2="self_healing_v2"
+MPM_REPO_PATH_SELF_HEALING_V2="portal/db/migrations/2026-08-21_self_healing_v2.sql"
+MPM_FULL_SHA256_SELF_HEALING_V2="95ff13edced5d729dbe1b6d8f2ee0c19a53472ff4f68c0e64cd56e92e4f80a6f"
+MPM_EXEC_SHA256_SELF_HEALING_V2="59ed10ce30a28518e0293e05d114f0ead2808d384392225c8844005ef7775853"
+MPM_MODE_SELF_HEALING_V2="100644"
+MPM_SIZE_BYTES_SELF_HEALING_V2="7408"
+MPM_MAX_BYTES_SELF_HEALING_V2="65536"
+MPM_TABLE_SELF_HEALING_V2="automation_v2_policies"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -301,6 +314,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]; then
     path="$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES"; full="$MPM_FULL_SHA256_PHASE7_3_SNMP_NRULES"; esha="$MPM_EXEC_SHA256_PHASE7_3_SNMP_NRULES"
     mode="$MPM_MODE_PHASE7_3_SNMP_NRULES"; cap="$MPM_MAX_BYTES_PHASE7_3_SNMP_NRULES"; table="$MPM_TABLE_PHASE7_3_SNMP_NRULES"
+  elif [[ "$id" == "$MPM_ID_SELF_HEALING_V2" ]]; then
+    path="$MPM_REPO_PATH_SELF_HEALING_V2"; full="$MPM_FULL_SHA256_SELF_HEALING_V2"; esha="$MPM_EXEC_SHA256_SELF_HEALING_V2"
+    mode="$MPM_MODE_SELF_HEALING_V2"; cap="$MPM_MAX_BYTES_SELF_HEALING_V2"; table="$MPM_TABLE_SELF_HEALING_V2"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -327,7 +343,7 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules baseselfhealing
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
@@ -345,6 +361,7 @@ mpm_migration_entry_ok() {
   basesnmplldp="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_LLDP")"
   basesnmpifh="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_IFH")"
   basesnmpnrules="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES")"
+  baseselfhealing="$(basename "$MPM_REPO_PATH_SELF_HEALING_V2")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -356,7 +373,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -382,6 +399,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_LLDP")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_LLDP"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_IFH")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_IFH"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_NRULES"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_SELF_HEALING_V2")" ]]; then printf '%s\n' "$MPM_ID_SELF_HEALING_V2"; return 0; fi
   return 1
 }
 
@@ -409,6 +427,9 @@ mpm_verify_file() {
   [[ "$size" =~ ^[0-9]+$ ]] || mp_die "migration payload size is unreadable: refused"
   (( size > 0 ))        || mp_die "migration payload is empty: refused"
   (( size <= cap ))     || mp_die "migration payload exceeds the ${cap}-byte cap: refused"
+  if [[ "$id" == "$MPM_ID_SELF_HEALING_V2" && "$size" != "$MPM_SIZE_BYTES_SELF_HEALING_V2" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_SELF_HEALING_V2}-byte blob: refused"
+  fi
 
   local want_full got_full want_exec got_exec
   want_full="$(mpm_field "$id" full_sha256)"
