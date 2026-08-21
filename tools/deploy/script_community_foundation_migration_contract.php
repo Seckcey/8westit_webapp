@@ -1187,7 +1187,10 @@ function scfm_apply_statements(PDO $pdo, string $schema, array $statements): arr
         $pdo->exec($statements[2]);
         $checkpoint = scfm_migration_snapshot($pdo, $schema);
         if (($checkpoint['recovery_state'] ?? null) !== 'S1') {
-            throw new RuntimeException('post-publications exact empty checkpoint verification failed');
+            throw new RuntimeException(
+                'post-publications exact empty checkpoint verification failed: '
+                . implode('; ', (array)($checkpoint['mismatches'] ?? []))
+            );
         }
         $state = 'S1';
     }
@@ -1195,7 +1198,10 @@ function scfm_apply_statements(PDO $pdo, string $schema, array $statements): arr
         $pdo->exec($statements[3]);
         $checkpoint = scfm_migration_snapshot($pdo, $schema);
         if (($checkpoint['recovery_state'] ?? null) !== 'S2') {
-            throw new RuntimeException('post-withdrawals exact empty checkpoint verification failed');
+            throw new RuntimeException(
+                'post-withdrawals exact empty checkpoint verification failed: '
+                . implode('; ', (array)($checkpoint['mismatches'] ?? []))
+            );
         }
         $state = 'S2';
     }
@@ -1204,7 +1210,10 @@ function scfm_apply_statements(PDO $pdo, string $schema, array $statements): arr
 
     $post = scfm_migration_snapshot($pdo, $schema);
     if (($post['recovery_state'] ?? null) !== 'S3' || !$post['schema_ok'] || $post['row_count'] !== 0) {
-        throw new RuntimeException('post-apply exact empty schema verification failed');
+        throw new RuntimeException(
+            'post-apply exact empty schema verification failed: '
+            . implode('; ', (array)($post['mismatches'] ?? []))
+        );
     }
     return ['pre' => $pre, 'post' => $post, 'resumed_from' => (string)$pre['recovery_state']];
 }

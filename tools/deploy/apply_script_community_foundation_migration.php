@@ -197,7 +197,7 @@ if ($sub === 'apply') {
             scfm_applier_fail('community foundation objects, reserved prefix, or scripts extension are drifted: refused');
         }
         if (str_contains($e->getMessage(), 'checkpoint verification failed')
-            || $e->getMessage() === 'post-apply exact empty schema verification failed') {
+            || str_contains($e->getMessage(), 'post-apply exact empty schema verification failed')) {
             scfm_applier_fail($e->getMessage());
         }
         scfm_applier_fail('migration execution failed');
