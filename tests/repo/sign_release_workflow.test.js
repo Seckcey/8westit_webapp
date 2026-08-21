@@ -200,11 +200,14 @@ test('release version is explicit, strict x.y.z, and checked against source + bu
     'New-Object -ComObject WindowsInstaller.Installer',
     'agent/dist/templates/agent-template-lite.msi',
     'agent/dist/templates/agent-template-full.msi',
+    './agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi',
     "Property='ProductVersion'",
     'VERSION ARTIFACT OK',
   ]) {
     assert.ok(artifactExecutable.includes(marker), `artifact interlock must execute ${marker}`);
   }
+  assert.ok(!artifactExecutable.includes('$LASTEXITCODE'),
+    'PowerShell MSI validation must fail by terminating error, never by stale native LASTEXITCODE state');
   assertRefusalContract(artifacts, [
     {
       label: 'built EXE ProductVersion equality',
