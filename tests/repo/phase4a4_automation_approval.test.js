@@ -66,7 +66,10 @@ const CRON2 = readN('portal/cron/automation_run.php');
 const MIG   = readN('portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql');
 
 const PHP_TEST_REL = 'portal/tests/phase4a4_automation_approval_test.php';
-const SPRINT_MARKER = PHP_TEST_REL;
+// The Phase 4A.4 behavioural test legitimately evolves as later approval contracts gain fields. Gate the
+// historical fourteen-file scope freeze on the sprint's unique migration instead, so later test hardening
+// does not masquerade as reopening the completed Phase 4A.4 implementation change set.
+const SPRINT_MARKER = 'portal/db/migrations/2026-07-15_phase4a4_automation_approval_decisions.sql';
 
 /* ── 1. The hermetic behavioural proof. ────────────────────────────────────────────────────────────── */
 
@@ -202,6 +205,14 @@ test('fingerprint helpers never serialize a whole row and never bind runtime-onl
     'the raw body must never be a canonical field value (only its hash)');
   // Body hash normalizes line endings (so a pure CRLF/LF change is not material).
   assert.match(phpFunction(LIB, 'mp_approval_body_hash'), /str_replace\(\s*\["\\r\\n",\s*"\\r"\]/, 'the body hash must normalize CRLF/LF');
+  assert.match(scriptFn, /\['catalog_contract', 'v1'\]/, 'provenanced fingerprints must use a versioned contract');
+  for (const field of ['tenant_id', 'catalog_key', 'catalog_revision']) {
+    assert.match(scriptFn, new RegExp(`\\['${field}'`), `provenanced fingerprints must bind ${field}`);
+  }
+  assert.ok(!/\$pairs\[\]\s*=\s*\['catalog_imported_at'/.test(scriptFn),
+    'the validated operational import timestamp must not churn approval revisions');
+  assert.match(scriptFn, /mp_catalog_imported_at_valid\(/,
+    'malformed or partial provenance must fail closed through the strict timestamp validator');
 });
 
 /* ── 4. Only "approved" satisfies the gate; everything else fails closed. ──────────────────────────── */

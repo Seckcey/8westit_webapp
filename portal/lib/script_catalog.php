@@ -24,7 +24,7 @@
  * All pure helpers below are deterministic and exhaustively testable without a database; only
  * mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
  *
- * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s two statements go
+ * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s four statements go
  * through the tenancy seam (tenant_prepare(), lib/tenancy.php). This file still requires NOTHING —
  * a require of tenancy.php would pull bootstrap.php in behind it and end the no-database property
  * above. Its one production caller, public/script_catalog.php, loads lib/auth.php (which requires
@@ -1214,12 +1214,24 @@ function mp_catalog_self_heal_profile(string $catalogKey): ?array
  */
 function mp_catalog_self_heal_profile_for_script(array $script): ?array
 {
+    $tenantId = $script['tenant_id'] ?? null;
+    $catalogKey = $script['catalog_key'] ?? null;
+    $catalogRevision = $script['catalog_revision'] ?? null;
+    $catalogImportedAt = $script['catalog_imported_at'] ?? null;
+    if ((!is_int($tenantId) && !is_string($tenantId)) || (int)$tenantId <= 0
+        || !is_string($catalogKey) || $catalogKey === ''
+        || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1
+        || !mp_catalog_imported_at_valid($catalogImportedAt)) return null;
+
     foreach (mp_builtin_script_catalog() as $entry) {
         if (!isset($entry['self_heal']) || !is_array($entry['self_heal'])) continue;
-        foreach (['name', 'language', 'platform', 'body', 'risk_level', 'ai_review_status'] as $field) {
+        if ($catalogKey !== (string)$entry['key']) continue;
+        foreach (['name', 'description', 'language', 'platform', 'body', 'risk_level', 'ai_review_status'] as $field) {
             if (!isset($script[$field]) || !is_string($script[$field])) return null;
         }
-        if ($script['name'] !== (string)$entry['name']) continue;
+        if (!hash_equals(mp_catalog_revision($entry), $catalogRevision)) return null;
+        if ($script['name'] !== (string)$entry['name']) return null;
+        if ($script['description'] !== (string)$entry['description']) return null;
         if ($script['language'] !== (string)$entry['language']) return null;
         if ($script['platform'] !== (string)$entry['language']) return null;
         if ($script['risk_level'] !== (string)$entry['risk_level']) return null;
@@ -1231,7 +1243,8 @@ function mp_catalog_self_heal_profile_for_script(array $script): ?array
         $reviewRequired = $script['review_required'] ?? null;
         if ($reviewRequired !== $expectedReview && $reviewRequired !== (string)$expectedReview) return null;
         if (mp_catalog_self_heal_profile_validate($entry['self_heal']) !== []) return null;
-        return ['catalog_key' => (string)$entry['key'], 'catalog_name' => (string)$entry['name']]
+        return ['catalog_key' => $catalogKey, 'catalog_revision' => $catalogRevision,
+                'catalog_name' => (string)$entry['name']]
             + $entry['self_heal'];
     }
     return null;
@@ -1251,6 +1264,11 @@ function mp_catalog_self_heal_contract(array $automation, array $script): array
     }
     $fail = ['ok' => false, 'mode' => 'v2', 'reason' => 'malformed', 'policy' => null, 'profile' => null];
     if (!is_array($policy) || !function_exists('self_healing_v2_profile_bind')) return $fail;
+    $automationTenant = $automation['tenant_id'] ?? null;
+    $scriptTenant = $script['tenant_id'] ?? null;
+    if ((!is_int($automationTenant) && !is_string($automationTenant))
+        || (!is_int($scriptTenant) && !is_string($scriptTenant))
+        || (int)$automationTenant <= 0 || (int)$scriptTenant !== (int)$automationTenant) return $fail;
     $profile = mp_catalog_self_heal_profile_for_script($script);
     if (!is_array($profile)) return $fail;
     $bound = self_healing_v2_profile_bind(
@@ -1290,9 +1308,11 @@ function mp_catalog_validate(array $catalog): array
             }
         }
         if ($fieldInvalid) continue;   // field-level problems make the rest unreliable for this entry
-        if (!preg_match('/^[a-z0-9_]{3,64}$/', $e['key']))            $problems[] = "$where: key must be lowercase [a-z0-9_], 3-64 chars";
+        if (!preg_match('/^[a-z0-9_]{3,64}$/D', $e['key']))           $problems[] = "$where: key must be lowercase [a-z0-9_], 3-64 chars";
+        if (preg_match('/^[0-9a-f]{64}$/D', $e['key']) === 1)         $problems[] = "$where: 64-hex keys are reserved for community publications";
         if (!in_array($e['category'], $cats, true))                   $problems[] = "$where: unknown category '{$e['category']}'";
         if (!in_array($e['language'], ['powershell', 'cmd'], true))   $problems[] = "$where: language must be powershell|cmd";
+        if (array_key_exists('platform', $e) && $e['platform'] !== $e['language']) $problems[] = "$where: platform must match language";
         if (!in_array($e['risk_level'], ['low', 'medium', 'high'], true)) $problems[] = "$where: risk_level must be low|medium|high";
         // Character-count limits mirror the scripts table columns. mb_strlen when available (CI +
         // production have mbstring); byte-length strlen otherwise — strictly more conservative.
@@ -1318,6 +1338,48 @@ function mp_catalog_validate(array $catalog): array
     return $problems;
 }
 
+/** Canonical source revision for a built-in catalog entry (distinct from execution approval fingerprints). */
+function mp_catalog_revision(array $entry): string
+{
+    $normalize = static function ($value) use (&$normalize) {
+        if (is_string($value)) return str_replace(["\r\n", "\r"], "\n", $value);
+        if (!is_array($value)) return $value;
+        if (array_is_list($value)) return array_map($normalize, $value);
+        ksort($value, SORT_STRING);
+        foreach ($value as $key => $item) $value[$key] = $normalize($item);
+        return $value;
+    };
+    $risk = (string)($entry['risk_level'] ?? '');
+    $material = [
+        'key' => (string)($entry['key'] ?? ''),
+        'category' => (string)($entry['category'] ?? ''),
+        'name' => (string)($entry['name'] ?? ''),
+        'description' => (string)($entry['description'] ?? ''),
+        'language' => (string)($entry['language'] ?? ''),
+        'platform' => (string)($entry['language'] ?? ''),
+        'risk_level' => $risk,
+        'generated_by_ai' => 0,
+        'ai_review_status' => 'none',
+        'review_required' => in_array($risk, ['medium', 'high'], true) ? 1 : 0,
+        'body' => (string)($entry['body'] ?? ''),
+        'self_heal' => $entry['self_heal'] ?? null,
+    ];
+    $encoded = json_encode($normalize($material), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    return hash('sha256', "mp-catalog-revision-v1\n" . (is_string($encoded) ? $encoded : 'invalid'));
+}
+
+/** PDO/MySQL UTC DATETIME wire value used only as provenance-presence evidence, never hash material. */
+function mp_catalog_imported_at_valid($value): bool
+{
+    if (!is_string($value)
+        || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $value) !== 1) return false;
+    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, new DateTimeZone('UTC'));
+    $errors = DateTimeImmutable::getLastErrors();
+    return $parsed instanceof DateTimeImmutable
+        && ($errors === false || ((int)$errors['warning_count'] === 0 && (int)$errors['error_count'] === 0))
+        && $parsed->format('Y-m-d H:i:s') === $value;
+}
+
 /**
  * Canonical fingerprint of an entry's MATERIAL fields (name, language, body — the fields that change what
  * would run). Line endings are normalized so a CRLF checkout doesn't read as drift. Same construction style
@@ -1330,12 +1392,34 @@ function mp_catalog_fingerprint(array $entry): string
         . (string)($entry['language'] ?? '') . "\n" . $norm((string)($entry['body'] ?? '')));
 }
 
+/** Exact copied-field comparison; provenance is checked separately by mp_catalog_entry_status(). */
+function mp_catalog_row_matches_entry(array $entry, array $row): bool
+{
+    foreach (['name', 'description', 'language', 'platform', 'body', 'risk_level', 'ai_review_status'] as $field) {
+        if (!array_key_exists($field, $row) || !is_string($row[$field])) return false;
+    }
+    $expectedReview = in_array((string)($entry['risk_level'] ?? ''), ['medium', 'high'], true) ? 1 : 0;
+    $generatedByAi = $row['generated_by_ai'] ?? null;
+    $reviewRequired = $row['review_required'] ?? null;
+    return $row['name'] === (string)($entry['name'] ?? '')
+        && $row['description'] === (string)($entry['description'] ?? '')
+        && $row['language'] === (string)($entry['language'] ?? '')
+        && $row['platform'] === (string)($entry['language'] ?? '')
+        && $row['risk_level'] === (string)($entry['risk_level'] ?? '')
+        && $row['ai_review_status'] === 'none'
+        && ($generatedByAi === 0 || $generatedByAi === '0')
+        && ($reviewRequired === $expectedReview || $reviewRequired === (string)$expectedReview)
+        && mp_catalog_fingerprint($row) === mp_catalog_fingerprint($entry);
+}
+
 /**
- * PURE import status of one entry against the existing library row with the same name (null = none).
+ * PURE import status of one entry against the selected owned library row (null = none).
  *   'not_imported' — no library row with this name.
- *   'up_to_date'   — a row exists and its material fields match the catalog.
- *   'differs'      — a row exists but drifted (catalog updated since import, or the row was hand-edited).
+ *   'up_to_date'   — a provenance-linked row matches the current catalog revision and copied fields.
+ *   'differs'      — a linked row is on an older revision or was edited after import.
  *                    Importing OVERWRITES the row with the catalog version (the UI says so).
+ *   'legacy_exact' — an exact tenant-owned pre-provenance row may be explicitly linked without changing
+ *                    bytes or local version; there is deliberately no automatic backfill.
  *   'conflict_ai'  — a row with this name exists but is AI-generated. Import REFUSES to overwrite it:
  *                    an AI-authored script must never be silently replaced (or its review status masked)
  *                    by a catalog import. Rename one of the two first.
@@ -1344,11 +1428,20 @@ function mp_catalog_entry_status(array $entry, ?array $row): string
 {
     if ($row === null) return 'not_imported';
     if (!empty($row['generated_by_ai'])) return 'conflict_ai';
-    $rowFp = mp_catalog_fingerprint([
-        'name' => (string)($row['name'] ?? ''), 'language' => (string)($row['language'] ?? ''),
-        'body' => (string)($row['body'] ?? ''),
-    ]);
-    return $rowFp === mp_catalog_fingerprint($entry) ? 'up_to_date' : 'differs';
+    $key = $row['catalog_key'] ?? null;
+    $revision = $row['catalog_revision'] ?? null;
+    $importedAt = $row['catalog_imported_at'] ?? null;
+    $hasAnyProvenance = $key !== null || $revision !== null || $importedAt !== null;
+    $hasFullProvenance = is_string($key) && $key !== ''
+        && is_string($revision) && preg_match('/^[0-9a-f]{64}$/D', $revision) === 1
+        && mp_catalog_imported_at_valid($importedAt);
+    if ($hasAnyProvenance && !$hasFullProvenance) return 'conflict_provenance';
+    if ($hasFullProvenance) {
+        if (!hash_equals((string)$entry['key'], $key)) return 'conflict_provenance';
+        return hash_equals(mp_catalog_revision($entry), $revision)
+            && mp_catalog_row_matches_entry($entry, $row) ? 'up_to_date' : 'differs';
+    }
+    return mp_catalog_row_matches_entry($entry, $row) ? 'legacy_exact' : 'conflict_name';
 }
 
 /**
@@ -1357,46 +1450,96 @@ function mp_catalog_entry_status(array $entry, ?array $row): string
  * Catalog/library reads deliberately include product-shipped rows (`tenant_id IS NULL`) as well as
  * the current tenant's private rows. Canonical import bytes come from the reviewed code catalog; a
  * shared database row is never an update target. This helper therefore returns only rows owned by
- * $tenantId, keyed by name. Foreign rows are ignored defensively even though the production query
- * never requests them.
+ * $tenantId. The compatibility helper below returns those rows keyed by name; the primary index also
+ * keys them by stable catalog identity. Foreign rows are ignored defensively even though the production
+ * query never requests them.
  *
  * @param iterable<array<string,mixed>> $rows
  * @return array<string,array<string,mixed>>
  */
 function mp_catalog_owned_rows_by_name(iterable $rows, int $tenantId): array
 {
-    if ($tenantId <= 0) return [];
-    $owned = [];
+    return mp_catalog_owned_rows_index($rows, $tenantId)['by_name'];
+}
+
+/** Tenant-owned import targets indexed independently by stable catalog key and current local name. */
+function mp_catalog_owned_rows_index(iterable $rows, int $tenantId): array
+{
+    $owned = ['by_key' => [], 'by_name' => []];
+    if ($tenantId <= 0) return $owned;
     foreach ($rows as $row) {
         if (!is_array($row) || !array_key_exists('tenant_id', $row) || $row['tenant_id'] === null
             || (int)$row['tenant_id'] !== $tenantId) continue;
         $name = (string)($row['name'] ?? '');
-        if ($name === '') continue;
-        $owned[$name] = $row;
+        if ($name !== '') $owned['by_name'][$name] = $row;
+        $key = $row['catalog_key'] ?? null;
+        if (is_string($key) && $key !== '') $owned['by_key'][$key] = $row;
     }
     return $owned;
 }
 
+/** Resolve one catalog entry against both owned indexes, including the two-row ambiguity case. */
+function mp_catalog_entry_resolution(array $entry, array $existingByKey, array $existingByName): array
+{
+    $key = (string)($entry['key'] ?? '');
+    $name = (string)($entry['name'] ?? '');
+    $keyRow = $existingByKey[$key] ?? null;
+    $nameRow = $existingByName[$name] ?? null;
+    if (is_array($keyRow) && is_array($nameRow)
+        && (int)($keyRow['id'] ?? 0) !== (int)($nameRow['id'] ?? 0)) {
+        return ['status' => 'conflict_provenance', 'row' => null];
+    }
+    $row = is_array($keyRow) ? $keyRow : (is_array($nameRow) ? $nameRow : null);
+    return ['status' => mp_catalog_entry_status($entry, $row), 'row' => $row];
+}
+
 /**
- * PURE import plan for the selected keys. $existingByName: name => row (needs id, name, language, body,
- * generated_by_ai, version). Returns
- * ['create'=>[entries], 'update'=>[[entry,row_id,expected_version]], 'skip'=>[[key,reason]]] —
- * unknown keys and AI-name conflicts are skipped with a reason, up-to-date entries skip as 'up_to_date'.
+ * PURE import plan for the selected keys. $existingIndex is the result of
+ * mp_catalog_owned_rows_index(); the historical name=>row shape is accepted as an unlinked legacy index.
+ * Stable key wins over mutable name. Exact unlinked legacy rows are explicit claim operations; differing
+ * or already-provenanced same-name rows are conflicts and are never silently adopted.
  */
-function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $existingByName): array
+function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $existingIndex): array
 {
     $byKey = [];
     foreach ($catalog as $e) $byKey[(string)$e['key']] = $e;
-    $plan = ['create' => [], 'update' => [], 'skip' => []];
+    if (isset($existingIndex['by_key'], $existingIndex['by_name'])
+        && is_array($existingIndex['by_key']) && is_array($existingIndex['by_name'])) {
+        $existingByKey = $existingIndex['by_key'];
+        $existingByName = $existingIndex['by_name'];
+    } else {
+        $existingByName = $existingIndex;
+        $existingByKey = [];
+        foreach ($existingByName as $row) {
+            $key = is_array($row) ? ($row['catalog_key'] ?? null) : null;
+            if (is_string($key) && $key !== '') $existingByKey[$key] = $row;
+        }
+    }
+    $plan = ['create' => [], 'update' => [], 'claim' => [], 'verify' => [], 'skip' => []];
     foreach (array_values(array_unique(array_map('strval', $selectedKeys))) as $k) {
         if (!isset($byKey[$k])) { $plan['skip'][] = [$k, 'unknown_key']; continue; }
         $e = $byKey[$k];
-        $row = $existingByName[(string)$e['name']] ?? null;
-        switch (mp_catalog_entry_status($e, $row)) {
+        $resolution = mp_catalog_entry_resolution($e, $existingByKey, $existingByName);
+        $row = $resolution['row'];
+        if ($resolution['status'] === 'conflict_provenance' && $row === null) {
+            // An operator must resolve the local naming conflict explicitly; no tenant-owned row
+            // is silently overwritten or adopted, and UI rendering uses this same resolution.
+            $plan['skip'][] = [$k, 'conflict_provenance'];
+            continue;
+        }
+        switch ($resolution['status']) {
             case 'not_imported': $plan['create'][] = $e; break;
             case 'differs':      $plan['update'][] = [$e, (int)$row['id'], (int)($row['version'] ?? 0)]; break;
-            case 'up_to_date':   $plan['skip'][]   = [$k, 'up_to_date']; break;
+            case 'legacy_exact': $plan['claim'][]  = [$e, (int)$row['id'], (int)($row['version'] ?? 0)]; break;
+            case 'up_to_date':
+                // Preserve the idempotent user-facing skip, but re-check and lock the row inside
+                // the transaction so a concurrent edit cannot be reported as current evidence.
+                $plan['verify'][] = [$e, (int)$row['id'], (int)($row['version'] ?? 0)];
+                $plan['skip'][] = [$k, 'up_to_date'];
+                break;
             case 'conflict_ai':  $plan['skip'][]   = [$k, 'conflict_ai']; break;
+            case 'conflict_name': $plan['skip'][]  = [$k, 'conflict_name']; break;
+            case 'conflict_provenance': $plan['skip'][] = [$k, 'conflict_provenance']; break;
         }
     }
     return $plan;
@@ -1411,11 +1554,12 @@ function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $exis
  *
  * Create: a plain human-authored library row — generated_by_ai=0, ai_review_status='none',
  * review_required=1 only for medium/high risk (matching the standing review policy), created_by=$uid.
- * Update: overwrites the material + descriptive fields and risk, bumps version, and RE-ASSERTS the
- * human-authored provenance (the plan already refused AI-named rows, so this can only touch a
- * previously-imported or hand-authored row of the same name).
+ * Update: overwrites one provenance-linked copy's material + descriptive fields and risk, bumps
+ * version, and re-asserts the human-authored provenance. Claim: stamps provenance onto an exact
+ * tenant-owned legacy copy without changing its bytes or local version. Verify: locks an unchanged
+ * linked row and re-proves it is still current before an idempotent import may report success.
  *
- * Returns ['ok'=>bool, 'created'=>int, 'updated'=>int, 'skipped'=>array, 'error'=>?string]. Any SQL
+ * Returns ['ok'=>bool, 'created'=>int, 'updated'=>int, 'claimed'=>int, 'skipped'=>array, 'error'=>?string]. Any SQL
  * failure aborts with a GENERIC error — never a driver message.
  *
  * $tenantId stamps created rows (R2): an imported catalog script becomes the importing tenant's own
@@ -1424,7 +1568,7 @@ function mp_catalog_import_plan(array $catalog, array $selectedKeys, array $exis
  */
 function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): array
 {
-    $created = 0; $updated = 0;
+    $created = 0; $updated = 0; $claimed = 0;
     $ownsTransaction = false;
     try {
         if ($pdo->inTransaction()) {
@@ -1432,23 +1576,44 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
         }
         if (!$pdo->beginTransaction()) throw new RuntimeException('catalog import transaction did not start');
         $ownsTransaction = true;
-        $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?)");
-        $upd = tenant_prepare($pdo, "UPDATE scripts SET description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, version=version+1 WHERE id=? AND tenant_id=? AND version=?");
+        $verify = tenant_prepare($pdo, "SELECT * FROM scripts WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? FOR UPDATE");
+        $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, catalog_key, catalog_revision, catalog_imported_at, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?,?,CURRENT_TIMESTAMP,?)");
+        $upd = tenant_prepare($pdo, "UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP, version=version+1 WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? AND generated_by_ai=0");
+        $claim = tenant_prepare($pdo, "UPDATE scripts SET catalog_key=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=? AND version=? AND catalog_key IS NULL AND catalog_revision IS NULL AND catalog_imported_at IS NULL AND name=? AND description=? AND language=? AND platform=? AND body=? AND risk_level=? AND generated_by_ai=0 AND ai_review_status='none' AND review_required=?");
+        foreach ($plan['verify'] ?? [] as [$e, $rowId, $expectedVersion]) {
+            $verify->execute([(int)$rowId, $tenantId, (int)$expectedVersion, $e['key']]);
+            $current = $verify->fetch();
+            if (!is_array($current) || mp_catalog_entry_status($e, $current) !== 'up_to_date') {
+                throw new RuntimeException('catalog import verification did not match one current owned row');
+            }
+        }
         foreach ($plan['create'] ?? [] as $e) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, $uid]);
+            $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
+                $e['risk_level'], $reviewReq, $e['key'], mp_catalog_revision($e), $uid]);
             if ($ins->rowCount() !== 1) throw new RuntimeException('catalog import create did not affect one row');
             $created++;
         }
         foreach ($plan['update'] ?? [] as [$e, $rowId, $expectedVersion]) {
             $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $upd->execute([$e['description'], $e['language'], $e['language'], $e['body'], $e['risk_level'], $reviewReq, (int)$rowId, $tenantId, (int)$expectedVersion]);
+            $upd->execute([$e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
+                $e['risk_level'], $reviewReq, mp_catalog_revision($e), (int)$rowId, $tenantId,
+                (int)$expectedVersion, $e['key']]);
             if ($upd->rowCount() !== 1) throw new RuntimeException('catalog import update did not affect one owned row');
             $updated++;
         }
+        foreach ($plan['claim'] ?? [] as [$e, $rowId, $expectedVersion]) {
+            $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
+            $claim->execute([$e['key'], mp_catalog_revision($e), (int)$rowId, $tenantId,
+                (int)$expectedVersion, $e['name'], $e['description'], $e['language'], $e['language'],
+                $e['body'], $e['risk_level'], $reviewReq]);
+            if ($claim->rowCount() !== 1) throw new RuntimeException('catalog import provenance claim did not affect one exact owned row');
+            $claimed++;
+        }
         if (!$pdo->commit()) throw new RuntimeException('catalog import transaction did not commit');
         $ownsTransaction = false;
-        return ['ok' => true, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => null];
+        return ['ok' => true, 'created' => $created, 'updated' => $updated, 'claimed' => $claimed,
+            'skipped' => $plan['skip'] ?? [], 'error' => null];
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // NEVER swallowed. A tenancy refusal is not an import failure: reported as "Import failed."
@@ -1459,7 +1624,7 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
     } catch (Throwable $e) {
         if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // The batch is atomic, so rolled-back intent is never reported as a persisted create/update.
-        $created = 0; $updated = 0;
+        $created = 0; $updated = 0; $claimed = 0;
         // Server-side detail goes to the private PHP log ONLY (bounded; never surfaced to the UI).
         $code = $e instanceof PDOException ? (string)$e->getCode() : '';
         error_log('[milepost] script catalog import failed (SQLSTATE ' . $code . '): '
@@ -1471,16 +1636,17 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
         // (everything shows "Not imported"), so this is the first write that trips over it.
         $error = 'Import failed.';
         if ($code === '42S22' || $code === '42S02') {
-            $error = 'Import failed: the script library database schema is missing the script-metadata '
-                . 'columns added by the 2026-07-04 migration (platform, risk_level, and the AI-review '
-                . 'fields). That migration must be applied to the production database through the '
+            $error = 'Import failed: the script library database schema is missing required metadata or '
+                . 'catalog-provenance columns. The 2026-07-04 script-metadata migration and the '
+                . '2026-08-21 catalog-provenance migration must be applied through the '
                 . 'protected, approval-gated mechanism before catalog import can work — importing is '
                 . 'refused rather than degraded, so no script is ever saved without its risk metadata.';
         } elseif ($code === '23000') {
             $error = 'Import failed: a library script with one of these names already exists in a way '
                 . 'that conflicts with the import. Rename the existing script, then retry.';
         }
-        return ['ok' => false, 'created' => $created, 'updated' => $updated, 'skipped' => $plan['skip'] ?? [], 'error' => $error];
+        return ['ok' => false, 'created' => $created, 'updated' => $updated, 'claimed' => $claimed,
+            'skipped' => $plan['skip'] ?? [], 'error' => $error];
     }
 }
 

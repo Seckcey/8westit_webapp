@@ -849,6 +849,7 @@ test('the required test commands are actually present', () => {
     ['tenant cron fault-isolation tests', /php portal\/tests\/tenant_cron_fanout_test\.php/],
     ['svc dispatch terminal-receipt contract tests', /php portal\/tests\/svc_dispatch_driver_test\.php/],
     ['recurring-patching migration DB test', /php tools\/deploy\/tests\/phase3_recurring_patching_migration_db_test\.php/],
+    ['script-catalog provenance migration DB test', /php tools\/deploy\/tests\/script_catalog_provenance_migration_db_test\.php/],
     ['self-healing catalog contract tests', /php portal\/tests\/script_catalog_test\.php/],
     ['self-healing lifecycle tests', /php portal\/tests\/self_healing_test\.php/],
     ['self-healing catalog integration tests', /php portal\/tests\/self_healing_integration_test\.php/],
@@ -916,8 +917,18 @@ test('the required test commands are actually present', () => {
   }
 
   const dbJob = jobBlock(CODE, 'portal-db-tenancy');
+  const catalogProvenanceDbCommand = 'php tools/deploy/tests/script_catalog_provenance_migration_db_test.php';
   const selfHealingDbCommand = 'php tools/deploy/tests/self_healing_v2_migration_db_test.php';
   const selfHealingRuntimeDbCommand = 'php tools/deploy/tests/self_healing_v2_runtime_db_test.php';
+  assert.equal(
+    dbJob.split(/\r?\n/).filter((line) => line.trim() === catalogProvenanceDbCommand).length,
+    1,
+    'the script-catalog provenance migration DB test must appear exactly once inside portal-db-tenancy'
+  );
+  assert.ok(
+    dbJob.indexOf(catalogProvenanceDbCommand) < dbJob.indexOf('php portal/tests/linux_inventory_db_test.php'),
+    'the script-catalog provenance migration DB test must run before the intentionally-last Linux write-fence suite'
+  );
   assert.equal(
     dbJob.split(/\r?\n/).filter((line) => line.trim() === selfHealingDbCommand).length,
     1,

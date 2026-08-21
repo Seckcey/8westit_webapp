@@ -55,7 +55,7 @@ echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exi
 $portalDir = dirname(__DIR__);
 // scripts.php is copied too so the PURE autonomous-enqueue precheck (mp_enqueue_precheck) can be proven here
 // without a database; its DB-touching sibling mp_enqueue_locked_script() is never called in this DB-free test.
-foreach (['bootstrap.php', 'automation_approval.php', 'scripts.php'] as $f) {
+foreach (['bootstrap.php', 'script_catalog.php', 'automation_approval.php', 'scripts.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 
@@ -67,7 +67,8 @@ if (file_put_contents($root . '/portal/config/config.php', $php) === false) { fw
 
 if (!function_exists('mb_internal_encoding')) { function mb_internal_encoding($encoding = null) { return true; } }
 
-require_once $root . '/portal/lib/automation_approval.php';   // the COPY, confined to the private temp tree
+require_once $root . '/portal/lib/script_catalog.php';       // the COPY — provenance timestamp validation
+require_once $root . '/portal/lib/automation_approval.php';  // the COPY, confined to the private temp tree
 require_once $root . '/portal/lib/scripts.php';               // the COPY — for the PURE mp_enqueue_precheck only
 
 $PASS = 0; $FAIL = 0;
@@ -96,6 +97,44 @@ t('script fingerprint is deterministic for identical data', automation_approval_
 $reordered = [];
 foreach (array_reverse(array_keys($script)) as $k) { $reordered[$k] = $script[$k]; }
 t('script fingerprint is independent of array insertion order', automation_approval_script_fingerprint($reordered) === $fp0);
+t('legacy script fingerprint remains byte-identical to the pre-provenance contract',
+    $fp0 === '7210727e5cc78b8d63cb9dee0d204f18c9b772db87b7a328c98f0994a594e715');
+$legacyNullProvenance = array_merge($script, [
+    'tenant_id' => 7, 'catalog_key' => null, 'catalog_revision' => null, 'catalog_imported_at' => null,
+]);
+t('explicitly NULL provenance and tenant ownership do not change a legacy fingerprint',
+    automation_approval_script_fingerprint($legacyNullProvenance) === $fp0);
+
+$provenanced = array_merge($script, [
+    'tenant_id' => 7, 'catalog_key' => 'fix_restart_spooler',
+    'catalog_revision' => str_repeat('a', 64), 'catalog_imported_at' => '2026-08-21 12:34:56',
+]);
+$provenancedFp = automation_approval_script_fingerprint($provenanced);
+t('complete catalog provenance creates a valid distinct approval fingerprint',
+    preg_match('/^[0-9a-f]{64}$/D', $provenancedFp) === 1 && !hash_equals($fp0, $provenancedFp));
+t('provenanced fingerprint binds owner, stable key, and source revision',
+    automation_approval_script_fingerprint(array_merge($provenanced, ['tenant_id' => 8])) !== $provenancedFp
+    && automation_approval_script_fingerprint(array_merge($provenanced, ['catalog_key' => 'fix_ensure_bits_running'])) !== $provenancedFp
+    && automation_approval_script_fingerprint(array_merge($provenanced, ['catalog_revision' => str_repeat('b', 64)])) !== $provenancedFp);
+t('operational import timestamp is validated but does not churn an approval revision',
+    automation_approval_script_fingerprint(array_merge($provenanced,
+        ['catalog_imported_at' => '2026-08-22 01:02:03'])) === $provenancedFp);
+t('partial provenance fails closed instead of falling back to a legacy fingerprint',
+    automation_approval_script_fingerprint(array_merge($script, ['catalog_key' => 'fix_restart_spooler'])) === ''
+    && automation_approval_script_fingerprint(array_merge($script, [
+        'catalog_key' => 'fix_restart_spooler', 'catalog_revision' => str_repeat('a', 64),
+    ])) === ''
+    && automation_approval_script_fingerprint(array_merge($script, [
+        'tenant_id' => 7, 'catalog_revision' => str_repeat('a', 64),
+        'catalog_imported_at' => '2026-08-21 12:34:56',
+    ])) === '');
+t('malformed or global provenance fails closed',
+    automation_approval_script_fingerprint(array_merge($provenanced, ['tenant_id' => null])) === ''
+    && automation_approval_script_fingerprint(array_merge($provenanced, ['catalog_key' => 'Bad Key'])) === ''
+    && automation_approval_script_fingerprint(array_merge($provenanced,
+        ['catalog_revision' => strtoupper(str_repeat('a', 64))])) === ''
+    && automation_approval_script_fingerprint(array_merge($provenanced,
+        ['catalog_imported_at' => '2026-02-30 12:34:56'])) === '');
 
 /* ── 2. Fingerprint sensitivity to each material field. ────────────────────────────────────────────── */
 $mut = static function (array $base, array $over): array { return array_merge($base, $over); };

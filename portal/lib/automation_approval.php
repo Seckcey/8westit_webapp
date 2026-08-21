@@ -105,7 +105,7 @@ function automation_approval_script_fingerprint(array $s): string
 {
     if ((int)($s['id'] ?? 0) <= 0)   return '';
     if (!array_key_exists('body', $s)) return '';
-    return mp_approval_canon([
+    $pairs = [
         ['t', 'script'],
         ['id', (int)$s['id']],
         ['version', (int)($s['version'] ?? 0)],
@@ -116,7 +116,28 @@ function automation_approval_script_fingerprint(array $s): string
         ['review_required', !empty($s['review_required']) ? 1 : 0],
         ['ai_review_status', (string)($s['ai_review_status'] ?? 'none')],
         ['body_sha256', mp_approval_body_hash((string)$s['body'])],
-    ]);
+    ];
+
+    // Preserve every historical fingerprint byte-for-byte while provenance is absent. Once an explicit
+    // catalog import/adoption stamps provenance, bind the stable source identity and revision. A partial,
+    // malformed, or global provenance claim fails closed; the operational import timestamp is validated but
+    // deliberately not fingerprinted.
+    $catalogKey = $s['catalog_key'] ?? null;
+    $catalogRevision = $s['catalog_revision'] ?? null;
+    $catalogImportedAt = $s['catalog_imported_at'] ?? null;
+    $hasAny = $catalogKey !== null || $catalogRevision !== null || $catalogImportedAt !== null;
+    if ($hasAny) {
+        if (!is_string($catalogKey) || preg_match('/^[a-z0-9_]{3,64}$/D', $catalogKey) !== 1
+            || !is_string($catalogRevision) || preg_match('/^[0-9a-f]{64}$/D', $catalogRevision) !== 1
+            || !function_exists('mp_catalog_imported_at_valid')
+            || !mp_catalog_imported_at_valid($catalogImportedAt)
+            || (int)($s['tenant_id'] ?? 0) <= 0) return '';
+        $pairs[] = ['catalog_contract', 'v1'];
+        $pairs[] = ['tenant_id', (int)$s['tenant_id']];
+        $pairs[] = ['catalog_key', $catalogKey];
+        $pairs[] = ['catalog_revision', $catalogRevision];
+    }
+    return mp_approval_canon($pairs);
 }
 
 /** Schedule fingerprint — binds the schedule's material fields AND the exact current script fingerprint. */
