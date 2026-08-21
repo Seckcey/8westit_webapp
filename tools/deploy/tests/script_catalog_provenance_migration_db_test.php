@@ -1,11 +1,14 @@
 <?php
-/** MySQL 8.0.46 integration proof for the additive script-catalog provenance migration. */
+/** MySQL 8.0.46 proof for the protected, additive script-catalog provenance migration. */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
+
+define('MP_SCP_VERIFIER_LIBRARY_ONLY', true);
+require_once __DIR__ . '/script_catalog_provenance_verifier_test.php';
 
 $host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
 $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
@@ -19,14 +22,14 @@ if (
     || $user === ''
     || $base === ''
     || $allowDrop !== 'YES'
-    || !preg_match('/^[a-zA-Z0-9_]*test[a-zA-Z0-9_]*$/i', $base)
+    || preg_match('/^[a-zA-Z0-9_]*test[a-zA-Z0-9_]*$/i', $base) !== 1
 ) {
     fwrite(STDERR, "script catalog provenance migration DB test requires the explicit throwaway test DB environment\n");
     exit(2);
 }
 
 $schema = $base . '_catalog_provenance';
-if (!preg_match('/^[a-zA-Z0-9_]+$/', $schema) || strlen($schema) > 64) {
+if (preg_match('/^[a-zA-Z0-9_]+$/D', $schema) !== 1 || strlen($schema) > 64) {
     fwrite(STDERR, "derived test schema is unsafe\n");
     exit(2);
 }
@@ -47,6 +50,16 @@ function catalog_provenance_check(string $name, bool $ok, ?string $detail = null
 
     $fails++;
     echo "FAIL $name" . ($detail === null ? '' : ': ' . $detail) . "\n";
+}
+
+function catalog_provenance_throws(callable $operation, ?string $message = null): bool
+{
+    try {
+        $operation();
+    } catch (Throwable $e) {
+        return $message === null || $e->getMessage() === $message;
+    }
+    return false;
 }
 
 /** @param list<int> $allowedErrnos */
@@ -70,41 +83,22 @@ function catalog_provenance_expect_rejection(
     }
 }
 
-/** @return list<string> */
-function catalog_provenance_migration_statements(string $sql): array
-{
-    $withoutComments = preg_replace('~/\*.*?\*/~s', '', str_replace(["\r\n", "\r"], "\n", $sql));
-    if (!is_string($withoutComments)) {
-        throw new RuntimeException('could not strip migration comments');
-    }
-
-    $statements = preg_split('/;\s*(?:\n|$)/', trim($withoutComments));
-    if (!is_array($statements)) {
-        throw new RuntimeException('could not split migration statements');
-    }
-
-    return array_values(array_filter(array_map('trim', $statements), static fn(string $sql): bool => $sql !== ''));
-}
-
 /** @param array<string,mixed> $values */
 function catalog_provenance_insert(PDO $pdo, array $values): void
 {
-    $defaults = [
+    $row = array_merge([
         'tenant_id' => 1,
         'name' => 'Rejected provenance fixture',
         'catalog_key' => null,
         'catalog_revision' => null,
         'catalog_imported_at' => null,
-    ];
-    $row = array_merge($defaults, $values);
+    ], $values);
     $statement = $pdo->prepare(
         'INSERT INTO scripts (
             tenant_id, name, description, language, platform, body, risk_level,
             generated_by_ai, ai_review_status, review_required, version, run_count,
             created_by, created_at, updated_at, catalog_key, catalog_revision, catalog_imported_at
-        ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-        )'
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     $statement->execute([
         $row['tenant_id'],
@@ -129,19 +123,17 @@ function catalog_provenance_insert(PDO $pdo, array $values): void
 }
 
 try {
-    $admin = new PDO($serverDsn, $user, $pass, [
+    $options = [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_CASE => PDO::CASE_NATURAL,
         PDO::ATTR_EMULATE_PREPARES => false,
-    ]);
+    ];
+    $admin = new PDO($serverDsn, $user, $pass, $options);
     $admin->exec("DROP DATABASE IF EXISTS $quotedSchema");
     $admin->exec("CREATE DATABASE $quotedSchema CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
 
-    $pdo = new PDO($serverDsn . ';dbname=' . $schema, $user, $pass, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-    ]);
+    $pdo = new PDO($serverDsn . ';dbname=' . $schema, $user, $pass, $options);
     $pdo->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ZERO_DATE,NO_ZERO_IN_DATE,NO_ENGINE_SUBSTITUTION'");
     $pdo->exec("SET time_zone = '+00:00'");
 
@@ -178,7 +170,6 @@ try {
 
     $pdo->exec('INSERT INTO tenants(id) VALUES (1), (2)');
     $pdo->exec('INSERT INTO users(id) VALUES (11), (22)');
-
     $seed = $pdo->prepare(
         'INSERT INTO scripts (
             id, tenant_id, name, description, language, platform, risk_level,
@@ -199,28 +190,62 @@ try {
         created_by, created_at, updated_at';
     $beforeRows = $pdo->query("SELECT $legacyProjection FROM scripts ORDER BY id")->fetchAll();
 
-    $migrationPath = __DIR__ . '/../../../portal/db/migrations/2026-08-21_script_catalog_provenance.sql';
+    $migrationPath = scp_repo_root() . '/' . MP_SCP_MIGRATION_REPO_PATH;
     $migration = file_get_contents($migrationPath);
     if (!is_string($migration)) {
         throw new RuntimeException('could not read the script catalog provenance migration');
     }
-    $statements = catalog_provenance_migration_statements($migration);
-    $payload = implode(";\n", $statements);
+    $payloadErrors = scp_payload_errors($migration);
+    $statements = scp_split_statements(scp_exec_section($migration));
     catalog_provenance_check(
-        'migration is the exact additive three-statement shape',
-        count($statements) === 3
-            && preg_match('/^SET NAMES utf8mb4$/i', $statements[0]) === 1
-            && preg_match("/^SET time_zone = '\\+00:00'$/i", $statements[1]) === 1
-            && preg_match('/^ALTER TABLE scripts\b/i', $statements[2]) === 1
+        'production payload contract accepts the pinned additive migration',
+        $payloadErrors === [] && scp_payload_shape_ok($statements),
+        implode('; ', $payloadErrors)
     );
     catalog_provenance_check(
-        'migration contains no data mutation or backfill statement',
-        preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE|TRUNCATE)\b/i', $payload) !== 1
+        'production payload contract carries no data mutation or backfill',
+        preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE|TRUNCATE)\b/i', implode("\n", $statements)) !== 1
     );
-    foreach ($statements as $statement) {
-        $pdo->exec($statement);
-    }
 
+    $cleanAudit = scp_prerequisite_mismatches($pdo, $schema);
+    catalog_provenance_check(
+        'production prerequisite audit accepts the production-shaped scripts foundation',
+        $cleanAudit === [],
+        implode('; ', $cleanAudit)
+    );
+
+    $pdo->exec('ALTER TABLE scripts DROP FOREIGN KEY fk_scripts_tenant');
+    $badAudit = scp_prerequisite_mismatches($pdo, $schema);
+    $badState = scp_migration_snapshot($pdo, $schema);
+    catalog_provenance_check(
+        'production prerequisite audit refuses incompatible tenancy before the ALTER',
+        in_array('scripts foreign key fk_scripts_tenant mismatch', $badAudit, true)
+            && $badState['present_objects'] === []
+            && catalog_provenance_throws(
+                static fn() => scp_apply_statements($pdo, $schema, $statements),
+                'incompatible prerequisite scripts foreign key fk_scripts_tenant mismatch'
+            )
+    );
+    $pdo->exec('ALTER TABLE scripts ADD CONSTRAINT fk_scripts_tenant
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT');
+    catalog_provenance_check(
+        'restored production prerequisite audit is exact',
+        scp_prerequisite_mismatches($pdo, $schema) === []
+    );
+
+    $pre = scp_migration_snapshot($pdo, $schema);
+    catalog_provenance_check(
+        'fresh production-shaped state is absent, empty, and not a resumable prefix or drift',
+        $pre['table_exists'] === true
+            && $pre['schema_ok'] === false
+            && $pre['row_count'] === 0
+            && $pre['partial_create_ok'] === false
+            && $pre['present_objects'] === []
+            && $pre['drift'] === false,
+        json_encode($pre, JSON_UNESCAPED_SLASHES)
+    );
+
+    $apply = scp_apply_statements($pdo, $schema, $statements);
     $afterRows = $pdo->query("SELECT $legacyProjection FROM scripts ORDER BY id")->fetchAll();
     $nullProvenanceCount = (int)$pdo->query(
         'SELECT COUNT(*) FROM scripts
@@ -229,150 +254,43 @@ try {
            AND catalog_imported_at IS NULL'
     )->fetchColumn();
     catalog_provenance_check(
-        'migration preserves every legacy value and leaves all existing provenance NULL',
-        $afterRows === $beforeRows && count($afterRows) === 3 && $nullProvenanceCount === 3,
-        json_encode(['before' => $beforeRows, 'after' => $afterRows, 'null_count' => $nullProvenanceCount], JSON_UNESCAPED_SLASHES)
+        'protected apply preserves every legacy value and performs no provenance backfill',
+        $apply['pre'] === $pre
+            && $apply['post']['schema_ok'] === true
+            && $apply['post']['row_count'] === 0
+            && $afterRows === $beforeRows
+            && count($afterRows) === 3
+            && $nullProvenanceCount === 3,
+        json_encode(['before' => $beforeRows, 'after' => $afterRows, 'post' => $apply['post']], JSON_UNESCAPED_SLASHES)
     );
 
-    $columnStatement = $pdo->prepare(
-        'SELECT COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE,
-                COLUMN_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_SET_NAME, COLLATION_NAME,
-                DATETIME_PRECISION, EXTRA
-           FROM information_schema.COLUMNS
-          WHERE TABLE_SCHEMA = ?
-            AND TABLE_NAME = ?
-            AND COLUMN_NAME IN (?, ?, ?)
-          ORDER BY ORDINAL_POSITION'
-    );
-    $columnStatement->execute([$schema, 'scripts', 'catalog_key', 'catalog_revision', 'catalog_imported_at']);
-    $columns = $columnStatement->fetchAll();
-    $columnMetadataMatches = count($columns) === 3
-        && $columns[0]['COLUMN_NAME'] === 'catalog_key'
-        && (int)$columns[0]['ORDINAL_POSITION'] === 11
-        && $columns[0]['COLUMN_DEFAULT'] === null
-        && $columns[0]['IS_NULLABLE'] === 'YES'
-        && $columns[0]['DATA_TYPE'] === 'varchar'
-        && $columns[0]['COLUMN_TYPE'] === 'varchar(64)'
-        && (int)$columns[0]['CHARACTER_MAXIMUM_LENGTH'] === 64
-        && $columns[0]['CHARACTER_SET_NAME'] === 'ascii'
-        && $columns[0]['COLLATION_NAME'] === 'ascii_bin'
-        && $columns[0]['DATETIME_PRECISION'] === null
-        && $columns[0]['EXTRA'] === ''
-        && $columns[1]['COLUMN_NAME'] === 'catalog_revision'
-        && (int)$columns[1]['ORDINAL_POSITION'] === 12
-        && $columns[1]['COLUMN_DEFAULT'] === null
-        && $columns[1]['IS_NULLABLE'] === 'YES'
-        && $columns[1]['DATA_TYPE'] === 'char'
-        && $columns[1]['COLUMN_TYPE'] === 'char(64)'
-        && (int)$columns[1]['CHARACTER_MAXIMUM_LENGTH'] === 64
-        && $columns[1]['CHARACTER_SET_NAME'] === 'ascii'
-        && $columns[1]['COLLATION_NAME'] === 'ascii_bin'
-        && $columns[1]['DATETIME_PRECISION'] === null
-        && $columns[1]['EXTRA'] === ''
-        && $columns[2]['COLUMN_NAME'] === 'catalog_imported_at'
-        && (int)$columns[2]['ORDINAL_POSITION'] === 13
-        && $columns[2]['COLUMN_DEFAULT'] === null
-        && $columns[2]['IS_NULLABLE'] === 'YES'
-        && $columns[2]['DATA_TYPE'] === 'datetime'
-        && $columns[2]['COLUMN_TYPE'] === 'datetime'
-        && $columns[2]['CHARACTER_MAXIMUM_LENGTH'] === null
-        && $columns[2]['CHARACTER_SET_NAME'] === null
-        && $columns[2]['COLLATION_NAME'] === null
-        && (int)$columns[2]['DATETIME_PRECISION'] === 0
-        && $columns[2]['EXTRA'] === '';
+    $exactMismatches = scp_signature_mismatches(scp_db_signature($pdo, $schema), $schema);
     catalog_provenance_check(
-        'information_schema pins the exact nullable ASCII/BIN provenance columns',
-        $columnMetadataMatches,
-        json_encode($columns, JSON_UNESCAPED_SLASHES)
+        'real MySQL metadata matches the production-owned exact schema signature',
+        $exactMismatches === [],
+        implode('; ', $exactMismatches)
     );
 
-    $indexStatement = $pdo->prepare(
-        'SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, COLLATION,
-                SUB_PART, INDEX_TYPE, IS_VISIBLE, EXPRESSION
-           FROM information_schema.STATISTICS
-          WHERE TABLE_SCHEMA = ?
-            AND TABLE_NAME = ?
-            AND INDEX_NAME = ?
-          ORDER BY SEQ_IN_INDEX'
+    $beforeRetry = scp_migration_snapshot($pdo, $schema);
+    $retryRefused = catalog_provenance_throws(
+        static fn() => scp_apply_statements($pdo, $schema, $statements),
+        'existing final schema'
     );
-    $indexStatement->execute([$schema, 'scripts', 'uq_scripts_tenant_catalog_key']);
-    $indexRows = $indexStatement->fetchAll();
-    $indexMatches = count($indexRows) === 2
-        && $indexRows[0]['INDEX_NAME'] === 'uq_scripts_tenant_catalog_key'
-        && (int)$indexRows[0]['NON_UNIQUE'] === 0
-        && (int)$indexRows[0]['SEQ_IN_INDEX'] === 1
-        && $indexRows[0]['COLUMN_NAME'] === 'tenant_id'
-        && $indexRows[0]['COLLATION'] === 'A'
-        && $indexRows[0]['SUB_PART'] === null
-        && $indexRows[0]['INDEX_TYPE'] === 'BTREE'
-        && $indexRows[0]['IS_VISIBLE'] === 'YES'
-        && $indexRows[0]['EXPRESSION'] === null
-        && $indexRows[1]['INDEX_NAME'] === 'uq_scripts_tenant_catalog_key'
-        && (int)$indexRows[1]['NON_UNIQUE'] === 0
-        && (int)$indexRows[1]['SEQ_IN_INDEX'] === 2
-        && $indexRows[1]['COLUMN_NAME'] === 'catalog_key'
-        && $indexRows[1]['COLLATION'] === 'A'
-        && $indexRows[1]['SUB_PART'] === null
-        && $indexRows[1]['INDEX_TYPE'] === 'BTREE'
-        && $indexRows[1]['IS_VISIBLE'] === 'YES'
-        && $indexRows[1]['EXPRESSION'] === null;
+    $afterRetry = scp_migration_snapshot($pdo, $schema);
     catalog_provenance_check(
-        'information_schema pins the exact unique tenant/catalog-key index',
-        $indexMatches,
-        json_encode($indexRows, JSON_UNESCAPED_SLASHES)
+        'exact-final recheck is idempotent and the protected applier never repeats the ALTER',
+        $retryRefused && $beforeRetry === $afterRetry && $afterRetry['schema_ok'] === true
     );
 
-    $checkStatement = $pdo->prepare(
-        'SELECT tc.CONSTRAINT_NAME, tc.CONSTRAINT_TYPE, tc.ENFORCED, cc.CHECK_CLAUSE
-           FROM information_schema.TABLE_CONSTRAINTS tc
-           JOIN information_schema.CHECK_CONSTRAINTS cc
-             ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
-            AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-          WHERE tc.TABLE_SCHEMA = ?
-            AND tc.TABLE_NAME = ?
-            AND tc.CONSTRAINT_TYPE = ?'
-    );
-    $checkStatement->execute([$schema, 'scripts', 'CHECK']);
-    $checks = $checkStatement->fetchAll();
-    $clause = count($checks) === 1 ? (string)$checks[0]['CHECK_CLAUSE'] : '';
-    // MySQL may expose string-literal quotes either directly or backslash-escaped
-    // through INFORMATION_SCHEMA, so normalize presentation-only escaping here.
-    $flatClause = strtolower((string)preg_replace('/[\s`()\\\\]+/', '', $clause));
-    $orderedClauseTokens = [
-        'casewhen',
-        'catalog_keyisnull',
-        'catalog_revisionisnull',
-        'catalog_imported_atisnull',
-        'then1when',
-        'tenant_idisnotnull',
-        'catalog_keyisnotnull',
-        'catalog_revisionisnotnull',
-        'catalog_imported_atisnotnull',
-        'char_lengthcatalog_keybetween3and64',
-        "notregexp_likecatalog_key,_utf8mb4'[^a-z0-9_]'",
-        'char_lengthcatalog_revision=64',
-        "notregexp_likecatalog_revision,_utf8mb4'[^0-9a-f]'",
-        'then1else0end=1',
-    ];
-    $cursor = 0;
-    $tokensInOrder = true;
-    foreach ($orderedClauseTokens as $token) {
-        $position = strpos($flatClause, $token, $cursor);
-        if ($position === false) {
-            $tokensInOrder = false;
-            break;
-        }
-        $cursor = $position + strlen($token);
-    }
-    $checkMetadataMatches = count($checks) === 1
-        && $checks[0]['CONSTRAINT_NAME'] === 'ck_scripts_catalog_provenance'
-        && $checks[0]['CONSTRAINT_TYPE'] === 'CHECK'
-        && $checks[0]['ENFORCED'] === 'YES'
-        && $tokensInOrder;
+    $other = new PDO($serverDsn . ';dbname=' . $schema, $user, $pass, $options);
+    $lockHeld = scp_migration_lock($pdo);
+    $concurrentRefused = $lockHeld && !scp_migration_lock($other);
+    scp_migration_unlock($pdo);
+    $availableAfterRelease = scp_migration_lock($other);
+    scp_migration_unlock($other);
     catalog_provenance_check(
-        'information_schema pins one enforced CASE provenance CHECK',
-        $checkMetadataMatches,
-        json_encode($checks, JSON_UNESCAPED_SLASHES)
+        'migration advisory lock refuses a concurrent connection and releases cleanly',
+        $concurrentRefused && $availableAfterRelease
     );
 
     $revision = str_repeat('a', 64);
@@ -387,9 +305,7 @@ try {
     ] as [$label, $partial]) {
         catalog_provenance_expect_rejection(
             'CHECK rejects partial provenance: ' . $label,
-            static function () use ($pdo, $partial): void {
-                catalog_provenance_insert($pdo, $partial);
-            },
+            static fn() => catalog_provenance_insert($pdo, $partial),
             [3819]
         );
     }
@@ -418,37 +334,31 @@ try {
     ] as [$label, $catalogKey, $catalogRevision]) {
         catalog_provenance_expect_rejection(
             'CHECK rejects invalid provenance shape: ' . $label,
-            static function () use ($pdo, $catalogKey, $catalogRevision, $importedAt): void {
-                catalog_provenance_insert($pdo, [
-                    'catalog_key' => $catalogKey,
-                    'catalog_revision' => $catalogRevision,
-                    'catalog_imported_at' => $importedAt,
-                ]);
-            },
+            static fn() => catalog_provenance_insert($pdo, [
+                'catalog_key' => $catalogKey,
+                'catalog_revision' => $catalogRevision,
+                'catalog_imported_at' => $importedAt,
+            ]),
             [3819]
         );
     }
 
     catalog_provenance_expect_rejection(
         'column shape rejects a catalog key longer than 64 characters',
-        static function () use ($pdo, $revision, $importedAt): void {
-            catalog_provenance_insert($pdo, [
-                'catalog_key' => str_repeat('a', 65),
-                'catalog_revision' => $revision,
-                'catalog_imported_at' => $importedAt,
-            ]);
-        },
+        static fn() => catalog_provenance_insert($pdo, [
+            'catalog_key' => str_repeat('a', 65),
+            'catalog_revision' => $revision,
+            'catalog_imported_at' => $importedAt,
+        ]),
         [1406]
     );
     catalog_provenance_expect_rejection(
         'column shape rejects a catalog revision longer than 64 characters',
-        static function () use ($pdo, $importedAt): void {
-            catalog_provenance_insert($pdo, [
-                'catalog_key' => 'repair_spooler',
-                'catalog_revision' => str_repeat('a', 65),
-                'catalog_imported_at' => $importedAt,
-            ]);
-        },
+        static fn() => catalog_provenance_insert($pdo, [
+            'catalog_key' => 'repair_spooler',
+            'catalog_revision' => str_repeat('a', 65),
+            'catalog_imported_at' => $importedAt,
+        ]),
         [1406]
     );
 
@@ -466,25 +376,20 @@ try {
         'catalog_revision' => $revision,
         'catalog_imported_at' => $importedAt,
     ]);
-    $sharedKeyCount = (int)$pdo->query(
-        "SELECT COUNT(*) FROM scripts WHERE catalog_key = 'repair_spooler'"
-    )->fetchColumn();
     catalog_provenance_check(
         'the same catalog key is allowed once in each tenant',
-        $sharedKeyCount === 2
+        (int)$pdo->query("SELECT COUNT(*) FROM scripts WHERE catalog_key = 'repair_spooler'")->fetchColumn() === 2
     );
 
     catalog_provenance_expect_rejection(
         'the unique index rejects a duplicate catalog key inside one tenant',
-        static function () use ($pdo, $revision, $importedAt): void {
-            catalog_provenance_insert($pdo, [
-                'tenant_id' => 1,
-                'name' => 'Tenant one duplicate import',
-                'catalog_key' => 'repair_spooler',
-                'catalog_revision' => $revision,
-                'catalog_imported_at' => $importedAt,
-            ]);
-        },
+        static fn() => catalog_provenance_insert($pdo, [
+            'tenant_id' => 1,
+            'name' => 'Tenant one duplicate import',
+            'catalog_key' => 'repair_spooler',
+            'catalog_revision' => $revision,
+            'catalog_imported_at' => $importedAt,
+        ]),
         [1062],
         'uq_scripts_tenant_catalog_key'
     );
@@ -510,6 +415,59 @@ try {
             && $globalProvenance['catalog_key'] === null
             && $globalProvenance['catalog_revision'] === null
             && $globalProvenance['catalog_imported_at'] === null
+    );
+
+    $populated = scp_migration_snapshot($pdo, $schema);
+    $rowsBeforePopulatedRetry = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
+    catalog_provenance_check(
+        'production snapshot counts only rows carrying any provenance and preserves exact schema',
+        $populated['schema_ok'] === true
+            && $populated['row_count'] === 3
+            && $populated['drift'] === false
+            && scp_signature_mismatches(scp_db_signature($pdo, $schema), $schema) === []
+    );
+    catalog_provenance_check(
+        'populated exact-final state is recheck-only and a second ALTER is refused without changing rows',
+        catalog_provenance_throws(
+            static fn() => scp_apply_statements($pdo, $schema, $statements),
+            'existing final schema'
+        )
+            && (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn() === $rowsBeforePopulatedRetry
+    );
+
+    $pdo->exec('ALTER TABLE scripts DROP CHECK ck_scripts_catalog_provenance,
+        ADD CONSTRAINT ck_scripts_catalog_provenance CHECK (catalog_key IS NULL OR tenant_id IS NOT NULL)');
+    $checkDrift = scp_migration_snapshot($pdo, $schema);
+    $checkMismatches = scp_signature_mismatches(scp_db_signature($pdo, $schema), $schema);
+    catalog_provenance_check(
+        'real same-name weakened CHECK drift fails closed before any ALTER retry',
+        $checkDrift['schema_ok'] === false
+            && $checkDrift['drift'] === true
+            && in_array('scripts check constraint ck_scripts_catalog_provenance mismatch', $checkMismatches, true)
+            && catalog_provenance_throws(
+                static fn() => scp_apply_statements($pdo, $schema, $statements),
+                'existing object drift'
+            )
+    );
+
+    $pdo->exec('ALTER TABLE scripts DROP CHECK ck_scripts_catalog_provenance,
+        ADD CONSTRAINT ck_scripts_catalog_provenance CHECK (' . scp_expected_check_clause() . ')');
+    catalog_provenance_check(
+        'restoring the production-owned CHECK clause returns the schema to exact',
+        scp_signature_mismatches(scp_db_signature($pdo, $schema), $schema) === []
+    );
+
+    $pdo->exec('ALTER TABLE scripts DROP INDEX uq_scripts_tenant_catalog_key');
+    $indexDrift = scp_migration_snapshot($pdo, $schema);
+    catalog_provenance_check(
+        'real protected-index drift is non-resumable and the applier fails closed',
+        $indexDrift['schema_ok'] === false
+            && $indexDrift['partial_create_ok'] === false
+            && $indexDrift['drift'] === true
+            && catalog_provenance_throws(
+                static fn() => scp_apply_statements($pdo, $schema, $statements),
+                'existing object drift'
+            )
     );
 } catch (Throwable $e) {
     fwrite(STDERR, 'script catalog provenance migration DB test error: ' . $e->getMessage() . "\n");

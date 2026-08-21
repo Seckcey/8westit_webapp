@@ -93,9 +93,12 @@ rather than in the slice, on purpose.
   The follow-on built-in provenance foundation is now implemented in source: an explicit import records
   the tenant copy's stable catalog key, exact revision, and import time; only an exact, unlinked legacy
   copy may be explicitly adopted. Local edits retain that historical origin, and re-import is the
-  explicit overwrite/update action. Its additive migration is **not applied or deployed** and still
-  requires a separately protected migration package and release. Immutable community publication and
-  tenant-facing sharing remain separate schema/UI slices.
+  explicit overwrite/update action. Its additive migration, checksum contract, exact verifier,
+  advisory-locking protected applier, and migration-first release plumbing are source-built, but the
+  migration is **not applied or deployed to production** and has no successful live receipt. Production
+  tooling synchronization, confirmation, backup, protected apply, receipt verification, and portal release
+  remain separate authorization gates. Immutable community publication and tenant-facing sharing remain
+  separate schema/UI slices.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -172,9 +175,10 @@ undeployed: production tooling synchronization, live host/SHA/schema reconciliat
 portal release, passive-verifier schedule, and a named Windows canary are separate gates. The first-release
 guard now makes the migration mandatory before any portal bytes containing the v2 runtime can stream, while
 the migration itself creates no policies, outcomes, jobs, approvals, or activation. The built-in catalog
-provenance migration is a separate, also-undeployed database change; it needs its own protected path before
-the provenance-aware portal release. V2 accepts only a current catalog revision copied into a script owned
-by the automation's tenant—legacy or NULL/shared scripts do not become eligible by matching a name or body.
+provenance migration is a separate, also-undeployed database change. Its protected path is implemented in
+source but has not been production-applied or receipted, and remains mandatory before the provenance-aware
+portal release. V2 accepts only a current catalog revision copied into a script owned by the automation's
+tenant—legacy or NULL/shared scripts do not become eligible by matching a name or body.
 
 ### Community script library — current sharing track
 Atera-style sharing remains a future product track: a tenant's script would stay private unless explicitly

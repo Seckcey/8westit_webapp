@@ -2,7 +2,7 @@
 # Milepost deploy — PROTECTED MIGRATION CATALOG + verifiers (Phase 4A.4).
 #
 # This is the SOLE authority for which migration may ever be applied by the protected mechanism. It is a
-# FIXED, hardcoded allow-list (currently eighteen entries: the 4A.4 approval table, the 4A.8 ENUM widen that
+# FIXED, hardcoded allow-list (currently nineteen entries: the 4A.4 approval table, the 4A.8 ENUM widen that
 # adds the 'assistant' subject kind to it, the 6.1c governed-host-isolation column + action seed, the
 # 6.1c jobs.job_type ENUM widen that lets the dispatch table store the two isolation job types, the
 # Phase 7 T-2 tenancy schema — the tenants anchor table plus the additive tenant_id columns, foreign keys
@@ -20,7 +20,7 @@
 #
 # shellcheck shell=bash
 
-# ── The fixed catalog. The ONLY selectable identifiers are the fourteen pinned below. ────────────────────
+# ── The fixed catalog. The ONLY selectable identifiers are the nineteen pinned below. ───────────────────
 # Fields are pinned to the exact migration committed at repository path REPO_PATH. FULL_SHA256 pins the
 # whole file (LF-normalized, as git stores it); EXEC_SHA256 pins the executable section (from the first
 # `SET NAMES utf8mb4;` through EOF) — the same value the runtime guard freezes. TABLE is the migration's
@@ -252,9 +252,21 @@ MPM_SIZE_BYTES_SELF_HEALING_V2="7408"
 MPM_MAX_BYTES_SELF_HEALING_V2="65536"
 MPM_TABLE_SELF_HEALING_V2="automation_v2_policies"
 
+# Script-catalog provenance foundation: one additive atomic ALTER of the existing tenant-scoped scripts
+# table. It adds only inert catalog source metadata, one tenant/key unique, and the exact all-null/all-present
+# CHECK; it backfills no row and creates no script, approval, schedule, automation, job, or activation.
+MPM_ID_SCRIPT_CATALOG_PROVENANCE="script_catalog_provenance"
+MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE="portal/db/migrations/2026-08-21_script_catalog_provenance.sql"
+MPM_FULL_SHA256_SCRIPT_CATALOG_PROVENANCE="740135dfc58fd0d394a31e165c2d5e25b24ad4ea9a1ea12f6eeb1639e17794a0"
+MPM_EXEC_SHA256_SCRIPT_CATALOG_PROVENANCE="c53b81f0f8edf4c8b3cc5ff3e285ac532140901f95aea26942f7b3e3d20273f4"
+MPM_MODE_SCRIPT_CATALOG_PROVENANCE="100644"
+MPM_SIZE_BYTES_SCRIPT_CATALOG_PROVENANCE="1653"
+MPM_MAX_BYTES_SCRIPT_CATALOG_PROVENANCE="65536"
+MPM_TABLE_SCRIPT_CATALOG_PROVENANCE="scripts"
+
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -317,6 +329,9 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_SELF_HEALING_V2" ]]; then
     path="$MPM_REPO_PATH_SELF_HEALING_V2"; full="$MPM_FULL_SHA256_SELF_HEALING_V2"; esha="$MPM_EXEC_SHA256_SELF_HEALING_V2"
     mode="$MPM_MODE_SELF_HEALING_V2"; cap="$MPM_MAX_BYTES_SELF_HEALING_V2"; table="$MPM_TABLE_SELF_HEALING_V2"
+  elif [[ "$id" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+    path="$MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE"; full="$MPM_FULL_SHA256_SCRIPT_CATALOG_PROVENANCE"; esha="$MPM_EXEC_SHA256_SCRIPT_CATALOG_PROVENANCE"
+    mode="$MPM_MODE_SCRIPT_CATALOG_PROVENANCE"; cap="$MPM_MAX_BYTES_SCRIPT_CATALOG_PROVENANCE"; table="$MPM_TABLE_SCRIPT_CATALOG_PROVENANCE"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -343,7 +358,7 @@ mpm_field() {
 # absolute/traversal/backslash/unexpected names — a fail-closed drop-in for mp_inspect_and_extract_archive's
 # entry validator.
 mpm_migration_entry_ok() {
-  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules baseselfhealing
+  local n="$1" isdir=0 base4 base8 base61c base61cje base7t2 base7t6 baseprov baseonboard basepatch basesnmp basesnmpclient basesnmphealth basesnmpalerts basesnmpinterfaces basesnmplldp basesnmpifh basesnmpnrules baseselfhealing basecatalogprovenance
   base4="$(basename "$MPM_REPO_PATH_PHASE4A4")"
   base8="$(basename "$MPM_REPO_PATH_PHASE4A8")"
   base61c="$(basename "$MPM_REPO_PATH_PHASE6_1C")"
@@ -362,6 +377,7 @@ mpm_migration_entry_ok() {
   basesnmpifh="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_IFH")"
   basesnmpnrules="$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES")"
   baseselfhealing="$(basename "$MPM_REPO_PATH_SELF_HEALING_V2")"
+  basecatalogprovenance="$(basename "$MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -373,7 +389,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -400,6 +416,7 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_IFH")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_IFH"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_PHASE7_3_SNMP_NRULES")" ]]; then printf '%s\n' "$MPM_ID_PHASE7_3_SNMP_NRULES"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_SELF_HEALING_V2")" ]]; then printf '%s\n' "$MPM_ID_SELF_HEALING_V2"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_SCRIPT_CATALOG_PROVENANCE")" ]]; then printf '%s\n' "$MPM_ID_SCRIPT_CATALOG_PROVENANCE"; return 0; fi
   return 1
 }
 
@@ -429,6 +446,9 @@ mpm_verify_file() {
   (( size <= cap ))     || mp_die "migration payload exceeds the ${cap}-byte cap: refused"
   if [[ "$id" == "$MPM_ID_SELF_HEALING_V2" && "$size" != "$MPM_SIZE_BYTES_SELF_HEALING_V2" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_SELF_HEALING_V2}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" && "$size" != "$MPM_SIZE_BYTES_SCRIPT_CATALOG_PROVENANCE" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_SCRIPT_CATALOG_PROVENANCE}-byte blob: refused"
   fi
 
   local want_full got_full want_exec got_exec

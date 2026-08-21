@@ -850,6 +850,7 @@ test('the required test commands are actually present', () => {
     ['svc dispatch terminal-receipt contract tests', /php portal\/tests\/svc_dispatch_driver_test\.php/],
     ['recurring-patching migration DB test', /php tools\/deploy\/tests\/phase3_recurring_patching_migration_db_test\.php/],
     ['script-catalog provenance migration DB test', /php tools\/deploy\/tests\/script_catalog_provenance_migration_db_test\.php/],
+    ['script-catalog provenance protected pure verifier', /php tools\/deploy\/tests\/script_catalog_provenance_verifier_test\.php/],
     ['self-healing catalog contract tests', /php portal\/tests\/script_catalog_test\.php/],
     ['self-healing lifecycle tests', /php portal\/tests\/self_healing_test\.php/],
     ['self-healing catalog integration tests', /php portal\/tests\/self_healing_integration_test\.php/],
@@ -907,6 +908,7 @@ test('the required test commands are actually present', () => {
     'php portal/tests/script_catalog_test.php',
     'php portal/tests/self_healing_test.php',
     'php portal/tests/self_healing_integration_test.php',
+    'php tools/deploy/tests/script_catalog_provenance_verifier_test.php',
     'php tools/deploy/tests/self_healing_v2_verifier_test.php',
   ]) {
     assert.equal(

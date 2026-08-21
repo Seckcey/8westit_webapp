@@ -75,7 +75,9 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
 # apply_snmp_health_monitoring_migration.php / apply_snmp_network_alerts_migration.php /
 # apply_snmp_interfaces_migration.php / apply_snmp_lldp_topology_migration.php /
 # apply_snmp_interface_history_migration.php / apply_snmp_network_rules_migration.php /
-# apply_self_healing_v2_migration.php + self_healing_v2_migration_contract.php); all live beside
+# apply_self_healing_v2_migration.php + self_healing_v2_migration_contract.php, and
+# apply_script_catalog_provenance_migration.php + script_catalog_provenance_migration_contract.php); all
+# live beside
 # this script. NOTE for the first
 # run after a catalog addition: the new applier must be installed beside this script on the server
 # BEFORE any migration runs, or this existence gate hard-fails every id, including the existing ones.
@@ -95,7 +97,9 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
    && -f "$HERE/apply_snmp_interface_history_migration.php" \
    && -f "$HERE/apply_snmp_network_rules_migration.php" \
    && -f "$HERE/apply_self_healing_v2_migration.php" \
-   && -f "$HERE/self_healing_v2_migration_contract.php" ]] \
+   && -f "$HERE/self_healing_v2_migration_contract.php" \
+   && -f "$HERE/apply_script_catalog_provenance_migration.php" \
+   && -f "$HERE/script_catalog_provenance_migration_contract.php" ]] \
   || mp_die "a migration applier is missing"
 
 # ── Private staging + cleanup + lock ownership (never force-remove another owner's lock). ────────────────
@@ -161,6 +165,7 @@ case "$MIG_ID" in
   "$MPM_ID_PHASE7_3_SNMP_IFH") APPLIER="$HERE/apply_snmp_interface_history_migration.php" ;;
   "$MPM_ID_PHASE7_3_SNMP_NRULES") APPLIER="$HERE/apply_snmp_network_rules_migration.php" ;;
   "$MPM_ID_SELF_HEALING_V2") APPLIER="$HERE/apply_self_healing_v2_migration.php" ;;
+  "$MPM_ID_SCRIPT_CATALOG_PROVENANCE") APPLIER="$HERE/apply_script_catalog_provenance_migration.php" ;;
   *) mp_die "no applier for the pinned migration id: refused" ;;
 esac
 
@@ -242,6 +247,9 @@ if [[ "$MODE" == "audit" ]]; then
   elif [[ "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ]]; then
     mp_log "  action       : would create the additive automation_v2_policies and automation_run_outcomes tables (schema prerequisites: automations and automation_runs; the later runtime also relies on alerts and jobs; inserts no rows; creates no policies or outcomes; enables no approval, automation, dispatch, or repair) after a verified backup"
     mp_log "  scope        : both tables, every ordered column/default/collation/extra, state checks, indexes, and automation/run ownership foreign keys are verified by the checksum-pinned applier; $TABLE is the pinned anchor only"
+  elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+    mp_log "  action       : would atomically ALTER the existing $TABLE table to add inert built-in catalog provenance columns, the tenant/catalog-key unique, and the exact all-null/all-present CHECK (inserts and backfills no rows; creates no script, approval, schedule, automation, job, dispatch, or activation) after a verified backup"
+    mp_log "  scope        : the prerequisite scripts shape and every added column, collation, unique part, and normalized CHECK expression are verified by the checksum-pinned applier"
   elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" ]]; then
     mp_log "  action       : would CREATE the additive $TABLE idempotency ledger (requires tenants; inserts no rows; runtime receiver remains DEFAULT-OFF) after a verified backup"
   elif [[ "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" ]]; then
@@ -448,6 +456,10 @@ find_verified_snmp_network_rules_intent() {
 }
 
 find_verified_self_healing_v2_intent() {
+  find_verified_tenant_provision_intent
+}
+
+find_verified_script_catalog_provenance_intent() {
   find_verified_tenant_provision_intent
 }
 
@@ -836,6 +848,49 @@ elif [[ "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ]]; then
       mp_die "REFUSED: Self-Healing v2 schema exists without an exact empty final/policies-first prefix plus matching receipt or verified pre-DDL recovery intent - manual review required"
     fi
   fi
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+  # One atomic ALTER changes the existing scripts table. The applier reports the exact pristine
+  # prerequisite as schema_ok=false/drift=false and the exact final shape as schema_ok=true/drift=false;
+  # every partial or malformed provenance object is drift. row_count counts rows carrying any provenance.
+  [[ "$PRE_EXISTS" == "true" || "$PRE_EXISTS" == "false" ]] \
+    && [[ "$PRE_SCHEMA_OK" == "true" || "$PRE_SCHEMA_OK" == "false" ]] \
+    && [[ "$PRE_PARTIAL_CREATE_OK" == "true" || "$PRE_PARTIAL_CREATE_OK" == "false" ]] \
+    && [[ "$PRE_DRIFT" == "true" || "$PRE_DRIFT" == "false" ]] \
+    && [[ "$PRE_ROWS" =~ ^[0-9]+$ ]] \
+    || mp_die "REFUSED: script-catalog provenance introspection contract is invalid"
+  if [[ "$PRE_EXISTS" != "true" ]]; then
+    mp_die "REFUSED: table $TABLE is absent - the portal tenancy schema must exist first"
+  fi
+  if SCRIPT_CATALOG_PROVENANCE_RECEIPT="$(find_matching_onboarding_receipt)"; then
+    if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_DRIFT" == "false" && "$PRE_PARTIAL_CREATE_OK" == "false" ]]; then
+      mp_log "MIGRATION ALREADY APPLIED: $TABLE catalog-provenance schema is exact and a matching receipt exists (${PRE_ROWS} provenanced rows preserved)."
+      mp_log "  receipt: $(basename "$SCRIPT_CATALOG_PROVENANCE_RECEIPT")"
+      exit 0
+    fi
+    mp_die "REFUSED: receipted $TABLE catalog-provenance schema no longer matches the pinned post-state - manual review required"
+  fi
+  if [[ "$PRE_DRIFT" == "true" || "$PRE_PARTIAL_CREATE_OK" == "true" ]]; then
+    mp_die "REFUSED: $TABLE catalog-provenance schema is partial or does not match the pinned prerequisite/final state - manual review required"
+  fi
+  if [[ "$PRE_SCHEMA_OK" == "true" ]]; then
+    if [[ "$PRE_ROWS" == "0" ]] \
+        && INTENT_FIELDS="$(find_verified_script_catalog_provenance_intent)"; then
+      IFS=$'\t' read -r RECOVERY_BACKUP_BASE RECOVERY_BACKUP_SHA RECOVERY_PREPARED_AT <<< "$INTENT_FIELDS"
+      RECOVERY_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+      RECEIPT_FILE="$(write_migration_receipt "$RECOVERY_TS" "$RECOVERY_BACKUP_BASE" "$RECOVERY_BACKUP_SHA")" \
+        || mp_die "could not write the recovered migration receipt"
+      mp_log "MIGRATION RECOVERED: $TABLE catalog-provenance schema is exact and has zero provenanced rows; original backup verified byte-for-byte."
+      mp_log "  prepared: $RECOVERY_PREPARED_AT"
+      mp_log "  receipt : $(basename "$RECEIPT_FILE")"
+      exit 0
+    fi
+    if [[ "$PRE_ROWS" != "0" ]]; then
+      mp_die "REFUSED: populated $TABLE catalog-provenance schema exists without a matching receipt - manual review required"
+    fi
+    mp_die "REFUSED: exact empty $TABLE catalog-provenance schema exists without a matching receipt or verified pre-DDL recovery intent - manual review required"
+  fi
+  [[ "$PRE_ROWS" == "0" ]] \
+    || mp_die "REFUSED: pristine $TABLE catalog-provenance prerequisite reported populated rows - manual review required"
 elif [[ "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" && "$PRE_EXISTS" == "true" ]]; then
   if [[ "$PRE_SCHEMA_OK" == "true" && "$PRE_ROWS" == "0" ]] && RECEIPT="$(find_matching_receipt)"; then
     mp_log "MIGRATION ALREADY APPLIED: $TABLE exists with the exact empty schema and a matching receipt."
@@ -943,15 +998,16 @@ else
   mp_log "verified logical backup: $(basename "$BACKUP_FILE") (${BACKUP_SIZE}B, sha256 ${BACKUP_SHA})"
 fi
 
-# Only these named additive table migrations get proactive recovery markers. Existing catalog entries retain
-# their frozen rules. The marker is evidence, not authority: recovery also requires exact live schema and
-# zero rows. A partial resumable migration reuses its already-verified original marker/backup.
+# Only these named auto-committing migrations get proactive recovery markers. Existing catalog entries
+# retain their frozen rules. The marker is evidence, not authority: recovery also requires exact live schema
+# and zero rows. A partial resumable migration reuses its already-verified original marker/backup.
 if [[ ( "$MIG_ID" == "$MPM_ID_TENANT_PROVISION" || "$MIG_ID" == "$MPM_ID_ONBOARDING_TUTORIAL" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" \
         || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" \
-        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ) \
+        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" \
+        || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ) \
       && "${ONBOARDING_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_PARTIAL_RECOVERY:-false}" != "true" \
       && "${SNMP_CLIENT_PARTIAL_RECOVERY:-false}" != "true" \
@@ -1003,7 +1059,7 @@ if [[ ( "$MIG_ID" == "$MPM_ID_PHASE4A4" || "$MIG_ID" == "$MPM_ID_TENANT_PROVISIO
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" \
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_LLDP" \
        || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" \
-       || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ) \
+       || "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" || "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ) \
        && "$apply_rows" != "0" ]]; then
   mp_die "migration verification failed after apply — the verified backup is preserved at $(basename "$BACKUP_FILE"); manual review required"
 fi
@@ -1042,6 +1098,8 @@ elif [[ "$MIG_ID" == "$MPM_ID_PHASE7_3_SNMP_NRULES" ]]; then
   mp_log "MIGRATION APPLIED: all four directly tenant-owned SNMP network-rule tables verified exact (zero rows; policies and notifications remain off; every activation gate remains off; no SNMP work created)."
 elif [[ "$MIG_ID" == "$MPM_ID_SELF_HEALING_V2" ]]; then
   mp_log "MIGRATION APPLIED: both Self-Healing v2 policy and outcome tables verified exact and empty (no policies, outcomes, approvals, jobs, automations, or activation created)."
+elif [[ "$MIG_ID" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" ]]; then
+  mp_log "MIGRATION APPLIED: $TABLE catalog-provenance columns, tenant/key unique, and CHECK verified exact with zero provenanced rows (no backfill, script, approval, schedule, automation, job, dispatch, or activation created)."
 else
   mp_log "MIGRATION APPLIED: $TABLE created (additive; zero rows), schema verified exact."
 fi

@@ -372,6 +372,8 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the SNMP network-rules migration must be a fixed selection');
   assert.ok(/-\s*self_healing_v2/.test(wf),
     'Self-Healing v2 must be a fixed migration selection');
+  assert.ok(/-\s*script_catalog_provenance/.test(wf),
+    'script-catalog provenance must be a fixed migration selection');
   // Each migration is gated by its OWN phrase in confirm_migration.sh; the workflow must name the
   // new selection's exact phrase and keep it distinct from the portal deploy phrase.
   assert.ok(/APPLY MILEPOST TENANT PROVISIONING MIGRATION/.test(wf),
@@ -418,6 +420,11 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
   assert.match(read('tools/deploy/confirm_migration.sh'),
     /SYNCED MILEPOST SELF HEALING V2 TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'Self-Healing v2 must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION/.test(wf),
+    'script-catalog provenance must name its distinct confirmation phrase in the workflow help');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SCRIPT CATALOG PROVENANCE TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'script-catalog provenance must require a target-SHA-bound server-tool sync attestation');
   assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
   // Delegated entirely to the dedicated, pinned migration tooling.
   assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),
@@ -450,6 +457,15 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the Self-Healing v2 gate must prove the target introduces a marker absent from the accepted baseline');
   assert.match(confirm, /\[\[ "\$selection" == "self_healing_v2" \]\][\s\S]{0,220}must be applied before the first portal release/,
     'a first Self-Healing v2 target must refuse none or another migration');
+  assert.match(confirm,
+    /script_catalog_provenance_marker="portal\/db\/migrations\/2026-08-21_script_catalog_provenance\.sql"/,
+    'the script-catalog provenance prerequisite must use the fixed tracked migration marker');
+  assert.match(confirm,
+    /git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_TARGET_SHA\}:\$script_catalog_provenance_marker"[\s\S]{0,220}! git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$script_catalog_provenance_marker"/,
+    'the provenance gate must prove the target introduces a marker absent from the accepted baseline');
+  assert.match(confirm,
+    /\[\[ "\$selection" == "script_catalog_provenance" \]\][\s\S]{0,220}must be applied before the first portal release/,
+    'a first provenance target must refuse none or another migration');
   assert.match(confirm, /SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'tenant provisioning audit/apply must require the target-SHA-bound server-tool sync phrase');
   assert.match(confirm, /\$selection" == "tenant_provision_requests"[\s\S]*MP_MIGRATION_MODE" == "apply"/,

@@ -86,6 +86,26 @@ if [[ -f "$REPO_ROOT/$self_healing_v2_marker" ]]; then
   fi
 fi
 
+# Built-in catalog provenance runtime reads the additive scripts metadata. On the first release whose
+# target commit contains the pinned migration, require that migration before portal bytes stream. Once the
+# accepted production commit contains the marker, ordinary later migration=none releases remain possible.
+script_catalog_provenance_marker="portal/db/migrations/2026-08-21_script_catalog_provenance.sql"
+if [[ -f "$REPO_ROOT/$script_catalog_provenance_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: target SHA is not a local commit"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$script_catalog_provenance_marker" 2>/dev/null \
+      && ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$script_catalog_provenance_marker" 2>/dev/null; then
+    [[ "$selection" == "script_catalog_provenance" ]] \
+      || { echo "REFUSED: script_catalog_provenance must be applied before the first portal release that contains built-in catalog provenance runtime"; exit 1; }
+  fi
+fi
+
 if [[ "$selection" == "none" ]]; then
   echo "no protected migration selected"
   exit 0
@@ -190,6 +210,14 @@ if [[ "$selection" == "self_healing_v2" ]]; then
     || { echo "REFUSED: sync and hash-check the Self-Healing v2 server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "script_catalog_provenance" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: script-catalog provenance migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SCRIPT CATALOG PROVENANCE TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the script-catalog provenance server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -264,6 +292,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     self_healing_v2)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SELF HEALING V2 MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SELF HEALING V2 MIGRATION'"; exit 1; }
+      ;;
+    script_catalog_provenance)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SCRIPT CATALOG PROVENANCE MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;

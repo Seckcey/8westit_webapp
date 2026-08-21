@@ -158,6 +158,18 @@ if [[ "$SCEN" == self_healing_v2_* ]]; then
   ARCHIVESELFHEALINGV2="$PKGSELFHEALINGV2/milepost-migration.tar.gz"
 fi
 
+# Script-catalog provenance is tracked at the target commit. Its scenarios exercise the same immutable
+# package path while proving that the additive ALTER neither backfills nor exposes tenant script rows.
+ARCHIVECATALOGPROVENANCE=""
+if [[ "$SCEN" == script_catalog_provenance_* ]]; then
+  CATALOG_PROVENANCE_TARGET="$(cd "$ROOT" && git rev-parse HEAD)"
+  PKGCATALOGPROVENANCE="$WORK/pkgcatalogprovenance"; mkdir -p "$PKGCATALOGPROVENANCE"
+  bash "$DEPLOY/build_migration.sh" "$CATALOG_PROVENANCE_TARGET" \
+    script_catalog_provenance "$PKGCATALOGPROVENANCE" >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the script-catalog provenance migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVECATALOGPROVENANCE="$PKGCATALOGPROVENANCE/milepost-migration.tar.gz"
+fi
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -214,6 +226,14 @@ SELF_HEALING_V2_INTRO_WRONG_ORDER='{"action":"introspect","table_exists":true,"s
 SELF_HEALING_V2_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["automation_v2_policies","automation_run_outcomes"],"rows_by_table":{"automation_v2_policies":0,"automation_run_outcomes":0},"drift":false,"mismatches":[]}'
 SELF_HEALING_V2_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":2,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["automation_v2_policies","automation_run_outcomes"],"rows_by_table":{"automation_v2_policies":1,"automation_run_outcomes":1},"drift":false,"mismatches":[]}'
 SELF_HEALING_V2_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["automation_v2_policies","automation_run_outcomes"],"rows_by_table":{"automation_v2_policies":0,"automation_run_outcomes":0},"drift":false,"mismatches":[]}'
+
+# Provenance row_count is the number of existing scripts with any provenance value. Ordinary legacy
+# rows do not count, so an exact final schema with row_count=0 is the only receipt-gap recovery state.
+CATALOG_PROVENANCE_INTRO_PREREQ='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_provenance_row_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"drift":false,"mismatches":[]}'
+CATALOG_PROVENANCE_INTRO_PARTIAL='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_provenance_row_count":true,"column_exists":true,"column_ok":false,"partial_create_ok":false,"drift":true,"mismatches":["partial script-catalog provenance objects"]}'
+CATALOG_PROVENANCE_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_provenance_row_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"drift":false,"mismatches":[]}'
+CATALOG_PROVENANCE_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":1,"row_count_is_provenance_row_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"drift":false,"mismatches":[]}'
+CATALOG_PROVENANCE_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_provenance_row_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"drift":false,"mismatches":[]}'
 
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
@@ -297,6 +317,12 @@ run_migrate_self_healing_v2() { # <mode> — same, for the two-table Self-Healin
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
+}
+
+run_migrate_script_catalog_provenance() { # <mode> — same, for the additive scripts provenance package
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVECATALOGPROVENANCE" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -637,6 +663,57 @@ seed_self_healing_v2_receipt() {
   "kind": "milepost-migration-receipt",
   "migrationId": "self_healing_v2",
   "table": "automation_v2_policies",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_script_catalog_provenance_intent() {
+  local target ts backup sha size exec_sha
+  target="$CATALOG_PROVENANCE_TARGET"; ts="20260821T120000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified script-catalog provenance backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field script_catalog_provenance exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "script_catalog_provenance",
+  "table": "scripts",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
+JSON
+}
+
+seed_script_catalog_provenance_receipt() {
+  local target ts backup sha exec_sha
+  target="$CATALOG_PROVENANCE_TARGET"; ts="20260821T130000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified script-catalog provenance receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field script_catalog_provenance exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "script_catalog_provenance",
+  "table": "scripts",
   "checksum": "$exec_sha",
   "targetSha": "$target",
   "appliedAtUtc": "$ts",
@@ -1319,6 +1396,144 @@ case "$SCEN" in
       || fail "Self-Healing v2 populated idempotent retry created an intent"
     [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
       || fail "Self-Healing v2 populated idempotent retry replaced or duplicated its receipt"
+    finish ;;
+
+  script_catalog_provenance_bad_archive_refuses)
+    BAD="$WORK/script-catalog-provenance-bad-archive"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVECATALOGPROVENANCE" -C "$BAD/pkg"
+    printf '%s\n' '-- unapproved extra payload' > "$BAD/pkg/migration/unapproved.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-catalog provenance should refuse an archive with an extra payload"
+    grep -Eqi "archive|entry|member|refused" <<<"$OUT" \
+      || fail "script-catalog provenance bad archive refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "script-catalog provenance bad archive touched the backup root"
+    finish ;;
+
+  script_catalog_provenance_hash_mismatch_refuses)
+    BAD="$WORK/script-catalog-provenance-bad-hash"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVECATALOGPROVENANCE" -C "$BAD/pkg"
+    sed -i '0,/catalog_imported_at/s//catalog_imported_ax/' \
+      "$BAD/pkg/migration/2026-08-21_script_catalog_provenance.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-catalog provenance should refuse a checksum-mismatched payload"
+    grep -qi "checksum mismatch" <<<"$OUT" \
+      || fail "script-catalog provenance hash refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "script-catalog provenance bad hash touched the backup root"
+    finish ;;
+
+  script_catalog_provenance_backup_refuses)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVECATALOGPROVENANCE" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "script-catalog provenance should refuse when its backup fails"
+    grep -qi "backup failed" <<<"$OUT" || fail "script-catalog provenance backup refusal was not explicit: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "script-catalog provenance applied after backup failure"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
+      || fail "script-catalog provenance wrote a receipt after backup failure"
+    finish ;;
+
+  script_catalog_provenance_apply_success)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PREREQ" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_script_catalog_provenance apply
+    (( RC == 0 )) || fail "script-catalog provenance fresh apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "script-catalog provenance fresh apply did not report success: $OUT"
+    grep -qi "no backfill\|zero provenance" <<<"$OUT" \
+      || fail "script-catalog provenance fresh apply did not state its inert no-backfill boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-catalog provenance fresh apply lacks exactly one backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-catalog provenance fresh apply lacks exactly one intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-catalog provenance fresh apply lacks exactly one receipt"
+    grep -q '"migrationId": "script_catalog_provenance"' "$BK"/milepost-migration-intent-*.json \
+      || fail "script-catalog provenance intent has the wrong migration id"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] \
+      || fail "script-catalog provenance fresh apply leaked backup options"
+    finish ;;
+
+  script_catalog_provenance_partial_refuses)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PARTIAL" > "$STUB_INTROSPECT"
+    printf '%s' "$CATALOG_PROVENANCE_APPLY_OK" > "$STUB_APPLY"
+    seed_script_catalog_provenance_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_catalog_provenance apply
+    (( RC != 0 )) || fail "script-catalog provenance should refuse a partial object set"
+    grep -Eqi "drift|partial|manual review|pinned" <<<"$OUT" \
+      || fail "script-catalog provenance partial-state refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-catalog provenance partial refusal created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
+      || fail "script-catalog provenance partial refusal wrote a receipt"
+    finish ;;
+
+  script_catalog_provenance_receipt_gap_recovery)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_catalog_provenance_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_catalog_provenance apply
+    (( RC == 0 )) || fail "script-catalog provenance receipt-gap recovery exited $RC: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" || fail "script-catalog provenance receipt-gap recovery was not reported: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-catalog provenance receipt-gap recovery created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-catalog provenance receipt-gap recovery lacks exactly one receipt"
+    finish ;;
+
+  script_catalog_provenance_populated_without_receipt_refuses)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    run_migrate_script_catalog_provenance apply
+    (( RC != 0 )) || fail "script-catalog provenance should refuse populated schema without a receipt"
+    grep -Eqi "receipt|populated|manual review" <<<"$OUT" \
+      || fail "script-catalog provenance populated-without-receipt refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] \
+      || fail "script-catalog provenance populated-without-receipt touched the backup root"
+    finish ;;
+
+  script_catalog_provenance_populated_idempotent_retry)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_catalog_provenance_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_catalog_provenance apply
+    (( RC == 0 )) || fail "script-catalog provenance populated idempotent retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "script-catalog provenance populated idempotent retry was not reported: $OUT"
+    grep -qi "1 provenance" <<<"$OUT" \
+      || fail "script-catalog provenance populated idempotent retry lost its bounded count: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-catalog provenance populated idempotent retry created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
+      || fail "script-catalog provenance populated idempotent retry created an intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-catalog provenance populated idempotent retry replaced or duplicated its receipt"
+    finish ;;
+
+  script_catalog_provenance_receipted_drift_refuses)
+    printf '%s' "$CATALOG_PROVENANCE_INTRO_PARTIAL" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_script_catalog_provenance_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_script_catalog_provenance apply
+    (( RC != 0 )) || fail "script-catalog provenance should refuse drift after a receipt"
+    grep -Eqi "receipted|schema no longer matches|manual review|drift" <<<"$OUT" \
+      || fail "script-catalog provenance receipted-drift refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "script-catalog provenance receipted drift created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "script-catalog provenance receipted drift replaced or duplicated its receipt"
     finish ;;
 
   migrate_audit)
