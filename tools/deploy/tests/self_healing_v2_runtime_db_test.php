@@ -291,6 +291,8 @@ try {
     $pdo->exec("CREATE TABLE automations (
         id INT UNSIGNED NOT NULL, tenant_id INT UNSIGNED NOT NULL,
         match_severity ENUM('any','warning','critical') NOT NULL DEFAULT 'any',
+        scope_type ENUM('global','client','site','group','device') NOT NULL DEFAULT 'global',
+        scope_id INT UNSIGNED NULL,
         is_enabled TINYINT(1) NOT NULL DEFAULT 0,
         PRIMARY KEY(id), KEY idx_runtime_automation_tenant(tenant_id),
         CONSTRAINT fk_runtime_automation_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id)
