@@ -67,12 +67,17 @@ test('jobs.php locks active tenant then current agent before minting', () => {
     'the locked tenant row must be rechecked as exactly active');
 
   const tenantLock = LIB_FLAT.indexOf('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
-  const agentLock = LIB_FLAT.indexOf('SELECT id, os_name, capabilities_json FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const agentLock = LIB_FLAT.indexOf('SELECT id, os_name, capabilities_json, agent_version FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const repairContract = LIB_FLAT.indexOf('mp_agent_job_decision($agentRow, $jobType)', agentLock);
+  const repairBranch = LIB_FLAT.indexOf("if ($jobType === 'rustdesk_refresh')", repairContract);
+  const repairDedupe = LIB_FLAT.indexOf("SELECT id FROM jobs WHERE agent_id = ? AND job_type = 'rustdesk_refresh' AND status IN ('queued','running') ORDER BY id ASC LIMIT 1 FOR UPDATE", repairBranch);
   const insert = LIB_FLAT.indexOf("$sql = 'INSERT INTO jobs (");
   assert.ok(tenantLock >= 0 && agentLock > tenantLock && insert > agentLock,
     'required order is tenant lock, then owned-agent lock, then INSERT');
-  assert.equal((mintCode.match(/\bSELECT\b/gi) || []).length, 2,
-    'only the reviewed tenant and agent locking SELECTs may exist in this helper');
+  assert.ok(repairContract > agentLock && repairBranch > repairContract && repairDedupe > repairBranch && insert > repairDedupe,
+    'RustDesk repair must apply the locked shared contract then dedupe active rotations before INSERT');
+  assert.equal((mintCode.match(/\bSELECT\b/gi) || []).length, 3,
+    'only tenant, agent, and RustDesk active-repair locking SELECTs may exist in this helper');
   assert.match(LIB_CODE, /WHERE id=\? AND status='running'/,
     "demotion must keep its no-double-run AND status='running' guard");
   assert.match(LIB_CODE, /throw new InvalidArgumentException/,

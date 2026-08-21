@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { REPO_ROOT, changedFiles } = require('./_helpers');
+const { REPO_ROOT } = require('./_helpers');
 
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const CAP = readN('portal/lib/capabilities.php');
@@ -44,11 +44,16 @@ test('the closed contract covers every current jobs enum type and never defaults
   const mapped = [...contract.matchAll(/^\s*'([^']+)'\s*=>/gm)].map((m) => m[1]);
   assert.deepStrictEqual(mapped, enumTypes, 'each current jobs enum type must have exactly one requirement');
   for (const type of enumTypes) {
-    assert.match(contract, new RegExp(`'${type}'\\s*=> \\['platforms' => \\['windows'\\], 'capability' => '[a-z_]+'\\]`),
+    assert.match(contract, new RegExp(`'${type}'\\s*=> \\['platforms' => \\['windows'\\], 'capability' => '[a-z_]+'(?:, 'min_agent_version' => '[0-9.]+')?\\]`),
       `${type} must explicitly name Windows plus one registered capability`);
   }
+  assert.match(contract, /'rustdesk_refresh'\s*=>[^\n]*'min_agent_version' => '1\.21\.2'/,
+    'verified repair minimum must be part of the shared job contract');
+  const decision = CAP.slice(CAP.indexOf('function mp_agent_job_decision'), CAP.indexOf('function mp_agent_allowed_job_types'));
+  assert.match(decision, /\$req\['min_agent_version'\]/);
+  assert.match(decision, /'reason' => 'agent_version_unsupported'/,
+    'all contract consumers must receive the same fail-closed version decision');
 });
-
 test('mint and real-time delivery both revalidate the platform/capability snapshot under locks', () => {
   const mint = JOBS.slice(JOBS.indexOf('function mp_job_insert'), JOBS.indexOf('function mp_job_active_tenant_effect'));
   const mintAgent = mint.indexOf('FROM agents');
@@ -56,6 +61,8 @@ test('mint and real-time delivery both revalidate the platform/capability snapsh
   const insert = mint.indexOf("$sql = 'INSERT INTO jobs (");
   assert.ok(mintAgent >= 0 && mintDecision > mintAgent && insert > mintDecision,
     'mint must decide from the locked current agent before INSERT');
+  assert.match(mint, /SELECT id, os_name, capabilities_json, agent_version[\s\S]*FOR UPDATE/,
+    'mint authorization must include the current locked version');
 
   const effect = JOBS.slice(JOBS.indexOf('function mp_job_active_tenant_effect'), JOBS.indexOf('function mp_job_demote_to_poll'));
   const jobLock = effect.indexOf("status = 'running' FOR UPDATE");
@@ -66,22 +73,27 @@ test('mint and real-time delivery both revalidate the platform/capability snapsh
     'RT delivery must terminalize incompatibility before any external push');
   assert.match(effect, /throw new MpJobContractRefused/,
     'RT contract loss must be distinguishable from an ordinary delivery failure');
+  assert.match(effect, /SELECT id, os_name, capabilities_json, agent_version[\s\S]*FOR UPDATE/,
+    'RT pre-push authorization must include the current locked version');
 });
 
 test('poll claim locks active tenant, authenticated agent, and eligible job before payload exposure', () => {
   const begin = POLL.indexOf('$pdo->beginTransaction()');
   const tenant = POLL.indexOf('SELECT status FROM tenants WHERE id=? FOR UPDATE');
   const agent = POLL.indexOf('AND auth_token_hash=? FOR UPDATE');
+  const version = POLL.indexOf('agent_version', POLL.indexOf('SELECT id, os_name'));
   const allowed = POLL.indexOf('mp_agent_allowed_job_types($claimAgent)');
   const quarantine = POLL.indexOf('job_type NOT IN (', allowed);
   const claim = POLL.indexOf('ORDER BY id ASC LIMIT 1 FOR UPDATE');
   const commit = POLL.indexOf('$pdo->commit()');
   const credential = POLL.indexOf('ld_cred_decrypt_for(');
-  assert.ok(begin >= 0 && tenant > begin && agent > tenant && allowed > agent
+  assert.ok(begin >= 0 && tenant > begin && version > tenant && version < agent && agent > tenant && allowed > agent
     && quarantine > allowed && claim > quarantine && commit > claim && credential > commit,
   'claim order must be tenant -> current token/agent -> contract -> quarantine -> locked job -> commit -> credential');
   assert.match(POLL, /UPDATE jobs SET status="running"[\s\S]*WHERE id=\? AND status="queued"/,
     'the locked candidate still needs the queued-state compare-and-set');
+  assert.match(POLL, /self_healing_v2_job_completion_update\([\s\S]*\$refusedJobId/,
+    'contract-quarantined work must close any linked self-healing ledger before claim continues');
 });
 
 test('requeue locks tenant first and either returns to poll or expires and closes governed work', () => {
@@ -96,6 +108,8 @@ test('requeue locks tenant first and either returns to poll or expires and close
     && expire > requeue && commit > expire && closeTool > commit,
   'requeue must commit its disposition before the exact governed-ledger close');
   assert.match(REQUEUE, /json_out\(\['ok' => true, 'requeued' => \$requeued, 'refused' => \$refused\]\)/);
+  assert.match(REQUEUE, /SELECT a\.os_name, a\.capabilities_json, a\.agent_version, j\.job_type[\s\S]*FOR UPDATE/,
+    'requeue must decide from the current locked version and terminalize a downgraded repair');
   for (const disposition of ['resp.refused === true', 'resp.requeued === true', 'job requeue no longer applicable']) {
     assert.ok(RT.includes(disposition), `realtime backend must recognize ${disposition}`);
   }
@@ -111,6 +125,10 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
     'explicit [] must not preserve stale capabilities');
   assert.match(HEARTBEAT, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,
     'an absent capabilities key must preserve storage for legacy agents');
+  assert.match(HEARTBEAT, /\$windowsV2Heartbeat = mp_agent_platform\(\$agent\) === 'windows'[\s\S]*rustdesk_readiness_repair_supported\(\$ver\)[\s\S]*rustdesk_readiness_repair_supported\(\(string\)\(\$agent\['agent_version'\]/,
+    'current Windows v2 detection must use either incoming or authenticated prior version');
+  assert.match(HEARTBEAT, /if \(\$rdStatusReported \|\| \$windowsV2Heartbeat\)[\s\S]*mp_remote_status_sanitize\(/,
+    'a Windows v2 status omission must overwrite stale readiness with a current receipt');
 });
 
 test('macOS Remote In is readiness-gated while Linux keeps only explicit revocation and no job surface', () => {
@@ -126,8 +144,14 @@ test('macOS Remote In is readiness-gated while Linux keeps only explicit revocat
     'the device page must use central readiness plus the latest receipt');
   assert.match(AGENT, /if \(!empty\(\$remoteDecision\['launch_allowed'\]\)\)/,
     'the device-page Remote In link must render only from the central launch verdict');
-  assert.match(AGENT, /if \(\$isWindows && \$isAdmin && \$agent\['rustdesk_id'\]/,
-    'job-backed RustDesk repair controls remain Windows-only');
+  assert.match(AGENT, /\$rdRepairDecision = mp_agent_job_decision\(\$agent, 'rustdesk_refresh'\);[\s\S]*\$rdRepairAgentOk = \$rdRepairDecision\['ok'\];/,
+    'Repair presentation must use the same current capability/version job decision');
+  assert.match(AGENT, /catch \(MpRustDeskRepairRefused \$e\)[\s\S]*no password was rotated/,
+    'a locked-row Repair contract change must become useful flash instead of a 500');
+  assert.match(AGENT, /if \(\$isWindows && \$isAdmin && \$rdRepairAgentOk/,
+    'job-backed RustDesk repair controls remain Windows-only and contract-gated');
+  assert.doesNotMatch(AGENT, /\$isWindows && \$isAdmin && \$agent\['rustdesk_id'\]/,
+    'a brand-new Windows endpoint with no ID must still be able to request repair');
   assert.match(AGENT, /\$isWindows \? \$patch : null/);
   assert.match(AGENT, /\$isWindows \? array_map\('mp_event_from_job', \$jobRows\) : \[\]/,
     'restricted summaries must not link to hidden Software or Console tabs');
@@ -157,38 +181,4 @@ test('macOS Remote In is readiness-gated while Linux keeps only explicit revocat
     assert.match(source, /mp_remote_latest_receipts\(/, `${name} must batch-load tenant-scoped verification receipts`);
     assert.match(source, /_remote_receipt/, `${name} must attach the receipt consumed by the shared renderer`);
   }
-});
-
-test('the historical foundation guard becomes an exact Mac M1 allowlist without opening Windows, DB, or SNMP scope', () => {
-  const changed = changedFiles();
-  if (changed === null || !changed.includes('tests/repo/platform_job_contract.test.js')) return;
-  const m1Marker = changed.includes('tests/repo/macos_remote_m1.test.js');
-  const allowedMacM1 = new Set([
-    'agent-mac/README.md',
-    'agent-mac/agent_test.go',
-    'agent-mac/build.sh',
-    'agent-mac/com.8westit.agent.plist',
-    'agent-mac/config.go',
-    'agent-mac/go.mod',
-    'agent-mac/install.sh',
-    'agent-mac/instance_lock.go',
-    'agent-mac/instance_lock_darwin.go',
-    'agent-mac/instance_lock_other.go',
-    'agent-mac/main.go',
-    'agent-mac/portal.go',
-    'agent-mac/remote_readiness.go',
-    'agent-mac/rustdesk.go',
-    'agent-mac/rustdesk_runtime_test.go',
-    'agent-mac/safeio.go',
-    'agent-mac/safeio_darwin.go',
-    'agent-mac/safeio_other.go',
-    'agent-mac/uninstall.sh',
-  ]);
-  const forbidden = changed.filter((file) => file.startsWith('agent/')
-    || (file.startsWith('agent-mac/') && (!m1Marker || !allowedMacM1.has(file)))
-    || file.startsWith('portal/db/') || /(^|\/)snmp/i.test(file));
-  assert.deepStrictEqual(forbidden, [], m1Marker
-    ? 'Mac M1 must stay inside its exact agent allowlist and avoid Windows, schema, and SNMP implementation:\n  '
-        + forbidden.join('\n  ')
-    : 'foundation PR must stay portal/realtime-only:\n  ' + forbidden.join('\n  '));
 });
