@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.ServiceProcess;
 using System.Text;
@@ -58,6 +59,105 @@ namespace EightWest.Agent
                  + " exe=" + (ExecutableAppeared ? "present" : "missing")
                  + " service=" + RuntimeDiagnostics.SafeToken(ServiceState, 80)
                  + " running=" + (ServiceRunning ? "true" : "false");
+        }
+    }
+
+    public sealed class RustDeskPasswordApplyResult
+    {
+        public bool Success { get; set; }
+        public bool CommandAttempted { get; set; }
+        public bool MutationMayHaveOccurred { get; set; }
+        public string OutcomeCode { get; set; } = "";
+        public string Detail { get; set; } = "";
+
+        public string SafeSummary()
+            => "outcome=" + RuntimeDiagnostics.SafeToken(OutcomeCode, 100)
+               + " success=" + (Success ? "true" : "false")
+               + " command_attempted=" + (CommandAttempted ? "true" : "false")
+               + " mutation_uncertain=" + (MutationMayHaveOccurred ? "true" : "false");
+    }
+
+    /// <summary>Sanitized service probe used by the runtime and assertion harness.</summary>
+    public sealed class RustDeskServiceStatus
+    {
+        public bool Discovered { get; set; }
+        public bool Running { get; set; }
+        public string State { get; set; } = "not-installed";
+    }
+
+    /// <summary>
+    /// Complete, secret-free receipt for applying the private RustDesk server identity.
+    /// It deliberately records only match booleans; neither the protected public key nor
+    /// any credential can reach logs, heartbeat status, or persisted provisioning detail.
+    /// </summary>
+    public sealed class RustDeskRelayApplyResult
+    {
+        public bool DirectiveComplete { get; set; }
+        public bool AuthoritativeWriteSucceeded { get; set; }
+        public bool ConfigChanged { get; set; }
+        public bool RestartRequired { get; set; }
+        public bool RestartSucceeded { get; set; }
+        public bool ReadBackSucceeded { get; set; }
+        public bool RelayHostMatches { get; set; }
+        public bool RelayKeyMatches { get; set; }
+        public bool ServiceRunning { get; set; }
+        public bool ActiveSessionDeferred { get; set; }
+        public bool DeferredWriteRollbackSucceeded { get; set; }
+        public int AuxiliaryWriteFailures { get; set; }
+        public string OutcomeCode { get; set; } = "not_attempted";
+        public bool Success { get; set; }
+
+        public string SafeSummary()
+        {
+            return "outcome=" + RuntimeDiagnostics.SafeToken(OutcomeCode, 80)
+                + " directive=" + (DirectiveComplete ? "complete" : "incomplete")
+                + " write=" + (AuthoritativeWriteSucceeded ? "ok" : "failed")
+                + " changed=" + (ConfigChanged ? "true" : "false")
+                + " restart_required=" + (RestartRequired ? "true" : "false")
+                + " restart=" + (RestartSucceeded ? "ok" : "not_verified")
+                + " reread=" + (ReadBackSucceeded ? "ok" : "failed")
+                + " host_match=" + (RelayHostMatches ? "true" : "false")
+                + " key_match=" + (RelayKeyMatches ? "true" : "false")
+                + " service_running=" + (ServiceRunning ? "true" : "false")
+                + " active_session_deferred=" + (ActiveSessionDeferred ? "true" : "false")
+                + " deferred_write_rollback=" + (DeferredWriteRollbackSucceeded ? "ok" : "not_verified")
+                + " auxiliary_write_failures=" + AuxiliaryWriteFailures;
+        }
+    }
+
+    /// <summary>
+    /// Final provisioning receipt. A configured relay and Running service are not remotely
+    /// useful until a current nonempty RustDesk ID is readable and a verified credential is
+    /// available. Only presence booleans are retained; the ID/key/password are never included.
+    /// </summary>
+    public sealed class RustDeskProvisioningReadinessResult
+    {
+        public bool RelayVerified { get; set; }
+        public bool ServiceRunning { get; set; }
+        public bool CredentialReady { get; set; }
+        public bool DeviceIdPresent { get; set; }
+        public bool EndpointReachabilityChecked { get; set; }
+        public bool RendezvousEndpointReachable { get; set; }
+        public bool RelayEndpointReachable { get; set; }
+        public bool IdRecoveryAttempted { get; set; }
+        public bool IdRecoveryRestartSucceeded { get; set; }
+        public bool ActiveSessionDeferred { get; set; }
+        public string OutcomeCode { get; set; } = "not_attempted";
+        public bool Success { get; set; }
+
+        public string SafeSummary()
+        {
+            return "outcome=" + RuntimeDiagnostics.SafeToken(OutcomeCode, 80)
+                + " relay_verified=" + (RelayVerified ? "true" : "false")
+                + " service_running=" + (ServiceRunning ? "true" : "false")
+                + " credential_ready=" + (CredentialReady ? "true" : "false")
+                + " id_present=" + (DeviceIdPresent ? "true" : "false")
+                + " endpoints_checked=" + (EndpointReachabilityChecked ? "true" : "false")
+                + " rendezvous_reachable=" + (RendezvousEndpointReachable ? "true" : "false")
+                + " relay_reachable=" + (RelayEndpointReachable ? "true" : "false")
+                + " id_recovery_attempted=" + (IdRecoveryAttempted ? "true" : "false")
+                + " id_recovery_restart=" + (IdRecoveryRestartSucceeded ? "ok" : "not_verified")
+                + " active_session_deferred=" + (ActiveSessionDeferred ? "true" : "false");
         }
     }
 
@@ -121,6 +221,12 @@ namespace EightWest.Agent
         public const string DefaultInstallerSha256 =
             "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2";
         public const int MaxInstallerDownloadRedirects = 5;
+        // RustDesk's private-server config uses the standard hbbs rendezvous/ID port and
+        // hbbr relay port. Both TCP listeners must be reachable before the v2 readiness
+        // contract can be reported; a persisted ID alone is not evidence of connectivity.
+        public const int RendezvousTcpPort = 21116;
+        public const int RelayTcpPort = 21117;
+        public const int EndpointReachabilityTimeoutMs = 4000;
 
         public const string ServiceName = "RustDesk";
 
@@ -129,11 +235,17 @@ namespace EightWest.Agent
             @"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config";
         private const string LegacySystemConfigDir =
             @"C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\config";
+        private const string RelayRestartMarkerFileName =
+            "Milepost.relay-restart-required";
 
         private readonly string _relayHost;
         private readonly string _relayKey;
         private readonly string _installerUrl;
         private readonly string _installerSha256;
+        // Set as soon as the authoritative file changes and cleared only after either an
+        // exact rollback or a verified service restart. This closes the post-write/session
+        // race inside one agent lifetime even if rollback itself is unexpectedly unavailable.
+        private bool _relayRestartRequired;
 
         public RustDeskInstallResult LastInstallResult { get; private set; } = new RustDeskInstallResult();
 
@@ -142,6 +254,24 @@ namespace EightWest.Agent
         // Test seam. Null in production; WinVerifyTrust + the narrow RustDesk publisher
         // allowlist is mandatory before any bundled/downloaded installer is executed.
         public Func<string, RustDeskAuthenticodeResult> InstallerTrustEvaluator;
+
+        // Assertion-harness seams. Null in production. They let the harness exercise the
+        // real incomplete-install and relay-verification orchestration without touching the
+        // workstation's actual RustDesk files or service. Every execution path still uses
+        // the pinned-hash/vendor-trust launch gate before InstallerProcessRunner is reached.
+        public Func<bool> InstalledProbeForTests;
+        public Func<RustDeskServiceStatus> ServiceProbeForTests;
+        public Func<int, KeyValuePair<bool, string>> ServiceRecoveryForTests;
+        public Func<int, KeyValuePair<bool, string>> ServiceRestartForTests;
+        public Func<string, string, bool> RelayConfigWriterForTests;
+        public Func<string, string> RelayConfigReaderForTests;
+        public Func<string> DeviceIdProbeForTests;
+        public Func<string, int, int, bool> EndpointReachabilityProbeForTests;
+        public Func<string, RustDeskPasswordApplyResult> PasswordApplyForTests;
+        public RustDeskPasswordApplyResult LastPasswordApplyResult { get; private set; }
+        public string ServiceConfigDirectoryOverrideForTests;
+        public string[] RelayConfigDirectoriesOverrideForTests;
+        public string BundledInstallerPathOverrideForTests;
 
         /// <summary>
         /// The relay hostname the portal handed us at enroll ("" when none). Read-only exposure
@@ -179,46 +309,83 @@ namespace EightWest.Agent
             }
         }
 
-        public bool IsInstalled => ExePath != null;
+        public bool IsInstalled
+        {
+            get
+            {
+                var probe = InstalledProbeForTests;
+                return probe != null ? probe() : ExePath != null;
+            }
+        }
 
         /* ---------- install ---------- */
 
         /// <summary>
         /// Make sure RustDesk is installed. If missing, run the bundled installer or a
-        /// hash-pinned, trusted-vendor-signed download of the pinned version silently (which also registers
-        /// RustDesk's own service for unattended access). Returns true once rustdesk.exe
-        /// is present; also waits (best-effort) for the RustDesk service to come up so
-        /// the password step that follows has a live IPC target.
+        /// hash-pinned, trusted-vendor-signed download of the pinned version silently (which also
+        /// registers RustDesk's own service for unattended access). Returns true only when both
+        /// rustdesk.exe and a Running service are verified. An executable without a service is
+        /// repaired through the same trusted installer; a stopped service is recovered in place.
         /// </summary>
         public bool EnsureInstalled()
         {
+            var incompleteInstallRepair = false;
             if (IsInstalled)
             {
-                bool discovered, running; string serviceState;
-                ProbeService(out discovered, out running, out serviceState);
-                LastInstallResult = new RustDeskInstallResult
+                var service = ProbeService();
+                if (service.Running)
                 {
-                    ValidationSucceeded = true,
-                    Process = new RustDeskProcessLaunchResult
+                    LastInstallResult = ExistingInstallResult(
+                        service, "already_installed_running", success: true);
+                    return true;
+                }
+
+                // An executable plus an SCM registration is an installed client whose service
+                // may simply have been left stopped by an interrupted update or shutdown.
+                // Recover it in place; never invoke an installer merely because Start failed.
+                if (service.Discovered)
+                {
+                    string recoveryReason;
+                    var recovered = EnsureServiceRunning(45000, out recoveryReason);
+                    var afterRecovery = ProbeService();
+                    var running = recovered && afterRecovery.Running;
+                    LastInstallResult = ExistingInstallResult(afterRecovery,
+                        running ? "existing_service_recovered_running" : "existing_service_recovery_failed",
+                        running);
+                    if (!running)
                     {
-                        LaunchAttempted = false, StartSucceeded = true, Returned = true, ExitCode = 0,
-                    },
-                    ExecutableAppeared = true,
-                    ServiceDiscovered = discovered,
-                    ServiceRunning = running,
-                    ServiceState = serviceState,
-                    OutcomeCode = running ? "already_installed_running" : "already_installed_service_not_running",
-                    // The caller separately attempts service recovery for an existing install.
-                    Success = true,
-                };
-                return true;
+                        RuntimeDiagnostics.Phase("rustdesk_existing_service_recovery_failed",
+                            LastInstallResult.SafeSummary());
+                        return false;
+                    }
+                    RuntimeDiagnostics.Phase("rustdesk_existing_service_recovered",
+                        LastInstallResult.SafeSummary());
+                    return true;
+                }
+
+                // rustdesk.exe without an SCM service is an incomplete/manual installation,
+                // not success. Fall through to the exact same pinned-hash + trusted-vendor
+                // installer path used for a fresh install so service registration is repaired.
+                RuntimeDiagnostics.Phase("rustdesk_incomplete_install_detected",
+                    "exe=present service=missing repair=pinned_trusted_installer");
+                incompleteInstallRepair = true;
             }
+
+            // Program Files absence is not proof that RustDesk is idle: a technician may be
+            // connected through a portable copy elsewhere. Every installer path, fresh or
+            // repair, therefore fails closed on active/unknown session state before source
+            // work and again at the final launch boundary.
+            var installMode = incompleteInstallRepair ? "incomplete_repair" : "fresh_install";
+            if (DeferInstallerForSession("before_source_selection", installMode))
+                return false;
 
             // 1) Prefer the installer bundled in the MSI (sits next to the agent exe) —
             //    self-contained, works even on networks that block GitHub — but only when it
             //    matches the pinned SHA-256 AND has a trusted PURSLANE/RustDesk Authenticode
             //    signature. A swapped/corrupted/re-signed bundle is never executed.
-            var bundled = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rustdesk-setup.exe");
+            var bundled = string.IsNullOrEmpty(BundledInstallerPathOverrideForTests)
+                ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rustdesk-setup.exe")
+                : BundledInstallerPathOverrideForTests;
             var bundledPresent = File.Exists(bundled);
             var bundledValidationSucceeded = false;
             var bundledExecutionAttempted = false;
@@ -263,7 +430,8 @@ namespace EightWest.Agent
             try
             {
                 tmp = ProtectedRuntimeStaging.CreateFilePath("rustdesk-setup", ".exe");
-                if (!DownloadVerified(_installerUrl, _installerSha256, tmp))
+                if (!(DownloadFunc ?? DownloadVerified)(
+                        _installerUrl, _installerSha256, tmp))
                 {
                     LastInstallResult = new RustDeskInstallResult { OutcomeCode = "download_or_validation_failed" };
                     return false;
@@ -298,6 +466,29 @@ namespace EightWest.Agent
             {
                 try { if (!string.IsNullOrEmpty(tmp) && File.Exists(tmp)) File.Delete(tmp); } catch { }
             }
+        }
+
+        private static RustDeskInstallResult ExistingInstallResult(
+            RustDeskServiceStatus service, string outcomeCode, bool success)
+        {
+            service = service ?? new RustDeskServiceStatus();
+            return new RustDeskInstallResult
+            {
+                ValidationSucceeded = true,
+                Process = new RustDeskProcessLaunchResult
+                {
+                    LaunchAttempted = false,
+                    StartSucceeded = true,
+                    Returned = true,
+                    ExitCode = 0,
+                },
+                ExecutableAppeared = true,
+                ServiceDiscovered = service.Discovered,
+                ServiceRunning = service.Running,
+                ServiceState = string.IsNullOrEmpty(service.State) ? "unknown" : service.State,
+                OutcomeCode = outcomeCode,
+                Success = success,
+            };
         }
 
         /// <summary>Pure fallback policy seam used by production and the assertion harness.</summary>
@@ -519,6 +710,13 @@ namespace EightWest.Agent
                 RuntimeDiagnostics.Phase("rustdesk_installer_launch_validation_succeeded",
                     "vendor=" + launchValidation.Authenticode.SignerCode);
 
+                // Fresh installs and repairs can both coexist with a portable RustDesk
+                // connection. Re-check after any download/signature work and before the final
+                // protected-path/Process.Start boundary so a newly active or unknown session
+                // is deferred without mutation.
+                if (DeferInstallerForSession("before_installer_launch", "validated_installer"))
+                    return false;
+
                 // Validate the complete ancestor chain, executable owner/type, and applicable
                 // DACL at the final launch boundary. Keep Process.Start adjacent to this check;
                 // no path lookup or mutable callback may intervene.
@@ -550,7 +748,12 @@ namespace EightWest.Agent
                     && process.ExitCode.HasValue && process.ExitCode.Value == 0)
                     WaitForService(60000, out serviceDiscovered, out serviceRunning, out serviceState);
                 else
-                    ProbeService(out serviceDiscovered, out serviceRunning, out serviceState);
+                {
+                    var service = ProbeService();
+                    serviceDiscovered = service.Discovered;
+                    serviceRunning = service.Running;
+                    serviceState = service.State;
+                }
                 bool exeAppeared = IsInstalled;
                 LastInstallResult = EvaluateInstallerOutcome(
                     validationSucceeded, process, exeAppeared, serviceDiscovered, serviceRunning, serviceState);
@@ -631,24 +834,20 @@ namespace EightWest.Agent
         /// <summary>"running" | "stopped" | "start-pending" | ... | "not-installed".</summary>
         public string ServiceState()
         {
-            try
-            {
-                using (var sc = new ServiceController(ServiceName))
-                    return sc.Status.ToString().ToLowerInvariant();
-            }
-            catch { return "not-installed"; }
+            var service = ProbeService();
+            return string.IsNullOrEmpty(service.State) ? "unknown" : service.State;
         }
 
         /// <summary>Best-effort wait for the RustDesk service to exist and reach Running.</summary>
-        private static bool WaitForService(int timeoutMs)
+        private bool WaitForService(int timeoutMs)
         {
             bool discovered, running; string state;
             WaitForService(timeoutMs, out discovered, out running, out state);
             return running;
         }
 
-        private static void WaitForService(int timeoutMs, out bool discovered,
-                                           out bool running, out string finalState)
+        private void WaitForService(int timeoutMs, out bool discovered,
+                                    out bool running, out string finalState)
         {
             discovered = false;
             running = false;
@@ -656,29 +855,43 @@ namespace EightWest.Agent
             var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             while (DateTime.UtcNow < deadline)
             {
-                ProbeService(out discovered, out running, out finalState);
+                var service = ProbeService();
+                discovered = service.Discovered;
+                running = service.Running;
+                finalState = service.State;
                 if (running) return;
                 System.Threading.Thread.Sleep(3000);
             }
-            ProbeService(out discovered, out running, out finalState);
+            var finalService = ProbeService();
+            discovered = finalService.Discovered;
+            running = finalService.Running;
+            finalState = finalService.State;
         }
 
-        private static void ProbeService(out bool discovered, out bool running, out string state)
+        private RustDeskServiceStatus ProbeService()
         {
-            discovered = false;
-            running = false;
-            state = "not-installed";
+            var testProbe = ServiceProbeForTests;
+            if (testProbe != null)
+            {
+                try { return testProbe() ?? new RustDeskServiceStatus(); }
+                catch
+                {
+                    return new RustDeskServiceStatus { State = "probe-failed" };
+                }
+            }
+            var result = new RustDeskServiceStatus();
             try
             {
                 using (var sc = new ServiceController(ServiceName))
                 {
                     var status = sc.Status;
-                    discovered = true;
-                    running = status == ServiceControllerStatus.Running;
-                    state = status.ToString().ToLowerInvariant();
+                    result.Discovered = true;
+                    result.Running = status == ServiceControllerStatus.Running;
+                    result.State = status.ToString().ToLowerInvariant();
                 }
             }
             catch { }
+            return result;
         }
 
         /// <summary>
@@ -688,6 +901,21 @@ namespace EightWest.Agent
         public bool EnsureServiceRunning(int timeoutMs, out string reason)
         {
             reason = "";
+            var testRecovery = ServiceRecoveryForTests;
+            if (testRecovery != null)
+            {
+                try
+                {
+                    var testResult = testRecovery(timeoutMs);
+                    reason = testResult.Key ? "" : SafeRelayFailureReason(testResult.Value);
+                    return testResult.Key;
+                }
+                catch (Exception ex)
+                {
+                    reason = RuntimeDiagnostics.DescribeException(ex);
+                    return false;
+                }
+            }
             // Probe existence first so a start failure is never misreported as "not installed".
             ServiceControllerStatus status;
             try
@@ -724,46 +952,469 @@ namespace EightWest.Agent
             }
             catch (Exception ex)
             {
-                reason = "RustDesk service could not be started: " + ex.Message;
+                reason = "RustDesk service could not be started: "
+                    + RuntimeDiagnostics.DescribeException(ex);
                 return false;
             }
+        }
+
+        private bool DeferInstallerForSession(string checkpoint, string installMode)
+        {
+            if (!SessionActive()) return false;
+            LastInstallResult = new RustDeskInstallResult
+            {
+                OutcomeCode = "active_or_unknown_session_deferred_installer",
+                Process = new RustDeskProcessLaunchResult
+                {
+                    FailureType = "active_or_unknown_session",
+                },
+            };
+            RuntimeDiagnostics.Phase("rustdesk_installer_session_deferred",
+                "checkpoint=" + RuntimeDiagnostics.SafeToken(checkpoint, 80)
+                + " mode=" + RuntimeDiagnostics.SafeToken(installMode, 40));
+            return true;
         }
 
         /* ---------- relay config ---------- */
 
         /// <summary>
-        /// Write relay settings into every account profile RustDesk's service might use.
-        /// Idempotent: files are only rewritten when content differs, and the RustDesk
-        /// service is restarted (to pick the change up) ONLY when something changed —
-        /// a running service holds config in memory and can otherwise overwrite it.
+        /// Apply and VERIFY the portal-managed private-server identity. The LocalService
+        /// RustDesk2.toml is authoritative because it is the profile used by the service.
+        /// Success requires exact host + protected public-key read-back there AND a Running
+        /// service. Result/log text contains booleans and outcome codes only, never values.
+        /// A config-changing restart is deferred while a remote session is active.
         /// </summary>
-        public void ApplyRelayConfig()
+        public RustDeskRelayApplyResult ApplyRelayConfig()
         {
-            if (string.IsNullOrEmpty(_relayHost)) return;
+            var result = new RustDeskRelayApplyResult();
+            if (!IsSafeRelayHost(_relayHost) || !IsSafeRelayKey(_relayKey))
+            {
+                result.OutcomeCode = string.IsNullOrWhiteSpace(_relayHost)
+                    ? "relay_host_missing_or_invalid" : "relay_key_missing_or_invalid";
+                Log.Warn("RustDesk private relay directive is incomplete or invalid. "
+                    + result.SafeSummary());
+                return result;
+            }
+            result.DirectiveComplete = true;
+
+            var authoritativeDir = AuthoritativeServiceConfigDirectory();
+            var expected = BuildRelayConfigContent();
+            string before;
+            var beforeRead = TryReadRelayConfig(authoritativeDir, out before);
+            var beforeExisted = RelayConfigExists(authoritativeDir);
+            var restartMarkerWasPresent = RelayRestartMarkerExists(authoritativeDir);
+            _relayRestartRequired = _relayRestartRequired
+                || restartMarkerWasPresent;
+            if (beforeExisted && !beforeRead)
+            {
+                result.OutcomeCode = "authoritative_config_preread_failed";
+                RuntimeDiagnostics.Phase("rustdesk_relay_preread_failed", result.SafeSummary());
+                return result;
+            }
+            var fileChangeRequired = !beforeRead
+                || !string.Equals(before, expected, StringComparison.Ordinal);
+            var changeRequired = _relayRestartRequired || fileChangeRequired;
+
+            if (changeRequired)
+            {
+                try
+                {
+                    if (SessionActive())
+                    {
+                        result.ActiveSessionDeferred = true;
+                        result.OutcomeCode = "active_session_deferred_before_config_change";
+                        RuntimeDiagnostics.Phase("rustdesk_relay_apply_deferred", result.SafeSummary());
+                        return result;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.OutcomeCode = "active_session_probe_failed";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_session_probe_failed",
+                        RuntimeDiagnostics.DescribeException(ex));
+                    return result;
+                }
+            }
+
             try
             {
-                var paths = new[]
+                if (fileChangeRequired && !_relayRestartRequired)
                 {
-                    LegacySystemConfigDir,
-                    ServiceConfigDir,
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                                 "RustDesk", "config"),
-                };
-                bool changed = false;
-                foreach (var p in paths) changed |= WriteToml(p);
-                if (!changed) return;
-                Log.Info("RustDesk relay config applied (" + _relayHost + ").");
-                // Restart so the running service re-reads the file (no-op when not installed yet).
-                RestartServiceQuiet();
+                    if (!SetRelayRestartMarker(authoritativeDir))
+                    {
+                        result.OutcomeCode = "restart_marker_write_failed";
+                        RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_write_failed",
+                            result.SafeSummary());
+                        return result;
+                    }
+                    _relayRestartRequired = true;
+                }
+                result.ConfigChanged = WriteToml(authoritativeDir, expected);
+                result.AuthoritativeWriteSucceeded = true;
             }
-            catch (Exception ex) { Log.Warn("ApplyRelayConfig failed: " + ex.Message); }
+            catch (Exception ex)
+            {
+                result.OutcomeCode = "authoritative_config_write_failed";
+                RuntimeDiagnostics.Phase("rustdesk_relay_write_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                Log.Warn("RustDesk private relay configuration write failed. " + result.SafeSummary());
+                return result;
+            }
+
+            // Compatibility copies are best-effort only. They can help an interactive client,
+            // but can never substitute for the LocalService read-back that gates success.
+            foreach (var path in RelayConfigDirectories().Where(p =>
+                !string.Equals(p, authoritativeDir, StringComparison.OrdinalIgnoreCase)))
+            {
+                try { WriteToml(path, expected); }
+                catch (Exception ex)
+                {
+                    result.AuxiliaryWriteFailures++;
+                    RuntimeDiagnostics.Phase("rustdesk_relay_auxiliary_write_failed",
+                        RuntimeDiagnostics.DescribeException(ex));
+                }
+            }
+
+            string serviceReason;
+            if (result.ConfigChanged || _relayRestartRequired)
+            {
+                result.RestartRequired = true;
+                try
+                {
+                    // Close the race between the pre-write check and the destructive restart.
+                    // If a session appeared, restore the authoritative pre-write state while
+                    // retaining any older restart debt; a live session is never cut.
+                    if (SessionActive())
+                    {
+                        result.ActiveSessionDeferred = true;
+                        if (result.ConfigChanged)
+                        {
+                            var contentRestored = RestoreRelayConfig(
+                                authoritativeDir, beforeRead, before);
+                            // Do not erase an older crash receipt while rolling back this
+                            // pass. A pre-existing marker proves the daemon was already in an
+                            // unknown generation before our write and must survive for retry.
+                            var markerRestored = restartMarkerWasPresent
+                                ? SetRelayRestartMarker(authoritativeDir)
+                                : ClearRelayRestartMarker(authoritativeDir);
+                            result.DeferredWriteRollbackSucceeded = contentRestored
+                                && markerRestored;
+                            if (result.DeferredWriteRollbackSucceeded)
+                            {
+                                _relayRestartRequired = restartMarkerWasPresent;
+                                result.OutcomeCode = "active_session_deferred_after_write_rolled_back";
+                            }
+                            else
+                            {
+                                // Keep the latch set. A later safe pass must restart even if the
+                                // new file now happens to match; it can never accept read-back alone.
+                                _relayRestartRequired = true;
+                                result.OutcomeCode = "active_session_deferred_rollback_failed";
+                            }
+                        }
+                        else
+                        {
+                            result.OutcomeCode = "active_session_deferred_before_pending_restart";
+                        }
+                        RuntimeDiagnostics.Phase("rustdesk_relay_restart_deferred", result.SafeSummary());
+                        return result;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.OutcomeCode = "active_session_probe_failed_before_restart";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_session_probe_failed",
+                        RuntimeDiagnostics.DescribeException(ex));
+                    return result;
+                }
+
+                if (!RestartService(60000, out serviceReason))
+                {
+                    result.OutcomeCode = "service_restart_failed";
+                    Log.Warn("RustDesk private relay service restart failed. " + result.SafeSummary());
+                    return result;
+                }
+                result.RestartSucceeded = true;
+                if (!ClearRelayRestartMarker(authoritativeDir))
+                {
+                    _relayRestartRequired = true;
+                    result.OutcomeCode = "restart_marker_clear_failed";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_clear_failed",
+                        result.SafeSummary());
+                    return result;
+                }
+                _relayRestartRequired = false;
+            }
+            else
+            {
+                // A matching file is insufficient when the daemon is stopped. Recover it in
+                // place and still require the post-start read-back below.
+                if (!EnsureServiceRunning(45000, out serviceReason))
+                {
+                    result.OutcomeCode = "service_not_running";
+                    Log.Warn("RustDesk private relay service is not ready. " + result.SafeSummary());
+                    return result;
+                }
+                result.RestartSucceeded = true;
+            }
+
+            var service = ProbeService();
+            string after;
+            var reread = TryReadRelayConfig(authoritativeDir, out after);
+            var verified = EvaluateRelayPostcondition(
+                reread, after, _relayHost, _relayKey, service.Running);
+            verified.DirectiveComplete = result.DirectiveComplete;
+            verified.AuthoritativeWriteSucceeded = result.AuthoritativeWriteSucceeded;
+            verified.ConfigChanged = result.ConfigChanged;
+            verified.RestartRequired = result.RestartRequired;
+            verified.RestartSucceeded = result.RestartSucceeded;
+            verified.ActiveSessionDeferred = result.ActiveSessionDeferred;
+            verified.DeferredWriteRollbackSucceeded = result.DeferredWriteRollbackSucceeded;
+            verified.AuxiliaryWriteFailures = result.AuxiliaryWriteFailures;
+            RuntimeDiagnostics.Phase("rustdesk_relay_postconditions", verified.SafeSummary());
+            if (verified.Success)
+                Log.Info("RustDesk private relay configuration verified.");
+            else
+                Log.Warn("RustDesk private relay configuration is degraded. " + verified.SafeSummary());
+            return verified;
         }
 
-        /// <summary>Returns true when the file was created or its content changed.</summary>
-        private bool WriteToml(string configDir)
+        /// <summary>Pure secret-free postcondition classifier used by runtime and tests.</summary>
+        public static RustDeskRelayApplyResult EvaluateRelayPostcondition(
+            bool readBackSucceeded, string content, string expectedHost,
+            string expectedKey, bool serviceRunning)
         {
-            Directory.CreateDirectory(configDir);
-            var path = Path.Combine(configDir, "RustDesk2.toml");
+            var result = new RustDeskRelayApplyResult
+            {
+                DirectiveComplete = IsSafeRelayHost(expectedHost) && IsSafeRelayKey(expectedKey),
+                ReadBackSucceeded = readBackSucceeded,
+                ServiceRunning = serviceRunning,
+            };
+            if (readBackSucceeded)
+            {
+                result.RelayHostMatches =
+                    string.Equals(ParseTomlValue(content, "rendezvous_server"),
+                        expectedHost + ":21116", StringComparison.Ordinal)
+                    && string.Equals(ParseTomlValue(content, "custom-rendezvous-server"),
+                        expectedHost, StringComparison.Ordinal)
+                    && string.Equals(ParseTomlValue(content, "relay-server"),
+                        expectedHost, StringComparison.Ordinal);
+                result.RelayKeyMatches = string.Equals(ParseTomlValue(content, "key"),
+                    expectedKey, StringComparison.Ordinal);
+            }
+
+            if (!result.DirectiveComplete) result.OutcomeCode = "relay_directive_invalid";
+            else if (!readBackSucceeded) result.OutcomeCode = "authoritative_config_reread_failed";
+            else if (!result.RelayHostMatches) result.OutcomeCode = "relay_host_mismatch";
+            else if (!result.RelayKeyMatches) result.OutcomeCode = "relay_key_mismatch";
+            else if (!serviceRunning) result.OutcomeCode = "service_not_running_after_relay_apply";
+            else
+            {
+                result.OutcomeCode = "relay_config_and_service_verified";
+                result.Success = true;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Re-probe the final endpoint conditions after relay/service setup and credential
+        /// verification. This is the only gate Worker may use before publishing "ok".
+        /// </summary>
+        public RustDeskProvisioningReadinessResult VerifyProvisioningReadiness(
+            RustDeskRelayApplyResult relay, bool credentialReady)
+        {
+            var service = ProbeService();
+            var id = GetId();
+            var relayVerified = relay != null && relay.Success;
+            var recoveryAttempted = false;
+            var recoveryRestarted = false;
+            var activeSessionDeferred = false;
+            var endpointReachabilityChecked = false;
+            var rendezvousReachable = false;
+            var relayReachable = false;
+
+            // A live daemon with an empty --get-id result is the observed stuck-new-device
+            // shape. After every other gate passes, make exactly one bounded regeneration
+            // attempt. Never interrupt a session, never loop here, and re-verify the private
+            // relay file after the restart before accepting the regenerated ID.
+            if (relayVerified && service.Running && credentialReady
+                && string.IsNullOrWhiteSpace(id))
+            {
+                try
+                {
+                    if (SessionActive())
+                    {
+                        activeSessionDeferred = true;
+                    }
+                    else
+                    {
+                        recoveryAttempted = true;
+                        string restartReason;
+                        recoveryRestarted = RestartService(60000, out restartReason);
+                        service = ProbeService();
+                        if (recoveryRestarted && service.Running)
+                        {
+                            string configAfterRestart;
+                            var reread = TryReadRelayConfig(
+                                AuthoritativeServiceConfigDirectory(), out configAfterRestart);
+                            relayVerified = EvaluateRelayPostcondition(
+                                reread, configAfterRestart, _relayHost, _relayKey,
+                                service.Running).Success;
+                            id = WaitForDeviceId(30000);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    RuntimeDiagnostics.Phase("rustdesk_id_recovery_failed",
+                        RuntimeDiagnostics.DescribeException(ex));
+                }
+            }
+
+            // A locally persisted ID can survive loss of DNS, firewall routing, hbbs, or
+            // hbbr. Probe both standard endpoints only after every local readiness gate has
+            // passed. This method runs exclusively in optional background/job work; core
+            // heartbeat serialization consumes cached receipts and never performs network IO.
+            if (relayVerified && service.Running && credentialReady
+                && !string.IsNullOrWhiteSpace(id))
+            {
+                endpointReachabilityChecked = true;
+                rendezvousReachable = ProbeTcpEndpoint(
+                    RendezvousTcpPort, EndpointReachabilityTimeoutMs, "rendezvous");
+                relayReachable = ProbeTcpEndpoint(
+                    RelayTcpPort, EndpointReachabilityTimeoutMs, "relay");
+            }
+
+            var result = EvaluateProvisioningReadiness(
+                relayVerified,
+                service.Running,
+                credentialReady,
+                !string.IsNullOrWhiteSpace(id),
+                endpointReachabilityChecked,
+                rendezvousReachable,
+                relayReachable);
+            result.IdRecoveryAttempted = recoveryAttempted;
+            result.IdRecoveryRestartSucceeded = recoveryRestarted;
+            result.ActiveSessionDeferred = activeSessionDeferred;
+            if (activeSessionDeferred && !result.Success)
+                result.OutcomeCode = "device_id_missing_active_session_deferred";
+            else if (recoveryAttempted && !recoveryRestarted && !result.Success)
+                result.OutcomeCode = "device_id_recovery_restart_failed";
+            else if (recoveryRestarted && !relayVerified && !result.Success)
+                result.OutcomeCode = "relay_not_verified_after_id_recovery";
+            RuntimeDiagnostics.Phase("rustdesk_provisioning_postconditions", result.SafeSummary());
+            return result;
+        }
+
+        private string WaitForDeviceId(int timeoutMs)
+        {
+            // Test probes are deterministic and must never introduce wall-clock sleeps.
+            if (DeviceIdProbeForTests != null) return GetId();
+            var deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(1000, timeoutMs));
+            string id;
+            do
+            {
+                id = GetId();
+                if (!string.IsNullOrWhiteSpace(id)) return id;
+                if (DateTime.UtcNow >= deadline) break;
+                System.Threading.Thread.Sleep(3000);
+            }
+            while (DateTime.UtcNow < deadline);
+            return "";
+        }
+
+        /// <summary>Pure final readiness classifier used by runtime and tests.</summary>
+        public static RustDeskProvisioningReadinessResult EvaluateProvisioningReadiness(
+            bool relayVerified, bool serviceRunning,
+            bool credentialReady, bool deviceIdPresent,
+            bool endpointReachabilityChecked,
+            bool rendezvousEndpointReachable,
+            bool relayEndpointReachable)
+        {
+            var result = new RustDeskProvisioningReadinessResult
+            {
+                RelayVerified = relayVerified,
+                ServiceRunning = serviceRunning,
+                CredentialReady = credentialReady,
+                DeviceIdPresent = deviceIdPresent,
+                EndpointReachabilityChecked = endpointReachabilityChecked,
+                RendezvousEndpointReachable = rendezvousEndpointReachable,
+                RelayEndpointReachable = relayEndpointReachable,
+            };
+            if (!relayVerified) result.OutcomeCode = "relay_not_verified";
+            else if (!serviceRunning) result.OutcomeCode = "service_not_running";
+            else if (!credentialReady) result.OutcomeCode = "credential_not_verified";
+            else if (!deviceIdPresent) result.OutcomeCode = "device_id_not_readable";
+            else if (!endpointReachabilityChecked) result.OutcomeCode = "endpoint_reachability_not_checked";
+            else if (!rendezvousEndpointReachable) result.OutcomeCode = "rendezvous_endpoint_unreachable";
+            else if (!relayEndpointReachable) result.OutcomeCode = "relay_endpoint_unreachable";
+            else
+            {
+                result.OutcomeCode = "remote_support_ready";
+                result.Success = true;
+            }
+            return result;
+        }
+
+        private bool ProbeTcpEndpoint(int port, int timeoutMs, string role)
+        {
+            var safeRole = string.Equals(role, "relay", StringComparison.Ordinal)
+                ? "relay" : "rendezvous";
+            try
+            {
+                var testProbe = EndpointReachabilityProbeForTests;
+                if (testProbe != null)
+                    return testProbe(_relayHost, port, timeoutMs);
+
+                using (var client = new TcpClient())
+                {
+                    IAsyncResult pending = client.BeginConnect(_relayHost, port, null, null);
+                    var wait = pending.AsyncWaitHandle;
+                    try
+                    {
+                        if (!wait.WaitOne(Math.Max(250, timeoutMs)))
+                        {
+                            RuntimeDiagnostics.Phase("rustdesk_endpoint_reachability_failed",
+                                "role=" + safeRole + " outcome=timeout");
+                            return false;
+                        }
+                        client.EndConnect(pending);
+                        return client.Connected;
+                    }
+                    finally
+                    {
+                        try { wait.Close(); } catch { }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("rustdesk_endpoint_reachability_failed",
+                    "role=" + safeRole + " outcome=probe_failed "
+                    + RuntimeDiagnostics.DescribeException(ex));
+                return false;
+            }
+        }
+
+        private string AuthoritativeServiceConfigDirectory()
+            => string.IsNullOrEmpty(ServiceConfigDirectoryOverrideForTests)
+                ? ServiceConfigDir : ServiceConfigDirectoryOverrideForTests;
+
+        private IEnumerable<string> RelayConfigDirectories()
+        {
+            if (RelayConfigDirectoriesOverrideForTests != null)
+                return RelayConfigDirectoriesOverrideForTests;
+            return new[]
+            {
+                AuthoritativeServiceConfigDirectory(),
+                LegacySystemConfigDir,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "RustDesk", "config"),
+            };
+        }
+
+        private string BuildRelayConfigContent()
+        {
             var sb = new StringBuilder();
             sb.AppendLine("rendezvous_server = '" + _relayHost + ":21116'");
             sb.AppendLine("nat_type = 1");
@@ -771,9 +1422,32 @@ namespace EightWest.Agent
             sb.AppendLine("custom-rendezvous-server = '" + _relayHost + "'");
             sb.AppendLine("relay-server = '" + _relayHost + "'");
             sb.AppendLine("api-server = ''");
-            if (!string.IsNullOrEmpty(_relayKey))
-                sb.AppendLine("key = '" + _relayKey + "'");
-            var content = sb.ToString();
+            sb.AppendLine("key = '" + _relayKey + "'");
+            return sb.ToString();
+        }
+
+        private static bool IsSafeRelayHost(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 253
+                || value.Any(char.IsControl)
+                || value.IndexOfAny(new[] { '\'', '"', '\\', '/', ':', ' ', '\t' }) >= 0)
+                return false;
+            var kind = Uri.CheckHostName(value);
+            return kind == UriHostNameType.Dns || kind == UriHostNameType.IPv4;
+        }
+
+        private static bool IsSafeRelayKey(string value)
+            => !string.IsNullOrWhiteSpace(value) && value.Length <= 512
+                && !value.Any(char.IsControl)
+                && value.IndexOfAny(new[] { '\'', '"', '\r', '\n' }) < 0;
+
+        /// <summary>Returns true when the file was created or its content changed.</summary>
+        private bool WriteToml(string configDir, string content)
+        {
+            var testWriter = RelayConfigWriterForTests;
+            if (testWriter != null) return testWriter(configDir, content);
+            Directory.CreateDirectory(configDir);
+            var path = Path.Combine(configDir, "RustDesk2.toml");
             try
             {
                 if (File.Exists(path) && File.ReadAllText(path) == content) return false;
@@ -783,24 +1457,154 @@ namespace EightWest.Agent
             return true;
         }
 
-        private void RestartServiceQuiet()
+        private bool TryReadRelayConfig(string configDir, out string content)
         {
+            content = "";
+            var path = Path.Combine(configDir, "RustDesk2.toml");
+            try
+            {
+                var testReader = RelayConfigReaderForTests;
+                if (testReader != null)
+                {
+                    content = testReader(path);
+                    return content != null;
+                }
+                if (!File.Exists(path)) return false;
+                content = File.ReadAllText(path);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private bool RelayConfigExists(string configDir)
+        {
+            try
+            {
+                return File.Exists(Path.Combine(configDir, "RustDesk2.toml"));
+            }
+            catch { return false; }
+        }
+
+        private bool RelayRestartMarkerExists(string configDir)
+        {
+            try
+            {
+                return File.Exists(Path.Combine(configDir, RelayRestartMarkerFileName));
+            }
+            catch { return true; }
+        }
+
+        private bool SetRelayRestartMarker(string configDir)
+        {
+            var path = Path.Combine(configDir, RelayRestartMarkerFileName);
+            try
+            {
+                Directory.CreateDirectory(configDir);
+                File.WriteAllText(path, "restart-required");
+                return File.Exists(path)
+                    && string.Equals(File.ReadAllText(path), "restart-required",
+                        StringComparison.Ordinal);
+            }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_write_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                return false;
+            }
+        }
+
+        private bool ClearRelayRestartMarker(string configDir)
+        {
+            var path = Path.Combine(configDir, RelayRestartMarkerFileName);
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return !File.Exists(path);
+            }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_clear_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Restore the exact authoritative pre-write state when a session appears in the
+        /// final pre-restart race. Success is proven by immediate byte-for-byte read-back
+        /// (or proven absence); no relay value is emitted in diagnostics.
+        /// </summary>
+        private bool RestoreRelayConfig(string configDir, bool priorRead, string priorContent)
+        {
+            var path = Path.Combine(configDir, "RustDesk2.toml");
+            try
+            {
+                if (priorRead)
+                {
+                    File.WriteAllText(path, priorContent ?? "");
+                    return File.Exists(path)
+                        && string.Equals(File.ReadAllText(path), priorContent ?? "",
+                            StringComparison.Ordinal);
+                }
+                if (File.Exists(path)) File.Delete(path);
+                return !File.Exists(path);
+            }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("rustdesk_relay_deferred_write_rollback_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                return false;
+            }
+        }
+
+        private bool RestartService(int timeoutMs, out string reason)
+        {
+            reason = "";
+            var testRestart = ServiceRestartForTests;
+            if (testRestart != null)
+            {
+                try
+                {
+                    var testResult = testRestart(timeoutMs);
+                    reason = testResult.Key ? "" : SafeRelayFailureReason(testResult.Value);
+                    return testResult.Key;
+                }
+                catch (Exception ex)
+                {
+                    reason = RuntimeDiagnostics.DescribeException(ex);
+                    return false;
+                }
+            }
             try
             {
                 using (var sc = new ServiceController(ServiceName))
                 {
+                    var half = TimeSpan.FromMilliseconds(Math.Max(1000, timeoutMs / 2));
                     if (sc.Status == ServiceControllerStatus.Running)
                     {
                         sc.Stop();
-                        sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                        sc.WaitForStatus(ServiceControllerStatus.Stopped, half);
                     }
-                    sc.Start();
-                    sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+                    else if (sc.Status == ServiceControllerStatus.StopPending)
+                    {
+                        sc.WaitForStatus(ServiceControllerStatus.Stopped, half);
+                    }
+                    sc.Refresh();
+                    if (sc.Status == ServiceControllerStatus.Stopped) sc.Start();
+                    sc.WaitForStatus(ServiceControllerStatus.Running, half);
                 }
                 System.Threading.Thread.Sleep(2000);
+                return true;
             }
-            catch (Exception ex) { Log.Warn("RustDesk service restart failed: " + ex.Message); }
+            catch (Exception ex)
+            {
+                reason = RuntimeDiagnostics.DescribeException(ex);
+                return false;
+            }
         }
+
+        private string SafeRelayFailureReason(string value)
+            => RuntimeDiagnostics.SafeToken(Redact(value ?? "", _relayKey), 160);
 
         /* ---------- permanent password (verified apply) ---------- */
 
@@ -813,16 +1617,37 @@ namespace EightWest.Agent
         /// </summary>
         public bool TryApplyPassword(string pw, out string detail)
         {
-            detail = "";
+            var testApply = PasswordApplyForTests;
+            if (testApply != null)
+            {
+                var testResult = testApply(pw) ?? new RustDeskPasswordApplyResult
+                {
+                    OutcomeCode = "test_apply_returned_no_result",
+                    Detail = "password apply returned no result",
+                };
+                return CompletePasswordApply(testResult, out detail);
+            }
+            var result = new RustDeskPasswordApplyResult();
             var exe = ExePath;
-            if (exe == null) { detail = "rustdesk.exe not installed"; return false; }
-            if (!IsPasswordSafe(pw)) { detail = "generated password failed the charset safety check"; return false; }
+            if (exe == null)
+            {
+                result.OutcomeCode = "executable_missing";
+                result.Detail = "rustdesk.exe not installed";
+                return CompletePasswordApply(result, out detail);
+            }
+            if (!IsPasswordSafe(pw))
+            {
+                result.OutcomeCode = "password_shape_invalid";
+                result.Detail = "generated password failed the charset safety check";
+                return CompletePasswordApply(result, out detail);
+            }
 
             string reason;
             if (!EnsureServiceRunning(45000, out reason))
             {
-                detail = "service not ready: " + Redact(reason, pw);
-                return false;
+                result.OutcomeCode = "service_not_ready_before_command";
+                result.Detail = "service not ready: " + Redact(reason, pw);
+                return CompletePasswordApply(result, out detail);
             }
 
             // DEFINITIVE-or-null snapshot (see TryReadServicePasswordValue): a transient read
@@ -830,16 +1655,24 @@ namespace EightWest.Agent
             var before = TryReadServicePasswordValue();
 
             int exitCode; bool timedOut; string output; string errOut;
+            result.CommandAttempted = true;
+            result.MutationMayHaveOccurred = true;
             try
             {
                 output = RunCapture(exe, "--password " + pw, 30000, out exitCode, out timedOut, out errOut);
             }
             catch (Exception ex)
             {
-                detail = "could not run rustdesk.exe: " + Redact(ex.Message, pw);
-                return false;
+                result.OutcomeCode = "password_command_launch_or_wait_failed";
+                result.Detail = "could not run rustdesk.exe: " + Redact(ex.Message, pw);
+                return CompletePasswordApply(result, out detail);
             }
-            if (timedOut) { detail = "--password command timed out"; return false; }
+            if (timedOut)
+            {
+                result.OutcomeCode = "password_command_timeout";
+                result.Detail = "--password command timed out";
+                return CompletePasswordApply(result, out detail);
+            }
 
             bool doneSeen = output != null && output.Contains("Done!");
 
@@ -865,8 +1698,26 @@ namespace EightWest.Agent
             // Redact BEFORE truncating: a secret split by truncation could no longer be matched.
             var diag = doneSeen ? "" : " (no daemon ack; output: " +
                 Truncate(Redact(((output ?? "") + " " + (errOut ?? "")).Trim(), pw), 120) + ")";
-            detail = Redact(verdict.Value + diag, pw);
-            return verdict.Key;
+            result.Success = verdict.Key;
+            result.OutcomeCode = verdict.Key
+                ? "password_apply_verified" : "password_apply_not_verified";
+            result.Detail = Redact(verdict.Value + diag, pw);
+            return CompletePasswordApply(result, out detail);
+        }
+
+        private bool CompletePasswordApply(
+            RustDeskPasswordApplyResult result, out string detail)
+        {
+            result = result ?? new RustDeskPasswordApplyResult
+            {
+                OutcomeCode = "password_apply_returned_no_result",
+                Detail = "password apply returned no result",
+            };
+            result.Detail = RuntimeDiagnostics.SafeToken(result.Detail ?? "", 300);
+            LastPasswordApplyResult = result;
+            detail = result.Detail;
+            RuntimeDiagnostics.Phase("rustdesk_password_apply_result", result.SafeSummary());
+            return result.Success;
         }
 
         /// <summary>
@@ -1029,7 +1880,8 @@ namespace EightWest.Agent
 
         /// <summary>
         /// True when a remote session appears active: RustDesk spawns a connection-manager
-        /// process (rustdesk.exe --cm) while a peer is connected. Best-effort (WMI).
+        /// process (rustdesk.exe --cm) while a peer is connected. WMI/probe uncertainty
+        /// returns true (conservative defer) so optional work never restarts an unknown session.
         /// </summary>
         public bool HasActiveSession()
         {
@@ -1037,15 +1889,36 @@ namespace EightWest.Agent
             {
                 using (var searcher = new System.Management.ManagementObjectSearcher(
                            "SELECT CommandLine FROM Win32_Process WHERE Name='rustdesk.exe'"))
-                foreach (System.Management.ManagementObject p in searcher.Get())
                 {
-                    var cl = p["CommandLine"] as string;
-                    if (cl != null && cl.Contains("--cm")) return true;
+                    // WMI can wedge behind a damaged provider. Unknown is handled below as
+                    // active, but the optional worker also needs a finite answer so its
+                    // single-flight slot cannot be held forever.
+                    searcher.Options.Timeout = TimeSpan.FromSeconds(5);
+                    foreach (System.Management.ManagementObject p in searcher.Get())
+                    {
+                        var cl = p["CommandLine"] as string;
+                        if (IsActiveOrUnknownSessionCommandLine(cl)) return true;
+                    }
                 }
             }
-            catch { /* can't tell — treat as no session */ }
+            catch (Exception ex)
+            {
+                // Unknown must be treated as active. Restarting during a real session is the
+                // destructive direction; a WMI/access failure may only postpone optional work.
+                RuntimeDiagnostics.Phase("rustdesk_session_probe_unknown",
+                    RuntimeDiagnostics.DescribeException(ex));
+                return true;
+            }
             return false;
         }
+
+        /// <summary>
+        /// A RustDesk process whose command line cannot be read is session-probe uncertainty,
+        /// not proof of inactivity. Public and pure for deterministic safety-gate coverage.
+        /// </summary>
+        public static bool IsActiveOrUnknownSessionCommandLine(string commandLine)
+            => string.IsNullOrWhiteSpace(commandLine)
+                || commandLine.IndexOf("--cm", StringComparison.OrdinalIgnoreCase) >= 0;
 
         /* ---------- controlled upgrade ---------- */
 
@@ -1057,7 +1930,16 @@ namespace EightWest.Agent
         public Func<bool> SessionProbe;
         public Func<string, string, string, bool> DownloadFunc;
 
-        private bool SessionActive() => SessionProbe != null ? SessionProbe() : HasActiveSession();
+        private bool SessionActive()
+        {
+            try { return SessionProbe != null ? SessionProbe() : HasActiveSession(); }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("rustdesk_session_probe_unknown",
+                    RuntimeDiagnostics.DescribeException(ex));
+                return true;
+            }
+        }
 
         /// <summary>
         /// Upgrade RustDesk to a pinned, admin-approved build. Sequence: refuse during an
@@ -1280,16 +2162,44 @@ namespace EightWest.Agent
         /// <summary>Read the RustDesk device ID (parsed from stdout only — stderr diagnostics never contaminate it).</summary>
         public string GetId()
         {
+            var testProbe = DeviceIdProbeForTests;
+            if (testProbe != null)
+            {
+                try { return ParseIdOutput(testProbe()); }
+                catch (Exception ex)
+                {
+                    RuntimeDiagnostics.Phase("rustdesk_id_probe_failed",
+                        RuntimeDiagnostics.DescribeException(ex));
+                    return "";
+                }
+            }
             var exe = ExePath;
             if (exe == null) return "";
             try
             {
                 int exit; bool timedOut; string stderr;
                 var output = RunCapture(exe, "--get-id", 8000, out exit, out timedOut, out stderr);
-                return ParseIdOutput(output);
+                var id = EvaluateIdCommandOutput(output, exit, timedOut);
+                if (id.Length == 0 && (timedOut || exit != 0))
+                    RuntimeDiagnostics.Phase("rustdesk_id_probe_failed",
+                        timedOut ? "outcome=timeout" : "outcome=nonzero_exit exit=" + exit);
+                return id;
             }
-            catch (Exception ex) { Log.Warn("GetId failed: " + ex.Message); return ""; }
+            catch (Exception ex)
+            {
+                Log.Warn("GetId failed: " + RuntimeDiagnostics.DescribeException(ex));
+                return "";
+            }
         }
+
+        /// <summary>
+        /// Fail-closed process receipt for --get-id. RustDesk diagnostics can contain a final
+        /// alphanumeric word that resembles a custom ID, so stdout is never parsed after a
+        /// timeout or nonzero exit. Public and pure for deterministic regression coverage.
+        /// </summary>
+        public static string EvaluateIdCommandOutput(
+            string stdout, int exitCode, bool timedOut)
+            => !timedOut && exitCode == 0 ? ParseIdOutput(stdout) : "";
 
         /// <summary>
         /// Extract the device ID from --get-id stdout (public: exercised by tests). The ID
@@ -1307,10 +2217,27 @@ namespace EightWest.Agent
                 lastNonEmpty = line;
                 if (line.All(char.IsDigit)) lastDigits = line;
             }
-            if (lastDigits != "") return lastDigits;
+            if (lastDigits != "" && lastDigits.Length <= 64) return lastDigits;
             // Custom (renamed) IDs are alphanumeric; anything else is diagnostics, not an ID.
-            return lastNonEmpty.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_')
-                ? lastNonEmpty : "";
+            if (lastNonEmpty.Length == 0 || lastNonEmpty.Length > 64
+                || !lastNonEmpty.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_'))
+                return "";
+            switch (lastNonEmpty.ToLowerInvariant())
+            {
+                case "error":
+                case "failed":
+                case "failure":
+                case "timeout":
+                case "offline":
+                case "unknown":
+                case "none":
+                case "null":
+                case "warning":
+                case "warn":
+                    return "";
+                default:
+                    return lastNonEmpty;
+            }
         }
 
         /* ---------- process helpers ---------- */

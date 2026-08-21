@@ -885,7 +885,7 @@ test('the required test commands are actually present', () => {
     ['SNMP network-alert two-tenant DB test', /php portal\/tests\/snmp_network_alerts_db_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
-    ['all 735 assertions', /ALL 735 ASSERTIONS PASSED/],
+    ['all 794 assertions', /ALL 794 ASSERTIONS PASSED/],
     ['pinned Playwright install', /playwright@1\.62\.0/],
     ['required Playwright browser test', /node portal\/tests\/onboarding_tour_browser_test\.mjs/],
     ['required shared Westy layout browser test', /node portal\/tests\/westy_layout_contract_test\.mjs/],
