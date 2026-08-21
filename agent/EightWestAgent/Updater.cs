@@ -87,7 +87,8 @@ namespace EightWest.Agent
                 // (e) URL guard: https only AND host pinned to the configured portal host (pure guard).
                 if (!UpdateGuards.IsAllowedUpdateUrl(url, cfg.PortalUrl))
                 {
-                    Log.Warn("Updater: rejecting update url (must be https on the pinned portal host): " + url);
+                    Log.Warn("Updater: rejecting update url (must be https on the pinned portal host): endpoint="
+                        + RuntimeDiagnostics.DescribeUrl(url));
                     return;
                 }
 
@@ -112,7 +113,7 @@ namespace EightWest.Agent
             catch (Exception ex)
             {
                 // NEVER throw out of MaybeUpdate — best-effort; polling/RT must keep working.
-                Log.Warn("Updater: " + ex.Message);
+                Log.Warn("Updater: " + RuntimeDiagnostics.DescribeException(ex));
             }
         }
 
@@ -136,7 +137,8 @@ namespace EightWest.Agent
             // request to an attacker host and leak the long-lived agent bearer token. The portal
             // serves the MSI directly, so NO redirect is legitimate: disable auto-redirect and
             // treat any 3xx as a hard error.
-            Log.Info($"Updater: downloading update {target} from {url}");
+            Log.Info($"Updater: downloading update {target} from "
+                + RuntimeDiagnostics.DescribeUrl(url));
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
             req.Timeout = 120000;
@@ -154,7 +156,8 @@ namespace EightWest.Agent
                     int code = (int)resp.StatusCode;
                     if (code >= 300 && code < 400)
                     {
-                        Log.Warn($"Updater: refusing redirect (HTTP {code}) on authenticated download to {resp.Headers["Location"]}; aborting.");
+                        Log.Warn($"Updater: refusing redirect (HTTP {code}) on authenticated download to "
+                            + RuntimeDiagnostics.DescribeUrl(resp.Headers["Location"]) + "; aborting.");
                         return;
                     }
                     contentLength = resp.ContentLength; // -1 when the server omits it
@@ -172,7 +175,7 @@ namespace EightWest.Agent
                 // AllowAutoRedirect=false the 3xx comes back as a normal response (handled above),
                 // so this catch is for real transport/HTTP errors. Treat as a transient failure
                 // (no verify-fail escalation — nothing was downloaded to verify).
-                Log.Warn("Updater: download failed: " + wex.Message);
+                Log.Warn("Updater: download failed: " + RuntimeDiagnostics.DescribeException(wex));
                 try { if (File.Exists(msi)) File.Delete(msi); } catch { }
                 return;
             }
@@ -255,7 +258,8 @@ namespace EightWest.Agent
             }
             catch (Exception ex)
             {
-                Log.Warn("Updater: fallback launch failed: " + ex.Message);
+                Log.Warn("Updater: fallback launch failed: "
+                    + RuntimeDiagnostics.DescribeException(ex));
             }
         }
 
@@ -384,7 +388,9 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex)
                 {
-                    Log.Warn("Updater: could not stage the task XML (" + ex.Message + "); falling back to the flag-built task.");
+                    Log.Warn("Updater: could not stage the task XML ("
+                        + RuntimeDiagnostics.DescribeException(ex)
+                        + "); falling back to the flag-built task.");
                 }
                 finally
                 {
@@ -418,7 +424,8 @@ namespace EightWest.Agent
             }
             catch (Exception ex)
             {
-                Log.Warn("Updater: scheduled-task launch error: " + ex.Message);
+                Log.Warn("Updater: scheduled-task launch error: "
+                    + RuntimeDiagnostics.DescribeException(ex));
                 return false;
             }
         }

@@ -32,6 +32,10 @@ $proj    = Join-Path $root "EightWestAgent\EightWestAgent.csproj"
 $wxs     = Join-Path $root "installer\Product.wxs"
 $binDir  = Join-Path $root "EightWestAgent\bin\$Configuration\net48"
 $distDir = Join-Path $root "dist"
+$validator = Join-Path $root "Test-MilepostMsi.ps1"
+$rustDeskValidator = Join-Path $root "Test-RustDeskInstaller.ps1"
+$httpsDownloader = Join-Path $root "Invoke-MilepostHttpsDownload.ps1"
+. $httpsDownloader
 
 function Need($cmd, $hint) {
   if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
@@ -42,12 +46,20 @@ function Need($cmd, $hint) {
 Write-Host "==> Checking toolchain" -ForegroundColor Cyan
 Need "dotnet" "Install the .NET SDK 8."
 Need "wix"    "Install WiX 5: dotnet tool install --global wix --version 5.0.2"
+$null = Assert-MilepostHttpsDownloadUri -Url $RustDeskUrl
 
 Write-Host "==> Building agent ($Configuration)" -ForegroundColor Cyan
 dotnet build $proj -c $Configuration --nologo
 
 if (-not (Test-Path (Join-Path $binDir "EightWestAgent.exe"))) {
   throw "Build output not found at $binDir\EightWestAgent.exe"
+}
+$agentExe = Join-Path $binDir "EightWestAgent.exe"
+$ver = (((Get-Item $agentExe).VersionInfo.ProductVersion -split '\+')[0]).Trim()
+$msiVer = $ver
+if (($msiVer -split '\.').Count -eq 3) { $msiVer += '.0' }
+if ($msiVer -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+  throw "Agent version '$ver' cannot be stamped into the MSI (need numeric x.y.z[.w])."
 }
 
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
@@ -66,28 +78,35 @@ if ((Test-Path $rdLocal) -and $rdUrlVer -ne "") {
 }
 if (-not (Test-Path $rdLocal)) {
   Write-Host "==> Downloading RustDesk client to bundle (~24 MB)" -ForegroundColor Cyan
-  $ProgressPreference = "SilentlyContinue"
-  Invoke-WebRequest $RustDeskUrl -OutFile $rdLocal
+  $null = Invoke-MilepostHttpsDownload -Url $RustDeskUrl -OutFile $rdLocal
 }
-# HARD hash gate: a corrupted/tampered download must never be baked into the MSI.
-$haveSha = (Get-FileHash $rdLocal -Algorithm SHA256).Hash
-if ($haveSha -ne $RustDeskSha256) {
+# HARD integrity + publisher gate: the exact pinned upstream bytes and the trusted PURSLANE
+# Authenticode signature must both validate. Milepost never re-signs this third-party binary.
+try {
+  $rdValidation = & $rustDeskValidator -Path $rdLocal -ExpectedSha256 $RustDeskSha256
+} catch {
   Remove-Item $rdLocal -Force
-  throw "rustdesk-setup.exe SHA-256 mismatch (got $haveSha, pinned $RustDeskSha256) — file deleted; NOT bundling."
+  throw "rustdesk-setup.exe failed pinned hash/vendor-signature validation; file deleted; NOT bundling. $($_.Exception.Message)"
 }
 Write-Host ("==> Bundling RustDesk {0}: {1} MB  SHA-256 {2} (verified)" -f `
   (Get-Item $rdLocal).VersionInfo.ProductVersion, `
-  [math]::Round((Get-Item $rdLocal).Length/1MB,1), $haveSha) -ForegroundColor Gray
+  [math]::Round((Get-Item $rdLocal).Length/1MB,1), $rdValidation.Sha256) -ForegroundColor Gray
 
 Write-Host "==> Packaging MSI" -ForegroundColor Cyan
 $msi = Join-Path $distDir "EightWestAgent.msi"
 
-# wix build: -b adds bind paths so <File Source="..."> resolves (agent exe + bundled installer).
+# wix build: -arch x64 is load-bearing. ProgramFiles64Folder/component bitness in Product.wxs do NOT
+# change WiX's default package architecture by themselves. -b adds bind paths so <File Source="...">
+# resolves (agent exe + bundled installer).
 # -d BundleRustDesk=1 includes the bundled client (direct builds are always self-contained).
-wix build $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 -b "$binDir" -b "$root\installer" -o $msi
+wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
+  "-d" "AgentVersion=$msiVer" -b "$binDir" -b "$root\installer" -o $msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE) — see the WiX error above." }
 
-Write-Host "==> Built: $msi" -ForegroundColor Green
+& $validator -MsiPath $msi -ExpectedVersion $msiVer
+if ($LASTEXITCODE -ne 0) { throw "MSI architecture/package validation failed." }
+
+Write-Host "==> Built and validated x64: $msi" -ForegroundColor Green
 
 if ($EnrollKey -ne "") {
   $bat = Join-Path $distDir "install.bat"

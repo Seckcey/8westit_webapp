@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CI-only reconstruction of the accidentally published Milepost 1.21.0 x86
+  package. It deliberately shares the production UpgradeCode and legacy
+  component GUIDs so the new production Product.wxs is exercised as a real
+  cross-architecture major upgrade. The bound executable is the inert
+  LegacyServiceFixture test service; this package never contacts a network.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Milepost Agent"
+           Manufacturer="8 West Ventures, LLC"
+           Version="1.21.0.0"
+           UpgradeCode="7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90"
+           Compressed="yes"
+           Scope="perMachine">
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ENROLLKEY"
+              Secure="yes"
+              Hidden="yes"
+              Value="8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000" />
+    <Property Id="PORTAL" Secure="yes" Value="https://127.0.0.1" />
+
+    <!-- In an x86 package this standard directory resolves to Program Files (x86),
+         matching the 1.21.0 field artifact even though the authored identifier says 64. -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="CompanyDir" Name="8 West IT">
+        <Directory Id="INSTALLFOLDER" Name="Agent" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Agent">
+      <ComponentGroupRef Id="LegacyAgentComponents" />
+    </Feature>
+
+    <ComponentGroup Id="LegacyAgentComponents" Directory="INSTALLFOLDER">
+      <!-- The field MSI was an Intel package whose components still carried
+           msidbComponentAttributes64bit (256). Preserve that contradictory
+           combination here; package architecture still selects the x86
+           Program Files path, while these components use the 64-bit view. -->
+      <Component Id="cmpAgentExe"
+                 Guid="E24C92CF-0B60-5AC7-B2C2-C8EFC54F8F50"
+                 Bitness="always64">
+        <File Id="EightWestAgentExe" Source="EightWestAgent.exe" KeyPath="yes" />
+        <ServiceInstall Id="svcInstall"
+                        Name="EightWestAgent"
+                        DisplayName="Milepost Agent"
+                        Description="Milepost x86 upgrade-test fixture."
+                        Type="ownProcess"
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal"
+                        Vital="yes" />
+        <ServiceControl Id="svcControl"
+                        Name="EightWestAgent"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+
+      <Component Id="cmpSharpSnmpLib"
+                 Guid="4F237F8F-02EF-5574-B783-EB46B18F32BC"
+                 Bitness="always64">
+        <File Id="SharpSnmpLibDll" Source="SharpSnmpLib.dll" KeyPath="yes" />
+      </Component>
+
+      <Component Id="cmpRegConfig"
+                 Guid="75D20A96-C418-5B2D-842B-22A1552E2CE3"
+                 Bitness="always64">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\8WestIT\Agent">
+          <RegistryValue Type="string" Name="PortalUrl" Value="[PORTAL]" KeyPath="yes" />
+          <RegistryValue Type="string" Name="EnrollKey" Value="[ENROLLKEY]" />
+        </RegistryKey>
+      </Component>
+
+      <Component Id="cmpRustDeskSetup"
+                 Guid="BBB30087-9B4E-5441-B5B6-9A1876365279"
+                 Bitness="always64">
+        <File Id="RustDeskSetup" Source="rustdesk-setup.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

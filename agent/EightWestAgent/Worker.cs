@@ -10,6 +10,21 @@ using System.Threading;
 namespace EightWest.Agent
 {
     /// <summary>
+    /// Instance-scoped assertion-harness seams for the 1.21.1 startup boundary. Production never
+    /// sets this object. Tests must install it explicitly on a Worker and reset it in finally.
+    /// The real Worker scheduling, background containment, state/backoff, and phase logging remain
+    /// in the exercised path; only external heartbeat/RustDesk operations are substituted.
+    /// </summary>
+    public sealed class WorkerRuntimeTestHooks
+    {
+        public Func<int> Heartbeat { get; set; }
+        public Action StartRealtime { get; set; }
+        public Action QueueSecurityPreflight { get; set; }
+        public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
+        public Action RustDeskProvisioningFinished { get; set; }
+    }
+
+    /// <summary>
     /// The agent's main loop: enroll once, then heartbeat / run jobs / report inventory
     /// until the service stops.
     /// </summary>
@@ -32,7 +47,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.21.0";
+            return "1.21.1";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -41,7 +56,9 @@ namespace EightWest.Agent
         private Config _cfg;
         private AgentState _state;
         private ApiClient _api;
+        private readonly object _rustManagerGate = new object();
         private RustDeskManager _rust;
+        private long _rustManagerGeneration;
 
         private int _heartbeatSecs = 60;
         private DateTime _lastInventory = DateTime.MinValue;
@@ -85,17 +102,26 @@ namespace EightWest.Agent
         // background cycle and is stopped within one heartbeat when the directive disappears.
         private bool _snmpCollectorEnabled = false;
         private bool _rustConfigured = false;
-        private DateTime _lastRustAttempt = DateTime.MinValue;
         // Guards the background RustDesk setup thread (install + verified provisioning can
         // take minutes; it must never stall the heartbeat loop or run twice concurrently).
-        private volatile bool _rustSetupBusy = false;
+        private bool _rustSetupBusy = false;
         // True while a rustdesk_update job is replacing the install. While set, heartbeats
         // must NOT spawn rustdesk.exe (--get-id) or touch the exe's metadata — a running
         // rustdesk process during --silent-install is the documented no-op-upgrade failure.
         // Cached last-known values are reported instead.
         private volatile bool _rustUpdateBusy = false;
-        private volatile string _lastRustDeskId = "";
-        private volatile string _lastRustDeskVersion = "";
+        private volatile string _lastRustDeskId = "";       // optional-worker cache only
+        private volatile string _lastRustDeskVersion = "";  // optional-worker cache only
+        private RustDeskRuntimeSnapshot _rustSnapshot = RustDeskRuntimeSnapshot.Unavailable();
+
+        // Startup gates: no realtime or optional security/RustDesk work runs until a core
+        // heartbeat has completed successfully.
+        private bool _firstHeartbeatAttempted;
+        private bool _firstHeartbeatFailureLogged;
+        private bool _coreHealthy;
+        private volatile bool _securityPreflightQueued;
+        private volatile bool _legacyConfigCleanupQueued;
+        private WorkerRuntimeTestHooks _runtimeTestHooks;
 
         // --- Governed host isolation (Phase 6.1c i2) ---
         // D4 re-resolve + external-removal watch cadence while isolated (the dead-man itself is
@@ -127,58 +153,186 @@ namespace EightWest.Agent
 
         public void Start()
         {
-            _thread = new Thread(Run) { IsBackground = true, Name = "EightWestAgentWorker" };
-            _thread.Start();
+            _thread = BackgroundWork.Start("EightWestAgentWorker", Run);
         }
 
         public void Stop()
         {
-            _stop.Set();
+            try { _stop.Set(); }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("worker_stop_signal_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+            }
             try { SnmpCollector.Stop(); } catch { }
             try { _rt?.Stop(); } catch { }
-            _thread?.Join(TimeSpan.FromSeconds(10));
+            try { _thread?.Join(TimeSpan.FromSeconds(10)); }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("worker_stop_join_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+            }
+        }
+
+        /// <summary>Assertion-harness only. Hooks are instance-scoped and inert until installed.</summary>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        public void SetRuntimeTestHooksForTests(WorkerRuntimeTestHooks hooks)
+        {
+            if (hooks == null) throw new ArgumentNullException(nameof(hooks));
+            _runtimeTestHooks = hooks;
+        }
+
+        /// <summary>Assertion-harness only. Always call from a test finally block.</summary>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        public void ResetRuntimeTestHooksForTests() => _runtimeTestHooks = null;
+
+        /// <summary>
+        /// Assertion-harness entry point for one real core/optional scheduling pass. It invokes
+        /// the same first-heartbeat and RustDesk queue helpers used by MainLoop, without waiting
+        /// for the service cadence or running unrelated inventory/patch work.
+        /// </summary>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        public void RunCoreAndRustDeskCycleForTests()
+        {
+            if (_runtimeTestHooks == null)
+                throw new InvalidOperationException("Runtime test hooks are not installed.");
+            RunCoreHeartbeatPhase();
+            QueueRustDeskProvisioningIfDue();
         }
 
         private void Run()
         {
-            try
+            RuntimeDiagnostics.Phase("worker_started");
+            while (!_stop.WaitOne(0))
             {
-                _cfg = Config.Load();
-                _state = AgentState.Load();
-                EnsureRustDeskManager();
-                PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
-                WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
-                LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
-                SnmpCollector.Init(_cfg.PortalUrl, () => _state.AuthToken); // lease-fenced SNMP cycles
-                LanDeployer.Init(_cfg.PortalUrl, () => _state.AuthToken);    // lan_deploy: msi_url host pin (token deliberately unused)
-                Log.Info($"Agent {Version} starting. Portal={_cfg.PortalUrl}");
-
-                // Startup self-heal: if a prior update swapped the on-disk binary but the
-                // service was never cycled (the SCM restart missed), the running image can be
-                // OLDER than the file on disk. Detect that and self-restart once so SCM loads
-                // the new binary. Cheap, best-effort, and clears its marker on the healthy path.
-                SelfHeal.CheckStaleBinary(_state);
-
-                if (string.IsNullOrEmpty(_cfg.PortalUrl))
+                try
                 {
-                    Log.Error("No portal URL configured. Set HKLM\\SOFTWARE\\8WestIT\\Agent\\PortalUrl.");
+                    // The Intel 1.21.0 MSI's always-64 components kept installer-owned config
+                    // in Registry64. Reconcile any defensive legacy/admin Registry32 values
+                    // into that canonical view before Config.Load; values are never logged.
+                    var migration = LegacyRegistryMigration.TryMigrate();
+                    RuntimeDiagnostics.Phase("registry_view_migration_checked", migration.SafeSummary());
+                    // A supported config.json may have lived beside the accidental x86 install.
+                    // Canonicalize its allowlisted values before loading configuration, but leave
+                    // the source in place until the new x64 MSI has committed so rollback is lossless.
+                    var fileMigration = LegacyConfigFileMigration.TryMigrate();
+                    RuntimeDiagnostics.Phase("legacy_config_migration_checked", fileMigration.SafeSummary());
+                    _cfg = Config.Load();
+                    RuntimeDiagnostics.Phase("config_loaded",
+                        "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
+                    QueueLegacyUpgradeCleanup(migration, fileMigration);
+                    _state = AgentState.Load();
+                    RuntimeDiagnostics.Phase("state_loaded",
+                        "enrolled=" + (_state.IsEnrolled ? "true" : "false"));
+                    EnsureRustDeskManager();
+                    PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
+                    WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
+                    LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
+                    SnmpCollector.Init(_cfg.PortalUrl, () => _state.AuthToken); // lease-fenced SNMP cycles
+                    LanDeployer.Init(_cfg.PortalUrl, () => _state.AuthToken);    // lan_deploy: msi_url host pin (token deliberately unused)
+                    Log.Info($"Agent {Version} starting.");
+
+                    // Startup self-heal: if a prior update swapped the on-disk binary but the
+                    // service was never cycled (the SCM restart missed), the running image can be
+                    // OLDER than the file on disk. Detect that and self-restart once so SCM loads
+                    // the new binary. Cheap, best-effort, and clears its marker on the healthy path.
+                    RuntimeDiagnostics.Phase("self_heal_check_started");
+                    SelfHeal.CheckStaleBinary(_state);
+
+                    if (string.IsNullOrEmpty(_cfg.PortalUrl))
+                    {
+                        Log.Error("No portal URL configured. Set HKLM\\SOFTWARE\\8WestIT\\Agent\\PortalUrl.");
+                        if (_stop.WaitOne(TimeSpan.FromMinutes(2))) return;
+                        ClearRustDeskManager(); // rebuild from any config that appears before the retry
+                        continue;
+                    }
+
+                    _api = new ApiClient(_cfg.PortalUrl, _state.IsEnrolled ? _state.AuthToken : null);
+                    RuntimeDiagnostics.Phase("api_initialized");
+
+                    if (!_state.IsEnrolled)
+                    {
+                        if (!Enroll()) { ScheduleRetry(); return; }
+                    }
+
+                    // MainLoop performs the first heartbeat before it starts realtime or queues
+                    // either AV preflight or RustDesk optional work.
+                    MainLoop();
                     return;
                 }
-
-                _api = new ApiClient(_cfg.PortalUrl, _state.IsEnrolled ? _state.AuthToken : null);
-
-                if (!_state.IsEnrolled)
+                catch (Exception ex)
                 {
-                    if (!Enroll()) { ScheduleRetry(); return; }
+                    RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
+                    try { _rt?.Stop(); } catch { }
+                    _rt = null;
+                    if (_stop.WaitOne(TimeSpan.FromSeconds(30))) return;
+                    RuntimeDiagnostics.Phase("worker_supervisor_retrying");
                 }
+            }
+        }
 
-                StartRealtime();
-                MainLoop();
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Fatal worker error: " + ex);
-            }
+        private void QueueLegacyUpgradeCleanup(
+            LegacyRegistryMigration.Result initialRegistry,
+            LegacyConfigFileMigration.Result initialFile)
+        {
+            var registryCleanupNeeded = initialRegistry != null && initialRegistry.LegacyKeyFound;
+            var fileCleanupNeeded = initialFile != null && initialFile.LegacyFileFound
+                && (initialFile.ReadyForCleanup
+                    || LegacyConfigFileMigration.ShouldRetryCleanup(initialFile));
+            if ((!registryCleanupNeeded && !fileCleanupNeeded) || _legacyConfigCleanupQueued) return;
+            _legacyConfigCleanupQueued = true;
+            BackgroundWork.Start("LegacyUpgradeCleanup", () =>
+                {
+                    // The SCM starts the service before InstallFinalize. The MSI's commit custom
+                    // action writes a durable marker only after successful transaction commit;
+                    // until that marker and canonical ARP state both exist, cleanup is read-only.
+                    for (var attempt = 0; ; attempt++)
+                    {
+                        var delay = attempt < 10 ? TimeSpan.FromSeconds(30) : TimeSpan.FromHours(1);
+                        if (_stop.WaitOne(delay)) return;
+
+                        LegacyRegistryMigration.Result registryResult = null;
+                        LegacyConfigFileMigration.Result fileResult = null;
+                        if (registryCleanupNeeded)
+                        {
+                            registryResult = LegacyRegistryMigration
+                                .TryFinalizeAfterCommittedUpgrade(Version, _stop);
+                            RuntimeDiagnostics.Phase("registry_view_cleanup_checked",
+                                registryResult.SafeSummary());
+                        }
+                        if (fileCleanupNeeded)
+                        {
+                            fileResult = LegacyConfigFileMigration
+                                .TryFinalizeAfterCommittedUpgrade(Version, _stop);
+                            RuntimeDiagnostics.Phase("legacy_config_cleanup_checked",
+                                fileResult.SafeSummary());
+                        }
+
+                        var registryDone = !registryCleanupNeeded
+                            || (registryResult.OperationSucceeded
+                                && (!registryResult.LegacyKeyFound
+                                    || registryResult.KnownLegacyValuesRemaining == 0));
+                        var fileDone = !fileCleanupNeeded
+                            || (fileResult.LegacyFileRemoved
+                                && fileResult.LegacyDirectoryRemoved);
+                        if (registryDone && fileDone) return;
+
+                        var retry = (!registryDone
+                                && LegacyRegistryMigration.ShouldRetryCleanup(registryResult))
+                            || (!fileDone
+                                && LegacyConfigFileMigration.ShouldRetryCleanup(fileResult));
+                        if (!retry)
+                        {
+                            RuntimeDiagnostics.Phase("legacy_upgrade_cleanup_retained",
+                                "outcome=non_transient_or_unrecognized_source");
+                            return;
+                        }
+                    }
+                },
+                onFinally: () =>
+                {
+                    _legacyConfigCleanupQueued = false;
+                });
         }
 
         /// <summary>If enrollment fails (e.g. portal down at boot), keep retrying every 2 min.</summary>
@@ -186,7 +340,7 @@ namespace EightWest.Agent
         {
             while (!_stop.WaitOne(TimeSpan.FromMinutes(2)))
             {
-                if (Enroll()) { StartRealtime(); MainLoop(); return; }
+                if (Enroll()) { MainLoop(); return; }
             }
         }
 
@@ -198,6 +352,13 @@ namespace EightWest.Agent
         /// </summary>
         private void StartRealtime()
         {
+            var testStart = _runtimeTestHooks?.StartRealtime;
+            if (testStart != null)
+            {
+                testStart();
+                RuntimeDiagnostics.Phase("realtime_queued");
+                return;
+            }
             if (_rt != null) return;                       // start once
             if (!_cfg.RealtimeEnabledFlag)
             {
@@ -226,13 +387,49 @@ namespace EightWest.Agent
                     _metrics,
                     _state,
                     _api,
-                    () => SafeRustDeskId());
+                    () => CachedRustDeskId());
                 _rt.Start();
+                RuntimeDiagnostics.Phase("realtime_queued");
             }
             catch (Exception ex)
             {
-                Log.Warn("Realtime start failed (polling continues): " + ex.Message);
+                Log.Warn("Realtime start failed (polling continues): " + RuntimeDiagnostics.DescribeException(ex));
                 _rt = null;
+            }
+        }
+
+        private void MarkFirstHeartbeatFailure(Exception ex)
+        {
+            if (_coreHealthy || _firstHeartbeatFailureLogged) return;
+            _firstHeartbeatFailureLogged = true;
+            RuntimeDiagnostics.Phase("first_heartbeat_failed", RuntimeDiagnostics.DescribeException(ex));
+        }
+
+        private void QueueSecurityPreflight()
+        {
+            var testQueue = _runtimeTestHooks?.QueueSecurityPreflight;
+            if (testQueue != null)
+            {
+                testQueue();
+                RuntimeDiagnostics.Phase("security_preflight_queued");
+                return;
+            }
+            if (_securityPreflightQueued) return;
+            _securityPreflightQueued = true;
+            RuntimeDiagnostics.Phase("security_preflight_queued");
+            try
+            {
+                BackgroundWork.Start("SecurityProductPreflight", () =>
+                {
+                    var result = SecurityProductPreflight.Detect();
+                    RuntimeDiagnostics.Phase("security_preflight_completed",
+                        SecurityProductPreflight.Describe(result));
+                });
+            }
+            catch (Exception ex)
+            {
+                RuntimeDiagnostics.Phase("security_preflight_queue_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
             }
         }
 
@@ -260,11 +457,17 @@ namespace EightWest.Agent
             if (string.IsNullOrEmpty(url)) return "";
             Uri u;
             try { u = new Uri(url); }
-            catch { Log.Warn("Realtime: ignoring malformed URL: " + url); return ""; }
+            catch
+            {
+                Log.Warn("Realtime: ignoring malformed URL: endpoint="
+                    + RuntimeDiagnostics.DescribeUrl(url));
+                return "";
+            }
 
             if (!string.Equals(u.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
             {
-                Log.Warn("Realtime: ignoring non-wss URL (token must stay encrypted): " + url);
+                Log.Warn("Realtime: ignoring non-wss URL (token must stay encrypted): endpoint="
+                    + RuntimeDiagnostics.DescribeUrl(url));
                 return "";
             }
             if (requireSameDomain)
@@ -304,6 +507,7 @@ namespace EightWest.Agent
         {
             try
             {
+                RuntimeDiagnostics.Phase("enrollment_attempted");
                 if (string.IsNullOrEmpty(_state.AgentUid))
                     _state.AgentUid = Guid.NewGuid().ToString();
 
@@ -317,7 +521,12 @@ namespace EightWest.Agent
                     ["agent_version"] = Version,
                 };
                 var resp = _api.Post("/api/enroll.php", body, auth: false);
-                if (!IsOk(resp)) { Log.Error("Enroll rejected: " + Str(resp, "error")); return false; }
+                if (!IsOk(resp))
+                {
+                    RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
+                    Log.Error("Enroll rejected by the portal.");
+                    return false;
+                }
 
                 _state.AuthToken = Str(resp, "token");
                 _state.Save();
@@ -342,11 +551,13 @@ namespace EightWest.Agent
                 ApplyRustDeskDirective(resp);
 
                 Log.Info("Enrolled successfully. uid=" + _state.AgentUid);
+                RuntimeDiagnostics.Phase("enrollment_succeeded");
                 return true;
             }
             catch (Exception ex)
             {
-                Log.Error("Enroll error: " + ex.Message);
+                RuntimeDiagnostics.Phase("enrollment_failed", RuntimeDiagnostics.DescribeException(ex));
+                Log.Error("Enroll error: " + RuntimeDiagnostics.DescribeException(ex));
                 return false;
             }
         }
@@ -365,7 +576,7 @@ namespace EightWest.Agent
                 bool portalContact = false;
                 try
                 {
-                    var pending = Heartbeat();
+                    var pending = RunCoreHeartbeatPhase();
                     portalContact = true;
                     if (pending > 0) DrainJobs();
 
@@ -377,7 +588,7 @@ namespace EightWest.Agent
 
                     // The portal may begin advertising the WS URL after enrollment
                     // (migration step 4). If so, start RT now without re-enrolling.
-                    if (_rt == null) StartRealtime();
+                    if (_coreHealthy && _rt == null) StartRealtime();
 
                     // Guarded self-update: if the portal advertised an "update" directive
                     // (enroll or this heartbeat), hand it to the Updater once. It enforces
@@ -420,16 +631,13 @@ namespace EightWest.Agent
                     // on the collector background thread and remains independently lease-fenced.
                     if (_snmpCollectorEnabled) SnmpCollector.MaybeStart();
 
-                    // Install + configure RustDesk in the background, retrying every 10 min
-                    // until it's ready (first run downloads + silently installs it).
-                    if (!_rustConfigured && (DateTime.UtcNow - _lastRustAttempt).TotalMinutes >= 10)
-                    {
-                        _lastRustAttempt = DateTime.UtcNow;
-                        TrySetupRustDesk();
-                    }
+                    // Install + configure RustDesk in the background with persisted bounded
+                    // backoff until it is ready (first run validates + silently installs it).
+                    QueueRustDeskProvisioningIfDue();
                 }
                 catch (ApiException aex) when (aex.StatusCode == 401)
                 {
+                    MarkFirstHeartbeatFailure(aex);
                     Log.Warn("Token rejected (401). Re-enrolling.");
                     _state.AuthToken = "";
                     if (!Enroll()) ScheduleRetry();
@@ -437,7 +645,8 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex)
                 {
-                    Log.Warn("Loop iteration error: " + ex.Message);
+                    MarkFirstHeartbeatFailure(ex);
+                    Log.Warn("Loop iteration error: " + RuntimeDiagnostics.DescribeException(ex));
                 }
 
                 // 6.1c isolation maintenance runs OUTSIDE the heartbeat try/catch on purpose:
@@ -448,6 +657,32 @@ namespace EightWest.Agent
                 catch (Exception mex) { Log.Warn("Isolation maintenance error: " + mex.Message); }
             }
             Log.Info("Worker stopped.");
+        }
+
+        private int RunCoreHeartbeatPhase()
+        {
+            if (!_firstHeartbeatAttempted)
+            {
+                _firstHeartbeatAttempted = true;
+                RuntimeDiagnostics.Phase("first_heartbeat_attempted");
+            }
+
+            var heartbeat = _runtimeTestHooks?.Heartbeat;
+            var pending = heartbeat != null ? heartbeat() : Heartbeat();
+            if (!_coreHealthy)
+            {
+                _coreHealthy = true;
+                RuntimeDiagnostics.Phase("first_heartbeat_succeeded");
+                StartRealtime();
+                QueueSecurityPreflight();
+            }
+            return pending;
+        }
+
+        private void QueueRustDeskProvisioningIfDue()
+        {
+            if (_coreHealthy && _state.ShouldAttemptRustDeskProvision(DateTime.UtcNow))
+                TrySetupRustDesk();
         }
 
         private int Heartbeat()
@@ -543,12 +778,53 @@ namespace EightWest.Agent
         /// <summary>Create the manager from durable state, including after an ordinary restart.</summary>
         private void EnsureRustDeskManager()
         {
-            if (_rust != null) return;
-            _rust = new RustDeskManager(
+            lock (_rustManagerGate)
+            {
+                if (_rust != null) return;
+                _rust = NewRustDeskManager();
+                unchecked { _rustManagerGeneration++; }
+                _rustConfigured = false;
+            }
+        }
+
+        private RustDeskManager NewRustDeskManager()
+            => new RustDeskManager(
                 _state?.RustDeskRelayHost ?? "",
                 _state?.RustDeskRelayKey ?? "",
                 _cfg?.RustDeskUrl ?? "",
                 _cfg?.RustDeskSha256 ?? "");
+
+        private void ReplaceRustDeskManager(RustDeskManager manager)
+        {
+            lock (_rustManagerGate)
+            {
+                _rust = manager;
+                unchecked { _rustManagerGeneration++; }
+                _rustConfigured = false;
+            }
+        }
+
+        private void ClearRustDeskManager()
+            => ReplaceRustDeskManager(null);
+
+        private RustDeskManager SnapshotRustDeskManager(out long generation)
+        {
+            lock (_rustManagerGate)
+            {
+                generation = _rustManagerGeneration;
+                return _rust;
+            }
+        }
+
+        public static bool CanCommitRustDeskManagerGeneration(long activeGeneration,
+            long completedGeneration, bool sameInstance)
+            => sameInstance && activeGeneration == completedGeneration;
+
+        private bool IsCurrentRustDeskManager(RustDeskManager manager, long generation)
+        {
+            lock (_rustManagerGate)
+                return CanCommitRustDeskManagerGeneration(_rustManagerGeneration, generation,
+                    ReferenceEquals(_rust, manager));
         }
 
         /// <summary>
@@ -566,9 +842,12 @@ namespace EightWest.Agent
             var relayKey = Convert.ToString(rd.GetValueOrDefaultSafe("relay_key"));
             var priorHost = _state.RustDeskRelayHost;
             var priorKey = _state.RustDeskRelayKey;
+            var priorFailureCount = _state.RustDeskProvisionFailureCount;
+            var priorNextAttempt = _state.RustDeskProvisionNextAttemptAtUtc;
             var changed = _state.UpdateRustDeskRelay(relayHost, relayKey);
             if (changed)
             {
+                _state.ResetRustDeskProvisionBackoff();
                 try { _state.Save(); }
                 catch (Exception ex)
                 {
@@ -576,23 +855,19 @@ namespace EightWest.Agent
                     // as changed and retries the durable write. Never claim/configure a value that
                     // would disappear on the next service restart.
                     _state.UpdateRustDeskRelay(priorHost, priorKey);
-                    Log.Warn("RustDesk relay settings could not be persisted (will retry): " + ex.Message);
+                    _state.RustDeskProvisionFailureCount = priorFailureCount;
+                    _state.RustDeskProvisionNextAttemptAtUtc = priorNextAttempt;
+                    Log.Warn("RustDesk relay settings could not be persisted (will retry): "
+                        + RuntimeDiagnostics.DescribeException(ex));
                     return;
                 }
             }
 
-            if (_rust == null || changed)
-            {
-                _rust = new RustDeskManager(
-                    _state.RustDeskRelayHost,
-                    _state.RustDeskRelayKey,
-                    _cfg.RustDeskUrl,
-                    _cfg.RustDeskSha256);
-            }
+            var currentManager = SnapshotRustDeskManager(out _);
+            if (currentManager == null || changed)
+                ReplaceRustDeskManager(NewRustDeskManager());
             if (changed)
             {
-                _rustConfigured = false;
-                _lastRustAttempt = DateTime.MinValue;
                 Log.Info("RustDesk relay settings refreshed from the portal.");
             }
         }
@@ -648,9 +923,9 @@ namespace EightWest.Agent
                 ["last_user"] = LoggedInUser(),
                 ["local_ip"] = LocalIp(),
                 ["agent_version"] = Version,
-                ["rustdesk_id"] = SafeRustDeskId(),
+                ["rustdesk_id"] = CachedRustDeskId(),
                 ["rustdesk_pass"] = _state.ReportablePassword(),
-                ["rustdesk_version"] = SafeRustDeskVersion(),
+                ["rustdesk_version"] = CachedRustDeskVersion(),
                 ["rustdesk_status"] = BuildRustDeskStatus(),
                 // Phase 6 R3: capability advertisement (compile-time set above; old portals ignore it).
                 ["capabilities"] = AdvertisedCapabilities,
@@ -666,26 +941,32 @@ namespace EightWest.Agent
             return body;
         }
 
-        /// <summary>
-        /// Device ID for reporting: cached while an update is replacing the install (spawning
-        /// rustdesk.exe mid-install makes the silent upgrade a no-op), live otherwise.
-        /// </summary>
-        private string SafeRustDeskId()
-        {
-            if (_rustUpdateBusy) return _lastRustDeskId;
-            if (_rust == null || !_rust.IsInstalled) return "";
-            var v = _rust.GetId();
-            if (v != "") _lastRustDeskId = v;
-            return v;
-        }
+        // Core heartbeat/realtime consumers NEVER make a live RustDesk process/service/file
+        // call. Optional background work atomically replaces the immutable-by-convention cache.
+        private string CachedRustDeskId()
+            => Volatile.Read(ref _rustSnapshot)?.DeviceId ?? "";
 
-        private string SafeRustDeskVersion()
+        private string CachedRustDeskVersion()
+            => Volatile.Read(ref _rustSnapshot)?.Version ?? "";
+
+        private void RefreshRustDeskSnapshot(RustDeskManager rust, long generation)
         {
-            if (_rustUpdateBusy) return _lastRustDeskVersion;
-            if (_rust == null) return "";
-            var v = _rust.InstalledVersion();
-            if (v != "") _lastRustDeskVersion = v;
-            return v;
+            var snapshot = RustDeskRuntimeSnapshot.Capture(rust);
+            lock (_rustManagerGate)
+            {
+                if (!CanCommitRustDeskManagerGeneration(_rustManagerGeneration, generation,
+                        ReferenceEquals(_rust, rust)))
+                {
+                    RuntimeDiagnostics.Phase("rustdesk_snapshot_stale_ignored");
+                    return;
+                }
+                Volatile.Write(ref _rustSnapshot, snapshot);
+                if (!string.IsNullOrEmpty(snapshot.DeviceId)) _lastRustDeskId = snapshot.DeviceId;
+                if (!string.IsNullOrEmpty(snapshot.Version)) _lastRustDeskVersion = snapshot.Version;
+            }
+            RuntimeDiagnostics.Phase("rustdesk_snapshot_refreshed",
+                "installed=" + (snapshot.Installed ? "true" : "false")
+                + " service=" + RuntimeDiagnostics.SafeToken(snapshot.ServiceState, 80));
         }
 
         /// <summary>RustDesk inventory/diagnostics blob (sanitized — never contains the password).</summary>
@@ -708,20 +989,20 @@ namespace EightWest.Agent
                     ["config_warnings"] = new List<string>(),
                 };
             }
-            string exePath = "";
-            try { exePath = RustDeskManager.ExePath ?? ""; } catch { }
+            var snapshot = Volatile.Read(ref _rustSnapshot) ?? RustDeskRuntimeSnapshot.Unavailable();
             return new Dictionary<string, object>
             {
-                ["installed"] = _rust.IsInstalled,
-                ["exe_path"] = exePath,
-                ["service"] = _rust.ServiceState(),
+                ["installed"] = snapshot.Installed,
+                ["exe_path"] = snapshot.ExePath ?? "",
+                ["service"] = snapshot.ServiceState ?? "not-probed",
                 ["provision_status"] = _state.RustDeskProvisionStatus ?? "",
                 ["provision_detail"] = _state.RustDeskProvisionDetail ?? "",
                 ["provision_at"] = _state.RustDeskProvisionAtUtc ?? "",
                 ["update_status"] = _state.RustDeskUpdateStatus ?? "",
                 ["update_detail"] = _state.RustDeskUpdateDetail ?? "",
                 ["update_at"] = _state.RustDeskUpdateAtUtc ?? "",
-                ["config_warnings"] = _rust.ConfigWarnings(),
+                ["config_warnings"] = snapshot.ConfigWarnings == null
+                    ? new List<string>() : new List<string>(snapshot.ConfigWarnings),
             };
         }
 
@@ -742,7 +1023,11 @@ namespace EightWest.Agent
                     SaveStateQuiet();
                 }
             }
-            catch (Exception ex) { Log.Warn("Post-repair check-in failed (next cycle will deliver): " + ex.Message); }
+            catch (Exception ex)
+            {
+                Log.Warn("Post-repair check-in failed (next cycle will deliver): "
+                    + RuntimeDiagnostics.DescribeException(ex));
+            }
         }
 
         private void DrainJobs()
@@ -798,7 +1083,7 @@ namespace EightWest.Agent
                     if (type == "patch_install" || type == "patch_rollback")
                     {
                         int jobId = id; string kb = payload; string ptype = type;
-                        new Thread(() =>
+                        BackgroundWork.Start("PatchOp", () =>
                         {
                             JobResult pr;
                             JobRunner.ExecGate.Wait();
@@ -806,8 +1091,7 @@ namespace EightWest.Agent
                             catch (Exception ex) { pr = new JobResult { Success = false, ExitCode = -1, Output = ptype + " error: " + ex.Message }; }
                             finally { JobRunner.ExecGate.Release(); }
                             CompletePolledJob(jobId, pr, ptype);
-                        })
-                        { IsBackground = true, Name = "PatchOp" }.Start();
+                        });
                         Log.Info($"{type} job {id} started (background thread).");
                     }
                     else // patch_scan — quick, run inline
@@ -832,7 +1116,7 @@ namespace EightWest.Agent
                     if (type == "winget_install")
                     {
                         int jobId = id; string ids = payload;
-                        new Thread(() =>
+                        BackgroundWork.Start("WingetInstall", () =>
                         {
                             JobResult wr;
                             JobRunner.ExecGate.Wait();
@@ -840,8 +1124,7 @@ namespace EightWest.Agent
                             catch (Exception ex) { wr = new JobResult { Success = false, ExitCode = -1, Output = "winget install error: " + ex.Message }; }
                             finally { JobRunner.ExecGate.Release(); }
                             CompletePolledJob(jobId, wr, "winget_install");
-                        })
-                        { IsBackground = true, Name = "WingetInstall" }.Start();
+                        });
                         Log.Info($"winget_install job {id} started (background thread).");
                     }
                     else // winget_scan — run inline
@@ -868,7 +1151,7 @@ namespace EightWest.Agent
                     _state.LanLastScanAtUtc = DateTime.UtcNow.ToString("o");
                     SaveStateQuiet();
                     int jobId = id;
-                    new Thread(() =>
+                    BackgroundWork.Start("LanScanJob", () =>
                     {
                         JobResult lr;
                         JobRunner.ExecGate.Wait();
@@ -880,9 +1163,12 @@ namespace EightWest.Agent
                             new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
                             { ["job_id"] = jobId, ["status"] = lr.Success ? "done" : "error", ["exit_code"] = lr.ExitCode, ["output"] = lr.Output });
                         }
-                        catch (Exception ex) { Log.Warn("lan_scan result report failed: " + ex.Message); }
-                    })
-                    { IsBackground = true, Name = "LanScanJob" }.Start();
+                        catch (Exception ex)
+                        {
+                            Log.Warn("lan_scan result report failed: "
+                                + RuntimeDiagnostics.DescribeException(ex));
+                        }
+                    });
                     Log.Info($"lan_scan job {id} started (background thread).");
                     continue;
                 }
@@ -897,7 +1183,7 @@ namespace EightWest.Agent
                 {
                     if (id != 0) _state.MarkJobSeen(id);
                     int jobId = id; string dpayload = payload;
-                    new Thread(() =>
+                    BackgroundWork.Start("LanDeployJob", () =>
                     {
                         JobResult dr;
                         JobRunner.ExecGate.Wait();
@@ -909,9 +1195,12 @@ namespace EightWest.Agent
                             new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
                             { ["job_id"] = jobId, ["status"] = dr.Success ? "done" : "error", ["exit_code"] = dr.ExitCode, ["output"] = dr.Output });
                         }
-                        catch (Exception ex) { Log.Warn("lan_deploy result report failed: " + ex.Message); }
-                    })
-                    { IsBackground = true, Name = "LanDeployJob" }.Start();
+                        catch (Exception ex)
+                        {
+                            Log.Warn("lan_deploy result report failed: "
+                                + RuntimeDiagnostics.DescribeException(ex));
+                        }
+                    });
                     Log.Info($"lan_deploy job {id} started (background thread).");
                     continue;
                 }
@@ -923,7 +1212,7 @@ namespace EightWest.Agent
                 {
                     if (id != 0) _state.MarkJobSeen(id);
                     int jobId = id; string rpayload = payload; string rtype = type;
-                    new Thread(() =>
+                    BackgroundWork.Start("RustDeskOp", () =>
                     {
                         JobResult rr;
                         JobRunner.ExecGate.Wait();
@@ -941,9 +1230,12 @@ namespace EightWest.Agent
                             new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
                             { ["job_id"] = jobId, ["status"] = rr.Success ? "done" : "error", ["exit_code"] = rr.ExitCode, ["output"] = rr.Output });
                         }
-                        catch (Exception ex) { Log.Warn(rtype + " result report failed: " + ex.Message); }
-                    })
-                    { IsBackground = true, Name = "RustDeskOp" }.Start();
+                        catch (Exception ex)
+                        {
+                            Log.Warn(rtype + " result report failed: "
+                                + RuntimeDiagnostics.DescribeException(ex));
+                        }
+                    });
                     Log.Info($"{type} job {id} started (background thread).");
                     continue;
                 }
@@ -960,7 +1252,7 @@ namespace EightWest.Agent
                 {
                     if (id != 0) _state.MarkJobSeen(id);
                     int jobId = id; string ipayload = payload; string itype = type;
-                    new Thread(() =>
+                    BackgroundWork.Start("IsolationOp", () =>
                     {
                         JobResult ir;
                         JobRunner.ExecGate.Wait();
@@ -974,7 +1266,8 @@ namespace EightWest.Agent
                         }
                         catch (Exception ex)
                         {
-                            Log.Warn(itype + " result report failed: " + ex.Message);
+                            Log.Warn(itype + " result report failed: "
+                                + RuntimeDiagnostics.DescribeException(ex));
                             // i4 (take-five repair): an unreportable isolation must not persist —
                             // bounded confirm, else self-lift (report-or-rollback, design §6.5).
                             if (itype == "host_isolate" && ir.Success)
@@ -983,8 +1276,7 @@ namespace EightWest.Agent
                                 catch (Exception cex) { Log.Warn("confirm-isolation error: " + cex.Message); }
                             }
                         }
-                    })
-                    { IsBackground = true, Name = "IsolationOp" }.Start();
+                    });
                     Log.Info($"{type} job {id} started (background thread).");
                     continue;
                 }
@@ -1046,7 +1338,8 @@ namespace EightWest.Agent
                 }
                 catch { }
             }
-            var relay = _rust != null ? (_rust.RelayHost ?? "") : "";
+            var relayManager = SnapshotRustDeskManager(out _);
+            var relay = relayManager != null ? (relayManager.RelayHost ?? "") : "";
             if (relay.Length > 0)
             {
                 // Defensive: strip a ":port" suffix if the relay string carries one (config
@@ -1363,7 +1656,10 @@ namespace EightWest.Agent
                 _lastInventory = DateTime.UtcNow;
                 Log.Info("Inventory uploaded.");
             }
-            catch (Exception ex) { Log.Warn("Inventory upload failed: " + ex.Message); }
+            catch (Exception ex)
+            {
+                Log.Warn("Inventory upload failed: " + RuntimeDiagnostics.DescribeException(ex));
+            }
         }
 
         private void StartPatchScan()
@@ -1372,7 +1668,7 @@ namespace EightWest.Agent
             _patchScanBusy = true;
             _state.PatchLastScanAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();
-            new Thread(() =>
+            BackgroundWork.Start("PatchScan", () =>
             {
                 JobRunner.ExecGate.Wait();
                 try
@@ -1383,7 +1679,7 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex) { Log.Warn("Patch scan/report failed: " + ex.Message); }
                 finally { JobRunner.ExecGate.Release(); _patchScanBusy = false; }
-            }) { IsBackground = true, Name = "PatchScan" }.Start();
+            });
         }
 
         private void StartWingetScan()
@@ -1392,7 +1688,7 @@ namespace EightWest.Agent
             _wingetScanBusy = true;
             _state.WingetLastScanAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();
-            new Thread(() =>
+            BackgroundWork.Start("WingetScan", () =>
             {
                 JobRunner.ExecGate.Wait();
                 try
@@ -1403,7 +1699,7 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex) { Log.Warn("winget scan/report failed: " + ex.Message); }
                 finally { JobRunner.ExecGate.Release(); _wingetScanBusy = false; }
-            }) { IsBackground = true, Name = "WingetScan" }.Start();
+            });
         }
 
         private void CompletePolledJob(int jobId, JobResult result, string operation)
@@ -1437,12 +1733,14 @@ namespace EightWest.Agent
             catch (ApiException ex)
             {
                 if (ex.StatusCode >= 400 && ex.StatusCode < 500 && ex.StatusCode != 401) return true;
-                Log.Warn("REST job result delivery failed: " + ex.Message);
+                Log.Warn("REST job result delivery failed: "
+                    + RuntimeDiagnostics.DescribeException(ex));
                 return false;
             }
             catch (Exception ex)
             {
-                Log.Warn("REST job result delivery failed: " + ex.Message);
+                Log.Warn("REST job result delivery failed: "
+                    + RuntimeDiagnostics.DescribeException(ex));
                 return false;
             }
         }
@@ -1481,20 +1779,19 @@ namespace EightWest.Agent
             _lanScanBusy = true;
             _state.LanLastScanAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();
-            new Thread(() =>
+            BackgroundWork.Start("LanScan", () =>
             {
                 try { LanScanner.ScanAndReport(false); }
                 catch (Exception ex) { Log.Warn("LAN scan/report failed: " + ex.Message); }
                 finally { _lanScanBusy = false; }
-            })
-            { IsBackground = true, Name = "LanScan" }.Start();
+            });
         }
 
         /// <summary>
         /// Ensure RustDesk is installed, pointed at our relay, and has a VERIFIED unattended
         /// password. Runs on a background thread (install + service waits can take minutes —
-        /// the heartbeat loop must keep breathing) and retries every 10 minutes until the
-        /// whole chain succeeds. Ordering is strict: install → relay config → service ready
+        /// the heartbeat loop must keep breathing) and retries with persisted bounded backoff
+        /// until the whole chain succeeds. Ordering is strict: install → relay config → service ready
         /// → generate → apply → verify → only then persist + report. A failed apply persists
         /// a "failed" status (visible on the portal) and NEVER the password.
         /// Idempotent: once a password is applied (or grandfathered "legacy"), routine setup
@@ -1503,31 +1800,105 @@ namespace EightWest.Agent
         /// </summary>
         private void TrySetupRustDesk()
         {
-            if (_rust == null || _rustSetupBusy) return;
-            _rustSetupBusy = true;
-            var rust = _rust;   // snapshot: a re-enroll may swap _rust mid-run
-            new Thread(() =>
+            RustDeskManager rust;
+            long generation;
+            lock (_rustManagerGate)
             {
-                try { SetupRustDeskCore(rust); }
-                catch (Exception ex) { Log.Warn("RustDesk setup error (will retry): " + ex.Message); }
-                finally { _rustSetupBusy = false; }
-            })
-            { IsBackground = true, Name = "RustDeskSetup" }.Start();
-        }
-
-        private void SetupRustDeskCore(RustDeskManager rust)
-        {
-            // Single-flight with every other RustDesk/job operation: without the gate, a
-            // 10-min setup retry could run --password (or restart the RustDesk service)
-            // concurrently with a repair/update job and each would satisfy the other's
-            // verification — persisting a password that is NOT the endpoint's final one.
-            JobRunner.ExecGate.Wait();
+                if (_rust == null || _rustConfigured || _rustSetupBusy) return;
+                _rustSetupBusy = true;
+                rust = _rust;
+                generation = _rustManagerGeneration;
+            }
+            RuntimeDiagnostics.Phase("rustdesk_provisioning_queued");
             try
             {
+                BackgroundWork.Start("RustDeskSetup",
+                    () =>
+                    {
+                        string detail;
+                        var ok = SetupRustDeskCore(rust, generation, out detail);
+                        if (!IsCurrentRustDeskManager(rust, generation))
+                        {
+                            RuntimeDiagnostics.Phase("rustdesk_provisioning_stale_result_ignored");
+                            return;
+                        }
+                        if (ok) RecordRustDeskProvisionSuccess(detail);
+                        else if (detail == "execution_gate_cancelled_service_stopping")
+                            RuntimeDiagnostics.Phase("rustdesk_provisioning_cancelled_service_stopping");
+                        else RecordRustDeskProvisionFailure(detail);
+                    },
+                    ex =>
+                    {
+                        if (IsCurrentRustDeskManager(rust, generation))
+                            RecordRustDeskProvisionFailure(
+                                "setup_exception " + RuntimeDiagnostics.DescribeException(ex));
+                        else
+                            RuntimeDiagnostics.Phase("rustdesk_provisioning_stale_exception_ignored");
+                    },
+                    () =>
+                    {
+                        try { RefreshRustDeskSnapshot(rust, generation); } catch { }
+                        lock (_rustManagerGate) _rustSetupBusy = false;
+                        var finished = _runtimeTestHooks?.RustDeskProvisioningFinished;
+                        if (finished != null)
+                        {
+                            try { finished(); }
+                            catch (Exception ex)
+                            {
+                                RuntimeDiagnostics.Phase("rustdesk_test_completion_hook_failed",
+                                    RuntimeDiagnostics.DescribeException(ex));
+                            }
+                        }
+                    });
+            }
+            catch (Exception ex)
+            {
+                lock (_rustManagerGate) _rustSetupBusy = false;
+                if (IsCurrentRustDeskManager(rust, generation))
+                    RecordRustDeskProvisionFailure(
+                        "queue_exception " + RuntimeDiagnostics.DescribeException(ex));
+            }
+        }
+
+        private bool SetupRustDeskCore(RustDeskManager rust, long generation,
+            out string outcomeDetail)
+        {
+            outcomeDetail = "unknown";
+            // Single-flight with every other RustDesk/job operation: without the gate, a
+            // A scheduled setup retry could run --password (or restart the RustDesk service)
+            // concurrently with a repair/update job and each would satisfy the other's
+            // verification — persisting a password that is NOT the endpoint's final one.
+            var gateAcquired = BackgroundWork.TryAcquire(JobRunner.ExecGate, _stop,
+                TimeSpan.FromMinutes(2));
+            if (!gateAcquired)
+            {
+                outcomeDetail = _stop.WaitOne(0)
+                    ? "execution_gate_cancelled_service_stopping"
+                    : "execution_gate_timeout";
+                RuntimeDiagnostics.Phase("rustdesk_execution_gate_unavailable",
+                    "outcome=" + outcomeDetail);
+                return false;
+            }
+            try
+            {
+                if (!IsCurrentRustDeskManager(rust, generation))
+                {
+                    outcomeDetail = "manager_generation_superseded_before_execution";
+                    return false;
+                }
+                var testSetup = _runtimeTestHooks?.RustDeskSetup;
+                if (testSetup != null)
+                {
+                    var testResult = testSetup();
+                    outcomeDetail = string.IsNullOrEmpty(testResult.Value)
+                        ? "test_setup_no_detail" : testResult.Value;
+                    return testResult.Key;
+                }
                 if (!rust.IsInstalled && !rust.EnsureInstalled())
                 {
-                    Log.Info("RustDesk not ready yet — will retry in 10 minutes.");
-                    return;
+                    outcomeDetail = rust.LastInstallResult == null
+                        ? "install_failed" : rust.LastInstallResult.SafeSummary();
+                    return false;
                 }
                 rust.ApplyRelayConfig();
 
@@ -1541,9 +1912,14 @@ namespace EightWest.Agent
                 {
                     string svcReason;
                     if (!rust.EnsureServiceRunning(45000, out svcReason))
-                        Log.Warn("RustDesk service recovery failed (" + svcReason + ") — remote access may be down on this endpoint.");
-                    MarkRustConfigured(rust);
-                    return;
+                    {
+                        outcomeDetail = "service_recovery_failed reason="
+                            + RuntimeDiagnostics.SafeToken(svcReason, 160);
+                        return false;
+                    }
+                    MarkRustConfigured(rust, generation);
+                    outcomeDetail = "service_recovered_running";
+                    return true;
                 }
 
                 var pw = RustDeskManager.GeneratePassword();
@@ -1563,8 +1939,10 @@ namespace EightWest.Agent
                     _state.RustDeskProvisionDetail = detail;
                     _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
                     _state.Save();
-                    MarkRustConfigured(rust);
+                    MarkRustConfigured(rust, generation);
                     Log.Info("RustDesk is ready for remote support — password applied and verified (" + detail + ").");
+                    outcomeDetail = detail;
+                    return true;
                 }
                 else
                 {
@@ -1573,10 +1951,36 @@ namespace EightWest.Agent
                     _state.RustDeskProvisionDetail = detail;
                     _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
                     _state.Save();   // password NOT persisted, NOT reported
-                    Log.Warn("RustDesk credential setup FAILED (" + detail + ") — will retry in 10 minutes.");
+                    outcomeDetail = detail;
+                    return false;
                 }
             }
             finally { JobRunner.ExecGate.Release(); }
+        }
+
+        private void RecordRustDeskProvisionSuccess(string detail)
+        {
+            _state.ResetRustDeskProvisionBackoff();
+            if (_state.RustDeskProvisionStatus != "ok" && _state.RustDeskPasswordApplied)
+                _state.RustDeskProvisionStatus = "ok";
+            _state.RustDeskProvisionDetail = string.IsNullOrEmpty(detail) ? "ready" : detail;
+            _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();
+            RuntimeDiagnostics.Phase("rustdesk_provisioning_succeeded");
+        }
+
+        private void RecordRustDeskProvisionFailure(string detail)
+        {
+            var delay = _state.ApplyRustDeskProvisionFailure(DateTime.UtcNow);
+            _state.RustDeskProvisionStatus = "degraded";
+            _state.RustDeskProvisionDetail = string.IsNullOrEmpty(detail) ? "optional provisioning failed" : detail;
+            _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
+            SaveStateQuiet();
+            RuntimeDiagnostics.Phase("rustdesk_provisioning_failed",
+                "retry_seconds=" + (long)delay.TotalSeconds
+                + " failures=" + _state.RustDeskProvisionFailureCount);
+            Log.Warn("RustDesk remote support is degraded; core Milepost telemetry remains active. "
+                + "Retry is scheduled with bounded backoff.");
         }
 
         /// <summary>
@@ -1584,16 +1988,22 @@ namespace EightWest.Agent
         /// re-enroll may have swapped _rust (new relay settings) mid-run, and setting the
         /// flag then would permanently skip applying the new configuration.
         /// </summary>
-        private void MarkRustConfigured(RustDeskManager rust)
+        private void MarkRustConfigured(RustDeskManager rust, long generation)
         {
-            if (ReferenceEquals(rust, _rust)) _rustConfigured = true;
+            lock (_rustManagerGate)
+            {
+                if (CanCommitRustDeskManagerGeneration(_rustManagerGeneration, generation,
+                        ReferenceEquals(rust, _rust)))
+                    _rustConfigured = true;
+            }
         }
 
         /// <summary>Persist state without letting an IO hiccup abort the caller (logged instead).</summary>
         private void SaveStateQuiet()
         {
             try { _state.Save(); }
-            catch (Exception ex) { Log.Warn("state.json save failed (will retry on next save): " + ex.Message); }
+            catch (Exception ex) { Log.Warn("state.json save failed (will retry on next save): "
+                + RuntimeDiagnostics.DescribeException(ex)); }
         }
 
         /// <summary>
@@ -1604,8 +2014,10 @@ namespace EightWest.Agent
         /// </summary>
         private JobResult RepairRustDeskCredentials()
         {
-            if (_rust == null) _rust = new RustDeskManager("", "");
-            if (!_rust.IsInstalled)
+            EnsureRustDeskManager();
+            long generation;
+            var rust = SnapshotRustDeskManager(out generation);
+            if (rust == null || !rust.IsInstalled)
                 return new JobResult { Success = false, ExitCode = 1, Output = "RustDesk is not installed on this endpoint." };
 
             var pw = RustDeskManager.GeneratePassword();
@@ -1617,7 +2029,7 @@ namespace EightWest.Agent
             SaveStateQuiet();
 
             string detail;
-            if (!_rust.TryApplyPassword(pw, out detail))
+            if (!rust.TryApplyPassword(pw, out detail))
             {
                 _state.RustDeskPasswordApplied = priorApplied;   // stored credential unchanged
                 _state.RustDeskProvisionStatus = "failed";
@@ -1642,8 +2054,9 @@ namespace EightWest.Agent
             _state.RustDeskProvisionAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();   // even if this write hiccups, the heartbeat below delivers the verified value
             Log.Info("RustDesk credentials repaired and verified.");
+            RefreshRustDeskSnapshot(rust, generation);
             PushHeartbeatQuiet();   // deliver the new credential + status now
-            var id = _rust.GetId();
+            var id = rust.GetId();
             return new JobResult { Success = true, ExitCode = 0, Output = "New permanent password applied and verified (" + detail + "). Device ID " + (id == "" ? "not readable" : id) + ". The portal credential updates on this check-in." };
         }
 
@@ -1655,7 +2068,11 @@ namespace EightWest.Agent
         /// </summary>
         private JobResult RunRustDeskUpdate(string payload)
         {
-            if (_rust == null) _rust = new RustDeskManager("", "");
+            EnsureRustDeskManager();
+            long generation;
+            var rust = SnapshotRustDeskManager(out generation);
+            if (rust == null)
+                return new JobResult { Success = false, ExitCode = 1, Output = "RustDesk manager is unavailable." };
             string version = "", url = "", sha = "";
             try
             {
@@ -1669,7 +2086,7 @@ namespace EightWest.Agent
 
             // Honest no-op BEFORE the backoff check: re-queuing an update to a version the
             // endpoint already runs must report success, not "backing off".
-            if (RustDeskManager.VersionsEqual(_rust.InstalledVersion(), version))
+            if (RustDeskManager.VersionsEqual(rust.InstalledVersion(), version))
                 return new JobResult { Success = true, ExitCode = 0, Output = "RustDesk is already at " + version + " — nothing to do." };
 
             if (_state.ShouldSkipRustDeskUpdate(version, TimeSpan.FromHours(2)))
@@ -1678,10 +2095,10 @@ namespace EightWest.Agent
 
             string detail;
             bool ok, postponed;
-            _lastRustDeskId = _rust.GetId();                     // snapshot for heartbeats during the swap
-            _lastRustDeskVersion = _rust.InstalledVersion();
+            _lastRustDeskId = rust.GetId();                     // snapshot for heartbeats during the swap
+            _lastRustDeskVersion = rust.InstalledVersion();
             _rustUpdateBusy = true;                              // heartbeats must not spawn rustdesk.exe now
-            try { ok = _rust.TryUpdate(url, sha, version, out detail, out postponed); }
+            try { ok = rust.TryUpdate(url, sha, version, out detail, out postponed); }
             finally { _rustUpdateBusy = false; }
             if (postponed)
             {
@@ -1693,6 +2110,7 @@ namespace EightWest.Agent
             _state.RustDeskUpdateDetail = detail;
             _state.RustDeskUpdateAtUtc = DateTime.UtcNow.ToString("o");
             SaveStateQuiet();
+            RefreshRustDeskSnapshot(rust, generation);
             Log.Info("RustDesk update " + (ok ? "succeeded" : (postponed ? "postponed" : "failed")) + ": " + detail);
             return new JobResult { Success = ok, ExitCode = ok ? 0 : 1, Output = "RustDesk update: " + detail + " (credentials and ID are preserved; the password is never changed by updates)." };
         }

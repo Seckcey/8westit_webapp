@@ -306,10 +306,12 @@ foreach($kb in $want){
             };
             var outSb = new StringBuilder();
             var errSb = new StringBuilder();
+            var outGate = new object();
+            var errGate = new object();
             using (var p = new Process { StartInfo = psi })
             {
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) outSb.AppendLine(e.Data); };
-                p.ErrorDataReceived  += (s, e) => { if (e.Data != null) errSb.AppendLine(e.Data); };
+                p.OutputDataReceived += (s, e) => SafeAppend(outSb, outGate, e.Data);
+                p.ErrorDataReceived  += (s, e) => SafeAppend(errSb, errGate, e.Data);
                 p.Start();
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
@@ -319,11 +321,23 @@ foreach($kb in $want){
                     throw new Exception("WUA scan timed out");
                 }
                 p.WaitForExit(); // flush async buffers
-                var outStr = outSb.ToString().Trim();
+                var outStr = Snapshot(outSb, outGate).Trim();
                 if (p.ExitCode != 0)
-                    throw new Exception("powershell exit " + p.ExitCode + ": " + errSb.ToString().Trim());
+                    throw new Exception("powershell exit " + p.ExitCode + ": "
+                        + Snapshot(errSb, errGate).Trim());
                 return outStr;
             }
+        }
+
+        private static void SafeAppend(StringBuilder buffer, object gate, string line)
+        {
+            if (line == null) return;
+            try { lock (gate) buffer.AppendLine(line); } catch { }
+        }
+
+        private static string Snapshot(StringBuilder buffer, object gate)
+        {
+            try { lock (gate) return buffer.ToString(); } catch { return ""; }
         }
     }
 }

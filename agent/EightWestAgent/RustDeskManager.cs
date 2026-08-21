@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -10,13 +11,94 @@ using System.Text;
 
 namespace EightWest.Agent
 {
+    /// <summary>Sanitized outcome of launching the vendor installer process.</summary>
+    public sealed class RustDeskProcessLaunchResult
+    {
+        public bool LaunchAttempted { get; set; }
+        public bool StartSucceeded { get; set; }
+        public bool Returned { get; set; }
+        public bool TimedOut { get; set; }
+        public bool KillRequestedAfterTimeout { get; set; }
+        public bool ExitedAfterTimeout { get; set; }
+        public bool KilledAfterTimeout { get; set; }
+        public int? Win32ErrorCode { get; set; }
+        public int? ExitCode { get; set; }
+        public string FailureType { get; set; } = "";
+
+        public string SafeSummary()
+        {
+            return "start=" + (StartSucceeded ? "ok" : "failed")
+                 + " returned=" + (Returned ? "true" : "false")
+                 + " timeout=" + (TimedOut ? "true" : "false")
+                 + " kill_requested=" + (KillRequestedAfterTimeout ? "true" : "false")
+                 + " timeout_exit=" + (ExitedAfterTimeout ? "true" : "false")
+                 + " exit=" + (ExitCode.HasValue ? ExitCode.Value.ToString() : "none")
+                 + " win32=" + (Win32ErrorCode.HasValue ? Win32ErrorCode.Value.ToString() : "none")
+                 + (string.IsNullOrEmpty(FailureType) ? "" : " failure=" + RuntimeDiagnostics.SafeToken(FailureType, 120));
+        }
+    }
+
+    /// <summary>Complete postcondition receipt for one validated RustDesk install attempt.</summary>
+    public sealed class RustDeskInstallResult
+    {
+        public bool ValidationSucceeded { get; set; }
+        public RustDeskProcessLaunchResult Process { get; set; } = new RustDeskProcessLaunchResult();
+        public bool ExecutableAppeared { get; set; }
+        public bool ServiceDiscovered { get; set; }
+        public bool ServiceRunning { get; set; }
+        public string ServiceState { get; set; } = "not-installed";
+        public string OutcomeCode { get; set; } = "not_attempted";
+        public bool Success { get; set; }
+
+        public string SafeSummary()
+        {
+            return "outcome=" + RuntimeDiagnostics.SafeToken(OutcomeCode, 80)
+                 + " validation=" + (ValidationSucceeded ? "ok" : "failed")
+                 + " " + (Process ?? new RustDeskProcessLaunchResult()).SafeSummary()
+                 + " exe=" + (ExecutableAppeared ? "present" : "missing")
+                 + " service=" + RuntimeDiagnostics.SafeToken(ServiceState, 80)
+                 + " running=" + (ServiceRunning ? "true" : "false");
+        }
+    }
+
+    /// <summary>
+    /// Immutable-by-convention cache object. Core heartbeat/realtime code reads this object only;
+    /// all live RustDesk file/process/service probes happen on optional background work.
+    /// </summary>
+    public sealed class RustDeskRuntimeSnapshot
+    {
+        public bool Installed { get; set; }
+        public string ExePath { get; set; } = "";
+        public string DeviceId { get; set; } = "";
+        public string Version { get; set; } = "";
+        public string ServiceState { get; set; } = "not-probed";
+        public List<string> ConfigWarnings { get; set; } = new List<string>();
+
+        public static RustDeskRuntimeSnapshot Unavailable()
+            => new RustDeskRuntimeSnapshot { ServiceState = "not-probed" };
+
+        public static RustDeskRuntimeSnapshot Capture(RustDeskManager manager)
+        {
+            if (manager == null) return Unavailable();
+            var snapshot = new RustDeskRuntimeSnapshot();
+            try { snapshot.Installed = manager.IsInstalled; } catch { }
+            try { snapshot.ExePath = RustDeskManager.ExePath ?? ""; } catch { }
+            try { snapshot.DeviceId = snapshot.Installed ? manager.GetId() : ""; } catch { }
+            try { snapshot.Version = manager.InstalledVersion(); } catch { }
+            try { snapshot.ServiceState = manager.ServiceState(); } catch { snapshot.ServiceState = "unavailable"; }
+            try { snapshot.ConfigWarnings = manager.ConfigWarnings() ?? new List<string>(); } catch { }
+            return snapshot;
+        }
+    }
+
     /// <summary>
     /// Owns the RustDesk client used for remote-support sessions:
-    ///  - silently installs RustDesk if it isn't present (bundled or hash-verified download)
+    ///  - silently installs RustDesk if it isn't present (bundled or HTTPS download), but only
+    ///    after both the pinned hash and trusted PURSLANE/RustDesk signature validate
     ///  - points it at your self-hosted relay (hbbs/hbbr on your VPS)
     ///  - sets a permanent unattended password and VERIFIES it was applied
     ///  - reads the device ID / installed version to report back to the portal
-    ///  - performs pinned, hash-verified upgrades on portal instruction
+    ///  - performs pinned, vendor-signed upgrades on portal instruction
     ///
     /// Targets RustDesk 1.4.x installed as a service. Key 1.4.x facts this class is built
     /// around (verified against rustdesk 1.4.8 source):
@@ -38,6 +120,7 @@ namespace EightWest.Agent
         // SHA-256 of the exact file above (verified against the official GitHub release asset).
         public const string DefaultInstallerSha256 =
             "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2";
+        public const int MaxInstallerDownloadRedirects = 5;
 
         public const string ServiceName = "RustDesk";
 
@@ -51,6 +134,14 @@ namespace EightWest.Agent
         private readonly string _relayKey;
         private readonly string _installerUrl;
         private readonly string _installerSha256;
+
+        public RustDeskInstallResult LastInstallResult { get; private set; } = new RustDeskInstallResult();
+
+        // Test seam. Null in production; the default runs the real process with a hard timeout.
+        public Func<string, string, int, RustDeskProcessLaunchResult> InstallerProcessRunner;
+        // Test seam. Null in production; WinVerifyTrust + the narrow RustDesk publisher
+        // allowlist is mandatory before any bundled/downloaded installer is executed.
+        public Func<string, RustDeskAuthenticodeResult> InstallerTrustEvaluator;
 
         /// <summary>
         /// The relay hostname the portal handed us at enroll ("" when none). Read-only exposure
@@ -94,64 +185,203 @@ namespace EightWest.Agent
 
         /// <summary>
         /// Make sure RustDesk is installed. If missing, run the bundled installer or a
-        /// hash-verified download of the pinned version silently (which also registers
+        /// hash-pinned, trusted-vendor-signed download of the pinned version silently (which also registers
         /// RustDesk's own service for unattended access). Returns true once rustdesk.exe
         /// is present; also waits (best-effort) for the RustDesk service to come up so
         /// the password step that follows has a live IPC target.
         /// </summary>
         public bool EnsureInstalled()
         {
-            if (IsInstalled) return true;
+            if (IsInstalled)
+            {
+                bool discovered, running; string serviceState;
+                ProbeService(out discovered, out running, out serviceState);
+                LastInstallResult = new RustDeskInstallResult
+                {
+                    ValidationSucceeded = true,
+                    Process = new RustDeskProcessLaunchResult
+                    {
+                        LaunchAttempted = false, StartSucceeded = true, Returned = true, ExitCode = 0,
+                    },
+                    ExecutableAppeared = true,
+                    ServiceDiscovered = discovered,
+                    ServiceRunning = running,
+                    ServiceState = serviceState,
+                    OutcomeCode = running ? "already_installed_running" : "already_installed_service_not_running",
+                    // The caller separately attempts service recovery for an existing install.
+                    Success = true,
+                };
+                return true;
+            }
 
             // 1) Prefer the installer bundled in the MSI (sits next to the agent exe) —
             //    self-contained, works even on networks that block GitHub — but only when it
-            //    matches the pinned SHA-256 (the MSI is unsigned; a swapped/corrupted bundle
-            //    must fall through to the verified download instead of running).
+            //    matches the pinned SHA-256 AND has a trusted PURSLANE/RustDesk Authenticode
+            //    signature. A swapped/corrupted/re-signed bundle is never executed.
             var bundled = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rustdesk-setup.exe");
-            if (File.Exists(bundled))
+            var bundledPresent = File.Exists(bundled);
+            var bundledValidationSucceeded = false;
+            var bundledExecutionAttempted = false;
+            if (bundledPresent)
             {
-                if (!string.IsNullOrEmpty(_installerSha256) && VerifyFileSha256(bundled, _installerSha256))
+                var validation = ValidateInstallerForExecution(bundled, _installerSha256);
+                bundledValidationSucceeded = validation.Success;
+                if (validation.Success)
                 {
-                    if (RunInstaller(bundled, deleteAfter: false)) return true;
+                    RuntimeDiagnostics.Phase("rustdesk_installer_validation_succeeded",
+                        "source=bundled vendor=" + validation.Authenticode.SignerCode);
+                    // A validated bundle owns this provisioning pass. A launch denial, timeout,
+                    // bad exit, or missing postcondition is recorded and retried with backoff;
+                    // it must not immediately download and execute a second installer.
+                    bundledExecutionAttempted = true;
+                    return RunInstaller(bundled, deleteAfter: false);
                 }
                 else
                 {
-                    Log.Warn("Bundled rustdesk-setup.exe does not match the pinned SHA-256 — ignoring it.");
+                    RecordInstallerValidationFailure(validation);
+                    Log.Warn("Bundled rustdesk-setup.exe refused — " + validation.SafeSummary());
                 }
             }
 
             // 2) Fall back to downloading the pinned version — refused without a pinned hash.
-            if (string.IsNullOrEmpty(_installerUrl)) return false;
+            // Fallback is only for an absent or invalid bundle, never an execution failure.
+            if (!ShouldDownloadFallback(bundledPresent, bundledValidationSucceeded,
+                    bundledExecutionAttempted))
+                return false;
+            if (string.IsNullOrEmpty(_installerUrl))
+            {
+                LastInstallResult = new RustDeskInstallResult { OutcomeCode = "installer_source_missing" };
+                return false;
+            }
             if (string.IsNullOrEmpty(_installerSha256))
             {
                 Log.Warn("RustDesk download refused: a custom RustDeskUrl is set without a RustDeskSha256 pin.");
+                LastInstallResult = new RustDeskInstallResult { OutcomeCode = "hash_pin_missing" };
                 return false;
             }
-            var tmp = Path.Combine(Path.GetTempPath(), "rustdesk-setup.exe");
+            string tmp = null;
             try
             {
-                if (!DownloadVerified(_installerUrl, _installerSha256, tmp)) return false;
+                tmp = ProtectedRuntimeStaging.CreateFilePath("rustdesk-setup", ".exe");
+                if (!DownloadVerified(_installerUrl, _installerSha256, tmp))
+                {
+                    LastInstallResult = new RustDeskInstallResult { OutcomeCode = "download_or_validation_failed" };
+                    return false;
+                }
+                // DownloadVerified enforces HTTPS and checks the pin once. Re-check the exact
+                // staged file and its Authenticode publisher immediately before execution.
+                var validation = ValidateInstallerForExecution(tmp, _installerSha256);
+                if (!validation.Success)
+                {
+                    RecordInstallerValidationFailure(validation);
+                    Log.Warn("Downloaded RustDesk installer refused — " + validation.SafeSummary());
+                    return false;
+                }
+                RuntimeDiagnostics.Phase("rustdesk_installer_validation_succeeded",
+                    "source=download vendor=" + validation.Authenticode.SignerCode);
                 return RunInstaller(tmp, deleteAfter: true);
             }
             catch (Exception ex)
             {
-                Log.Warn("RustDesk download/install failed: " + ex.Message);
+                LastInstallResult = new RustDeskInstallResult
+                {
+                    OutcomeCode = "download_exception",
+                    Process = new RustDeskProcessLaunchResult
+                    {
+                        FailureType = ex.GetType().FullName ?? "Exception",
+                    },
+                };
+                Log.Warn("RustDesk download/install failed: " + RuntimeDiagnostics.DescribeException(ex));
                 return false;
+            }
+            finally
+            {
+                try { if (!string.IsNullOrEmpty(tmp) && File.Exists(tmp)) File.Delete(tmp); } catch { }
             }
         }
 
-        /// <summary>HTTPS-only download with a mandatory SHA-256 pin. False (and no file) on any mismatch.</summary>
+        /// <summary>Pure fallback policy seam used by production and the assertion harness.</summary>
+        public static bool ShouldDownloadFallback(bool bundledPresent,
+            bool bundledValidationSucceeded, bool bundledExecutionAttempted)
+        {
+            if (!bundledPresent) return true;
+            return !bundledValidationSucceeded && !bundledExecutionAttempted;
+        }
+
+        /// <summary>
+        /// HTTPS-only download with a mandatory SHA-256 pin. Redirects are followed manually so
+        /// every hop is bounded and independently rejects plaintext or embedded credentials.
+        /// False (and no executable launch) on any policy/hash mismatch.
+        /// </summary>
         private static bool DownloadVerified(string url, string expectedSha256, string destPath)
         {
-            if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            Uri current;
+            if (!TryParseAllowedInstallerDownloadUri(url, out current))
             {
-                Log.Warn("RustDesk download refused: URL is not https.");
+                Log.Warn("RustDesk download refused: URL must be absolute HTTPS with no userinfo. endpoint="
+                    + RuntimeDiagnostics.DescribeUrl(url));
                 return false;
             }
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            Log.Info("Downloading RustDesk installer: " + url);
-            using (var wc = new WebClient())
-                wc.DownloadFile(url, destPath);
+            Log.Info("Downloading RustDesk installer from " + RuntimeDiagnostics.DescribeUrl(url));
+
+            var redirectsFollowed = 0;
+            while (true)
+            {
+                var request = (HttpWebRequest)WebRequest.Create(current);
+                request.Method = "GET";
+                request.Timeout = 120000;
+                request.ReadWriteTimeout = 120000;
+                request.UserAgent = "EightWestAgent/" + Worker.Version;
+                request.AllowAutoRedirect = false;
+
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    var statusCode = (int)response.StatusCode;
+                    if (IsRedirectStatus(statusCode))
+                    {
+                        string next;
+                        if (!TryResolveInstallerDownloadRedirect(
+                                current.AbsoluteUri, response.Headers["Location"],
+                                redirectsFollowed, out next))
+                        {
+                            Log.Warn("RustDesk download redirect refused. from="
+                                + RuntimeDiagnostics.DescribeUrl(current.AbsoluteUri)
+                                + " to=" + RuntimeDiagnostics.DescribeUrl(response.Headers["Location"])
+                                + " redirects_followed=" + redirectsFollowed);
+                            return false;
+                        }
+
+                        redirectsFollowed++;
+                        current = new Uri(next, UriKind.Absolute);
+                        RuntimeDiagnostics.Phase("rustdesk_download_redirect_followed",
+                            "hop=" + redirectsFollowed + " endpoint="
+                            + RuntimeDiagnostics.DescribeUrl(current.AbsoluteUri));
+                        continue;
+                    }
+
+                    if (statusCode < 200 || statusCode >= 300)
+                    {
+                        Log.Warn("RustDesk download refused unexpected HTTP status=" + statusCode
+                            + " endpoint=" + RuntimeDiagnostics.DescribeUrl(current.AbsoluteUri));
+                        return false;
+                    }
+
+                    using (var source = response.GetResponseStream())
+                    using (var destination = new FileStream(
+                        destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        if (source == null)
+                        {
+                            Log.Warn("RustDesk download returned an empty response stream.");
+                            return false;
+                        }
+                        source.CopyTo(destination);
+                    }
+                    break;
+                }
+            }
+
             if (!VerifyFileSha256(destPath, expectedSha256))
             {
                 Log.Warn("RustDesk installer failed SHA-256 verification — deleted, not run.");
@@ -160,6 +390,56 @@ namespace EightWest.Agent
             }
             return true;
         }
+
+        /// <summary>Pure initial/hop URL policy used by the downloader and assertion harness.</summary>
+        public static bool IsAllowedInstallerDownloadUrl(string value)
+        {
+            Uri ignored;
+            return TryParseAllowedInstallerDownloadUri(value, out ignored);
+        }
+
+        /// <summary>
+        /// Pure redirect-policy seam. <paramref name="redirectsFollowed"/> is the count already
+        /// consumed; a final response after five redirects is allowed, but a sixth redirect is not.
+        /// Relative Location values resolve against the current trusted HTTPS hop.
+        /// </summary>
+        public static bool TryResolveInstallerDownloadRedirect(
+            string currentUrl, string location, int redirectsFollowed, out string nextUrl)
+        {
+            nextUrl = "";
+            if (redirectsFollowed < 0 || redirectsFollowed >= MaxInstallerDownloadRedirects)
+                return false;
+
+            Uri current;
+            if (!TryParseAllowedInstallerDownloadUri(currentUrl, out current)
+                || string.IsNullOrWhiteSpace(location))
+                return false;
+
+            Uri candidate;
+            if (!Uri.TryCreate(current, location, out candidate)
+                || !TryParseAllowedInstallerDownloadUri(candidate.AbsoluteUri, out candidate))
+                return false;
+
+            nextUrl = candidate.AbsoluteUri;
+            return true;
+        }
+
+        private static bool TryParseAllowedInstallerDownloadUri(string value, out Uri uri)
+        {
+            uri = null;
+            Uri parsed;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out parsed)
+                || !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrWhiteSpace(parsed.Host)
+                || !string.IsNullOrEmpty(parsed.UserInfo))
+                return false;
+            uri = parsed;
+            return true;
+        }
+
+        private static bool IsRedirectStatus(int statusCode)
+            => statusCode == 301 || statusCode == 302 || statusCode == 303
+                || statusCode == 307 || statusCode == 308;
 
         /// <summary>Streamed SHA-256 compare (case-insensitive hex). Public: exercised by tests.</summary>
         public static bool VerifyFileSha256(string path, string expectedHex)
@@ -177,22 +457,125 @@ namespace EightWest.Agent
             catch { return false; }
         }
 
+        private RustDeskInstallerValidationResult ValidateInstallerForExecution(
+            string path, string expectedSha256)
+        {
+            var hashMatches = VerifyFileSha256(path, expectedSha256);
+            RustDeskAuthenticodeResult signature;
+            if (!hashMatches)
+            {
+                signature = new RustDeskAuthenticodeResult
+                {
+                    OutcomeCode = "signature_not_checked_after_hash_failure",
+                };
+            }
+            else
+            {
+                try
+                {
+                    signature = (InstallerTrustEvaluator ?? RustDeskInstallerTrust.Verify)(path)
+                        ?? new RustDeskAuthenticodeResult { OutcomeCode = "signature_check_returned_null" };
+                }
+                catch (Exception ex)
+                {
+                    signature = new RustDeskAuthenticodeResult
+                    {
+                        NativeStatus = ex.HResult,
+                        OutcomeCode = "signature_check_failed",
+                    };
+                }
+            }
+            return RustDeskInstallerTrust.EvaluateExecutionGate(hashMatches, signature);
+        }
+
+        private void RecordInstallerValidationFailure(RustDeskInstallerValidationResult validation)
+        {
+            LastInstallResult = new RustDeskInstallResult
+            {
+                ValidationSucceeded = false,
+                OutcomeCode = validation == null ? "validation_failed" : validation.OutcomeCode,
+            };
+            RuntimeDiagnostics.Phase("rustdesk_installer_validation_failed",
+                (validation ?? new RustDeskInstallerValidationResult()).SafeSummary());
+        }
+
         private bool RunInstaller(string installerPath, bool deleteAfter)
         {
+            var validationSucceeded = false;
             try
             {
-                Log.Info("Installing RustDesk (" + Path.GetFileName(installerPath) + ")...");
-                RunNoCapture(installerPath, "--silent-install", 180000);
+                // Re-open and revalidate the exact staged path at the launch boundary. The
+                // earlier validation selects the source; this one gates Process.Start after
+                // any intervening work. ProtectedRuntimeStaging prevents non-admin replacement.
+                var launchValidation = ValidateInstallerForExecution(installerPath, _installerSha256);
+                if (!launchValidation.Success)
+                {
+                    RecordInstallerValidationFailure(launchValidation);
+                    Log.Warn("RustDesk installer changed or became untrusted before launch — "
+                        + launchValidation.SafeSummary());
+                    return false;
+                }
+                validationSucceeded = true;
+                RuntimeDiagnostics.Phase("rustdesk_installer_launch_validation_succeeded",
+                    "vendor=" + launchValidation.Authenticode.SignerCode);
+
+                // Validate the complete ancestor chain, executable owner/type, and applicable
+                // DACL at the final launch boundary. Keep Process.Start adjacent to this check;
+                // no path lookup or mutable callback may intervene.
+                string launchPathReason;
+                if (!ProtectedRuntimeStaging.TryValidateLaunchPathForExecution(
+                        installerPath, out launchPathReason))
+                {
+                    LastInstallResult = new RustDeskInstallResult
+                    {
+                        ValidationSucceeded = true,
+                        Process = new RustDeskProcessLaunchResult
+                        {
+                            FailureType = "untrusted_launch_path",
+                        },
+                        OutcomeCode = "launch_path_untrusted",
+                    };
+                    RuntimeDiagnostics.Phase("rustdesk_installer_launch_path_refused",
+                        "reason=" + RuntimeDiagnostics.SafeToken(launchPathReason, 80));
+                    Log.Warn("RustDesk installer launch path became unsafe before execution. reason="
+                        + RuntimeDiagnostics.SafeToken(launchPathReason, 80));
+                    return false;
+                }
+                var process = LaunchInstallerProcessWithDiagnostics(installerPath, isUpdate: false);
+
                 // The installer registers + starts the RustDesk service asynchronously; give it
                 // time to appear (official deployment docs use a 20s sleep + service poll).
-                WaitForService(60000);
-                if (IsInstalled) { Log.Info("RustDesk installed (service " + ServiceState() + ")."); return true; }
-                Log.Warn("RustDesk installer ran but rustdesk.exe was not found yet.");
+                bool serviceDiscovered, serviceRunning; string serviceState;
+                if (process.StartSucceeded && process.Returned && !process.TimedOut
+                    && process.ExitCode.HasValue && process.ExitCode.Value == 0)
+                    WaitForService(60000, out serviceDiscovered, out serviceRunning, out serviceState);
+                else
+                    ProbeService(out serviceDiscovered, out serviceRunning, out serviceState);
+                bool exeAppeared = IsInstalled;
+                LastInstallResult = EvaluateInstallerOutcome(
+                    validationSucceeded, process, exeAppeared, serviceDiscovered, serviceRunning, serviceState);
+                RuntimeDiagnostics.Phase("rustdesk_installer_postconditions", LastInstallResult.SafeSummary());
+                if (LastInstallResult.Success)
+                {
+                    Log.Info("RustDesk install verified (executable present; service Running).");
+                    return true;
+                }
+                Log.Warn("RustDesk install degraded: " + LastInstallResult.SafeSummary());
                 return false;
             }
             catch (Exception ex)
             {
-                Log.Warn("RustDesk install failed: " + ex.Message);
+                LastInstallResult = new RustDeskInstallResult
+                {
+                    ValidationSucceeded = validationSucceeded,
+                    Process = new RustDeskProcessLaunchResult
+                    {
+                        LaunchAttempted = true,
+                        FailureType = ex.GetType().FullName ?? "Exception",
+                    },
+                    OutcomeCode = "installer_exception",
+                };
+                Log.Warn("RustDesk install failed: " + RuntimeDiagnostics.DescribeException(ex));
                 return false;
             }
             finally
@@ -200,6 +583,48 @@ namespace EightWest.Agent
                 if (deleteAfter) { try { if (File.Exists(installerPath)) File.Delete(installerPath); } catch { } }
             }
         }
+
+        /// <summary>Pure postcondition decision used by production and the assertion harness.</summary>
+        public static RustDeskInstallResult EvaluateInstallerOutcome(
+            bool validationSucceeded,
+            RustDeskProcessLaunchResult process,
+            bool executableAppeared,
+            bool serviceDiscovered,
+            bool serviceRunning,
+            string serviceState)
+        {
+            process = process ?? new RustDeskProcessLaunchResult { FailureType = "missing_process_result" };
+            var result = new RustDeskInstallResult
+            {
+                ValidationSucceeded = validationSucceeded,
+                Process = process,
+                ExecutableAppeared = executableAppeared,
+                ServiceDiscovered = serviceDiscovered,
+                ServiceRunning = serviceRunning,
+                ServiceState = string.IsNullOrEmpty(serviceState) ? "unknown" : serviceState,
+            };
+
+            if (!validationSucceeded) result.OutcomeCode = "validation_failed";
+            else if (!process.StartSucceeded)
+                result.OutcomeCode = process.Win32ErrorCode.HasValue ? "launch_denied_or_failed" : "launch_failed";
+            else if (process.TimedOut) result.OutcomeCode = "installer_timeout";
+            else if (!process.Returned) result.OutcomeCode = "installer_did_not_return";
+            else if (!process.ExitCode.HasValue) result.OutcomeCode = "installer_exit_unknown";
+            else if (process.ExitCode.Value != 0) result.OutcomeCode = "installer_bad_exit";
+            else if (!executableAppeared) result.OutcomeCode = "executable_missing";
+            else if (!serviceDiscovered) result.OutcomeCode = "service_missing";
+            else if (!serviceRunning) result.OutcomeCode = "service_not_running";
+            else
+            {
+                result.OutcomeCode = "installed_running";
+                result.Success = true;
+            }
+            return result;
+        }
+
+        /// <summary>Log-safe URL origin; never includes path, query, fragment, userinfo, or tickets.</summary>
+        public static string SafeUrlOriginForLog(string url)
+            => RuntimeDiagnostics.DescribeUrl(url);
 
         /* ---------- service ---------- */
 
@@ -217,18 +642,43 @@ namespace EightWest.Agent
         /// <summary>Best-effort wait for the RustDesk service to exist and reach Running.</summary>
         private static bool WaitForService(int timeoutMs)
         {
+            bool discovered, running; string state;
+            WaitForService(timeoutMs, out discovered, out running, out state);
+            return running;
+        }
+
+        private static void WaitForService(int timeoutMs, out bool discovered,
+                                           out bool running, out string finalState)
+        {
+            discovered = false;
+            running = false;
+            finalState = "not-installed";
             var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             while (DateTime.UtcNow < deadline)
             {
-                try
-                {
-                    using (var sc = new ServiceController(ServiceName))
-                        if (sc.Status == ServiceControllerStatus.Running) return true;
-                }
-                catch { /* service not registered yet */ }
+                ProbeService(out discovered, out running, out finalState);
+                if (running) return;
                 System.Threading.Thread.Sleep(3000);
             }
-            return false;
+            ProbeService(out discovered, out running, out finalState);
+        }
+
+        private static void ProbeService(out bool discovered, out bool running, out string state)
+        {
+            discovered = false;
+            running = false;
+            state = "not-installed";
+            try
+            {
+                using (var sc = new ServiceController(ServiceName))
+                {
+                    var status = sc.Status;
+                    discovered = true;
+                    running = status == ServiceControllerStatus.Running;
+                    state = status.ToString().ToLowerInvariant();
+                }
+            }
+            catch { }
         }
 
         /// <summary>
@@ -600,7 +1050,8 @@ namespace EightWest.Agent
         /* ---------- controlled upgrade ---------- */
 
         // Test seams (leave null in production — the real probes are used). SessionProbe
-        // stands in for HasActiveSession(); DownloadFunc for the hash-verified download.
+        // stands in for HasActiveSession(); DownloadFunc for staging. Even when that seam
+        // returns true, the real pinned-hash + vendor-signature execution gate still runs.
         // They exist so the destructive-phase gating ORDER is provable in tests without
         // touching real services or the network.
         public Func<bool> SessionProbe;
@@ -610,8 +1061,9 @@ namespace EightWest.Agent
 
         /// <summary>
         /// Upgrade RustDesk to a pinned, admin-approved build. Sequence: refuse during an
-        /// active session → hash-verified download → RE-CHECK for a session that began
-        /// during the download (second gate, BEFORE anything destructive) → stop service +
+        /// active session → HTTPS/hash-verified download → RE-CHECK for a session that began
+        /// during the download → trusted-vendor signature check → RE-CHECK after validation
+        /// (all gates are BEFORE anything destructive) → stop service +
         /// kill processes (a silent install over a RUNNING RustDesk is a known no-op) →
         /// --silent-install → wait for service Running → verify installed version == target
         /// and the device ID survived. NEVER touches the permanent password (config lives
@@ -640,9 +1092,11 @@ namespace EightWest.Agent
             { detail = "Update postponed because a remote session is active. Nothing was changed; retry later."; postponed = true; return false; }
 
             var idBefore = GetId();
-            var tmp = Path.Combine(Path.GetTempPath(), "rustdesk-update-" + targetVersion + ".exe");
+            string tmp = null;
             try
             {
+                tmp = ProtectedRuntimeStaging.CreateFilePath(
+                    "rustdesk-update-" + targetVersion.Replace('.', '-'), ".exe");
                 if (!(DownloadFunc ?? DownloadVerified)(url, sha256, tmp))
                 { detail = "installer download failed SHA-256 verification (or non-https URL)"; return false; }
 
@@ -653,6 +1107,23 @@ namespace EightWest.Agent
                 // installation, service, and credentials untouched.
                 if (SessionActive())
                 { detail = "Update postponed because a remote session became active during the download. Nothing was changed; retry later."; postponed = true; return false; }
+
+                var validation = ValidateInstallerForExecution(tmp, sha256);
+                if (!validation.Success)
+                {
+                    detail = "update refused before service changes: " + validation.SafeSummary();
+                    return false;
+                }
+
+                // THIRD session gate: Authenticode validation can itself block on Windows trust
+                // infrastructure. Re-check after it completes so a session that began during
+                // validation cannot be torn down by the service stop below.
+                if (SessionActive())
+                {
+                    detail = "Update postponed because a remote session became active during installer validation. Nothing was changed; retry later.";
+                    postponed = true;
+                    return false;
+                }
 
                 // Stop the service + kill client processes first: silently installing over a
                 // running RustDesk is a documented no-overwrite failure mode.
@@ -671,7 +1142,35 @@ namespace EightWest.Agent
                 foreach (var p in Process.GetProcessesByName("rustdesk"))
                 { try { p.Kill(); p.WaitForExit(5000); } catch { } }
 
-                RunNoCapture(tmp, "--silent-install", 180000);
+                // The file was trusted before destructive work and lives below a machine-only
+                // ACL. Re-open it one final time at the Process.Start boundary; if AV or an
+                // administrator replaced/quarantined it meanwhile, fail closed and recover the
+                // existing service in the catch path.
+                var launchValidation = ValidateInstallerForExecution(tmp, sha256);
+                if (!launchValidation.Success)
+                {
+                    RuntimeDiagnostics.Phase("rustdesk_update_launch_validation_failed",
+                        launchValidation.SafeSummary());
+                    throw new InvalidOperationException(
+                        "RustDesk update installer failed launch-boundary validation: "
+                        + launchValidation.SafeSummary());
+                }
+
+                string launchPathReason;
+                if (!ProtectedRuntimeStaging.TryValidateLaunchPathForExecution(
+                        tmp, out launchPathReason))
+                {
+                    RuntimeDiagnostics.Phase("rustdesk_update_launch_path_refused",
+                        "reason=" + RuntimeDiagnostics.SafeToken(launchPathReason, 80));
+                    throw new InvalidOperationException(
+                        "RustDesk update installer launch path became unsafe: "
+                        + RuntimeDiagnostics.SafeToken(launchPathReason, 80));
+                }
+                var installProcess = LaunchInstallerProcessWithDiagnostics(tmp, isUpdate: true);
+                if (!installProcess.StartSucceeded || installProcess.TimedOut || !installProcess.Returned
+                    || !installProcess.ExitCode.HasValue || installProcess.ExitCode.Value != 0)
+                    throw new InvalidOperationException("RustDesk update installer process failed: "
+                        + installProcess.SafeSummary());
                 WaitForService(90000);
                 // The installer normally restarts the service itself; make sure — and this
                 // result GATES success: version + ID alone don't prove the endpoint is
@@ -686,7 +1185,7 @@ namespace EightWest.Agent
             }
             catch (Exception ex)
             {
-                detail = "update failed: " + ex.Message;
+                detail = "update_failed " + RuntimeDiagnostics.DescribeException(ex);
                 // Best-effort: never leave the endpoint with the service down.
                 string _;
                 EnsureServiceRunning(30000, out _);
@@ -694,8 +1193,26 @@ namespace EightWest.Agent
             }
             finally
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                try { if (!string.IsNullOrEmpty(tmp) && File.Exists(tmp)) File.Delete(tmp); } catch { }
             }
+        }
+
+        /// <summary>
+        /// Final process boundary used only after the caller has completed hash, Authenticode,
+        /// ancestor, and file-policy validation. The attempted checkpoint is deliberately the
+        /// last managed action before the runner so an external termination at Process.Start
+        /// leaves deterministic evidence; returned is written only after control comes back.
+        /// </summary>
+        private RustDeskProcessLaunchResult LaunchInstallerProcessWithDiagnostics(
+            string installerPath, bool isUpdate)
+        {
+            var phasePrefix = isUpdate ? "rustdesk_update_installer" : "rustdesk_installer";
+            RuntimeDiagnostics.Phase(phasePrefix + "_launch_attempted",
+                "file=" + RuntimeDiagnostics.SafeToken(Path.GetFileName(installerPath), 120));
+            var process = (InstallerProcessRunner ?? RunNoCapture)(
+                installerPath, "--silent-install", 180000);
+            RuntimeDiagnostics.Phase(phasePrefix + "_launch_returned", process.SafeSummary());
+            return process;
         }
 
         /// <summary>
@@ -819,8 +1336,8 @@ namespace EightWest.Agent
             {
                 var so = new StringBuilder();
                 var se = new StringBuilder();
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (so) so.AppendLine(e.Data); };
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (se) se.AppendLine(e.Data); };
+                p.OutputDataReceived += (s, e) => SafeAppendProcessOutput(so, e.Data);
+                p.ErrorDataReceived += (s, e) => SafeAppendProcessOutput(se, e.Data);
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
                 if (!p.WaitForExit(timeoutMs))
@@ -836,9 +1353,20 @@ namespace EightWest.Agent
                     timedOut = false;
                     exitCode = p.ExitCode;
                 }
-                lock (se) stderr = se.ToString();
-                lock (so) return so.ToString();
+                stderr = SnapshotProcessOutput(se);
+                return SnapshotProcessOutput(so);
             }
+        }
+
+        private static void SafeAppendProcessOutput(StringBuilder buffer, string line)
+        {
+            if (line == null) return;
+            try { lock (buffer) buffer.AppendLine(line); } catch { }
+        }
+
+        private static string SnapshotProcessOutput(StringBuilder buffer)
+        {
+            try { lock (buffer) return buffer.ToString(); } catch { return ""; }
         }
 
         /// <summary>
@@ -846,16 +1374,56 @@ namespace EightWest.Agent
         /// --silent-install spawns the RustDesk service which inherits the parent's stdout
         /// handle, so a captured ReadToEnd() would block until the service exits (i.e. forever).
         /// </summary>
-        private static void RunNoCapture(string exe, string args, int timeoutMs)
+        private static RustDeskProcessLaunchResult RunNoCapture(string exe, string args, int timeoutMs)
         {
+            var result = new RustDeskProcessLaunchResult { LaunchAttempted = true };
             var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
-            using (var p = Process.Start(psi))
+            try
             {
-                p.WaitForExit(timeoutMs);
+                using (var p = new Process { StartInfo = psi })
+                {
+                    if (!p.Start())
+                    {
+                        result.FailureType = "Process.Start returned false";
+                        return result;
+                    }
+                    result.StartSucceeded = true;
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        result.TimedOut = true;
+                        try
+                        {
+                            p.Kill();
+                            result.KillRequestedAfterTimeout = true;
+                        }
+                        catch { }
+                        try { result.ExitedAfterTimeout = p.WaitForExit(5000); }
+                        catch { result.ExitedAfterTimeout = false; }
+                        result.KilledAfterTimeout = result.KillRequestedAfterTimeout
+                            && result.ExitedAfterTimeout;
+                        if (!result.ExitedAfterTimeout && string.IsNullOrEmpty(result.FailureType))
+                            result.FailureType = "Process remained running after timeout termination request";
+                        return result;
+                    }
+                    result.Returned = true;
+                    result.ExitCode = p.ExitCode;
+                    return result;
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                result.Win32ErrorCode = ex.NativeErrorCode;
+                result.FailureType = ex.GetType().FullName ?? "Win32Exception";
+                return result;
+            }
+            catch (Exception ex)
+            {
+                result.FailureType = ex.GetType().FullName ?? "Exception";
+                return result;
             }
         }
 

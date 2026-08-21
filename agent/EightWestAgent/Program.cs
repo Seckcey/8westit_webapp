@@ -1,5 +1,6 @@
 using System;
 using System.ServiceProcess;
+using System.Diagnostics;
 
 namespace EightWest.Agent
 {
@@ -13,6 +14,28 @@ namespace EightWest.Agent
 
         private static void Main(string[] args)
         {
+            RuntimeDiagnostics.InstallProcessHandlers();
+            int pid = 0;
+            try { using (var process = Process.GetCurrentProcess()) pid = process.Id; } catch { }
+            RuntimeDiagnostics.Phase("process_started",
+                "version=" + Worker.Version
+                + " pid=" + pid
+                + " process64=" + (Environment.Is64BitProcess ? "true" : "false")
+                + " os64=" + (Environment.Is64BitOperatingSystem ? "true" : "false"));
+
+            // MSI commit custom action. It is scheduled as Execute=commit, so this marker can
+            // exist only after InstallFinalize succeeds. The runtime requires it before deleting
+            // any legacy x86 configuration; failure leaves the old source intact.
+            if (args.Length > 0 && args[0].Equals(
+                    "--mark-install-committed", StringComparison.OrdinalIgnoreCase))
+            {
+                var marked = LegacyConfigFileMigration.TryWriteInstallCommitMarker(Worker.Version);
+                RuntimeDiagnostics.Phase("install_commit_marker_completed",
+                    "success=" + (marked ? "true" : "false"));
+                Environment.ExitCode = marked ? 0 : 1;
+                return;
+            }
+
             // Service-internal helper (deliberately undocumented beyond this comment): a
             // lan_deploy job relaunches this exe as the CONSOLE user to raise a one-time
             // Windows credential prompt (see LanDeployer.TryPromptForCreds). The captured
@@ -26,14 +49,24 @@ namespace EightWest.Agent
 
             if (args.Length > 0 && args[0].Equals("console", StringComparison.OrdinalIgnoreCase))
             {
+                RuntimeDiagnostics.Phase("console_mode_entered");
                 Console.WriteLine("8 West IT RMM Agent — console mode. Ctrl+C to quit.");
                 var worker = new Worker();
                 worker.Start();
-                Console.CancelKeyPress += (s, e) => { worker.Stop(); };
+                Console.CancelKeyPress += (s, e) =>
+                {
+                    try { worker.Stop(); }
+                    catch (Exception ex)
+                    {
+                        RuntimeDiagnostics.Phase("console_stop_callback_failed",
+                            RuntimeDiagnostics.DescribeException(ex));
+                    }
+                };
                 System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
                 return;
             }
 
+            RuntimeDiagnostics.Phase("service_dispatcher_entered");
             ServiceBase.Run(new AgentService());
         }
     }

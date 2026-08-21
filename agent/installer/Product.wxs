@@ -8,7 +8,7 @@
     * registers + starts the "EightWestAgent" Windows service (LocalSystem, auto-start)
 
   Build (handled by build-agent.ps1):
-    wix build Product.wxs -ext WixToolset.Util.wixext -b "<bin dir>" -o EightWestAgent.msi
+    wix build -arch x64 Product.wxs -ext WixToolset.Util.wixext -b "<bin dir>" -o EightWestAgent.msi
 
   Install on a client (key + portal supplied here or baked in by build-agent.ps1):
     msiexec /i EightWestAgent.msi ENROLLKEY=<64-hex-key> PORTAL=https://support.8westit.com /qn
@@ -33,7 +33,13 @@
        (7 on FRANKIE_DESKTOP). Stamping the real version makes the next update a true major
        upgrade that sweeps every stale entry in one pass. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.21.0.0" ?>
+  <?define AgentVersion = "1.21.1.0" ?>
+  <?endif?>
+
+  <!-- Fail before WiX emits any package when a caller omits or changes -arch x64.
+       The post-build MSI database validator remains a second, artifact-level guard. -->
+  <?if $(sys.BUILDARCH) != "x64" ?>
+    <?error Milepost Agent MSI packages must be built with WiX -arch x64. ?>
   <?endif?>
 
   <Package Name="Milepost Agent"
@@ -43,12 +49,25 @@
            Compressed="yes"
            Scope="perMachine">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of the Milepost Agent is already installed." />
+    <!-- The accidental 1.21.0 package was an Intel package whose components were nevertheless
+         marked always64; its file keypaths still resolved under Program Files (x86). Remove it
+         inside the new install transaction, after InstallInitialize, so any later x64 failure
+         rolls the removal back instead of leaving the endpoint without Milepost. The x64 file
+         keypaths move to Program Files, so the replacement components deliberately use new GUIDs. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of the Milepost Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <Launch Condition="VersionNT64" Message="Milepost Agent 1.21.1 and later require 64-bit Windows." />
 
     <!-- Supplied on the msiexec command line (or baked in by the build script). -->
-    <Property Id="ENROLLKEY" Secure="yes" Value="$(EnrollDefault)" />
+    <!-- Hidden is load-bearing: Secure passes the property to the elevated server but does not,
+         by itself, keep a verbose MSI log from recording the enrollment key. -->
+    <Property Id="ENROLLKEY" Secure="yes" Hidden="yes" Value="$(EnrollDefault)" />
     <Property Id="PORTAL" Secure="yes" Value="https://support.8westit.com" />
+    <!-- Nonsecret migration provenance. Set to 1 only when AppSearch found no prior portal and
+         the incoming package is using its built-in default. Runtime may then replace that
+         otherwise-ambiguous default from legacy config.json exactly once. -->
+    <Property Id="PORTALDEFAULTEDFORLEGACYFILE" Secure="yes" Value="0" />
 
     <!-- Preserve an existing real EnrollKey across an UNPATCHED upgrade. The auto-update path
          streams the template MSI whose ENROLLKEY is the build placeholder (it can't be byte-patched
@@ -57,15 +76,66 @@
          reset. We read any existing key, and only override ENROLLKEY with it when the INCOMING key
          is the placeholder — so fresh installs via download.php (real byte-patched key, != placeholder)
          and `msiexec ENROLLKEY=<real>` are unaffected. -->
-    <Property Id="EXISTINGENROLLKEY" Secure="yes">
-      <!-- Bitness MUST be always64: cmpRegConfig writes EnrollKey to the 64-bit hive, so the
-           search has to read there too (the default 32-bit view / WOW6432Node is empty, which
-           silently broke the preserve in 1.1.4/1.1.5). -->
-      <RegistrySearch Id="rsExistingEnrollKey" Root="HKLM" Key="SOFTWARE\8WestIT\Agent"
+    <Property Id="EXISTINGENROLLKEY64" Secure="yes" Hidden="yes">
+      <RegistrySearch Id="rsExistingEnrollKey64" Root="HKLM" Key="SOFTWARE\8WestIT\Agent"
                       Name="EnrollKey" Type="raw" Bitness="always64" />
     </Property>
-    <SetProperty Id="ENROLLKEY" Value="[EXISTINGENROLLKEY]" After="AppSearch" Sequence="both"
-                 Condition='EXISTINGENROLLKEY AND ENROLLKEY = "$(EnrollDefault)"' />
+    <Property Id="EXISTINGENROLLKEY32" Secure="yes" Hidden="yes">
+      <RegistrySearch Id="rsExistingEnrollKey32" Root="HKLM" Key="SOFTWARE\8WestIT\Agent"
+                      Name="EnrollKey" Type="raw" Bitness="always32" />
+    </Property>
+    <Property Id="EXISTINGPORTAL64" Secure="yes">
+      <RegistrySearch Id="rsExistingPortal64" Root="HKLM" Key="SOFTWARE\8WestIT\Agent"
+                      Name="PortalUrl" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="EXISTINGPORTAL32" Secure="yes">
+      <RegistrySearch Id="rsExistingPortal32" Root="HKLM" Key="SOFTWARE\8WestIT\Agent"
+                      Name="PortalUrl" Type="raw" Bitness="always32" />
+    </Property>
+
+    <!-- Distinct Type-51 actions make precedence explicit: a canonical 64-bit value wins;
+         Registry32 is only a fallback. Explicit incoming ENROLLKEY/PORTAL values still win. -->
+    <CustomAction Id="PreserveEnrollKey32" Property="ENROLLKEY" Value="[EXISTINGENROLLKEY32]" />
+    <CustomAction Id="PreserveEnrollKey64" Property="ENROLLKEY" Value="[EXISTINGENROLLKEY64]" />
+    <CustomAction Id="PreservePortal32" Property="PORTAL" Value="[EXISTINGPORTAL32]" />
+    <CustomAction Id="PreservePortal64" Property="PORTAL" Value="[EXISTINGPORTAL64]" />
+    <CustomAction Id="MarkPortalDefaultedForLegacyFile"
+                  Property="PORTALDEFAULTEDFORLEGACYFILE" Value="1" />
+    <!-- Commit custom actions are queued before InstallFinalize but execute only after the
+         transaction commits. The agent uses this non-secret marker as the deletion gate for
+         legacy config.json/Registry32 data; failure is fail-safe (the old source is retained). -->
+    <CustomAction Id="MarkInstallCommitted"
+                  FileRef="EightWestAgentExe"
+                  ExeCommand="--mark-install-committed"
+                  Execute="commit"
+                  Impersonate="no"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="MarkPortalDefaultedForLegacyFile" After="AppSearch"
+              Condition='NOT EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+      <Custom Action="PreserveEnrollKey32" After="MarkPortalDefaultedForLegacyFile"
+              Condition='EXISTINGENROLLKEY32 AND NOT EXISTINGENROLLKEY64 AND ENROLLKEY = "$(EnrollDefault)"' />
+      <Custom Action="PreserveEnrollKey64" After="PreserveEnrollKey32"
+              Condition='EXISTINGENROLLKEY64 AND ENROLLKEY = "$(EnrollDefault)"' />
+      <Custom Action="PreservePortal32" After="PreserveEnrollKey64"
+              Condition='EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+      <Custom Action="PreservePortal64" After="PreservePortal32"
+              Condition='EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+      <Custom Action="MarkInstallCommitted" Before="InstallFinalize"
+              Condition='NOT (REMOVE~="ALL")' />
+    </InstallExecuteSequence>
+    <InstallUISequence>
+      <Custom Action="MarkPortalDefaultedForLegacyFile" After="AppSearch"
+              Condition='NOT EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+      <Custom Action="PreserveEnrollKey32" After="MarkPortalDefaultedForLegacyFile"
+              Condition='EXISTINGENROLLKEY32 AND NOT EXISTINGENROLLKEY64 AND ENROLLKEY = "$(EnrollDefault)"' />
+      <Custom Action="PreserveEnrollKey64" After="PreserveEnrollKey32"
+              Condition='EXISTINGENROLLKEY64 AND ENROLLKEY = "$(EnrollDefault)"' />
+      <Custom Action="PreservePortal32" After="PreserveEnrollKey64"
+              Condition='EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+      <Custom Action="PreservePortal64" After="PreservePortal32"
+              Condition='EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+    </InstallUISequence>
 
     <Feature Id="MainFeature" Title="Agent">
       <ComponentGroupRef Id="AgentComponents" />
@@ -80,7 +150,7 @@
     <ComponentGroup Id="AgentComponents" Directory="INSTALLFOLDER">
 
       <!-- Service executable (resolved from the bind path passed via -b). -->
-      <Component Id="cmpAgentExe" Bitness="always64">
+      <Component Id="cmpAgentExe" Guid="04F56291-9B30-40E3-8AFF-ECC2069758C3" Bitness="always64">
         <File Id="EightWestAgentExe" Source="EightWestAgent.exe" KeyPath="yes" />
 
         <ServiceInstall Id="svcInstall"
@@ -108,15 +178,20 @@
 
       <!-- Pinned managed dependency for the Phase 7.3 SNMP collector. It must travel with the
            service executable; otherwise the CLR cannot load SnmpCollector when the service starts. -->
-      <Component Id="cmpSharpSnmpLib" Bitness="always64">
+      <Component Id="cmpSharpSnmpLib" Guid="8A8E0373-6627-4272-8513-75E91DE871C5" Bitness="always64">
         <File Id="SharpSnmpLibDll" Source="SharpSnmpLib.dll" KeyPath="yes" />
       </Component>
 
       <!-- Config the service reads at startup. -->
-      <Component Id="cmpRegConfig" Bitness="always64">
+      <Component Id="cmpRegConfig" Guid="D058C9C3-2862-4477-A153-EE7CED8D5232" Bitness="always64">
         <RegistryKey Root="HKLM" Key="SOFTWARE\8WestIT\Agent">
           <RegistryValue Type="string" Name="PortalUrl" Value="[PORTAL]" KeyPath="yes" />
           <RegistryValue Type="string" Name="EnrollKey" Value="[ENROLLKEY]" />
+          <RegistryValue Type="string" Name="PortalDefaultedForLegacyFile"
+                         Value="[PORTALDEFAULTEDFORLEGACYFILE]" />
+          <!-- MSI ownership makes this value uninstall-clean. "pending" is deliberately not a
+               version, so cleanup remains fail-closed until the commit action overwrites it. -->
+          <RegistryValue Type="string" Name="InstallCommitVersion" Value="pending" />
         </RegistryKey>
       </Component>
 
@@ -125,7 +200,7 @@
            self-contained. The "lite" template omits it (agent downloads on
            first run) for a ~1 MB installer. -->
       <?ifdef BundleRustDesk ?>
-      <Component Id="cmpRustDeskSetup" Bitness="always64">
+      <Component Id="cmpRustDeskSetup" Guid="97CE959D-5121-47A0-9E0B-C3D380960FB8" Bitness="always64">
         <File Id="RustDeskSetup" Source="rustdesk-setup.exe" KeyPath="yes" />
       </Component>
       <?endif?>

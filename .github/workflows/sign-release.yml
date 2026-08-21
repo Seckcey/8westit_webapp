@@ -251,6 +251,12 @@ jobs:
             if ($msiVersion -cne $expectedMsi) {
               throw "REFUSED: $msi ProductVersion '$msiVersion' does not equal expected '$expectedMsi'."
             }
+            # Reinspect the final, signed artifact itself. This catches any future build-path
+            # regression to an x86 package before release artifacts can be uploaded.
+            ./agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi
+            if ($LASTEXITCODE -ne 0) {
+              throw "REFUSED: final signed MSI package validation failed for $msi."
+            }
             Write-Host "    version verified: $msi ProductVersion=$msiVersion"
           }
           Write-Host "VERSION ARTIFACT OK - exe=$productVersion worker=$workerReportedVersion msi=$expectedMsi"

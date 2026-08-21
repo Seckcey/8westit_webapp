@@ -107,9 +107,11 @@ try {
   # 5. Build the Lite MSI ONLY (no RustDesk download) from the bin dir containing the SIGNED exe.
   Step 'Building Lite MSI (packages the signed exe)'
   $liteMsi = Join-Path $work 'agent-template-lite.msi'
-  & wix build $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" -b "$binDir" -b "$instDir" -o $liteMsi
+  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" -b "$binDir" -b "$instDir" -o $liteMsi
   if ($LASTEXITCODE -ne 0) { throw "wix build (lite) failed (exit $LASTEXITCODE)" }
   if (-not (Test-Path $liteMsi)) { throw 'lite MSI not produced' }
+  & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $liteMsi
+  if ($LASTEXITCODE -ne 0) { throw 'lite MSI architecture/package validation failed' }
 
   # 6. Confirm the exe packaged in the MSI IS the signed one (admin-extract, compare SHA-256).
   Step 'Confirming the packaged executable is the signed executable'

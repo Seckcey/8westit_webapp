@@ -246,19 +246,32 @@ namespace EightWest.Agent
             };
             var outSb = new StringBuilder();
             var errSb = new StringBuilder();
+            var outGate = new object();
+            var errGate = new object();
             using (var p = new Process { StartInfo = psi })
             {
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) outSb.AppendLine(e.Data); };
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) errSb.AppendLine(e.Data); };
+                p.OutputDataReceived += (s, e) => SafeAppend(outSb, outGate, e.Data);
+                p.ErrorDataReceived += (s, e) => SafeAppend(errSb, errGate, e.Data);
                 p.Start();
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
                 if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } throw new Exception("winget timed out"); }
                 p.WaitForExit();
                 exitCode = p.ExitCode;
-                stderr = errSb.ToString();
-                return outSb.ToString();
+                stderr = Snapshot(errSb, errGate);
+                return Snapshot(outSb, outGate);
             }
+        }
+
+        private static void SafeAppend(StringBuilder buffer, object gate, string line)
+        {
+            if (line == null) return;
+            try { lock (gate) buffer.AppendLine(line); } catch { }
+        }
+
+        private static string Snapshot(StringBuilder buffer, object gate)
+        {
+            try { lock (gate) return buffer.ToString(); } catch { return ""; }
         }
 
         private static JobResult Succeeded(string output) =>

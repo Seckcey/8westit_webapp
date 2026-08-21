@@ -717,6 +717,30 @@ test('the ten substantive jobs exist', () => {
   }
 });
 
+test('required clean Windows CI proves the exact RustDesk release hash and vendor signature', () => {
+  const readiness = jobBlock(CODE, 'authenticode-readiness');
+  assert.ok(readiness.length > 0, 'authenticode-readiness job must be readable');
+  const match = readiness.match(/^ {6}- name: Prove pinned RustDesk 1\.4\.8 artifact trust \(clean download\)\s*$([\s\S]*?)(?=^ {6}- name:|(?![\s\S]))/m);
+  assert.ok(match, 'required clean RustDesk artifact trust step is missing');
+  const step = stripComments(match[1]);
+  assert.match(step, /Invoke-MilepostHttpsDownload -Url \$rustDeskUrl/,
+    'the gate must use the bounded manual HTTPS redirect helper');
+  assert.match(step, /Test-RustDeskInstaller\.ps1[\s\S]*-ExpectedSha256 \$rustDeskSha256/,
+    'the gate must enforce the shared exact hash plus PURSLANE Authenticode validator');
+  assert.match(step, /rustdesk\/rustdesk\/releases\/download\/1\.4\.8\/rustdesk-1\.4\.8-x86_64\.exe/);
+  assert.match(step, /F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2/);
+  assert.match(step, /\$env:RUNNER_TEMP/,
+    'the live artifact must stay in the ephemeral runner temp directory');
+  assert.match(step, /try \{[\s\S]*finally \{[\s\S]*Remove-Item -LiteralPath \$downloadPath/,
+    'the disposable artifact must be removed even when validation fails');
+  assert.doesNotMatch(step, /^ {8}(?:if|continue-on-error):/m,
+    'the required trust step cannot be conditional or failure-tolerant');
+  assert.doesNotMatch(step, /agent[\\/]installer[\\/]rustdesk-setup\.exe/,
+    'the clean gate cannot depend on an ignored developer-machine cache');
+  assert.ok(CI_GATE_RESULTS.some(([job]) => job === 'authenticode-readiness'),
+    'ci-gate must require the job that owns the RustDesk trust proof');
+});
+
 test('the Linux agent job pins Go and proves native/race/cross-package contracts', () => {
   const block = jobBlock(CODE, 'agent-linux');
   assert.ok(block.length > 0, 'agent-linux job must be readable');
@@ -849,7 +873,7 @@ test('the required test commands are actually present', () => {
     ['SNMP network-alert two-tenant DB test', /php portal\/tests\/snmp_network_alerts_db_test\.php/],
     ['agent Release build', /dotnet build agent\/EightWestAgent\/EightWestAgent\.csproj -c Release/],
     ['assertion harness', /EightWestAgent\.Tests\.exe/],
-    ['all 597 assertions', /ALL 597 ASSERTIONS PASSED/],
+    ['all 735 assertions', /ALL 735 ASSERTIONS PASSED/],
     ['pinned Playwright install', /playwright@1\.62\.0/],
     ['required Playwright browser test', /node portal\/tests\/onboarding_tour_browser_test\.mjs/],
     ['required shared Westy layout browser test', /node portal\/tests\/westy_layout_contract_test\.mjs/],

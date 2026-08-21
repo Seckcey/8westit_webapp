@@ -158,17 +158,17 @@ test('foundation helper is pure and enforces closed security vocabulary', () => 
   assert.doesNotMatch(helper, /\b(?:db|tenant_query|tenant_prepare)\s*\(/);
 });
 
-test('combined agent 1.21.0 advertises the registered collector and pins the reviewed dependency', () => {
+test('combined agent 1.21.1 advertises the registered collector and pins the reviewed dependency', () => {
   assert.match(capabilities, /'snmp_collector'\s*=>[^\n]*'min_version'\s*=>\s*'1\.17\.0'/);
   const start = worker.indexOf('AdvertisedCapabilities');
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
-  assert.match(agentProject, /<Version>1\.21\.0<\/Version>/);
+  assert.match(agentProject, /<Version>1\.21\.1<\/Version>/);
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
 });
 
-test('agent 1.21.0 retains fixed non-sensitive SNMP diagnostic categories', () => {
+test('agent 1.21.1 retains fixed non-sensitive SNMP diagnostic categories', () => {
   for (const code of ['timeout', 'auth_report_rejected', 'transport_error', 'protocol_error']) {
     assert.match(agentCollector, new RegExp(`Failure[A-Za-z]+\\s*=\\s*"${code}"`));
     assert.match(polling, new RegExp(`['"]${code}['"]`));
