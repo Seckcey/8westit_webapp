@@ -347,9 +347,9 @@ try {
         'catalog_revisionisnotnull',
         'catalog_imported_atisnotnull',
         'char_lengthcatalog_keybetween3and64',
-        "catalog_keynotregexp'[^a-z0-9_]'",
+        "notregexp_likecatalog_key,_utf8mb4'[^a-z0-9_]'",
         'char_lengthcatalog_revision=64',
-        "catalog_revisionnotregexp'[^0-9a-f]'",
+        "notregexp_likecatalog_revision,_utf8mb4'[^0-9a-f]'",
         'then1else0end=1',
     ];
     $cursor = 0;
