@@ -335,7 +335,9 @@ try {
     $checkStatement->execute([$schema, 'scripts', 'CHECK']);
     $checks = $checkStatement->fetchAll();
     $clause = count($checks) === 1 ? (string)$checks[0]['CHECK_CLAUSE'] : '';
-    $flatClause = strtolower((string)preg_replace('/[\s`()]+/', '', $clause));
+    // MySQL may expose string-literal quotes either directly or backslash-escaped
+    // through INFORMATION_SCHEMA, so normalize presentation-only escaping here.
+    $flatClause = strtolower((string)preg_replace('/[\s`()\\\\]+/', '', $clause));
     $orderedClauseTokens = [
         'casewhen',
         'catalog_keyisnull',
