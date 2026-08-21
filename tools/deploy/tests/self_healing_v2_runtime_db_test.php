@@ -360,7 +360,7 @@ try {
         VALUES (1101,11,'legacy:test','legacy','test','warning','open',?,NULL)")
         ->execute([$legacyCreatedAt]);
     $pdo->prepare('INSERT INTO automation_runs
-        (id,automation_id,alert_id,agent_id,job_id,created_at) VALUES (1101,11,1101,11,1001,?)')
+        (id,automation_id,alert_id,agent_id,job_id,created_at) VALUES (9001,11,1101,11,1001,?)')
         ->execute([$legacyCreatedAt]);
 
     $pdo->beginTransaction();
