@@ -146,6 +146,18 @@ if [[ "$SCEN" == snmp_network_rules_* ]]; then
   ARCHIVESNMPNRULES="$PKGSNMPNRULES/milepost-migration.tar.gz"
 fi
 
+# Self-Healing v2 is tracked at the target commit. Build only for its focused scenarios so the existing
+# suite stays quick while still exercising the real immutable-blob packager and fixed catalog mapping.
+ARCHIVESELFHEALINGV2=""
+if [[ "$SCEN" == self_healing_v2_* ]]; then
+  SELF_HEALING_V2_TARGET="$(cd "$ROOT" && git rev-parse HEAD)"
+  PKGSELFHEALINGV2="$WORK/pkgselfhealingv2"; mkdir -p "$PKGSELFHEALINGV2"
+  bash "$DEPLOY/build_migration.sh" "$SELF_HEALING_V2_TARGET" \
+    self_healing_v2 "$PKGSELFHEALINGV2" >/dev/null 2>&1 \
+    || { echo "  [FAIL] could not build the Self-Healing v2 migration package"; echo "MIGRATION SCENARIO $SCEN: FAIL"; exit 1; }
+  ARCHIVESELFHEALINGV2="$PKGSELFHEALINGV2/milepost-migration.tar.gz"
+fi
+
 # ── canned applier responses (introspect/apply). Overridden per scenario. ────────────────────────────────
 INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":null,"mismatches":["table absent"]}'
 INTRO_OK='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"mismatches":[]}'
@@ -193,6 +205,15 @@ SNMP_NRULES_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schem
 SNMP_NRULES_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":4,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_rule_policies","network_rule_states","network_rule_alerts","network_rule_deliveries"],"rows_by_table":{"network_rule_policies":1,"network_rule_states":1,"network_rule_alerts":1,"network_rule_deliveries":1},"drift":false,"mismatches":[]}'
 SNMP_NRULES_INTRO_DRIFT='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":["network_rule_policies"],"rows_by_table":{"network_rule_policies":0},"drift":true,"mismatches":["network_rule_policies column set or order mismatch"]}'
 SNMP_NRULES_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["network_rule_policies","network_rule_states","network_rule_alerts","network_rule_deliveries"],"rows_by_table":{"network_rule_policies":0,"network_rule_states":0,"network_rule_alerts":0,"network_rule_deliveries":0},"drift":false,"mismatches":[]}'
+
+# Self-Healing v2 uses the same bounded non-empty-table count across the exact ordered two-table family.
+SELF_HEALING_V2_INTRO_ABSENT='{"action":"introspect","table_exists":false,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":[],"rows_by_table":[],"drift":false,"mismatches":[]}'
+SELF_HEALING_V2_INTRO_PREFIX='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":true,"present_tables":["automation_v2_policies"],"rows_by_table":{"automation_v2_policies":0},"drift":false,"mismatches":[]}'
+SELF_HEALING_V2_INTRO_PREFIX_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":1,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":["automation_v2_policies"],"rows_by_table":{"automation_v2_policies":1},"drift":true,"mismatches":["nonempty policies-only prefix is not resumable"]}'
+SELF_HEALING_V2_INTRO_WRONG_ORDER='{"action":"introspect","table_exists":true,"schema_ok":false,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":false,"column_ok":false,"partial_create_ok":false,"present_tables":["automation_run_outcomes"],"rows_by_table":{"automation_run_outcomes":0},"drift":true,"mismatches":["automation_run_outcomes exists without automation_v2_policies"]}'
+SELF_HEALING_V2_INTRO_EXACT_EMPTY='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["automation_v2_policies","automation_run_outcomes"],"rows_by_table":{"automation_v2_policies":0,"automation_run_outcomes":0},"drift":false,"mismatches":[]}'
+SELF_HEALING_V2_INTRO_EXACT_POPULATED='{"action":"introspect","table_exists":true,"schema_ok":true,"row_count":2,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["automation_v2_policies","automation_run_outcomes"],"rows_by_table":{"automation_v2_policies":1,"automation_run_outcomes":1},"drift":false,"mismatches":[]}'
+SELF_HEALING_V2_APPLY_OK='{"action":"apply","ok":true,"table_exists":true,"schema_ok":true,"row_count":0,"row_count_is_nonempty_table_count":true,"column_exists":true,"column_ok":true,"partial_create_ok":false,"present_tables":["automation_v2_policies","automation_run_outcomes"],"rows_by_table":{"automation_v2_policies":0,"automation_run_outcomes":0},"drift":false,"mismatches":[]}'
 
 STUB_INTROSPECT="$WORK/introspect.json"; printf '%s' "$INTRO_ABSENT" > "$STUB_INTROSPECT"
 STUB_APPLY="$WORK/apply.json";           printf '%s' "$APPLY_OK"    > "$STUB_APPLY"
@@ -270,6 +291,12 @@ run_migrate_snmp_network_rules() { # <mode> — same, for the four-table SNMP ne
   OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
         MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
         bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESNMPNRULES" 2>&1)"; RC=$?
+}
+
+run_migrate_self_healing_v2() { # <mode> — same, for the two-table Self-Healing v2 package
+  OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+        MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+        bash "$DEPLOY/remote_migrate.sh" "$1" "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
 }
 
 seed_receipt() { # writes a matching receipt so the idempotent-retry path can find one. Args: <id> <exec_sha>
@@ -559,6 +586,57 @@ seed_snmp_network_rules_receipt() {
   "kind": "milepost-migration-receipt",
   "migrationId": "phase7_3_snmp_network_rules",
   "table": "network_rule_policies",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "appliedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "verification": "ok"
+}
+JSON
+}
+
+seed_self_healing_v2_intent() {
+  local target ts backup sha size exec_sha
+  target="$SELF_HEALING_V2_TARGET"; ts="20260821T100000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- pre-DDL verified Self-Healing v2 backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  size="$(wc -c < "$backup" | tr -d ' ')"
+  exec_sha="$(cd "$ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field self_healing_v2 exec_sha256')"
+  cat > "$BK/milepost-migration-intent-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-intent",
+  "schemaVersion": "1.0.0",
+  "migrationId": "self_healing_v2",
+  "table": "automation_v2_policies",
+  "checksum": "$exec_sha",
+  "targetSha": "$target",
+  "preparedAtUtc": "$ts",
+  "backupFile": "$(basename "$backup")",
+  "backupSha256": "$sha",
+  "backupSizeBytes": $size,
+  "verification": "backup_verified"
+}
+JSON
+}
+
+seed_self_healing_v2_receipt() {
+  local target ts backup sha exec_sha
+  target="$SELF_HEALING_V2_TARGET"; ts="20260821T110000Z"
+  backup="$BK/milepost-dbbackup-$ts-$target.sql"
+  printf '%s\n' '-- verified Self-Healing v2 receipt backup' \
+    'CREATE DATABASE IF NOT EXISTS acct_rmm;' > "$backup"
+  sha="$(cd "$ROOT" && bash -c 'source tools/deploy/lib.sh; mp_sha256 "$1"' _ "$backup")"
+  exec_sha="$(cd "$ROOT" && bash -c \
+    'source tools/deploy/lib.sh; source tools/deploy/migration_lib.sh; mpm_field self_healing_v2 exec_sha256')"
+  cat > "$BK/milepost-migration-receipt-$ts-$target.json" <<JSON
+{
+  "kind": "milepost-migration-receipt",
+  "migrationId": "self_healing_v2",
+  "table": "automation_v2_policies",
   "checksum": "$exec_sha",
   "targetSha": "$target",
   "appliedAtUtc": "$ts",
@@ -1098,6 +1176,149 @@ case "$SCEN" in
     grep -q "does not match the pinned resumable empty prefix" <<<"$OUT" || fail "SNMP network-rule drift refusal was not explicit: $OUT"
     after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"; [[ "$before" == "$after" ]] || fail "SNMP network-rule drift created a backup"
     [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] || fail "SNMP network-rule drift wrote a receipt"
+    finish ;;
+
+  self_healing_v2_bad_archive_refuses)
+    BAD="$WORK/self-healing-v2-bad-archive"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVESELFHEALINGV2" -C "$BAD/pkg"
+    printf '%s\n' '-- unapproved extra payload' > "$BAD/pkg/migration/unapproved.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "Self-Healing v2 should refuse an archive with an extra payload"
+    grep -Eqi "archive|entry|member|refused" <<<"$OUT" \
+      || fail "Self-Healing v2 bad archive refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "Self-Healing v2 bad archive touched the backup root"
+    finish ;;
+
+  self_healing_v2_hash_mismatch_refuses)
+    BAD="$WORK/self-healing-v2-bad-hash"; mkdir -p "$BAD/pkg"
+    tar -xzf "$ARCHIVESELFHEALINGV2" -C "$BAD/pkg"
+    sed -i '0,/automation_v2_policies/s//automation_v2_policiex/' \
+      "$BAD/pkg/migration/2026-08-21_self_healing_v2.sql"
+    ( cd "$BAD/pkg" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+      --mtime="UTC 2020-01-01" -czf ../bad.tar.gz migration manifests )
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" \
+          bash "$DEPLOY/remote_migrate.sh" apply "$BAD/bad.tar.gz" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "Self-Healing v2 should refuse a checksum-mismatched payload"
+    grep -qi "checksum mismatch" <<<"$OUT" \
+      || fail "Self-Healing v2 hash refusal was not explicit: $OUT"
+    [[ -z "$(find "$BK" -type f 2>/dev/null)" ]] || fail "Self-Healing v2 bad hash touched the backup root"
+    finish ;;
+
+  self_healing_v2_backup_refuses)
+    printf '%s' "$SELF_HEALING_V2_INTRO_ABSENT" > "$STUB_INTROSPECT"
+    printf '%s' "$SELF_HEALING_V2_APPLY_OK" > "$STUB_APPLY"
+    OUT="$(MP_PORTAL_ROOT="$PORTAL" MP_DOCROOT="$DOC" MP_BACKUP_ROOT="$BK" \
+          MP_PHP="$PHP_STUB" MP_MYSQLDUMP="$DUMP_STUB" MP_STUB_DUMP_FAIL=1 \
+          bash "$DEPLOY/remote_migrate.sh" apply "$ARCHIVESELFHEALINGV2" 2>&1)"; RC=$?
+    (( RC != 0 )) || fail "Self-Healing v2 should refuse when its backup fails"
+    grep -qi "backup failed" <<<"$OUT" || fail "Self-Healing v2 backup refusal was not explicit: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" && fail "Self-Healing v2 applied after backup failure"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
+      || fail "Self-Healing v2 wrote a receipt after backup failure"
+    finish ;;
+
+  self_healing_v2_apply_success)
+    printf '%s' "$SELF_HEALING_V2_INTRO_ABSENT" > "$STUB_INTROSPECT"
+    printf '%s' "$SELF_HEALING_V2_APPLY_OK" > "$STUB_APPLY"
+    run_migrate_self_healing_v2 apply
+    (( RC == 0 )) || fail "Self-Healing v2 fresh apply exited $RC: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "Self-Healing v2 fresh apply did not report success: $OUT"
+    grep -q "no policies, outcomes, approvals, jobs, automations, or activation created" <<<"$OUT" \
+      || fail "Self-Healing v2 fresh apply did not preserve the inert rollout boundary: $OUT"
+    [[ "$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Self-Healing v2 fresh apply lacks exactly one backup"
+    [[ "$(find "$BK" -name 'milepost-migration-intent-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Self-Healing v2 fresh apply lacks exactly one intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Self-Healing v2 fresh apply lacks exactly one receipt"
+    grep -q '"migrationId": "self_healing_v2"' "$BK"/milepost-migration-intent-*.json \
+      || fail "Self-Healing v2 intent has the wrong migration id"
+    [[ -z "$(find "$BK" -name '.mp-migrate-defaults-*.cnf' 2>/dev/null)" ]] \
+      || fail "Self-Healing v2 fresh apply leaked backup options"
+    finish ;;
+
+  self_healing_v2_prefix_resume)
+    printf '%s' "$SELF_HEALING_V2_INTRO_PREFIX" > "$STUB_INTROSPECT"
+    printf '%s' "$SELF_HEALING_V2_APPLY_OK" > "$STUB_APPLY"
+    seed_self_healing_v2_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC == 0 )) || fail "Self-Healing v2 prefix resume exited $RC: $OUT"
+    grep -q "exact empty Self-Healing v2 policies-first prefix" <<<"$OUT" \
+      || fail "Self-Healing v2 prefix resume was not reported: $OUT"
+    grep -q "MIGRATION APPLIED" <<<"$OUT" || fail "Self-Healing v2 prefix resume did not finish"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 prefix resume created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Self-Healing v2 prefix resume lacks exactly one receipt"
+    finish ;;
+
+  self_healing_v2_nonempty_prefix_refuses)
+    printf '%s' "$SELF_HEALING_V2_INTRO_PREFIX_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$SELF_HEALING_V2_APPLY_OK" > "$STUB_APPLY"
+    seed_self_healing_v2_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC != 0 )) || fail "Self-Healing v2 should refuse a populated pre-receipt prefix"
+    grep -qi "does not match the pinned resumable empty policies-first prefix" <<<"$OUT" \
+      || fail "Self-Healing v2 populated-prefix refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 populated-prefix refusal created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
+      || fail "Self-Healing v2 populated-prefix refusal wrote a receipt"
+    finish ;;
+
+  self_healing_v2_wrong_order_refuses)
+    printf '%s' "$SELF_HEALING_V2_INTRO_WRONG_ORDER" > "$STUB_INTROSPECT"
+    printf '%s' "$SELF_HEALING_V2_APPLY_OK" > "$STUB_APPLY"
+    seed_self_healing_v2_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC != 0 )) || fail "Self-Healing v2 should refuse outcomes-first state"
+    grep -q "does not match the pinned resumable empty policies-first prefix" <<<"$OUT" \
+      || fail "Self-Healing v2 wrong-order refusal was not explicit: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 wrong-order refusal created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-receipt-*.json' 2>/dev/null)" ]] \
+      || fail "Self-Healing v2 wrong-order refusal wrote a receipt"
+    finish ;;
+
+  self_healing_v2_receipt_gap_recovery)
+    printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_EMPTY" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_self_healing_v2_intent
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC == 0 )) || fail "Self-Healing v2 receipt-gap recovery exited $RC: $OUT"
+    grep -q "MIGRATION RECOVERED" <<<"$OUT" || fail "Self-Healing v2 receipt-gap recovery was not reported: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 receipt-gap recovery created a new backup"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Self-Healing v2 receipt-gap recovery lacks exactly one receipt"
+    finish ;;
+
+  self_healing_v2_populated_idempotent_retry)
+    printf '%s' "$SELF_HEALING_V2_INTRO_EXACT_POPULATED" > "$STUB_INTROSPECT"
+    printf '%s' "$APPLY_BAD" > "$STUB_APPLY"
+    seed_self_healing_v2_receipt
+    before="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    run_migrate_self_healing_v2 apply
+    (( RC == 0 )) || fail "Self-Healing v2 populated idempotent retry exited $RC: $OUT"
+    grep -q "MIGRATION ALREADY APPLIED" <<<"$OUT" \
+      || fail "Self-Healing v2 populated idempotent retry was not reported: $OUT"
+    grep -q "2 non-empty tables preserved" <<<"$OUT" \
+      || fail "Self-Healing v2 populated idempotent retry lost its bounded count: $OUT"
+    after="$(find "$BK" -name 'milepost-dbbackup-*.sql' | wc -l | tr -d ' ')"
+    [[ "$before" == "$after" ]] || fail "Self-Healing v2 populated idempotent retry created a new backup"
+    [[ -z "$(find "$BK" -name 'milepost-migration-intent-*.json' 2>/dev/null)" ]] \
+      || fail "Self-Healing v2 populated idempotent retry created an intent"
+    [[ "$(find "$BK" -name 'milepost-migration-receipt-*.json' | wc -l | tr -d ' ')" == "1" ]] \
+      || fail "Self-Healing v2 populated idempotent retry replaced or duplicated its receipt"
     finish ;;
 
   migrate_audit)

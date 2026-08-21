@@ -10,12 +10,12 @@
  *      checksum-mismatch refusal, unexpected-existing-table refusal, tenant-provisioning DDL/receipt
  *      crash recovery with a verified pre-DDL intent, no credential leak);
  *   2. there is NO DRIFT between the migration file, the shell catalog pins, and the PHP applier pins;
- *   3. the mechanism is a FIXED seventeen-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
+ *   3. the mechanism is a FIXED eighteen-id selection (phase4a4_approval_table + phase4a8_assistant_enum +
  *      phase6_1c_isolation + phase6_1c_jobs_enum + phase7_t2_tenancy + phase7_t6_tenant_settings +
  *      tenant_provision_requests + onboarding_tutorial_state + phase3_recurring_patching +
  *      phase7_3_snmp_foundation + phase7_3_snmp_client_secrets + phase7_3_snmp_health_monitoring +
  *      phase7_3_snmp_network_alerts + phase7_3_snmp_interfaces + phase7_3_snmp_lldp_topology +
- *      phase7_3_snmp_interface_history + phase7_3_snmp_network_rules) with a
+ *      phase7_3_snmp_interface_history + phase7_3_snmp_network_rules + self_healing_v2) with a
  *      DISTINCT confirmation phrase per id and no arbitrary SQL / path / command / database input, and
  *      never prints credentials.
  */
@@ -82,6 +82,10 @@ const PINSNMPIFH_EXEC = '8dff1f3c230dd2b0ff338407242f788bb242b2d40629e68dab0654b
 const MIGSNMPNRULES_REL = 'portal/db/migrations/2026-08-16_phase7_3_snmp_network_rules.sql';
 const PINSNMPNRULES_FULL = '312a59743b9f51dd4ae6fd29649f8cf5b50d8e5fb3a1809ff09b9abee83a457a';
 const PINSNMPNRULES_EXEC = '8cebee6b62f552a2c7c78e9f788555aa0884bebe16691b9e711b923751b53b9e';
+const MIGSELFHEALINGV2_REL = 'portal/db/migrations/2026-08-21_self_healing_v2.sql';
+const PINSELFHEALINGV2_FULL = '95ff13edced5d729dbe1b6d8f2ee0c19a53472ff4f68c0e64cd56e92e4f80a6f';
+const PINSELFHEALINGV2_EXEC = '59ed10ce30a28518e0293e05d114f0ead2808d384392225c8844005ef7775853';
+const PINSELFHEALINGV2_SIZE = 7408;
 
 const LIBM = readN('tools/deploy/migration_lib.sh');
 const PHPA = readN('tools/deploy/apply_phase4a4_migration.php');
@@ -100,6 +104,8 @@ const PHPASNMPINTERFACES = readN('tools/deploy/apply_snmp_interfaces_migration.p
 const PHPASNMPLLDP = readN('tools/deploy/apply_snmp_lldp_topology_migration.php');
 const PHPASNMPIFH = readN('tools/deploy/apply_snmp_interface_history_migration.php');
 const PHPASNMPNRULES = readN('tools/deploy/apply_snmp_network_rules_migration.php');
+const PHPASELFHEALINGV2 = readN('tools/deploy/apply_self_healing_v2_migration.php');
+const SELFHEALINGV2_CONTRACT = readN('tools/deploy/self_healing_v2_migration_contract.php');
 const REMOTE = readN('tools/deploy/remote_migrate.sh');
 const RECEIVER = readN('tools/deploy/receiver.sh');
 const CONFIRM = readN('tools/deploy/confirm_migration.sh');
@@ -143,6 +149,15 @@ const SCENARIOS = [
   'snmp_network_rules_receipt_gap_recovery',
   'snmp_network_rules_already_applied_retry',
   'snmp_network_rules_drift_refuses',
+  'self_healing_v2_bad_archive_refuses',
+  'self_healing_v2_hash_mismatch_refuses',
+  'self_healing_v2_backup_refuses',
+  'self_healing_v2_apply_success',
+  'self_healing_v2_prefix_resume',
+  'self_healing_v2_nonempty_prefix_refuses',
+  'self_healing_v2_wrong_order_refuses',
+  'self_healing_v2_receipt_gap_recovery',
+  'self_healing_v2_populated_idempotent_retry',
   'migrate_audit',
   'migrate_apply_success',
   'pilot_window_refuses_apply',
@@ -336,6 +351,38 @@ test('SNMP network-rule protected-runner scenarios pin all bounded recovery stat
 });
 
 /* ── 2. No drift: migration file ⇄ shell catalog ⇄ PHP applier. ──────────────────────────────────────── */
+
+test('Self-Healing v2 protected-runner scenarios pin the full fail-closed two-table lifecycle', () => {
+  assert.match(MIGRATION_SCENARIOS, /if \[\[ "\$SCEN" == self_healing_v2_\* \]\]; then/,
+    'every Self-Healing v2 scenario must use its immutable-blob package builder');
+  assert.match(MIGRATION_SCENARIOS, /run_migrate_self_healing_v2\(\)/,
+    'Self-Healing v2 scenarios must use their dedicated protected runner');
+  assert.match(MIGRATION_SCENARIOS, /seed_self_healing_v2_intent\(\)/,
+    'Self-Healing v2 recovery must use an identity-bound pre-DDL intent');
+  assert.match(MIGRATION_SCENARIOS, /seed_self_healing_v2_receipt\(\)/,
+    'Self-Healing v2 idempotency must use an identity-bound strict receipt');
+  for (const scenario of [
+    'self_healing_v2_bad_archive_refuses',
+    'self_healing_v2_hash_mismatch_refuses',
+    'self_healing_v2_backup_refuses',
+    'self_healing_v2_apply_success',
+    'self_healing_v2_prefix_resume',
+    'self_healing_v2_nonempty_prefix_refuses',
+    'self_healing_v2_wrong_order_refuses',
+    'self_healing_v2_receipt_gap_recovery',
+    'self_healing_v2_populated_idempotent_retry',
+  ]) {
+    assert.match(MIGRATION_SCENARIOS, new RegExp(`\\n  ${scenario}\\)`),
+      `missing protected-runner case for ${scenario}`);
+  }
+  assert.match(MIGRATION_SCENARIOS, /Self-Healing v2 prefix resume created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /Self-Healing v2 receipt-gap recovery created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /Self-Healing v2 populated idempotent retry created a new backup/);
+  assert.match(MIGRATION_SCENARIOS, /SELF_HEALING_V2_INTRO_WRONG_ORDER=.*"drift":true/,
+    'outcomes-first must be represented as non-resumable drift');
+  assert.match(MIGRATION_SCENARIOS, /SELF_HEALING_V2_INTRO_PREFIX_POPULATED=.*"row_count":1/,
+    'a nonempty pre-receipt prefix must have a bounded refusal fixture');
+});
 
 test('the migration file matches the pinned full + executable-section SHA-256', () => {
   const buf = fs.readFileSync(path.join(REPO_ROOT, MIG_REL));
@@ -1245,8 +1292,95 @@ test('php lint and the pure SNMP network-rule verifier pass', (t) => {
     'pure verifier must complete all thirteen exact-metadata checks');
 });
 
-test('the catalog is a fixed seventeen-id selection with no arbitrary path/SQL/command input', () => {
-  // The catalog legitimately pins EXACTLY seventeen migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
+test('the Self-Healing v2 migration, shell catalog, and sole PHP contract authority match exactly', () => {
+  const bytes = Buffer.from(readN(MIGSELFHEALINGV2_REL), 'utf8');
+  assert.equal(bytes.length, PINSELFHEALINGV2_SIZE, 'Self-Healing v2 tracked blob byte-size drift');
+  assert.equal(sha256(bytes), PINSELFHEALINGV2_FULL, 'Self-Healing v2 full SHA-256 drift');
+  const marker = Buffer.from('SET NAMES utf8mb4;');
+  const idx = bytes.indexOf(marker);
+  assert.ok(idx >= 0, 'Self-Healing v2 migration must retain its executable section');
+  assert.equal(sha256(bytes.subarray(idx)), PINSELFHEALINGV2_EXEC,
+    'Self-Healing v2 executable SHA-256 drift');
+
+  assert.ok(LIBM.includes(`MPM_ID_SELF_HEALING_V2="self_healing_v2"`));
+  assert.ok(LIBM.includes(`MPM_REPO_PATH_SELF_HEALING_V2="${MIGSELFHEALINGV2_REL}"`));
+  assert.ok(LIBM.includes(`MPM_FULL_SHA256_SELF_HEALING_V2="${PINSELFHEALINGV2_FULL}"`));
+  assert.ok(LIBM.includes(`MPM_EXEC_SHA256_SELF_HEALING_V2="${PINSELFHEALINGV2_EXEC}"`));
+  assert.ok(LIBM.includes('MPM_MODE_SELF_HEALING_V2="100644"'));
+  assert.ok(LIBM.includes(`MPM_SIZE_BYTES_SELF_HEALING_V2="${PINSELFHEALINGV2_SIZE}"`));
+  assert.ok(LIBM.includes('MPM_TABLE_SELF_HEALING_V2="automation_v2_policies"'));
+  assert.match(LIBM, /id" == "\$MPM_ID_SELF_HEALING_V2"/,
+    'mpm_field must give Self-Healing v2 its own explicit catalog branch');
+  assert.match(LIBM, /migration\/\$baseselfhealing/,
+    'the migration archive allow-list must admit only the pinned Self-Healing v2 basename');
+  assert.match(LIBM, /MPM_REPO_PATH_SELF_HEALING_V2[\s\S]*MPM_ID_SELF_HEALING_V2/,
+    'the reverse basename mapping must resolve the Self-Healing v2 id');
+  assert.match(LIBM, /size" != "\$MPM_SIZE_BYTES_SELF_HEALING_V2"/,
+    'the runner must enforce the exact tracked Self-Healing v2 blob size');
+
+  for (const [name, value] of [
+    ['MP_SHV2_MIGRATION_ID', 'self_healing_v2'],
+    ['MP_SHV2_MIGRATION_REPO_PATH', MIGSELFHEALINGV2_REL],
+    ['MP_SHV2_MIGRATION_FULL_SHA256', PINSELFHEALINGV2_FULL],
+    ['MP_SHV2_MIGRATION_EXEC_SHA256', PINSELFHEALINGV2_EXEC],
+    ['MP_SHV2_MIGRATION_MODE', '100644'],
+    ['MP_SHV2_MIGRATION_SIZE_BYTES', String(PINSELFHEALINGV2_SIZE)],
+  ]) {
+    assert.match(SELFHEALINGV2_CONTRACT,
+      new RegExp(`const\\s+${name}\\s*=\\s*['"]?${value.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}['"]?\\s*;`),
+      `sole Self-Healing v2 PHP contract authority must pin ${name}`);
+  }
+  assert.match(PHPASELFHEALINGV2,
+    /require_once __DIR__\s*\.\s*['"]\/self_healing_v2_migration_contract\.php['"]/,
+    'the applier must consume the sole PHP migration contract authority');
+  assert.match(REMOTE,
+    /-f "\$HERE\/apply_self_healing_v2_migration\.php"/,
+    'the all-applier preflight must require the Self-Healing v2 applier');
+  assert.match(REMOTE,
+    /-f "\$HERE\/self_healing_v2_migration_contract\.php"/,
+    'the all-applier preflight must require the Self-Healing v2 contract beside its applier');
+  assert.match(REMOTE,
+    /"\$MPM_ID_SELF_HEALING_V2"\) APPLIER="\$HERE\/apply_self_healing_v2_migration\.php"/,
+    'the pinned Self-Healing v2 id must dispatch only to its dedicated applier');
+});
+
+test('php lint passes on the Self-Healing v2 protected migration tooling', (t) => {
+  for (const rel of [
+    'tools/deploy/self_healing_v2_migration_contract.php',
+    'tools/deploy/apply_self_healing_v2_migration.php',
+  ]) {
+    try { execFileSync('php', ['-l', rel], { cwd: REPO_ROOT }); }
+    catch (e) {
+      if (e && e.code === 'ENOENT') {
+        if (IN_CI) assert.fail('php unavailable in CI');
+        t.skip('php not available');
+        return;
+      }
+      assert.fail(`php -l failed for ${rel}:\n${(e.stdout || '') + (e.stderr || '')}`);
+    }
+  }
+});
+
+test('Self-Healing v2 protected recovery is policies-first, empty-before-receipt, and receipt-aware', () => {
+  assert.match(REMOTE, /elif \[\[ "\$MIG_ID" == "\$MPM_ID_SELF_HEALING_V2" \]\]; then/,
+    'Self-Healing v2 needs an explicit pre-state branch');
+  assert.match(REMOTE, /SELF_HEALING_V2_RECEIPT="\$\(find_matching_onboarding_receipt\)"/,
+    'populated retries must require the strict identity-bound receipt verifier');
+  assert.match(REMOTE, /"\$PRE_DRIFT" == "true"[\s\S]*pinned resumable empty policies-first prefix/,
+    'malformed and outcomes-first states must fail before backup or apply');
+  assert.match(REMOTE,
+    /"\$PRE_ROWS" == "0" && \( "\$PRE_SCHEMA_OK" == "true" \|\| "\$PRE_PARTIAL_CREATE_OK" == "true" \)/,
+    'pre-receipt recovery must require every present Self-Healing v2 table to be empty');
+  assert.match(REMOTE, /find_verified_self_healing_v2_intent/,
+    'prefix and receipt-gap recovery must verify the original intent and backup');
+  assert.match(REMOTE, /SELF_HEALING_V2_PARTIAL_RECOVERY/,
+    'the exact policies-first prefix must reuse its original backup');
+  assert.match(REMOTE, /MIGRATION APPLIED: both Self-Healing v2 policy and outcome tables verified exact and empty/,
+    'fresh/resumed apply must explicitly close the two-table empty postcondition');
+});
+
+test('the catalog is a fixed eighteen-id selection with no arbitrary path/SQL/command input', () => {
+  // The catalog legitimately pins EXACTLY eighteen migrations (4A.4 table + 4A.8 ENUM widen + 6.1c isolation
   // column/seed + 6.1c jobs.job_type ENUM widen + the Phase 7 T-2 tenancy schema + the Phase 7 T-6
   // tenant_settings table — the fifth was added deliberately under founder ruling R1, which requires
   // tenancy migrations to ship through the PROTECTED mechanism rather than an ad-hoc SSH session, and
@@ -1257,10 +1391,11 @@ test('the catalog is a fixed seventeen-id selection with no arbitrary path/SQL/c
   // thirteenth is the separate default-off network-device availability-alert resource family, and the
   // fourteenth is the inert bounded interface snapshot/rate resource family, the fifteenth is the
   // inert exact-device LLDP topology snapshot family, the sixteenth is bounded per-interface
-  // metric history and rollups, and the seventeenth is the default-off typed network-rule family). The guard
+  // metric history and rollups, the seventeenth is the default-off typed network-rule family, and the
+  // eighteenth is the inert two-table Self-Healing v2 policy/outcome verification family). The guard
   // pins that exact set: still fixed-selection-only, still no arbitrary path/SQL/command input.
-  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE3_PATCHING" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_CLIENT" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_HEALTH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_ALERTS" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_INTERFACES" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_LLDP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_IFH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_NRULES" \]\]/.test(LIBM),
-    'mpm_is_known_id must accept exactly the seventeen pinned identifiers (and nothing else)');
+  assert.ok(/mpm_is_known_id\(\)\s*\{\s*\n\s*\[\[ "\$\{1:-\}" == "\$MPM_ID_PHASE4A4" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE4A8" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE6_1C_JE" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T2" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_T6" \|\| "\$\{1:-\}" == "\$MPM_ID_TENANT_PROVISION" \|\| "\$\{1:-\}" == "\$MPM_ID_ONBOARDING_TUTORIAL" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE3_PATCHING" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_CLIENT" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_HEALTH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_ALERTS" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_INTERFACES" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_LLDP" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_IFH" \|\| "\$\{1:-\}" == "\$MPM_ID_PHASE7_3_SNMP_NRULES" \|\| "\$\{1:-\}" == "\$MPM_ID_SELF_HEALING_V2" \]\]/.test(LIBM),
+    'mpm_is_known_id must accept exactly the eighteen pinned identifiers (and nothing else)');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A4="phase4a4_approval_table"'), 'the 4A.4 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE4A8="phase4a8_assistant_enum"'), 'the 4A.8 migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE6_1C="phase6_1c_isolation"'), 'the 6.1c migration id must be pinned');
@@ -1278,16 +1413,17 @@ test('the catalog is a fixed seventeen-id selection with no arbitrary path/SQL/c
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_LLDP="phase7_3_snmp_lldp_topology"'), 'the SNMP LLDP migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_IFH="phase7_3_snmp_interface_history"'), 'the SNMP interface-history migration id must be pinned');
   assert.ok(LIBM.includes('MPM_ID_PHASE7_3_SNMP_NRULES="phase7_3_snmp_network_rules"'), 'the SNMP network-rule migration id must be pinned');
-  // Exactly seventeen catalog ids exist; growth requires this guard to change intentionally.
+  assert.ok(LIBM.includes('MPM_ID_SELF_HEALING_V2="self_healing_v2"'), 'the Self-Healing v2 migration id must be pinned');
+  // Exactly eighteen catalog ids exist; growth requires this guard to change intentionally.
   const idDefs = LIBM.match(/MPM_ID_[A-Z0-9_]+="/g) || [];
   assert.deepEqual([...new Set(idDefs)].sort(),
-    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_TENANT_PROVISION="'],
-    'the catalog must contain EXACTLY the seventeen pinned migration ids');
+    ['MPM_ID_ONBOARDING_TUTORIAL="', 'MPM_ID_PHASE3_PATCHING="', 'MPM_ID_PHASE4A4="', 'MPM_ID_PHASE4A8="', 'MPM_ID_PHASE6_1C="', 'MPM_ID_PHASE6_1C_JE="', 'MPM_ID_PHASE7_3_SNMP="', 'MPM_ID_PHASE7_3_SNMP_ALERTS="', 'MPM_ID_PHASE7_3_SNMP_CLIENT="', 'MPM_ID_PHASE7_3_SNMP_HEALTH="', 'MPM_ID_PHASE7_3_SNMP_IFH="', 'MPM_ID_PHASE7_3_SNMP_INTERFACES="', 'MPM_ID_PHASE7_3_SNMP_LLDP="', 'MPM_ID_PHASE7_3_SNMP_NRULES="', 'MPM_ID_PHASE7_T2="', 'MPM_ID_PHASE7_T6="', 'MPM_ID_SELF_HEALING_V2="', 'MPM_ID_TENANT_PROVISION="'],
+    'the catalog must contain EXACTLY the eighteen pinned migration ids');
   // EVERY id resolves through its OWN explicit mpm_field branch. A trailing catch-all branch used to hand
   // back the LAST entry's path + checksums, so an id added to mpm_is_known_id but forgotten in mpm_field
   // would have silently built and verified a DIFFERENT migration under the new label.
   const fieldIds = LIBM.match(/\$id" == "\$MPM_ID_[A-Z0-9_]+"/g) || [];
-  assert.equal([...new Set(fieldIds)].length, 17, 'mpm_field must branch explicitly on all seventeen ids');
+  assert.equal([...new Set(fieldIds)].length, 18, 'mpm_field must branch explicitly on all eighteen ids');
   assert.match(LIBM, /mp_die "migration id has no pinned fields: refused"/,
     'mpm_field must fail closed instead of falling through to another entry’s pins');
   // build + remote refuse an unknown id up front.
@@ -1347,6 +1483,21 @@ test('each migration confirmation phrase is distinct from the deploy phrase and 
   assert.match(CONFIRM,
     /SYNCED MILEPOST SNMP NETWORK RULES TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'SNMP network rules must require a target-SHA-bound server-tool sync attestation');
+  assert.match(CONFIRM, /APPLY MILEPOST SELF HEALING V2 MIGRATION/,
+    'Self-Healing v2 must require its distinct phrase');
+  assert.match(CONFIRM, /self_healing_v2\)/,
+    'the gate must branch on the Self-Healing v2 selection');
+  assert.match(CONFIRM,
+    /SYNCED MILEPOST SELF HEALING V2 TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'Self-Healing v2 must require a target-SHA-bound server-tool sync attestation');
+  assert.match(CONFIRM, /self_healing_v2_marker="portal\/db\/migrations\/2026-08-21_self_healing_v2\.sql"/,
+    'the mandatory first-release gate must pin the Self-Healing v2 migration marker');
+  assert.match(CONFIRM,
+    /\$\{MP_MIGRATION_TARGET_SHA\}:\$self_healing_v2_marker[\s\S]*! git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$self_healing_v2_marker"/,
+    'the first-release gate must compare the target marker against the accepted production marker');
+  assert.match(CONFIRM,
+    /\[\[ "\$selection" == "self_healing_v2" \]\][\s\S]{0,220}must be applied before the first portal release/,
+    'a first target with Self-Healing v2 must refuse none or any different migration');
   // The phrases are per-id: the gate must select the phrase BY the pinned selection, and refuse an unknown one.
   assert.match(CONFIRM, /phase4a4_approval_table\)/, 'the gate must branch on the 4A.4 selection');
   assert.match(CONFIRM, /phase4a8_assistant_enum\)/, 'the gate must branch on the 4A.8 selection');

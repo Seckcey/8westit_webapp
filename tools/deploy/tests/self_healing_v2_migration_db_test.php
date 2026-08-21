@@ -67,6 +67,32 @@ try {
         PRIMARY KEY (id),
         KEY idx_fixture_automations_tenant (tenant_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    // First prove an incompatible second parent is rejected before either auto-committing CREATE. This is
+    // deliberately checked with the first parent already compatible: otherwise a weak preflight could create
+    // the policies table successfully and then fail on the outcomes FK.
+    $pdo->exec('CREATE TABLE automation_runs (
+        id BIGINT UNSIGNED NOT NULL,
+        automation_id INT UNSIGNED NOT NULL,
+        PRIMARY KEY (id),
+        KEY idx_fixture_runs_automation (automation_id),
+        CONSTRAINT fk_fixture_runs_automation FOREIGN KEY (automation_id)
+          REFERENCES automations(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+
+    $migrationPath = shv2_repo_root() . '/' . MP_SHV2_MIGRATION_REPO_PATH;
+    $sql = file_get_contents($migrationPath);
+    if (!is_string($sql)) throw new RuntimeException('migration file is unavailable');
+    $payloadErrors = shv2_payload_errors($sql);
+    if ($payloadErrors !== []) throw new RuntimeException('migration payload mismatch: ' . implode('; ', $payloadErrors));
+    $statements = shv2_split_statements(shv2_exec_section($sql));
+
+    $badParents = shv2_prerequisite_mismatches($pdo, $schema);
+    shv2_db_test('incompatible automation_runs id is detected before the first CREATE',
+        $badParents !== []
+        && shv2_db_throws(static fn() => shv2_apply_statements($pdo, $schema, $statements))
+        && shv2_db_signature($pdo, $schema) === []);
+
+    $pdo->exec('DROP TABLE automation_runs');
     $pdo->exec('CREATE TABLE automation_runs (
         id INT UNSIGNED NOT NULL,
         automation_id INT UNSIGNED NOT NULL,
@@ -75,16 +101,48 @@ try {
         CONSTRAINT fk_fixture_runs_automation FOREIGN KEY (automation_id)
           REFERENCES automations(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    shv2_db_test('both parent prerequisites are FK-compatible before migration',
+        shv2_prerequisite_mismatches($pdo, $schema) === []);
 
-    $before = shv2_db_signature($pdo, $schema);
-    shv2_db_test('both additive tables are absent before the migration', $before === []);
+    $before = shv2_migration_snapshot($pdo, $schema);
+    shv2_db_test('both additive tables are absent before the migration',
+        $before['table_exists'] === false && $before['schema_ok'] === false
+        && $before['partial_create_ok'] === false && $before['drift'] === false);
 
-    $migrationPath = shv2_repo_root() . '/' . MP_SHV2_MIGRATION_REPO_PATH;
-    $sql = file_get_contents($migrationPath);
-    if (!is_string($sql)) throw new RuntimeException('migration file is unavailable');
-    $payloadErrors = shv2_payload_errors($sql);
-    if ($payloadErrors !== []) throw new RuntimeException('migration payload mismatch: ' . implode('; ', $payloadErrors));
-    foreach (shv2_split_statements(shv2_exec_section($sql)) as $statement) $pdo->exec($statement);
+    // A second-table-only crash shape is never a valid prefix, even though the table itself is exact/empty.
+    $pdo->exec($statements[3]);
+    $wrongOrder = shv2_migration_snapshot($pdo, $schema);
+    shv2_db_test('real outcomes-only wrong-order state is drift and is refused',
+        $wrongOrder['table_exists'] === true && $wrongOrder['partial_create_ok'] === false
+        && $wrongOrder['drift'] === true
+        && shv2_db_throws(static fn() => shv2_apply_statements($pdo, $schema, $statements)));
+    $pdo->exec('DROP TABLE automation_run_outcomes');
+
+    // MySQL DDL auto-commits. Only an exact empty first-table prefix may resume the second CREATE.
+    $pdo->exec($statements[0]);
+    $pdo->exec($statements[1]);
+    $pdo->exec($statements[2]);
+    $prefix = shv2_migration_snapshot($pdo, $schema);
+    shv2_db_test('real exact empty policies-only prefix is resumable',
+        $prefix['table_exists'] === true && $prefix['schema_ok'] === false
+        && $prefix['partial_create_ok'] === true && $prefix['drift'] === false);
+
+    $pdo->exec('INSERT INTO automations (id,tenant_id) VALUES (900,1)');
+    $pdo->exec("INSERT INTO automation_v2_policies
+      (automation_id,match_rule_key,match_metric_key,match_instance)
+      VALUES (900,'disk_pct:C:','disk_pct','C:')");
+    $nonemptyPrefix = shv2_migration_snapshot($pdo, $schema);
+    shv2_db_test('real nonempty prefix is drift and apply refuses it',
+        $nonemptyPrefix['row_count'] === 1 && $nonemptyPrefix['partial_create_ok'] === false
+        && $nonemptyPrefix['drift'] === true
+        && shv2_db_throws(static fn() => shv2_apply_statements($pdo, $schema, $statements)));
+    $pdo->exec('DELETE FROM automation_v2_policies WHERE automation_id=900');
+    $pdo->exec('DELETE FROM automations WHERE id=900');
+
+    $resume = shv2_apply_statements($pdo, $schema, $statements);
+    shv2_db_test('apply resumes the sole exact empty prefix and verifies the final schema',
+        $resume['pre']['partial_create_ok'] === true && $resume['post']['schema_ok'] === true
+        && $resume['post']['row_count'] === 0);
 
     $exact = shv2_db_signature($pdo, $schema);
     $exactMismatches = shv2_signature_mismatches($exact);
@@ -93,6 +151,16 @@ try {
     shv2_db_test('migration leaves both tables empty',
         (int)$pdo->query('SELECT COUNT(*) FROM automation_v2_policies')->fetchColumn() === 0
         && (int)$pdo->query('SELECT COUNT(*) FROM automation_run_outcomes')->fetchColumn() === 0);
+    $emptyRetry = shv2_apply_statements($pdo, $schema, $statements);
+    shv2_db_test('exact empty final state is idempotent for runner-owned receipt-gap recovery',
+        $emptyRetry['pre']['schema_ok'] === true && $emptyRetry['pre']['row_count'] === 0
+        && $emptyRetry['post']['schema_ok'] === true);
+
+    $other = new PDO($serverDsn . ';dbname=' . $schema, $user, $password, $options);
+    $lockHeld = shv2_migration_lock($pdo);
+    $lockRefused = $lockHeld && !shv2_migration_lock($other);
+    shv2_migration_unlock($pdo);
+    shv2_db_test('migration advisory lock refuses a concurrent second connection', $lockRefused);
 
     $tenantColumns = $pdo->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS"
         . " WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('automation_v2_policies','automation_run_outcomes')"
@@ -221,6 +289,13 @@ try {
     $populatedSignature = shv2_db_signature($pdo, $schema);
     shv2_db_test('legitimate populated rows do not weaken the exact-schema verdict',
         shv2_signature_mismatches($populatedSignature) === []);
+    $policyRowsBeforeRetry = (int)$pdo->query('SELECT COUNT(*) FROM automation_v2_policies')->fetchColumn();
+    $outcomeRowsBeforeRetry = (int)$pdo->query('SELECT COUNT(*) FROM automation_run_outcomes')->fetchColumn();
+    $populatedRetry = shv2_apply_statements($pdo, $schema, $statements);
+    shv2_db_test('exact populated final state is idempotent and preserves runtime rows for receipt validation',
+        $populatedRetry['pre']['schema_ok'] === true && $populatedRetry['pre']['row_count'] === 2
+        && (int)$pdo->query('SELECT COUNT(*) FROM automation_v2_policies')->fetchColumn() === $policyRowsBeforeRetry
+        && (int)$pdo->query('SELECT COUNT(*) FROM automation_run_outcomes')->fetchColumn() === $outcomeRowsBeforeRetry);
 
     shv2_db_test('direct run deletion is refused once outcome evidence exists',
         shv2_db_throws(static fn() => $pdo->exec('DELETE FROM automation_runs WHERE id=2001')));
@@ -236,6 +311,22 @@ try {
     shv2_db_test('automation with no v2 outcome remains deletable and its legacy run cascades',
         (int)$pdo->query('SELECT COUNT(*) FROM automations WHERE id=303')->fetchColumn() === 0
         && (int)$pdo->query('SELECT COUNT(*) FROM automation_runs WHERE id=3001')->fetchColumn() === 0);
+
+    $pdo->exec('ALTER TABLE automation_v2_policies DROP CHECK ck_autov2policy_bounds,
+      ADD CONSTRAINT ck_autov2policy_bounds CHECK (verification_timeout_min >= 1)');
+    $weakenedChecks = shv2_signature_mismatches(shv2_db_signature($pdo, $schema));
+    shv2_db_test('real weakened same-name CHECK clause fails the exact signature',
+        in_array('automation_v2_policies check constraint ck_autov2policy_bounds mismatch', $weakenedChecks, true));
+    $pdo->exec('ALTER TABLE automation_v2_policies DROP CHECK ck_autov2policy_bounds,
+      ADD CONSTRAINT ck_autov2policy_bounds CHECK (
+        verification_timeout_min BETWEEN 1 AND 1440
+        AND circuit_failure_limit BETWEEN 1 AND 20
+        AND circuit_window_min BETWEEN 1 AND 1440
+        AND tenant_hourly_cap BETWEEN 1 AND 1000
+        AND eligible_seen_within_min BETWEEN 1 AND 1440
+      )');
+    shv2_db_test('restored exact CHECK clause returns the schema to exact',
+        shv2_signature_mismatches(shv2_db_signature($pdo, $schema)) === []);
 
     $pdo->exec('ALTER TABLE automation_run_outcomes DROP INDEX idx_autorunoutcome_state_due');
     shv2_db_test('real index drift makes the exact-schema verifier fail closed',

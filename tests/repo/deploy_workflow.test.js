@@ -370,6 +370,8 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the SNMP interface-history migration must be a fixed selection');
   assert.ok(/-\s*phase7_3_snmp_network_rules/.test(wf),
     'the SNMP network-rules migration must be a fixed selection');
+  assert.ok(/-\s*self_healing_v2/.test(wf),
+    'Self-Healing v2 must be a fixed migration selection');
   // Each migration is gated by its OWN phrase in confirm_migration.sh; the workflow must name the
   // new selection's exact phrase and keep it distinct from the portal deploy phrase.
   assert.ok(/APPLY MILEPOST TENANT PROVISIONING MIGRATION/.test(wf),
@@ -411,6 +413,11 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
   assert.match(read('tools/deploy/confirm_migration.sh'),
     /SYNCED MILEPOST SNMP NETWORK RULES TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'SNMP network rules must require a target-SHA-bound server-tool sync attestation');
+  assert.ok(/APPLY MILEPOST SELF HEALING V2 MIGRATION/.test(wf),
+    'Self-Healing v2 must name its distinct confirmation phrase in the workflow help');
+  assert.match(read('tools/deploy/confirm_migration.sh'),
+    /SYNCED MILEPOST SELF HEALING V2 TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
+    'Self-Healing v2 must require a target-SHA-bound server-tool sync attestation');
   assert.ok(/DEPLOY MILEPOST PRODUCTION/.test(wf), 'the deploy phrase remains distinct');
   // Delegated entirely to the dedicated, pinned migration tooling.
   assert.ok(/build_migration\.sh/.test(wf) && /confirm_migration\.sh/.test(wf),
@@ -436,6 +443,13 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
     'the gate must inspect the exact accepted baseline commit rather than trusting prose');
   assert.match(confirm, /\[\[ "\$selection" == "tenant_provision_requests" \]\][\s\S]{0,220}must be applied before the first portal release/,
     'a baseline without the marker must refuse none or a different migration');
+  assert.match(confirm, /self_healing_v2_marker="portal\/db\/migrations\/2026-08-21_self_healing_v2\.sql"/,
+    'the Self-Healing v2 prerequisite must use the fixed tracked migration marker');
+  assert.match(confirm,
+    /git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_TARGET_SHA\}:\$self_healing_v2_marker"[\s\S]{0,220}! git -C "\$REPO_ROOT" cat-file -e "\$\{MP_MIGRATION_EXPECTED_CURRENT_SHA\}:\$self_healing_v2_marker"/,
+    'the Self-Healing v2 gate must prove the target introduces a marker absent from the accepted baseline');
+  assert.match(confirm, /\[\[ "\$selection" == "self_healing_v2" \]\][\s\S]{0,220}must be applied before the first portal release/,
+    'a first Self-Healing v2 target must refuse none or another migration');
   assert.match(confirm, /SYNCED MILEPOST TENANT PROVISIONING TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/,
     'tenant provisioning audit/apply must require the target-SHA-bound server-tool sync phrase');
   assert.match(confirm, /\$selection" == "tenant_provision_requests"[\s\S]*MP_MIGRATION_MODE" == "apply"/,

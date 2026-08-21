@@ -160,15 +160,25 @@ fallback removed). Deploy record lives in the roadmap.
 > svc_auth strictness change alone. Verify with `git log -- portal/lib/lan.php` before believing
 > any "deferred LAN fix" claim.
 
-### Community script library — after T-2
+### Self-Healing v2 controlled deployment
+
+Slice 1 and the protected two-table migration path are implemented in code. The release remains dark and
+undeployed: production tooling synchronization, live host/SHA/schema reconciliation, protected migration,
+portal release, passive-verifier schedule, and a named Windows canary are separate gates. The first-release
+guard now makes the migration mandatory before any portal bytes containing the v2 runtime can stream, while
+the migration itself creates no policies, outcomes, jobs, approvals, or activation.
+
+### Community script library — current sharing track
 Atera-style sharing: a tenant's script stays private unless published, and published scripts are
 visible to every tenant to import. Designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
 roughly one Phase 6 slice — because the hard safety work already exists: an imported script is inert
 until an operator approves that exact revision, and the 4A.5 risk classification runs on import.
 Import **copies**, never links, so a publisher can never edit a script already running in someone
-else's fleet. The schema program is complete; this remains deferred until a real second tenant makes
-the product useful and the NULL-tenant copy-on-import semantics are implemented.
+else's fleet. NULL/shared rows are now copy-on-import and cannot overwrite a tenant's row. Per the
+2026-08-21 priority, the next sharing slice is stable catalog provenance plus immutable publication
+revisions, followed by the tenant-facing publish/browse/import flow; imports must always create a private,
+inert tenant-owned copy and never grant execution approval.
 
 ## Larger phases still open
 

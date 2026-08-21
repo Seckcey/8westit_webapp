@@ -340,6 +340,49 @@ try {
     $now = time();
     shv2_runtime_bind(1);
 
+    // Migration-first compatibility: the newly present empty v2 tables must not change the claim
+    // semantics of today's manual or v1 automation queue. Exercise the real tenant-predicated joins
+    // under MySQL locks; a pure decision fixture cannot prove an absent LEFT JOIN stays available.
+    $legacyCreatedAt = self_healing_v2_utc($now - 60);
+    $pdo->exec("INSERT INTO agents
+        (id,tenant_id,client_id,site_id,group_id,is_archived,isolated)
+        VALUES (10,1,NULL,NULL,NULL,0,0),(11,1,NULL,NULL,NULL,0,0)");
+    $pdo->prepare("INSERT INTO jobs
+        (id,agent_id,job_type,status,exit_code,created_at,picked_at,finished_at)
+        VALUES (1000,10,'powershell','queued',NULL,?,NULL,NULL),
+               (1001,11,'powershell','queued',NULL,?,NULL,NULL)")
+        ->execute([$legacyCreatedAt, $legacyCreatedAt]);
+    $pdo->exec("INSERT INTO automations
+        (id,tenant_id,match_severity,scope_type,scope_id,is_enabled)
+        VALUES (11,1,'any','global',NULL,1)");
+    $pdo->prepare("INSERT INTO alerts
+        (id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,resolved_at)
+        VALUES (1101,11,'legacy:test','legacy','test','warning','open',?,NULL)")
+        ->execute([$legacyCreatedAt]);
+    $pdo->prepare('INSERT INTO automation_runs
+        (id,automation_id,alert_id,agent_id,job_id,created_at) VALUES (1101,11,1101,11,1001,?)')
+        ->execute([$legacyCreatedAt]);
+
+    $pdo->beginTransaction();
+    $manualContext = self_healing_v2_claim_context_lock($pdo, 1000, 10);
+    $manualDecision = self_healing_v2_claim_decision($manualContext, [], $now);
+    $pdo->rollBack();
+    shv2_runtime_test('exact empty migration preserves a manual queued PowerShell claim',
+        ($manualContext['managed'] ?? null) === false
+        && ($manualDecision['allow'] ?? null) === true
+        && ($manualDecision['reason_code'] ?? null) === 'legacy_unmanaged'
+        && $pdo->query('SELECT status FROM jobs WHERE id=1000')->fetchColumn() === 'queued');
+
+    $pdo->beginTransaction();
+    $legacyRunContext = self_healing_v2_claim_context_lock($pdo, 1001, 11);
+    $legacyRunDecision = self_healing_v2_claim_decision($legacyRunContext, [], $now);
+    $pdo->rollBack();
+    shv2_runtime_test('exact empty migration preserves a legitimate v1 automation claim',
+        ($legacyRunContext['managed'] ?? null) === false
+        && ($legacyRunDecision['allow'] ?? null) === true
+        && ($legacyRunDecision['reason_code'] ?? null) === 'legacy_unmanaged'
+        && $pdo->query('SELECT status FROM jobs WHERE id=1001')->fetchColumn() === 'queued');
+
     // REPEATABLE READ: hourly count must use a current locking read, not the transaction snapshot.
     shv2_runtime_seed_chain($pdo, 1, 100, 100, 10001, 10001, 1001);
     $pdo->beginTransaction();

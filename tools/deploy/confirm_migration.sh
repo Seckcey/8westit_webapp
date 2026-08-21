@@ -65,6 +65,27 @@ if [[ -f "$REPO_ROOT/$patching_marker" ]]; then
   fi
 fi
 
+# Self-Healing v2 runtime code reads the two outcome-verification tables. A target tree that introduces
+# the pinned migration must apply it before any portal bytes stream. Gate on the target commit itself (not
+# merely this checkout's working tree), and allow ordinary migration=none deploys only after the accepted
+# production commit already contains the same marker.
+self_healing_v2_marker="portal/db/migrations/2026-08-21_self_healing_v2.sql"
+if [[ -f "$REPO_ROOT/$self_healing_v2_marker" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact target SHA"; exit 1; }
+  [[ "${MP_MIGRATION_EXPECTED_CURRENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: migration prerequisite check requires the exact accepted production SHA"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: target SHA is not a local commit"; exit 1; }
+  git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}^{commit}" 2>/dev/null \
+    || { echo "REFUSED: accepted production SHA is not a local commit"; exit 1; }
+  if git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_TARGET_SHA}:$self_healing_v2_marker" 2>/dev/null \
+      && ! git -C "$REPO_ROOT" cat-file -e "${MP_MIGRATION_EXPECTED_CURRENT_SHA}:$self_healing_v2_marker" 2>/dev/null; then
+    [[ "$selection" == "self_healing_v2" ]] \
+      || { echo "REFUSED: self_healing_v2 must be applied before the first portal release that contains Self-Healing v2"; exit 1; }
+  fi
+fi
+
 if [[ "$selection" == "none" ]]; then
   echo "no protected migration selected"
   exit 0
@@ -161,6 +182,14 @@ if [[ "$selection" == "phase7_3_snmp_network_rules" ]]; then
     || { echo "REFUSED: sync and hash-check the SNMP network-rules server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "self_healing_v2" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "REFUSED: Self-Healing v2 migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST SELF HEALING V2 TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]] \
+    || { echo "REFUSED: sync and hash-check the Self-Healing v2 server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
   case "${MP_MIGRATION_SELECTION:-}" in
@@ -231,6 +260,10 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
     phase7_3_snmp_network_rules)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST PHASE7_3 SNMP NETWORK RULES MIGRATION" ]] \
         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST PHASE7_3 SNMP NETWORK RULES MIGRATION'"; exit 1; }
+      ;;
+    self_healing_v2)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST SELF HEALING V2 MIGRATION" ]] \
+        || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST SELF HEALING V2 MIGRATION'"; exit 1; }
       ;;
     *)
       echo "REFUSED: unknown migration selection" >&2; exit 1 ;;
