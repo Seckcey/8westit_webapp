@@ -1,6 +1,6 @@
 <?php
 /**
- * Built-in Script Catalog — hermetic unit tests (Script Library v1.1). CLI only.
+ * Built-in Script Catalog — hermetic unit tests (Script Library v1.2). CLI only.
  *
  *   php portal/tests/script_catalog_test.php
  *
@@ -42,7 +42,7 @@ function t(string $name, bool $cond): void
 
 /* ── 1. Catalog content invariants ────────────────────────────────────────────────────────────── */
 $cat = mp_builtin_script_catalog();
-t('catalog has exactly 40 entries', count($cat) === 40);
+t('catalog has exactly 47 entries', count($cat) === 47);
 t('catalog passes its own validation', mp_catalog_validate($cat) === []);
 
 $byCat = [];
@@ -50,6 +50,19 @@ foreach ($cat as $e) $byCat[$e['category']][] = $e;
 t('all four categories are populated', count($byCat) === 4
     && !empty($byCat['maintenance']) && !empty($byCat['diagnostics'])
     && !empty($byCat['remediation']) && !empty($byCat['security']));
+t('category counts are pinned at 11/16/12/8',
+    count($byCat['maintenance']) === 11 && count($byCat['diagnostics']) === 16
+    && count($byCat['remediation']) === 12 && count($byCat['security']) === 8);
+
+$byKey = array_column($cat, null, 'key');
+$newKeys = [
+    'maint_milepost_disposable_staging_cleanup',
+    'diag_component_store_checkhealth', 'diag_time_sync_status',
+    'diag_print_subsystem_health', 'diag_wu_error_history',
+    'fix_ensure_bits_running', 'fix_ensure_wuauserv_running',
+];
+t('Slice 1 contributes the exact seven approved net-new keys',
+    array_diff($newKeys, array_keys($byKey)) === [] && count(array_intersect($newKeys, array_keys($byKey))) === 7);
 
 $allOk = true;
 foreach ($cat as $e) {
@@ -84,6 +97,62 @@ foreach ($cat as $e) {
 }
 t('long-running operations (SFC/DISM/AV scan) launch detached', $longRunnersDetached);
 
+$profileKeys = array_keys(mp_catalog_self_heal_profiles());
+$expectedProfileKeys = [
+    'maint_clear_temp', 'fix_restart_spooler', 'fix_ensure_bits_running',
+    'fix_ensure_wuauserv_running', 'sec_defender_update_sigs',
+];
+t('exactly five canonical scripts carry valid self-heal profiles', $profileKeys === $expectedProfileKeys);
+$profileFields = [
+    'triggers', 'cooldown_min', 'max_per_day', 'verification_timeout_min',
+    'circuit_failure_limit', 'circuit_window_min', 'tenant_hourly_cap', 'eligible_seen_within_min',
+];
+$profilesStrict = true;
+foreach (mp_catalog_self_heal_profiles() as $profile) {
+    $actualFields = array_keys($profile); sort($actualFields);
+    $wantFields = $profileFields; sort($wantFields);
+    if ($actualFields !== $wantFields || mp_catalog_self_heal_profile_validate($profile) !== []) $profilesStrict = false;
+}
+t('all five profiles use the strict complete schema', $profilesStrict);
+t('disk self-healing is scoped to the two exact C: rule keys',
+    array_column(mp_catalog_self_heal_profile('maint_clear_temp')['triggers'], 'rule_key')
+        === ['disk_pct:C:', 'disk_free_gb:C:']);
+t('service profiles use exact service rule identities',
+    mp_catalog_self_heal_profile('fix_restart_spooler')['triggers'][0]['rule_key'] === 'svc_running:Spooler'
+    && mp_catalog_self_heal_profile('fix_ensure_bits_running')['triggers'][0]['rule_key'] === 'svc_running:BITS'
+    && mp_catalog_self_heal_profile('fix_ensure_wuauserv_running')['triggers'][0]['rule_key'] === 'svc_running:wuauserv');
+t('Defender verification allows the 360-minute alert dwell to clear',
+    mp_catalog_self_heal_profile('sec_defender_update_sigs')['verification_timeout_min'] === 390);
+t('services and disk use a 15-minute verification timeout',
+    mp_catalog_self_heal_profile('maint_clear_temp')['verification_timeout_min'] === 15
+    && mp_catalog_self_heal_profile('fix_restart_spooler')['verification_timeout_min'] === 15
+    && mp_catalog_self_heal_profile('fix_ensure_bits_running')['verification_timeout_min'] === 15
+    && mp_catalog_self_heal_profile('fix_ensure_wuauserv_running')['verification_timeout_min'] === 15);
+
+$serviceBodiesSafe = true;
+foreach (['fix_ensure_bits_running', 'fix_ensure_wuauserv_running'] as $key) {
+    $body = $byKey[$key]['body'];
+    if (stripos($body, 'Restart-Service') !== false || stripos($body, 'Set-Service') !== false
+        || stripos($body, 'Start-Process') !== false || stripos($body, 'WaitForStatus') === false) {
+        $serviceBodiesSafe = false;
+    }
+}
+t('new service repairs only start a stopped service and wait synchronously', $serviceBodiesSafe);
+$stagingBody = $byKey['maint_milepost_disposable_staging_cleanup']['body'];
+t('staging cleanup selects only exact disposable direct-child names older than seven days',
+    str_contains($stagingBody, "^\\.staging-[a-f0-9]{32}$")
+    && str_contains($stagingBody, 'AddDays(-7)') && str_contains($stagingBody, 'Select-Object -First 20'));
+$childReparseCheck = strpos($stagingBody, '($child.Attributes -band [IO.FileAttributes]::ReparsePoint)');
+$childDescent = strpos($stagingBody, '$stack.Push($childFull)');
+t('staging cleanup checks reparse points before explicit descent and never recursively deletes',
+    str_contains($stagingBody, 'System.Collections.Stack')
+    && $childReparseCheck !== false && $childDescent !== false && $childReparseCheck < $childDescent
+    && !preg_match('/Remove-Item[^\r\n]*-Recurse/i', $stagingBody)
+    && !preg_match('/Get-ChildItem[^\r\n]*-Recurse/i', $stagingBody));
+t('staging cleanup never names protected retained MSI or Agent cache paths as deletion targets',
+    stripos($stagingBody, 'milepost-agent-') === false
+    && stripos($stagingBody, 'Agent\\update') === false && stripos($stagingBody, 'Agent\\deploy') === false);
+
 /* ── 2. Validation catches malformed catalogs ─────────────────────────────────────────────────── */
 $good = ['key' => 'x_ok_entry', 'category' => 'maintenance', 'name' => 'Maintenance — X',
          'language' => 'powershell', 'risk_level' => 'low', 'description' => 'd', 'body' => 'b'];
@@ -95,6 +164,25 @@ t('bad category is caught',         mp_catalog_validate([['category' => 'nope'] 
 t('bad key shape is caught',        mp_catalog_validate([['key' => 'Bad Key!'] + $good]) !== []);
 t('duplicate keys are caught',      mp_catalog_validate([$good, $good]) !== []);
 t('overlong name is caught',        mp_catalog_validate([['name' => str_repeat('n', 161)] + $good]) !== []);
+$sameNameDifferentCase = ['key' => 'x_second', 'name' => 'maintenance — x'] + $good;
+t('duplicate names are caught case-insensitively', mp_catalog_validate([$good, $sameNameDifferentCase]) !== []);
+
+$validProfile = mp_catalog_self_heal_profile('fix_ensure_bits_running');
+t('a complete canonical profile validates', is_array($validProfile) && mp_catalog_self_heal_profile_validate($validProfile) === []);
+$profileExtra = $validProfile; $profileExtra['eligible'] = true;
+t('profile validation rejects unknown keys', mp_catalog_self_heal_profile_validate($profileExtra) !== []);
+$profileMissing = $validProfile; unset($profileMissing['tenant_hourly_cap']);
+t('profile validation rejects missing safety fields', mp_catalog_self_heal_profile_validate($profileMissing) !== []);
+$profileStringInt = $validProfile; $profileStringInt['cooldown_min'] = '120';
+t('profile validation rejects numeric strings', mp_catalog_self_heal_profile_validate($profileStringInt) !== []);
+$profileBroad = $validProfile; $profileBroad['triggers'][0]['rule_key'] = 'svc_running';
+t('profile validation rejects non-exact trigger keys', mp_catalog_self_heal_profile_validate($profileBroad) !== []);
+$profileExtraTriggerField = $validProfile; $profileExtraTriggerField['triggers'][0]['wildcard'] = true;
+t('profile validation rejects extra trigger fields', mp_catalog_self_heal_profile_validate($profileExtraTriggerField) !== []);
+$profileShortCircuit = $validProfile; $profileShortCircuit['verification_timeout_min'] = 390; $profileShortCircuit['circuit_window_min'] = 60;
+t('profile validation requires circuit window to cover verification', mp_catalog_self_heal_profile_validate($profileShortCircuit) !== []);
+$badProfileEntry = $good; $badProfileEntry['self_heal'] = $profileBroad;
+t('whole-catalog validation rejects malformed optional metadata', mp_catalog_validate([$badProfileEntry]) !== []);
 
 /* ── 3. Fingerprint + status semantics ────────────────────────────────────────────────────────── */
 $e1 = $good;
@@ -102,6 +190,33 @@ t('fingerprint is 64-hex', preg_match('/^[0-9a-f]{64}$/', mp_catalog_fingerprint
 t('fingerprint ignores CRLF vs LF', mp_catalog_fingerprint(['body' => "a\r\nb"] + $e1) === mp_catalog_fingerprint(['body' => "a\nb"] + $e1));
 t('fingerprint changes with the body', mp_catalog_fingerprint(['body' => 'other'] + $e1) !== mp_catalog_fingerprint($e1));
 t('fingerprint ignores the description', mp_catalog_fingerprint(['description' => 'changed'] + $e1) === mp_catalog_fingerprint($e1));
+
+$canonicalEntry = $byKey['fix_ensure_bits_running'];
+$canonicalRow = [
+    'name' => $canonicalEntry['name'], 'language' => $canonicalEntry['language'],
+    'platform' => $canonicalEntry['language'], 'body' => $canonicalEntry['body'],
+    'risk_level' => $canonicalEntry['risk_level'], 'generated_by_ai' => 0,
+    'ai_review_status' => 'none', 'review_required' => 0,
+];
+$resolvedProfile = mp_catalog_self_heal_profile_for_script($canonicalRow);
+t('canonical imported script resolves its approved profile without returning a body',
+    is_array($resolvedProfile) && $resolvedProfile['catalog_key'] === 'fix_ensure_bits_running'
+    && $resolvedProfile['catalog_name'] === $canonicalEntry['name'] && !array_key_exists('body', $resolvedProfile));
+t('hand-edited body is ineligible for self-healing',
+    mp_catalog_self_heal_profile_for_script(['body' => $canonicalRow['body'] . "\n# drift"] + $canonicalRow) === null);
+t('AI provenance is ineligible for self-healing',
+    mp_catalog_self_heal_profile_for_script(['generated_by_ai' => 1] + $canonicalRow) === null
+    && mp_catalog_self_heal_profile_for_script(['generated_by_ai' => 'not-a-number'] + $canonicalRow) === null);
+t('wrong risk, platform, review state, or review flag is ineligible',
+    mp_catalog_self_heal_profile_for_script(['risk_level' => 'medium'] + $canonicalRow) === null
+    && mp_catalog_self_heal_profile_for_script(['platform' => 'cmd'] + $canonicalRow) === null
+    && mp_catalog_self_heal_profile_for_script(['ai_review_status' => 'approved'] + $canonicalRow) === null
+    && mp_catalog_self_heal_profile_for_script(['review_required' => 1] + $canonicalRow) === null);
+$recommendedNames = [];
+foreach ($cat as $entry) if (mp_catalog_automation_recommended_for($entry['name'])) $recommendedNames[] = $entry['name'];
+t('automation recommendation is limited to the same exact five canonical names',
+    $recommendedNames === array_map(static fn(string $key): string => $byKey[$key]['name'], $expectedProfileKeys)
+    && !mp_catalog_automation_recommended_for($byKey['fix_network_reset']['name']));
 
 $rowSame = ['id' => 7, 'name' => $e1['name'], 'language' => $e1['language'], 'body' => $e1['body'], 'generated_by_ai' => 0];
 t('no row → not_imported',            mp_catalog_entry_status($e1, null) === 'not_imported');
@@ -242,7 +357,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('DELETE FROM scripts');
     $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1, 7);
     $n6 = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
-    t('the full 40-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 40 && $n6 === 40);
+    t('the full 47-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 47 && $n6 === 47);
     $enabledCols = $pdo->query('SELECT COUNT(*) FROM pragma_table_info(\'scripts\') WHERE name=\'is_enabled\'')->fetchColumn();
     t('the scripts table has no is_enabled for import to touch (sanity)', (int)$enabledCols === 0);
 }

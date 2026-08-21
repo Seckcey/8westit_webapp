@@ -57,19 +57,26 @@ if ($action === 'rule_delete') {
     // allowed_tools, metrics_interval_s, …). Only act on a policy that actually carries alert
     // thresholds, and if it ALSO carries operational keys, strip just the thresholds rather than
     // deleting the whole row (which would silently change fleet-wide policy resolution).
-    $sel = tenant_prepare(db(), 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=?');
-    $sel->execute([$pid, tenant_require()]);
-    $cur = $sel->fetchColumn();
-    if ($cur === false) json_err('Not found', 404);
-    $doc = json_decode((string)$cur, true);
-    if (!is_array($doc) || !isset($doc['thresholds'])) json_err('Not an alert rule', 400);
-    unset($doc['thresholds']);
-    if ($doc === []) {
-        tenant_prepare(db(), 'DELETE FROM policies WHERE id=? AND tenant_id=?')->execute([$pid, tenant_require()]);   // cascade removes the assignment
-    } else {
-        tenant_prepare(db(), 'UPDATE policies SET doc_json=? WHERE id=? AND tenant_id=?')
-            ->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid, tenant_require()]);
-    }
+    $tid = tenant_require();
+    $result = mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use ($pid, $tid): array {
+        $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=? FOR UPDATE');
+        $sel->execute([$pid, $tid]);
+        $cur = $sel->fetchColumn();
+        if ($cur === false) return ['ok' => false, 'error' => 'Not found', 'code' => 404];
+        $doc = json_decode((string)$cur, true);
+        if (!is_array($doc) || !isset($doc['thresholds'])) {
+            return ['ok' => false, 'error' => 'Not an alert rule', 'code' => 400];
+        }
+        unset($doc['thresholds']);
+        if ($doc === []) {
+            tenant_prepare($pdo, 'DELETE FROM policies WHERE id=? AND tenant_id=?')->execute([$pid, $tid]);
+        } else {
+            tenant_prepare($pdo, 'UPDATE policies SET doc_json=? WHERE id=? AND tenant_id=?')
+                ->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid, $tid]);
+        }
+        return ['ok' => true];
+    });
+    if (empty($result['ok'])) json_err((string)$result['error'], (int)$result['code']);
     audit($uid, null, 'alert_rule_delete', 'policy#' . $pid);
     json_out(['ok' => true]);
 }
@@ -132,14 +139,19 @@ if ($action === 'mw_save') {
     $isEnabled = array_key_exists('is_enabled', $_POST) ? (int)!!$_POST['is_enabled'] : 1;
 
     $id = (int)($_POST['id'] ?? 0);
-    if ($id > 0) {
-        tenant_prepare(db(), 'UPDATE maintenance_windows SET name=?, scope_type=?, scope_id=?, starts_at=?, ends_at=?, recurrence=?, is_enabled=? WHERE id=? AND tenant_id=?')
-            ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $id, tenant_require()]);
-    } else {
-        tenant_prepare(db(), 'INSERT INTO maintenance_windows (tenant_id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?,?)')
-            ->execute([tenant_require(), $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid]);
-        $id = (int)db()->lastInsertId();
-    }
+    $tid = tenant_require();
+    $id = mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use (
+        $id, $tid, $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid
+    ): int {
+        if ($id > 0) {
+            tenant_prepare($pdo, 'UPDATE maintenance_windows SET name=?, scope_type=?, scope_id=?, starts_at=?, ends_at=?, recurrence=?, is_enabled=? WHERE id=? AND tenant_id=?')
+                ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $id, $tid]);
+            return $id;
+        }
+        tenant_prepare($pdo, 'INSERT INTO maintenance_windows (tenant_id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?,?)')
+            ->execute([$tid, $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid]);
+        return (int)$pdo->lastInsertId();
+    });
     audit($uid, null, 'maint_window_save', 'mw#' . $id . ' ' . $scopeType . ($scopeId ? (':' . $scopeId) : ''));
     json_out(['ok' => true, 'id' => $id]);
 }
@@ -148,7 +160,10 @@ if ($action === 'mw_delete') {
     if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);   // maintenance windows are admin-managed
     $id = (int)($_POST['id'] ?? 0);
     if ($id <= 0) json_err('id required', 400);
-    tenant_prepare(db(), 'DELETE FROM maintenance_windows WHERE id=? AND tenant_id=?')->execute([$id, tenant_require()]);
+    $tid = tenant_require();
+    mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use ($id, $tid): void {
+        tenant_prepare($pdo, 'DELETE FROM maintenance_windows WHERE id=? AND tenant_id=?')->execute([$id, $tid]);
+    });
     audit($uid, null, 'maint_window_delete', 'mw#' . $id);
     json_out(['ok' => true]);
 }

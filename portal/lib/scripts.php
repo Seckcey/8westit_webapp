@@ -266,6 +266,28 @@ function script_delete(int $id): void
     catch (Throwable $e) {}
 }
 
+/** Truthful delete route: the Slice-1 outcome FK retains any script with self-healing evidence. */
+function script_delete_routed(int $id): array
+{
+    if ($id <= 0) return ['ok' => false, 'changed' => false, 'error' => 'Script not found.'];
+    try {
+        $st = tenant_query(db(), 'DELETE FROM scripts WHERE id=? AND tenant_id=?', [$id, tenant_require()]);
+        $changed = $st->rowCount() === 1;
+        return ['ok' => true, 'changed' => $changed,
+                'error' => $changed ? null : 'Script not found.'];
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (PDOException $e) {
+        if ((string)$e->getCode() === '23000') {
+            return ['ok' => false, 'changed' => false,
+                    'error' => 'This script cannot be deleted because self-healing run history must be retained. Turn its automatic fixes off instead.'];
+        }
+        return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
+    }
+}
+
 /**
  * Dispatch a saved script to an agent as a job (job_type = the script's language, payload = its body).
  * Returns the new job id, or 0 if the script/agent is missing. $uid null = a system/scheduled run.

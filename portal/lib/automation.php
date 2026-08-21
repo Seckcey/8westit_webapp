@@ -9,10 +9,36 @@
 declare(strict_types=1);
 require_once __DIR__ . '/scripts.php';   // script_run_on_agent + script_get (pulls bootstrap)
 
+// Self-Healing v2 is optional to hermetic Phase 4 fixtures, but present in the complete portal tree.
+// Missing integration code can never broaden legacy matching or authorize a v2 row.
+$mpSelfHealingLib = __DIR__ . '/self_healing.php';
+if (is_file($mpSelfHealingLib)) require_once $mpSelfHealingLib;
+$mpScriptCatalogLib = __DIR__ . '/script_catalog.php';
+if (is_file($mpScriptCatalogLib)) require_once $mpScriptCatalogLib;
+
 function automation_enabled(): bool
 {
     $a = cfg('automation', []);
     return is_array($a) && !empty($a['enabled']);
+}
+
+/**
+ * Validate the immutable connection between one v2 automation, its exact imported catalogue script,
+ * and the code-defined safety profile. Legacy rows (no v2_policy) retain their existing behavior.
+ *
+ * @return array{ok:bool,mode:string,reason:string,policy:?array,profile:?array}
+ */
+function automation_v2_contract(array $automation, array $script): array
+{
+    // Preserve the frozen legacy contract in hermetic/pre-Slice-1 installations that do not carry the
+    // catalogue helper. Only a row that actually declares a v2 policy depends on that helper.
+    if (!array_key_exists('v2_policy', $automation) || $automation['v2_policy'] === null) {
+        return ['ok' => true, 'mode' => 'legacy', 'reason' => 'legacy', 'policy' => null, 'profile' => null];
+    }
+    if (!function_exists('mp_catalog_self_heal_contract')) {
+        return ['ok' => false, 'mode' => 'v2', 'reason' => 'malformed', 'policy' => null, 'profile' => null];
+    }
+    return mp_catalog_self_heal_contract($automation, $script);
 }
 
 /**
@@ -226,6 +252,170 @@ function automations_list(): array
     catch (Throwable $e) { return []; }
 }
 
+/**
+ * Add the optional v2 policy to the existing list without changing the frozen legacy query contract.
+ * A missing/unreadable v2 table is presentation-only here: rows remain visible but are marked unavailable;
+ * the ON and dispatch paths perform their own strict storage checks and still fail closed.
+ */
+function automations_list_with_v2(): array
+{
+    $rows = automations_list();
+    if (!function_exists('self_healing_v2_policy_attach_many')) {
+        foreach ($rows as &$row) { $row['v2_policy'] = null; $row['v2_storage_unavailable'] = true; }
+        unset($row);
+        return $rows;
+    }
+    try {
+        return self_healing_v2_policy_attach_many(db(), $rows);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        foreach ($rows as &$row) { $row['v2_policy'] = null; $row['v2_storage_unavailable'] = true; }
+        unset($row);
+        return $rows;
+    }
+}
+
+/**
+ * Create/update a v2 automation from an exact eligible catalogue script. Safety limits always come from
+ * code-defined profile metadata; crafted POST values cannot weaken them. New rows are forced OFF and edits
+ * never write is_enabled. The legacy automation_save() path remains unchanged for existing legacy rows.
+ */
+function automation_v2_save(array $in, ?int $uid): array
+{
+    if (!function_exists('mp_catalog_self_heal_profile_for_script')
+        || !function_exists('self_healing_v2_profile_bind')
+        || !function_exists('self_healing_v2_policy_save')) {
+        return ['ok' => false, 'error' => 'Self-healing v2 is unavailable, so this rule was not saved.'];
+    }
+    $scriptId = (int)($in['script_id'] ?? 0);
+    $script = $scriptId > 0 ? script_get($scriptId) : null;
+    if (!is_array($script)) return ['ok' => false, 'error' => 'Pick a script.'];
+    $profile = mp_catalog_self_heal_profile_for_script($script);
+    if (!is_array($profile)) {
+        return ['ok' => false, 'error' => 'Pick an exact eligible canonical self-healing catalog script.'];
+    }
+
+    $rule = mb_substr(trim((string)($in['match_rule_key'] ?? $in['match_rule'] ?? '')), 0, 80);
+    $scopeType = in_array($in['scope_type'] ?? 'global', ['global', 'client', 'site', 'group', 'device'], true)
+        ? (string)$in['scope_type'] : 'global';
+    $scopeId = $scopeType === 'global' ? null : ((int)($in['scope_id'] ?? 0) ?: null);
+    if ($scopeType !== 'global' && $scopeId === null) return ['ok' => false, 'error' => 'Pick a scope target.'];
+    $severity = in_array($in['match_severity'] ?? 'any', ['any', 'warning', 'critical'], true)
+        ? (string)$in['match_severity'] : 'any';
+    $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 160);
+    $id = (int)($in['id'] ?? 0);
+
+    try {
+        $pdo = db();
+        if ($pdo->inTransaction() || !$pdo->beginTransaction()) {
+            return ['ok' => false, 'error' => 'Save failed.'];
+        }
+        $tid = tenant_require();
+        if ($id > 0) {
+            $owner = tenant_query($pdo,
+                'SELECT id, is_enabled FROM automations WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetch();
+            if (!is_array($owner) || (int)$owner['id'] !== $id) throw new UnexpectedValueException('automation owner mismatch');
+            if (!empty($owner['is_enabled'])) {
+                $pdo->rollBack();
+                return ['ok' => false, 'error' => 'Turn this automatic fix off before changing its v2 trigger or safety profile.'];
+            }
+        }
+
+        // Lock and revalidate the exact script after the parent automation lock. A catalogue script edit
+        // cannot race this save and leave a newly-written policy bound to stale body/profile material.
+        $scriptSt = tenant_prepare($pdo,
+            'SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?) FOR UPDATE');
+        $scriptSt->execute([$scriptId, $tid]);
+        $lockedScript = $scriptSt->fetch() ?: null;
+        $profile = is_array($lockedScript) ? mp_catalog_self_heal_profile_for_script($lockedScript) : null;
+        if (!is_array($profile)) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'Pick an exact eligible canonical self-healing catalog script.'];
+        }
+        $cooldown = (int)$profile['cooldown_min'];
+        $maxPerDay = (int)$profile['max_per_day'];
+
+        if ($id > 0) {
+            tenant_query($pdo,
+                'UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=? AND tenant_id=?',
+                [$name, $rule, $severity, $scopeType, $scopeId, $scriptId, $cooldown, $maxPerDay, $id, $tid]);
+        } else {
+            tenant_query($pdo,
+                'INSERT INTO automations (tenant_id,name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,0,?)',
+                [$tid, $name, $rule, $severity, $scopeType, $scopeId, $scriptId, $cooldown, $maxPerDay, $uid]);
+            $id = (int)$pdo->lastInsertId();
+            if ($id <= 0) throw new RuntimeException('automation insert failed');
+        }
+        $bound = self_healing_v2_profile_bind($id, $profile, $rule);
+        if (empty($bound['ok']) || !is_array($bound['policy'] ?? null)
+            || !self_healing_v2_policy_save($pdo, $id, $bound['policy'])) {
+            throw new UnexpectedValueException('self-healing policy refused');
+        }
+        if (!$pdo->commit()) throw new RuntimeException('automation commit failed');
+        return ['ok' => true, 'id' => $id];
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    } catch (Throwable $e) {
+        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+        return ['ok' => false, 'error' => 'Save failed.'];
+    }
+}
+
+/**
+ * Route a form save from persisted state, never only from a caller-controlled mode field. An existing v2
+ * row cannot be downgraded through the legacy writer; conversion in either direction is an explicit future
+ * workflow. A legacy row may opt into v2 only while Off (enforced by automation_v2_save()).
+ */
+function automation_save_routed(array $in, ?int $uid): array
+{
+    $requested = (string)($in['automation_mode'] ?? 'legacy');
+    if (!in_array($requested, ['legacy', 'v2'], true)) {
+        return ['ok' => false, 'error' => 'Pick a valid automation safety model.'];
+    }
+    $id = (int)($in['id'] ?? 0);
+    if ($id <= 0) return $requested === 'v2' ? automation_v2_save($in, $uid) : automation_save($in, $uid);
+    if ($requested === 'v2') return automation_v2_save($in, $uid);
+    if (!function_exists('self_healing_v2_policy_fetch')) {
+        return ['ok' => false, 'error' => 'Automation safety storage is unavailable, so this edit was refused.'];
+    }
+    try {
+        // Serialize the persisted-mode decision with v2 conversion. Every policy mutation locks this parent
+        // first; checking after the same lock means two concurrent saves cannot produce v2 policy + legacy
+        // base fields while both claim success. The unchanged legacy writer uses this same PDO transaction.
+        $pdo = db();
+        if ($pdo->inTransaction() || !$pdo->beginTransaction()) {
+            return ['ok' => false, 'error' => 'Save failed.'];
+        }
+        $tid = tenant_require();
+        $owner = tenant_query($pdo,
+            'SELECT id FROM automations WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetchColumn();
+        if ((int)$owner !== $id) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'This automatic fix no longer exists.'];
+        }
+        $policy = self_healing_v2_policy_fetch($pdo, $id);
+        if (is_array($policy)) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'This is an outcome-verified v2 rule and cannot be downgraded through the legacy editor.'];
+        }
+        $result = automation_save($in, $uid);
+        if (empty($result['ok'])) {
+            $pdo->rollBack();
+            return $result;
+        }
+        if (!$pdo->commit()) throw new RuntimeException('automation legacy save commit failed');
+        return $result;
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    } catch (Throwable $e) {
+        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+        return ['ok' => false, 'error' => 'Automation safety storage is unavailable, so this edit was refused.'];
+    }
+}
+
 /** Create (id<=0) or update an automation. Returns ['ok'=>bool, 'id'|'error'=>…]. */
 function automation_save(array $in, ?int $uid): array
 {
@@ -265,6 +455,28 @@ function automation_delete(int $id): void
     catch (Throwable $e) {}
 }
 
+/** Truthful delete route: database RESTRICT keeps every v2 outcome joined to its original parents. */
+function automation_delete_routed(int $id): array
+{
+    if ($id <= 0) return ['ok' => false, 'changed' => false, 'error' => 'Automatic fix not found.'];
+    try {
+        $st = tenant_query(db(), 'DELETE FROM automations WHERE id=? AND tenant_id=?', [$id, tenant_require()]);
+        $changed = $st->rowCount() === 1;
+        return ['ok' => true, 'changed' => $changed,
+                'error' => $changed ? null : 'Automatic fix not found.'];
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (PDOException $e) {
+        if ((string)$e->getCode() === '23000') {
+            return ['ok' => false, 'changed' => false,
+                    'error' => 'This automatic fix cannot be deleted because self-healing run history must be retained. Turn it off instead.'];
+        }
+        return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
+    }
+}
+
 /**
  * The ONLY way an event automation becomes enabled (Phase 4A.2 + Phase 4A.4). Returns ['ok'=>bool,
  * 'changed'=>bool,'error'=>?string] — truthful, never a silent swallow.
@@ -288,6 +500,11 @@ function automation_set_enabled(int $id, bool $on): array
         return ['ok' => false, 'changed' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
     }
     return automation_approval_guarded('automation', $id, static function (array $ctx): array {
+        $contract = automation_v2_contract($ctx['subject'], $ctx['script']);
+        if (empty($contract['ok'])) {
+            return ['ok' => false, 'changed' => false, 'reason' => 'malformed',
+                    'error' => 'This self-healing rule no longer matches its approved catalog profile, so turning it on is refused.'];
+        }
         return mp_set_row_enabled('automations', (int)$ctx['subject']['id'], true);
     });
 }
@@ -314,6 +531,26 @@ function automation_recent_runs(int $limit = 30): array
         return $st->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no runs"
     catch (Throwable $e) { return []; }
+}
+
+/**
+ * Match severity and scope against an already-locked agent snapshot.  The v2 dispatcher uses this
+ * after locking the current endpoint row so an earlier cache entry cannot authorize a repair after
+ * the endpoint moves between client/site/group scopes.
+ */
+function automation_matches_agent_snapshot(array $a, array $al, array $agent): bool
+{
+    if ((int)($agent['id'] ?? 0) !== (int)($al['agent_id'] ?? 0)) return false;
+    if (($a['match_severity'] ?? 'any') !== 'any'
+        && (string)($al['severity'] ?? '') !== (string)$a['match_severity']) return false;
+
+    $type = (string)($a['scope_type'] ?? '');
+    if ($type === 'global') return true;
+    $scopeId = isset($a['scope_id']) ? (int)$a['scope_id'] : 0;
+    if ($scopeId <= 0) return false;
+    if ($type === 'device') return (int)$agent['id'] === $scopeId;
+    $column = ['client' => 'client_id', 'site' => 'site_id', 'group' => 'group_id'][$type] ?? null;
+    return $column !== null && (int)($agent[$column] ?? 0) === $scopeId;
 }
 
 /** Does automation $a apply to open alert $al (rule substring + severity + the alert agent's scope)? */

@@ -12,6 +12,11 @@ require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../../lib/tools.php';
 require_once __DIR__ . '/../../lib/lan_deploy.php';   // lan_deploy claim-time cred injection (GET)
+// These are an execution-safety boundary, not an optional UI integration. A partial release must
+// fail closed with no claimed payload instead of silently bypassing the v2 provenance/approval gates.
+require_once __DIR__ . '/../../lib/self_healing.php';
+require_once __DIR__ . '/../../lib/automation.php';
+require_once __DIR__ . '/../../lib/automation_approval.php';
 enforce_https();
 
 $agent  = require_agent();
@@ -49,6 +54,7 @@ if ($method === 'GET') {
     $claimAgent = null;
     $job = null;
     $refusedCount = 0;
+    $selfHealingRefusal = null;
     try {
         if ($pdo->inTransaction() || !$pdo->beginTransaction() || !$pdo->inTransaction()) {
             throw new RuntimeException('job claim transaction unavailable');
@@ -74,6 +80,11 @@ if ($method === 'GET') {
 
         $allowedJobTypes = mp_agent_allowed_job_types($claimAgent);
         if ($allowedJobTypes === []) {
+            $refusedIds = $pdo->prepare(
+                'SELECT id FROM jobs WHERE agent_id=? AND status="queued" ORDER BY id FOR UPDATE'
+            );
+            $refusedIds->execute([$claimAgent['id']]);
+            $refusedJobIds = array_map('intval', $refusedIds->fetchAll(PDO::FETCH_COLUMN));
             $refuse = $pdo->prepare(
                 'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
                   WHERE agent_id=? AND status="queued"'
@@ -81,6 +92,13 @@ if ($method === 'GET') {
             $refuse->execute(['Refused by the agent platform and capability contract.', $claimAgent['id']]);
         } else {
             $marks = implode(',', array_fill(0, count($allowedJobTypes), '?'));
+            $refusedIds = $pdo->prepare(
+                'SELECT id FROM jobs
+                  WHERE agent_id=? AND status="queued" AND job_type NOT IN (' . $marks . ')
+                  ORDER BY id FOR UPDATE'
+            );
+            $refusedIds->execute(array_merge([$claimAgent['id']], $allowedJobTypes));
+            $refusedJobIds = array_map('intval', $refusedIds->fetchAll(PDO::FETCH_COLUMN));
             $refuse = $pdo->prepare(
                 'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
                   WHERE agent_id=? AND status="queued" AND job_type NOT IN (' . $marks . ')'
@@ -91,6 +109,18 @@ if ($method === 'GET') {
             ));
         }
         $refusedCount = $refuse->rowCount();
+        if ($refusedCount !== count($refusedJobIds)) {
+            throw new RuntimeException('job contract refusal set changed while locked');
+        }
+        // A platform/capability refusal is also terminal evidence for a linked v2 run. Converge it in
+        // this same tenant-first transaction; legacy/manual jobs simply return no_outcome.
+        foreach ($refusedJobIds as $refusedJobId) {
+            self_healing_v2_job_completion_update(
+                $pdo,
+                $refusedJobId,
+                (int)$claimAgent['id']
+            );
+        }
 
         if ($allowedJobTypes !== []) {
             $marks = implode(',', array_fill(0, count($allowedJobTypes), '?'));
@@ -102,11 +132,62 @@ if ($method === 'GET') {
             $stmt->execute(array_merge([$claimAgent['id']], $allowedJobTypes));
             $candidate = $stmt->fetch();
             if (is_array($candidate)) {
-                $upd = $pdo->prepare(
-                    'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"'
+                $claimAllowed = true;
+                $claimContext = self_healing_v2_claim_context_lock(
+                    $pdo,
+                    (int)$candidate['id'],
+                    (int)$claimAgent['id']
                 );
-                $upd->execute([$candidate['id']]);
-                if ($upd->rowCount() > 0) $job = $candidate;
+                if (($claimContext['job_present'] ?? null) !== true
+                    || (int)($claimContext['job_id'] ?? 0) !== (int)$candidate['id']
+                    || (int)($claimContext['agent_id'] ?? 0) !== (int)$claimAgent['id']
+                    || !is_bool($claimContext['managed'] ?? null)) {
+                    throw new UnexpectedValueException('job claim provenance is invalid');
+                }
+                if ($claimContext['managed'] === true) {
+                    $approvalGates = automation_approval_claim_gates_locked(
+                        $pdo,
+                        (int)($claimContext['automation_id'] ?? 0),
+                        (string)($claimContext['approval_fingerprint'] ?? '')
+                    );
+                    $claimNow = time();
+                    $maintenanceActive = self_healing_v2_maintenance_active(
+                        $pdo,
+                        (int)($claimContext['automation_id'] ?? 0),
+                        (int)$claimAgent['id'],
+                        $claimNow
+                    );
+                    $claimDecision = self_healing_v2_claim_decision($claimContext, [
+                        'master_enabled' => automation_enabled(),
+                        'contract_current' => ($approvalGates['contract_current'] ?? null) === true,
+                        'approval_current' => ($approvalGates['approval_current'] ?? null) === true,
+                        'maintenance_active' => $maintenanceActive,
+                    ], $claimNow);
+                    if (($claimDecision['allow'] ?? null) !== true) {
+                        $applied = self_healing_v2_claim_refusal_apply(
+                            $pdo,
+                            $claimContext,
+                            $claimDecision,
+                            $claimNow
+                        );
+                        if (($applied['applied'] ?? null) !== true
+                            || ($applied['job_expired'] ?? null) !== true) {
+                            throw new RuntimeException('self-healing claim refusal did not persist');
+                        }
+                        $selfHealingRefusal = [
+                            'job_id' => (int)$candidate['id'],
+                            'reason_code' => (string)($claimDecision['reason_code'] ?? 'claim_input_invalid'),
+                        ];
+                        $claimAllowed = false;
+                    }
+                }
+                if ($claimAllowed) {
+                    $upd = $pdo->prepare(
+                        'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"'
+                    );
+                    $upd->execute([$candidate['id']]);
+                    if ($upd->rowCount() > 0) $job = $candidate;
+                }
             }
         }
         if (!$pdo->commit()) throw new RuntimeException('job claim commit failed');
@@ -118,6 +199,11 @@ if ($method === 'GET') {
     if ($refusedCount > 0) {
         audit(null, (int)$claimAgent['id'], 'job_contract_refuse',
             'platform=' . mp_agent_platform($claimAgent) . ' count=' . $refusedCount);
+    }
+    if (is_array($selfHealingRefusal)) {
+        audit(null, (int)$claimAgent['id'], 'self_healing_claim_refuse',
+            'job#' . (int)$selfHealingRefusal['job_id']
+            . ' reason=' . (string)$selfHealingRefusal['reason_code']);
     }
 
     // Close any governed-tool invocation whose linked job just expired (else it stays 'dispatched').
@@ -156,8 +242,10 @@ if ($method === 'GET') {
 if ($method === 'POST') {
     $in = read_json_body();
     $jobId  = (int)($in['job_id'] ?? 0);
-    $status = ($in['status'] ?? '') === 'error' ? 'error' : 'done';
-    $exit   = isset($in['exit_code']) ? (int)$in['exit_code'] : null;
+    $result = mp_job_result_normalize($in);
+    if ($result === null) json_err('status or exit_code is invalid', 400);
+    $status = $result['status'];
+    $exit   = $result['exit_code'];
     $output = (string)($in['output'] ?? '');
     if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
@@ -187,6 +275,12 @@ if ($method === 'POST') {
         $sigLib = __DIR__ . '/../../lib/script_signal.php';
         if (is_file($sigLib)) { require_once $sigLib; script_signal_handle_completion($pdo, $jobId, (int)$agent['id'], $status, $output); }
     } catch (Throwable $e) { /* signal evaluation must never break the job result write */ }
+
+    // Self-Healing v2 outcome hook. Job persistence remains authoritative; the passive verifier catches a
+    // missed convergence attempt, so outcome storage trouble cannot turn a real agent result into an HTTP error.
+    try {
+        self_healing_v2_job_completion_update($pdo, $jobId, (int)$agent['id']);
+    } catch (Throwable $e) { /* outcome convergence must never break the job result write */ }
 
     json_out(['ok' => true]);
 }

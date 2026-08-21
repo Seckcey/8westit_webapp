@@ -431,6 +431,8 @@ return [
     // a row can never be turned on while its master gate is off (portal/lib/scripts.php). Crons (1-min):
     //   * * * * * …/cron/automation_run.php      (needs 'enabled')
     //   * * * * * …/cron/script_dispatch.php     (needs 'scheduled_enabled')
+    //   * * * * * …/cron/automation_verify.php   (passive outcome convergence; NEVER dispatches and keeps
+    //                                              verifying in-flight work while 'enabled' is false)
     'automation' => [
         'enabled'           => false,  // master gate for event-driven automations / self-healing
         'scheduled_enabled' => false,  // master gate for scheduled-script dispatch (Phase 4A.2)

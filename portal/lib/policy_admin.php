@@ -308,9 +308,54 @@ function policy_admin_create(string $name, string $desc, array $validatedDoc, in
 {
     $name = mb_substr(trim($name), 0, 128);
     $desc = mb_substr(trim($desc), 0, 255);
-    tenant_prepare(db(), 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
-        ->execute([tenant_require(), $name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
-    return (int)db()->lastInsertId();
+    $pdo = db();
+    $tid = tenant_require();
+    return mp_active_tenant_write($pdo, $tid, static function (PDO $transactionPdo) use (
+        $tid, $name, $desc, $validatedDoc, $uid
+    ): int {
+        tenant_prepare($transactionPdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
+            ->execute([$tid, $name, $desc, json_encode($validatedDoc, JSON_UNESCAPED_SLASHES), $uid]);
+        return (int)$transactionPdo->lastInsertId();
+    });
+}
+
+/** Locked implementation for policy_admin_assign(); caller holds the active-tenant row. */
+function policy_admin_assign_locked(
+    PDO $pdo,
+    int $tid,
+    int $policyId,
+    string $scopeType,
+    ?int $scopeId,
+    int $priority
+): array {
+    $pc = tenant_prepare($pdo, 'SELECT id FROM policies WHERE id = ? AND tenant_id = ? FOR UPDATE');
+    $pc->execute([$policyId, $tid]);
+    if (!$pc->fetch()) return ['ok' => false, 'error' => 'Unknown policy.'];
+    if ($scopeType === 'global') {
+        $dup = tenant_prepare($pdo, "SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global' AND tenant_id = ? FOR UPDATE");
+        $dup->execute([$policyId, $tid]);
+        if ($dup->fetch()) return ['ok' => false, 'error' => 'That policy is already assigned globally.'];
+    } else {
+        if ($scopeType === 'client') {
+            $sc = tenant_prepare($pdo, 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+            $sc->execute([$scopeId, $tid]);
+        } elseif ($scopeType === 'site') {
+            $sc = tenant_prepare($pdo, 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
+            $sc->execute([$tid, $scopeId]);
+        } elseif ($scopeType === 'group') {
+            $sc = tenant_prepare($pdo, 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
+            $sc->execute([$tid, $scopeId]);
+        } else {
+            $sc = $pdo->prepare('SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0');
+            $sc->execute([$scopeId, $tid]);
+        }
+        if ($scopeId === null || $scopeId <= 0 || !$sc->fetch()) {
+            return ['ok' => false, 'error' => 'That scope does not exist.'];
+        }
+    }
+    tenant_prepare($pdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,1)')
+        ->execute([$tid, $policyId, $scopeType, $scopeId, $priority]);
+    return ['ok' => true];
 }
 
 /**
@@ -326,44 +371,17 @@ function policy_admin_assign(int $policyId, string $scopeType, ?int $scopeId, in
     if (!in_array($scopeType, policy_admin_scope_types(), true)) {
         return ['ok' => false, 'error' => 'Pick a valid scope.'];
     }
+    $scopeId = $scopeType === 'global' ? null : (int)$scopeId;
     $tid = tenant_require();
-    $pc = tenant_prepare(db(), 'SELECT id FROM policies WHERE id = ? AND tenant_id = ?');
-    $pc->execute([$policyId, $tid]);
-    if (!$pc->fetch()) return ['ok' => false, 'error' => 'Unknown policy.'];
-    if ($scopeType === 'global') {
-        $scopeId = null;
-        // MySQL treats each NULL scope_id as distinct, so uq_assign does NOT block duplicate
-        // global rows — guard it in the app so a policy can't be assigned globally twice.
-        $dup = tenant_prepare(db(), "SELECT id FROM policy_assignments WHERE policy_id = ? AND scope_type = 'global' AND tenant_id = ?");
-        $dup->execute([$policyId, $tid]);
-        if ($dup->fetch()) return ['ok' => false, 'error' => 'That policy is already assigned globally.'];
-    } else {
-        $scopeId = (int)$scopeId;
-        // OWNERSHIP, not mere existence: a scope target belonging to ANOTHER tenant must read as
-        // "does not exist" — the tenant-blind check this replaces would let an admin bind policy
-        // to a foreign client/site/group/device id. Literal statements per type (an interpolated
-        // table name is invisible to both tenancy scanners). sites/device_groups reach their
-        // tenant through clients; agents carries its own tenant_id (ruling R3); device-scope
-        // existence still excludes archived agents (consistency with member_set).
-        if ($scopeType === 'client') {
-            $sc = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
-            $sc->execute([$scopeId, $tid]);
-        } elseif ($scopeType === 'site') {
-            $sc = tenant_prepare(db(), 'SELECT s.id FROM sites s JOIN clients c ON c.id = s.client_id AND c.tenant_id = ? WHERE s.id = ?');
-            $sc->execute([$tid, $scopeId]);
-        } elseif ($scopeType === 'group') {
-            $sc = tenant_prepare(db(), 'SELECT g.id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? WHERE g.id = ?');
-            $sc->execute([$tid, $scopeId]);
-        } else {
-            $sc = db()->prepare('SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0');
-            $sc->execute([$scopeId, $tid]);
-        }
-        if ($scopeId <= 0 || !$sc->fetch()) {
-            return ['ok' => false, 'error' => 'That scope does not exist.'];
-        }
+    $result = mp_active_tenant_write(
+        db(),
+        $tid,
+        static fn(PDO $pdo): array => policy_admin_assign_locked(
+            $pdo, $tid, $policyId, $scopeType, $scopeId, $priority
+        )
+    );
+    if (!empty($result['ok'])) {
+        policy_refresh_scope_etags($scopeType, $scopeId);
     }
-    tenant_prepare(db(), 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,?,1)')
-        ->execute([tenant_require(), $policyId, $scopeType, $scopeId, $priority]);
-    policy_refresh_scope_etags($scopeType, $scopeId);
-    return ['ok' => true];
+    return $result;
 }

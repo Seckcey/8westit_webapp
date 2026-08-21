@@ -1,14 +1,15 @@
-# Script Library v1.1 — Built-in Script Catalog (code-defined, import-on-demand)
+# Script Library v1.2 — Built-in Script Catalog (code-defined, import-on-demand)
 
 **Status: implemented in code. Importing adds inert library rows only; it activates nothing.**
-This slice ships **no migration** (the existing `scripts` table is reused as-is), flips no switch,
-and leaves the Phase 4A posture untouched: **no automation is production-ready** (`production_ready`
-remains false), both automation master gates stay wherever the operator set them (DEFAULT-OFF in
-code), and `automation_approval_decisions` gains no rows from anything in this slice.
+The catalog/import portion adds **no migration** (the existing `scripts` table is reused as-is), flips
+no switch, and leaves the Phase 4A posture untouched: **no automation is production-ready**
+(`production_ready` remains false), both automation master gates stay wherever the operator set them
+(DEFAULT-OFF in code), and `automation_approval_decisions` gains no rows from a catalog import. The
+separate Self-Healing v2 storage migration does not change this import boundary.
 
 ## What this is
 
-A curated catalog of **40 common operational scripts** for the fleet, defined **in code**
+A curated catalog of **47 common operational scripts** for the fleet, defined **in code**
 (`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
 admin action on the new **`portal/public/script_catalog.php`** page (linked from the Automatic Fixes
 hub, admin-only). The repository is the catalog's source of truth — versioned, reviewable in PRs, and
@@ -20,9 +21,9 @@ imported name's prefix, which groups the library list naturally):
 
 | Category | Prefix | Count | Character |
 |---|---|---|---|
-| Maintenance & cleanup | `Maintenance — ` | 10 | temp/caches/queues/update-cache hygiene |
-| Diagnostics & info | `Diagnostics — ` | 12 | **read-only** health/space/network/event/SMART/inventory reports |
-| Remediation & repair | `Repair — ` | 10 | spooler, network stack, SFC/DISM, WMI, BITS, search index, … |
+| Maintenance & cleanup | `Maintenance — ` | 11 | temp/caches/queues/update-cache hygiene |
+| Diagnostics & info | `Diagnostics — ` | 16 | **read-only** health/space/network/event/SMART/inventory reports |
+| Remediation & repair | `Repair — ` | 12 | spooler, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
 Every body is written for the agent's real execution context: **SYSTEM account, non-interactive**
@@ -31,6 +32,37 @@ Operations that exceed that window (SFC, DISM, Defender scans, component cleanup
 **detached** and report "started" with where results land. No PS7-only syntax, no prompts, no
 external downloads. Risk levels are declared honestly per entry (`low`/`medium`/`high`); the Phase
 4A.5 safety audit independently re-derives signals from each body and deliberately over-flags.
+
+## Slice 1 additions and self-heal eligibility
+
+The seven net-new entries are deliberately bounded:
+
+- Two idempotent low-risk service repairs start only a stopped `BITS` or `wuauserv` service, wait
+  synchronously for `Running`, and never restart a running service, change its startup type, clear a
+  transfer/cache queue, or detach work.
+- One medium-risk maintenance entry removes only direct-child
+  `.staging-<32 lowercase hex>` directories older than seven days under
+  `%ProgramData%\8WestIT\InstallerCache`. It caps candidates at 20 and contents at 1,000, rejects the
+  cache root/candidate/any descendant reparse point before descent, and deletes from an exact list
+  without recursive traversal. Retained `milepost-agent-<sha256>-<nonce>.msi` Windows Installer repair
+  sources and all `Agent` cache/state directories remain protected and outside its target set.
+- Four low-risk diagnostics add synchronous DISM `/CheckHealth`, Windows Time status, capped print
+  subsystem health without document/owner names, and at most 20 targeted Windows Update failure events
+  from the last seven days. None performs a repair or detaches work.
+
+Only five canonical entries carry the optional strict `self_heal` profile and are eligible to be
+recommended for alert-driven automation: clear temp files (only exact `disk_pct:C:` and
+`disk_free_gb:C:` triggers), restart Spooler, ensure BITS, ensure Windows Update, and update Defender
+signatures. Each profile supplies exact `rule_key`/`metric_key`/`instance` identity plus cooldown,
+daily cap, verification timeout, circuit-breaker, tenant hourly cap, and evidence-freshness limits.
+Defender uses a 390-minute verification window; service and disk repairs use 15 minutes. The lookup
+fails closed if metadata is malformed or if an imported row's name, language/platform, body, risk, or
+human-review provenance no longer matches the canonical catalog entry.
+
+Profile metadata is code-defined policy, not an activation mechanism. The other 42 entries, including
+the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
+any entry still creates or updates an inert script row and does not create, approve, or enable an
+automation.
 
 ## What import does — and does not do
 
@@ -61,10 +93,11 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` — hermetic: catalog content invariants (count, categories,
-  prefixes, no PS7 syntax, no prompts, long-runners detached), validation, fingerprint/status/plan
-  semantics, and the full import path against a throwaway in-memory SQLite (create/update/idempotence,
-  provenance, AI-conflict refusal, full-catalog end-to-end). Skips the DB section only when
+- `portal/tests/script_catalog_test.php` — hermetic: the 47-entry/category counts and exact seven new
+  keys; strict five-profile schema, exact trigger identities, canonical-row fail-closed lookup, and
+  staging/reparse/InstallerCache protections; plus prefixes, PS5.1/non-interactive bounds,
+  fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
+  (create/update/idempotence, provenance, AI-conflict refusal, full-catalog end-to-end). Skips the DB section only when
   `pdo_sqlite` is missing locally; **CI enforces it runs**.
 - `tests/repo/script_catalog.test.js` — repo guard: runs the PHP test in CI, pins the import-only SQL
   surface, the lib's purity (one parameterized-PDO function, no `db()`), the page's admin-first /

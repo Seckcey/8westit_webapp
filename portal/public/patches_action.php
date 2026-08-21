@@ -367,24 +367,33 @@ if ($action === 'prule_save') {
     $isEnabled = array_key_exists('is_enabled', $_POST) ? (int)!!$_POST['is_enabled'] : 1;
 
     $policyId = (int)($_POST['policy_id'] ?? 0);
-    if ($policyId > 0) {
-        $cur = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=?'); $cur->execute([$policyId, tenant_require()]);
-        $c   = $cur->fetchColumn();
-        $doc = ($c !== false) ? json_decode((string)$c, true) : [];
-        if (!is_array($doc)) $doc = [];
-        $doc['patch_settings'] = $ps;
-        tenant_prepare($pdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=? AND tenant_id=?')->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId, tenant_require()]);
-        tenant_prepare($pdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=? AND tenant_id=?')->execute([$scopeType, $scopeId, $isEnabled, $policyId, tenant_require()]);
-    } else {
-        $tenantId = tenant_require();
-        tenant_prepare($pdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
+    $tenantId = tenant_require();
+    $policyId = $activeTenantWrite(static function (PDO $transactionPdo) use (
+        $policyId, $tenantId, $name, $ps, $scopeType, $scopeId, $isEnabled, $uid
+    ): int {
+        if ($policyId > 0) {
+            $cur = tenant_prepare($transactionPdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=? FOR UPDATE');
+            $cur->execute([$policyId, $tenantId]);
+            $c = $cur->fetchColumn();
+            if ($c === false) throw new RuntimeException('patch policy no longer exists');
+            $doc = json_decode((string)$c, true);
+            if (!is_array($doc)) $doc = [];
+            $doc['patch_settings'] = $ps;
+            tenant_prepare($transactionPdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=? AND tenant_id=?')
+                ->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId, $tenantId]);
+            tenant_prepare($transactionPdo, 'UPDATE policy_assignments SET scope_type=?, scope_id=?, is_enabled=? WHERE policy_id=? AND tenant_id=?')
+                ->execute([$scopeType, $scopeId, $isEnabled, $policyId, $tenantId]);
+            return $policyId;
+        }
+        tenant_prepare($transactionPdo, 'INSERT INTO policies (tenant_id, name, description, doc_json, created_by) VALUES (?,?,?,?,?)')
             ->execute([$tenantId, $name, 'Patch settings', json_encode(['patch_settings' => $ps], JSON_UNESCAPED_SLASHES), $uid]);
-        $policyId = (int)$pdo->lastInsertId();
+        $savedId = (int)$transactionPdo->lastInsertId();
         try {
-            tenant_prepare($pdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,100,?)')
-                ->execute([$tenantId, $policyId, $scopeType, $scopeId, $isEnabled]);
+            tenant_prepare($transactionPdo, 'INSERT INTO policy_assignments (tenant_id, policy_id, scope_type, scope_id, priority, is_enabled) VALUES (?,?,?,?,100,?)')
+                ->execute([$tenantId, $savedId, $scopeType, $scopeId, $isEnabled]);
         } catch (PDOException $e) { /* uq_assign collision */ }
-    }
+        return $savedId;
+    });
     audit($uid, null, 'patch_rule_save', "policy#$policyId $scopeType" . ($scopeId ? ":$scopeId" : ''));
     json_out(['ok' => true, 'policy_id' => $policyId]);
 }
@@ -392,14 +401,26 @@ if ($action === 'prule_save') {
 if ($action === 'prule_delete') {
     $pid = (int)($_POST['policy_id'] ?? 0);
     if ($pid <= 0) json_err('policy_id required', 400);
-    $sel = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=?'); $sel->execute([$pid, tenant_require()]);
-    $cur = $sel->fetchColumn();
-    if ($cur === false) json_err('Not found', 404);
-    $doc = json_decode((string)$cur, true);
-    if (!is_array($doc) || !isset($doc['patch_settings'])) json_err('Not a patch policy', 400);
-    unset($doc['patch_settings']);
-    if ($doc === []) tenant_prepare($pdo, 'DELETE FROM policies WHERE id=? AND tenant_id=?')->execute([$pid, tenant_require()]);
-    else tenant_prepare($pdo, 'UPDATE policies SET doc_json=? WHERE id=? AND tenant_id=?')->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid, tenant_require()]);
+    $tenantId = tenant_require();
+    $result = $activeTenantWrite(static function (PDO $transactionPdo) use ($pid, $tenantId): array {
+        $sel = tenant_prepare($transactionPdo, 'SELECT doc_json FROM policies WHERE id=? AND tenant_id=? FOR UPDATE');
+        $sel->execute([$pid, $tenantId]);
+        $cur = $sel->fetchColumn();
+        if ($cur === false) return ['ok' => false, 'error' => 'Not found', 'code' => 404];
+        $doc = json_decode((string)$cur, true);
+        if (!is_array($doc) || !isset($doc['patch_settings'])) {
+            return ['ok' => false, 'error' => 'Not a patch policy', 'code' => 400];
+        }
+        unset($doc['patch_settings']);
+        if ($doc === []) {
+            tenant_prepare($transactionPdo, 'DELETE FROM policies WHERE id=? AND tenant_id=?')->execute([$pid, $tenantId]);
+        } else {
+            tenant_prepare($transactionPdo, 'UPDATE policies SET doc_json=? WHERE id=? AND tenant_id=?')
+                ->execute([json_encode($doc, JSON_UNESCAPED_SLASHES), $pid, $tenantId]);
+        }
+        return ['ok' => true];
+    });
+    if (empty($result['ok'])) json_err((string)$result['error'], (int)$result['code']);
     audit($uid, null, 'patch_rule_delete', "policy#$pid");
     json_out(['ok' => true]);
 }

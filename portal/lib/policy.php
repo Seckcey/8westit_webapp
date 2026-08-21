@@ -404,7 +404,7 @@ function policy_agent_etag(array $effective): string
  * Returns null when the policy tables are not migrated yet (callers fall back to defaults).
  * Shared by effective_policy_for_agent() and the admin effective-policy preview.
  */
-function policy_load_assignments(): ?array
+function policy_load_assignments(bool $forUpdate = false): ?array
 {
     try {
         // ORDER BY pa.id pins equal-priority ties to creation order — without it, a tie's winner
@@ -415,7 +415,7 @@ function policy_load_assignments(): ?array
                FROM policy_assignments pa
                JOIN policies p ON p.id = pa.policy_id AND p.tenant_id = ?
               WHERE pa.is_enabled = 1 AND pa.tenant_id = ?
-              ORDER BY pa.id',
+              ORDER BY pa.id' . ($forUpdate ? ' FOR UPDATE' : ''),
             [$tid, $tid]
         );
         $rows = $stmt->fetchAll();

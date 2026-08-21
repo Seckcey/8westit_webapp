@@ -1,6 +1,6 @@
 <?php
 /**
- * Milepost — Script Library v1.1: the BUILT-IN SCRIPT CATALOG (code-defined, import-on-demand).
+ * Milepost — Script Library v1.2: the BUILT-IN SCRIPT CATALOG (code-defined, import-on-demand).
  *
  * A curated, versioned catalog of common operational scripts, defined HERE in code (the repository is
  * the source of truth — the future shared/multitenant "global library"), and imported into the database
@@ -16,13 +16,13 @@
  *     `review_required` is still set for medium/high-risk entries (same policy the AI path applies).
  *   • Execution context every body is written for: the agent runs as SYSTEM, non-interactive
  *     (PowerShell via stdin, `-NoProfile -NonInteractive`), with a HARD 5-MINUTE timeout (JobRunner.cs).
- *     Long-running operations (SFC, DISM, AV scans) are launched DETACHED and report "started".
+ *     Long-running operations (SFC, DISM repair, AV scans) are launched DETACHED and report "started".
  *
  * The `scripts` table has no category column, so the category lives in the entry (for the import UI)
  * and in the imported name's prefix ("Maintenance — …"), which also groups the library list naturally.
  *
- * All pure helpers below take explicit inputs so they are exhaustively testable without a database;
- * only mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
+ * All pure helpers below are deterministic and exhaustively testable without a database; only
+ * mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
  *
  * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s two statements go
  * through the tenancy seam (tenant_prepare(), lib/tenancy.php). This file still requires NOTHING —
@@ -61,6 +61,16 @@ function mp_builtin_script_catalog(): array
             'name' => 'Maintenance — Clear temp files',
             'language' => 'powershell', 'risk_level' => 'medium',
             'description' => 'Deletes files older than 24 hours from C:\Windows\Temp and every local user profile\'s Temp folder. Files in use are skipped silently. Reports the space reclaimed.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'disk_pct:C:', 'metric_key' => 'disk_pct', 'instance' => 'C:'],
+                    ['rule_key' => 'disk_free_gb:C:', 'metric_key' => 'disk_free_gb', 'instance' => 'C:'],
+                ],
+                'cooldown_min' => 360, 'max_per_day' => 2,
+                'verification_timeout_min' => 15,
+                'circuit_failure_limit' => 2, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 $cutoff = (Get-Date).AddHours(-24)
@@ -235,6 +245,79 @@ Remove-Item "$q\*" -Force
 Start-Service Spooler
 if ((Get-Service Spooler).Status -eq 'Running') { "Print queue cleared ($n job file(s) removed); spooler running."; exit 0 }
 "Spooler FAILED to restart after clearing the queue."; exit 1
+PS,
+        ],
+        [
+            'key' => 'maint_milepost_disposable_staging_cleanup', 'category' => 'maintenance',
+            'name' => 'Maintenance — Remove abandoned Milepost installer staging',
+            'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'Deletes only abandoned, disposable .staging-* directories older than 7 days beneath Milepost\'s protected InstallerCache. Retained verified MSI repair sources and every Agent cache/state directory are explicitly outside its scope.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+  $programData = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
+  if ([string]::IsNullOrWhiteSpace($programData)) { throw 'ProgramData is unavailable.' }
+  $root = [IO.Path]::GetFullPath((Join-Path (Join-Path $programData '8WestIT') 'InstallerCache')).TrimEnd('\')
+  if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+    'Milepost InstallerCache is not present; nothing to clean.'
+    exit 0
+  }
+  $rootItem = Get-Item -LiteralPath $root -Force
+  if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw 'InstallerCache is a reparse point; cleanup refused.'
+  }
+
+  $cutoffUtc = (Get-Date).ToUniversalTime().AddDays(-7)
+  $candidates = @(Get-ChildItem -LiteralPath $root -Directory -Force | Where-Object {
+    $_.Name -cmatch '^\.staging-[a-f0-9]{32}$' -and $_.LastWriteTimeUtc -lt $cutoffUtc
+  } | Sort-Object LastWriteTimeUtc | Select-Object -First 20)
+  $removed = 0; $skipped = 0
+  foreach ($candidate in $candidates) {
+    $full = [IO.Path]::GetFullPath($candidate.FullName).TrimEnd('\')
+    $parent = [IO.Path]::GetDirectoryName($full).TrimEnd('\')
+    if (-not [string]::Equals($parent, $root, [StringComparison]::OrdinalIgnoreCase)) { $skipped++; continue }
+    if (($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { $skipped++; continue }
+
+    # Walk explicitly so no descendant junction is traversed before it is inspected. Build an exact
+    # deletion list, cap it at 1,000 entries, then delete files/directories without -Recurse.
+    $stack = New-Object System.Collections.Stack
+    $files = New-Object 'System.Collections.Generic.List[string]'
+    $dirs = New-Object 'System.Collections.Generic.List[string]'
+    $stack.Push($full)
+    $entryCount = 0; $unsafe = $false
+    while ($stack.Count -gt 0 -and -not $unsafe) {
+      $dir = [string]$stack.Pop()
+      foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force)) {
+        $entryCount++
+        if ($entryCount -gt 1000) { $unsafe = $true; break }
+        if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { $unsafe = $true; break }
+        $childFull = [IO.Path]::GetFullPath($child.FullName).TrimEnd('\')
+        if (-not $childFull.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase)) {
+          $unsafe = $true; break
+        }
+        if ($child.PSIsContainer) {
+          [void]$dirs.Add($childFull)
+          $stack.Push($childFull)
+        } else {
+          [void]$files.Add($childFull)
+        }
+      }
+    }
+    if ($unsafe) { $skipped++; continue }
+
+    foreach ($file in $files) { Remove-Item -LiteralPath $file -Force }
+    foreach ($dir in @($dirs | Sort-Object { $_.Length } -Descending)) {
+      Remove-Item -LiteralPath $dir -Force
+    }
+    Remove-Item -LiteralPath $full -Force
+    $removed++
+  }
+  "Disposable installer staging cleanup complete: removed=$removed skipped=$skipped."
+  exit 0
+} catch {
+  'Disposable installer staging cleanup failed safely; no retained repair source was targeted.'
+  exit 1
+}
 PS,
         ],
 
@@ -511,19 +594,183 @@ exit 0
 PS,
         ],
 
-        /* ══ Remediation & repair ═══════════════════════════════════════════════════════════════ */
+        /* Diagnostics continuation: bounded, read-only health probes. */
+
+        [
+            'key' => 'diag_component_store_checkhealth', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Component store quick health check',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: runs the quick DISM /CheckHealth query synchronously and reports whether Windows has already marked the component store repairable. It does not scan, download, or repair anything.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$lines = @(& "$env:SystemRoot\System32\dism.exe" /Online /Cleanup-Image /CheckHealth /English 2>&1)
+$code = $LASTEXITCODE
+$lines | Select-Object -First 120
+"DISM CheckHealth exit code: $code"
+if ($code -eq 0 -or $code -eq 3010) { exit 0 }
+'DISM CheckHealth could not complete successfully; no repair was attempted.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'diag_time_sync_status', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Windows Time synchronization status',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: reports Windows Time service state, configured source, and current synchronization status. It never starts the service, changes time, or requests a resynchronization.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$svc = Get-Service -Name w32time
+if (-not $svc) { 'Windows Time service is unavailable.'; exit 1 }
+"Windows Time service: $($svc.Status) (startup: $($svc.StartType))"
+'=== Configured time source ==='
+& "$env:SystemRoot\System32\w32tm.exe" /query /source 2>&1 | Select-Object -First 10
+$sourceCode = $LASTEXITCODE
+'=== Synchronization status ==='
+& "$env:SystemRoot\System32\w32tm.exe" /query /status 2>&1 | Select-Object -First 30
+$statusCode = $LASTEXITCODE
+if ($sourceCode -eq 0 -and $statusCode -eq 0) { exit 0 }
+'Windows Time status could not be queried completely; no configuration was changed.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'diag_print_subsystem_health', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Print subsystem health',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: reports Spooler state, a capped printer inventory, and aggregate print-job health. It never emits document or owner names and never changes printers or queued jobs.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$spooler = Get-Service -Name Spooler
+if (-not $spooler) { 'Print Spooler service is unavailable.'; exit 1 }
+"Print Spooler: $($spooler.Status) (startup: $($spooler.StartType))"
+
+$printers = @(Get-CimInstance Win32_Printer -Property Name,DriverName,PortName,PrinterStatus,WorkOffline | Select-Object -First 31)
+$printerLimit = [Math]::Min($printers.Count, 30)
+"Printers shown: $printerLimit$(if ($printers.Count -gt 30) { ' (additional printers omitted)' } else { '' })"
+$printers | Select-Object -First 30 | ForEach-Object {
+  "  {0} | driver={1} | port={2} | status={3} | offline={4}" -f $_.Name, $_.DriverName, $_.PortName, $_.PrinterStatus, $_.WorkOffline
+}
+
+$jobs = @(Get-CimInstance Win32_PrintJob -Property JobStatus,Status,StatusMask | Select-Object -First 201)
+$sample = @($jobs | Select-Object -First 200)
+$flagged = @($sample | Where-Object {
+  ($_.Status -and $_.Status -notin @('OK', 'Normal')) -or
+  ($_.JobStatus -and $_.JobStatus -notmatch '^(Normal|Printing|Spooling)$')
+}).Count
+"Print jobs sampled: $($sample.Count)$(if ($jobs.Count -gt 200) { ' (additional jobs omitted)' } else { '' }); flagged states: $flagged"
+if ($spooler.Status -eq 'Running' -and $flagged -eq 0) { exit 0 }
+'Print subsystem needs review; this diagnostic changed nothing.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'diag_wu_error_history', 'category' => 'diagnostics',
+            'name' => 'Diagnostics — Windows Update error history (7 days)',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Read-only: shows at most 20 targeted Windows Update failure events from the last 7 days with bounded messages. It does not scan for, download, install, or retry updates.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$logName = 'Microsoft-Windows-WindowsUpdateClient/Operational'
+$log = Get-WinEvent -ListLog $logName
+if (-not $log) { 'Windows Update operational event log is unavailable.'; exit 1 }
+$events = @(Get-WinEvent -FilterHashtable @{
+  LogName=$logName; Id=20,25,31,34; StartTime=(Get-Date).AddDays(-7)
+} -MaxEvents 20)
+if (-not $events) { 'No targeted Windows Update failure events found in the last 7 days.'; exit 0 }
+"Windows Update failure events shown: $($events.Count) (maximum 20)"
+foreach ($event in $events) {
+  $message = ([string]$event.Message -replace '\s+', ' ').Trim()
+  if ($message.Length -gt 240) { $message = $message.Substring(0, 240) + '...' }
+  "{0:u}  id={1}  {2}" -f $event.TimeCreated, $event.Id, $message
+}
+exit 0
+PS,
+        ],
+
+        /* Remediation & repair */
 
         [
             'key' => 'fix_restart_spooler', 'category' => 'remediation',
             'name' => 'Repair — Restart Print Spooler',
             'language' => 'powershell', 'risk_level' => 'medium',
             'description' => 'Restarts the Print Spooler service (jobs in the queue are preserved). The first fix for "can\'t print" tickets. Use "Clear print queue" instead if jobs are stuck.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'svc_running:Spooler', 'metric_key' => 'svc_running', 'instance' => 'Spooler'],
+                ],
+                'cooldown_min' => 60, 'max_per_day' => 3,
+                'verification_timeout_min' => 15,
+                'circuit_failure_limit' => 3, 'circuit_window_min' => 360,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
             'body' => <<<'PS'
 Restart-Service Spooler -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 $st = (Get-Service Spooler).Status
 "Print Spooler: $st"
 if ($st -eq 'Running') { exit 0 } else { "Spooler did not reach Running."; exit 1 }
+PS,
+        ],
+        [
+            'key' => 'fix_ensure_bits_running', 'category' => 'remediation',
+            'name' => 'Repair — Ensure BITS service is running',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Idempotent service repair: starts BITS only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type or transfer-queue changes.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'svc_running:BITS', 'metric_key' => 'svc_running', 'instance' => 'BITS'],
+                ],
+                'cooldown_min' => 120, 'max_per_day' => 3,
+                'verification_timeout_min' => 15,
+                'circuit_failure_limit' => 3, 'circuit_window_min' => 360,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+  $service = Get-Service -Name BITS
+  if ($service.Status -eq 'Running') { 'BITS is already running; no change needed.'; exit 0 }
+  Start-Service -Name BITS
+  $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+  $service.Refresh()
+  if ($service.Status -eq 'Running') { 'BITS started and reached Running.'; exit 0 }
+  'BITS did not reach Running within 30 seconds.'
+  exit 1
+} catch {
+  'BITS could not be started safely; no startup type or transfer jobs were changed.'
+  exit 1
+}
+PS,
+        ],
+        [
+            'key' => 'fix_ensure_wuauserv_running', 'category' => 'remediation',
+            'name' => 'Repair — Ensure Windows Update service is running',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Idempotent service repair: starts Windows Update only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type, cache, or update changes.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'svc_running:wuauserv', 'metric_key' => 'svc_running', 'instance' => 'wuauserv'],
+                ],
+                'cooldown_min' => 120, 'max_per_day' => 3,
+                'verification_timeout_min' => 15,
+                'circuit_failure_limit' => 3, 'circuit_window_min' => 360,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+  $service = Get-Service -Name wuauserv
+  if ($service.Status -eq 'Running') { 'Windows Update is already running; no change needed.'; exit 0 }
+  Start-Service -Name wuauserv
+  $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+  $service.Refresh()
+  if ($service.Status -eq 'Running') { 'Windows Update started and reached Running.'; exit 0 }
+  'Windows Update did not reach Running within 30 seconds.'
+  exit 1
+} catch {
+  'Windows Update could not be started safely; no startup type, cache, or update state was changed.'
+  exit 1
+}
 PS,
         ],
         [
@@ -742,6 +989,15 @@ PS,
             'name' => 'Security — Update Defender signatures',
             'language' => 'powershell', 'risk_level' => 'low',
             'description' => 'Forces a Microsoft Defender security-intelligence (signature) update now and reports the before/after version.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'av_signature_age_days:Microsoft Defender Antivirus', 'metric_key' => 'av_signature_age_days', 'instance' => 'Microsoft Defender Antivirus'],
+                ],
+                'cooldown_min' => 720, 'max_per_day' => 1,
+                'verification_timeout_min' => 390,
+                'circuit_failure_limit' => 2, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
+            ],
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 $before = (Get-MpComputerStatus).AntivirusSignatureVersion
@@ -847,6 +1103,175 @@ PS,
 /* ── Pure helpers (no I/O) ───────────────────────────────────────────────────────────────────────── */
 
 /**
+ * Strictly validate one optional code-defined self-heal profile. Presence is eligibility: there is no
+ * separate boolean that could drift from the approved body. Exact trigger identity prevents a broad
+ * substring rule from silently expanding the repair's scope.
+ */
+function mp_catalog_self_heal_profile_validate(array $profile): array
+{
+    $problems = [];
+    $required = [
+        'triggers', 'cooldown_min', 'max_per_day', 'verification_timeout_min',
+        'circuit_failure_limit', 'circuit_window_min', 'tenant_hourly_cap',
+        'eligible_seen_within_min',
+    ];
+    $actual = array_keys($profile);
+    sort($actual, SORT_STRING);
+    $expected = $required;
+    sort($expected, SORT_STRING);
+    if ($actual !== $expected) $problems[] = 'profile keys must match the approved schema exactly';
+
+    $triggers = $profile['triggers'] ?? null;
+    if (!is_array($triggers) || !array_is_list($triggers) || count($triggers) < 1 || count($triggers) > 4) {
+        $problems[] = 'triggers must be a list containing 1-4 exact identities';
+    } else {
+        $seen = [];
+        foreach ($triggers as $i => $trigger) {
+            $where = "trigger #$i";
+            if (!is_array($trigger) || array_is_list($trigger)) {
+                $problems[] = "$where must be an object";
+                continue;
+            }
+            $triggerKeys = array_keys($trigger);
+            sort($triggerKeys, SORT_STRING);
+            if ($triggerKeys !== ['instance', 'metric_key', 'rule_key']) {
+                $problems[] = "$where keys must be rule_key, metric_key, instance exactly";
+                continue;
+            }
+            $rule = $trigger['rule_key'];
+            $metric = $trigger['metric_key'];
+            $instance = $trigger['instance'];
+            if (!is_string($rule) || $rule === '' || strlen($rule) > 80
+                || preg_match('/[\x00-\x1f\x7f]/', $rule)) {
+                $problems[] = "$where rule_key must be 1-80 printable characters";
+            }
+            if (!is_string($metric) || !preg_match('/^[a-z][a-z0-9_.-]{0,39}$/D', $metric)) {
+                $problems[] = "$where metric_key is invalid";
+            }
+            if (!is_string($instance) || $instance === '' || strlen($instance) > 64
+                || preg_match('/[\x00-\x1f\x7f]/', $instance)) {
+                $problems[] = "$where instance must be 1-64 printable characters";
+            }
+            if (is_string($rule) && is_string($metric) && is_string($instance)
+                && !hash_equals($metric . ':' . $instance, $rule)) {
+                $problems[] = "$where rule_key must exactly equal metric_key:instance";
+            }
+            if (is_string($rule)) {
+                $folded = function_exists('mb_strtolower') ? mb_strtolower($rule, 'UTF-8') : strtolower($rule);
+                if (isset($seen[$folded])) $problems[] = "$where duplicates an earlier rule_key";
+                $seen[$folded] = true;
+            }
+        }
+    }
+
+    $bounds = [
+        'cooldown_min' => [1, 10080],
+        'max_per_day' => [1, 1000],
+        'verification_timeout_min' => [1, 1440],
+        'circuit_failure_limit' => [1, 20],
+        // Stored in automation_v2_policies.circuit_window_min (SMALLINT + CHECK); keep the
+        // catalogue authoring boundary identical to the runtime/schema boundary.
+        'circuit_window_min' => [1, 1440],
+        'tenant_hourly_cap' => [1, 1000],
+        'eligible_seen_within_min' => [1, 60],
+    ];
+    foreach ($bounds as $field => [$min, $max]) {
+        $value = $profile[$field] ?? null;
+        if (!is_int($value) || $value < $min || $value > $max) {
+            $problems[] = "$field must be an integer from $min to $max";
+        }
+    }
+    if (is_int($profile['circuit_window_min'] ?? null)
+        && is_int($profile['verification_timeout_min'] ?? null)
+        && $profile['circuit_window_min'] < $profile['verification_timeout_min']) {
+        $problems[] = 'circuit_window_min must cover verification_timeout_min';
+    }
+    return $problems;
+}
+
+/** Valid, code-defined profiles keyed by canonical catalog key. Invalid metadata fails closed. */
+function mp_catalog_self_heal_profiles(): array
+{
+    $profiles = [];
+    foreach (mp_builtin_script_catalog() as $entry) {
+        if (!array_key_exists('self_heal', $entry) || !is_array($entry['self_heal'])) continue;
+        if (mp_catalog_self_heal_profile_validate($entry['self_heal']) !== []) continue;
+        $profiles[(string)$entry['key']] = $entry['self_heal'];
+    }
+    return $profiles;
+}
+
+/** Lookup a valid approved profile by its case-sensitive canonical catalog key. */
+function mp_catalog_self_heal_profile(string $catalogKey): ?array
+{
+    $profiles = mp_catalog_self_heal_profiles();
+    return $profiles[$catalogKey] ?? null;
+}
+
+/**
+ * Resolve a profile for an imported script only when every execution/provenance field still matches the
+ * canonical catalog entry. A renamed, hand-edited, AI-authored, or incorrectly reviewed row is ineligible.
+ */
+function mp_catalog_self_heal_profile_for_script(array $script): ?array
+{
+    foreach (mp_builtin_script_catalog() as $entry) {
+        if (!isset($entry['self_heal']) || !is_array($entry['self_heal'])) continue;
+        foreach (['name', 'language', 'platform', 'body', 'risk_level', 'ai_review_status'] as $field) {
+            if (!isset($script[$field]) || !is_string($script[$field])) return null;
+        }
+        if ($script['name'] !== (string)$entry['name']) continue;
+        if ($script['language'] !== (string)$entry['language']) return null;
+        if ($script['platform'] !== (string)$entry['language']) return null;
+        if ($script['risk_level'] !== (string)$entry['risk_level']) return null;
+        if (mp_catalog_fingerprint($script) !== mp_catalog_fingerprint($entry)) return null;
+        $generatedByAi = $script['generated_by_ai'] ?? null;
+        if ($generatedByAi !== 0 && $generatedByAi !== '0') return null;
+        if ($script['ai_review_status'] !== 'none') return null;
+        $expectedReview = in_array($entry['risk_level'], ['medium', 'high'], true) ? 1 : 0;
+        $reviewRequired = $script['review_required'] ?? null;
+        if ($reviewRequired !== $expectedReview && $reviewRequired !== (string)$expectedReview) return null;
+        if (mp_catalog_self_heal_profile_validate($entry['self_heal']) !== []) return null;
+        return ['catalog_key' => (string)$entry['key'], 'catalog_name' => (string)$entry['name']]
+            + $entry['self_heal'];
+    }
+    return null;
+}
+
+/**
+ * PURE canonical v2 contract shared by save/approval/enable/dispatch presentation. It binds the stored
+ * policy and legacy base limits to the exact current catalogue body and profile. No database access.
+ *
+ * @return array{ok:bool,mode:string,reason:string,policy:?array,profile:?array}
+ */
+function mp_catalog_self_heal_contract(array $automation, array $script): array
+{
+    $policy = $automation['v2_policy'] ?? null;
+    if ($policy === null) {
+        return ['ok' => true, 'mode' => 'legacy', 'reason' => 'ok', 'policy' => null, 'profile' => null];
+    }
+    $fail = ['ok' => false, 'mode' => 'v2', 'reason' => 'malformed', 'policy' => null, 'profile' => null];
+    if (!is_array($policy) || !function_exists('self_healing_v2_profile_bind')) return $fail;
+    $profile = mp_catalog_self_heal_profile_for_script($script);
+    if (!is_array($profile)) return $fail;
+    $bound = self_healing_v2_profile_bind(
+        (int)($automation['id'] ?? 0),
+        $profile,
+        (string)($policy['match_rule_key'] ?? '')
+    );
+    if (empty($bound['ok']) || !is_array($bound['policy'] ?? null)) return $fail;
+    $approved = $bound['policy'];
+    foreach (['automation_id', 'match_rule_key', 'match_metric_key', 'match_instance',
+              'verification_timeout_min', 'circuit_failure_limit', 'circuit_window_min',
+              'tenant_hourly_cap', 'eligible_seen_within_min'] as $field) {
+        if (($policy[$field] ?? null) !== ($approved[$field] ?? null)) return $fail;
+    }
+    if (!hash_equals((string)$approved['match_rule_key'], (string)($automation['match_rule'] ?? ''))
+        || (int)($automation['cooldown_min'] ?? -1) !== (int)($profile['cooldown_min'] ?? -2)
+        || (int)($automation['max_per_day'] ?? -1) !== (int)($profile['max_per_day'] ?? -2)) return $fail;
+    return ['ok' => true, 'mode' => 'v2', 'reason' => 'ok', 'policy' => $approved, 'profile' => $profile];
+}
+
+/**
  * Validate the whole catalog. Returns a list of human-readable problems; [] means valid. Enforced by the
  * hermetic test AND at page load (fail loudly rather than import a malformed entry).
  */
@@ -857,10 +1282,14 @@ function mp_catalog_validate(array $catalog): array
     $cats = array_keys(mp_catalog_categories());
     foreach ($catalog as $i => $e) {
         $where = "entry #$i (" . (string)($e['key'] ?? '?') . ')';
+        $fieldInvalid = false;
         foreach (['key', 'category', 'name', 'language', 'risk_level', 'description', 'body'] as $f) {
-            if (!isset($e[$f]) || !is_string($e[$f]) || trim($e[$f]) === '') $problems[] = "$where: missing/empty '$f'";
+            if (!isset($e[$f]) || !is_string($e[$f]) || trim($e[$f]) === '') {
+                $problems[] = "$where: missing/empty '$f'";
+                $fieldInvalid = true;
+            }
         }
-        if ($problems) continue;   // field-level problems make the rest unreliable for this entry
+        if ($fieldInvalid) continue;   // field-level problems make the rest unreliable for this entry
         if (!preg_match('/^[a-z0-9_]{3,64}$/', $e['key']))            $problems[] = "$where: key must be lowercase [a-z0-9_], 3-64 chars";
         if (!in_array($e['category'], $cats, true))                   $problems[] = "$where: unknown category '{$e['category']}'";
         if (!in_array($e['language'], ['powershell', 'cmd'], true))   $problems[] = "$where: language must be powershell|cmd";
@@ -870,9 +1299,21 @@ function mp_catalog_validate(array $catalog): array
         $len = static fn(string $s): int => function_exists('mb_strlen') ? mb_strlen($s) : strlen($s);
         if ($len($e['name']) > 160)                                   $problems[] = "$where: name exceeds 160 chars";
         if ($len($e['description']) > 500)                            $problems[] = "$where: description exceeds 500 chars";
-        if (isset($keys[$e['key']]))                                  $problems[] = "$where: duplicate key";
-        if (isset($names[$e['name']]))                                $problems[] = "$where: duplicate name";
-        $keys[$e['key']] = true; $names[$e['name']] = true;
+        $fold = static fn(string $s): string => function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+        $keyIdentity = $fold($e['key']);
+        $nameIdentity = $fold($e['name']);
+        if (isset($keys[$keyIdentity]))                                $problems[] = "$where: duplicate key (case-insensitive)";
+        if (isset($names[$nameIdentity]))                              $problems[] = "$where: duplicate name (case-insensitive)";
+        $keys[$keyIdentity] = true; $names[$nameIdentity] = true;
+        if (array_key_exists('self_heal', $e)) {
+            if (!is_array($e['self_heal'])) {
+                $problems[] = "$where: self_heal must be an array when present";
+            } else {
+                foreach (mp_catalog_self_heal_profile_validate($e['self_heal']) as $problem) {
+                    $problems[] = "$where: self_heal $problem";
+                }
+            }
+        }
     }
     return $problems;
 }
@@ -1034,12 +1475,13 @@ function mp_catalog_schedule_hint_for(string $scriptName): ?array
 }
 
 
-/** PURE: true when a library script name matches a REMEDIATION catalog entry — repairs get the
-    alert-hook recommendation (a repair runs when something breaks); everything else gets the timer. */
+/** PURE: true only for the five canonical entries with a valid, exact-trigger self-heal profile. */
 function mp_catalog_automation_recommended_for(string $scriptName): bool
 {
     foreach (mp_builtin_script_catalog() as $e) {
-        if ((string)$e['name'] === $scriptName) return (string)$e['category'] === 'remediation';
+        if ((string)$e['name'] === $scriptName) {
+            return mp_catalog_self_heal_profile((string)$e['key']) !== null;
+        }
     }
     return false;
 }

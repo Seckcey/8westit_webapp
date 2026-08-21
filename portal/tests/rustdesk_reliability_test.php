@@ -280,6 +280,20 @@ echo "== api/jobs.php round-trip for the new job types ==\n";
 $claim = json_decode($out, true);
 ok(($claim['job']['job_type'] ?? '') === 'rustdesk_refresh', 'agent claims the rustdesk_refresh job via poll');
 $rid = (int)($claim['job']['id'] ?? 0);
+[, $badStatusOut] = run_page('api/jobs.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
+    'job_id' => $rid, 'status' => 'garbage', 'exit_code' => 0, 'output' => 'must not persist',
+]));
+$badStatus = json_decode($badStatusOut, true);
+ok(($badStatus['ok'] ?? true) === false
+   && $pdo->query("SELECT status FROM jobs WHERE id=$rid")->fetchColumn() === 'running',
+    'poll result endpoint rejects an unknown status without mutating the job');
+[, $badExitOut] = run_page('api/jobs.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
+    'job_id' => $rid, 'status' => 'done', 'exit_code' => 'garbage', 'output' => 'must not persist',
+]));
+$badExit = json_decode($badExitOut, true);
+ok(($badExit['ok'] ?? true) === false
+   && $pdo->query("SELECT status FROM jobs WHERE id=$rid")->fetchColumn() === 'running',
+    'poll result endpoint rejects a non-integer exit code without inventing done/0');
 run_page('api/jobs.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
     'job_id' => $rid, 'status' => 'done', 'exit_code' => 0,
     'output' => 'New permanent password applied and verified (applied (daemon ack + config verified)).']));
