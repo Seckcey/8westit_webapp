@@ -61,7 +61,7 @@ if ($method === 'GET') {
         }
 
         $current = $pdo->prepare(
-            'SELECT id, os_name, capabilities_json, client_id
+            'SELECT id, os_name, capabilities_json, agent_version, client_id
                FROM agents
               WHERE id=? AND tenant_id=? AND is_archived=0 AND auth_token_hash=? FOR UPDATE'
         );

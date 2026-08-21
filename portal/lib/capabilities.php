@@ -209,7 +209,7 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
  * execute Windows-specific code. Future Linux/macOS operations must receive new, explicit job
  * types and capabilities; they never inherit a Windows type by omission.
  *
- * @return array<string, array{platforms: array<int, string>, capability: string}>
+ * @return array<string, array{platforms: array<int, string>, capability: string, min_agent_version?: string}>
  */
 function mp_job_requirements(): array
 {
@@ -218,7 +218,10 @@ function mp_job_requirements(): array
         'cmd'               => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
         'restart'           => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
         'message'           => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
-        'rustdesk_refresh'  => ['platforms' => ['windows'], 'capability' => 'rustdesk_remote_in'],
+        // 1.21.2 is the first agent whose repair can prove the complete Windows private-relay
+        // readiness contract. This belongs to the shared job contract so mint, poll claim,
+        // real-time delivery, requeue, and presentation all fail closed from the same rule.
+        'rustdesk_refresh'  => ['platforms' => ['windows'], 'capability' => 'rustdesk_remote_in', 'min_agent_version' => '1.21.2'],
         'patch_scan'        => ['platforms' => ['windows'], 'capability' => 'patch_scan'],
         'patch_install'     => ['platforms' => ['windows'], 'capability' => 'action_patch_install'],
         'patch_rollback'    => ['platforms' => ['windows'], 'capability' => 'action_patch_install'],
@@ -254,6 +257,14 @@ function mp_agent_job_decision(array $agentRow, string $jobType): array
     }
     if (!mp_agent_supports_capability($agentRow, $capability)) {
         return ['ok' => false, 'reason' => 'capability_missing', 'platform' => $platform, 'capability' => $capability];
+    }
+    $minimum = trim((string)($req['min_agent_version'] ?? ''));
+    if ($minimum !== '') {
+        $version = trim((string)($agentRow['agent_version'] ?? ''));
+        if (preg_match('/^\d+(\.\d+){1,3}$/D', $version) !== 1
+            || version_compare($version, $minimum, '<')) {
+            return ['ok' => false, 'reason' => 'agent_version_unsupported', 'platform' => $platform, 'capability' => $capability];
+        }
     }
     return ['ok' => true, 'reason' => 'ok', 'platform' => $platform, 'capability' => $capability];
 }

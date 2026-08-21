@@ -17,6 +17,7 @@ const MP_REMOTE_RECEIPT_ACTION = 'remote_verification_receipt';
 const MP_REMOTE_REPORT_MAX_BYTES = 2048;
 const MP_REMOTE_STATUS_MAX_BYTES = 4000;
 const MP_REMOTE_RECEIPT_TTL_SECONDS = 86400;
+const MP_REMOTE_WINDOWS_READINESS_CONTRACT = 'windows_private_relay_v2';
 
 /** @return array<string, array<string, array<int, string>>> */
 function mp_remote_report_enums(): array
@@ -189,9 +190,18 @@ function mp_remote_report_sanitize($value, string $rustdeskId, ?int $receivedAt 
  *
  * @param mixed $value
  */
-function mp_remote_status_sanitize($value, string $rustdeskId, ?int $receivedAt = null): string
+function mp_remote_status_sanitize(
+    $value,
+    string $rustdeskId,
+    ?int $receivedAt = null,
+    bool $currentHeartbeatCredentialPresent = false
+): string
 {
     $status = is_array($value) && !array_is_list($value) ? $value : [];
+    $receivedAt = $receivedAt ?? time();
+    $currentId = trim($rustdeskId);
+    $currentIdValid = $currentId !== '' && mb_strlen($currentId) <= 32
+        && preg_match('/[\x00-\x1f\x7f]/', $currentId) !== 1;
     $string = static function ($candidate, int $max): string {
         return is_scalar($candidate) ? mb_substr(trim((string)$candidate), 0, $max) : '';
     };
@@ -207,6 +217,7 @@ function mp_remote_status_sanitize($value, string $rustdeskId, ?int $receivedAt 
         'installed' => !empty($status['installed']),
         'exe_path' => $string($status['exe_path'] ?? '', 260),
         'service' => $string($status['service'] ?? '', 32),
+        'readiness_contract' => $string($status['readiness_contract'] ?? '', 64),
         'provision_status' => $string($status['provision_status'] ?? '', 32),
         'provision_detail' => $string($status['provision_detail'] ?? '', 300),
         'provision_at' => $string($status['provision_at'] ?? '', 40),
@@ -214,6 +225,15 @@ function mp_remote_status_sanitize($value, string $rustdeskId, ?int $receivedAt 
         'update_detail' => $string($status['update_detail'] ?? '', 300),
         'update_at' => $string($status['update_at'] ?? '', 40),
         'config_warnings' => $warnings,
+        // Server-owned facts: these bind the Windows status and ID to this exact heartbeat.
+        // An older stored ID therefore cannot remain launchable after the endpoint stops
+        // reporting it, and an old healthy status cannot ride newer generic heartbeats forever.
+        'status_received_at' => gmdate('Y-m-d\TH:i:s\Z', $receivedAt),
+        'id_present' => $currentIdValid,
+        'device_id_binding' => $currentIdValid ? hash('sha256', $currentId) : '',
+        // Server-owned receipt only. Never copy the password or an agent-supplied ready flag.
+        // The caller derives this boolean from the sanitized password in this exact heartbeat.
+        'credential_present_current_heartbeat' => $currentHeartbeatCredentialPresent,
     ];
     if (array_key_exists('remote', $status)) {
         $remote = mp_remote_report_sanitize($status['remote'], $rustdeskId, $receivedAt);
@@ -232,9 +252,11 @@ function mp_remote_status_sanitize($value, string $rustdeskId, ?int $receivedAt 
 
     // Defensive fail-closed fallback; all copied fields above are bounded, so this is unreachable
     // unless the runtime JSON encoder itself fails.
-    return '{"installed":false,"exe_path":"","service":"","provision_status":"",'
+    return '{"installed":false,"exe_path":"","service":"","readiness_contract":"","provision_status":"",'
         . '"provision_detail":"","provision_at":"","update_status":"",'
-        . '"update_detail":"","update_at":"","config_warnings":[]}';
+        . '"update_detail":"","update_at":"","config_warnings":[],'
+        . '"status_received_at":"","id_present":false,"device_id_binding":"",'
+        . '"credential_present_current_heartbeat":false}';
 }
 
 /** @param mixed $value @return array<string, mixed>|null */
@@ -322,6 +344,18 @@ function mp_remote_reason_texts(): array
         'agent_offline' => 'The device is not currently online.',
         'device_id_missing' => 'The remote-access device ID has not been reported.',
         'portal_credential_missing' => 'The unattended credential has not been recorded in Milepost.',
+        'remote_status_missing' => 'Milepost has not received a current RustDesk status report from this computer.',
+        'remote_status_malformed' => 'The current RustDesk status report was rejected. Wait for a fresh check-in.',
+        'remote_status_stale' => 'The RustDesk status report is outside the current heartbeat window. Wait for the next check-in.',
+        'remote_status_from_future' => 'The RustDesk status report time is invalid. Wait for a corrected check-in.',
+        'device_id_not_current' => 'The saved RustDesk ID was not confirmed by the same current status report. Wait for the endpoint to report its current ID.',
+        'remote_credential_not_current' => 'The endpoint did not confirm its unattended credential in this same heartbeat. Remote In stays off until verified setup reports it again.',
+        'remote_service_not_running' => 'The RustDesk Windows service is not running. Milepost will retry setup; an administrator can also use the repair action.',
+        'remote_readiness_contract_missing' => 'This computer has not reported the new verified private-relay readiness contract. Update or repair the Milepost agent before connecting.',
+        'remote_provisioning_failed' => 'RustDesk setup failed. An administrator should use Repair remote-access credentials after the endpoint is online.',
+        'remote_provisioning_degraded' => 'RustDesk setup is degraded and scheduled to retry. Remote In stays off until the endpoint reports verified ready.',
+        'remote_provisioning_repair_required' => 'RustDesk found an uncertain setup state that automatic retry cannot safely change. An administrator must use Repair remote access.',
+        'remote_provisioning_not_ready' => 'RustDesk setup has not reached verified ready yet. Wait for the next retry or use the administrator repair action.',
         'remote_report_missing' => 'No current remote-readiness report is available.',
         'remote_report_malformed' => 'The remote-readiness report was rejected.',
         'remote_report_stale' => 'The remote-readiness report is stale.',
@@ -511,15 +545,70 @@ function mp_remote_access_decision(
 
     if ($platform === 'windows') {
         $reasons = [];
-        // M1 does not retrofit the Mac proof contract onto Windows. Preserve the established
-        // dashboard/detail surface: online plus a reported ID offers the existing handoff, while
-        // credential presence only describes whether that legacy page can display a password.
         if (!$isOnline) $reasons[] = 'agent_offline';
         if ($id === '') $reasons[] = 'device_id_missing';
+
+        $status = $agent['rustdesk_status_json'] ?? null;
+        $statusMalformed = false;
+        if (is_string($status)) {
+            if (trim($status) === '') {
+                $status = null;
+            } else {
+                $status = json_decode($status, true);
+                if (!is_array($status) || array_is_list($status)) $statusMalformed = true;
+            }
+        } elseif ($status !== null && (!is_array($status) || array_is_list($status))) {
+            $statusMalformed = true;
+        }
+
+        if ($statusMalformed) {
+            $reasons[] = 'remote_status_malformed';
+        } elseif ($status === null) {
+            $reasons[] = 'remote_status_missing';
+        } else {
+            $received = mp_remote_time_parse($status['status_received_at'] ?? null);
+            if ($received === null) {
+                $reasons[] = 'remote_status_stale';
+            } elseif ($received > $now + 300) {
+                $reasons[] = 'remote_status_from_future';
+            } elseif (($now - $received) > mp_remote_heartbeat_ttl($agent)) {
+                $reasons[] = 'remote_status_stale';
+            }
+
+            $expectedBinding = $id === '' ? '' : hash('sha256', $id);
+            $reportedBinding = $status['device_id_binding'] ?? null;
+            if (($status['id_present'] ?? null) !== true
+                || $expectedBinding === '' || !is_string($reportedBinding)
+                || preg_match('/^[0-9a-f]{64}$/D', $reportedBinding) !== 1
+                || !hash_equals($expectedBinding, $reportedBinding)) {
+                $reasons[] = 'device_id_not_current';
+            }
+
+            if (($status['credential_present_current_heartbeat'] ?? null) !== true) {
+                $reasons[] = 'remote_credential_not_current';
+            }
+
+            if (($status['service'] ?? null) !== 'running') {
+                $reasons[] = 'remote_service_not_running';
+            }
+            if (($status['readiness_contract'] ?? null) !== MP_REMOTE_WINDOWS_READINESS_CONTRACT) {
+                $reasons[] = 'remote_readiness_contract_missing';
+            }
+            $provision = $status['provision_status'] ?? null;
+            if ($provision === 'failed') {
+                $reasons[] = 'remote_provisioning_failed';
+            } elseif ($provision === 'degraded') {
+                $reasons[] = 'remote_provisioning_degraded';
+            } elseif ($provision === 'repair_required') {
+                $reasons[] = 'remote_provisioning_repair_required';
+            } elseif ($provision !== 'ok') {
+                $reasons[] = 'remote_provisioning_not_ready';
+            }
+        }
+        if (!$credentialPresent) $reasons[] = 'portal_credential_missing';
         $ready = $reasons === [];
         return mp_remote_decision_result($ready ? 'ready' : 'blocked', $ready, $ready, $ready,
-            $ready && $credentialPresent,
-            false, $reasons, '');
+            $ready, false, $reasons, '');
     }
 
     $reasons = [];
