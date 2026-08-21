@@ -147,22 +147,76 @@ Describe 'Authenticode policy (Test-MpSignaturePolicy)' {
     }
 }
 
-Describe 'msiexec invocation (exact properties + switches, quoted path with spaces)' {
-    It 'invokes msiexec with the exact properties/switches and a QUOTED msi path that contains spaces' {
-        Mock Start-Process { $script:capturedArg = $ArgumentList; [pscustomobject]@{ ExitCode = 0 } }
+Describe 'Windows Installer API invocation (no secret-bearing process command line)' {
+    It 'passes exact in-memory properties to the MSI API and supports a path with spaces' {
+        Mock Invoke-MpNativeInstaller {
+            $script:capturedMsiPath = $MsiPath
+            $script:capturedProperties = $PropertyValues
+            return 0
+        }
         $msi = 'C:\Temp Dir\has space\a.msi'
         $code = Invoke-MpInstaller -MsiPath $msi -EnrollKey $script:Key -PortalUrl $script:Portal
         $code | Should -Be 0
-        # Exact command line: /i "<quoted path>" ENROLLKEY=<key> PORTAL=<url> /qn /norestart
-        $script:capturedArg | Should -Be ('/i "' + $msi + '" ENROLLKEY=' + $script:Key + ' PORTAL=' + $script:Portal + ' /qn /norestart')
+        $script:capturedMsiPath | Should -Be $msi
+        $script:capturedProperties | Should -Be ('ENROLLKEY=' + $script:Key +
+            ' PORTAL=' + $script:Portal + ' REBOOT=ReallySuppress')
+        Should -Invoke Invoke-MpNativeInstaller -Times 1 -Exactly
     }
     It 'returns the installer exit code verbatim' {
-        Mock Start-Process { [pscustomobject]@{ ExitCode = 1603 } }
+        Mock Invoke-MpNativeInstaller { 1603 }
         Invoke-MpInstaller -MsiPath 'C:\tmp\a.msi' -EnrollKey $script:Key -PortalUrl $script:Portal | Should -Be 1603
+    }
+    It 'contains no msiexec Start-Process path or verbose MSI logging switch' {
+        $source = Get-Content $script:Bootstrap -Raw
+        $source | Should -Not -Match "Start-Process -FilePath 'msiexec.exe'"
+        $source | Should -Not -Match '/l\*v'
+        $source | Should -Match 'MsiInstallProduct'
+    }
+}
+
+Describe 'Generated CMD in-memory decoder compatibility' {
+    It 'executes through trusted inbox runtimes without a policy override and propagates the child exit code' {
+        $deliverySource = Get-Content (Resolve-Path "$PSScriptRoot/../lib/installer_delivery.php") -Raw
+        $deliverySource | Should -Not -Match '-ExecutionPolicy'
+        $deliverySource | Should -Match '\) \| "%MP_PS%" -NoProfile -Command'
+
+        $benignScript = "param([string]`$PortalBaseUrl,[string]`$Ticket)`nexit 37`n"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($benignScript))
+        $decoder = '$ErrorActionPreference=''Stop'';$b=($input -join '''');' +
+            '$raw=[Convert]::FromBase64String($b);$text=[Text.Encoding]::UTF8.GetString($raw);' +
+            '$block=[ScriptBlock]::Create($text);' +
+            '& $block -PortalBaseUrl $env:MP_PORTAL -Ticket $env:MP_TICKET'
+        $cmdPath = Join-Path ([IO.Path]::GetTempPath()) ('mp-decoder-' + [guid]::NewGuid().ToString('N') + '.cmd')
+        $cmdText = @(
+            '@echo off',
+            'setlocal EnableExtensions DisableDelayedExpansion',
+            'set "__APPDIR__="',
+            'set "MP_APPDIR=%__APPDIR__%"',
+            'set "MP_PS=%MP_APPDIR%WindowsPowerShell\v1.0\powershell.exe"',
+            'set "MP_PORTAL=https://support.example.test"',
+            'set "MP_TICKET=benign.test-ticket"',
+            '(',
+            ('echo ' + $encoded),
+            (') | "%MP_PS%" -NoProfile -Command "' + $decoder + '"'),
+            'set "MP_RC=%ERRORLEVEL%"',
+            'endlocal & exit /b %MP_RC%'
+        ) -join "`r`n"
+
+        try {
+            [IO.File]::WriteAllText($cmdPath, $cmdText + "`r`n", [Text.Encoding]::ASCII)
+            $trustedCmd = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
+            & $trustedCmd /d /c "`"$cmdPath`""
+            $LASTEXITCODE | Should -Be 37
+        } finally {
+            Remove-Item -LiteralPath $cmdPath -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
 Describe 'Protected hash-plus-random repair source' {
+    BeforeEach {
+        Mock Repair-MpPoisonedFreshBootstrapResidue { $false }
+    }
     It 'rejects a reparse point before using a protected installer path' {
         Mock Test-Path { $true }
         Mock Get-Item {
@@ -398,11 +452,10 @@ Describe 'Protected hash-plus-random repair source' {
     It 'protects both newly created directories and passes the post-protection full-chain recheck' {
         $script:protectedDirectories = @{}
         Mock Test-Path { $false }
-        Mock New-Item { }
         Mock Assert-MpRegularPath { }
         Mock Assert-MpTrustedInstallerOwner { }
         Mock Assert-MpSafeProgramDataParentAcl { }
-        Mock Set-MpInstallerCacheAcl { $script:protectedDirectories[$Path] = $true }
+        Mock New-MpProtectedInstallerDirectory { $script:protectedDirectories[$Path] = $true }
         Mock Assert-MpProtectedAcl {
             if (-not $script:protectedDirectories.ContainsKey($Path)) {
                 throw ('directory was not protected: ' + $Path)
@@ -412,6 +465,7 @@ Describe 'Protected hash-plus-random repair source' {
         Initialize-MpInstallerCache | Should -Be $script:CachePaths.Cache
         $script:protectedDirectories.ContainsKey($script:CachePaths.Vendor) | Should -BeTrue
         $script:protectedDirectories.ContainsKey($script:CachePaths.Cache) | Should -BeTrue
+        Should -Invoke New-MpProtectedInstallerDirectory -Times 2 -Exactly
         Should -Invoke Assert-MpProtectedAcl -ParameterFilter {
             $Path -eq $script:CachePaths.Vendor
         }
@@ -637,6 +691,78 @@ Describe 'Protected hash-plus-random repair source' {
     }
 }
 
+Describe 'Exact fresh-bootstrap residue recovery' {
+    BeforeEach {
+        Mock Assert-MpRegularPath { }
+        Mock Test-MpAgentServiceExists { $false }
+        Mock Test-MpAgentProductRegistered { $false }
+        Mock Test-MpAgentRegistryStateExists { $false }
+        Mock Test-MpAgentInstallDirectoryExists { $false }
+        Mock Remove-MpExactEmptyDirectory { }
+    }
+
+    It 'removes only an untrusted, exactly empty vendor directory from the failed standard-user run' {
+        Mock Test-Path { $true }
+        Mock Get-MpInstallerOwnerSid { 'S-1-5-21-1000' }
+        Mock Get-MpDirectoryChildren { @() }
+
+        Repair-MpPoisonedFreshBootstrapResidue -Paths $script:CachePaths | Should -BeTrue
+        Should -Invoke Remove-MpExactEmptyDirectory -Times 1 -Exactly -ParameterFilter {
+            $Path -eq $script:CachePaths.Vendor
+        }
+    }
+
+    It 'removes an exact empty cache residue, then the exact empty untrusted vendor, without recursion' {
+        Mock Test-Path { $true }
+        Mock Get-MpInstallerOwnerSid { 'S-1-5-21-1000' }
+        Mock Get-MpDirectoryChildren {
+            if ($Path -eq $script:CachePaths.Vendor) {
+                return @([pscustomobject]@{ Name = 'InstallerCache' })
+            }
+            return @()
+        }
+
+        Repair-MpPoisonedFreshBootstrapResidue -Paths $script:CachePaths | Should -BeTrue
+        Should -Invoke Remove-MpExactEmptyDirectory -Times 1 -Exactly -ParameterFilter {
+            $Path -eq $script:CachePaths.Cache
+        }
+        Should -Invoke Remove-MpExactEmptyDirectory -Times 1 -Exactly -ParameterFilter {
+            $Path -eq $script:CachePaths.Vendor
+        }
+    }
+
+    It 'refuses an untrusted vendor containing Agent state or logs and removes nothing' {
+        Mock Test-Path { $true }
+        Mock Get-MpInstallerOwnerSid { 'S-1-5-21-1000' }
+        Mock Get-MpDirectoryChildren { @([pscustomobject]@{ Name = 'Agent' }) }
+
+        { Repair-MpPoisonedFreshBootstrapResidue -Paths $script:CachePaths } |
+            Should -Throw '*not exact empty fresh-bootstrap residue*'
+        Should -Invoke Remove-MpExactEmptyDirectory -Times 0 -Exactly
+    }
+
+    It 'refuses even empty residue when an EightWestAgent service exists' {
+        Mock Test-Path { $true }
+        Mock Get-MpInstallerOwnerSid { 'S-1-5-21-1000' }
+        Mock Get-MpDirectoryChildren { @() }
+        Mock Test-MpAgentServiceExists { $true }
+
+        { Repair-MpPoisonedFreshBootstrapResidue -Paths $script:CachePaths } |
+            Should -Throw '*service exists*'
+        Should -Invoke Remove-MpExactEmptyDirectory -Times 0 -Exactly
+    }
+
+    It 'uses a non-recursive delete seam that rechecks force-inclusive emptiness' {
+        $bootstrapSource = Get-Content $script:Bootstrap -Raw
+        $functionStart = $bootstrapSource.IndexOf('function Remove-MpExactEmptyDirectory')
+        $functionEnd = $bootstrapSource.IndexOf('function Test-MpAgentServiceExists', $functionStart)
+        $source = $bootstrapSource.Substring($functionStart, $functionEnd - $functionStart)
+        $source | Should -Match 'Get-MpDirectoryChildren'
+        $source | Should -Match '\[IO\.Directory\]::Delete\(\$Path, \$false\)'
+        $source | Should -Not -Match 'Remove-Item'
+    }
+}
+
 Describe 'Read-only Avast preflight' {
     It 'classifies Avast and CloudCare names without changing security settings' {
         Test-MpAvastPresent -Names @('Microsoft Defender Antivirus', 'Avast Business Antivirus') | Should -BeTrue
@@ -645,13 +771,44 @@ Describe 'Read-only Avast preflight' {
     }
 }
 
+Describe 'Secret-safe durable installer result' {
+    It 'writes only allow-listed stage, status, UTC time, and numeric exit code' {
+        $script:resultText = ''
+        Mock Assert-MpRegularPath { }
+        Mock Assert-MpProtectedAcl { }
+        Mock Add-MpTextFile { $script:resultText += $Text }
+
+        Write-MpInstallerResult `
+            -Path 'C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log' `
+            -Stage artifact_download -Status failed -ExitCode 1
+
+        $script:resultText | Should -Match 'stage=artifact_download status=failed exit_code=1'
+        $script:resultText | Should -Not -Match ([regex]::Escape($script:Ticket))
+        $script:resultText | Should -Not -Match ([regex]::Escape($script:Key))
+        $script:resultText | Should -Not -Match 'Authorization|manifest body|ENROLLKEY'
+    }
+
+    It 'refuses free-form stage or status text that could carry exception data' {
+        Mock Assert-MpRegularPath { }
+        Mock Assert-MpProtectedAcl { }
+        Mock Add-MpTextFile { }
+
+        { Write-MpInstallerResult -Path 'C:\safe.log' -Stage $script:Ticket -Status failed -ExitCode 1 } |
+            Should -Throw
+        Should -Invoke Add-MpTextFile -Times 0 -Exactly
+    }
+}
+
 Describe 'End-to-end install flow (all seams mocked)' {
     BeforeEach {
-        Mock New-Item { }
+        Mock Assert-MpAdministrator { }
         Mock Assert-MpRegularPath { }
         Mock Assert-MpInstallerCacheChain { return $script:CachePaths }
         Mock Get-MpSecurityProductNames { @() }
         Mock Initialize-MpInstallerCache { 'C:\ProgramData\8WestIT\InstallerCache' }
+        Mock Initialize-MpInstallerResultLog { 'C:\ProgramData\8WestIT\InstallerCache\MilepostInstallerResult.log' }
+        Mock Write-MpInstallerResult { }
+        Mock New-MpProtectedInstallerDirectory { }
         Mock Invoke-MpManifestRequest { New-Manifest }
         Mock Invoke-MpArtifactDownload { }
         Mock Get-MpFileLength { 2048 }
@@ -661,6 +818,32 @@ Describe 'End-to-end install flow (all seams mocked)' {
         Mock Assert-MpCachedInstallerReady { }
         Mock Invoke-MpInstaller { 0 }
         Mock Remove-MpPath { }
+    }
+
+    It 'stops before ProgramData initialization or network access when administrator access is absent' {
+        Mock Assert-MpAdministrator { throw 'test administrator approval absent' }
+
+        { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } |
+            Should -Throw '*administrator approval absent*'
+        Should -Invoke Initialize-MpInstallerCache -Times 0 -Exactly
+        Should -Invoke Invoke-MpManifestRequest -Times 0 -Exactly
+        Should -Invoke Invoke-MpArtifactDownload -Times 0 -Exactly
+    }
+
+    It 'prepares protected storage before the first manifest network request' {
+        $script:startupOrder = New-Object System.Collections.Generic.List[string]
+        Mock Initialize-MpInstallerCache {
+            $script:startupOrder.Add('protected-cache')
+            return 'C:\ProgramData\8WestIT\InstallerCache'
+        }
+        Mock Invoke-MpManifestRequest {
+            $script:startupOrder.Add('manifest-network')
+            return New-Manifest
+        }
+
+        $null = Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket
+        $script:startupOrder[0] | Should -Be 'protected-cache'
+        $script:startupOrder[1] | Should -Be 'manifest-network'
     }
 
     It 'requests the manifest with the ticket and downloads via the Authorization header (no query creds)' {
@@ -735,13 +918,18 @@ Describe 'End-to-end install flow (all seams mocked)' {
 
     It 'treats exit code 3010 (reboot required) as success' {
         Mock Invoke-MpInstaller { 3010 }
-        { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } | Should -Not -Throw
+        Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket | Should -Be 3010
+        $Script:LAST_INSTALLER_EXIT_CODE | Should -Be 3010
         Should -Invoke -Exactly -CommandName Remove-MpPath -Times 1
     }
 
     It 'fails on a non-zero, non-3010 installer exit code and still cleans up' {
         Mock Invoke-MpInstaller { 1603 }
         { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } | Should -Throw
+        $Script:LAST_INSTALLER_EXIT_CODE | Should -Be 1603
+        Should -Invoke Write-MpInstallerResult -ParameterFilter {
+            $Stage -eq 'installer_launch' -and $Status -eq 'failed' -and $ExitCode -eq 1603
+        }
         Should -Invoke -Exactly -CommandName Remove-MpPath -Times 1
     }
 

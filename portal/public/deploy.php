@@ -230,8 +230,10 @@ layout_header('Add Computers', $user);
   <h3>✅ Deployment ready</h3>
   <?php if ($immutableDelivery): ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
-     Download &amp; run the single <code>.cmd</code> — it downloads the verified installer and enrolls under
-     the client. No extra steps.</p>
+     Download &amp; open the single <code>.cmd</code>, then approve the Windows administrator prompt. It asks
+     before downloading or writing anything, verifies the installer, and enrolls under the client.</p>
+  <p class="muted small">Keep the installer windows open until Milepost reports completion. If it fails,
+     the error stays visible and points to a safe local result log for support.</p>
   <?php else: ?>
   <p class="muted">Send this link to the client, or scan the QR on the computer you're setting up.
      Download &amp; run the single <code>.msi</code> — it installs and auto-enrolls under the client. No extra steps.</p>
