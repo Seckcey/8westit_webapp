@@ -1,20 +1,26 @@
 # Script Library v1.3 — Built-in Script Catalog (code-defined, copy-on-import)
 
 **Status: implemented in code. Importing adds inert library rows only; it activates nothing.**
-The catalog/import portion adds **no migration** (the existing `scripts` table is reused as-is), flips
-no switch, and leaves the Phase 4A posture untouched: **no automation is production-ready**
-(`production_ready` remains false), both automation master gates stay wherever the operator set them
-(DEFAULT-OFF in code), and `automation_approval_decisions` gains no rows from a catalog import. The
-separate Self-Healing v2 storage migration does not change this import boundary.
+The built-in provenance foundation adds a separately protected, additive database migration
+(`portal/db/migrations/2026-08-21_script_catalog_provenance.sql`) for three nullable `scripts` fields:
+the stable catalog key, exact catalog revision, and import timestamp. That migration exists in the
+repository but **has not been applied or deployed**; applying it requires its own
+reviewed migration package, confirmation, backup, receipt, and release gate. The application and migration
+therefore remain source-ready, not live. This changes no Phase 4A activation posture: **no automation is
+production-ready** (`production_ready` remains false), both automation master gates stay wherever the
+operator set them (DEFAULT-OFF in code), and catalog import creates no approval decision. The separate
+Self-Healing v2 storage migration does not change this import boundary.
 
 ## What this is
 
 A curated catalog of **47 common operational scripts** for the fleet, defined **in code**
 (`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
 admin action on the new **`portal/public/script_catalog.php`** page (linked from the Automatic Fixes
-hub, admin-only). The repository is the catalog's source of truth — versioned, reviewable in PRs, and
-the natural seed for the future multitenant shared library (catalog = global content; a tenant's
-imports = its own `scripts` rows).
+hub, admin-only). The repository is the catalog's source of truth — versioned and reviewable in PRs.
+Each explicit import creates or updates a copy owned by the importing tenant and records the built-in
+entry's stable key, its exact source revision, and when that revision was imported. This foundation does
+**not** let one tenant publish to another, and adds no Community browser, publication workflow, or
+cross-tenant script read.
 
 Categories (the `scripts` table has no category column, so the category lives in the entry and in the
 imported name's prefix, which groups the library list naturally):
@@ -56,8 +62,10 @@ recommended for alert-driven automation: clear temp files (only exact `disk_pct:
 signatures. Each profile supplies exact `rule_key`/`metric_key`/`instance` identity plus cooldown,
 daily cap, verification timeout, circuit-breaker, tenant hourly cap, and evidence-freshness limits.
 Defender uses a 390-minute verification window; service and disk repairs use 15 minutes. The lookup
-fails closed if metadata is malformed or if an imported row's name, language/platform, body, risk, or
-human-review provenance no longer matches the canonical catalog entry.
+fails closed unless the script is owned by the same tenant as the automation and carries a complete
+catalog key/revision/import-time record for the exact current built-in entry. A legacy row, a shared
+`tenant_id = NULL` row, an old catalog revision, or a row whose name, description, language/platform,
+body, risk, review state, or self-heal profile drifted from that entry is not eligible for v2.
 
 Profile metadata is code-defined policy, not an activation mechanism. The other 42 entries, including
 the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
@@ -68,19 +76,28 @@ automation.
 
 Import (CSRF-protected POST, admin-only, PRG) creates or updates rows in the **`scripts` table only**:
 
-- **Create**: a plain human-authored library row — `generated_by_ai=0`, `ai_review_status='none'`,
-  `review_required=1` for medium/high risk (the standing review policy), `created_by` = the importing
-  admin.
+- **Create**: a plain human-authored, tenant-owned library row — `generated_by_ai=0`,
+  `ai_review_status='none'`, `review_required=1` for medium/high risk (the standing review policy),
+  `created_by` = the importing admin, plus the stable catalog key, exact source revision, and import
+  timestamp.
 - **Exclude shared DB rows from adoption targets**: a product-shipped row with `tenant_id = NULL` is
   never updated or copied by id. Canonical bytes come from the reviewed code catalog, and import
   creates a separate row stamped with the importing tenant. If a shared row and a tenant-owned copy
   have the same name, only the tenant-owned copy can be updated.
-- **Update** (an entry previously imported whose catalog version has since changed, or whose library
-  copy was hand-edited): overwrites body/description/language/risk with the catalog version, bumps
-  `version`, and re-asserts human provenance. The page labels these **"differs (import overwrites)"**
-  before you click.
-- **Refuse**: an entry whose name collides with an **AI-generated** library script is skipped — a
-  catalog import must never silently replace an AI script or mask its review status. Rename one first.
+- **Explicit legacy adoption**: an older tenant-owned row with no catalog provenance can be linked to
+  a key only when every copied field already equals that exact current built-in entry. The admin must
+  select the import; the migration performs no backfill, and there is no name-only claim or
+  body-similarity inference.
+- **Keep historical origin after local edits**: editing an imported copy does not erase or rewrite its
+  recorded source key, imported revision, or import time. It becomes a locally changed copy. It cannot
+  satisfy the exact-current v2 contract, but remains an ordinary tenant script.
+- **Update / re-import**: explicitly re-importing a linked older or locally changed copy overwrites its
+  name, body, description, language/platform, risk, and review fields with the current catalog entry,
+  records the current source revision and a new import time, and bumps `version`. The page labels this
+  **"differs (import overwrites)"** before the admin clicks.
+- **Refuse conflicts**: an AI-generated same-name script, a differing unlinked same-name script, partial
+  provenance, or a row already linked to a different catalog key is skipped rather than overwritten or
+  silently rebound.
 - **Idempotent**: re-importing an up-to-date entry writes nothing.
 - **Atomic and truthful**: a selected batch commits as one transaction. Every create/update must
   affect exactly one tenant-owned row at the version the operator reviewed; a stale, concurrently
@@ -95,8 +112,8 @@ An imported script is inert library content:
 - **Running one** stays the existing per-device manual action (admin/tech, per-device, audited).
 - **Scheduling or automating one** stays behind the DEFAULT-OFF master gates
   (`automation.scheduled_enabled` / `automation.enabled`) **and** Phase 4A.4 version-bound approval —
-  and a catalog **update to an approved script's body changes its fingerprint, which automatically
-  invalidates that approval** (the 4A.4 design working as intended).
+  explicit provenance adoption and every catalog re-import change the approval fingerprint, so an
+  earlier approval cannot authorize the newly linked or updated revision.
 - Nothing in this slice is production-ready, and Phase 4A remains **not complete**.
 
 ## Tests
@@ -114,9 +131,11 @@ An imported script is inert library content:
 
 ## Future (not in this slice)
 
-Persisted stable catalog identity/revision, immutable community publication snapshots, source-tenant
-attribution, withdrawal, and a Mine / Community / Built-in UI are future slices. Imports will continue
-to copy into private tenant-owned rows; ordinary script/execution queries must never be widened to read
-another tenant's source row. Category columns and script parameters are also future work. The AI
-Scripting Assistant continues to save its own scripts through its existing reviewed path; the catalog
-is deliberately separate, human-authored content.
+The fields in this foundation identify imports from the **built-in, code-reviewed catalog only**.
+Immutable community publication snapshots, source-tenant attribution, withdrawal, moderation, and a
+Mine / Community / Built-in UI remain future slices. There is currently no way for one tenant to publish
+a script for another tenant to browse or import. Future sharing must continue to copy into a private
+tenant-owned row; ordinary script/execution queries must never be widened to read another tenant's
+mutable source row. Category columns and script parameters are also future work. The AI Scripting
+Assistant continues to save its own scripts through its existing reviewed path; the built-in catalog
+remains separate, human-authored content.

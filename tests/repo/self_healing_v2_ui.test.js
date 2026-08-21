@@ -47,9 +47,9 @@ const PATCH_ACTION = readN('portal/public/patches_action.php');
 test('v2 saves are forced Off and derive immutable limits from the locked catalog script', () => {
   const fn = phpFunction(LIB, 'automation_v2_save');
   const parentLock = fn.indexOf('SELECT id, is_enabled FROM automations WHERE id=? AND tenant_id=? FOR UPDATE');
-  const scriptLock = fn.indexOf('SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?) FOR UPDATE');
+  const scriptLock = fn.indexOf('SELECT * FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE');
   assert.ok(parentLock >= 0 && scriptLock > parentLock,
-    'existing v2 saves must lock parent then exact tenant-visible script before writing');
+    'existing v2 saves must lock parent then an exact tenant-owned script copy before writing');
   assert.match(fn, /\$cooldown\s*=\s*\(int\)\$profile\['cooldown_min'\]/);
   assert.match(fn, /\$maxPerDay\s*=\s*\(int\)\$profile\['max_per_day'\]/);
   assert.ok(!/\$in\[['"](?:cooldown_min|max_per_day)['"]\]/.test(fn),

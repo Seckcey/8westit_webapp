@@ -51,16 +51,31 @@ foreach (mp_builtin_script_catalog() as $candidate) {
 sht('fixture finds the canonical eligible script', is_array($entry));
 if (!is_array($entry)) exit(1);
 $script = [
-    'id' => 17, 'name' => $entry['name'], 'language' => $entry['language'],
+    'id' => 17, 'tenant_id' => 7, 'name' => $entry['name'], 'description' => $entry['description'],
+    'language' => $entry['language'],
     'platform' => $entry['language'], 'body' => $entry['body'], 'risk_level' => $entry['risk_level'],
     'generated_by_ai' => 0, 'ai_review_status' => 'none', 'review_required' => 1, 'version' => 3,
+    'catalog_key' => $entry['key'], 'catalog_revision' => mp_catalog_revision($entry),
+    'catalog_imported_at' => '2026-08-21 12:34:56',
 ];
 $profile = mp_catalog_self_heal_profile_for_script($script);
 sht('exact imported script resolves one approved self-heal profile', is_array($profile));
+sht('global or unprovenanced scripts cannot resolve a self-heal profile',
+    mp_catalog_self_heal_profile_for_script(array_merge($script, ['tenant_id' => null])) === null
+    && mp_catalog_self_heal_profile_for_script(array_diff_key($script,
+        ['catalog_key' => true, 'catalog_revision' => true, 'catalog_imported_at' => true])) === null);
+sht('wrong-key, stale, or malformed provenance cannot resolve a self-heal profile',
+    mp_catalog_self_heal_profile_for_script(array_merge($script, ['catalog_key' => 'fix_ensure_bits_running'])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($script, ['catalog_revision' => str_repeat('0', 64)])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($script, ['catalog_imported_at' => ''])) === null);
+sht('local body, name, and description edits cannot resolve a self-heal profile',
+    mp_catalog_self_heal_profile_for_script(array_merge($script, ['body' => $script['body'] . "\n# drift"])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($script, ['name' => 'Local rename'])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($script, ['description' => 'Local edit'])) === null);
 $bound = self_healing_v2_profile_bind(41, $profile ?? [], 'svc_running:Spooler');
 sht('approved profile binds its exact alert identity', !empty($bound['ok']));
 $automation = [
-    'id' => 41, 'script_id' => 17, 'name' => 'Spooler recovery',
+    'id' => 41, 'tenant_id' => 7, 'script_id' => 17, 'name' => 'Spooler recovery',
     'match_rule' => 'svc_running:Spooler', 'match_severity' => 'critical',
     'scope_type' => 'global', 'scope_id' => null,
     'cooldown_min' => (int)($profile['cooldown_min'] ?? 0),
@@ -69,6 +84,10 @@ $automation = [
 ];
 $contract = automation_v2_contract($automation, $script);
 sht('automation, policy, and canonical script form a valid v2 contract', !empty($contract['ok']) && $contract['mode'] === 'v2');
+sht('v2 contract requires exact same positive tenant ownership',
+    empty(automation_v2_contract(array_merge($automation, ['tenant_id' => 8]), $script)['ok'])
+    && empty(automation_v2_contract($automation, array_merge($script, ['tenant_id' => 8]))['ok'])
+    && empty(automation_v2_contract(array_merge($automation, ['tenant_id' => null]), $script)['ok']));
 sht('a body edit makes the canonical script ineligible', empty(automation_v2_contract($automation, array_merge($script, ['body' => $script['body'] . "\n# drift"]))['ok']));
 sht('a broadened base rule invalidates the v2 contract', empty(automation_v2_contract(array_merge($automation, ['match_rule' => 'svc_running']), $script)['ok']));
 $weaker = $automation; $weaker['cooldown_min'] = 0;

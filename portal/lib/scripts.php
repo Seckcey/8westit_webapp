@@ -191,13 +191,20 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId): array
 function scripts_list(): array
 {
     try {
-        return tenant_query(db(), 'SELECT id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+        return tenant_query(db(), 'SELECT id, tenant_id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, catalog_key, catalog_revision, catalog_imported_at, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no scripts"
     catch (Throwable $e) {
-        // Tolerate a pre-AI-migration DB (the platform/risk columns may not exist yet).
-        try { return tenant_query(db(), 'SELECT id, name, description, language, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll(); }
-        catch (TenantScopeMissing|TenantNotScoped $e2) { throw $e2; }
-        catch (Throwable $e2) { return []; }
+        // Migration-first release compatibility: retain the complete pre-provenance metadata projection
+        // until the additive catalog-provenance ALTER is applied. A still older pre-AI schema gets the
+        // historical minimal projection. Neither fallback invents provenance.
+        try {
+            return tenant_query(db(), 'SELECT id, tenant_id, name, description, language, platform, risk_level, generated_by_ai, review_required, ai_review_status, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+        } catch (TenantScopeMissing|TenantNotScoped $e2) { throw $e2; }
+        catch (Throwable $e2) {
+            try { return tenant_query(db(), 'SELECT id, tenant_id, name, description, language, version, run_count, updated_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll(); }
+            catch (TenantScopeMissing|TenantNotScoped $e3) { throw $e3; }
+            catch (Throwable $e3) { return []; }
+        }
     }
 }
 

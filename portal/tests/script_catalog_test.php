@@ -27,6 +27,11 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
  */
 function tenant_prepare(PDO $pdo, string $sql, ?int $tenantId = null): PDOStatement
 {
+    // SQLite exercises the transaction/CAS behavior but has no FOR UPDATE syntax. Production and the
+    // real-MySQL tenancy suite execute the exact locking SQL; remove only that unsupported terminal token.
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+        $sql = preg_replace('/\s+FOR\s+UPDATE\s*$/i', '', $sql) ?? $sql;
+    }
     return $pdo->prepare($sql);
 }
 
@@ -162,6 +167,13 @@ t('bad language is caught',         mp_catalog_validate([['language' => 'bash'] 
 t('bad risk is caught',             mp_catalog_validate([['risk_level' => 'extreme'] + $good]) !== []);
 t('bad category is caught',         mp_catalog_validate([['category' => 'nope'] + $good]) !== []);
 t('bad key shape is caught',        mp_catalog_validate([['key' => 'Bad Key!'] + $good]) !== []);
+t('catalog keys reject a trailing newline instead of accepting a prefix match',
+    mp_catalog_validate([['key' => "x_bad\n"] + $good]) !== []);
+t('an explicit platform must exactly match language',
+    mp_catalog_validate([['platform' => 'powershell'] + $good]) === []
+    && mp_catalog_validate([['platform' => 'cmd'] + $good]) !== []);
+t('a 64-hex key is reserved and refused',
+    mp_catalog_validate([['key' => str_repeat('a', 64)] + $good]) !== []);
 t('duplicate keys are caught',      mp_catalog_validate([$good, $good]) !== []);
 t('overlong name is caught',        mp_catalog_validate([['name' => str_repeat('n', 161)] + $good]) !== []);
 $sameNameDifferentCase = ['key' => 'x_second', 'name' => 'maintenance — x'] + $good;
@@ -191,19 +203,78 @@ t('fingerprint ignores CRLF vs LF', mp_catalog_fingerprint(['body' => "a\r\nb"] 
 t('fingerprint changes with the body', mp_catalog_fingerprint(['body' => 'other'] + $e1) !== mp_catalog_fingerprint($e1));
 t('fingerprint ignores the description', mp_catalog_fingerprint(['description' => 'changed'] + $e1) === mp_catalog_fingerprint($e1));
 
+$revisionEntry = array_merge($e1, [
+    'description' => "line one\nline two",
+    'body' => "Write-Output 1\nWrite-Output 2",
+    'self_heal' => $validProfile,
+]);
+$revision = mp_catalog_revision($revisionEntry);
+t('catalog revision is deterministic lowercase SHA-256',
+    preg_match('/^[0-9a-f]{64}$/D', $revision) === 1
+    && mp_catalog_revision($revisionEntry) === $revision);
+$revisionCrLf = array_merge($revisionEntry, [
+    'description' => "line one\r\nline two",
+    'body' => "Write-Output 1\rWrite-Output 2",
+]);
+t('catalog revision normalizes CRLF and bare CR throughout string material',
+    mp_catalog_revision($revisionCrLf) === $revision);
+$revisionProfileReordered = $revisionEntry;
+$revisionProfileReordered['self_heal'] = array_reverse($validProfile, true);
+$revisionProfileReordered['self_heal']['triggers'][0] = array_reverse($validProfile['triggers'][0], true);
+t('catalog revision sorts associative profile keys without reordering lists',
+    mp_catalog_revision($revisionProfileReordered) === $revision);
+$revisionSensitivity = true;
+foreach (['key', 'category', 'name', 'description', 'language', 'risk_level', 'body'] as $field) {
+    $changed = $revisionEntry;
+    $changed[$field] = (string)($changed[$field] ?? $changed['language']) . '_changed';
+    if (mp_catalog_revision($changed) === $revision) $revisionSensitivity = false;
+}
+$changedProfile = $revisionEntry;
+$changedProfile['self_heal']['tenant_hourly_cap']++;
+t('catalog revision binds every copied field and the complete safety profile',
+    $revisionSensitivity && mp_catalog_revision($changedProfile) !== $revision);
+t('catalog revision derives platform from language rather than invalid optional input',
+    mp_catalog_revision(array_merge($revisionEntry, ['platform' => 'cmd'])) === $revision);
+$orderedProfileEntry = $revisionEntry;
+$orderedProfileEntry['self_heal'] = mp_catalog_self_heal_profile('maint_clear_temp');
+$reversedTriggerEntry = $orderedProfileEntry;
+$reversedTriggerEntry['self_heal']['triggers'] = array_reverse($orderedProfileEntry['self_heal']['triggers']);
+t('catalog revision preserves list order while normalizing associative objects',
+    mp_catalog_revision($reversedTriggerEntry) !== mp_catalog_revision($orderedProfileEntry));
+t('import timestamps accept only exact valid UTC DATETIME wire values',
+    mp_catalog_imported_at_valid('2026-08-21 12:34:56')
+    && !mp_catalog_imported_at_valid('')
+    && !mp_catalog_imported_at_valid('2026-02-30 12:34:56')
+    && !mp_catalog_imported_at_valid('2026-08-21T12:34:56Z'));
+
 $canonicalEntry = $byKey['fix_ensure_bits_running'];
 $canonicalRow = [
-    'name' => $canonicalEntry['name'], 'language' => $canonicalEntry['language'],
+    'tenant_id' => 7, 'name' => $canonicalEntry['name'], 'description' => $canonicalEntry['description'],
+    'language' => $canonicalEntry['language'],
     'platform' => $canonicalEntry['language'], 'body' => $canonicalEntry['body'],
     'risk_level' => $canonicalEntry['risk_level'], 'generated_by_ai' => 0,
     'ai_review_status' => 'none', 'review_required' => 0,
+    'catalog_key' => $canonicalEntry['key'],
+    'catalog_revision' => mp_catalog_revision($canonicalEntry),
+    'catalog_imported_at' => '2026-08-21 12:34:56',
 ];
 $resolvedProfile = mp_catalog_self_heal_profile_for_script($canonicalRow);
 t('canonical imported script resolves its approved profile without returning a body',
     is_array($resolvedProfile) && $resolvedProfile['catalog_key'] === 'fix_ensure_bits_running'
+    && $resolvedProfile['catalog_revision'] === mp_catalog_revision($canonicalEntry)
     && $resolvedProfile['catalog_name'] === $canonicalEntry['name'] && !array_key_exists('body', $resolvedProfile));
+t('global, unprovenanced, wrong-key, stale, and malformed provenance is ineligible',
+    mp_catalog_self_heal_profile_for_script(array_merge($canonicalRow, ['tenant_id' => null])) === null
+    && mp_catalog_self_heal_profile_for_script(array_diff_key($canonicalRow,
+        ['catalog_key' => true, 'catalog_revision' => true, 'catalog_imported_at' => true])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($canonicalRow, ['catalog_key' => 'fix_restart_spooler'])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($canonicalRow, ['catalog_revision' => str_repeat('0', 64)])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($canonicalRow, ['catalog_imported_at' => 'not-a-date'])) === null);
 t('hand-edited body is ineligible for self-healing',
     mp_catalog_self_heal_profile_for_script(['body' => $canonicalRow['body'] . "\n# drift"] + $canonicalRow) === null);
+t('renamed or re-described imported copy is ineligible for self-healing',
+    mp_catalog_self_heal_profile_for_script(array_merge($canonicalRow, ['name' => 'Local rename'])) === null
+    && mp_catalog_self_heal_profile_for_script(array_merge($canonicalRow, ['description' => 'Local edit'])) === null);
 t('AI provenance is ineligible for self-healing',
     mp_catalog_self_heal_profile_for_script(['generated_by_ai' => 1] + $canonicalRow) === null
     && mp_catalog_self_heal_profile_for_script(['generated_by_ai' => 'not-a-number'] + $canonicalRow) === null);
@@ -218,36 +289,69 @@ t('automation recommendation is limited to the same exact five canonical names',
     $recommendedNames === array_map(static fn(string $key): string => $byKey[$key]['name'], $expectedProfileKeys)
     && !mp_catalog_automation_recommended_for($byKey['fix_network_reset']['name']));
 
-$rowSame = ['id' => 7, 'name' => $e1['name'], 'language' => $e1['language'], 'body' => $e1['body'],
-    'generated_by_ai' => 0, 'version' => 3];
+$rowSame = ['id' => 7, 'name' => $e1['name'], 'description' => $e1['description'],
+    'language' => $e1['language'], 'platform' => $e1['language'], 'body' => $e1['body'],
+    'risk_level' => $e1['risk_level'], 'generated_by_ai' => 0, 'ai_review_status' => 'none',
+    'review_required' => 0, 'version' => 3,
+    'catalog_key' => null, 'catalog_revision' => null, 'catalog_imported_at' => null];
+$linkedSame = array_merge($rowSame, [
+    'tenant_id' => 7, 'catalog_key' => $e1['key'], 'catalog_revision' => mp_catalog_revision($e1),
+    'catalog_imported_at' => '2026-08-21 12:34:56',
+]);
 t('no row → not_imported',            mp_catalog_entry_status($e1, null) === 'not_imported');
-t('matching row → up_to_date',        mp_catalog_entry_status($e1, $rowSame) === 'up_to_date');
-t('drifted body → differs',           mp_catalog_entry_status($e1, ['body' => 'edited'] + $rowSame) === 'differs');
+t('exact unlinked row → legacy_exact', mp_catalog_entry_status($e1, $rowSame) === 'legacy_exact');
+t('exact linked row → up_to_date',     mp_catalog_entry_status($e1, $linkedSame) === 'up_to_date');
+t('linked drift or stale revision → differs',
+    mp_catalog_entry_status($e1, array_merge($linkedSame, ['body' => 'edited'])) === 'differs'
+    && mp_catalog_entry_status($e1, array_merge($linkedSame, ['catalog_revision' => str_repeat('0', 64)])) === 'differs');
+t('unlinked local drift → conflict_name',
+    mp_catalog_entry_status($e1, array_merge($rowSame, ['body' => 'edited'])) === 'conflict_name');
+t('partial or wrong-key provenance → conflict_provenance',
+    mp_catalog_entry_status($e1, array_merge($rowSame, ['catalog_key' => $e1['key']])) === 'conflict_provenance'
+    && mp_catalog_entry_status($e1, array_merge($linkedSame, ['catalog_key' => 'x_second'])) === 'conflict_provenance');
 t('AI-generated same-name row → conflict_ai (refused)', mp_catalog_entry_status($e1, ['generated_by_ai' => 1] + $rowSame) === 'conflict_ai');
 
 $sharedRow = ['id' => 70, 'tenant_id' => null] + $rowSame;
 $ownRow = ['id' => 71, 'tenant_id' => 7] + $rowSame;
 $foreignRow = ['id' => 72, 'tenant_id' => 8] + $rowSame;
-$ownedIndex = mp_catalog_owned_rows_by_name([$sharedRow, $foreignRow, $ownRow], 7);
-t('copy-on-import target index ignores shared and foreign rows',
-    isset($ownedIndex[$e1['name']]) && (int)$ownedIndex[$e1['name']]['id'] === 71
-    && count($ownedIndex) === 1);
+$ownedIndex = mp_catalog_owned_rows_index([$sharedRow, $foreignRow, $ownRow], 7);
+t('copy-on-import target indexes ignore shared and foreign rows',
+    isset($ownedIndex['by_name'][$e1['name']]) && (int)$ownedIndex['by_name'][$e1['name']]['id'] === 71
+    && $ownedIndex['by_key'] === [] && count($ownedIndex['by_name']) === 1);
 t('a shared row alone is never an import update target',
-    mp_catalog_owned_rows_by_name([$sharedRow], 7) === []);
+    mp_catalog_owned_rows_index([$sharedRow], 7) === ['by_key' => [], 'by_name' => []]);
 
 /* ── 4. Import plan ───────────────────────────────────────────────────────────────────────────── */
 $e2 = ['key' => 'x_second', 'name' => 'Maintenance — Y'] + $good;
-$existing = [$e1['name'] => ['body' => 'edited'] + $rowSame];   // e1 drifted; e2 absent
+$existing = ['by_key' => [$e1['key'] => array_merge($linkedSame, ['body' => 'edited'])],
+    'by_name' => [$e1['name'] => array_merge($linkedSame, ['body' => 'edited'])]]; // e1 drifted; e2 absent
 $plan = mp_catalog_import_plan([$e1, $e2], ['x_ok_entry', 'x_second', 'x_second', 'ghost'], $existing);
 t('drifted selection plans a version-CAS update', count($plan['update']) === 1
     && $plan['update'][0][1] === 7 && $plan['update'][0][2] === 3);
 t('absent selection plans a create',   count($plan['create']) === 1 && $plan['create'][0]['key'] === 'x_second');
 t('unknown key skips with reason',     in_array(['ghost', 'unknown_key'], $plan['skip'], true));
-t('duplicate selection is deduplicated', count($plan['create']) + count($plan['update']) === 2);
+t('duplicate selection is deduplicated', count($plan['create']) + count($plan['update']) + count($plan['claim']) === 2);
 $planAi = mp_catalog_import_plan([$e1], ['x_ok_entry'], [$e1['name'] => ['generated_by_ai' => 1] + $rowSame]);
 t('AI-name conflict skips, never updates', $planAi['update'] === [] && $planAi['create'] === [] && $planAi['skip'][0][1] === 'conflict_ai');
-$planUp = mp_catalog_import_plan([$e1], ['x_ok_entry'], [$e1['name'] => $rowSame]);
+$planClaim = mp_catalog_import_plan([$e1], ['x_ok_entry'], [$e1['name'] => $rowSame]);
+t('exact unprovenanced row plans a provenance-only claim',
+    count($planClaim['claim']) === 1 && $planClaim['create'] === [] && $planClaim['update'] === []);
+$planConflict = mp_catalog_import_plan([$e1], ['x_ok_entry'], [$e1['name'] => array_merge($rowSame, ['body' => 'local'])]);
+t('unprovenanced local edits are refused rather than silently adopted',
+    $planConflict['claim'] === [] && $planConflict['update'] === [] && $planConflict['skip'][0][1] === 'conflict_name');
+$planUp = mp_catalog_import_plan([$e1], ['x_ok_entry'], [
+    'by_key' => [$e1['key'] => $linkedSame], 'by_name' => [$e1['name'] => $linkedSame],
+]);
 t('up-to-date selection skips as up_to_date', $planUp['skip'][0][1] === 'up_to_date' && $planUp['create'] === [] && $planUp['update'] === []);
+t('up-to-date selection also carries an exact in-transaction verification tuple',
+    count($planUp['verify']) === 1 && $planUp['verify'][0][1] === 7 && $planUp['verify'][0][2] === 3);
+$ambiguousName = array_merge($linkedSame, ['id' => 8, 'catalog_key' => 'x_second']);
+$planAmbiguous = mp_catalog_import_plan([$e1], ['x_ok_entry'], [
+    'by_key' => [$e1['key'] => $linkedSame], 'by_name' => [$e1['name'] => $ambiguousName],
+]);
+t('different key and name targets are refused as ambiguous provenance',
+    $planAmbiguous['create'] === [] && $planAmbiguous['update'] === [] && $planAmbiguous['claim'] === []
+    && $planAmbiguous['skip'][0][1] === 'conflict_provenance');
 
 /* ── 5. The import path source must never touch activation/dispatch surfaces ──────────────────── */
 // Two scopes, deliberately:
@@ -271,7 +375,7 @@ $sqlOk = preg_match_all(
     '/(?:->\s*prepare|\btenant_prepare)\s*\(\s*(?:\$\w+\s*,\s*)?(?<q>[\'"])(?<sql>.*?)\k<q>/s',
     $machinery, $mm) > 0;
 foreach ($mm['sql'] ?? [] as $sql) {
-    if (!preg_match('/^\s*(INSERT\s+INTO\s+scripts\b|UPDATE\s+scripts\b)/i', $sql)) $sqlOk = false;
+    if (!preg_match('/^\s*(INSERT\s+INTO\s+scripts\b|UPDATE\s+scripts\b|SELECT\s+\*\s+FROM\s+scripts\b)/i', $sql)) $sqlOk = false;
 }
 t('every prepared statement targets ONLY the scripts table', $sqlOk);
 t('the machinery never references is_enabled / schedules / automations / jobs tables',
@@ -293,8 +397,9 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         description TEXT, language TEXT,
         platform TEXT, body TEXT, risk_level TEXT, generated_by_ai INTEGER DEFAULT 0,
         ai_review_status TEXT DEFAULT \'none\', review_required INTEGER DEFAULT 0,
+        catalog_key TEXT NULL, catalog_revision TEXT NULL, catalog_imported_at TEXT NULL,
         version INTEGER DEFAULT 1, run_count INTEGER DEFAULT 0, created_by INTEGER,
-        UNIQUE (tenant_id, name))');
+        UNIQUE (tenant_id, name), UNIQUE (tenant_id, catalog_key))');
 
     $mk = static fn(string $k, string $n, string $risk) => ['key' => $k, 'category' => 'maintenance',
         'name' => $n, 'language' => 'powershell', 'risk_level' => $risk, 'description' => 'd', 'body' => 'Write-Output 1'];
@@ -302,7 +407,8 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $eMed = $mk('imp_med', 'Maintenance — Med one', 'medium');
 
     $r = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow, $eMed], ['imp_low', 'imp_med'], []), 42, 7);
-    t('import creates both rows', $r['ok'] && $r['created'] === 2 && $r['updated'] === 0);
+    t('import creates both rows', $r['ok'] && $r['created'] === 2 && $r['updated'] === 0
+        && $r['claimed'] === 0);
 
     $rows = $pdo->query('SELECT * FROM scripts ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
     t('created rows carry human provenance', count($rows) === 2
@@ -321,81 +427,203 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     // to the tenant that imported it, never to the column default.
     t('created rows are stamped with the importing tenant', (int)$byName['Maintenance — Low one']['tenant_id'] === 7
         && (int)$byName['Maintenance — Med one']['tenant_id'] === 7);
+    t('created rows carry exact catalog key/revision/time provenance',
+        $byName['Maintenance — Low one']['catalog_key'] === 'imp_low'
+        && $byName['Maintenance — Low one']['catalog_revision'] === mp_catalog_revision($eLow)
+        && mp_catalog_imported_at_valid($byName['Maintenance — Low one']['catalog_imported_at'])
+        && $byName['Maintenance — Med one']['catalog_key'] === 'imp_med'
+        && $byName['Maintenance — Med one']['catalog_revision'] === mp_catalog_revision($eMed)
+        && mp_catalog_imported_at_valid($byName['Maintenance — Med one']['catalog_imported_at']));
 
     // A product-shipped/shared row is not an update target. Canonical bytes come from code, so import
     // creates a tenant-owned copy with the same name and leaves the shared row byte-identical.
     $pdo->exec("INSERT INTO scripts (tenant_id, name, description, language, platform, body, generated_by_ai)
         VALUES (NULL, 'Maintenance — Shared source', 'shared', 'powershell', 'powershell', 'shared body', 0)");
     $eShared = $mk('imp_shared', 'Maintenance — Shared source', 'low');
-    $visibleRows = $pdo->query("SELECT id, tenant_id, name, language, body, generated_by_ai
+    $visibleRows = $pdo->query("SELECT *
         FROM scripts WHERE tenant_id IS NULL OR tenant_id = 7")->fetchAll(PDO::FETCH_ASSOC);
-    $ownedTargets = mp_catalog_owned_rows_by_name($visibleRows, 7);
+    $ownedTargets = mp_catalog_owned_rows_index($visibleRows, 7);
     $rShared = mp_catalog_import($pdo,
         mp_catalog_import_plan([$eShared], ['imp_shared'], $ownedTargets), 42, 7);
-    $sharedCopies = $pdo->query("SELECT tenant_id, body FROM scripts
+    $sharedCopies = $pdo->query("SELECT tenant_id, body, catalog_key, catalog_revision, catalog_imported_at FROM scripts
         WHERE name='Maintenance — Shared source' ORDER BY tenant_id IS NULL DESC")->fetchAll(PDO::FETCH_ASSOC);
     t('shared source imports as a tenant-owned copy and is never updated in place',
         $rShared['ok'] && $rShared['created'] === 1 && $rShared['updated'] === 0
         && count($sharedCopies) === 2 && $sharedCopies[0]['tenant_id'] === null
-        && $sharedCopies[0]['body'] === 'shared body' && (int)$sharedCopies[1]['tenant_id'] === 7
-        && $sharedCopies[1]['body'] === 'Write-Output 1');
+        && $sharedCopies[0]['body'] === 'shared body' && $sharedCopies[0]['catalog_key'] === null
+        && (int)$sharedCopies[1]['tenant_id'] === 7 && $sharedCopies[1]['body'] === 'Write-Output 1'
+        && $sharedCopies[1]['catalog_key'] === 'imp_shared'
+        && $sharedCopies[1]['catalog_revision'] === mp_catalog_revision($eShared)
+        && mp_catalog_imported_at_valid($sharedCopies[1]['catalog_imported_at']));
 
     // Re-import with no changes: everything up to date, zero writes.
-    $existingNow = [];
-    foreach ($byName as $n => $rr) $existingNow[$n] = $rr;
+    $existingNow = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=7')->fetchAll(PDO::FETCH_ASSOC), 7);
     $r2 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow, $eMed], ['imp_low', 'imp_med'], $existingNow), 42, 7);
-    t('idempotent re-import writes nothing', $r2['ok'] && $r2['created'] === 0 && $r2['updated'] === 0 && count($r2['skipped']) === 2);
+    t('idempotent re-import writes nothing', $r2['ok'] && $r2['created'] === 0
+        && $r2['updated'] === 0 && $r2['claimed'] === 0 && count($r2['skipped']) === 2);
 
     // Catalog body changes → update path: version bumps, body replaced, provenance re-asserted.
-    $eLow2 = ['body' => 'Write-Output 2'] + $eLow;
+    $eLow2 = array_merge($eLow, ['description' => 'd2', 'body' => 'Write-Output 2', 'risk_level' => 'medium']);
     $r3 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow2], ['imp_low'], $existingNow), 43, 7);
     $row3 = $pdo->query('SELECT * FROM scripts WHERE name=\'Maintenance — Low one\'')->fetch(PDO::FETCH_ASSOC);
     t('update path bumps version and replaces the body', $r3['ok'] && $r3['updated'] === 1
-        && (int)$row3['version'] === 2 && $row3['body'] === 'Write-Output 2');
-    t('update path re-asserts human provenance', (int)$row3['generated_by_ai'] === 0 && $row3['ai_review_status'] === 'none');
+        && (int)$row3['version'] === 2 && $row3['body'] === 'Write-Output 2'
+        && $row3['description'] === 'd2' && $row3['risk_level'] === 'medium'
+        && (int)$row3['review_required'] === 1);
+    t('update path re-asserts human and exact source provenance',
+        (int)$row3['generated_by_ai'] === 0 && $row3['ai_review_status'] === 'none'
+        && $row3['catalog_key'] === 'imp_low'
+        && $row3['catalog_revision'] === mp_catalog_revision($eLow2)
+        && mp_catalog_imported_at_valid($row3['catalog_imported_at']));
 
     // A hand-edited (differs) row IS overwritten — that is the documented semantic.
     $pdo->exec('UPDATE scripts SET body=\'hand edit\' WHERE name=\'Maintenance — Low one\'');
-    $existsEdited = [];
-    foreach ($pdo->query('SELECT id, name, language, body, generated_by_ai, version FROM scripts') as $rr) $existsEdited[$rr['name']] = $rr;
+    $existsEdited = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=7')->fetchAll(PDO::FETCH_ASSOC), 7);
     $r4 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow2], ['imp_low'], $existsEdited), 43, 7);
     $row4 = $pdo->query('SELECT body, version FROM scripts WHERE name=\'Maintenance — Low one\'')->fetch(PDO::FETCH_ASSOC);
     t('a drifted row is overwritten with the catalog version', $r4['ok'] && $r4['updated'] === 1 && $row4['body'] === 'Write-Output 2');
+
+    // Stable provenance key wins over a mutable local name: the same row is restored, never duplicated.
+    $medId = (int)$pdo->query("SELECT id FROM scripts WHERE tenant_id=7 AND catalog_key='imp_med'")->fetchColumn();
+    $pdo->exec("UPDATE scripts SET name='Maintenance — Locally renamed', version=version+1
+        WHERE tenant_id=7 AND catalog_key='imp_med'");
+    $renamedIndex = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=7')->fetchAll(PDO::FETCH_ASSOC), 7);
+    $rRenamed = mp_catalog_import($pdo,
+        mp_catalog_import_plan([$eMed], ['imp_med'], $renamedIndex), 43, 7);
+    $renamedRestored = $pdo->query("SELECT id, name FROM scripts
+        WHERE tenant_id=7 AND catalog_key='imp_med'")->fetch(PDO::FETCH_ASSOC);
+    t('a renamed keyed copy updates in place through its stable provenance key',
+        $rRenamed['ok'] && $rRenamed['updated'] === 1 && (int)$renamedRestored['id'] === $medId
+        && $renamedRestored['name'] === $eMed['name']
+        && (int)$pdo->query("SELECT COUNT(*) FROM scripts WHERE tenant_id=7 AND catalog_key='imp_med'")->fetchColumn() === 1);
+
+    // Exact legacy rows are linked without changing their local bytes or version.
+    $eClaim = $mk('imp_claim', 'Maintenance — Exact legacy claim', 'low');
+    $claimInsert = $pdo->prepare("INSERT INTO scripts
+        (tenant_id,name,description,language,platform,body,risk_level,generated_by_ai,ai_review_status,review_required,version,created_by)
+        VALUES (?,?,?,?,?,?,?,0,'none',0,5,?)");
+    $claimInsert->execute([7, $eClaim['name'], $eClaim['description'], $eClaim['language'], $eClaim['language'],
+        $eClaim['body'], $eClaim['risk_level'], 99]);
+    $claimId = (int)$pdo->lastInsertId();
+    $claimIndex = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=7')->fetchAll(PDO::FETCH_ASSOC), 7);
+    $claimPlan = mp_catalog_import_plan([$eClaim], ['imp_claim'], $claimIndex);
+    $rClaim = mp_catalog_import($pdo, $claimPlan, 43, 7);
+    $claimedRow = $pdo->query("SELECT * FROM scripts WHERE id=$claimId")->fetch(PDO::FETCH_ASSOC);
+    t('an exact legacy row is claimed without changing id, version, or body',
+        count($claimPlan['claim']) === 1 && $rClaim['ok'] && $rClaim['created'] === 0
+        && $rClaim['updated'] === 0 && $rClaim['claimed'] === 1
+        && (int)$claimedRow['id'] === $claimId && (int)$claimedRow['version'] === 5
+        && $claimedRow['body'] === $eClaim['body'] && $claimedRow['catalog_key'] === 'imp_claim'
+        && $claimedRow['catalog_revision'] === mp_catalog_revision($eClaim)
+        && mp_catalog_imported_at_valid($claimedRow['catalog_imported_at']));
+
+    // A stale claim is all-or-nothing even when a create precedes it in the same batch.
+    $eStaleClaim = $mk('imp_stale_claim', 'Maintenance — Stale legacy claim', 'low');
+    $claimInsert->execute([7, $eStaleClaim['name'], $eStaleClaim['description'], $eStaleClaim['language'],
+        $eStaleClaim['language'], $eStaleClaim['body'], $eStaleClaim['risk_level'], 99]);
+    $staleClaimId = (int)$pdo->lastInsertId();
+    $staleClaimIndex = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=7')->fetchAll(PDO::FETCH_ASSOC), 7);
+    $staleClaimPlan = mp_catalog_import_plan([$eStaleClaim], ['imp_stale_claim'], $staleClaimIndex);
+    $eBeforeClaim = $mk('imp_before_claim', 'Maintenance — Rolled back before claim', 'low');
+    array_unshift($staleClaimPlan['create'], $eBeforeClaim);
+    $pdo->exec("UPDATE scripts SET version=version+1 WHERE id=$staleClaimId");
+    $rStaleClaim = mp_catalog_import($pdo, $staleClaimPlan, 43, 7);
+    $staleClaimRow = $pdo->query("SELECT version,catalog_key,catalog_revision,catalog_imported_at
+        FROM scripts WHERE id=$staleClaimId")->fetch(PDO::FETCH_ASSOC);
+    t('a stale claim rolls back earlier creates and leaves provenance unclaimed',
+        !$rStaleClaim['ok'] && $rStaleClaim['created'] === 0 && $rStaleClaim['updated'] === 0
+        && $rStaleClaim['claimed'] === 0
+        && (int)$pdo->query("SELECT COUNT(*) FROM scripts WHERE catalog_key='imp_before_claim'")->fetchColumn() === 0
+        && (int)$staleClaimRow['version'] === 6 && $staleClaimRow['catalog_key'] === null
+        && $staleClaimRow['catalog_revision'] === null && $staleClaimRow['catalog_imported_at'] === null);
+
+    $eForeignClaim = $mk('imp_foreign_claim', 'Maintenance — Foreign legacy claim', 'low');
+    $claimInsert->execute([8, $eForeignClaim['name'], $eForeignClaim['description'], $eForeignClaim['language'],
+        $eForeignClaim['language'], $eForeignClaim['body'], $eForeignClaim['risk_level'], 99]);
+    $foreignClaimId = (int)$pdo->lastInsertId();
+    $eBeforeForeignClaim = $mk('imp_before_foreign_claim', 'Maintenance — Rolled back before foreign claim', 'low');
+    $foreignClaimPlan = ['create' => [$eBeforeForeignClaim], 'update' => [],
+        'claim' => [[$eForeignClaim, $foreignClaimId, 5]], 'skip' => []];
+    $rForeignClaim = mp_catalog_import($pdo, $foreignClaimPlan, 43, 7);
+    $foreignClaimRow = $pdo->query("SELECT tenant_id,catalog_key FROM scripts WHERE id=$foreignClaimId")
+        ->fetch(PDO::FETCH_ASSOC);
+    t('a cross-tenant claim is refused and rolls back the full batch',
+        !$rForeignClaim['ok'] && $rForeignClaim['created'] === 0 && $rForeignClaim['updated'] === 0
+        && $rForeignClaim['claimed'] === 0 && (int)$foreignClaimRow['tenant_id'] === 8
+        && $foreignClaimRow['catalog_key'] === null
+        && (int)$pdo->query("SELECT COUNT(*) FROM scripts WHERE catalog_key='imp_before_foreign_claim'")->fetchColumn() === 0);
 
     // A stale/cross-tenant update target must fail honestly and roll the whole batch back. The create
     // appears first in the plan to prove the transaction removes partial work.
     $beforeAtomic = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
     $eAtomic = $mk('imp_atomic', 'Maintenance — Atomic create', 'low');
-    $badPlan = ['create' => [$eAtomic], 'update' => [[$eLow2, 999999, 1]], 'skip' => []];
+    $badPlan = ['create' => [$eAtomic], 'update' => [[$eLow2, 999999, 1]], 'claim' => [], 'skip' => []];
     $rAtomic = mp_catalog_import($pdo, $badPlan, 43, 7);
     $afterAtomic = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
     t('zero-row update is reported as failure and rolls back earlier creates',
-        !$rAtomic['ok'] && $rAtomic['created'] === 0 && $rAtomic['updated'] === 0
+        !$rAtomic['ok'] && $rAtomic['created'] === 0 && $rAtomic['updated'] === 0 && $rAtomic['claimed'] === 0
         && $afterAtomic === $beforeAtomic);
 
     // A legitimate concurrent edit bumps version between planning and import. The CAS must preserve
     // that newer edit and refuse the stale plan instead of silently overwriting it.
-    $staleRow = $pdo->query("SELECT id, name, language, body, generated_by_ai, version FROM scripts
+    $staleRow = $pdo->query("SELECT * FROM scripts
         WHERE tenant_id=7 AND name='Maintenance — Low one'")->fetch(PDO::FETCH_ASSOC);
-    $stalePlan = mp_catalog_import_plan([$eLow], ['imp_low'], [$eLow['name'] => $staleRow]);
+    $stalePlan = mp_catalog_import_plan([$eLow2], ['imp_low'], mp_catalog_owned_rows_index([$staleRow], 7));
     $pdo->exec("UPDATE scripts SET body='newer admin edit', version=version+1
         WHERE tenant_id=7 AND name='Maintenance — Low one'");
     $rStale = mp_catalog_import($pdo, $stalePlan, 43, 7);
     $bodyAfterStale = $pdo->query("SELECT body FROM scripts
         WHERE tenant_id=7 AND name='Maintenance — Low one'")->fetchColumn();
     t('stale import plan cannot overwrite a newer tenant edit',
-        !$rStale['ok'] && $rStale['created'] === 0 && $rStale['updated'] === 0
+        count($stalePlan['verify']) === 1 && !$rStale['ok']
+        && $rStale['created'] === 0 && $rStale['updated'] === 0 && $rStale['claimed'] === 0
         && $bodyAfterStale === 'newer admin edit');
 
     // An AI-named row survives an import attempt untouched.
-    $pdo->exec('INSERT INTO scripts (name, description, language, platform, body, generated_by_ai, ai_review_status) VALUES (\'Maintenance — AI made\', \'d\', \'powershell\', \'powershell\', \'ai body\', 1, \'pending\')');
+    $pdo->exec('INSERT INTO scripts (tenant_id, name, description, language, platform, body, generated_by_ai, ai_review_status) VALUES (7, \'Maintenance — AI made\', \'d\', \'powershell\', \'powershell\', \'ai body\', 1, \'pending\')');
     $eAi = $mk('imp_ai', 'Maintenance — AI made', 'low');
     $existsAi = [];
-    foreach ($pdo->query('SELECT id, name, language, body, generated_by_ai FROM scripts') as $rr) $existsAi[$rr['name']] = $rr;
+    foreach ($pdo->query('SELECT * FROM scripts WHERE tenant_id=7') as $rr) $existsAi[$rr['name']] = $rr;
     $r5 = mp_catalog_import($pdo, mp_catalog_import_plan([$eAi], ['imp_ai'], $existsAi), 43, 7);
     $rowAi = $pdo->query('SELECT body, generated_by_ai, ai_review_status FROM scripts WHERE name=\'Maintenance — AI made\'')->fetch(PDO::FETCH_ASSOC);
     t('an AI-generated same-name row is refused and untouched', $r5['ok'] && $r5['created'] === 0 && $r5['updated'] === 0
         && $rowAi['body'] === 'ai body' && (int)$rowAi['generated_by_ai'] === 1 && $rowAi['ai_review_status'] === 'pending');
+
+    // The same stable catalog identity is independent per tenant; one tenant's update cannot move the other.
+    $eTenant = $mk('imp_two_tenant', 'Maintenance — Two tenant copy', 'low');
+    $indexT7 = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=7')->fetchAll(PDO::FETCH_ASSOC), 7);
+    $rT7 = mp_catalog_import($pdo, mp_catalog_import_plan([$eTenant], ['imp_two_tenant'], $indexT7), 43, 7);
+    $indexT8 = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=8')->fetchAll(PDO::FETCH_ASSOC), 8);
+    $rT8 = mp_catalog_import($pdo, mp_catalog_import_plan([$eTenant], ['imp_two_tenant'], $indexT8), 44, 8);
+    $tenantCopies = $pdo->query("SELECT id,tenant_id,body,catalog_revision FROM scripts
+        WHERE catalog_key='imp_two_tenant' ORDER BY tenant_id")->fetchAll(PDO::FETCH_ASSOC);
+    t('two tenants independently import the same stable catalog key',
+        $rT7['ok'] && $rT7['created'] === 1 && $rT8['ok'] && $rT8['created'] === 1
+        && count($tenantCopies) === 2 && (int)$tenantCopies[0]['tenant_id'] === 7
+        && (int)$tenantCopies[1]['tenant_id'] === 8 && (int)$tenantCopies[0]['id'] !== (int)$tenantCopies[1]['id']
+        && $tenantCopies[0]['catalog_revision'] === mp_catalog_revision($eTenant)
+        && $tenantCopies[1]['catalog_revision'] === mp_catalog_revision($eTenant));
+    $eTenant2 = array_merge($eTenant, ['body' => 'Write-Output tenant-seven-update']);
+    $beforeT8 = $tenantCopies[1];
+    $indexT7 = mp_catalog_owned_rows_index(
+        $pdo->query('SELECT * FROM scripts WHERE tenant_id=7')->fetchAll(PDO::FETCH_ASSOC), 7);
+    $rT7Update = mp_catalog_import($pdo,
+        mp_catalog_import_plan([$eTenant2], ['imp_two_tenant'], $indexT7), 43, 7);
+    $afterTenantCopies = $pdo->query("SELECT tenant_id,body,catalog_revision FROM scripts
+        WHERE catalog_key='imp_two_tenant' ORDER BY tenant_id")->fetchAll(PDO::FETCH_ASSOC);
+    t('one tenant catalog update leaves the other tenant copy byte- and revision-identical',
+        $rT7Update['ok'] && $rT7Update['updated'] === 1
+        && $afterTenantCopies[0]['body'] === $eTenant2['body']
+        && $afterTenantCopies[0]['catalog_revision'] === mp_catalog_revision($eTenant2)
+        && $afterTenantCopies[1]['body'] === $beforeT8['body']
+        && $afterTenantCopies[1]['catalog_revision'] === $beforeT8['catalog_revision']);
 
     // A PRE-MIGRATION scripts table (no 2026-07-04 metadata columns) must fail CLOSED: ok=false, a
     // non-empty honest error, no exception escaping, and no partial row surviving. (The 42S22-specific
@@ -414,6 +642,13 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1, 7);
     $n6 = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
     t('the full 47-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 47 && $n6 === 47);
+    $provenance6 = $pdo->query("SELECT COUNT(*) AS total,
+        COUNT(DISTINCT catalog_key) AS distinct_keys,
+        SUM(tenant_id=7 AND catalog_key IS NOT NULL AND catalog_revision IS NOT NULL
+            AND catalog_imported_at IS NOT NULL) AS exact_count FROM scripts")->fetch(PDO::FETCH_ASSOC);
+    t('the full catalog is tenant-owned with one complete provenance tuple per entry',
+        (int)$provenance6['total'] === 47 && (int)$provenance6['distinct_keys'] === 47
+        && (int)$provenance6['exact_count'] === 47);
     $enabledCols = $pdo->query('SELECT COUNT(*) FROM pragma_table_info(\'scripts\') WHERE name=\'is_enabled\'')->fetchColumn();
     t('the scripts table has no is_enabled for import to touch (sanity)', (int)$enabledCols === 0);
 }
@@ -423,8 +658,10 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 // whatever the call sites do, so without this the suite would keep passing if someone reverted the
 // import to raw driver calls and quietly reintroduced an unscoped write to a tenant-owned table.
 $libSrc = file_get_contents(__DIR__ . '/../lib/script_catalog.php') ?: '';
+t('the up-to-date verifier lock goes through the tenancy seam', str_contains($libSrc, '$verify = tenant_prepare($pdo,'));
 t('the catalog INSERT goes through the tenancy seam', str_contains($libSrc, '$ins = tenant_prepare($pdo,'));
 t('the catalog UPDATE goes through the tenancy seam', str_contains($libSrc, '$upd = tenant_prepare($pdo,'));
+t('the catalog provenance CLAIM goes through the tenancy seam', str_contains($libSrc, '$claim = tenant_prepare($pdo,'));
 t('a tenancy refusal is re-thrown, never reported as an import failure',
     str_contains($libSrc, 'catch (TenantScopeMissing|TenantNotScoped $e)'));
 

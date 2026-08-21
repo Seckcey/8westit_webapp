@@ -325,7 +325,7 @@ function automation_v2_save(array $in, ?int $uid): array
         // Lock and revalidate the exact script after the parent automation lock. A catalogue script edit
         // cannot race this save and leave a newly-written policy bound to stale body/profile material.
         $scriptSt = tenant_prepare($pdo,
-            'SELECT * FROM scripts WHERE id=? AND (tenant_id IS NULL OR tenant_id=?) FOR UPDATE');
+            'SELECT * FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE');
         $scriptSt->execute([$scriptId, $tid]);
         $lockedScript = $scriptSt->fetch() ?: null;
         $profile = is_array($lockedScript) ? mp_catalog_self_heal_profile_for_script($lockedScript) : null;

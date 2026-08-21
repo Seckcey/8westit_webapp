@@ -90,7 +90,12 @@ rather than in the slice, on purpose.
   importing tenant's owned rows. Canonical bytes still come from the reviewed code catalog; import
   creates a tenant-owned copy, uses version-CAS updates, and commits the selected batch atomically, so
   it cannot report a zero-row shared/stale update as success or overwrite a concurrent tenant edit.
-  Stable catalog provenance and immutable community publication remain their own schema/UI slices.
+  The follow-on built-in provenance foundation is now implemented in source: an explicit import records
+  the tenant copy's stable catalog key, exact revision, and import time; only an exact, unlinked legacy
+  copy may be explicitly adopted. Local edits retain that historical origin, and re-import is the
+  explicit overwrite/update action. Its additive migration is **not applied or deployed** and still
+  requires a separately protected migration package and release. Immutable community publication and
+  tenant-facing sharing remain separate schema/UI slices.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -166,19 +171,24 @@ Slice 1 and the protected two-table migration path are implemented in code. The 
 undeployed: production tooling synchronization, live host/SHA/schema reconciliation, protected migration,
 portal release, passive-verifier schedule, and a named Windows canary are separate gates. The first-release
 guard now makes the migration mandatory before any portal bytes containing the v2 runtime can stream, while
-the migration itself creates no policies, outcomes, jobs, approvals, or activation.
+the migration itself creates no policies, outcomes, jobs, approvals, or activation. The built-in catalog
+provenance migration is a separate, also-undeployed database change; it needs its own protected path before
+the provenance-aware portal release. V2 accepts only a current catalog revision copied into a script owned
+by the automation's tenant—legacy or NULL/shared scripts do not become eligible by matching a name or body.
 
 ### Community script library — current sharing track
-Atera-style sharing: a tenant's script stays private unless published, and published scripts are
-visible to every tenant to import. Designed in
+Atera-style sharing remains a future product track: a tenant's script would stay private unless explicitly
+published, and an approved immutable publication would be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
 roughly one Phase 6 slice — because the hard safety work already exists: an imported script is inert
 until an operator approves that exact revision, and the 4A.5 risk classification runs on import.
 Import **copies**, never links, so a publisher can never edit a script already running in someone
-else's fleet. NULL/shared rows are now copy-on-import and cannot overwrite a tenant's row. Per the
-2026-08-21 priority, the next sharing slice is stable catalog provenance plus immutable publication
-revisions, followed by the tenant-facing publish/browse/import flow; imports must always create a private,
-inert tenant-owned copy and never grant execution approval.
+else's fleet. NULL/shared rows are now copy-on-import and cannot overwrite a tenant's row. The current
+provenance foundation covers only the 8 West built-in catalog and tenant-owned copies; it adds no publish
+action, community snapshot store, cross-tenant browse/import query, or Mine / Community / Built-in UI.
+Immutable publication revisions, source-tenant attribution, withdrawal/moderation, and the tenant-facing
+flow remain later work. Any future import must still create a private, inert tenant-owned copy and never
+grant execution approval.
 
 ## Larger phases still open
 

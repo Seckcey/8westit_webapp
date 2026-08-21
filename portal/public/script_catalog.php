@@ -30,16 +30,24 @@ mp_guide_handle_dismiss('script_catalog.php');
 $catalog  = mp_builtin_script_catalog();
 $problems = mp_catalog_validate($catalog);
 
-/** name => existing library row (only the fields the status/plan logic needs). */
-$loadExistingByName = static function (): array {
+/** Tenant-owned import targets indexed by stable catalog key and current local name. */
+$loadExistingIndex = static function (): array {
     try {
         $tenantId = tenant_require();
-        $rows = tenant_query(db(), 'SELECT id, tenant_id, name, language, body, generated_by_ai, version FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [$tenantId]);
-        return mp_catalog_owned_rows_by_name($rows, $tenantId);
+        try {
+            $rows = tenant_query(db(), 'SELECT id, tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, version, catalog_key, catalog_revision, catalog_imported_at FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [$tenantId]);
+        } catch (TenantScopeMissing|TenantNotScoped $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            // Migration-first compatibility: existing rows can still be reviewed as explicit legacy
+            // adoption candidates, while POST fails honestly until provenance storage exists.
+            $rows = tenant_query(db(), 'SELECT id, tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, version FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [$tenantId]);
+        }
+        return mp_catalog_owned_rows_index($rows, $tenantId);
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;
     } catch (Throwable $e) { /* tolerate a pre-migration DB: everything shows as not imported */ }
-    return [];
+    return ['by_key' => [], 'by_name' => []];
 };
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
@@ -53,25 +61,38 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } elseif (!$keys) {
             $_SESSION['mp_flash'] = ['err', 'Select at least one script to import.'];
         } else {
-            $plan = mp_catalog_import_plan($catalog, $keys, $loadExistingByName());
+            $plan = mp_catalog_import_plan($catalog, $keys, $loadExistingIndex());
             $r = mp_catalog_import(db(), $plan, (int)$user['id'], tenant_require());
             if ($r['ok']) {
                 $skippedAi = count(array_filter($r['skipped'], static fn($s) => $s[1] === 'conflict_ai'));
                 $skippedUp = count(array_filter($r['skipped'], static fn($s) => $s[1] === 'up_to_date'));
+                $skippedConflict = count(array_filter($r['skipped'], static fn($s) => in_array(
+                    $s[1] ?? '', ['conflict_name', 'conflict_provenance'], true)));
                 // Audit only counts — never a script body.
-                audit((int)$user['id'], null, 'catalog_import', 'created ' . (int)$r['created'] . ', updated ' . (int)$r['updated'] . ', skipped ' . count($r['skipped']));
-                $msg = 'Imported ' . (int)$r['created'] . ' new script(s), updated ' . (int)$r['updated'] . '.';
+                audit((int)$user['id'], null, 'catalog_import', 'created ' . (int)$r['created']
+                    . ', updated ' . (int)$r['updated'] . ', linked ' . (int)($r['claimed'] ?? 0)
+                    . ', skipped ' . count($r['skipped']));
+                $changed = (int)$r['created'] + (int)$r['updated'] + (int)($r['claimed'] ?? 0);
+                $msg = $changed > 0
+                    ? 'Imported ' . (int)$r['created'] . ' new script(s), updated ' . (int)$r['updated']
+                        . ', linked ' . (int)($r['claimed'] ?? 0) . ' exact legacy copy/copies.'
+                    : 'No scripts were imported, updated, or linked.';
                 if ($skippedUp) $msg .= " $skippedUp already up to date.";
                 if ($skippedAi) $msg .= " $skippedAi refused (name collides with an AI-generated script).";
+                if ($skippedConflict) $msg .= " $skippedConflict refused (local name or catalog identity conflict).";
                 $msg .= ' They are saved in your Scripts list only — nothing was turned on, scheduled, or run.';
                 // UX sweep 2026-07-29 (field-found: "I didn't see any wizard at all" after a catalog
                 // import): start the Setting-up walk on the first selected entry now present in the
                 // library — the bar computes the honest next step (approve, then schedule) from live state.
-                $after = $loadExistingByName();
+                $after = $loadExistingIndex();
                 foreach ($keys as $k0) {
                     foreach ($catalog as $ce0) {
-                        if ((string)$ce0['key'] === $k0 && isset($after[(string)$ce0['name']])) {
-                            mp_guide_set('script', (int)$after[(string)$ce0['name']]['id']);
+                        if ((string)$ce0['key'] !== $k0) continue;
+                        $afterResolution = mp_catalog_entry_resolution(
+                            $ce0, $after['by_key'], $after['by_name']);
+                        $afterRow = $afterResolution['row'];
+                        if ($afterResolution['status'] === 'up_to_date' && is_array($afterRow)) {
+                            mp_guide_set('script', (int)$afterRow['id']);
                             $msg .= ' Next: approve it on the Approvals page — the Setting-up bar will walk you from there.';
                             break 2;
                         }
@@ -89,7 +110,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 /* ── GET: render the catalog with per-entry status against the current library. ── */
-$existing = $loadExistingByName();
+$existing = $loadExistingIndex();
 $cats     = mp_catalog_categories();
 $byCat    = [];
 foreach ($catalog as $e) $byCat[(string)$e['category']][] = $e;
@@ -98,7 +119,10 @@ $statusMeta = [
     'not_imported' => ['Not imported', 'tag-st-acked'],
     'up_to_date'   => ['Imported · up to date', 'tag-st-resolved'],
     'differs'      => ['Imported · differs (import overwrites)', 'tag-st-acked'],
+    'legacy_exact' => ['Exact legacy copy · link provenance', 'tag-st-acked'],
     'conflict_ai'  => ['Name conflict with an AI script (refused)', 'tag-st-open'],
+    'conflict_name' => ['Name conflict with a local script (refused)', 'tag-st-open'],
+    'conflict_provenance' => ['Conflicting catalog identity (refused)', 'tag-st-open'],
 ];
 $riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => 'tag-st-open'];
 
@@ -149,9 +173,10 @@ if ($mpGuide): ?>
     <div class="card-head"><h3><?= e($catLabel) ?> <span class="muted small">(<?= count($entries) ?>)</span></h3></div>
     <div class="mp-cat" data-viewtarget>
     <?php foreach ($entries as $e0):
-        $st = mp_catalog_entry_status($e0, $existing[(string)$e0['name']] ?? null);
+        $resolution = mp_catalog_entry_resolution($e0, $existing['by_key'], $existing['by_name']);
+        $st = $resolution['status'];
         [$stLbl, $stCls] = $statusMeta[$st];
-        $importable = $st === 'not_imported' || $st === 'differs';
+        $importable = in_array($st, ['not_imported', 'differs', 'legacy_exact'], true);
     ?>
     <div class="mp-panel" style="margin-top:10px">
       <div class="mp-panel-title">
