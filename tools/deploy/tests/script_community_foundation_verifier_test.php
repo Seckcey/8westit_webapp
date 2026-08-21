@@ -483,10 +483,14 @@ $weakenedPublication = $publications;
 $weakenedPublication['checks']['ck_scriptcommunitypub_snapshot'] = scfm_normalize_expression(
     'CHAR_LENGTH(name) BETWEEN 1 AND 160'
 );
+$weakenedPublicationMismatches = scfm_exact_table_mismatches(
+    MP_SCFM_PUBLICATIONS_TABLE, $weakenedPublication, $publications
+);
 $test('weakened publication snapshot CHECK is rejected',
-    scfm_exact_table_mismatches(
-        MP_SCFM_PUBLICATIONS_TABLE, $weakenedPublication, $publications
-    ) !== []
+    str_contains(
+        implode('; ', $weakenedPublicationMismatches),
+        'check constraint ck_scriptcommunitypub_snapshot mismatch'
+    )
 );
 
 $weakenedFinal = $finalScripts;

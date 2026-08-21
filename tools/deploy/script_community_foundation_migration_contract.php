@@ -778,6 +778,18 @@ function scfm_exact_table_mismatches(string $table, array $actual, array $expect
             $mismatches[] = "$table column $name ordinal mismatch";
         }
     }
+    foreach (($expected['checks'] ?? []) as $name => $clause) {
+        if (!array_key_exists($name, $actual['checks'] ?? [])) {
+            $mismatches[] = "$table check constraint $name missing";
+        } elseif (($actual['checks'][$name] ?? null) !== $clause) {
+            $mismatches[] = "$table check constraint $name mismatch";
+        }
+    }
+    foreach (array_keys($actual['checks'] ?? []) as $name) {
+        if (!array_key_exists($name, $expected['checks'] ?? [])) {
+            $mismatches[] = "$table unexpected check constraint $name";
+        }
+    }
     foreach (['indexes', 'foreign_keys', 'checks', 'triggers'] as $kind) {
         if (($actual[$kind] ?? null) !== $expected[$kind]) $mismatches[] = "$table $kind mismatch";
     }
