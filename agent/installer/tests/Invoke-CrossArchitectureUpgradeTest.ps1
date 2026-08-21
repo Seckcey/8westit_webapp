@@ -435,8 +435,10 @@ $cacheDir = Join-Path $programDataRoot 'InstallerCache'
 
 $existingProducts = @(Get-MilepostRegistrations)
 $existingServices = @(Get-EightWestService)
-$occupiedPaths = @($oldInstallDir, $newInstallDir, $programDataRoot) |
-    Where-Object { Test-Path -LiteralPath $_ }
+$occupiedPaths = @(
+    @($oldInstallDir, $newInstallDir, $programDataRoot) |
+        Where-Object { Test-Path -LiteralPath $_ }
+)
 if ($existingProducts.Count -gt 0 -or $existingServices.Count -gt 0 -or
     $occupiedPaths.Count -gt 0 -or
     (Test-RegistryKeyInView -View ([Microsoft.Win32.RegistryView]::Registry64)) -or

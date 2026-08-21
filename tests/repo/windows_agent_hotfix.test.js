@@ -80,6 +80,9 @@ test('CI contains executable cross-architecture upgrade and repair proof', () =>
     'ProgramData identity/enrollment state',
     'Invoke-MsiProductAction -Action Repair',
   ]) assert.ok(integration.includes(evidence), `missing upgrade proof: ${evidence}`);
+  assert.match(integration,
+    /\$occupiedPaths = @\([\s\S]*?Where-Object \{ Test-Path -LiteralPath \$_ \}[\s\S]*?\)\s*if \(\$existingProducts\.Count/,
+    'the strict-mode preflight must preserve zero/one/many occupied paths as an array');
   assert.match(CI, /Invoke-CrossArchitectureUpgradeTest\.ps1/);
 });
 
