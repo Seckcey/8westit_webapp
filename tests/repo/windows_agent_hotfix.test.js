@@ -87,6 +87,12 @@ test('CI contains executable cross-architecture upgrade and repair proof', () =>
     'rollback evidence needs only flushed action-start and error logging');
   assert.doesNotMatch(integration, /\$arguments\s*=\s*[^\n]*\/l\*v/i,
     'the upgrade proof must not request a verbose MSI log that can expose legacy enrollment data');
+  assert.ok(integration.includes("'(?m)^Action [^\\r\\n]*:\\s*RemoveExistingProducts\\.[^\\r\\n]*\\r?$'"),
+    'the parser must use the documented action-start record for RemoveExistingProducts');
+  assert.ok(integration.includes("'(?m)^Action [^\\r\\n]*:\\s*ForceRollbackAfterRemove\\.[^\\r\\n]*\\r?$'"),
+    'the rollback action must use the same bounded action-start record parser');
+  assert.doesNotMatch(integration, /\^Action start/,
+    'the action-only log does not use the verbose-log Action start spelling');
   assert.match(CI, /Invoke-CrossArchitectureUpgradeTest\.ps1/);
 });
 

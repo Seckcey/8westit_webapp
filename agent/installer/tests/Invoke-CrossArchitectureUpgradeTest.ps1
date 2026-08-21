@@ -224,10 +224,13 @@ function Invoke-MsiInstallExpectingFailure {
             throw 'Forced-rollback MSI log exposed a value that must remain hidden.'
         }
     }
+    # INSTALLMESSAGE_ACTIONSTART is documented as
+    # "Action <time>: <name>. <description>". The /la-only record type keeps
+    # these exact action names from being confused with property/action data.
     $removeStart = [regex]::Match($log,
-        '(?im)^Action start [^\r\n]*: RemoveExistingProducts\.\s*$')
+        '(?m)^Action [^\r\n]*:\s*RemoveExistingProducts\.[^\r\n]*\r?$')
     $failureStart = [regex]::Match($log,
-        '(?im)^Action start [^\r\n]*: ForceRollbackAfterRemove\.\s*$')
+        '(?m)^Action [^\r\n]*:\s*ForceRollbackAfterRemove\.[^\r\n]*\r?$')
     if (-not $removeStart.Success -or -not $failureStart.Success -or
         $failureStart.Index -le $removeStart.Index) {
         throw 'MSI execution evidence does not show the forced failure after RemoveExistingProducts.'
