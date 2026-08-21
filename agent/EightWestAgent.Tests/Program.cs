@@ -4432,6 +4432,8 @@ namespace EightWest.Agent.Tests
                     {
                         Discovered = true, Running = true, State = "running",
                     },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
                     SessionProbe = () => false,
                     ServiceRestartForTests = timeout =>
                         new KeyValuePair<bool, string>(true, ""),

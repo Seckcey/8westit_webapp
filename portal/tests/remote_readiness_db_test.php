@@ -77,6 +77,10 @@ foreach (['/portal/lib', '/portal/public', '/portal/config', '/portal/tests'] as
 }
 
 $portalDir = dirname(__DIR__);
+// This outer orchestrator builds Windows status fixtures before copied routes run in child
+// processes. Load the pure contract source here; copying it below does not define constants in
+// this process, and duplicating the literal would let the fixture drift from production.
+require_once $portalDir . '/lib/remote_readiness.php';
 $libFiles = [
     'alerts.php',
     'auth.php',
