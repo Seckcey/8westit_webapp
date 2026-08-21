@@ -9,7 +9,7 @@ in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), which
 Keeping a second status ledger is how the recorded production SHA fell two deploys behind the
 running server on 2026-08-08 — so this file deliberately does not repeat status.
 
-**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-16.
+**Maintenance:** updated as part of the same PR whenever a slice lands. Last updated 2026-08-21.
 The RPM-DC1 RustDesk relay repair and agent 1.16.1 restart acceptance are closed in
 [`docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](docs/deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
 Phase 7's code, schema, routing, explicit predicates, T-SR remediation, and atomic lifecycle/reclaim
@@ -85,11 +85,12 @@ rather than in the slice, on purpose.
   tenant ≥2 a persistent tenant-local fault starves every later tenant. Byte-identical at one
   tenant. Deliberately not bundled: two of the four are pre-existing on `main`, so fixing two buys
   no coherence — do all four together.
-- **NULL-tenant built-in import semantics** (`script_catalog.php`) → **PR-2 re-baseline.** The
-  import name-matches NULL-tenant product rows but its `tenant_id=?` UPDATE can never touch them, so
-  a match would report "updated" and audit it while changing nothing. The right fix is copy-on-import
-  (a CREATE of a tenant-owned copy), which is a design decision, not a predicate. Zero NULL-tenant
-  script rows exist in production, so it is inert.
+- **NULL-tenant built-in import semantics — FIXED IN CODE 2026-08-21 (Script Library v1.3).**
+  `script_catalog.php` now excludes NULL/shared rows from its update targets and indexes only the
+  importing tenant's owned rows. Canonical bytes still come from the reviewed code catalog; import
+  creates a tenant-owned copy, uses version-CAS updates, and commits the selected batch atomically, so
+  it cannot report a zero-row shared/stale update as success or overwrite a concurrent tenant edit.
+  Stable catalog provenance and immutable community publication remain their own schema/UI slices.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant

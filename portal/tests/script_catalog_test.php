@@ -1,6 +1,6 @@
 <?php
 /**
- * Built-in Script Catalog — hermetic unit tests (Script Library v1.2). CLI only.
+ * Built-in Script Catalog — hermetic unit tests (Script Library v1.3). CLI only.
  *
  *   php portal/tests/script_catalog_test.php
  *
@@ -218,17 +218,29 @@ t('automation recommendation is limited to the same exact five canonical names',
     $recommendedNames === array_map(static fn(string $key): string => $byKey[$key]['name'], $expectedProfileKeys)
     && !mp_catalog_automation_recommended_for($byKey['fix_network_reset']['name']));
 
-$rowSame = ['id' => 7, 'name' => $e1['name'], 'language' => $e1['language'], 'body' => $e1['body'], 'generated_by_ai' => 0];
+$rowSame = ['id' => 7, 'name' => $e1['name'], 'language' => $e1['language'], 'body' => $e1['body'],
+    'generated_by_ai' => 0, 'version' => 3];
 t('no row → not_imported',            mp_catalog_entry_status($e1, null) === 'not_imported');
 t('matching row → up_to_date',        mp_catalog_entry_status($e1, $rowSame) === 'up_to_date');
 t('drifted body → differs',           mp_catalog_entry_status($e1, ['body' => 'edited'] + $rowSame) === 'differs');
 t('AI-generated same-name row → conflict_ai (refused)', mp_catalog_entry_status($e1, ['generated_by_ai' => 1] + $rowSame) === 'conflict_ai');
 
+$sharedRow = ['id' => 70, 'tenant_id' => null] + $rowSame;
+$ownRow = ['id' => 71, 'tenant_id' => 7] + $rowSame;
+$foreignRow = ['id' => 72, 'tenant_id' => 8] + $rowSame;
+$ownedIndex = mp_catalog_owned_rows_by_name([$sharedRow, $foreignRow, $ownRow], 7);
+t('copy-on-import target index ignores shared and foreign rows',
+    isset($ownedIndex[$e1['name']]) && (int)$ownedIndex[$e1['name']]['id'] === 71
+    && count($ownedIndex) === 1);
+t('a shared row alone is never an import update target',
+    mp_catalog_owned_rows_by_name([$sharedRow], 7) === []);
+
 /* ── 4. Import plan ───────────────────────────────────────────────────────────────────────────── */
 $e2 = ['key' => 'x_second', 'name' => 'Maintenance — Y'] + $good;
 $existing = [$e1['name'] => ['body' => 'edited'] + $rowSame];   // e1 drifted; e2 absent
 $plan = mp_catalog_import_plan([$e1, $e2], ['x_ok_entry', 'x_second', 'x_second', 'ghost'], $existing);
-t('drifted selection plans an update', count($plan['update']) === 1 && $plan['update'][0][1] === 7);
+t('drifted selection plans a version-CAS update', count($plan['update']) === 1
+    && $plan['update'][0][1] === 7 && $plan['update'][0][2] === 3);
 t('absent selection plans a create',   count($plan['create']) === 1 && $plan['create'][0]['key'] === 'x_second');
 t('unknown key skips with reason',     in_array(['ghost', 'unknown_key'], $plan['skip'], true));
 t('duplicate selection is deduplicated', count($plan['create']) + count($plan['update']) === 2);
@@ -277,11 +289,12 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 } else {
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdo->exec('CREATE TABLE scripts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER DEFAULT 1, name TEXT UNIQUE,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER DEFAULT 1, name TEXT,
         description TEXT, language TEXT,
         platform TEXT, body TEXT, risk_level TEXT, generated_by_ai INTEGER DEFAULT 0,
         ai_review_status TEXT DEFAULT \'none\', review_required INTEGER DEFAULT 0,
-        version INTEGER DEFAULT 1, run_count INTEGER DEFAULT 0, created_by INTEGER)');
+        version INTEGER DEFAULT 1, run_count INTEGER DEFAULT 0, created_by INTEGER,
+        UNIQUE (tenant_id, name))');
 
     $mk = static fn(string $k, string $n, string $risk) => ['key' => $k, 'category' => 'maintenance',
         'name' => $n, 'language' => 'powershell', 'risk_level' => $risk, 'description' => 'd', 'body' => 'Write-Output 1'];
@@ -309,6 +322,24 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     t('created rows are stamped with the importing tenant', (int)$byName['Maintenance — Low one']['tenant_id'] === 7
         && (int)$byName['Maintenance — Med one']['tenant_id'] === 7);
 
+    // A product-shipped/shared row is not an update target. Canonical bytes come from code, so import
+    // creates a tenant-owned copy with the same name and leaves the shared row byte-identical.
+    $pdo->exec("INSERT INTO scripts (tenant_id, name, description, language, platform, body, generated_by_ai)
+        VALUES (NULL, 'Maintenance — Shared source', 'shared', 'powershell', 'powershell', 'shared body', 0)");
+    $eShared = $mk('imp_shared', 'Maintenance — Shared source', 'low');
+    $visibleRows = $pdo->query("SELECT id, tenant_id, name, language, body, generated_by_ai
+        FROM scripts WHERE tenant_id IS NULL OR tenant_id = 7")->fetchAll(PDO::FETCH_ASSOC);
+    $ownedTargets = mp_catalog_owned_rows_by_name($visibleRows, 7);
+    $rShared = mp_catalog_import($pdo,
+        mp_catalog_import_plan([$eShared], ['imp_shared'], $ownedTargets), 42, 7);
+    $sharedCopies = $pdo->query("SELECT tenant_id, body FROM scripts
+        WHERE name='Maintenance — Shared source' ORDER BY tenant_id IS NULL DESC")->fetchAll(PDO::FETCH_ASSOC);
+    t('shared source imports as a tenant-owned copy and is never updated in place',
+        $rShared['ok'] && $rShared['created'] === 1 && $rShared['updated'] === 0
+        && count($sharedCopies) === 2 && $sharedCopies[0]['tenant_id'] === null
+        && $sharedCopies[0]['body'] === 'shared body' && (int)$sharedCopies[1]['tenant_id'] === 7
+        && $sharedCopies[1]['body'] === 'Write-Output 1');
+
     // Re-import with no changes: everything up to date, zero writes.
     $existingNow = [];
     foreach ($byName as $n => $rr) $existingNow[$n] = $rr;
@@ -326,10 +357,35 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     // A hand-edited (differs) row IS overwritten — that is the documented semantic.
     $pdo->exec('UPDATE scripts SET body=\'hand edit\' WHERE name=\'Maintenance — Low one\'');
     $existsEdited = [];
-    foreach ($pdo->query('SELECT id, name, language, body, generated_by_ai FROM scripts') as $rr) $existsEdited[$rr['name']] = $rr;
+    foreach ($pdo->query('SELECT id, name, language, body, generated_by_ai, version FROM scripts') as $rr) $existsEdited[$rr['name']] = $rr;
     $r4 = mp_catalog_import($pdo, mp_catalog_import_plan([$eLow2], ['imp_low'], $existsEdited), 43, 7);
     $row4 = $pdo->query('SELECT body, version FROM scripts WHERE name=\'Maintenance — Low one\'')->fetch(PDO::FETCH_ASSOC);
     t('a drifted row is overwritten with the catalog version', $r4['ok'] && $r4['updated'] === 1 && $row4['body'] === 'Write-Output 2');
+
+    // A stale/cross-tenant update target must fail honestly and roll the whole batch back. The create
+    // appears first in the plan to prove the transaction removes partial work.
+    $beforeAtomic = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
+    $eAtomic = $mk('imp_atomic', 'Maintenance — Atomic create', 'low');
+    $badPlan = ['create' => [$eAtomic], 'update' => [[$eLow2, 999999, 1]], 'skip' => []];
+    $rAtomic = mp_catalog_import($pdo, $badPlan, 43, 7);
+    $afterAtomic = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
+    t('zero-row update is reported as failure and rolls back earlier creates',
+        !$rAtomic['ok'] && $rAtomic['created'] === 0 && $rAtomic['updated'] === 0
+        && $afterAtomic === $beforeAtomic);
+
+    // A legitimate concurrent edit bumps version between planning and import. The CAS must preserve
+    // that newer edit and refuse the stale plan instead of silently overwriting it.
+    $staleRow = $pdo->query("SELECT id, name, language, body, generated_by_ai, version FROM scripts
+        WHERE tenant_id=7 AND name='Maintenance — Low one'")->fetch(PDO::FETCH_ASSOC);
+    $stalePlan = mp_catalog_import_plan([$eLow], ['imp_low'], [$eLow['name'] => $staleRow]);
+    $pdo->exec("UPDATE scripts SET body='newer admin edit', version=version+1
+        WHERE tenant_id=7 AND name='Maintenance — Low one'");
+    $rStale = mp_catalog_import($pdo, $stalePlan, 43, 7);
+    $bodyAfterStale = $pdo->query("SELECT body FROM scripts
+        WHERE tenant_id=7 AND name='Maintenance — Low one'")->fetchColumn();
+    t('stale import plan cannot overwrite a newer tenant edit',
+        !$rStale['ok'] && $rStale['created'] === 0 && $rStale['updated'] === 0
+        && $bodyAfterStale === 'newer admin edit');
 
     // An AI-named row survives an import attempt untouched.
     $pdo->exec('INSERT INTO scripts (name, description, language, platform, body, generated_by_ai, ai_review_status) VALUES (\'Maintenance — AI made\', \'d\', \'powershell\', \'powershell\', \'ai body\', 1, \'pending\')');
