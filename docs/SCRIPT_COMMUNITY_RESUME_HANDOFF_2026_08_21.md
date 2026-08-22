@@ -2,15 +2,15 @@
 
 **Checkpoint date:** 2026-08-21
 
-**Merged feature baseline:** `963a3d27253223f02a2c5a8c815e0a681970399a`
+**Merged feature baseline:** `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`
 
-**Latest merged source slice:** [PR #380](https://github.com/Seckcey/8westit_webapp/pull/380), merged as
-`963a3d27253223f02a2c5a8c815e0a681970399a` (publish + owner withdrawal)
+**Latest merged source slice:** [PR #384](https://github.com/Seckcey/8westit_webapp/pull/384), merged as
+`2470415280e8eda2638d62c5a9ad17ca2d7fe36a` (confirmed private-copy upgrade)
 
-**Current source slice:** confirmed private-copy upgrade on `codex/script-community-confirmed-upgrade`;
-merge identity will be recorded here after its PR lands.
+**Database foundation:** applied in four protected, database-only production runs; exact evidence is in
+[`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 
-**Operational state:** source only; not deployed
+**Operational state:** database foundation live and empty; feature application not deployed
 
 This is the canonical restart point for the larger approved script library, tenant-to-tenant script
 sharing, and the remaining Self-Healing v2 rollout. It records what reached GitHub, what is deliberately
@@ -26,6 +26,7 @@ still off, and the next bounded slice. It is not a production release authorizat
 | [#375](https://github.com/Seckcey/8westit_webapp/pull/375) | Admin-only, read-only Mine / Community / Built-in hub |
 | [#376](https://github.com/Seckcey/8westit_webapp/pull/376) | Default-off, import-only private-copy action |
 | [#380](https://github.com/Seckcey/8westit_webapp/pull/380) | Default-off reviewed publish plus always-available owner withdrawal |
+| [#384](https://github.com/Seckcey/8westit_webapp/pull/384) | Default-off confirmed upgrade of an unchanged same-lineage private copy |
 
 PR #376 completed the source chain at `f23ddb01aa60cf651915f733a223a970bc5c707d`. Its
 [GitHub Actions run](https://github.com/Seckcey/8westit_webapp/actions/runs/32547299488) completed
@@ -36,6 +37,11 @@ PR #380 extended that chain at `963a3d27253223f02a2c5a8c815e0a681970399a`. Its
 [GitHub Actions run](https://github.com/Seckcey/8westit_webapp/actions/runs/32550974190) completed successfully,
 including the required `ci-gate`, full repository guards, two-tenant MySQL proof, and Windows installer and
 agent checks.
+
+PR #384 completed the application source chain at `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`. Its
+[PR run](https://github.com/Seckcey/8westit_webapp/actions/runs/32553360339) and
+[post-merge `main` run](https://github.com/Seckcey/8westit_webapp/actions/runs/32553653973) both completed
+successfully, including the required `ci-gate`, repository guards, and native two-tenant MySQL proof.
 
 ## What is now source-complete
 
@@ -74,21 +80,16 @@ agent checks.
 
 ## What is not live
 
-- No Self-Healing v2, catalog-provenance, community-foundation, or Mine-index migration has been applied to
-  production, and none has a successful live receipt.
-- Production migration tools have not been synchronized for this chain; no portal bytes from these slices
-  have been deployed.
+- The four migrations and their exact server-side tools are live, but no portal bytes from these slices have
+  been deployed. The database foundation is empty and inert.
 - The community publish, import, and upgrade release gates have not been enabled in production.
 - No production community publication, withdrawal, import, or confirmed upgrade has occurred.
-- Publish and withdrawal controllers are merged but remain in unshipped source. Confirmed upgrade is source-built
-  on its isolated branch but is not yet merged or shipped.
+- Publish, withdrawal, import, and confirmed-upgrade controllers are merged but remain in unshipped source.
 - No Self-Healing v2 policy, named-device canary, client rollout, or fleet-wide rollout has been authorized.
 
-## Current bounded implementation slice
+## Completed bounded implementation slice
 
-Implement **confirmed upgrade** on a fresh `codex/` branch from the then-current `origin/main`. The branch was
-created from `56e3e3be56ff4e01eaaabd08f654877770938dd4`, then rebased onto current `main`
-`55ebf21202d265671ccabba1d6feac6961fd01d9`; the merged publish/withdraw slice remains its ancestor. An upgrade replaces an existing
+Confirmed upgrade was implemented on its isolated `codex/` branch and merged through PR #384. An upgrade replaces an existing
 private tenant copy with a newer frozen publication from the same publisher/source lineage; it must never be
 an unattended update.
 
@@ -105,25 +106,24 @@ The slice must preserve these boundaries:
   automate, dispatch, or run the upgraded copy.
 - Keep publish/import gates and owner withdrawal independent of the upgrade gate and workflow.
 
-Remaining completion steps for this source slice:
+All local, CI, same-session replay, exact-store-call, and real-MySQL proofs passed. All three
+sharing/replacement gates remain off pending a later, separately reviewed activation decision.
 
-1. Finish all local and CI proofs.
-2. Open, review, and merge the isolated PR; then replace this branch note with the exact PR and merge SHA.
-3. Keep all three sharing/replacement gates off until a later, separately reviewed activation decision.
+## Completed database order and next release boundary
 
-## Later release order — separately authorized
+The database order completed successfully as four separate protected runs:
 
-Implementation completion is not deployment approval. A future release must first reconcile the exact
-production host, checkout, accepted SHA, database shape, migration tools, configuration, cron inventory,
-automation switches, approvals, and enabled rows. The current planned database order is four separate
-database-only protected runs:
+1. Self-Healing v2 storage — run `32554087421`
+2. Built-in catalog provenance — run `32554130808`
+3. Community foundation — run `32554169787`
+4. Mine publisher-history index — run `32554210713`
 
-1. Self-Healing v2 storage
-2. Built-in catalog provenance
-3. Community foundation
-4. Mine publisher-history index
-
-Only after all four verified receipts may a separately authorized portal release re-verify the full chain
-and stream code. Self-Healing v2 still requires a dark deployment, a separately authorized named Windows
-house-device canary, fresh recovery and failure evidence, and a soak period before any named-client
-expansion. Tenant sharing still requires its own production release and gate decisions.
+All four verified receipts now exist, but the live portal SHA
+`641dd6b04da9f1f2d143ea844b1c0cdb9512d439` contains a divergent installer/RustDesk hotfix line: three commits
+are patch-equivalent to mainline work, five patches remain unique, every one of its 24 paths also changed on
+`main`, and a dry merge reports 11 conflict files. The next bounded slice is to reconcile those source lines
+without overwriting either line.
+Only after that may a separately authorized portal release re-verify the full chain and stream code with all
+new gates still off. Self-Healing v2 then requires a named Windows house-device canary, fresh recovery and
+failure evidence, and a soak period before any named-client expansion. Tenant sharing still requires a named
+tenant acceptance test and separate gate decisions.

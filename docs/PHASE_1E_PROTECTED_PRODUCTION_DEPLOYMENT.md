@@ -149,7 +149,20 @@ below are retained as historical evidence:
 > 2026-08-05 6.1b b1-chain release `604f56a1970d93d8c0dfd0119a20ae2c9e016774` (audit `30989320194`
 > `AUDIT OK`; deploy `30989450823` `DEPLOY OK`; backup `20260805T083306Z`).
 >
-> **Current accepted production (verified by the protected workflow's own gates).**
+> **Current accepted production (verified from the receiver's canonical state marker).**
+> `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is the accepted live portal state as of 2026-08-21 PDT.
+> It is the tip of the live-only Windows installer/RustDesk hotfix line on
+> `origin/codex/production-installer-result-hotfix`: eight commits after merge base
+> `77d2c0ecf6f74d474aa83d649b27d57f1c7e7580` that are not ancestors of current `main`. Three are
+> patch-equivalent to mainline changes, five remain patch-unique, all 24 touched paths overlap mainline work,
+> and a dry merge reports 11 conflict files. The marker was
+> re-read before every Self-Healing/script-library database-only migration and after the fourth run; it did
+> not change. Current `main` is `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`, so a portal release must not
+> stream until the two source lines are deliberately reconciled; otherwise it could remove already-live
+> installer/remote-support fixes. The database-only runs and receipts are recorded in
+> [`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
+>
+> Earlier accepted production, now historical:
 > `04f5633af560602e91e826cbf2cf29fb13a2e301` advanced production on 2026-08-16 with the accepted SNMP
 > interface-history closeout record and the maintenance command's schedule-honesty comment. PR #351,
 > main CI `31952006859`, read-only audit `31952176291`, protected deploy `31952321123`, and post-deploy
@@ -261,7 +274,7 @@ below are retained as historical evidence:
 > CLOSED 0/0; its ≈11-minute fail-closed window recorded in the roadmap), and the Slice A release
 > `1d0e63e…` (PR #299 — query-aware-only svc verifier; a first audit dispatch was correctly
 > REFUSED by the exact-SHA gate on a hand-typed SHA).
-> **Next `expected_current_sha=04f5633af560602e91e826cbf2cf29fb13a2e301`.**
+> **Next `expected_current_sha=641dd6b04da9f1f2d143ea844b1c0cdb9512d439`.**
 >
 > Superseded (releases between T-2 and this one — `463aee10…` T-5 PR #291, `927d3296…` T-4 PR #289,
 > `1ac0920e…` T-3 follow-up PR #287, `a87a8384…` T-3 PR #285 — are recorded with full evidence in

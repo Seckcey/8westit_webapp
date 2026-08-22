@@ -616,10 +616,10 @@ test('the workflow migration is a FIXED selection with a DISTINCT phrase, applie
       `${legacy} portal-release prerequisite must not block a database-only staging run`);
   }
   const communityDoc = read('docs/SCRIPT_COMMUNITY_FOUNDATION.md');
-  assert.match(communityDoc, /implemented in source only/i,
-    'the protected workflow must not turn the dark foundation into a deployment claim');
-  assert.match(communityDoc, /no schema has been applied to production/i,
-    'the community handoff must retain the explicit unapplied schema boundary');
+  assert.match(communityDoc, /application is implemented in source only/i,
+    'the protected workflow must not turn the dark application into a portal deployment claim');
+  assert.match(communityDoc, /all four schemas have been applied to production/i,
+    'the community handoff must record the verified database-only production foundation');
   assert.match(communityDoc, /no portal bytes have been deployed/i,
     'the community handoff must retain the explicit undeployed portal boundary');
   assert.match(communityDoc, /SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY/,

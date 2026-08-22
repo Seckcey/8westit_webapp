@@ -122,21 +122,31 @@ or receipted-but-drifted states are refused for manual review. A mandatory first
 `migration=none` (or a different migration) when the target introduces Self-Healing v2 and the accepted live
 commit does not yet contain its migration marker.
 
-This is deployment plumbing, not a deployment. The production-side tools have not been synchronized, the
-migration has not been applied, portal code has not been streamed, the passive verifier has not been scheduled,
-and no policy, approval, automation, job, or outcome has been created by this work.
+The database portion of this deployment plumbing is now live. Production-side tools were synchronized from
+exact source target `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` and hash-verified, then protected database-only
+run [`32554087421`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554087421) made a verified backup,
+applied the migration, verified both exact tables empty, and wrote receipt
+`milepost-migration-receipt-20260822T052054Z-2470415280e8eda2638d62c5a9ad17ca2d7fe36a.json`. Portal code has
+not been streamed, the passive verifier has not been scheduled, and no policy, approval, automation, job, or
+outcome has been created. Full evidence is in the
+[`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 
 ## Separate gates after Slice 1
 
-1. Review and merge the implementation and follow-on source chain. **Complete in GitHub through PR #376 at
-   `f23ddb01aa60cf651915f733a223a970bc5c707d`; this is merge evidence, not deployment evidence.**
+1. Review and merge the implementation and follow-on source chain. **Complete in GitHub through PR #384 at
+   `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`; this is merge evidence, not portal-deployment evidence.**
 2. Synchronize and hash-check the exact protected migration/deployment tools as one reviewed unit.
-   **Implemented in code; production synchronization is not done.**
+   **Complete for the four-migration chain.** Archive SHA-256
+   `f4a1abb2fcbf1f99c79a0ff8b3bbed133e1c86bf121d098dcb3ee9bb09f3e793`; the prior tools remain in a
+   server-side rollback directory.
 3. Reconcile the current production host, checkout, exact SHA, database state, cron inventory, automation
-   switches, enabled rows, and approval inventory.
-4. Deploy dark: apply the pinned migration first, deploy code second, install the passive verifier schedule,
-   and verify zero v2 policies/outcomes and zero behavior changes. Do not import, approve, enable, or flip a
-   switch.
+   switches, enabled rows, and approval inventory. **Host, SHA, database prerequisites, and community gates
+   were reconciled before the database runs. The live portal is `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`
+   and contains eight hotfix commits absent from current `main`; source-history reconciliation remains a hard
+   prerequisite to portal deployment.**
+4. Deploy dark. **The pinned v2 migration and all three dependent script-library migrations are complete with
+   verified empty state.** Portal code deployment, passive-verifier scheduling, and signed-in zero-behavior
+   acceptance remain. Do not import, approve, enable, or flip a switch.
 5. Separately authorize one named Windows house device and exact repair for a success and deliberate-failure
    canary. Prove fresh recovery, failure classification, duplicate suppression, circuit breaking, kill-switch
    behavior, tenant isolation, and zero jobs to foreign, Mac, Linux, stale, archived, isolated, or maintenance

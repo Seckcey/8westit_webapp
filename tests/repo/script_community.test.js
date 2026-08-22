@@ -800,20 +800,21 @@ test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
   }
 });
 
-test('the handoff is honest about source-only sharing, confirmed upgrade, containment, and the unapplied boundary', () => {
-  const doc = read(rel.doc).toLowerCase();
-  for (const phrase of ['implemented in source only', 'admin-only, get-only',
+test('the handoff is honest about source-only application code, the applied database foundation, and containment', () => {
+  const doc = read(rel.doc).toLowerCase().replace(/\s+/g, ' ');
+  for (const phrase of ['application is implemented in source only', 'admin-only, get-only',
     'no data insert, update, delete, or backfill',
     'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
     'review-token boundary', 'post-only', 'session-lock/concurrency',
     'confirmed upgrade', 'complete current local body', 'single-use reviewed intent', 'sensitive, no-store',
     'withdrawal deliberately has no release gate', 'human-authored scripts now require',
-    'no schema has been applied', 'no portal bytes have been deployed', 'default off',
+    'all four schemas have been applied to production', 'live receipts',
+    'no portal bytes have been deployed', 'default off',
     'twenty-first (21st) fixed protected selection', 'apply milepost script community mine index migration',
     'synced milepost script community mine index tools for <target-sha>', 'algorithm=inplace', 'lock=none',
     'set session lock_wait_timeout = 5', 'pinned five-second session bound', 'metadata lock',
     'temporary space', 'four separate database-only', 'mine-index tail',
-    'they build or stream no portal bytes', 'one later portal deploy']) {
+    'they built or streamed no portal bytes', 'one later portal deploy']) {
     assert.ok(doc.includes(phrase), `community foundation doc must state: ${phrase}`);
   }
   assert.ok(!/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(doc), 'the doc must contain no infrastructure address');

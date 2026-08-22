@@ -94,19 +94,15 @@ rather than in the slice, on purpose.
   the tenant copy's stable catalog key, exact revision, and import time; only an exact, unlinked legacy
   copy may be explicitly adopted. Local edits retain that historical origin, and re-import is the
   explicit overwrite/update action. Its additive migration, checksum contract, exact verifier,
-  advisory-locking protected applier, and migration-first release plumbing are source-built, but the
-  migration is **not applied or deployed to production** and has no successful live receipt. Production
-  tooling synchronization, confirmation, backup, protected apply, receipt verification, and portal release
-  remain separate authorization gates. The source-only community foundation now defines application-contract
-  immutable publications, append-only withdrawals, and imported-copy attribution in source. Its own fixed,
-  checksum-pinned protected path is also source-built, but the migration is unapplied and has no production
-  receipt. The separate `(publisher_tenant_id, id)` Mine publisher-history index and its protected path are
-  source-built as the twenty-first selection, but that migration is also unapplied, undeployed, and has no
-  production receipt. Its GET-only review hub, import controller, version-bound human risk declarations,
-  exact-source publish review, default-off publish, and always-available owner withdrawal are merged on
-  GitHub through `963a3d27253223f02a2c5a8c815e0a681970399a` via PR #380. Publish/import remain behind separate
-  literal-true, default-off switches; confirmed upgrade is
-  the next bounded application slice. The exact restart record is
+  advisory-locking protected applier, and migration-first release plumbing are now production-proven:
+  the catalog-provenance migration ran database-only as `32554130808` after a verified backup and exact
+  Self-Healing prerequisite check. The community foundation and separate `(publisher_tenant_id, id)` Mine
+  publisher-history index followed as `32554169787` and `32554210713`. Both finished exact and empty with
+  live receipts. The application remains source-only: its GET-only review hub, import controller,
+  version-bound human risk declarations, exact-source publish review, default-off publish, always-available
+  owner withdrawal, and confirmed upgrade are merged through
+  `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384 but have not been deployed. Publish/import/upgrade
+  remain behind separate literal-true, default-off switches. The exact restart record is
   [`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
@@ -179,19 +175,19 @@ fallback removed). Deploy record lives in the roadmap.
 
 ### Self-Healing v2 controlled deployment
 
-Slice 1 and the protected two-table migration path are implemented in code. The release remains dark and
-undeployed: production tooling synchronization, live host/SHA/schema reconciliation, protected migration,
-portal release, passive-verifier schedule, and a named Windows canary are separate gates. The first-release
+Slice 1 and the protected two-table migration path are implemented in code. The database foundation is now
+live and empty: production tools were synchronized from exact target `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`,
+then protected database-only run `32554087421` verified its backup, applied both exact tables, wrote a receipt,
+and proved no policy, outcome, job, approval, or activation was created. The portal release, passive-verifier
+schedule, and a named Windows canary remain separate gates. The first-release
 guard now makes the migration mandatory before any portal bytes containing the v2 runtime can stream, while
 the migration itself creates no policies, outcomes, jobs, approvals, or activation. The built-in catalog
-provenance migration is a separate, also-undeployed database change. Its protected path is implemented in
-source but has not been production-applied or receipted, and remains mandatory before the provenance-aware
-portal release. The community foundation is a third ordered, also-undeployed protected migration and cannot
-precede those two; the Mine publisher-history index is the fourth ordered migration and cannot precede the
-exact community foundation. V2 accepts only a current built-in catalog revision copied into a script owned by the
+provenance migration, community foundation, and Mine publisher-history index were then applied in their exact
+required order through runs `32554130808`, `32554169787`, and `32554210713`. All four live receipts exist.
+V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — publish/withdraw merged, not deployed; confirmed upgrade next
+### Community script library — database live; application merged, not deployed
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
@@ -234,25 +230,27 @@ matching store call while the replay sees the durable burn. No tenant, actor, sc
 fingerprint, or revision is re-accepted as browser authority. The earlier review/import chain is merged through
 PR #376 at `f23ddb01aa60cf651915f733a223a970bc5c707d`; the publish/withdraw source slice is merged as
 [PR #380](https://github.com/Seckcey/8westit_webapp/pull/380) at
-`963a3d27253223f02a2c5a8c815e0a681970399a` and recorded in the canonical restart handoff.
-Confirmed upgrade remains unreachable and is the next bounded application slice.
-It must compare the unchanged local copy with a newer same-lineage frozen publication, show both bodies and
-risk/provenance differences, require explicit replacement confirmation, and increment the local version so
-prior approval becomes stale. The canonical restart instructions and merge evidence are in
+`963a3d27253223f02a2c5a8c815e0a681970399a`. Confirmed upgrade is merged through
+[PR #384](https://github.com/Seckcey/8westit_webapp/pull/384) at
+`2470415280e8eda2638d62c5a9ad17ca2d7fe36a`; it compares the unchanged local copy with a newer same-lineage
+frozen publication, shows both bodies and risk/provenance differences, requires explicit replacement
+confirmation, and increments the local version so prior approval becomes stale. The canonical restart
+instructions and merge evidence are in
 [`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
-Neither the foundation nor Mine-index migration has a protected live production
-receipt, and neither migration has been applied or deployed to production. The hub and import slice are
-source-only, the import gate remains off in the sample, and no portal deploy or gate flip is part of them. The
-foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
-confirmation, and tool-synchronization gates are implemented in source only. The Mine index is the twenty-first
+The foundation and Mine-index migrations now have protected live production receipts. The hub and all four
+actions remain source-only, the production community gates remain off, and no portal deploy or gate flip was
+part of the database runs. The foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
+confirmation, and tool-synchronization gates are production-proven. The Mine index is the twenty-first
 (21st) fixed protected selection, `script_community_mine_index`; it permits only the exact populated foundation
 with the index absent (I0) to reach the one exact indexed state (I1). Its separate authorization pins
 `APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION` and
-`SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`. The authorized production shape is four
-ordered database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation, Mine index),
-  followed by one final Mine-index tail portal deploy that idempotently re-verifies all receipts and live schema
-  before streaming code. Server synchronization, protected apply, receipt verification, tenant-facing deployment,
-  publish/import gate decisions, confirmed upgrade, and production sharing remain future gates. Owner withdrawal
+`SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`. The four ordered database-only
+`migrate` runs are complete. The next release must select the Mine-index tail so it idempotently re-verifies all
+receipts and live schema before streaming code. That portal release is blocked until the divergent live
+installer/RustDesk line at `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is reconciled with current `main`:
+three commits are patch-equivalent, five patches remain unique, and a dry merge reports 11 conflict files.
+Streaming `main` first could roll back live behavior. Tenant-facing deployment, publish/import/upgrade gate
+decisions, and production sharing remain future gates. Owner withdrawal
   must remain available after any tenant-facing deployment. Every import creates a private
 tenant-owned copy without running it or approving scheduled/automatic use; the existing confirmed manual
 per-device admin run remains available. The index payload pins `SET SESSION lock_wait_timeout = 5`,
