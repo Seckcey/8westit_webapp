@@ -68,8 +68,11 @@ if ($deliveryCfg['mode'] === 'immutable') {
     $dep = tenant_resolve_by('enrollment_key_id', $rowId);
     if (!id_row_is_valid($dep, time())) { $genericFail(); }
 
-    // Issue a fresh short-lived install ticket ONLY after all deployment checks pass.
-    $ticket  = id_make_install_ticket($subkey, (int)$dep['id'], $deliveryCfg['install_ticket_ttl_seconds'], time());
+    // Issue a fresh bounded install ticket ONLY after all deployment checks pass. The Windows
+    // bootstrap may be transferred to another laptop, so retain the four-hour transfer floor even
+    // when an existing server config still contains the former 30-minute sample value.
+    $ticketTtl = id_windows_transfer_ticket_ttl(cfg('installer_delivery'));
+    $ticket  = id_make_install_ticket($subkey, (int)$dep['id'], $ticketTtl, time());
     $ps1Path = APP_ROOT . '/resources/immutable_installer_bootstrap.ps1';
     if (!is_file($ps1Path)) { http_response_code(503); exit('Installer bootstrap is not available.'); }
 

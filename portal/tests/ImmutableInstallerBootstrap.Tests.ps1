@@ -110,6 +110,31 @@ Describe 'Bootstrap network seams reject redirects' {
     }
 }
 
+Describe 'Safe manifest failure guidance' {
+    It 'tells the operator to replace an expired or invalid downloaded installer after a 401' {
+        $prior = $script:LAST_HTTP_STATUS
+        try {
+            $script:LAST_HTTP_STATUS = 401
+            $text = Get-MpSafeFailureGuidance -Stage 'manifest_request'
+            $text | Should -Match 'expired or invalid'
+            $text | Should -Match 'within four hours'
+            $text | Should -Not -Match ([regex]::Escape($script:Ticket))
+        } finally {
+            $script:LAST_HTTP_STATUS = $prior
+        }
+    }
+
+    It 'uses connection guidance for a manifest failure without an HTTP refusal' {
+        $prior = $script:LAST_HTTP_STATUS
+        try {
+            $script:LAST_HTTP_STATUS = 0
+            Get-MpSafeFailureGuidance -Stage 'manifest_request' | Should -Match 'internet connection'
+        } finally {
+            $script:LAST_HTTP_STATUS = $prior
+        }
+    }
+}
+
 Describe 'Authenticode policy (Test-MpSignaturePolicy)' {
     BeforeAll {
         function New-Sig {

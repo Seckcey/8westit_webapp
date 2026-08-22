@@ -32,9 +32,9 @@ const ID_SUBKEY_CONTEXT   = 'milepost:immutable-enrollment:v1';
 const ID_TOKEN_VERSION    = 1;
 const ID_PURPOSE_SHARE    = 'deployment-share';
 const ID_PURPOSE_INSTALL  = 'immutable-install';
-const ID_TTL_DEFAULT      = 1800;   // 30 minutes
+const ID_TTL_DEFAULT      = 14400;  // 4 hours: allows download, transfer, UAC, and endpoint setup
 const ID_TTL_MIN          = 60;     // 1 minute floor
-const ID_TTL_MAX          = 3600;   // 60 minute HARD ceiling
+const ID_TTL_MAX          = 14400;  // 4 hour HARD ceiling
 const ID_CLOCK_SKEW       = 120;    // seconds of tolerated future-issuance skew
 const ID_NONCE_BYTES      = 16;     // 128-bit ticket nonce
 
@@ -138,7 +138,7 @@ function id_verify_share_token(string $subkey, string $token): ?int
 /**
  * Ticket issued (after a valid share token + passing deployment checks) for the bootstrap to fetch
  * the manifest and artifact. Carries version, purpose, row id, issued-at, expiry, and a random
- * nonce — no raw key. TTL is clamped to [60, 3600] seconds.
+ * nonce — no raw key. TTL is clamped to [60, 14400] seconds.
  */
 function id_make_install_ticket(string $subkey, int $rowId, int $ttl, int $now, ?string $nonceBin = null): string
 {
@@ -157,7 +157,7 @@ function id_make_install_ticket(string $subkey, int $rowId, int $ttl, int $now, 
 /**
  * Verify an install ticket at time $now. Returns the enrollment-key row id on success, or null.
  * Rejects: bad HMAC/encoding/JSON, unknown/missing fields, wrong version/purpose, non-int or
- * non-positive kid/iat/exp, malformed nonce, exp<=iat, lifetime > 60 min, expired tickets, and
+ * non-positive kid/iat/exp, malformed nonce, exp<=iat, lifetime > 4 hours, expired tickets, and
  * tickets issued in the future beyond a small clock skew.
  */
 function id_verify_install_ticket(string $subkey, string $token, int $now): ?int
@@ -215,6 +215,17 @@ function id_delivery_config($raw): array
         'expected_publisher'         => (string)($raw['expected_publisher'] ?? '8 West Ventures, LLC'),
         'allowed_thumbprints'        => array_values(array_unique($thumbs)),
     ];
+}
+
+/**
+ * A downloaded Windows bootstrap is commonly moved to a different laptop before it runs. Preserve
+ * that four-hour transfer window when an existing production config still carries the former
+ * 30-minute sample value. The normal hard ceiling remains authoritative.
+ */
+function id_windows_transfer_ticket_ttl($raw): int
+{
+    $configured = id_delivery_config($raw)['install_ticket_ttl_seconds'];
+    return min(ID_TTL_MAX, max(ID_TTL_DEFAULT, $configured));
 }
 
 function id_mode_is_immutable($raw): bool

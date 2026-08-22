@@ -325,6 +325,7 @@ layout_header('Add Computers', $user);
 
 <section class="card" data-mp-tour="deploy-existing">
   <h3>Your download links</h3>
+  <p class="muted small">After downloading the Windows installer, transfer and run that downloaded file within four hours. If it expires, download a fresh copy from the same active link.</p>
   <table class="grid">
     <thead><tr><th>Client · Site</th><th>Installer</th><th>Status</th><th>Installs</th><th>Link</th><th></th><th></th></tr></thead>
     <tbody>

@@ -71,9 +71,14 @@ function mp_remote_page_render_viewer_guidance(): void
       <div class="mp-panel-sub">
         A manually installed RustDesk viewer uses RustDesk’s public network by default. Milepost endpoint
         IDs use the private 8 West ID and relay service, so an unconfigured viewer can incorrectly report
-        a healthy endpoint as “Offline.” Before connecting, have an 8 West administrator apply the protected
-        viewer profile (ID server, relay server, and public key) from approved operator storage. Milepost
-        intentionally does not display or embed that protected key here.
+        a healthy endpoint as “Offline.” A stock viewer will not connect until its server profile is changed.
+        <ol class="small" style="margin:10px 0 0 20px">
+          <li>In RustDesk, open <b>Settings → Network</b> and unlock the network settings.</li>
+          <li>Import the protected 8 West server configuration from approved operator storage, then select <b>Apply</b>.</li>
+          <li>Return here and select <b>Open RustDesk</b>.</li>
+        </ol>
+        Milepost intentionally does not display or embed the protected server profile here. Ask an 8 West
+        administrator for that profile if it is not already installed on this support computer.
       </div>
     </div>
     <?php

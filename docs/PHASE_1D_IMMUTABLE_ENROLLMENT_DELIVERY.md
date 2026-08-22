@@ -47,7 +47,7 @@ generic "decode any token" primitive, so one purpose can never be replayed as th
 | Purpose | `deployment-share` | `immutable-install` |
 | Carries | version, purpose, enrollment-row id | version, purpose, row id, issued-at, expiry, random nonce |
 | Raw key? | **No** | **No** |
-| Lifetime | long-lived; validity is the row's `is_active` + `expires_at`, rechecked every use | short-lived (default 30 min; **hard max 60 min**) |
+| Lifetime | long-lived; validity is the row's `is_active` + `expires_at`, rechecked every use | short-lived (default 4 hours; **hard max 4 hours**) |
 | Where | deployment links / QR codes | the generated bootstrap + `Authorization` headers only |
 | Dies when | row disabled/expired/deleted, or `app_secret` rotates | it expires, or the row is disabled/expired, or `app_secret` rotates |
 
@@ -61,7 +61,8 @@ maximum lifetime. There is no algorithm-negotiation field and no IP/user-agent b
 
 The install ticket is **stateless** — it is not stored server-side, so it cannot be individually
 revoked or one-time-limited. The mitigations are:
-- a **short TTL** (default 30 min, hard-capped at 60), so the replay window is small;
+- a **bounded TTL** (default and hard-capped at 4 hours), long enough to transfer the downloaded installer to a new laptop while keeping the replay window finite;
+- the Windows download path enforces that four-hour transfer window even when a pre-existing server configuration still contains the former 30-minute sample value;
 - **row re-validation on every request** — a disabled or expired deployment kills all its
   outstanding tickets immediately (`is_active`, `expires_at`);
 - **no raw key in the ticket** — a captured ticket only lets the holder fetch the same
