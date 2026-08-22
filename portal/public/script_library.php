@@ -1,16 +1,19 @@
 <?php
 /**
- * Milepost Script Library — admin-only, GET-only review surface.
+ * Milepost Script Library — admin-only review and default-off Community import surface.
  *
  * Community and Mine reads come only from the tenant-bound, whitelisted store adapters. Built-in
  * entries come from the code-defined catalog. This page displays library evidence and frozen bodies;
- * it contains no action that changes library, approval, schedule, automation, job, or agent state.
+ * a literal-true release gate may offer one separately reviewed import. An import creates only a tenant-owned
+ * private copy and does not itself approve, schedule, automate, dispatch, or run it; this GET route never
+ * changes library, approval, schedule, automation, job, or agent state.
  */
 declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/script_community_store.php';
 require_once __DIR__ . '/../lib/script_library_surface.php';
+require_once __DIR__ . '/../lib/script_community_review_token.php';
 
 enforce_https();
 $user = require_admin();
@@ -36,8 +39,10 @@ $result = [
     'error' => 'The script-library request is invalid.',
 ];
 $httpStatus = 400;
+$importEnabled = false;
 
 if (!empty($request['ok'])) {
+    $importEnabled = mp_script_library_import_enabled(cfg('script_community', null));
     if ($view === 'built-in') {
         $catalog = mp_builtin_script_catalog();
         $result = $mode === 'detail'
@@ -77,6 +82,32 @@ if (!empty($request['ok'])) {
         } else {
             $httpStatus = 503;
         }
+    }
+}
+
+$importIntent = null;
+$importIntentUnavailable = false;
+if ($httpStatus === 200 && $importEnabled && $view === 'community' && $mode === 'detail'
+    && is_array($result['publication'] ?? null)) {
+    $publication = $result['publication'];
+    $actorId = mp_community_positive_id($user['id'] ?? null);
+    try {
+        $tenantId = tenant_require();
+        $csrf = csrf_token();
+        $issued = $actorId === null ? mp_community_review_token_refusal()
+            : mp_community_review_token_issue($_SESSION, $tenantId, $actorId, 'import', [
+                'publication_id' => $publication['id'] ?? null,
+                'catalog_revision' => $publication['catalog_revision'] ?? null,
+            ], time());
+        if (!empty($issued['ok']) && is_string($issued['token'] ?? null)
+            && is_string($csrf) && preg_match('/^[0-9a-f]{64}$/D', $csrf) === 1
+            && session_write_close() === true && session_status() !== PHP_SESSION_ACTIVE) {
+            $importIntent = ['csrf' => $csrf, 'review_token' => $issued['token']];
+        } else {
+            $importIntentUnavailable = true;
+        }
+    } catch (Throwable $e) {
+        $importIntentUnavailable = true;
     }
 }
 
@@ -132,8 +163,8 @@ layout_header('Script Library', $user, false, true);
     <?php endforeach; ?>
   </div>
   <p class="muted small" style="margin:10px 0 0">
-    This is a review-only surface. A shared publication cannot run directly. Any later saved copy remains
-    inside the importing tenant's normal review and execution boundaries.
+    A shared publication cannot run directly. Saving makes a private tenant copy; import does not run it or
+    approve it for scheduled or automatic use. Administrators retain the existing confirmed per-device manual run.
   </p>
 </section>
 
@@ -178,6 +209,24 @@ layout_header('Script Library', $user, false, true);
     <h4>Frozen script body</h4>
     <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:520px;border:1px solid var(--border,#ccc);padding:10px;border-radius:6px"><?= e((string)($item['body'] ?? '')) ?></pre>
     <p class="muted small">Declared risk and derived signals are review evidence, not an approval or a safety verdict.</p>
+    <?php if ($view === 'community'): ?>
+      <div class="mp-panel" style="margin-top:14px">
+        <div class="mp-panel-title">Save a private tenant copy</div>
+        <?php if (is_array($importIntent)): ?>
+          <p class="muted small">This copies the exact reviewed revision only. Import does not run the copy or approve it for scheduled or automatic use. Administrators can still run saved scripts manually from a device after confirming that action.</p>
+          <form method="post" action="script_library_import.php" autocomplete="off">
+            <input type="hidden" name="csrf" value="<?= e((string)$importIntent['csrf']) ?>">
+            <input type="hidden" name="action" value="import">
+            <input type="hidden" name="review_token" value="<?= e((string)$importIntent['review_token']) ?>">
+            <button type="submit" class="btn-sm btn-primary">Save reviewed private copy</button>
+          </form>
+        <?php elseif ($importIntentUnavailable): ?>
+          <p class="muted small">Import is temporarily unavailable. Reload and review the current publication before trying again.</p>
+        <?php else: ?>
+          <p class="muted small">Tenant-to-tenant import is currently off on this Milepost server.</p>
+        <?php endif; ?>
+      </div>
+    <?php endif; ?>
   </section>
 <?php else: $items = is_array($result['items'] ?? null) ? $result['items'] : []; ?>
   <section class="card">

@@ -1,5 +1,5 @@
 <?php
-/** GET-only Script Library surface: hermetic, database-free contract tests. */
+/** Script Library pure surface: hermetic, database-free GET and import-POST contract tests. */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -96,7 +96,98 @@ slt('maximum unsigned BIGINT publication identity is preserved as a decimal stri
 slt('a native positive fixture id is normalized to a string without widening the query contract',
     mp_script_library_request(['view' => 'mine', 'before' => 7])['before'] === '7');
 
-/* 3. Whitelisted Built-in list and exact detail projections. */
+/* 3. Exact import POST grammar. */
+$csrf = str_repeat('a', 64);
+$reviewToken = str_repeat('b', 64);
+$importPost = ['csrf' => $csrf, 'action' => 'import', 'review_token' => $reviewToken];
+$importExpected = [
+    'ok' => true,
+    'action' => 'import',
+    'review_token' => $reviewToken,
+];
+slt('import POST accepts the exact three-string contract with a fixed success shape',
+    mp_script_library_import_request($importPost) === $importExpected);
+slt('an exact unencoded raw form body agrees with parsed POST independent of pair order',
+    mp_script_library_import_request(
+        $importPost,
+        'review_token=' . $reviewToken . '&csrf=' . $csrf . '&action=import'
+    ) === $importExpected);
+
+$invalidPosts = [
+    [],
+    ['csrf' => $csrf, 'action' => 'import'],
+    ['csrf' => $csrf, 'review_token' => $reviewToken],
+    ['action' => 'import', 'review_token' => $reviewToken],
+    $importPost + ['publication' => '7'],
+    ['csrf' => [$csrf], 'action' => 'import', 'review_token' => $reviewToken],
+    ['csrf' => $csrf, 'action' => ['import'], 'review_token' => $reviewToken],
+    ['csrf' => $csrf, 'action' => 'import', 'review_token' => [$reviewToken]],
+    ['csrf' => 1, 'action' => 'import', 'review_token' => $reviewToken],
+    ['csrf' => $csrf, 'action' => 'publish', 'review_token' => $reviewToken],
+    ['csrf' => strtoupper($csrf), 'action' => 'import', 'review_token' => $reviewToken],
+    ['csrf' => substr($csrf, 1), 'action' => 'import', 'review_token' => $reviewToken],
+    ['csrf' => $csrf, 'action' => 'import', 'review_token' => strtoupper($reviewToken)],
+    ['csrf' => $csrf, 'action' => 'import', 'review_token' => str_repeat('g', 64)],
+];
+$allPostsRefused = true;
+foreach ($invalidPosts as $post) {
+    if (mp_script_library_import_request($post) !== ['ok' => false, 'reason' => 'invalid_request']) {
+        $allPostsRefused = false;
+        break;
+    }
+}
+slt('missing, unknown, array, non-string, wrong-action, and malformed values fail closed', $allPostsRefused);
+
+$rawPrefix = 'csrf=' . $csrf . '&action=import&review_token=' . $reviewToken;
+$invalidRawBodies = [
+    '',
+    $rawPrefix . '&csrf=' . $csrf,
+    'csrf=' . $csrf . '&csrf=' . $csrf . '&review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&action=import&action=import&review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&action=import&review_token=' . $reviewToken . '&review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&action=%69mport&review_token=' . $reviewToken,
+    '%63srf=' . $csrf . '&action=import&review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&action=im+port&review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&&action=import&review_token=' . $reviewToken,
+    $rawPrefix . '&',
+    'csrf=' . $csrf . '&action&review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&action=import=again&review_token=' . $reviewToken,
+    'csrf=' . $csrf . ';action=import;review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&action=import&unknown=' . $reviewToken,
+    $rawPrefix . "\r\n",
+    'csrf=' . str_repeat('c', 64) . '&action=import&review_token=' . $reviewToken,
+    'csrf=' . $csrf . '&action=import&review_token=' . str_repeat('c', 64),
+];
+$allRawRefused = true;
+foreach ($invalidRawBodies as $rawBody) {
+    if (mp_script_library_import_request($importPost, $rawBody)
+        !== ['ok' => false, 'reason' => 'invalid_request']) {
+        $allRawRefused = false;
+        break;
+    }
+}
+slt('duplicate, encoded, malformed, unknown, and parsed/raw-mismatched form bodies fail closed',
+    $allRawRefused);
+
+$hostilePost = [
+    'csrf' => '<script>csrf_sentinel</script>',
+    'action' => 'import',
+    'review_token' => '<x>bad</x>',
+];
+$hostileRefusal = mp_script_library_import_request($hostilePost);
+slt('import refusal is one fixed whitelist and reflects no caller evidence',
+    $hostileRefusal === ['ok' => false, 'reason' => 'invalid_request']
+    && !str_contains((string)json_encode($hostileRefusal), 'sentinel'));
+slt('the import release gate is literal-true and fails closed for missing or malformed config',
+    mp_script_library_import_enabled(['import_enabled' => true])
+    && !mp_script_library_import_enabled([])
+    && !mp_script_library_import_enabled(null)
+    && !mp_script_library_import_enabled(false)
+    && !mp_script_library_import_enabled(['import_enabled' => false])
+    && !mp_script_library_import_enabled(['import_enabled' => 1])
+    && !mp_script_library_import_enabled(['import_enabled' => 'true']));
+
+/* 4. Whitelisted Built-in list and exact detail projections. */
 $hostileName = '<img src=x onerror=alert(1)>';
 $hostileDescription = 'Use <b>only after review</b> & confirm.';
 $hostileBody = "Stop-Service Spooler\nWrite-Output '<script>not markup here</script>'";
@@ -170,7 +261,7 @@ slt('the complete approved Built-in catalog projects without dropping or exposin
     && count($realCatalog) === 47
     && count(array_filter($realList['items'], static fn (array $item): bool => array_key_exists('body', $item))) === 0);
 
-/* 4. Static and runtime proof that this helper surface has no operational side effects. */
+/* 5. Static and runtime proof that this helper surface has no operational side effects. */
 $source = (string)file_get_contents(dirname(__DIR__) . '/lib/script_library_surface.php');
 $forbiddenCall = false;
 $forbiddenNames = [
@@ -204,6 +295,7 @@ $postBefore = $_POST;
 $serverBefore = $_SERVER;
 $sessionWasActive = session_status();
 mp_script_library_request(['view' => 'community']);
+mp_script_library_import_request($importPost, $rawPrefix);
 mp_script_library_builtin_list($catalog);
 mp_script_library_builtin_detail($catalog, 'fix_restart_spooler');
 slt('helper calls leave request globals and session state untouched',

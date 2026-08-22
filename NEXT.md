@@ -102,8 +102,9 @@ rather than in the slice, on purpose.
   checksum-pinned protected path is also source-built, but the migration is unapplied and has no production
   receipt. The separate `(publisher_tenant_id, id)` Mine publisher-history index and its protected path are
   source-built as the twenty-first selection, but that migration is also unapplied, undeployed, and has no
-  production receipt; its GET-only review hub is source-built, while every sharing mutation remains a
-  separate controller/session slice.
+  production receipt. Its GET-only review hub and the first import-only controller/session slice are now
+  source-built. Import remains behind a separate literal-true, default-off release switch; publish,
+  withdrawal, and confirmed upgrade remain separate slices.
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
   Quick Actions permanently un-toggleable. The cost is real and now documented in the code: at tenant
@@ -187,12 +188,13 @@ precede those two; the Mine publisher-history index is the fourth ordered migrat
 exact community foundation. V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
 
-### Community script library — read-only tenant hub source-built; sharing actions next
+### Community script library — default-off private-copy import source-built; publishing actions next
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
-roughly one Phase 6 slice — because the hard safety work already exists: an imported script is inert
-until an operator approves that exact revision.
+roughly one Phase 6 slice — because the hard safety work already exists: import itself does not execute a
+script, and scheduled or automatic use requires approval of that exact revision. Administrators retain the
+existing confirmed per-device manual run.
 Import **copies**, never links, so a publisher can never edit a script already running in someone
 else's fleet. The 4A.5 risk classifier is recomputed from each frozen publication body for future review;
 it is evidence, not a hidden import approval. NULL/shared rows are copy-on-import and cannot overwrite a
@@ -207,15 +209,17 @@ library reads no request globals, opens no session, accepts no PDO, writes no au
 approval, scheduling, dispatch, or execution surface. These seams have pure plus disposable-MySQL proofs and
 are documented in
 [`docs/SCRIPT_COMMUNITY_FOUNDATION.md`](docs/SCRIPT_COMMUNITY_FOUNDATION.md). A source-built admin-only,
-GET-only Mine / Community / Built-in hub now exposes only the four tenant-bound read APIs plus the pure
-Built-in catalog. Summaries are body-free; frozen detail is escaped and served no-store. No sharing action is
-reachable yet. Neither the foundation nor Mine-index migration has a protected live production receipt, and
-neither migration has been applied or deployed to production. The read hub and review-token handoff are
-source-only; no portal deploy is part of them. A future mutation controller must issue a token only after
-full-body review, accept authority through POST-only CSRF + action + opaque token (plus a bounded withdrawal
-reason when applicable), and never re-accept tenant/actor/ID/fingerprint/revision fields as POST authority. A
-persistent-session concurrency test must still prove the PHP session lock prevents two requests consuming one
-token before any mutation route can ship. The foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
+GET-only Mine / Community / Built-in hub exposes only the four tenant-bound read APIs plus the pure Built-in
+catalog. Summaries are body-free; frozen detail is escaped and served no-store. On a complete visible
+other-tenant detail, the literal-true `script_community.import_enabled` gate may issue one server-bound review
+intent. Its dedicated POST action accepts exactly CSRF + `action=import` + opaque token, durably burns that
+intent before import storage, and may call only the private-copy import. A real two-process file-session test
+proves one same-session token produces one store call and a session-write failure produces none. No
+tenant/actor/publication/revision is re-accepted as browser authority. Publish, withdrawal, and confirmed
+upgrade remain unreachable. Neither the foundation nor Mine-index migration has a protected live production
+receipt, and neither migration has been applied or deployed to production. The hub and import slice are
+source-only, the import gate remains off in the sample, and no portal deploy or gate flip is part of them. The
+foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
 confirmation, and tool-synchronization gates are implemented in source only. The Mine index is the twenty-first
 (21st) fixed protected selection, `script_community_mine_index`; it permits only the exact populated foundation
 with the index absent (I0) to reach the one exact indexed state (I1). Its separate authorization pins
@@ -224,8 +228,10 @@ with the index absent (I0) to reach the one exact indexed state (I1). Its separa
 ordered database-only `migrate` runs (Self-Healing v2, catalog provenance, community foundation, Mine index),
 followed by one final Mine-index tail portal deploy that idempotently re-verifies all receipts and live schema
 before streaming code. Server synchronization, protected apply, receipt verification, tenant-facing deployment,
-and all sharing mutations remain future gates. Every import creates a private, inert tenant-owned copy and never
-grants execution approval. The index payload pins `SET SESSION lock_wait_timeout = 5`, online `ALGORITHM=INPLACE`, and
+publish/withdraw/upgrade, and production sharing remain future gates. Every import creates a private
+tenant-owned copy without running it or approving scheduled/automatic use; the existing confirmed manual
+per-device admin run remains available. The index payload pins `SET SESSION lock_wait_timeout = 5`,
+online `ALGORITHM=INPLACE`, and
 `LOCK=NONE`; metadata-lock acquisition therefore refuses within the short session bound instead of waiting
 indefinitely. A future operator must still inspect metadata-lock blockers, temporary-space and disk headroom,
 and I/O before its separately authorized apply.

@@ -1,6 +1,6 @@
 <?php
 /**
- * Pure presentation contracts for the GET-only admin Script Library hub.
+ * Pure presentation and request contracts for the admin Script Library hub.
  *
  * This module parses only caller-injected query values and projects only caller-injected Built-in
  * catalogue entries. It has no request, session, database, network, logging, or write path. The
@@ -116,6 +116,66 @@ function mp_script_library_request(array $query, ?string $rawQuery = null): arra
         'publication' => $publication,
         'entry' => null,
     ];
+}
+
+/**
+ * Parse the complete import POST contract without reading the request or session.
+ *
+ * The browser may submit only the existing CSRF value, the literal `import` action, and one opaque
+ * review token. When the raw form body is available, every pair must be unencoded and unique so PHP's
+ * normalized POST array cannot hide duplicate, percent-encoded, plus-encoded, or malformed authority.
+ * Refusals are fixed and never reflect a submitted token or CSRF value.
+ *
+ * @param array<string,mixed> $post
+ * @return array{ok:bool,action?:string,review_token?:string,reason?:string}
+ */
+function mp_script_library_import_request(array $post, ?string $rawBody = null): array
+{
+    $refusal = static fn (): array => ['ok' => false, 'reason' => 'invalid_request'];
+    $expectedKeys = ['action', 'csrf', 'review_token'];
+    $actualKeys = array_keys($post);
+    foreach ($actualKeys as $key) {
+        if (!is_string($key)) return $refusal();
+    }
+    sort($actualKeys, SORT_STRING);
+    if ($actualKeys !== $expectedKeys) return $refusal();
+
+    $csrf = $post['csrf'];
+    $action = $post['action'];
+    $reviewToken = $post['review_token'];
+    if (!is_string($csrf) || preg_match('/^[0-9a-f]{64}$/D', $csrf) !== 1
+        || !is_string($action) || $action !== 'import'
+        || !is_string($reviewToken) || preg_match('/^[0-9a-f]{64}$/D', $reviewToken) !== 1) {
+        return $refusal();
+    }
+
+    if ($rawBody !== null) {
+        if ($rawBody === '') return $refusal();
+        $rawValues = [];
+        foreach (explode('&', $rawBody) as $pair) {
+            if (preg_match('/^(csrf|action|review_token)=([0-9a-z]+)$/D', $pair, $match) !== 1
+                || array_key_exists($match[1], $rawValues)) {
+                return $refusal();
+            }
+            $rawValues[$match[1]] = $match[2];
+        }
+        if (count($rawValues) !== 3) return $refusal();
+        foreach (['csrf' => $csrf, 'action' => $action, 'review_token' => $reviewToken] as $key => $value) {
+            if (!array_key_exists($key, $rawValues) || $rawValues[$key] !== $value) return $refusal();
+        }
+    }
+
+    return [
+        'ok' => true,
+        'action' => 'import',
+        'review_token' => $reviewToken,
+    ];
+}
+
+/** Missing, malformed, and merely truthy configuration all keep tenant-to-tenant imports off. */
+function mp_script_library_import_enabled($config): bool
+{
+    return is_array($config) && ($config['import_enabled'] ?? null) === true;
 }
 
 /** Fixed Built-in projection. Returns null for a malformed code-catalogue entry. */
