@@ -142,12 +142,14 @@ An imported script is inert library content:
 ## Community sharing track
 
 These fields still identify imports from the **built-in, code-reviewed catalog**. The separate source-only
-community foundation now defines immutable publication snapshots, source-tenant attribution, withdrawal,
-and the additional provenance required on a future community copy; see
+community foundation defines immutable publication snapshots, source-tenant attribution, withdrawal, and
+the provenance required on a community copy; see
 [`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md). That migration is unapplied. An
-admin-only GET review page is source-built for other-tenant Community reads and owned Mine history, but no
-route can publish, withdraw, import, upgrade, or execute a community script. The later mutation flow must
-copy into a private tenant-owned row; ordinary script/execution queries must never be widened to read another
-tenant's mutable source row. Category columns, moderation, and script parameters remain future work. The AI
-Scripting Assistant continues to save through its existing reviewed path; the built-in catalog remains
-separate human-authored content.
+admin-only GET review page is source-built for other-tenant Community reads and owned Mine history. A
+separate import-only POST action is also source-built behind the literal-true, default-off
+`script_community.import_enabled` gate. It copies one fully reviewed frozen revision into a private,
+tenant-owned row without running it or approving scheduled/automatic use; the existing confirmed manual
+per-device admin run remains available. It never links execution to another tenant's mutable source.
+Publish, withdraw, upgrade, category columns, moderation, and script parameters remain future work. Ordinary
+script/execution queries are not widened to read publication rows. The AI Scripting Assistant continues to
+save through its existing reviewed path; the built-in catalog remains separate human-authored content.

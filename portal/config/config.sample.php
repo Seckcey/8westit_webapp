@@ -438,6 +438,17 @@ return [
         'scheduled_enabled' => false,  // master gate for scheduled-script dispatch (Phase 4A.2)
     ],
 
+    // --- Community Script Library — tenant-to-tenant private-copy import ---
+    // RELEASE SWITCH — DEFAULT OFF AND LITERAL-TRUE ONLY (missing, malformed, 1, and "true" remain off).
+    // While false, the read-only Community / Mine / Built-in library stays available, but no review token
+    // or import form is issued and the POST endpoint refuses before consuming a token or touching storage.
+    // Enabling this permits only a consciously reviewed frozen Community publication to be copied into the
+    // acting tenant as a private script. Import does NOT approve it for scheduled/automatic use, create a
+    // schedule or automation, dispatch it, or run it. Existing confirmed per-device manual run remains available.
+    'script_community' => [
+        'import_enabled' => false,
+    ],
+
     // --- Automation Assistant — AI-Assisted Scripting (Phase 4) ---
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false OR the api_key is empty, the Automation
     // Assistant page shows a plain "not set up" notice and the action endpoint refuses every request —
