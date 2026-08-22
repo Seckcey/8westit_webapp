@@ -883,6 +883,7 @@ function Invoke-MilepostImmutableInstall {
     # even a temp directory; this second check prevents direct/non-elevated PS1 execution from reaching
     # the network or ProgramData.
     Assert-MpAdministrator
+    $Script:LAST_INSTALL_STAGE = 'input_validation'
     $null = Assert-MpHttpsUrl $PortalBaseUrl                 # validate (throws on non-https)
     if (-not (Test-MpTicketShape $Ticket)) { throw 'Install ticket is malformed.' }
 
@@ -1028,6 +1029,7 @@ function Get-MpSafeFailureGuidance {
     param([Parameter(Mandatory)][string]$Stage)
     switch ($Stage) {
         'administrator_check' { return 'Windows administrator approval was not established.' }
+        'input_validation' { return 'The generated Milepost install inputs did not pass validation.' }
         'protected_cache' { return 'Protected installer storage could not be prepared. Existing Milepost data was left untouched.' }
         'security_preflight' { return 'The local security-product check could not be completed.' }
         'manifest_request' { return 'The laptop could not retrieve the Milepost install instructions.' }
@@ -1040,6 +1042,18 @@ function Get-MpSafeFailureGuidance {
     }
 }
 
+function Get-MpPrecacheProcessExitCode {
+    param([Parameter(Mandatory)][string]$Stage)
+    # These wrapper-only codes are used only when no protected result log exists. They let the
+    # unelevated parent identify the otherwise invisible pre-cache stage across the UAC boundary.
+    switch ($Stage) {
+        'administrator_check' { return 211 }
+        'input_validation' { return 212 }
+        'protected_cache' { return 213 }
+        default { return 1 }
+    }
+}
+
 # Run the main flow only when executed directly (dot-sourcing, e.g. by Pester, just defines functions).
 if ($MyInvocation.InvocationName -ne '.') {
     $exitCode = 1
@@ -1047,6 +1061,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         $exitCode = [int](Invoke-MilepostImmutableInstall -PortalBaseUrl $PortalBaseUrl -Ticket $Ticket)
     } catch {
         $exitCode = [int]$Script:LAST_INSTALLER_EXIT_CODE
+        if ([string]::IsNullOrWhiteSpace([string]$Script:LAST_RESULT_LOG)) {
+            $exitCode = [int](Get-MpPrecacheProcessExitCode -Stage $Script:LAST_INSTALL_STAGE)
+        }
         Write-Host ('Milepost: ' + (Get-MpSafeFailureGuidance -Stage $Script:LAST_INSTALL_STAGE)) -ForegroundColor Red
         Write-Host ('Milepost: failure stage=' + $Script:LAST_INSTALL_STAGE + ' exit code=' + $exitCode + '.') -ForegroundColor Red
         if (-not [string]::IsNullOrWhiteSpace([string]$Script:LAST_RESULT_LOG)) {

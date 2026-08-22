@@ -929,6 +929,13 @@ Describe 'Read-only Avast preflight' {
 }
 
 Describe 'Secret-safe durable installer result' {
+    It 'maps every no-log pre-cache stage to a distinct process exit code' {
+        Get-MpPrecacheProcessExitCode -Stage administrator_check | Should -Be 211
+        Get-MpPrecacheProcessExitCode -Stage input_validation | Should -Be 212
+        Get-MpPrecacheProcessExitCode -Stage protected_cache | Should -Be 213
+        Get-MpPrecacheProcessExitCode -Stage unknown | Should -Be 1
+    }
+
     It 'writes only allow-listed stage, status, UTC time, and numeric exit code' {
         $script:resultText = ''
         Mock Assert-MpRegularPath { }
