@@ -1,5 +1,10 @@
 # Script Community and Self-Healing v2 — Resume Handoff
 
+> **Superseded operationally on 2026-08-22:** the dark restart point below was completed. Both active tenants
+> now have all 47 Built-in scripts and six approved/enabled v2 rules; Community publish/import/upgrade gates
+> are live. See the
+> [`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+
 **Checkpoint date:** 2026-08-21
 
 **Merged feature baseline:** `2470415280e8eda2638d62c5a9ad17ca2d7fe36a`
@@ -10,8 +15,8 @@
 **Database foundation:** applied in four protected, database-only production runs; exact evidence is in
 [`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
 
-**Operational state:** database foundation live and empty; dark feature application deployed at
-`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; activation not started
+**Operational state at this historical checkpoint:** database foundation live and empty; dark feature
+application deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`; activation had not started
 
 This is the canonical restart point for the larger approved script library, tenant-to-tenant script
 sharing, and the remaining Self-Healing v2 rollout. It records what reached GitHub, what is deliberately

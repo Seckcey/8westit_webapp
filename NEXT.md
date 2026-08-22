@@ -98,12 +98,14 @@ rather than in the slice, on purpose.
   the catalog-provenance migration ran database-only as `32554130808` after a verified backup and exact
   Self-Healing prerequisite check. The community foundation and separate `(publisher_tenant_id, id)` Mine
   publisher-history index followed as `32554169787` and `32554210713`. Both finished exact and empty with
-  live receipts. The application is dark-deployed at
+  live receipts. The application was initially dark-deployed at
   `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run `32556446765`, with zero-delta
   post-audit `32556536097`: its GET-only review hub, import controller,
-  version-bound human risk declarations, exact-source publish review, default-off publish, always-available
-  owner withdrawal, and confirmed upgrade are present, but no sharing or upgrade behavior was activated.
-  Publish/import/upgrade remain behind separate literal-true, default-off switches. The exact restart record is
+  version-bound human risk declarations, exact-source publish review, always-available owner withdrawal, and
+  confirmed upgrade were present behind separate literal-true switches. Those publish/import/upgrade switches
+  were activated on 2026-08-22; see the
+  [`production activation record`](docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+  The earlier exact restart record remains
   [`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
 - **Shared-catalogue writes** (`tool_set_enabled`). Both production `tool_actions` rows are
   NULL-tenant built-ins, so the catalogue predicate is *required* — a strict one would make Governed
@@ -174,14 +176,15 @@ fallback removed). Deploy record lives in the roadmap.
 > svc_auth strictness change alone. Verify with `git log -- portal/lib/lan.php` before believing
 > any "deferred LAN fix" claim.
 
-### Self-Healing v2 controlled deployment
+### Self-Healing v2 — live for both active tenants
 
-Slice 1 and the protected two-table migration path are implemented in code. The database foundation and dark
-portal are live. The passive verifier and event runner now execute every minute, and the bounded
-`8WV-FRANKIE` Spooler success canary passed with one `healed / alert_resolved` outcome and zero foreign-device
-or foreign-tenant runs. The temporary automation and policy assignment are back Off. Exact evidence and
-rollback checksums are in
-[`docs/deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md`](docs/deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md).
+The database foundation, portal, passive verifier, and event runner are live. After the bounded
+`8WV-FRANKIE` success canary, Frankie authorized direct pre-launch production activation on 2026-08-22.
+Both active tenants now have the complete 47-script Built-in catalog, a global production-signal policy,
+and six exact approved/enabled v2 rules covering five guarded repairs. The house tenant uses automations
+3–8 and the Lifestyle tenant uses 9–14; the latter is inert until it enrolls an eligible Windows endpoint.
+Exact activation and rollback evidence is in
+[`docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md`](docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
 The first-release
 guard now makes the migration mandatory before any portal bytes containing the v2 runtime can stream, while
 the migration itself creates no policies, outcomes, jobs, approvals, or activation. The built-in catalog
@@ -189,10 +192,10 @@ provenance migration, community foundation, and Mine publisher-history index wer
 required order through runs `32554130808`, `32554169787`, and `32554210713`. All four live receipts exist.
 V2 accepts only a current built-in catalog revision copied into a script owned by the
 automation's tenant—legacy, NULL/shared, and community scripts do not become eligible by matching a name or body.
-Next: design a non-destructive failure/duplicate/circuit/kill-switch drill, then soak and seek explicit
-named-client expansion approval. Do not treat the one-device success canary as fleet approval.
+Next: use the product naturally, inspect real outcome evidence, and adjust the library or safety profiles from
+observed behavior. No manufactured failure drill is required for this pre-launch activation.
 
-### Community script library — database and dark application live; activation not started
+### Community script library — live; first real publication pending
 Atera-style sharing is now an active product track: a tenant's script stays private unless explicitly
 published, and an approved immutable publication will be visible to other tenants to import. It is designed in
 [`docs/PHASE_7_T0_TENANCY_DECISIONS.md`](docs/PHASE_7_T0_TENANCY_DECISIONS.md) §4. Moderate size —
@@ -242,9 +245,12 @@ frozen publication, shows both bodies and risk/provenance differences, requires 
 confirmation, and increments the local version so prior approval becomes stale. The canonical restart
 instructions and merge evidence are in
 [`docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md`](docs/SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md).
-The foundation and Mine-index migrations now have protected live production receipts. The hub and all four
-actions are dark-deployed, the production community gates remain off, and neither the four database-only runs
-nor the later protected portal deploy flipped a gate. The foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
+The foundation and Mine-index migrations have protected live production receipts. On 2026-08-22 Frankie
+authorized activation and the publish/import/upgrade gates were changed to literal `true`; owner withdrawal
+remains available. Both active tenants received all 47 Built-in catalog entries from the common code-defined
+source. The Community shelf currently has zero publications and zero imported Community copies because no
+synthetic publication was created merely as deployment evidence. The platform is ready for the first real
+approved tenant publication and another tenant's reviewed private-copy import. The foundation's fixed checksum-pinned path, exact S1/S2 empty-prefix recovery,
 confirmation, and tool-synchronization gates are production-proven. The Mine index is the twenty-first
 (21st) fixed protected selection, `script_community_mine_index`; it permits only the exact populated foundation
 with the index absent (I0) to reach the one exact indexed state (I1). Its separate authorization pins
@@ -261,9 +267,10 @@ the one deployed overlap adds the v2 job safety contract. Protected audit `32555
 `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`: 39 changed deployable files, zero deletions, a 220-file live
 baseline, the Mine-index migration planned with no database connection, and `config.php` untouched. A second
 pre-deploy audit `32556411324`, protected deploy `32556446765`, and zero-delta post-audit `32556536097` then
-advanced and accepted production at that exact SHA with the dark application source live and every new gate
-off. Publish/import/upgrade gate decisions, a named Self-Healing v2 canary, and production sharing remain future
-gates. Owner withdrawal
+advanced and accepted production at that exact SHA with the application source live. The later server-side
+activation is recorded in
+[`docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md`](docs/deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+Owner withdrawal
   must remain available after any tenant-facing deployment. Every import creates a private
 tenant-owned copy without running it or approving scheduled/automatic use; the existing confirmed manual
 per-device admin run remains available. The index payload pins `SET SESSION lock_wait_timeout = 5`,
