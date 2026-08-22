@@ -65,6 +65,18 @@ for the live deployable baseline. The apparent hotfix-rollback blocker was there
 the divergent live branch. That database-only checkpoint did not authorize portal deployment; the later
 `17b8fad…` release was separately authorized and is recorded below.
 
+PR #387 subsequently merged a bounded Windows installer-ticket expiry and RustDesk viewer-guidance fix. Main
+push CI [`32556047632`](https://github.com/Seckcey/8westit_webapp/actions/runs/32556047632) passed. Because that
+changed the release package after the first audit, protected read-only audit
+[`32556337500`](https://github.com/Seckcey/8westit_webapp/actions/runs/32556337500) pinned exact target
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e` and repeated the proof. It built 39 changed deployable files, zero
+deletions, and a 220-file baseline; release archive SHA-256
+`87d59ac9c86cf2c8cd75c1dda5b26762444636fe048c3e4fe68e926261ca3c81`; migration archive SHA-256
+`df57099709b45e3979d8744d912ef8e08ee625e918cdfa541e0dd345b0e31709`. The Mine-index migration remained
+plan-only with no database connection or changes, `config.php` remained untouched, the receiver state still
+matched `641dd6b04da9f1f2d143ea844b1c0cdb9512d439`, and the audit returned `AUDIT OK`. This was the final refreshed
+candidate proof before the separately authorized `17b8fad…` application release recorded below.
+
 ## Production migration-tool synchronization
 
 The ten required server-side migration files were exported from the exact merge target into one archive and

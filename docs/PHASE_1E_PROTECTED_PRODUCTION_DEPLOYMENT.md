@@ -170,7 +170,11 @@ below are retained as historical evidence:
 > 24 hotfix-touched paths are byte-identical; ten of the 11 differences are non-deployed tests, and the only
 > deployed overlap adds the v2 job-claim/result safety contract. Protected read-only audit `32555370118`
 > built 34 changes / 0 deletions and returned `AUDIT OK` against the exact live baseline. No hotfix-branch merge
-> is required. The marker was
+> is required. PR #387 later added a reviewed installer-ticket expiry fix to `main`; its push CI
+> `32556047632` passed. Refreshed protected read-only audit `32556337500` pinned exact source target
+> `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`, built 39 changes / 0 deletions against the 220-file baseline,
+> planned the Mine-index migration without a database connection, proved `config.php` untouched, re-read the
+> accepted live state, and returned `AUDIT OK`. The marker was
 > re-read before every Self-Healing/script-library database-only migration and after the fourth run; it did
 > not change. The audited source target was `9baf068a4fefa6368447d2b7223d71bc066cad8a`; at that historical
 > checkpoint portal bytes were still pending separate authorization. The current `17b8fad…` release above

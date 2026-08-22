@@ -245,13 +245,20 @@ confirmation, and tool-synchronization gates are production-proven. The Mine ind
 with the index absent (I0) to reach the one exact indexed state (I1). Its separate authorization pins
 `APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION` and
 `SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`. The four ordered database-only
-`migrate` runs are complete. The next release must select the Mine-index tail so it idempotently re-verifies all
-receipts and live schema before streaming code. The divergent live installer/RustDesk line at
+`migrate` runs are complete. The protected `17b8fad…` application release selected the Mine-index tail and
+idempotently re-verified all receipts and live schema before streaming code. The historical divergent
+installer/RustDesk line at
 `641dd6b04da9f1f2d143ea844b1c0cdb9512d439` is reconciled by evidence without merging it: all eight changes have
 reviewed mainline counterparts, 13 runtime paths are byte-identical, ten remaining differences are tests, and
-the one deployed overlap adds the v2 job safety contract. Protected audit `32555370118` proved the exact live
-baseline and a 34-file/zero-deletion payload. Tenant-facing deployment, publish/import/upgrade gate decisions,
-and production sharing remain future gates. Owner withdrawal
+the one deployed overlap adds the v2 job safety contract. Protected audit `32555370118` proved the original
+34-file/zero-deletion payload. After the bounded installer-ticket fix in PR #387 joined `main`, push CI
+`32556047632` passed and refreshed protected audit `32556337500` pinned target
+`17b8fadf7eb1f468b7e9760aa32a488c36686b3e`: 39 changed deployable files, zero deletions, a 220-file live
+baseline, the Mine-index migration planned with no database connection, and `config.php` untouched. A second
+pre-deploy audit `32556411324`, protected deploy `32556446765`, and zero-delta post-audit `32556536097` then
+advanced and accepted production at that exact SHA with the dark application source live and every new gate
+off. Publish/import/upgrade gate decisions, a named Self-Healing v2 canary, and production sharing remain future
+gates. Owner withdrawal
   must remain available after any tenant-facing deployment. Every import creates a private
 tenant-owned copy without running it or approving scheduled/automatic use; the existing confirmed manual
 per-device admin run remains available. The index payload pins `SET SESSION lock_wait_timeout = 5`,

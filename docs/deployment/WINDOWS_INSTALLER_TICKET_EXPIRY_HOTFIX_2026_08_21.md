@@ -56,9 +56,12 @@ The protected release sequence was:
 
 1. An initial read-only dispatch, run `32556332699`, correctly refused before production access because the
    target introduced a previously database-staged migration chain and the tail selection was omitted.
-2. The corrected read-only audit, [run 32556411324](https://github.com/Seckcey/8westit_webapp/actions/runs/32556411324),
-   selected the already-applied Mine-index tail, verified the exact server tools, planned the migration without
-   a database write, and proved the live `641dd6b…` baseline.
+2. Refreshed read-only audit
+   [run 32556337500](https://github.com/Seckcey/8westit_webapp/actions/runs/32556337500) pinned the 39-file,
+   zero-deletion release package. Final pre-deploy audit
+   [run 32556411324](https://github.com/Seckcey/8westit_webapp/actions/runs/32556411324) repeated the protected
+   proof after exact server-tool verification. Both selected the already-applied Mine-index tail, planned it
+   without a database write, and proved the live `641dd6b…` baseline.
 3. Protected deploy [run 32556446765](https://github.com/Seckcey/8westit_webapp/actions/runs/32556446765)
    idempotently re-verified the receipted migration tail and advanced the portal to `17b8fad…`.
 4. Zero-delta post-deploy audit
