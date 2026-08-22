@@ -14,7 +14,7 @@ or a production secret.
 ## Passive runtime installation
 
 The EC2 cron inventory was checked before mutation. `/etc/cron.d/milepost` was root-owned, mode `0644`,
-and initially hashed to `03b2f77ef62e6a6f23569b557e704d4dc7a49d5133c18f07123559533ecc1f85`.
+and its initial file digest was `03b2f77ef62e6a6f23569b557e704d4dc7a49d5133c18f07123559533ecc1f85`.
 
 - Added `cron/automation_verify.php` every minute with the existing PHP path, service account, and quiet
   redirection. Rollback copy:
