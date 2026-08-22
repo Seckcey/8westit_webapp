@@ -316,6 +316,7 @@ test('Mine uses the exact tenant-leading unsigned keyset queries matched by the 
     /idx_scriptcommunitypub_publisher_id/,
     /\[1, 'publisher_tenant_id'\], \[2, 'id'\]/,
     /AUTO_INCREMENT/,
+    /INFORMATION_SCHEMA\.TABLES\.AUTO_INCREMENT truncates values above INT64_MAX/,
     /9223372036854775808/,
     /SELECT @@SESSION\.lock_wait_timeout/,
     /\$timeoutDriverCode === 1205/,
@@ -323,6 +324,13 @@ test('Mine uses the exact tenant-leading unsigned keyset queries matched by the 
     /FORCE INDEX \(idx_scriptcommunitypub_publisher_id\)/,
     /stripos\(\$extra, 'filesort'\) === false/,
   ]) assert.match(dbProof, proof, `the real-MySQL proof must retain ${proof}`);
+  assert.ok(
+    dbProof.includes("'SHOW CREATE TABLE `' . $schema . '`.`script_community_publications`'"),
+    'the unsigned counter proof must read SHOW CREATE TABLE from the isolated test schema',
+  );
+  assert.doesNotMatch(dbProof,
+    /SELECT CAST\(AUTO_INCREMENT AS CHAR\)[\s\S]*information_schema\.TABLES/,
+    'the unsigned counter proof must not use MySQL 8.0\'s signed-width INFORMATION_SCHEMA view');
 });
 
 test('ordinary execution surfaces never read shared publication rows', () => {

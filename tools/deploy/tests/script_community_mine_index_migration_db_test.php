@@ -143,14 +143,21 @@ function scmi_withdrawal_bytes(PDO $pdo): array
 
 function scmi_auto_increment(PDO $pdo, string $schema): ?string
 {
-    $statement = $pdo->prepare(
-        'SELECT CAST(AUTO_INCREMENT AS CHAR)
-           FROM information_schema.TABLES
-          WHERE TABLE_SCHEMA=? AND TABLE_NAME=\'script_community_publications\''
-    );
-    $statement->execute([$schema]);
-    $value = $statement->fetchColumn();
-    return $value === false || $value === null ? null : (string)$value;
+    // MySQL 8.0 INFORMATION_SCHEMA.TABLES.AUTO_INCREMENT truncates values above INT64_MAX after cached
+    // table statistics are refreshed (for example by this ADD INDEX). SHOW CREATE TABLE retains the exact
+    // BIGINT UNSIGNED table option, so use it for the full-width before/after preservation proof.
+    if (preg_match('/^[A-Za-z0-9_]+$/D', $schema) !== 1) return null;
+    $row = $pdo->query(
+        'SHOW CREATE TABLE `' . $schema . '`.`script_community_publications`'
+    )->fetch(PDO::FETCH_NUM);
+    if (!is_array($row) || !isset($row[1]) || !is_string($row[1])) return null;
+    return preg_match(
+        '/(?:^|[[:space:]])AUTO_INCREMENT=([1-9][0-9]*)(?=[[:space:]]|$)/D',
+        $row[1],
+        $match
+    ) === 1
+        ? $match[1]
+        : null;
 }
 
 /** @return list<string> */
@@ -388,7 +395,11 @@ try {
         $afterPublications === $beforePublications
             && $afterWithdrawals === $beforeWithdrawals
             && $afterAutoIncrement === $beforeAutoIncrement
-            && $afterAutoIncrement === '9223372036854775809'
+            && $afterAutoIncrement === '9223372036854775809',
+        'publications=' . ($afterPublications === $beforePublications ? 'same' : 'changed')
+            . ' withdrawals=' . ($afterWithdrawals === $beforeWithdrawals ? 'same' : 'changed')
+            . ' auto_before=' . ($beforeAutoIncrement ?? 'missing')
+            . ' auto_after=' . ($afterAutoIncrement ?? 'missing')
     );
 
     $expectedIndexRows = [];
