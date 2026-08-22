@@ -36,6 +36,21 @@ function community_runtime_check(string $name, bool $ok, string $detail = ''): v
     else { $fails++; echo "FAIL $name" . ($detail === '' ? '' : ': ' . $detail) . "\n"; }
 }
 
+/** Keep CI failure evidence bounded and exclude synthetic script bodies from the log. */
+function community_runtime_result_detail(array $result, array $evidence = []): string
+{
+    foreach (['local', 'target'] as $section) {
+        if (isset($result[$section]) && is_array($result[$section])) {
+            unset($result[$section]['body']);
+        }
+    }
+    $encoded = json_encode(
+        ['result' => $result, 'evidence' => $evidence],
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+    );
+    return is_string($encoded) ? $encoded : 'diagnostic_unavailable';
+}
+
 /** current_user() seam used by browse/detail; the adapter still rechecks this identity on its PDO. */
 function current_user(): ?array
 {
@@ -602,7 +617,14 @@ try {
         && (string)$reviewLocal['fingerprint'] === automation_approval_script_fingerprint($importedRow)
         && (string)$reviewTarget['catalog_revision'] === $revision2
         && !array_key_exists('published_by', $reviewTarget)
-        && !array_key_exists('source_script_id', $reviewTarget));
+        && !array_key_exists('source_script_id', $reviewTarget),
+        community_runtime_result_detail($upgradeReview, [
+            'script_id' => $scriptId,
+            'publication_1' => $publication1,
+            'publication_2' => $publication2,
+            'expected_local_fingerprint' => automation_approval_script_fingerprint($importedRow),
+            'revision_2' => $revision2,
+        ]));
     $alreadyCurrentReview = community_runtime_scope(2, 21, static function () use ($pdo, $publication1): array {
         return mp_community_upgrade_review($pdo, $publication1);
     });
@@ -693,7 +715,10 @@ try {
     });
     community_runtime_check('upgrade requires explicit confirmation and writes nothing before it',
         empty($unconfirmed['ok']) && ($unconfirmed['reason'] ?? '') === 'confirmation_required'
-        && (int)$pdo->query("SELECT version FROM scripts WHERE id=$scriptId")->fetchColumn() === 1);
+        && (int)$pdo->query("SELECT version FROM scripts WHERE id=$scriptId")->fetchColumn() === 1,
+        community_runtime_result_detail($unconfirmed, [
+            'stored_version' => (int)$pdo->query("SELECT version FROM scripts WHERE id=$scriptId")->fetchColumn(),
+        ]));
     $pdo->exec("INSERT INTO scripts
         (id,tenant_id,name,description,language,platform,risk_level,generated_by_ai,
          ai_review_status,review_required,body,version,created_by)
@@ -709,7 +734,11 @@ try {
     community_runtime_check('upgrade locks the tenant name range and refuses another script owner',
         empty($nameConflict['ok']) && ($nameConflict['reason'] ?? '') === 'name_conflict'
         && (int)$pdo->query("SELECT version FROM scripts WHERE id=$scriptId")->fetchColumn() === 1
-        && community_runtime_audits($pdo, 'community_script_upgrade') === []);
+        && community_runtime_audits($pdo, 'community_script_upgrade') === [],
+        community_runtime_result_detail($nameConflict, [
+            'stored_version' => (int)$pdo->query("SELECT version FROM scripts WHERE id=$scriptId")->fetchColumn(),
+            'audit_count' => count(community_runtime_audits($pdo, 'community_script_upgrade')),
+        ]));
     $pdo->exec('DELETE FROM scripts WHERE tenant_id=2 AND id=2002');
     $upgraded = community_runtime_scope(2, 21, static function () use (
         $other, $scriptId, $publication2, $localFingerprint, $revision2
@@ -735,10 +764,23 @@ try {
         && (int)$upgradeAudits[0]['user_id'] === 21
         && $upgradeAudits[0]['agent_id'] === null
         && $upgradeAudits[0]['action'] === 'community_script_upgrade'
-        && (int)$pdo->query("SELECT COUNT(*) FROM script_schedules WHERE script_id=$scriptId")->fetchColumn() === 1);
+        && (int)$pdo->query("SELECT COUNT(*) FROM script_schedules WHERE script_id=$scriptId")->fetchColumn() === 1,
+        community_runtime_result_detail($upgraded, [
+            'stored_version' => (int)($localAfter['version'] ?? 0),
+            'stored_run_count' => (int)($localAfter['run_count'] ?? 0),
+            'stored_publication' => (string)($localAfter['community_publication_id'] ?? ''),
+            'snapshot_matches' => is_array($publicationSnapshot2)
+                && mp_community_imported_row_matches_snapshot($publicationSnapshot2, $localAfter, 2),
+            'audit_count' => count($upgradeAudits),
+            'schedule_count' => (int)$pdo->query("SELECT COUNT(*) FROM script_schedules WHERE script_id=$scriptId")->fetchColumn(),
+        ]));
     community_runtime_check('upgrade makes the prior approval stale without deleting history',
         count($localDecisions) === 1
-        && automation_approval_script_state($localAfter, $localDecisions) === MP_APPROVAL_STALE);
+        && automation_approval_script_state($localAfter, $localDecisions) === MP_APPROVAL_STALE,
+        community_runtime_result_detail([], [
+            'decision_count' => count($localDecisions),
+            'approval_state' => automation_approval_script_state($localAfter, $localDecisions),
+        ]));
     $staleUpgrade = community_runtime_scope(2, 21, static function () use (
         $pdo, $scriptId, $publication2, $localFingerprint, $revision2
     ): array {
@@ -747,7 +789,8 @@ try {
         );
     });
     community_runtime_check('stale local fingerprint cannot replay a completed upgrade',
-        empty($staleUpgrade['ok']) && ($staleUpgrade['reason'] ?? '') === 'stale_local');
+        empty($staleUpgrade['ok']) && ($staleUpgrade['reason'] ?? '') === 'stale_local',
+        community_runtime_result_detail($staleUpgrade));
 
     $withdrawn = community_runtime_scope(1, 11, static function () use ($pdo, $publication2, $revision2): array {
         return mp_community_withdraw($pdo, $publication2, 11, $revision2, 'Superseded by publisher');
@@ -795,7 +838,14 @@ try {
         && ($withdrawnUpgrade['reason'] ?? '') === 'not_visible'
         && ($missingLocalWithdrawnUpgrade['reason'] ?? '') === 'not_visible'
         && count(community_runtime_audits($pdo, 'community_script_import')) === 1
-        && count(community_runtime_audits($pdo, 'community_script_upgrade')) === 1);
+        && count(community_runtime_audits($pdo, 'community_script_upgrade')) === 1,
+        community_runtime_result_detail([], [
+            'withdrawn_import_reason' => (string)($withdrawnImport['reason'] ?? ''),
+            'withdrawn_upgrade_reason' => (string)($withdrawnUpgrade['reason'] ?? ''),
+            'missing_local_withdrawn_reason' => (string)($missingLocalWithdrawnUpgrade['reason'] ?? ''),
+            'import_audit_count' => count(community_runtime_audits($pdo, 'community_script_import')),
+            'upgrade_audit_count' => count(community_runtime_audits($pdo, 'community_script_upgrade')),
+        ]));
 
     $suspendedImport = community_runtime_scope(3, 31, static function () use ($pdo, $publication1, $revision1): array {
         return mp_community_import($pdo, $publication1, 31, $revision1);
