@@ -218,10 +218,11 @@ function mp_job_requirements(): array
         'cmd'               => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
         'restart'           => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
         'message'           => ['platforms' => ['windows'], 'capability' => 'powershell_jobs'],
-        // 1.21.2 is the first agent whose repair can prove the complete Windows private-relay
-        // readiness contract. This belongs to the shared job contract so mint, poll claim,
+        // 1.21.3 is the first agent whose repair preserves unrelated RustDesk configuration while
+        // proving the complete Windows private-relay v3 readiness contract. This belongs to the
+        // shared job contract so mint, poll claim,
         // real-time delivery, requeue, and presentation all fail closed from the same rule.
-        'rustdesk_refresh'  => ['platforms' => ['windows'], 'capability' => 'rustdesk_remote_in', 'min_agent_version' => '1.21.2'],
+        'rustdesk_refresh'  => ['platforms' => ['windows'], 'capability' => 'rustdesk_remote_in', 'min_agent_version' => '1.21.3'],
         'patch_scan'        => ['platforms' => ['windows'], 'capability' => 'patch_scan'],
         'patch_install'     => ['platforms' => ['windows'], 'capability' => 'action_patch_install'],
         'patch_rollback'    => ['platforms' => ['windows'], 'capability' => 'action_patch_install'],

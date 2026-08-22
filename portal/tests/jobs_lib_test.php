@@ -87,7 +87,7 @@ final class CapturePdo extends PDO
     public bool $agentFound = true;
     public string $agentOsName = 'Microsoft Windows 11 Pro';
     public string $agentCapabilities = '["powershell_jobs","action_patch_install"]';
-    public string $agentVersion = '1.21.2';
+    public string $agentVersion = '1.21.3';
     public int|false $activeRepairJobId = false;
     public bool $failInsert = false;
     public bool $failCommit = false;
@@ -283,7 +283,7 @@ t('J2: missing-capability refusal happens before INSERT', first_record($pdo, 'IN
 /* J3. RustDesk repair rechecks the locked version and serializes active-job deduplication. */
 $pdo = new CapturePdo();
 $pdo->agentCapabilities = '["rustdesk_remote_in"]';
-$pdo->agentVersion = '1.21.1';
+$pdo->agentVersion = '1.21.2';
 t('J3: a post-render downgrade is refused from the locked current version',
     rustdesk_repair_refused(fn() => mp_job_insert($pdo, 12, 5, 'rustdesk_refresh', '')));
 t('J3: downgrade refusal runs only tenant + current-agent locks and never reaches job lookup or INSERT',
@@ -292,7 +292,7 @@ t('J3: downgrade refusal runs only tenant + current-agent locks and never reache
 
 $pdo = new CapturePdo();
 $pdo->agentCapabilities = '[]';
-$pdo->agentVersion = '1.21.2';
+$pdo->agentVersion = '1.21.3';
 t('J3: a post-render capability loss is a typed repair refusal, not an uncaught generic failure',
     rustdesk_repair_refused(fn() => mp_job_insert($pdo, 12, 5, 'rustdesk_refresh', '')));
 t('J3: missing-capability repair refusal also stops before job lookup or INSERT',

@@ -7,7 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/capabilities.php';
 
 /** Minimum Milepost agent version for the original controlled RustDesk update surface.
- *  Verified readiness repair has a stricter 1.21.2 floor below because it must prove
+ *  Verified readiness repair has a stricter 1.21.3 floor below because it must prove
  *  relay, service, credential, and current ID together. */
 function rustdesk_agent_min_version(): string
 {
@@ -34,7 +34,7 @@ function rustdesk_readiness_repair_min_version(): string
     return (string)(mp_job_requirements()['rustdesk_refresh']['min_agent_version'] ?? '');
 }
 
-/** The destructive repair action must be able to satisfy the portal's current v2 contract. */
+/** The destructive repair action must be able to satisfy the portal's current v3 contract. */
 function rustdesk_readiness_repair_supported(?string $version): bool
 {
     $v = trim((string)$version);

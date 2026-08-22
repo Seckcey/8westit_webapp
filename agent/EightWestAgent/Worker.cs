@@ -31,7 +31,7 @@ namespace EightWest.Agent
     /// </summary>
     public class Worker
     {
-        public const string RustDeskReadinessContract = "windows_private_relay_v2";
+        public const string RustDeskReadinessContract = "windows_private_relay_v3";
 
         // Reported to the portal (enroll/heartbeat) and used by the Updater/SelfHeal as the
         // RUNNING process version. Derived from the executing assembly (set by the csproj
@@ -50,7 +50,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.21.2";
+            return "1.21.3";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -1078,11 +1078,11 @@ namespace EightWest.Agent
             bool configuredThisProcess;
             lock (_rustManagerGate) configuredThisProcess = _rustConfigured;
 
-            // The fixed v2 contract describes proof produced by this runtime, not merely the
+            // The fixed v3 contract describes proof produced by this runtime, not merely the
             // presence of an old persisted "ok" token. In particular, 1.21.1 status did not
             // prove authoritative relay read-back, current ID, or endpoint reachability. On
             // every process start (and during update/manager rotation), fail closed until the
-            // optional background verifier has completed all v2 gates in this process.
+            // optional background verifier has completed all v3 gates in this process.
             if (stored == AgentState.RustDeskProvisionOkStatus
                 && (!configuredThisProcess || updateBusy))
                 return AgentState.RustDeskProvisionDegradedStatus;

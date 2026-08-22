@@ -64,9 +64,17 @@ test('Windows readiness requires same-heartbeat ID presence, freshness, running 
   assert.match(READINESS, /\(\$status\['id_present'\] \?\? null\) !== true[\s\S]*hash_equals\(\$expectedBinding, \$reportedBinding\)/,
     'id_present=false must close stale stored-ID launch even if a matching hash is present');
   assert.match(READINESS, /\(\$status\['service'\] \?\? null\) !== 'running'/);
-  assert.match(READINESS, /MP_REMOTE_WINDOWS_READINESS_CONTRACT = 'windows_private_relay_v2'[\s\S]*\$status\['readiness_contract'\]/,
+  assert.match(READINESS, /MP_REMOTE_WINDOWS_READINESS_CONTRACT = 'windows_private_relay_v3'[\s\S]*\$status\['readiness_contract'\]/,
     'legacy provisioning ok must not impersonate the new relay/service/credential/ID proof contract');
+  assert.match(READINESS, /function mp_remote_windows_version_supported[\s\S]*mp_job_requirements\(\)\['rustdesk_refresh'\][\s\S]*min_agent_version/,
+    'Windows readiness derives the fixed-agent floor from the shared repair-job contract');
+  assert.match(READINESS, /!mp_remote_windows_version_supported\(\$agent\)[\s\S]*windows_agent_version_unsupported/,
+    'a v3-shaped status from an older Windows agent remains blocked');
   assert.match(READINESS, /\$provision !== 'ok'/);
+  assert.match(READINESS, /function mp_remote_windows_session_deferred_outcome[\s\S]*active_session_deferred_before_stopped_mutation/,
+    'only fixed session-deferred outcome tokens can influence Windows readiness copy');
+  assert.match(READINESS, /remote_session_may_be_active'[\s\S]*Connection Manager[\s\S]*retry Repair/,
+    'the block tells an administrator how to release the conservative liveness gate');
   assert.match(READINESS, /\(\$now - \$received\) > mp_remote_heartbeat_ttl\(\$agent\)/,
     'a formerly healthy status must expire inside the endpoint heartbeat window');
 });

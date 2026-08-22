@@ -102,7 +102,6 @@ namespace EightWest.Agent
         public bool RelayKeyMatches { get; set; }
         public bool ServiceRunning { get; set; }
         public bool ActiveSessionDeferred { get; set; }
-        public bool DeferredWriteRollbackSucceeded { get; set; }
         public int AuxiliaryWriteFailures { get; set; }
         public string OutcomeCode { get; set; } = "not_attempted";
         public bool Success { get; set; }
@@ -120,7 +119,6 @@ namespace EightWest.Agent
                 + " key_match=" + (RelayKeyMatches ? "true" : "false")
                 + " service_running=" + (ServiceRunning ? "true" : "false")
                 + " active_session_deferred=" + (ActiveSessionDeferred ? "true" : "false")
-                + " deferred_write_rollback=" + (DeferredWriteRollbackSucceeded ? "ok" : "not_verified")
                 + " auxiliary_write_failures=" + AuxiliaryWriteFailures;
         }
     }
@@ -214,6 +212,25 @@ namespace EightWest.Agent
     /// </summary>
     public class RustDeskManager
     {
+        private sealed class StoppedRelayMutationResult
+        {
+            public bool SessionDeferred { get; set; }
+            public bool StopSucceeded { get; set; }
+            public bool MutationSucceeded { get; set; }
+            public bool StartSucceeded { get; set; }
+            public bool InitialStartFailed { get; set; }
+            public bool MutationRollbackAttempted { get; set; }
+            public bool MutationRollbackSucceeded { get; set; }
+            public string SafeReason { get; set; } = "";
+        }
+
+        private sealed class StoppedRelayConfigMutationState
+        {
+            public bool SnapshotCaptured { get; set; }
+            public bool PriorRead { get; set; }
+            public string PriorContent { get; set; } = "";
+        }
+
         // Pinned, verified Windows x64 build. Override via config to bump versions.
         public const string DefaultInstallerUrl =
             "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe";
@@ -222,7 +239,7 @@ namespace EightWest.Agent
             "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2";
         public const int MaxInstallerDownloadRedirects = 5;
         // RustDesk's private-server config uses the standard hbbs rendezvous/ID port and
-        // hbbr relay port. Both TCP listeners must be reachable before the v2 readiness
+        // hbbr relay port. Both TCP listeners must be reachable before the v3 readiness
         // contract can be reported; a persisted ID alone is not evidence of connectivity.
         public const int RendezvousTcpPort = 21116;
         public const int RelayTcpPort = 21117;
@@ -242,9 +259,9 @@ namespace EightWest.Agent
         private readonly string _relayKey;
         private readonly string _installerUrl;
         private readonly string _installerSha256;
-        // Set as soon as the authoritative file changes and cleared only after either an
-        // exact rollback or a verified service restart. This closes the post-write/session
-        // race inside one agent lifetime even if rollback itself is unexpectedly unavailable.
+        // Set before the authoritative file can change and cleared only after the service is
+        // Running and the final owned-field proof succeeds. This survives process loss and
+        // prevents a matching file alone from hiding an unapplied daemon generation.
         private bool _relayRestartRequired;
 
         public RustDeskInstallResult LastInstallResult { get; private set; } = new RustDeskInstallResult();
@@ -263,6 +280,10 @@ namespace EightWest.Agent
         public Func<RustDeskServiceStatus> ServiceProbeForTests;
         public Func<int, KeyValuePair<bool, string>> ServiceRecoveryForTests;
         public Func<int, KeyValuePair<bool, string>> ServiceRestartForTests;
+        // Phase-aware seam for the relay stop -> stopped mutation -> start transaction.
+        // Production uses ServiceController; tests can prove callback ordering and recovery.
+        public Func<string, int, KeyValuePair<bool, string>>
+            ServiceRestartWithMutationPhaseForTests;
         public Func<string, string, bool> RelayConfigWriterForTests;
         public Func<string, string> RelayConfigReaderForTests;
         public Func<string> DeviceIdProbeForTests;
@@ -998,136 +1019,126 @@ namespace EightWest.Agent
             result.DirectiveComplete = true;
 
             var authoritativeDir = AuthoritativeServiceConfigDirectory();
-            var expected = BuildRelayConfigContent();
             string before;
             var beforeRead = TryReadRelayConfig(authoritativeDir, out before);
             var beforeExisted = RelayConfigExists(authoritativeDir);
-            var restartMarkerWasPresent = RelayRestartMarkerExists(authoritativeDir);
             _relayRestartRequired = _relayRestartRequired
-                || restartMarkerWasPresent;
+                || RelayRestartMarkerExists(authoritativeDir);
             if (beforeExisted && !beforeRead)
             {
                 result.OutcomeCode = "authoritative_config_preread_failed";
                 RuntimeDiagnostics.Phase("rustdesk_relay_preread_failed", result.SafeSummary());
                 return result;
             }
+            if (beforeRead && HasAmbiguousManagedOptionsLayout(before))
+            {
+                // Repeated/aliased TOML tables are invalid or ambiguous. Refuse before the
+                // marker, service stop, write, or restart instead of guessing their semantics.
+                result.OutcomeCode = "authoritative_config_ambiguous";
+                RuntimeDiagnostics.Phase("rustdesk_relay_config_ambiguous", result.SafeSummary());
+                return result;
+            }
+            // RustDesk owns every other byte in RustDesk2.toml. In particular, its password
+            // command may add or rewrite encrypted/security fields after Milepost applies the
+            // relay. Only the five relay keys owned by Milepost decide whether a restart is due.
             var fileChangeRequired = !beforeRead
-                || !string.Equals(before, expected, StringComparison.Ordinal);
+                || !RelayOwnedConfigMatches(before, _relayHost, _relayKey);
             var changeRequired = _relayRestartRequired || fileChangeRequired;
 
-            if (changeRequired)
+            if (changeRequired && SessionActive())
             {
-                try
-                {
-                    if (SessionActive())
-                    {
-                        result.ActiveSessionDeferred = true;
-                        result.OutcomeCode = "active_session_deferred_before_config_change";
-                        RuntimeDiagnostics.Phase("rustdesk_relay_apply_deferred", result.SafeSummary());
-                        return result;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    result.OutcomeCode = "active_session_probe_failed";
-                    RuntimeDiagnostics.Phase("rustdesk_relay_session_probe_failed",
-                        RuntimeDiagnostics.DescribeException(ex));
-                    return result;
-                }
-            }
-
-            try
-            {
-                if (fileChangeRequired && !_relayRestartRequired)
-                {
-                    if (!SetRelayRestartMarker(authoritativeDir))
-                    {
-                        result.OutcomeCode = "restart_marker_write_failed";
-                        RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_write_failed",
-                            result.SafeSummary());
-                        return result;
-                    }
-                    _relayRestartRequired = true;
-                }
-                result.ConfigChanged = WriteToml(authoritativeDir, expected);
-                result.AuthoritativeWriteSucceeded = true;
-            }
-            catch (Exception ex)
-            {
-                result.OutcomeCode = "authoritative_config_write_failed";
-                RuntimeDiagnostics.Phase("rustdesk_relay_write_failed",
-                    RuntimeDiagnostics.DescribeException(ex));
-                Log.Warn("RustDesk private relay configuration write failed. " + result.SafeSummary());
+                result.ActiveSessionDeferred = true;
+                result.OutcomeCode = "active_session_deferred_before_config_change";
+                RuntimeDiagnostics.Phase("rustdesk_relay_apply_deferred", result.SafeSummary());
                 return result;
             }
 
-            // Compatibility copies are best-effort only. They can help an interactive client,
-            // but can never substitute for the LocalService read-back that gates success.
-            foreach (var path in RelayConfigDirectories().Where(p =>
-                !string.Equals(p, authoritativeDir, StringComparison.OrdinalIgnoreCase)))
+            if (fileChangeRequired && !_relayRestartRequired)
             {
-                try { WriteToml(path, expected); }
-                catch (Exception ex)
+                if (!SetRelayRestartMarker(authoritativeDir))
                 {
-                    result.AuxiliaryWriteFailures++;
-                    RuntimeDiagnostics.Phase("rustdesk_relay_auxiliary_write_failed",
-                        RuntimeDiagnostics.DescribeException(ex));
+                    result.OutcomeCode = "restart_marker_write_failed";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_write_failed",
+                        result.SafeSummary());
+                    return result;
                 }
+                _relayRestartRequired = true;
             }
 
             string serviceReason;
-            if (result.ConfigChanged || _relayRestartRequired)
+            if (fileChangeRequired)
             {
                 result.RestartRequired = true;
-                try
+                var stoppedMutationState = new StoppedRelayConfigMutationState();
+                var transaction = RestartServiceWithStoppedMutation(
+                    60000,
+                    () => MutateAuthoritativeRelayConfigWhileStopped(
+                        authoritativeDir, result, stoppedMutationState),
+                    () => stoppedMutationState.SnapshotCaptured
+                        && RestoreRelayConfigWhileStopped(
+                            authoritativeDir, stoppedMutationState.PriorRead,
+                            stoppedMutationState.PriorContent));
+                result.RestartSucceeded = transaction.StartSucceeded;
+                if (transaction.SessionDeferred)
                 {
-                    // Close the race between the pre-write check and the destructive restart.
-                    // If a session appeared, restore the authoritative pre-write state while
-                    // retaining any older restart debt; a live session is never cut.
-                    if (SessionActive())
-                    {
-                        result.ActiveSessionDeferred = true;
-                        if (result.ConfigChanged)
-                        {
-                            var contentRestored = RestoreRelayConfig(
-                                authoritativeDir, beforeRead, before);
-                            // Do not erase an older crash receipt while rolling back this
-                            // pass. A pre-existing marker proves the daemon was already in an
-                            // unknown generation before our write and must survive for retry.
-                            var markerRestored = restartMarkerWasPresent
-                                ? SetRelayRestartMarker(authoritativeDir)
-                                : ClearRelayRestartMarker(authoritativeDir);
-                            result.DeferredWriteRollbackSucceeded = contentRestored
-                                && markerRestored;
-                            if (result.DeferredWriteRollbackSucceeded)
-                            {
-                                _relayRestartRequired = restartMarkerWasPresent;
-                                result.OutcomeCode = "active_session_deferred_after_write_rolled_back";
-                            }
-                            else
-                            {
-                                // Keep the latch set. A later safe pass must restart even if the
-                                // new file now happens to match; it can never accept read-back alone.
-                                _relayRestartRequired = true;
-                                result.OutcomeCode = "active_session_deferred_rollback_failed";
-                            }
-                        }
-                        else
-                        {
-                            result.OutcomeCode = "active_session_deferred_before_pending_restart";
-                        }
-                        RuntimeDiagnostics.Phase("rustdesk_relay_restart_deferred", result.SafeSummary());
-                        return result;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    result.OutcomeCode = "active_session_probe_failed_before_restart";
-                    RuntimeDiagnostics.Phase("rustdesk_relay_session_probe_failed",
-                        RuntimeDiagnostics.DescribeException(ex));
+                    result.ActiveSessionDeferred = true;
+                    result.OutcomeCode = "active_session_deferred_before_stopped_mutation";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_restart_deferred", result.SafeSummary());
                     return result;
                 }
-
+                if (!transaction.StopSucceeded)
+                {
+                    result.OutcomeCode = "service_stop_failed_before_config_mutation";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_service_stop_failed",
+                        transaction.SafeReason);
+                    return result;
+                }
+                if (!transaction.MutationSucceeded)
+                {
+                    if (string.IsNullOrEmpty(result.OutcomeCode)
+                        || result.OutcomeCode == "not_attempted")
+                        result.OutcomeCode = "authoritative_config_write_failed";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_stopped_mutation_failed",
+                        result.SafeSummary());
+                    return result;
+                }
+                if (transaction.InitialStartFailed)
+                {
+                    if (transaction.MutationRollbackSucceeded)
+                    {
+                        result.ConfigChanged = false;
+                        result.AuthoritativeWriteSucceeded = false;
+                    }
+                    result.OutcomeCode = transaction.MutationRollbackSucceeded
+                        ? "service_start_failed_mutation_rolled_back"
+                        : "service_restart_failed";
+                    RuntimeDiagnostics.Phase(transaction.StartSucceeded
+                            ? "rustdesk_relay_service_start_recovered"
+                            : "rustdesk_relay_service_start_failure_contained",
+                        result.SafeSummary());
+                    return result;
+                }
+                if (!transaction.StartSucceeded)
+                {
+                    result.OutcomeCode = "service_restart_failed";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_service_start_failed",
+                        transaction.SafeReason);
+                    return result;
+                }
+            }
+            else if (_relayRestartRequired)
+            {
+                result.AuthoritativeWriteSucceeded = true;
+                result.RestartRequired = true;
+                // A marker means a prior process may have changed the file without proving the
+                // daemon generation. Recheck immediately before the destructive restart.
+                if (SessionActive())
+                {
+                    result.ActiveSessionDeferred = true;
+                    result.OutcomeCode = "active_session_deferred_before_pending_restart";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_restart_deferred", result.SafeSummary());
+                    return result;
+                }
                 if (!RestartService(60000, out serviceReason))
                 {
                     result.OutcomeCode = "service_restart_failed";
@@ -1135,18 +1146,10 @@ namespace EightWest.Agent
                     return result;
                 }
                 result.RestartSucceeded = true;
-                if (!ClearRelayRestartMarker(authoritativeDir))
-                {
-                    _relayRestartRequired = true;
-                    result.OutcomeCode = "restart_marker_clear_failed";
-                    RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_clear_failed",
-                        result.SafeSummary());
-                    return result;
-                }
-                _relayRestartRequired = false;
             }
             else
             {
+                result.AuthoritativeWriteSucceeded = true;
                 // A matching file is insufficient when the daemon is stopped. Recover it in
                 // place and still require the post-start read-back below.
                 if (!EnsureServiceRunning(45000, out serviceReason))
@@ -1157,6 +1160,10 @@ namespace EightWest.Agent
                 }
                 result.RestartSucceeded = true;
             }
+
+            // Compatibility copies are best-effort and are touched only after the authority
+            // has recovered. They can help an interactive client but never gate authority.
+            MergeAuxiliaryRelayConfigs(authoritativeDir, result);
 
             var service = ProbeService();
             string after;
@@ -1169,8 +1176,21 @@ namespace EightWest.Agent
             verified.RestartRequired = result.RestartRequired;
             verified.RestartSucceeded = result.RestartSucceeded;
             verified.ActiveSessionDeferred = result.ActiveSessionDeferred;
-            verified.DeferredWriteRollbackSucceeded = result.DeferredWriteRollbackSucceeded;
             verified.AuxiliaryWriteFailures = result.AuxiliaryWriteFailures;
+            if (verified.Success && _relayRestartRequired)
+            {
+                if (!ClearRelayRestartMarker(authoritativeDir))
+                {
+                    verified.Success = false;
+                    verified.OutcomeCode = "restart_marker_clear_failed";
+                    RuntimeDiagnostics.Phase("rustdesk_relay_restart_marker_clear_failed",
+                        verified.SafeSummary());
+                }
+                else
+                {
+                    _relayRestartRequired = false;
+                }
+            }
             RuntimeDiagnostics.Phase("rustdesk_relay_postconditions", verified.SafeSummary());
             if (verified.Success)
                 Log.Info("RustDesk private relay configuration verified.");
@@ -1190,21 +1210,30 @@ namespace EightWest.Agent
                 ReadBackSucceeded = readBackSucceeded,
                 ServiceRunning = serviceRunning,
             };
-            if (readBackSucceeded)
+            var unsupportedSyntax = readBackSucceeded
+                && HasAmbiguousManagedOptionsLayout(content);
+            if (readBackSucceeded && !unsupportedSyntax)
             {
+                string value;
                 result.RelayHostMatches =
-                    string.Equals(ParseTomlValue(content, "rendezvous_server"),
-                        expectedHost + ":21116", StringComparison.Ordinal)
-                    && string.Equals(ParseTomlValue(content, "custom-rendezvous-server"),
-                        expectedHost, StringComparison.Ordinal)
-                    && string.Equals(ParseTomlValue(content, "relay-server"),
-                        expectedHost, StringComparison.Ordinal);
-                result.RelayKeyMatches = string.Equals(ParseTomlValue(content, "key"),
-                    expectedKey, StringComparison.Ordinal);
+                    TryReadUniqueOwnedTomlValue(content, "", "rendezvous_server", out value)
+                    && string.Equals(value, expectedHost + ":21116", StringComparison.Ordinal)
+                    && TryReadUniqueOwnedTomlValue(content, "options",
+                        "custom-rendezvous-server", out value)
+                    && string.Equals(value, expectedHost, StringComparison.Ordinal)
+                    && TryReadUniqueOwnedTomlValue(content, "options", "relay-server", out value)
+                    && string.Equals(value, expectedHost, StringComparison.Ordinal)
+                    && TryReadUniqueOwnedTomlValue(content, "options", "api-server", out value)
+                    && string.Equals(value, "", StringComparison.Ordinal);
+                result.RelayKeyMatches = TryReadUniqueOwnedTomlValue(
+                        content, "options", "key", out value)
+                    && string.Equals(value, expectedKey, StringComparison.Ordinal);
             }
 
             if (!result.DirectiveComplete) result.OutcomeCode = "relay_directive_invalid";
             else if (!readBackSucceeded) result.OutcomeCode = "authoritative_config_reread_failed";
+            else if (unsupportedSyntax)
+                result.OutcomeCode = "authoritative_config_unsupported_syntax";
             else if (!result.RelayHostMatches) result.OutcomeCode = "relay_host_mismatch";
             else if (!result.RelayKeyMatches) result.OutcomeCode = "relay_key_mismatch";
             else if (!serviceRunning) result.OutcomeCode = "service_not_running_after_relay_apply";
@@ -1396,6 +1425,268 @@ namespace EightWest.Agent
             }
         }
 
+        private StoppedRelayMutationResult RestartServiceWithStoppedMutation(
+            int timeoutMs, Func<bool> mutation, Func<bool> rollback)
+        {
+            var result = new StoppedRelayMutationResult();
+            var phaseTimeoutMs = Math.Max(1000, timeoutMs / 2);
+            // This is the final active/unknown-session gate and is deliberately inside the
+            // helper immediately before the stop phase. No file callback can run if it fires.
+            if (SessionActive())
+            {
+                result.SessionDeferred = true;
+                result.SafeReason = "active_or_unknown_session";
+                return result;
+            }
+
+            var stopped = ControlRelayServiceMutationPhase("stop", phaseTimeoutMs);
+            if (!stopped.Key)
+            {
+                result.SafeReason = "service_stop_failed";
+                // Stop can time out while StopPending and complete just after the exception.
+                // Never invoke mutation without proven Stopped; only recover Running once.
+                var stopRecovery = ControlRelayServiceMutationPhase(
+                    "start-recovery", phaseTimeoutMs);
+                result.StartSucceeded = stopRecovery.Key;
+                return result;
+            }
+            result.StopSucceeded = true;
+
+            try
+            {
+                result.MutationSucceeded = mutation != null && mutation();
+            }
+            catch (Exception ex)
+            {
+                result.MutationSucceeded = false;
+                result.SafeReason = RuntimeDiagnostics.DescribeException(ex);
+            }
+            finally
+            {
+                // Once Stop succeeds, Start is attempted even if read/merge/write/read-back or
+                // stopped-phase rollback fails. The durable marker remains until final proof.
+                var started = ControlRelayServiceMutationPhase("start", phaseTimeoutMs);
+                result.StartSucceeded = started.Key;
+                if (!started.Key)
+                {
+                    result.InitialStartFailed = true;
+                    result.SafeReason = "service_start_failed";
+                }
+            }
+
+            if (result.InitialStartFailed)
+            {
+                var confirmedStopped = ControlRelayServiceMutationPhase(
+                    "confirm-stopped", phaseTimeoutMs);
+                if (result.MutationSucceeded && confirmedStopped.Key && rollback != null)
+                {
+                    result.MutationRollbackAttempted = true;
+                    try { result.MutationRollbackSucceeded = rollback(); }
+                    catch { result.MutationRollbackSucceeded = false; }
+                }
+                // Whether the rollback succeeded or Stopped could not be proven, make one
+                // bounded non-mutating attempt to recover a Running endpoint.
+                var startRecovery = ControlRelayServiceMutationPhase(
+                    "start-recovery", phaseTimeoutMs);
+                result.StartSucceeded = startRecovery.Key;
+            }
+            return result;
+        }
+
+        private KeyValuePair<bool, string> ControlRelayServiceMutationPhase(
+            string phase, int timeoutMs)
+        {
+            var testPhase = ServiceRestartWithMutationPhaseForTests;
+            if (testPhase != null)
+            {
+                try
+                {
+                    var testResult = testPhase(phase, timeoutMs);
+                    return new KeyValuePair<bool, string>(testResult.Key,
+                        testResult.Key ? "" : "test_service_phase_failed");
+                }
+                catch (Exception ex)
+                {
+                    return new KeyValuePair<bool, string>(false,
+                        RuntimeDiagnostics.DescribeException(ex));
+                }
+            }
+
+            try
+            {
+                using (var sc = new ServiceController(ServiceName))
+                {
+                    var wait = TimeSpan.FromMilliseconds(Math.Max(1000, timeoutMs));
+                    var status = sc.Status;
+                    if (string.Equals(phase, "confirm-stopped", StringComparison.Ordinal))
+                        return new KeyValuePair<bool, string>(
+                            status == ServiceControllerStatus.Stopped,
+                            status == ServiceControllerStatus.Stopped
+                                ? "" : "RustDesk service was not confirmed Stopped");
+                    if (string.Equals(phase, "stop", StringComparison.Ordinal))
+                    {
+                        if (status == ServiceControllerStatus.Running)
+                        {
+                            sc.Stop();
+                            sc.WaitForStatus(ServiceControllerStatus.Stopped, wait);
+                        }
+                        else if (status == ServiceControllerStatus.StopPending)
+                        {
+                            sc.WaitForStatus(ServiceControllerStatus.Stopped, wait);
+                        }
+                        else if (status != ServiceControllerStatus.Stopped)
+                        {
+                            return new KeyValuePair<bool, string>(false,
+                                "RustDesk service was not in a stoppable state");
+                        }
+                        sc.Refresh();
+                        return new KeyValuePair<bool, string>(
+                            sc.Status == ServiceControllerStatus.Stopped,
+                            sc.Status == ServiceControllerStatus.Stopped
+                                ? "" : "RustDesk service did not reach Stopped");
+                    }
+
+                    if (!string.Equals(phase, "start", StringComparison.Ordinal)
+                        && !string.Equals(phase, "start-recovery", StringComparison.Ordinal))
+                        return new KeyValuePair<bool, string>(false,
+                            "unsupported RustDesk service-control phase");
+                    if (status == ServiceControllerStatus.StopPending)
+                    {
+                        sc.WaitForStatus(ServiceControllerStatus.Stopped, wait);
+                        sc.Refresh();
+                        status = sc.Status;
+                    }
+                    if (status == ServiceControllerStatus.Stopped)
+                        sc.Start();
+                    else if (status != ServiceControllerStatus.StartPending
+                        && status != ServiceControllerStatus.Running)
+                        return new KeyValuePair<bool, string>(false,
+                            "RustDesk service was not in a startable state");
+                    sc.WaitForStatus(ServiceControllerStatus.Running, wait);
+                }
+                System.Threading.Thread.Sleep(2000);
+                return new KeyValuePair<bool, string>(true, "");
+            }
+            catch (Exception ex)
+            {
+                return new KeyValuePair<bool, string>(false,
+                    RuntimeDiagnostics.DescribeException(ex));
+            }
+        }
+
+        private bool MutateAuthoritativeRelayConfigWhileStopped(
+            string authoritativeDir, RustDeskRelayApplyResult result,
+            StoppedRelayConfigMutationState mutationState)
+        {
+            string stoppedBefore;
+            var stoppedBeforeRead = TryReadRelayConfig(authoritativeDir, out stoppedBefore);
+            var stoppedBeforeExisted = RelayConfigExists(authoritativeDir);
+            if (stoppedBeforeExisted && !stoppedBeforeRead)
+            {
+                result.OutcomeCode = "authoritative_config_stopped_preread_failed";
+                return false;
+            }
+            mutationState.SnapshotCaptured = true;
+            mutationState.PriorRead = stoppedBeforeRead;
+            mutationState.PriorContent = stoppedBeforeRead ? stoppedBefore : "";
+            if (stoppedBeforeRead && HasAmbiguousManagedOptionsLayout(stoppedBefore))
+            {
+                result.OutcomeCode = "authoritative_config_ambiguous";
+                return false;
+            }
+            if (stoppedBeforeRead
+                && RelayOwnedConfigMatches(stoppedBefore, _relayHost, _relayKey))
+            {
+                result.AuthoritativeWriteSucceeded = true;
+                return true;
+            }
+
+            var merged = MergeRelayConfigContent(
+                stoppedBeforeRead ? stoppedBefore : "", _relayHost, _relayKey);
+            var mutationStarted = false;
+            var mutationVerified = false;
+            try
+            {
+                mutationStarted = true;
+                result.ConfigChanged = WriteToml(authoritativeDir, merged);
+                string exactReadBack;
+                if (!TryReadRelayConfig(authoritativeDir, out exactReadBack)
+                    || !string.Equals(exactReadBack, merged, StringComparison.Ordinal))
+                {
+                    result.OutcomeCode = "authoritative_config_write_verification_failed";
+                    return false;
+                }
+                result.AuthoritativeWriteSucceeded = true;
+                mutationVerified = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                result.OutcomeCode = "authoritative_config_write_failed";
+                RuntimeDiagnostics.Phase("rustdesk_relay_write_failed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                return false;
+            }
+            finally
+            {
+                if (mutationStarted && !mutationVerified
+                    && !RestoreRelayConfigWhileStopped(
+                        authoritativeDir, stoppedBeforeRead, stoppedBefore))
+                {
+                    result.OutcomeCode = "authoritative_config_stopped_rollback_failed";
+                }
+            }
+        }
+
+        private void MergeAuxiliaryRelayConfigs(
+            string authoritativeDir, RustDeskRelayApplyResult result)
+        {
+            foreach (var path in RelayConfigDirectories().Where(p =>
+                !string.Equals(p, authoritativeDir, StringComparison.OrdinalIgnoreCase)))
+            {
+                try
+                {
+                    string auxiliaryBefore;
+                    var auxiliaryRead = TryReadRelayConfig(path, out auxiliaryBefore);
+                    if (RelayConfigExists(path) && !auxiliaryRead)
+                        throw new IOException("RustDesk auxiliary config could not be read safely.");
+                    if (auxiliaryRead && HasAmbiguousManagedOptionsLayout(auxiliaryBefore))
+                        throw new InvalidDataException("RustDesk auxiliary config is ambiguous.");
+                    if (auxiliaryRead
+                        && RelayOwnedConfigMatches(auxiliaryBefore, _relayHost, _relayKey))
+                        continue;
+                    // Preserve the same conservative session boundary for an auxiliary write,
+                    // but do not let this best-effort copy degrade an authoritative success.
+                    if (SessionActive())
+                    {
+                        result.AuxiliaryWriteFailures++;
+                        RuntimeDiagnostics.Phase(
+                            "rustdesk_relay_auxiliary_active_session_deferred",
+                            "outcome=active_or_unknown_session");
+                        continue;
+                    }
+                    // Re-read after the gate so a late RustDesk-owned change is merged too.
+                    auxiliaryRead = TryReadRelayConfig(path, out auxiliaryBefore);
+                    if (RelayConfigExists(path) && !auxiliaryRead)
+                        throw new IOException("RustDesk auxiliary config could not be read safely.");
+                    if (auxiliaryRead && HasAmbiguousManagedOptionsLayout(auxiliaryBefore))
+                        throw new InvalidDataException("RustDesk auxiliary config is ambiguous.");
+                    if (auxiliaryRead
+                        && RelayOwnedConfigMatches(auxiliaryBefore, _relayHost, _relayKey))
+                        continue;
+                    var auxiliaryMerged = MergeRelayConfigContent(
+                        auxiliaryRead ? auxiliaryBefore : "", _relayHost, _relayKey);
+                    WriteToml(path, auxiliaryMerged);
+                }
+                catch (Exception ex)
+                {
+                    result.AuxiliaryWriteFailures++;
+                    RuntimeDiagnostics.Phase("rustdesk_relay_auxiliary_write_failed",
+                        RuntimeDiagnostics.DescribeException(ex));
+                }
+            }
+        }
+
         private string AuthoritativeServiceConfigDirectory()
             => string.IsNullOrEmpty(ServiceConfigDirectoryOverrideForTests)
                 ? ServiceConfigDir : ServiceConfigDirectoryOverrideForTests;
@@ -1413,17 +1704,338 @@ namespace EightWest.Agent
             };
         }
 
-        private string BuildRelayConfigContent()
+        /// <summary>
+        /// Merge Milepost's five private-relay keys into a validated RustDesk2.toml subset
+        /// while leaving every RustDesk-owned line intact. Duplicate/complex input is refused
+        /// before mutation so a stale first value cannot mask the canonical value.
+        /// </summary>
+        public static string MergeRelayConfigContent(
+            string content, string relayHost, string relayKey)
         {
-            var sb = new StringBuilder();
-            sb.AppendLine("rendezvous_server = '" + _relayHost + ":21116'");
-            sb.AppendLine("nat_type = 1");
-            sb.AppendLine("[options]");
-            sb.AppendLine("custom-rendezvous-server = '" + _relayHost + "'");
-            sb.AppendLine("relay-server = '" + _relayHost + "'");
-            sb.AppendLine("api-server = ''");
-            sb.AppendLine("key = '" + _relayKey + "'");
-            return sb.ToString();
+            if (!IsSafeRelayHost(relayHost) || !IsSafeRelayKey(relayKey))
+                throw new ArgumentException("The relay directive is incomplete or invalid.");
+            if (HasAmbiguousManagedOptionsLayout(content))
+                throw new InvalidDataException(
+                    "RustDesk config uses syntax outside the safe relay-merge subset.");
+
+            content = content ?? "";
+            var newline = content.IndexOf("\r\n", StringComparison.Ordinal) >= 0
+                ? "\r\n" : "\n";
+            var normalized = content.Replace("\r\n", "\n").Replace('\r', '\n');
+            var trailingNewline = normalized.EndsWith("\n", StringComparison.Ordinal)
+                || normalized.Length == 0;
+            var lines = normalized.Length == 0
+                ? new List<string>()
+                : normalized.Split(new[] { '\n' }).ToList();
+            if (trailingNewline && lines.Count > 0 && lines[lines.Count - 1] == "")
+                lines.RemoveAt(lines.Count - 1);
+
+            var output = new List<string>();
+            var section = "";
+            var topLevelInserted = false;
+            var optionsInserted = false;
+            foreach (var line in lines)
+            {
+                string nextSection;
+                if (TryParseTomlSection(line, out nextSection))
+                {
+                    if (!topLevelInserted)
+                    {
+                        output.Add("rendezvous_server = '" + relayHost + ":21116'");
+                        topLevelInserted = true;
+                    }
+                    section = nextSection;
+                    output.Add(line);
+                    if (!optionsInserted && string.Equals(section, "options", StringComparison.Ordinal))
+                    {
+                        AppendOwnedOptions(output, relayHost, relayKey);
+                        optionsInserted = true;
+                    }
+                    continue;
+                }
+
+                if ((section.Length == 0
+                        && IsTomlAssignmentForKey(line, "rendezvous_server"))
+                    || (string.Equals(section, "options", StringComparison.Ordinal)
+                        && IsOwnedOptionsAssignment(line)))
+                    continue;
+                output.Add(line);
+            }
+
+            if (!topLevelInserted)
+            {
+                output.Add("rendezvous_server = '" + relayHost + ":21116'");
+                topLevelInserted = true;
+            }
+            if (!optionsInserted)
+            {
+                if (output.Count > 0 && output[output.Count - 1].Length != 0)
+                    output.Add("");
+                output.Add("[options]");
+                AppendOwnedOptions(output, relayHost, relayKey);
+            }
+
+            var merged = string.Join(newline, output);
+            return trailingNewline ? merged + newline : merged;
+        }
+
+        /// <summary>
+        /// True only when each managed key occurs exactly once in its owned section and has
+        /// the expected semantic value. Unrelated TOML bytes do not participate.
+        /// </summary>
+        public static bool RelayOwnedConfigMatches(
+            string content, string expectedHost, string expectedKey)
+        {
+            string value;
+            return IsSafeRelayHost(expectedHost)
+                && IsSafeRelayKey(expectedKey)
+                && !HasAmbiguousManagedOptionsLayout(content)
+                && TryReadUniqueOwnedTomlValue(
+                    content, "", "rendezvous_server", out value)
+                && string.Equals(value, expectedHost + ":21116", StringComparison.Ordinal)
+                && TryReadUniqueOwnedTomlValue(
+                    content, "options", "custom-rendezvous-server", out value)
+                && string.Equals(value, expectedHost, StringComparison.Ordinal)
+                && TryReadUniqueOwnedTomlValue(
+                    content, "options", "relay-server", out value)
+                && string.Equals(value, expectedHost, StringComparison.Ordinal)
+                && TryReadUniqueOwnedTomlValue(
+                    content, "options", "api-server", out value)
+                && string.Equals(value, "", StringComparison.Ordinal)
+                && TryReadUniqueOwnedTomlValue(content, "options", "key", out value)
+                && string.Equals(value, expectedKey, StringComparison.Ordinal);
+        }
+
+        private static void AppendOwnedOptions(
+            List<string> output, string relayHost, string relayKey)
+        {
+            output.Add("custom-rendezvous-server = '" + relayHost + "'");
+            output.Add("relay-server = '" + relayHost + "'");
+            output.Add("api-server = ''");
+            output.Add("key = '" + relayKey + "'");
+        }
+
+        private static bool IsOwnedOptionsAssignment(string line)
+            => IsTomlAssignmentForKey(line, "custom-rendezvous-server")
+                || IsTomlAssignmentForKey(line, "relay-server")
+                || IsTomlAssignmentForKey(line, "api-server")
+                || IsTomlAssignmentForKey(line, "key");
+
+        private static bool TryReadUniqueOwnedTomlValue(
+            string content, string expectedSection, string key, out string value)
+        {
+            value = "";
+            if (content == null) return false;
+            if (expectedSection.Length != 0
+                && CountTomlSections(content, expectedSection) != 1) return false;
+            var section = "";
+            var count = 0;
+            var parsed = false;
+            foreach (var raw in content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+            {
+                string nextSection;
+                if (TryParseTomlSection(raw, out nextSection))
+                {
+                    section = nextSection;
+                    continue;
+                }
+                if (!string.Equals(section, expectedSection, StringComparison.Ordinal)
+                    || !IsTomlAssignmentForKey(raw, key))
+                    continue;
+                count++;
+                string candidate;
+                parsed = TryParseTomlAssignmentValue(raw, key, out candidate);
+                if (parsed) value = candidate;
+            }
+            return count == 1 && parsed;
+        }
+
+        private static int CountTomlSections(string content, string expectedSection)
+        {
+            if (string.IsNullOrEmpty(content)) return 0;
+            var count = 0;
+            foreach (var raw in content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+            {
+                string section;
+                if (TryParseTomlSection(raw, out section)
+                    && string.Equals(section, expectedSection, StringComparison.Ordinal))
+                    count++;
+            }
+            return count;
+        }
+
+        private static bool TryParseTomlSection(string raw, out string section)
+        {
+            section = "";
+            var line = (raw ?? "").Trim();
+            if (line.Length < 3 || line[0] != '['
+                || line.StartsWith("[[", StringComparison.Ordinal)) return false;
+            var close = line.IndexOf(']', 1);
+            if (close <= 1) return false;
+            var tail = line.Substring(close + 1).TrimStart();
+            if (tail.Length != 0 && !tail.StartsWith("#", StringComparison.Ordinal))
+                return false;
+            section = line.Substring(1, close - 1).Trim();
+            return IsBareTomlKeyExpression(section);
+        }
+
+        /// <summary>
+        /// Fail-closed lexer for the small RustDesk serializer subset Milepost can merge
+        /// without a full TOML parser. It deliberately rejects otherwise-valid alternate
+        /// syntax (quoted/dotted keys, complex/quoted/array tables, inline/array values, and
+        /// multiline strings) so line-oriented rewriting can neither delete nor certify bytes
+        /// whose TOML scope it does not understand.
+        /// </summary>
+        private static bool HasAmbiguousManagedOptionsLayout(string content)
+        {
+            if (content == null) return false;
+            var section = "";
+            var sections = new HashSet<string>(StringComparer.Ordinal);
+            var keysBySection = new Dictionary<string, HashSet<string>>(
+                StringComparer.Ordinal)
+            {
+                [""] = new HashSet<string>(StringComparer.Ordinal),
+            };
+            foreach (var raw in content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+            {
+                var line = (raw ?? "").Trim();
+                if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal))
+                    continue;
+
+                if (line.StartsWith("[", StringComparison.Ordinal))
+                {
+                    string nextSection;
+                    if (!TryParseTomlSection(line, out nextSection)) return true;
+                    section = nextSection;
+                    if (!sections.Add(section)
+                        || string.Equals(section, "rendezvous_server",
+                            StringComparison.Ordinal)
+                        || keysBySection[""].Contains(section)) return true;
+                    keysBySection[section] = new HashSet<string>(StringComparer.Ordinal);
+                    continue;
+                }
+
+                var equals = line.IndexOf('=');
+                if (equals <= 0) return true;
+                var keyExpression = line.Substring(0, equals).Trim();
+                if (!IsBareTomlKeyExpression(keyExpression)) return true;
+                HashSet<string> sectionKeys;
+                if (!keysBySection.TryGetValue(section, out sectionKeys)) return true;
+                if (!sectionKeys.Add(keyExpression)
+                    && !IsOwnedRelayKeyInExactScope(section, keyExpression)) return true;
+                if (section.Length == 0
+                    && (string.Equals(keyExpression, "options", StringComparison.Ordinal)
+                        || sections.Contains(keyExpression)))
+                    return true;
+                var scalar = line.Substring(equals + 1).TrimStart();
+                if (!IsSupportedSingleLineTomlScalar(scalar)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsOwnedRelayKeyInExactScope(string section, string key)
+            => (section.Length == 0
+                    && string.Equals(key, "rendezvous_server", StringComparison.Ordinal))
+                || (string.Equals(section, "options", StringComparison.Ordinal)
+                    && (string.Equals(key, "custom-rendezvous-server", StringComparison.Ordinal)
+                        || string.Equals(key, "relay-server", StringComparison.Ordinal)
+                        || string.Equals(key, "api-server", StringComparison.Ordinal)
+                        || string.Equals(key, "key", StringComparison.Ordinal)));
+
+        private static bool IsBareTomlKeyExpression(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return false;
+            foreach (var c in value)
+            {
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+            }
+            return true;
+        }
+
+        private static bool IsSupportedSingleLineTomlScalar(string value)
+        {
+            value = value ?? "";
+            if (value.Length == 0
+                || value.StartsWith("\"\"\"", StringComparison.Ordinal)
+                || value.StartsWith("'''", StringComparison.Ordinal)) return false;
+            if (value[0] == '\'' || value[0] == '"')
+            {
+                var quote = value[0];
+                for (var i = 1; i < value.Length; i++)
+                {
+                    var c = value[i];
+                    if ((c < 0x20 && c != '\t') || c == 0x7f) return false;
+                    if (quote == '"' && c == '\\')
+                    {
+                        if (++i >= value.Length) return false;
+                        var escape = value[i];
+                        if (escape == '"' || escape == '\\' || escape == 'b'
+                            || escape == 't' || escape == 'n' || escape == 'f'
+                            || escape == 'r') continue;
+                        var hexLength = escape == 'u' ? 4 : escape == 'U' ? 8 : 0;
+                        if (hexLength == 0 || i + hexLength >= value.Length) return false;
+                        for (var h = 1; h <= hexLength; h++)
+                        {
+                            var hex = value[i + h];
+                            if (!((hex >= '0' && hex <= '9')
+                                || (hex >= 'a' && hex <= 'f')
+                                || (hex >= 'A' && hex <= 'F'))) return false;
+                        }
+                        i += hexLength;
+                        continue;
+                    }
+                    if (c == quote)
+                    {
+                        var tail = value.Substring(i + 1).TrimStart();
+                        return tail.Length == 0
+                            || tail.StartsWith("#", StringComparison.Ordinal);
+                    }
+                }
+                return false;
+            }
+
+            var comment = value.IndexOf('#');
+            var token = (comment >= 0 ? value.Substring(0, comment) : value).Trim();
+            if (string.Equals(token, "true", StringComparison.Ordinal)
+                || string.Equals(token, "false", StringComparison.Ordinal)) return true;
+            // RustDesk's serializer emits ordinary decimal integers/floats. Enforce their
+            // actual grammar rather than a character allowlist, which would admit invalid
+            // TOML such as --1 or 1..2 and let an invalid preserved file be certified.
+            return System.Text.RegularExpressions.Regex.IsMatch(token,
+                @"^[+-]?(?:0|[1-9](?:_?[0-9])*)(?:\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?|[eE][+-]?[0-9](?:_?[0-9])*)?\z");
+        }
+
+        private static bool IsTomlAssignmentForKey(string raw, string key)
+        {
+            var line = (raw ?? "").TrimStart();
+            if (!line.StartsWith(key, StringComparison.Ordinal)) return false;
+            var rest = line.Substring(key.Length).TrimStart();
+            return rest.StartsWith("=", StringComparison.Ordinal);
+        }
+
+        private static bool TryParseTomlAssignmentValue(
+            string raw, string key, out string value)
+        {
+            value = "";
+            if (!IsTomlAssignmentForKey(raw, key)) return false;
+            var line = raw.TrimStart();
+            var rest = line.Substring(key.Length).TrimStart().Substring(1).TrimStart();
+            if (rest.Length == 0) return false;
+            if (rest[0] == '\'' || rest[0] == '"')
+            {
+                var quote = rest[0];
+                var end = rest.IndexOf(quote, 1);
+                if (end < 1) return false;
+                var tail = rest.Substring(end + 1).TrimStart();
+                if (tail.Length != 0 && !tail.StartsWith("#", StringComparison.Ordinal))
+                    return false;
+                value = rest.Substring(1, end - 1);
+                return true;
+            }
+            // All five managed values are TOML strings. Accepting an unquoted bare token
+            // would let an invalid file pass read-back even though RustDesk may ignore it.
+            return false;
         }
 
         private static bool IsSafeRelayHost(string value)
@@ -1453,8 +2065,43 @@ namespace EightWest.Agent
                 if (File.Exists(path) && File.ReadAllText(path) == content) return false;
             }
             catch { /* unreadable — rewrite it */ }
-            File.WriteAllText(path, content);
+            WriteTomlFileAtomically(path, content);
             return true;
+        }
+
+        private static void WriteTomlFileAtomically(string path, string content)
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(directory))
+                throw new InvalidOperationException("RustDesk config directory is unavailable.");
+            Directory.CreateDirectory(directory);
+            var tempPath = Path.Combine(directory,
+                ".RustDesk2.toml.milepost-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var backupPath = Path.Combine(directory, "RustDesk2.toml.milepost-backup");
+            try
+            {
+                using (var stream = new FileStream(tempPath, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                {
+                    writer.Write(content ?? "");
+                    writer.Flush();
+                    stream.Flush(true);
+                }
+                if (File.Exists(path))
+                {
+                    if (File.Exists(backupPath)) File.Delete(backupPath);
+                    File.Replace(tempPath, path, backupPath, true);
+                }
+                else
+                {
+                    File.Move(tempPath, path);
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
 
         private bool TryReadRelayConfig(string configDir, out string content)
@@ -1530,18 +2177,19 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// Restore the exact authoritative pre-write state when a session appears in the
-        /// final pre-restart race. Success is proven by immediate byte-for-byte read-back
-        /// (or proven absence); no relay value is emitted in diagnostics.
+        /// Restore the exact snapshot captured only after RustDesk reached Stopped. The caller
+        /// invokes this before the finally-start path, so RustDesk cannot concurrently rewrite
+        /// unrelated bytes. Success is proven byte-for-byte (or by proven absence).
         /// </summary>
-        private bool RestoreRelayConfig(string configDir, bool priorRead, string priorContent)
+        private bool RestoreRelayConfigWhileStopped(
+            string configDir, bool priorRead, string priorContent)
         {
             var path = Path.Combine(configDir, "RustDesk2.toml");
             try
             {
                 if (priorRead)
                 {
-                    File.WriteAllText(path, priorContent ?? "");
+                    WriteTomlFileAtomically(path, priorContent ?? "");
                     return File.Exists(path)
                         && string.Equals(File.ReadAllText(path), priorContent ?? "",
                             StringComparison.Ordinal);
@@ -1551,7 +2199,7 @@ namespace EightWest.Agent
             }
             catch (Exception ex)
             {
-                RuntimeDiagnostics.Phase("rustdesk_relay_deferred_write_rollback_failed",
+                RuntimeDiagnostics.Phase("rustdesk_relay_stopped_write_rollback_failed",
                     RuntimeDiagnostics.DescribeException(ex));
                 return false;
             }
@@ -1880,8 +2528,10 @@ namespace EightWest.Agent
 
         /// <summary>
         /// True when a remote session appears active: RustDesk spawns a connection-manager
-        /// process (rustdesk.exe --cm) while a peer is connected. WMI/probe uncertainty
-        /// returns true (conservative defer) so optional work never restarts an unknown session.
+        /// process (rustdesk.exe --cm) while a peer is connected. RustDesk 1.4.8 can carry a
+        /// controlled session over UDP/KCP, so absence of an owner-PID TCP row cannot safely
+        /// override --cm. WMI/probe uncertainty returns true (conservative defer) so optional
+        /// work never restarts an unknown session.
         /// </summary>
         public bool HasActiveSession()
         {

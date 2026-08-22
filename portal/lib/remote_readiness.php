@@ -17,7 +17,7 @@ const MP_REMOTE_RECEIPT_ACTION = 'remote_verification_receipt';
 const MP_REMOTE_REPORT_MAX_BYTES = 2048;
 const MP_REMOTE_STATUS_MAX_BYTES = 4000;
 const MP_REMOTE_RECEIPT_TTL_SECONDS = 86400;
-const MP_REMOTE_WINDOWS_READINESS_CONTRACT = 'windows_private_relay_v2';
+const MP_REMOTE_WINDOWS_READINESS_CONTRACT = 'windows_private_relay_v3';
 
 /** @return array<string, array<string, array<int, string>>> */
 function mp_remote_report_enums(): array
@@ -333,6 +333,40 @@ function mp_remote_mac_version_supported(array $agent): bool
         && version_compare($version, $minimum, '>=');
 }
 
+/** Windows v3 readiness is valid only on the agent version that owns its relay config safely. */
+function mp_remote_windows_version_supported(array $agent): bool
+{
+    $version = is_string($agent['agent_version'] ?? null)
+        ? trim((string)$agent['agent_version']) : '';
+    $requirement = mp_job_requirements()['rustdesk_refresh'] ?? null;
+    $minimum = is_array($requirement)
+        ? trim((string)($requirement['min_agent_version'] ?? '')) : '';
+    return preg_match('/^\d+(\.\d+){1,3}$/D', $minimum) === 1
+        && preg_match('/^\d+(\.\d+){1,3}$/D', $version) === 1
+        && version_compare($version, $minimum, '>=');
+}
+
+/**
+ * Extract only fixed, secret-free agent outcome tokens that mean RustDesk liveness is
+ * active or unknowable. Never return or render arbitrary provision_detail text.
+ */
+function mp_remote_windows_session_deferred_outcome($detail): string
+{
+    if (!is_string($detail) || strlen($detail) > 300
+        || preg_match('/(?:^|\s)outcome=([a-z0-9_]{1,80})(?=\s|$)/D', $detail, $match) !== 1) {
+        return '';
+    }
+    $outcome = (string)$match[1];
+    $allowed = [
+        'active_or_unknown_session_deferred_installer',
+        'active_session_deferred_before_config_change',
+        'active_session_deferred_before_stopped_mutation',
+        'active_session_deferred_before_pending_restart',
+        'device_id_missing_active_session_deferred',
+    ];
+    return in_array($outcome, $allowed, true) ? $outcome : '';
+}
+
 /** @return array<string, string> */
 function mp_remote_reason_texts(): array
 {
@@ -341,6 +375,7 @@ function mp_remote_reason_texts(): array
         'unsupported_platform' => 'Remote access is not supported on this device platform.',
         'remote_capability_missing' => 'This agent build does not advertise the required remote-access capability.',
         'agent_version_unsupported' => 'This Mac needs a supported Milepost agent build for Remote In.',
+        'windows_agent_version_unsupported' => 'This Windows computer needs the current supported Milepost agent build before Remote In can be verified.',
         'agent_offline' => 'The device is not currently online.',
         'device_id_missing' => 'The remote-access device ID has not been reported.',
         'portal_credential_missing' => 'The unattended credential has not been recorded in Milepost.',
@@ -356,6 +391,7 @@ function mp_remote_reason_texts(): array
         'remote_provisioning_degraded' => 'RustDesk setup is degraded and scheduled to retry. Remote In stays off until the endpoint reports verified ready.',
         'remote_provisioning_repair_required' => 'RustDesk found an uncertain setup state that automatic retry cannot safely change. An administrator must use Repair remote access.',
         'remote_provisioning_not_ready' => 'RustDesk setup has not reached verified ready yet. Wait for the next retry or use the administrator repair action.',
+        'remote_session_may_be_active' => 'RustDesk may have a live or unknown control session, so Milepost will not interrupt it. Close any RustDesk Connection Manager or control-panel windows (or reboot), then retry Repair remote access.',
         'remote_report_missing' => 'No current remote-readiness report is available.',
         'remote_report_malformed' => 'The remote-readiness report was rejected.',
         'remote_report_stale' => 'The remote-readiness report is stale.',
@@ -545,6 +581,9 @@ function mp_remote_access_decision(
 
     if ($platform === 'windows') {
         $reasons = [];
+        if (!mp_remote_windows_version_supported($agent)) {
+            $reasons[] = 'windows_agent_version_unsupported';
+        }
         if (!$isOnline) $reasons[] = 'agent_offline';
         if ($id === '') $reasons[] = 'device_id_missing';
 
@@ -595,6 +634,10 @@ function mp_remote_access_decision(
                 $reasons[] = 'remote_readiness_contract_missing';
             }
             $provision = $status['provision_status'] ?? null;
+            if (mp_remote_windows_session_deferred_outcome(
+                $status['provision_detail'] ?? null) !== '') {
+                $reasons[] = 'remote_session_may_be_active';
+            }
             if ($provision === 'failed') {
                 $reasons[] = 'remote_provisioning_failed';
             } elseif ($provision === 'degraded') {

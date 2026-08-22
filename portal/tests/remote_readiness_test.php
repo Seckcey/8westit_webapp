@@ -65,18 +65,22 @@ function rr_windows(
     ?int $statusReceivedAt = null,
     ?string $statusDeviceId = null,
     string $readinessContract = MP_REMOTE_WINDOWS_READINESS_CONTRACT,
-    bool $currentHeartbeatCredential = true
+    bool $currentHeartbeatCredential = true,
+    string $agentVersion = '1.21.3',
+    string $provisionDetail = ''
 ): array {
     $status = mp_remote_status_sanitize([
         'installed' => true,
         'service' => $service,
         'readiness_contract' => $readinessContract,
         'provision_status' => $provision,
+        'provision_detail' => $provisionDetail,
     ], $statusDeviceId ?? $deviceId, $statusReceivedAt ?? ($now - 5), $currentHeartbeatCredential);
     return [
         'id' => 5,
         'tenant_id' => 7,
         'os_name' => 'Microsoft Windows 11 Pro',
+        'agent_version' => $agentVersion,
         'capabilities_json' => '["rustdesk_remote_in"]',
         'last_seen_at' => gmdate('Y-m-d H:i:s', $now - 5),
         'heartbeat_secs' => 60,
@@ -347,10 +351,18 @@ rr_check($historicalCredentialDecision['state'] === 'blocked'
     && $historicalCredentialDecision['reason_codes'] === ['remote_credential_not_current'],
     'F3c a historical stored password cannot replace same-heartbeat verified credential proof');
 $legacyWindows = mp_remote_access_decision(
-    rr_windows($now, readinessContract: ''), null, null, $now);
+    rr_windows($now, readinessContract: 'windows_private_relay_v2', agentVersion: '1.21.2'),
+    null, null, $now);
 rr_check($legacyWindows['state'] === 'blocked'
-    && in_array('remote_readiness_contract_missing', $legacyWindows['reason_codes'], true),
-    'F3d old provisioning ok cannot impersonate the 1.21.2 verified private-relay contract');
+    && in_array('remote_readiness_contract_missing', $legacyWindows['reason_codes'], true)
+    && in_array('windows_agent_version_unsupported', $legacyWindows['reason_codes'], true),
+    'F3d superseded 1.21.2/v2 provisioning ok cannot impersonate the 1.21.3/v3 private-relay contract');
+$oldVersionV3 = mp_remote_access_decision(
+    rr_windows($now, agentVersion: '1.21.2'), null, null, $now);
+rr_check($oldVersionV3['state'] === 'blocked'
+    && $oldVersionV3['reason_codes'] === ['windows_agent_version_unsupported']
+    && str_contains(mp_remote_reason_text('windows_agent_version_unsupported'), 'Windows'),
+    'F3e a synthetic 1.21.2 heartbeat cannot impersonate v3 readiness or expose the handoff');
 $windows['last_seen_at'] = gmdate('Y-m-d H:i:s', $now - 1000);
 rr_check(in_array('agent_offline', mp_remote_access_decision($windows, null, null, $now)['reason_codes'], true),
     'F4 offline Windows is blocked even when its last status was healthy');
@@ -377,6 +389,22 @@ $repairRequiredWindows = mp_remote_access_decision(
 rr_check(in_array('remote_provisioning_repair_required', $repairRequiredWindows['reason_codes'], true)
     && str_contains(mp_remote_reason_text('remote_provisioning_repair_required'), 'administrator must use Repair remote access'),
     'F8b repair_required is an explicit blocked state with administrator repair guidance');
+$sessionDeferredWindows = mp_remote_access_decision(rr_windows(
+    $now,
+    provision: 'degraded',
+    provisionDetail: 'outcome=active_session_deferred_before_stopped_mutation arbitrary=DO_NOT_RENDER'
+), null, null, $now);
+$inventedDeferredWindows = mp_remote_access_decision(rr_windows(
+    $now,
+    provision: 'degraded',
+    provisionDetail: 'outcome=invented_session_token arbitrary=DO_NOT_RENDER'
+), null, null, $now);
+rr_check(in_array('remote_session_may_be_active', $sessionDeferredWindows['reason_codes'], true)
+    && !in_array('remote_session_may_be_active', $inventedDeferredWindows['reason_codes'], true)
+    && str_contains(mp_remote_reason_text('remote_session_may_be_active'), 'will not interrupt')
+    && str_contains(mp_remote_reason_text('remote_session_may_be_active'), 'Connection Manager')
+    && !str_contains(mp_remote_reason_text('remote_session_may_be_active'), 'DO_NOT_RENDER'),
+    'F8c only allowlisted session-deferred outcomes surface fixed close-or-reboot Repair guidance');
 $pendingWindows = mp_remote_access_decision(rr_windows($now, provision: 'applying'), null, null, $now);
 rr_check(in_array('remote_provisioning_not_ready', $pendingWindows['reason_codes'], true),
     'F9 in-progress Windows provisioning is not prematurely ready');

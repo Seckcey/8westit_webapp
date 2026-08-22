@@ -82,7 +82,7 @@ final class CapturePdo extends PDO
     public bool $jobFound = true;
     public string $agentOsName = 'Microsoft Windows 11 Pro';
     public string $agentCapabilities = '["powershell_jobs"]';
-    public string $agentVersion = '1.21.2';
+    public string $agentVersion = '1.21.3';
     public string $jobType = '';
     public bool $suspendAfterFirstCommit = false;
     public bool $removeCapabilitiesAfterFirstCommit = false;
@@ -118,7 +118,7 @@ final class CapturePdo extends PDO
             $this->agentCapabilities = '[]';
         }
         if ($this->downgradeAfterFirstCommit && $this->commits === 1) {
-            $this->agentVersion = '1.21.1';
+            $this->agentVersion = '1.21.2';
         }
         return true;
     }

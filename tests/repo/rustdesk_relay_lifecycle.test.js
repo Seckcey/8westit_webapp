@@ -73,14 +73,27 @@ test('incomplete installs are repaired and stopped services recover without beco
 
 test('relay apply succeeds only after authoritative LocalService read-back and Running service', () => {
   assert.match(MANAGER, /AuthoritativeServiceConfigDirectory\(\)/);
+  assert.match(MANAGER, /fileChangeRequired = !beforeRead[\s\S]*RelayOwnedConfigMatches\(before, _relayHost, _relayKey\)/,
+    'restart eligibility is semantic over Milepost-owned keys, not whole-file byte equality');
+  assert.match(MANAGER, /MergeRelayConfigContent\([\s\S]*IsOwnedOptionsAssignment/,
+    'managed keys are merged section-aware while unrelated RustDesk bytes remain outside ownership');
   assert.match(MANAGER, /EvaluateRelayPostcondition\(/);
   assert.match(MANAGER, /relay_config_and_service_verified/);
   assert.match(MANAGER, /authoritative_config_reread_failed/);
   assert.match(MANAGER, /relay_key_mismatch/);
-  assert.match(MANAGER, /active_session_deferred_after_write_rolled_back/);
-  assert.match(MANAGER, /RestoreRelayConfig\(/,
-    'a session won after write must restore authority so restart-required state is not lost');
-  assert.match(HARNESS, /next session-free retry still detects the authoritative change and restarts before success/);
+  assert.match(MANAGER, /RestartServiceWithStoppedMutation\([\s\S]*SessionActive\(\)[\s\S]*ControlRelayServiceMutationPhase\("stop"/,
+    'the final conservative session gate lives inside the stop-first mutation helper');
+  assert.match(MANAGER, /try[\s\S]*mutation != null && mutation\(\)[\s\S]*finally[\s\S]*ControlRelayServiceMutationPhase\("start"/,
+    'a proven stop brackets the mutation callback and Start remains a finally action');
+  assert.match(MANAGER, /MutateAuthoritativeRelayConfigWhileStopped\([\s\S]*TryReadRelayConfig\([\s\S]*MergeRelayConfigContent\([\s\S]*WriteToml\([\s\S]*string\.Equals\(exactReadBack, merged/,
+    'authority is re-read, merged, atomically written, and exactly verified while stopped');
+  assert.match(MANAGER, /RestoreRelayConfigWhileStopped\(/,
+    'failed stopped-phase mutation or Start recovery restores only the stopped snapshot');
+  assert.match(MANAGER, /File\.Replace\(tempPath, path, backupPath, true\)/,
+    'production config writes use a same-directory atomic replace with backup');
+  assert.match(HARNESS, /failed initial start restores the stopped snapshot, retries start once, and keeps restart debt/);
+  assert.match(HARNESS, /password\/security mutations do not trigger a session probe, rewrite, restart, or degraded receipt/);
+  assert.match(HARNESS, /each auxiliary profile is merged from its own bytes/);
   assert.match(MANAGER, /Milepost\.relay-restart-required/,
     'restart-required state must survive an agent process loss');
   assert.match(HARNESS, /new manager consumes the durable marker and restarts before accepting an already-matching file/);
@@ -154,11 +167,11 @@ test('current Windows readiness is periodically revalidated from one cache recei
     'ID, version, and status must derive from one captured snapshot reference');
   assert.equal((WORKER.match(/readiness_contract"] = RustDeskReadinessContract/g) || []).length, 2,
     'normal and update-transition status both emit the readiness contract');
-  assert.match(WORKER, /windows_private_relay_v2/,
+  assert.match(WORKER, /windows_private_relay_v3/,
     'normal and update-transition status identify the new readiness semantics');
   assert.match(WORKER, /ReportableRustDeskProvisionStatus\(bool updateBusy\)[\s\S]*!configuredThisProcess \|\| updateBusy[\s\S]*RustDeskProvisionDegradedStatus/,
-    'an old persisted ok token cannot be relabeled as v2 proof before current-process verification');
-  assert.match(HARNESS, /persisted pre-v2 ok token is non-launchable/);
+    'an old persisted ok token cannot be relabeled as v3 proof before current-process verification');
+  assert.match(HARNESS, /persisted pre-v3 ok token is non-launchable/);
   assert.match(WORKER, /ReplaceRustDeskManager[\s\S]*DeviceId = ""[\s\S]*ServiceState = manager == null \? "unavailable" : "revalidating"/,
     'a relay-manager rotation must immediately expire the prior identity receipt');
   assert.match(STATE, /HasVerifiedRustDeskCredential\(\)[\s\S]*RustDeskProvisionStatus != RustDeskProvisionLegacyStatus/,
