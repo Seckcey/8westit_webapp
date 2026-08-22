@@ -1,12 +1,12 @@
 <?php
 /**
- * Milepost Script Library — admin-only review and default-off Community import surface.
+ * Milepost Script Library — admin-only review, default-off import, and owner-withdrawal surface.
  *
  * Community and Mine reads come only from the tenant-bound, whitelisted store adapters. Built-in
  * entries come from the code-defined catalog. This page displays library evidence and frozen bodies;
- * a literal-true release gate may offer one separately reviewed import. An import creates only a tenant-owned
- * private copy and does not itself approve, schedule, automate, dispatch, or run it; this GET route never
- * changes library, approval, schedule, automation, job, or agent state.
+ * a literal-true release gate may offer one separately reviewed import. Mine may issue a separately reviewed
+ * owner-withdrawal intent even while new imports and publications are off, so containment remains available.
+ * This GET route never changes library, approval, schedule, automation, job, or agent state.
  */
 declare(strict_types=1);
 
@@ -108,6 +108,32 @@ if ($httpStatus === 200 && $importEnabled && $view === 'community' && $mode === 
         }
     } catch (Throwable $e) {
         $importIntentUnavailable = true;
+    }
+}
+
+$withdrawIntent = null;
+$withdrawIntentUnavailable = false;
+if ($httpStatus === 200 && $view === 'mine' && $mode === 'detail'
+    && is_array($result['publication'] ?? null) && empty($result['publication']['withdrawn'])) {
+    $publication = $result['publication'];
+    $actorId = mp_community_positive_id($user['id'] ?? null);
+    try {
+        $tenantId = tenant_require();
+        $csrf = csrf_token();
+        $issued = $actorId === null ? mp_community_review_token_refusal()
+            : mp_community_review_token_issue($_SESSION, $tenantId, $actorId, 'withdraw', [
+                'publication_id' => $publication['id'] ?? null,
+                'catalog_revision' => $publication['catalog_revision'] ?? null,
+            ], time());
+        if (!empty($issued['ok']) && is_string($issued['token'] ?? null)
+            && is_string($csrf) && preg_match('/^[0-9a-f]{64}$/D', $csrf) === 1
+            && session_write_close() === true && session_status() !== PHP_SESSION_ACTIVE) {
+            $withdrawIntent = ['csrf' => $csrf, 'review_token' => $issued['token']];
+        } else {
+            $withdrawIntentUnavailable = true;
+        }
+    } catch (Throwable $e) {
+        $withdrawIntentUnavailable = true;
     }
 }
 
@@ -224,6 +250,31 @@ layout_header('Script Library', $user, false, true);
           <p class="muted small">Import is temporarily unavailable. Reload and review the current publication before trying again.</p>
         <?php else: ?>
           <p class="muted small">Tenant-to-tenant import is currently off on this Milepost server.</p>
+        <?php endif; ?>
+      </div>
+    <?php endif; ?>
+    <?php if ($view === 'mine' && empty($item['withdrawn'])): ?>
+      <div class="mp-panel" style="margin-top:14px">
+        <div class="mp-panel-title">Withdraw this publication</div>
+        <?php if (is_array($withdrawIntent)): ?>
+          <p class="muted small">Withdrawal immediately removes this publication from Community discovery and new imports. It cannot be reversed, and it does not delete private copies another tenant already saved.</p>
+          <form method="post" action="script_library_withdraw.php" autocomplete="off">
+            <input type="hidden" name="csrf" value="<?= e((string)$withdrawIntent['csrf']) ?>">
+            <input type="hidden" name="action" value="withdraw">
+            <input type="hidden" name="review_token" value="<?= e((string)$withdrawIntent['review_token']) ?>">
+            <label>Reason
+              <select name="reason_code" required>
+                <option value="" selected disabled>Choose a reason</option>
+                <option value="safety_concern">Safety concern</option>
+                <option value="incorrect_behavior">Incorrect behavior</option>
+                <option value="superseded">Replaced by a newer publication</option>
+                <option value="no_longer_supported">No longer supported</option>
+              </select>
+            </label>
+            <button type="submit" class="btn-sm btn-danger">Withdraw publication</button>
+          </form>
+        <?php elseif ($withdrawIntentUnavailable): ?>
+          <p class="muted small">Withdrawal is temporarily unavailable. Reload and review the current publication before trying again.</p>
         <?php endif; ?>
       </div>
     <?php endif; ?>

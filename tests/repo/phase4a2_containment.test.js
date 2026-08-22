@@ -508,8 +508,13 @@ const ENGINE_FROZEN = {
     // meta-guard that once byte-pinned this whole table against main was retired by the same
     // founder ruling — see phase4a4_automation_approval.test.js §10.) Re-pinned again in Slice B
     // per the header note (seam routing only), and in T-7 per the 2026-08-10 header note (strict
-    // ownership predicate on the UPDATE branches).
-    script_save: '8c3b3bda71538a7304a01a2251ef10e176ccea6f38d924a0488d32a4b0c294f5',
+    // ownership predicate on the UPDATE branches). Re-pinned 2026-08-21 for the reviewed Community
+    // publish/withdraw slice: the only new save behavior is an explicit human risk declaration. It is
+    // stored with review_required on the same tenant-owned version bump; AI-created rows retain mandatory
+    // review, omitted legacy metadata preserves the prior value, invalid explicit risk refuses before SQL,
+    // and no enablement, matching, dispatch,
+    // cooldown, reservation, payload, or schedule behavior changed.
+    script_save: 'a934d8f7f1a7735ec2b66bab78ec462e6d112f9f4a4fa7dd070252f76f0998d9',
     schedules_list: '01adff7266ef05ee93e47ea557e0d87b510b543d1164e50cd20d2d1e0d248888',
     schedule_delete: 'b02c2716496762139e86640293ee8730573f1c5449bbd2ce3b0588d4644625aa',
   },

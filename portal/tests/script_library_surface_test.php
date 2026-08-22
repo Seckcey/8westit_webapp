@@ -187,6 +187,91 @@ slt('the import release gate is literal-true and fails closed for missing or mal
     && !mp_script_library_import_enabled(['import_enabled' => 1])
     && !mp_script_library_import_enabled(['import_enabled' => 'true']));
 
+/* 3b. Exact publish review, publish POST, and withdrawal POST contracts. */
+$publishReview = mp_script_library_publish_review_request(
+    ['script' => '4294967295'],
+    'script=4294967295'
+);
+slt('publish review preserves the full unsigned script identity through one exact query',
+    $publishReview === ['ok' => true, 'script_id' => 4294967295]);
+$invalidPublishReviews = [
+    [[], ''],
+    [['script' => '0'], 'script=0'],
+    [['script' => '01'], 'script=01'],
+    [['script' => '4294967296'], 'script=4294967296'],
+    [['script' => ['7']], 'script=7'],
+    [['script' => '7', 'extra' => '1'], 'script=7&extra=1'],
+    [['script' => '7'], 'script=%37'],
+    [['script' => '7'], 'script=7&script=7'],
+];
+$publishReviewsRefused = true;
+foreach ($invalidPublishReviews as [$parsed, $raw]) {
+    if (mp_script_library_publish_review_request($parsed, $raw)
+        !== ['ok' => false, 'reason' => 'invalid_request']) {
+        $publishReviewsRefused = false;
+        break;
+    }
+}
+slt('publish review refuses missing, duplicate, encoded, overflowing, array, and extra selectors',
+    $publishReviewsRefused);
+
+$publishPost = ['csrf' => $csrf, 'action' => 'publish', 'review_token' => $reviewToken];
+$publishExpected = ['ok' => true, 'action' => 'publish', 'review_token' => $reviewToken];
+slt('publish POST accepts only CSRF, literal action, and opaque review token',
+    mp_script_library_publish_request(
+        $publishPost,
+        'action=publish&review_token=' . $reviewToken . '&csrf=' . $csrf
+    ) === $publishExpected
+    && mp_script_library_publish_request($publishPost + ['source_script_id' => '7'])['ok'] === false
+    && mp_script_library_publish_request(
+        $publishPost,
+        'csrf=' . $csrf . '&action=%70ublish&review_token=' . $reviewToken
+    )['ok'] === false);
+
+$withdrawPost = [
+    'csrf' => $csrf,
+    'action' => 'withdraw',
+    'review_token' => $reviewToken,
+    'reason_code' => 'safety_concern',
+];
+$withdrawExpected = [
+    'ok' => true,
+    'action' => 'withdraw',
+    'reason_code' => 'safety_concern',
+    'review_token' => $reviewToken,
+];
+slt('withdraw POST accepts one finite reason code without browser mutation authority',
+    mp_script_library_withdraw_request(
+        $withdrawPost,
+        'reason_code=safety_concern&review_token=' . $reviewToken . '&csrf=' . $csrf . '&action=withdraw'
+    ) === $withdrawExpected
+    && mp_script_library_withdraw_request($withdrawPost + ['publication_id' => '7'])['ok'] === false
+    && mp_script_library_withdraw_request(array_merge($withdrawPost, ['reason_code' => 'custom']))['ok'] === false
+    && mp_script_library_withdraw_request(
+        $withdrawPost,
+        'csrf=' . $csrf . '&action=withdraw&review_token=' . $reviewToken . '&reason_code=safety%5fconcern'
+    )['ok'] === false);
+
+$reasons = [
+    'safety_concern' => 'Withdrawn because of a safety concern.',
+    'incorrect_behavior' => 'Withdrawn because the script behaved incorrectly.',
+    'superseded' => 'Withdrawn because a newer publication replaces it.',
+    'no_longer_supported' => 'Withdrawn because the publisher no longer supports it.',
+];
+$reasonsExact = true;
+foreach ($reasons as $code => $expectedReason) {
+    if (mp_script_library_withdraw_reason($code) !== $expectedReason) $reasonsExact = false;
+}
+slt('withdrawal reasons are a fixed server-side map and arbitrary text is refused',
+    $reasonsExact && mp_script_library_withdraw_reason('other') === null);
+slt('the publish release gate is literal-true while withdrawal has no release gate',
+    mp_script_library_publish_enabled(['publish_enabled' => true])
+    && !mp_script_library_publish_enabled([])
+    && !mp_script_library_publish_enabled(null)
+    && !mp_script_library_publish_enabled(['publish_enabled' => false])
+    && !mp_script_library_publish_enabled(['publish_enabled' => 1])
+    && !mp_script_library_publish_enabled(['publish_enabled' => 'true']));
+
 /* 4. Whitelisted Built-in list and exact detail projections. */
 $hostileName = '<img src=x onerror=alert(1)>';
 $hostileDescription = 'Use <b>only after review</b> & confirm.';
@@ -296,6 +381,10 @@ $serverBefore = $_SERVER;
 $sessionWasActive = session_status();
 mp_script_library_request(['view' => 'community']);
 mp_script_library_import_request($importPost, $rawPrefix);
+mp_script_library_publish_review_request(['script' => '7'], 'script=7');
+mp_script_library_publish_request($publishPost);
+mp_script_library_withdraw_request($withdrawPost);
+mp_script_library_withdraw_reason('safety_concern');
 mp_script_library_builtin_list($catalog);
 mp_script_library_builtin_detail($catalog, 'fix_restart_spooler');
 slt('helper calls leave request globals and session state untouched',

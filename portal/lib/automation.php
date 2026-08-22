@@ -597,3 +597,13 @@ function automation_playbook_templates(): array
          'body' => "Restart-Service -Name Spooler -Force -ErrorAction SilentlyContinue\nWrite-Output 'Print Spooler restarted.'"],
     ];
 }
+
+/** Required human risk declaration for the three legacy one-click playbooks. */
+function automation_playbook_risk_level(string $key): ?string
+{
+    return [
+        'clear_temp' => 'medium',
+        'flush_dns' => 'low',
+        'restart_spooler' => 'medium',
+    ][$key] ?? null;
+}

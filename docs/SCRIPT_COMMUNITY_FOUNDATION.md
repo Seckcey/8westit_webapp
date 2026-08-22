@@ -1,21 +1,24 @@
-# Community Script Library — Default-Off Import Slice
+# Community Script Library — Reviewed Publish, Withdraw, and Private-Copy Import
 
-**Status: implemented in source only and merged on GitHub through
-`f23ddb01aa60cf651915f733a223a970bc5c707d`, including an admin-only review surface and an import-only action
-behind a literal-true release gate that is default off. Nothing in this slice is applied, deployed,
-published, shared, imported, approved, enabled, scheduled, or executed in production.** See the canonical
+**Status: implemented in source only. The foundation and default-off import baseline is merged on GitHub
+through `f23ddb01aa60cf651915f733a223a970bc5c707d`; this document also covers the reviewed publish and
+owner-withdraw application slice. Publish and import each have a separate literal-true release gate that is
+default off. Withdrawal deliberately has no release gate so a publisher retains an emergency recall path.
+Nothing in this feature has been applied, deployed, published, shared, imported, withdrawn, approved,
+enabled, scheduled, or executed in production.** See the canonical
 [`2026-08-21 resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md) for the merged PR chain and exact
 restart point.
 
 This slice builds the storage, pure decision contracts, and closed database-backed adapter needed for
 tenant-to-tenant script sharing. `public/script_library.php` remains an admin-only, GET-only review page
-that may call the four whitelisted Community/Mine read APIs and the pure Built-in catalog. On one complete,
-visible other-tenant Community detail, and only while `script_community.import_enabled` is the literal boolean
-`true`, it may issue a single-use reviewed import intent and render the import form after the escaped frozen
-body. `public/script_library_import.php` is the only mutation entry point and may invoke only the private-copy
-`mp_community_import()` operation. Import does not itself approve, schedule, automate, dispatch, or run the
-copy. It has not been deployed. Every execution path continues to read only a tenant's own mutable scripts
-plus product-built-in rows.
+that may call the four whitelisted Community/Mine read APIs and the pure Built-in catalog. A visible
+other-tenant Community detail may issue one reviewed import intent only while `script_community.import_enabled`
+is literal `true`. An active owned Mine detail may always issue one reviewed withdrawal intent. The separate
+admin-only, GET-only `public/script_library_publish_review.php` page shows one exact tenant-owned script body,
+risk evidence, and current version-bound approval; it may issue a publish intent only while
+`script_community.publish_enabled` is literal `true`. The three POST actions may each invoke only their exact
+closed-store operation. None approves, schedules, automates, dispatches, or runs a script. They have not been
+deployed. Every execution path continues to read only a tenant's own mutable scripts plus product-built-in rows.
 
 ## Safety boundary
 
@@ -79,16 +82,24 @@ forward-only upgrade planning. The initial policy is intentionally narrow:
   attribution; administrators retain the existing confirmed per-device manual run afterward; and
 - community content can never acquire a built-in Self-Healing v2 profile, even if its body resembles one.
 
+Human-authored scripts now require an explicit Low, Medium, or High risk declaration in the admin editor.
+The declaration is stored on the same tenant-owned version bump, so changing it makes the prior approval stale.
+Medium and High derive `review_required=1`; AI-created scripts retain mandatory review even when a later human
+edit declares Low risk. The legacy one-click playbooks have fixed declarations. A risk label is evidence for
+review, never approval and never permission to execute.
+
 Approval fingerprints keep their historical legacy and built-in bytes unchanged. A valid community copy
 uses a distinct fingerprint contract that binds the importing tenant, publisher tenant, publication, stable
 key, and exact revision. Partial or forged community provenance fails closed.
 
-## Closed transactional adapter — import-only mutation surfaced behind a release gate
+## Closed transactional adapter — exact reviewed mutation entrypoints
 
 `portal/lib/script_community_store.php` is the sole application writer. `public/script_library.php` may call
 only `mp_community_browse()`, `mp_community_detail()`, `mp_community_mine()`, and
-`mp_community_mine_detail()`. The dedicated import action may call only `mp_community_import()` after its
-review intent has been durably consumed. Publish, withdrawal, and upgrade mutations remain unreachable.
+`mp_community_mine_detail()`. The dedicated action routes may call only their matching operations after their
+review intents have been durably consumed: `script_library_publish.php` calls `mp_community_publish()`,
+`script_library_import.php` calls `mp_community_import()`, and `script_library_withdraw.php` calls
+`mp_community_withdraw()`. Confirmed upgrade remains unreachable.
 They do not accept tenant identity from a caller; they derive the bound tenant, require an
 active tenant administrator, and re-run the pure contract while the participating rows are locked.
 Mutations and tenant-attributed audit evidence use the same PDO and commit or roll back together.
@@ -114,13 +125,14 @@ publisher history, so it includes the acting tenant's withdrawn publications wit
 other tenants or importable again. Withdrawal stops future imports but never silently deletes or rewrites an
 existing tenant copy.
 
-## Import-only review-token boundary — source-built and default off
+## Review-token boundary — source-built; publish/import default off
 
-`portal/lib/script_community_review_token.php` supplies the database-free handoff between the full-body
-Community review and one later import request. The helper itself still opens no session, reads no request
+`portal/lib/script_community_review_token.php` supplies the database-free handoff between full-body review
+and a later publish, Community import, Mine withdrawal, or confirmed-upgrade request. The helper itself opens
+no session, reads no request
 global, accepts no PDO, writes no audit record, and cannot publish, withdraw, import, upgrade, approve,
-schedule, dispatch, or run a script. The GET page may call only its issue primitive and the dedicated action
-may call only its consume primitive.
+schedule, dispatch, or run a script. Review pages may call only its issue primitive and dedicated actions may
+call only its consume primitive.
 
 An issued opaque token is single-purpose and session-scoped. Its server-held record binds the exact tenant,
 authenticated user, action, canonical evidence for that reviewed action, and expiry. That evidence carries
@@ -129,19 +141,19 @@ the opaque value itself is not authority to substitute any of them. The raw toke
 session retains only its SHA-256 digest and bound record. Consumption is single-use and returns the previously
 bound evidence only when tenant, user, action, expiry, and token all still match.
 
-The source-built controller derives tenant and user identity from the authenticated server-side context and
-the GET page issues a token only for the same complete frozen body and review evidence it renders. The
-mutation boundary is POST-only and accepts exactly the CSRF token, literal `import` action, and opaque review
-token. Tenant, actor, source/local/publication IDs, fingerprint, body, and revision are not accepted again as
-POST authority. Token consumption is only a reviewed-intent handoff; the closed store still rechecks live
+The source-built controllers derive tenant and user identity from the authenticated server-side context and
+each GET page issues a token only for the same complete body and review evidence it renders. The
+mutation boundaries are POST-only. Publish/import accept exactly the CSRF token, literal action, and opaque
+review token. Withdrawal adds one finite reason code that maps to fixed server text; it cannot submit arbitrary
+reason text. Tenant, actor, source/local/publication IDs, fingerprint, body, and revision are not accepted again
+as POST authority. Token consumption is only a reviewed-intent handoff; the closed store still rechecks live
 administrator authority and every locked database invariant before writing.
 
 The action consumes while holding PHP's native persistent-session lock, then requires a successful
-`session_write_close()` and an inactive session before it may open its post-auth import database handle or
-invoke the store. The
-session-lock/concurrency proof starts two real processes with one file session and the same opaque token,
-pauses the winning store call, and proves exactly one store invocation while the replay sees the durable burn.
-It also proves a forced session-write failure prevents every post-auth import database and store call, and
+`session_write_close()` and an inactive session before it may open its post-auth database handle or
+invoke the store. The session-lock/concurrency proofs start two real processes with one file session and the same opaque token,
+pause the winning import, publish, and withdrawal store calls, and prove exactly one matching store invocation
+while each replay sees the durable burn. They also prove a forced session-write failure prevents every post-auth database and store call, and
 unrelated session state survives. The store may reopen the already-burned session during its live-auth recheck; that cannot
 restore the consumed record.
 
@@ -156,12 +168,23 @@ restore the consumed record.
 - `portal/tests/script_library_controller_test.php` executes the real page against hermetic read fixtures and
   proves gate order, one selected Community/Mine adapter call per eligible request, no library/global-count
   gather for invalid or Built-in views, neutral 404s, full-width IDs, escaped hostile detail, body-free
-  summaries, sensitive response mode, and the absence of library or operational writes.
+  summaries, sensitive response mode, always-available owner-withdraw intent, and the absence of library or
+  operational writes.
+- `portal/tests/script_library_publish_review_controller_test.php` executes the exact-source GET review and
+  proves escaped full-body evidence, fingerprint agreement, approval eligibility, a literal-true default-off
+  publish gate, digest persistence, and no token/form for stale or ineligible material.
 - `portal/tests/script_library_import_controller_test.php` executes the real import action against hermetic
   authority/token/store fixtures and proves strict parsed-plus-raw POST grammar, gate ordering, fixed outcomes,
   and the absence of caller-supplied mutation authority.
 - `portal/tests/script_community_import_session_test.php` supplies the real two-process native file-session
   replay, durable-burn, preserved-unrelated-state, and session-write-failure proof.
+- `portal/tests/script_library_management_controller_test.php` executes the real publish and withdrawal POST
+  actions and proves strict parsed/raw forms, exact server-bound arguments, gate order, fixed reasons, full-width
+  publication identity, and withdrawal reachability without a release switch.
+- `portal/tests/script_community_management_session_test.php` supplies native two-process same-session races
+  for both publish and withdrawal and proves each opaque token can reach its matching store only once.
+- `portal/tests/script_risk_declaration_test.php` proves human risk storage/versioning, invalid-value refusal,
+  legacy omission preservation, derived review requirements, and mandatory AI review preservation.
 - `portal/tests/audit_write_test.php` proves explicit-PDO audit writes share the caller's transaction,
   remain compatible with the legacy wrapper, and refuse tenant-sensitive evidence without attribution.
 - `portal/tests/phase4a4_automation_approval_test.php` proves fingerprint compatibility and community
@@ -181,9 +204,9 @@ restore the consumed record.
   metadata, unsigned keyset order, and `FORCE INDEX` service without filesort after the blocker is released.
 - `portal/tests/script_community_runtime_db_test.php` exercises the closed adapter against disposable MySQL
   with multiple tenants, immutable/readback proofs, idempotency, rollback, and competing-operation checks.
-- `tests/repo/script_community.test.js` pins the exact GET issuance and import-only consumption/store
-  entrypoints, keeps publish/withdraw/upgrade unreachable, proves escaped detail plus body-free summaries,
-  and ensures execution surfaces never read the shared publication tables.
+- `tests/repo/script_community.test.js` pins the exact GET issuance and publish/import/withdraw consumption/store
+  entrypoints, keeps confirmed upgrade unreachable, proves escaped detail plus body-free summaries, and ensures
+  execution surfaces never read the shared publication tables.
 
 ## Protected migration paths — source-built, not applied
 
@@ -225,15 +248,14 @@ is refused rather than resumed or rewritten.
 ## Remaining slices and production gates
 
 The source-only adapter includes the tenant-bound Mine publisher-history read model, including owned
-withdrawn publications. The admin-only Mine / Community / Built-in review experience and copy-on-import
-action are merged on `main` through `f23ddb01aa60cf651915f733a223a970bc5c707d`; the page remains GET-only
-and import remains behind its separate default-off gate. The next bounded application slice is explicit
-publish and withdrawal together, followed by confirmed upgrade. Publication must not ship without its
-immediate recall path, and no publication may be executed directly.
+withdrawn publications. The earlier Mine / Community / Built-in review and default-off copy-on-import baseline
+is merged on `main` through `f23ddb01aa60cf651915f733a223a970bc5c707d`. The current source slice adds the
+separate exact-source publish review, default-off publish action, and always-available owner withdrawal. The
+next bounded application slice is confirmed upgrade of an unchanged private copy. No publication may execute
+directly.
 
-Before those mutation routes can ship, that slice must also:
+Before confirmed upgrade can ship, that slice must:
 
-- present risk signals and declared risk as review evidence without silently granting approval;
 - require a separate explicit confirmation before replacing an older private copy; and
 - keep every resulting copy inside the tenant's existing execution boundaries: confirmed manual admin run
   remains available, while scheduled or automatic use retains its approval and release gates.
@@ -241,10 +263,11 @@ Before those mutation routes can ship, that slice must also:
 Database CHECKs provide coarse shape protection; the locked adapter re-runs the stricter pure validation
 before every publication, withdrawal, import, or upgrade write.
 
-Only the admin-only, GET-only `script_library.php` page invokes the four Community/Mine read APIs or review
-token issuance. Only `script_library_import.php` consumes that token and invokes the import mutation. Publish,
-withdrawal, and upgrade mutations remain unreachable, and no API, cron, approval, schedule, dispatch, job, or
-execution path reads a publication. The import slice itself adds no schema;
+Only the admin-only, GET-only `script_library.php` page invokes the four Community/Mine read APIs. It may issue
+import or owner-withdraw review intent; the separate admin-only, GET-only publish review may issue publish
+intent. The three POST actions consume only their matching action token and invoke only their matching store
+mutation. Confirmed upgrade remains unreachable, and no API, cron, approval, schedule, dispatch, job, or
+execution path reads a publication. This application slice adds no schema;
 the Mine index is a separate protected migration. No schema has been applied to production, and neither
 community migration has a live receipt. No portal bytes have been deployed for this slice. The
 checksum-pinned protected path is implemented in source, but server-tool synchronization, operator

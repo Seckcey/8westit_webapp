@@ -438,14 +438,15 @@ return [
         'scheduled_enabled' => false,  // master gate for scheduled-script dispatch (Phase 4A.2)
     ],
 
-    // --- Community Script Library — tenant-to-tenant private-copy import ---
-    // RELEASE SWITCH — DEFAULT OFF AND LITERAL-TRUE ONLY (missing, malformed, 1, and "true" remain off).
-    // While false, the read-only Community / Mine / Built-in library stays available, but no review token
-    // or import form is issued and the POST endpoint refuses before consuming a token or touching storage.
-    // Enabling this permits only a consciously reviewed frozen Community publication to be copied into the
-    // acting tenant as a private script. Import does NOT approve it for scheduled/automatic use, create a
-    // schedule or automation, dispatch it, or run it. Existing confirmed per-device manual run remains available.
+    // --- Community Script Library — tenant-to-tenant sharing and private-copy import ---
+    // RELEASE SWITCHES — DEFAULT OFF AND LITERAL-TRUE ONLY (missing, malformed, 1, and "true" remain off).
+    // Publishing accepts only an exact approved, tenant-owned, human-authored version after a separate review.
+    // Import accepts only a consciously reviewed immutable publication and creates a tenant-private copy.
+    // Neither action approves, schedules, automates, dispatches, or runs a script. Publisher withdrawal is a
+    // containment action and deliberately has no release switch: an owner can withdraw an active publication
+    // even when new publishing and imports are off.
     'script_community' => [
+        'publish_enabled' => false,
         'import_enabled' => false,
     ],
 
