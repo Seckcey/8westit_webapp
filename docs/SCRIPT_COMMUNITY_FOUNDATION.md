@@ -75,15 +75,19 @@ The adapter implements these source-only operations:
   fingerprint remains approved, producing a detached frozen snapshot;
 - withdraw only a publication owned by the acting tenant, by appending one terminal withdrawal record;
 - browse and inspect active, unwithdrawn publications from other tenants with bounded keyset pagination;
+- list the acting publisher tenant's own immutable publication history, including withdrawn publications,
+  and inspect one owned historical snapshot through a separate Mine detail read;
 - import an exact frozen revision as a new private, inert tenant-owned copy with no approval, schedule,
   automation, job, or direct execution grant; and
 - explicitly upgrade an unchanged private copy only to a newer publication from the same publisher and
   source lineage, using compare-and-swap evidence and a version increment so any prior approval becomes
   stale without deleting decision history.
 
-Browse summaries do not include the script body. A detail read returns the frozen body for a future
-escaped review screen; no route currently exposes those bytes. Withdrawal stops future imports but never
-silently deletes or rewrites an existing tenant copy.
+Browse and Mine summaries do not include the script body. Their separate detail reads return the frozen
+body for a future escaped review screen; no route currently exposes those bytes. Mine is publisher history,
+so it includes the acting tenant's withdrawn publications without making them visible to other tenants or
+importable again. Withdrawal stops future imports but never silently deletes or rewrites an existing tenant
+copy.
 
 ## Validation
 
@@ -131,9 +135,11 @@ or mismatched backup is drift and is refused before further DDL.
 
 ## Remaining slices and production gates
 
-The next application slice is an admin-only Mine / Community / Built-in experience with explicit publish,
-withdraw, copy-on-import, and confirmed-upgrade actions. It must add route-level authorization, CSRF
-protection, escaped cross-tenant content, and browser/controller tests. No publication may be executed directly.
+The source-only adapter now includes the tenant-bound Mine publisher-history read model, including owned
+withdrawn publications. The next application slice is a reachable admin-only Mine / Community / Built-in
+experience with explicit publish, withdraw, copy-on-import, and confirmed-upgrade actions. It must add
+route-level authorization, CSRF protection, escaped cross-tenant content, and browser/controller tests. No
+publication may be executed directly.
 
 Before those routes can ship, that slice must also:
 
@@ -144,7 +150,9 @@ Before those routes can ship, that slice must also:
 Database CHECKs provide coarse shape protection; the locked adapter re-runs the stricter pure validation
 before every publication, withdrawal, import, or upgrade write.
 
-The checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
+No page, route, controller, API, cron, or other action loads or invokes the Mine reads or any other community
+operation. No schema has been applied and no portal bytes have been deployed for this slice. The
+checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
 confirmation, backup verification, protected apply, receipt verification, and any portal release remain
 separate human-authorized gates. The future production sequence is strict: three separate database-only
 `migrate` runs apply Self-Healing v2 storage first, built-in catalog provenance second, and this community

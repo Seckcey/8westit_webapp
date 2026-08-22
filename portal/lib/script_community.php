@@ -306,6 +306,12 @@ function mp_community_snapshot_problems(array $snapshot, bool $requirePublicatio
     if (($withdrawnBy === null) !== ($withdrawnAt === null)
         || ($withdrawnBy !== null && (mp_community_positive_id($withdrawnBy) === null
             || !mp_community_datetime_valid($withdrawnAt)))) $add('invalid_withdrawal');
+    if ($withdrawnAt !== null
+        && mp_community_datetime_valid($withdrawnAt)
+        && mp_community_datetime_valid($snapshot['published_at'] ?? null)
+        && strcmp($withdrawnAt, (string)$snapshot['published_at']) < 0) {
+        $add('invalid_withdrawal_order');
+    }
 
     $revision = $snapshot['catalog_revision'] ?? null;
     if (!is_string($revision) || preg_match('/^[0-9a-f]{64}$/D', $revision) !== 1) {
@@ -363,7 +369,8 @@ function mp_community_withdrawal_plan(
     } else {
         return mp_community_refusal('invalid_actor_mode', 'The withdrawal authorization mode is invalid.');
     }
-    if ($actor === null || !mp_community_datetime_valid($withdrawnAt)) {
+    if ($actor === null || !mp_community_datetime_valid($withdrawnAt)
+        || strcmp($withdrawnAt, (string)$snapshot['published_at']) < 0) {
         return mp_community_refusal('invalid_withdraw_context', 'The withdrawing actor or timestamp is invalid.');
     }
     $normalizedReason = trim($reason);
