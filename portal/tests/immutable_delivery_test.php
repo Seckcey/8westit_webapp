@@ -219,6 +219,8 @@ t('CMD handles UAC cancellation visibly before returning the cancellation code',
 t('CMD keeps install failures visible and names the durable safe result log',
     strpos($cmd, 'Milepost installation failed with exit code') !== false
     && strpos($cmd, 'Milepost secure handoff failed before installation; stage=') !== false
+    && strpos($cmd, 'Milepost bootstrap failed before protected logging; stage=') !== false
+    && strpos($cmd, 'If InstallerCache is absent: stage=bootstrap_process') !== false
     && strpos($cmd, 'C:\\ProgramData\\8WestIT\\InstallerCache\\MilepostInstallerResult.log') !== false
     && strpos($cmd, 'Press Enter to close') !== false);
 t('CMD propagates the elevated child and PowerShell result codes',
