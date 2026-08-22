@@ -47,7 +47,7 @@ test('the closed contract covers every current jobs enum type and never defaults
     assert.match(contract, new RegExp(`'${type}'\\s*=> \\['platforms' => \\['windows'\\], 'capability' => '[a-z_]+'(?:, 'min_agent_version' => '[0-9.]+')?\\]`),
       `${type} must explicitly name Windows plus one registered capability`);
   }
-  assert.match(contract, /'rustdesk_refresh'\s*=>[^\n]*'min_agent_version' => '1\.21\.2'/,
+  assert.match(contract, /'rustdesk_refresh'\s*=>[^\n]*'min_agent_version' => '1\.21\.3'/,
     'verified repair minimum must be part of the shared job contract');
   const decision = CAP.slice(CAP.indexOf('function mp_agent_job_decision'), CAP.indexOf('function mp_agent_allowed_job_types'));
   assert.match(decision, /\$req\['min_agent_version'\]/);
@@ -125,10 +125,10 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
     'explicit [] must not preserve stale capabilities');
   assert.match(HEARTBEAT, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,
     'an absent capabilities key must preserve storage for legacy agents');
-  assert.match(HEARTBEAT, /\$windowsV2Heartbeat = mp_agent_platform\(\$agent\) === 'windows'[\s\S]*rustdesk_readiness_repair_supported\(\$ver\)[\s\S]*rustdesk_readiness_repair_supported\(\(string\)\(\$agent\['agent_version'\]/,
-    'current Windows v2 detection must use either incoming or authenticated prior version');
-  assert.match(HEARTBEAT, /if \(\$rdStatusReported \|\| \$windowsV2Heartbeat\)[\s\S]*mp_remote_status_sanitize\(/,
-    'a Windows v2 status omission must overwrite stale readiness with a current receipt');
+  assert.match(HEARTBEAT, /\$windowsV3Heartbeat = mp_agent_platform\(\$agent\) === 'windows'[\s\S]*rustdesk_readiness_repair_supported\(\$ver\)[\s\S]*rustdesk_readiness_repair_supported\(\(string\)\(\$agent\['agent_version'\]/,
+    'current Windows v3 detection must use either incoming or authenticated prior version');
+  assert.match(HEARTBEAT, /if \(\$rdStatusReported \|\| \$windowsV3Heartbeat\)[\s\S]*mp_remote_status_sanitize\(/,
+    'a Windows v3 status omission must overwrite stale readiness with a current receipt');
 });
 
 test('macOS Remote In is readiness-gated while Linux keeps only explicit revocation and no job surface', () => {

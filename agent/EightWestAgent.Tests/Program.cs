@@ -439,6 +439,85 @@ namespace EightWest.Agent.Tests
             Assert(RustDeskManager.ParseTomlValue("password = \"dq\"", "password") == "dq",
                 "double-quoted values parse too");
 
+            const string relayMergeHost = "relay.8westit.com";
+            const string relayMergeKey = "PUBLIC_KEY_FIXTURE";
+            var encryptedConfigCredentialFixture = string.Concat(
+                "ENCRYPTED_", "PASSWORD_FIXTURE");
+            var relayMergeSource = "# preserve root comment\r\n"
+                + "nat_type = 1\r\n"
+                + "rendezvous_server = 'stale-one.invalid:21116'\r\n"
+                + "rendezvous_server = 'stale-two.invalid:21116'\r\n"
+                + "device-id = 'RUSTDESK_OWNED_FIXTURE'\r\n"
+                + "[options]\r\n"
+                + "# preserve options comment\r\n"
+                + "key = 'STALE_KEY_ONE'\r\n"
+                + "password = '" + encryptedConfigCredentialFixture + "'\r\n"
+                + "verification-method = 'use-permanent-password'\r\n"
+                + "key = 'STALE_KEY_TWO'\r\n"
+                + "custom-rendezvous-server = 'stale.invalid'\r\n"
+                + "relay-server = 'stale.invalid'\r\n"
+                + "api-server = 'https://stale.invalid'\r\n"
+                + "[unrelated]\r\n"
+                + "key = 'UNRELATED_SECTION_KEY'\r\n";
+            Assert(!RustDeskManager.RelayOwnedConfigMatches(
+                    relayMergeSource, relayMergeHost, relayMergeKey),
+                "duplicate and stale owned relay keys fail the section-aware semantic match");
+            var relayMerged = RustDeskManager.MergeRelayConfigContent(
+                relayMergeSource, relayMergeHost, relayMergeKey);
+            Assert(RustDeskManager.RelayOwnedConfigMatches(
+                    relayMerged, relayMergeHost, relayMergeKey),
+                "relay merge leaves one canonical value for every Milepost-owned key");
+            Assert(relayMerged.Contains("# preserve root comment\r\n")
+                   && relayMerged.Contains("nat_type = 1\r\n")
+                   && relayMerged.Contains("device-id = 'RUSTDESK_OWNED_FIXTURE'\r\n")
+                   && relayMerged.Contains("# preserve options comment\r\n")
+                   && relayMerged.Contains(
+                       "password = '" + encryptedConfigCredentialFixture + "'\r\n")
+                   && relayMerged.Contains("verification-method = 'use-permanent-password'\r\n")
+                   && relayMerged.Contains("[unrelated]\r\nkey = 'UNRELATED_SECTION_KEY'\r\n"),
+                "relay merge preserves unrelated fields, sections, security settings, and comments");
+            Assert(RustDeskManager.MergeRelayConfigContent(
+                    relayMerged, relayMergeHost, relayMergeKey) == relayMerged,
+                "relay merge output is byte-idempotent after canonicalization");
+            var unsupportedRelayToml = new[]
+            {
+                "['options']\nkey = 'OLD'\n",
+                "[\"options\"]\nkey = 'OLD'\n",
+                "[[options]]\nkey = 'OLD'\n",
+                "[options]\n[options]\nkey = 'OLD'\n",
+                "[security]\nvalue = 1\n[security]\nvalue = 2\n",
+                "[rendezvous_server]\nvalue = 'TABLE_CONFLICT'\n",
+                "security = 'SCALAR_CONFLICT'\n[security]\nvalue = 1\n",
+                "nat_type = 1\nnat_type = 2\n",
+                "na\u00efve = 1\n",
+                "[options]\n\"key\" = 'OLD'\n",
+                "options.key = 'OLD'\n",
+                "options = { key = 'OLD' }\n",
+                "[\"vendor]security\"]\nrelay-server = 'PRESERVE'\n[options]\nkey = 'OLD'\n",
+                "[meta]\nblob = \"\"\"\n[options]\nkey = 'SPOOF'\n\"\"\"\n",
+                "nat_type = --1\n",
+                "nat_type = 1..2\n",
+                "nat_type = 1.2.3\n",
+                "device-id = \"invalid\\qescape\"\n",
+                "device-id = 'invalid\u007fcontrol'\n",
+            };
+            var unsupportedRelayTomlRefused = true;
+            foreach (var unsupported in unsupportedRelayToml)
+            {
+                unsupportedRelayTomlRefused = unsupportedRelayTomlRefused
+                    && !RustDeskManager.RelayOwnedConfigMatches(
+                        unsupported, relayMergeHost, relayMergeKey);
+                try
+                {
+                    RustDeskManager.MergeRelayConfigContent(
+                        unsupported, relayMergeHost, relayMergeKey);
+                    unsupportedRelayTomlRefused = false;
+                }
+                catch (InvalidDataException) { }
+            }
+            Assert(unsupportedRelayTomlRefused,
+                "alternate tables, quoted/dotted keys, inline options, quoted-bracket headers, and multiline spoofing fail closed");
+
             Console.WriteLine("== Self-update guards (anti-brick: version-increase-only) ==");
             Assert(UpdateGuards.IsVersionUpgrade("1.6.0", "1.7.0"), "a higher target is an upgrade");
             Assert(UpdateGuards.IsVersionUpgrade("1.6.0", "1.6.1"), "a patch increase is an upgrade");
@@ -2377,7 +2456,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.21.2", "the RustDesk reliability hotfix agent reports version 1.21.2");
+            Assert(Worker.Version == "1.21.3", "the RustDesk config-ownership hotfix agent reports version 1.21.3");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
@@ -3409,21 +3488,20 @@ namespace EightWest.Agent.Tests
                 try { Directory.Delete(repairRoot, true); } catch { }
             }
 
-            Console.WriteLine("== 1.21.1 RustDesk relay: write/restart/re-read verified postconditions ==");
+            Console.WriteLine("== 1.21.3 RustDesk relay: semantic merge/restart/re-read postconditions ==");
             const string relayHostFixture = "relay.8westit.com";
             const string relayKeyFixture = "PROTECTED_PUBLIC_KEY_SENTINEL_7f3d";
             const string passwordLeakFixture = "PASSWORD_SENTINEL_32d8";
-            var expectedRelayToml = new StringBuilder()
-                .AppendLine("rendezvous_server = '" + relayHostFixture + ":21116'")
-                .AppendLine("nat_type = 1")
-                .AppendLine("[options]")
-                .AppendLine("custom-rendezvous-server = '" + relayHostFixture + "'")
-                .AppendLine("relay-server = '" + relayHostFixture + "'")
-                .AppendLine("api-server = ''")
-                .AppendLine("key = '" + relayKeyFixture + "'")
-                .ToString();
+            const string serviceDetailLeakFixture = "SERVICE_DETAIL_SENTINEL_51ab";
+            var expectedRelayToml = RustDeskManager.MergeRelayConfigContent(
+                "", relayHostFixture, relayKeyFixture);
             var relayPostcondition = RustDeskManager.EvaluateRelayPostcondition(
                 true, expectedRelayToml, relayHostFixture, relayKeyFixture, serviceRunning: true);
+            var multilinePostconditionSpoof = "rendezvous_server = '"
+                + relayHostFixture + ":21116'\n[meta]\nblob = \"\"\"\n[options]\n"
+                + "custom-rendezvous-server = '" + relayHostFixture + "'\n"
+                + "relay-server = '" + relayHostFixture + "'\napi-server = ''\n"
+                + "key = '" + relayKeyFixture + "'\n\"\"\"\n";
             Assert(relayPostcondition.Success
                    && relayPostcondition.OutcomeCode == "relay_config_and_service_verified",
                 "authoritative host + protected key + Running service is the only successful relay postcondition");
@@ -3434,8 +3512,12 @@ namespace EightWest.Agent.Tests
                        true, expectedRelayToml, relayHostFixture, relayKeyFixture, false).Success
                    && RustDeskManager.EvaluateRelayPostcondition(
                        false, null, relayHostFixture, relayKeyFixture, true).OutcomeCode
-                       == "authoritative_config_reread_failed",
-                "key mismatch, stopped service, and unreadable authoritative config all fail closed");
+                       == "authoritative_config_reread_failed"
+                   && RustDeskManager.EvaluateRelayPostcondition(
+                       true, multilinePostconditionSpoof, relayHostFixture,
+                       relayKeyFixture, true).OutcomeCode
+                       == "authoritative_config_unsupported_syntax",
+                "key mismatch, stopped service, unreadable config, and multiline spoofing all fail closed");
             Assert(!relayPostcondition.SafeSummary().Contains(relayKeyFixture)
                    && !relayPostcondition.SafeSummary().Contains(passwordLeakFixture)
                    && !relayPostcondition.SafeSummary().Contains(relayHostFixture),
@@ -3453,22 +3535,143 @@ namespace EightWest.Agent.Tests
             try
             {
                 var successDir = Path.Combine(relayTestRoot, "success");
+                var successRestartCalls = 0;
                 var relayApply = new RustDeskManager(relayHostFixture, relayKeyFixture)
                 {
                     ServiceConfigDirectoryOverrideForTests = successDir,
                     RelayConfigDirectoriesOverrideForTests = new[] { successDir },
                     SessionProbe = () => false,
-                    ServiceRestartForTests = timeout =>
-                        new KeyValuePair<bool, string>(true, ""),
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        if (phase == "start") successRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
                     ServiceProbeForTests = () => new RustDeskServiceStatus
                     {
                         Discovered = true, Running = true, State = "running",
                     },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
                 };
                 var applied = relayApply.ApplyRelayConfig();
                 Assert(applied.Success && applied.ConfigChanged && applied.RestartRequired
-                       && applied.RestartSucceeded && applied.ReadBackSucceeded,
+                       && applied.RestartSucceeded && applied.ReadBackSucceeded
+                       && successRestartCalls == 1,
                     "a changed LocalService config is restarted, re-read, and verified before success");
+
+                var successConfigPath = Path.Combine(successDir, "RustDesk2.toml");
+                var rustDeskManagedMutation = File.ReadAllText(successConfigPath)
+                    .Replace("[options]\n", "[options]\n"
+                        + "# RustDesk-managed values must survive\n"
+                        + "password = '" + passwordLeakFixture + "'\n"
+                        + "verification-method = 'use-permanent-password'\n")
+                    + "\n[security]\napprove-mode = 'password'\n";
+                File.WriteAllText(successConfigPath, rustDeskManagedMutation);
+                var semanticSessionProbeCalls = 0;
+                relayApply.SessionProbe = () =>
+                {
+                    semanticSessionProbeCalls++;
+                    throw new InvalidOperationException("a semantic no-op must not probe sessions");
+                };
+                var semanticNoOp = relayApply.ApplyRelayConfig();
+                Assert(semanticNoOp.Success && !semanticNoOp.ConfigChanged
+                       && !semanticNoOp.RestartRequired
+                       && successRestartCalls == 1 && semanticSessionProbeCalls == 0
+                       && File.ReadAllText(successConfigPath) == rustDeskManagedMutation,
+                    "RustDesk password/security mutations do not trigger a session probe, rewrite, restart, or degraded receipt");
+
+                var mergeDir = Path.Combine(relayTestRoot, "owned-key-merge");
+                var mergeAuxDir = Path.Combine(relayTestRoot, "owned-key-merge-aux");
+                Directory.CreateDirectory(mergeDir);
+                Directory.CreateDirectory(mergeAuxDir);
+                var mergePath = Path.Combine(mergeDir, "RustDesk2.toml");
+                var mergeAuxPath = Path.Combine(mergeAuxDir, "RustDesk2.toml");
+                var preservedConfigCredentialFixture = string.Concat(
+                    "PRESERVED_", "PASSWORD_FIXTURE");
+                var auxiliaryConfigCredentialFixture = string.Concat(
+                    "AUXILIARY_", "PASSWORD_FIXTURE");
+                var mismatchedManagedConfig = "# authority comment\r\n"
+                    + "nat_type = 1\r\n"
+                    + "rendezvous_server = 'old-one.invalid:21116'\r\n"
+                    + "rendezvous_server = 'old-two.invalid:21116'\r\n"
+                    + "[options]\r\n"
+                    + "password = '" + preservedConfigCredentialFixture + "'\r\n"
+                    + "verification-method = 'use-permanent-password'\r\n"
+                    + "key = 'OLD_KEY_ONE'\r\n"
+                    + "key = 'OLD_KEY_TWO'\r\n"
+                    + "relay-server = 'old.invalid'\r\n"
+                    + "custom-rendezvous-server = 'old.invalid'\r\n"
+                    + "api-server = 'https://old.invalid'\r\n"
+                    + "[vendor-security]\r\n"
+                    + "key = 'VENDOR_SECTION_KEY'\r\n";
+                var mismatchedAuxConfig = "# auxiliary comment\n"
+                    + "auxiliary-owned = 'PRESERVE_AUXILIARY'\n"
+                    + "rendezvous_server = 'aux-old.invalid:21116'\n"
+                    + "[options]\n"
+                    + "password = '" + auxiliaryConfigCredentialFixture + "'\n"
+                    + "key = 'AUX_OLD_KEY'\n";
+                File.WriteAllText(mergePath, mismatchedManagedConfig);
+                File.WriteAllText(mergeAuxPath, mismatchedAuxConfig);
+                var mergeRestartCalls = 0;
+                var mergeManager = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = mergeDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { mergeDir, mergeAuxDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        if (phase == "start") mergeRestartCalls++;
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    ServiceProbeForTests = () => new RustDeskServiceStatus
+                    {
+                        Discovered = true, Running = true, State = "running",
+                    },
+                    ServiceRecoveryForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
+                };
+                var mismatchMerged = mergeManager.ApplyRelayConfig();
+                var mergedAuthorityBytes = File.ReadAllText(mergePath);
+                var mergedAuxiliaryBytes = File.ReadAllText(mergeAuxPath);
+                Assert(mismatchMerged.Success && mismatchMerged.ConfigChanged
+                       && mismatchMerged.RestartRequired && mergeRestartCalls == 1
+                       && RustDeskManager.RelayOwnedConfigMatches(
+                           mergedAuthorityBytes, relayHostFixture, relayKeyFixture)
+                       && mergedAuthorityBytes.Contains("# authority comment\r\n")
+                       && mergedAuthorityBytes.Contains("nat_type = 1\r\n")
+                       && mergedAuthorityBytes.Contains(
+                           "password = '" + preservedConfigCredentialFixture + "'\r\n")
+                       && mergedAuthorityBytes.Contains(
+                            "verification-method = 'use-permanent-password'\r\n")
+                       && mergedAuthorityBytes.Contains(
+                            "[vendor-security]\r\nkey = 'VENDOR_SECTION_KEY'\r\n")
+                       && File.ReadAllText(Path.Combine(
+                           mergeDir, "RustDesk2.toml.milepost-backup"))
+                            == mismatchedManagedConfig
+                       && !Directory.GetFiles(mergeDir,
+                           ".RustDesk2.toml.milepost-*.tmp").Any(),
+                    "a real mismatch atomically replaces with backup and preserves RustDesk-owned authority bytes");
+                Assert(RustDeskManager.RelayOwnedConfigMatches(
+                           mergedAuxiliaryBytes, relayHostFixture, relayKeyFixture)
+                       && mergedAuxiliaryBytes.Contains("# auxiliary comment\n")
+                       && mergedAuxiliaryBytes.Contains(
+                           "auxiliary-owned = 'PRESERVE_AUXILIARY'\n")
+                       && mergedAuxiliaryBytes.Contains(
+                           "password = '" + auxiliaryConfigCredentialFixture + "'\n"),
+                    "each auxiliary profile is merged from its own bytes instead of receiving an authoritative-file overwrite");
+                var mergeProbeCallsOnNoOp = 0;
+                mergeManager.SessionProbe = () =>
+                {
+                    mergeProbeCallsOnNoOp++;
+                    return true;
+                };
+                var secondMergedApply = mergeManager.ApplyRelayConfig();
+                Assert(secondMergedApply.Success && !secondMergedApply.ConfigChanged
+                       && !secondMergedApply.RestartRequired && mergeRestartCalls == 1
+                       && mergeProbeCallsOnNoOp == 0
+                       && File.ReadAllText(mergePath) == mergedAuthorityBytes
+                       && File.ReadAllText(mergeAuxPath) == mergedAuxiliaryBytes,
+                    "canonical authority and auxiliary output is byte-idempotent and bypasses the conservative session gate");
 
                 var relayReadyReceipt = new RustDeskRelayApplyResult { Success = true };
                 var idRestartCalls = 0;
@@ -3566,7 +3769,7 @@ namespace EightWest.Agent.Tests
                        && unreachableRelay.RendezvousEndpointReachable
                        && !unreachableRelay.RelayEndpointReachable
                        && unreachableRelay.OutcomeCode == "relay_endpoint_unreachable",
-                    "v2 readiness stays degraded when hbbs is reachable but the configured hbbr relay is not");
+                    "v3 readiness stays degraded when hbbs is reachable but the configured hbbr relay is not");
 
                 var endpointProbeSecret = string.Concat("ENDPOINT_PROBE_", "SECRET_SENTINEL_88cf");
                 var throwingEndpoint = new RustDeskManager(relayHostFixture, relayKeyFixture)
@@ -3679,87 +3882,162 @@ namespace EightWest.Agent.Tests
                        && unknownSessionWrites == 0 && unknownSessionRestarts == 0,
                     "an unknown/failed session probe fails closed before config mutation or restart");
 
-                var raceAuthority = Path.Combine(relayTestRoot, "post-write-race-authority");
-                var raceAuxiliary = Path.Combine(relayTestRoot, "post-write-race-auxiliary");
+                var raceAuthority = Path.Combine(relayTestRoot, "stopped-mutation-authority");
+                var raceAuxiliary = Path.Combine(relayTestRoot, "stopped-mutation-auxiliary");
                 Directory.CreateDirectory(raceAuthority);
                 const string priorRelayContent = "rendezvous_server = 'prior.invalid:21116'\r\n"
                     + "[options]\r\nkey = 'PRIOR_KEY_SENTINEL'\r\n";
                 var raceAuthorityPath = Path.Combine(raceAuthority, "RustDesk2.toml");
                 File.WriteAllText(raceAuthorityPath, priorRelayContent);
-                var raceSessionChecks = 0;
-                var raceRestartCalls = 0;
+                var lateRustDeskCredentialFixture = string.Concat(
+                    "LATE_RUSTDESK_", "PASSWORD_FIXTURE");
+                var raceEvents = new List<string>();
                 var racedApplyManager = new RustDeskManager(relayHostFixture, relayKeyFixture)
                 {
                     ServiceConfigDirectoryOverrideForTests = raceAuthority,
                     RelayConfigDirectoriesOverrideForTests = new[] { raceAuthority, raceAuxiliary },
-                    SessionProbe = () => ++raceSessionChecks == 2,
-                    ServiceRestartForTests = timeout =>
+                    SessionProbe = () =>
                     {
-                        raceRestartCalls++;
+                        raceEvents.Add("session");
+                        return false;
+                    },
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        raceEvents.Add(phase);
+                        if (phase == "stop")
+                        {
+                            var lateRustDeskRewrite = File.ReadAllText(raceAuthorityPath)
+                                .Replace("[options]\r\n", "[options]\r\npassword = '"
+                                    + lateRustDeskCredentialFixture + "'\r\n");
+                            File.WriteAllText(raceAuthorityPath, lateRustDeskRewrite);
+                        }
                         return new KeyValuePair<bool, string>(true, "");
+                    },
+                    RelayConfigWriterForTests = (directory, content) =>
+                    {
+                        var role = string.Equals(directory, raceAuthority,
+                            StringComparison.OrdinalIgnoreCase) ? "write-authority" : "write-auxiliary";
+                        raceEvents.Add(role);
+                        Directory.CreateDirectory(directory);
+                        var file = Path.Combine(directory, "RustDesk2.toml");
+                        var changed = !File.Exists(file) || File.ReadAllText(file) != content;
+                        File.WriteAllText(file, content);
+                        return changed;
                     },
                     ServiceProbeForTests = () => new RustDeskServiceStatus
                     {
                         Discovered = true, Running = true, State = "running",
                     },
                 };
-                var postWriteDeferred = racedApplyManager.ApplyRelayConfig();
-                Assert(!postWriteDeferred.Success
-                       && postWriteDeferred.ActiveSessionDeferred
-                       && postWriteDeferred.DeferredWriteRollbackSucceeded
-                       && postWriteDeferred.OutcomeCode
-                           == "active_session_deferred_after_write_rolled_back"
-                       && raceRestartCalls == 0
-                       && File.ReadAllText(raceAuthorityPath) == priorRelayContent,
-                    "a session appearing after write restores the exact prior authoritative bytes before deferring");
-                Assert(File.ReadAllText(Path.Combine(raceAuxiliary, "RustDesk2.toml"))
-                           == expectedRelayToml,
-                    "auxiliary copy state is allowed to advance but cannot substitute for authoritative success");
-                var safeRetryAfterRace = racedApplyManager.ApplyRelayConfig();
-                Assert(safeRetryAfterRace.Success && safeRetryAfterRace.RestartRequired
-                       && safeRetryAfterRace.RestartSucceeded && raceRestartCalls == 1
-                       && File.ReadAllText(raceAuthorityPath) == expectedRelayToml,
-                    "the next session-free retry still detects the authoritative change and restarts before success");
-
-                var priorMarkerRaceDir = Path.Combine(
-                    relayTestRoot, "post-write-race-with-prior-marker");
-                Directory.CreateDirectory(priorMarkerRaceDir);
-                var priorMarkerRacePath = Path.Combine(
-                    priorMarkerRaceDir, "RustDesk2.toml");
-                var priorMarkerPath = Path.Combine(
-                    priorMarkerRaceDir, "Milepost.relay-restart-required");
-                File.WriteAllText(priorMarkerRacePath, priorRelayContent);
-                File.WriteAllText(priorMarkerPath, "restart-required");
-                var priorMarkerSessionChecks = 0;
-                var priorMarkerRestartCalls = 0;
-                var priorMarkerRaceManager = new RustDeskManager(
-                    relayHostFixture, relayKeyFixture)
+                var stoppedMutationApplied = racedApplyManager.ApplyRelayConfig();
+                var expectedRaceEvents = new[]
                 {
-                    ServiceConfigDirectoryOverrideForTests = priorMarkerRaceDir,
-                    RelayConfigDirectoriesOverrideForTests = new[] { priorMarkerRaceDir },
-                    SessionProbe = () => ++priorMarkerSessionChecks == 2,
-                    ServiceRestartForTests = timeout =>
+                    "session", "session", "stop", "write-authority", "start",
+                    "session", "write-auxiliary",
+                };
+                Assert(stoppedMutationApplied.Success && stoppedMutationApplied.ConfigChanged
+                       && stoppedMutationApplied.RestartRequired
+                       && stoppedMutationApplied.RestartSucceeded
+                       && raceEvents.SequenceEqual(expectedRaceEvents)
+                       && File.ReadAllText(raceAuthorityPath).Contains(
+                           "password = '" + lateRustDeskCredentialFixture + "'")
+                       && RustDeskManager.RelayOwnedConfigMatches(
+                           File.ReadAllText(raceAuthorityPath), relayHostFixture, relayKeyFixture)
+                       && RustDeskManager.RelayOwnedConfigMatches(
+                           File.ReadAllText(Path.Combine(raceAuxiliary, "RustDesk2.toml")),
+                           relayHostFixture, relayKeyFixture),
+                    "stop-first mutation re-reads late RustDesk bytes, writes while stopped, starts, then merges auxiliaries");
+
+                var failedMutationDir = Path.Combine(relayTestRoot, "stopped-mutation-failure");
+                Directory.CreateDirectory(failedMutationDir);
+                var failedMutationPath = Path.Combine(failedMutationDir, "RustDesk2.toml");
+                File.WriteAllText(failedMutationPath, priorRelayContent);
+                var freshStoppedCredentialFixture = string.Concat(
+                    "FRESH_STOPPED_", "PASSWORD_FIXTURE");
+                var freshStoppedSnapshot = priorRelayContent.Replace(
+                    "[options]\r\n", "[options]\r\npassword = '"
+                        + freshStoppedCredentialFixture + "'\r\n");
+                var failureEvents = new List<string>();
+                var failedStoppedMutation = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = failedMutationDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { failedMutationDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
                     {
-                        priorMarkerRestartCalls++;
+                        failureEvents.Add(phase);
+                        if (phase == "stop")
+                            File.WriteAllText(failedMutationPath, freshStoppedSnapshot);
+                        return new KeyValuePair<bool, string>(true, "");
+                    },
+                    RelayConfigWriterForTests = (directory, content) =>
+                    {
+                        failureEvents.Add("write");
+                        File.WriteAllText(Path.Combine(directory, "RustDesk2.toml"),
+                            "partial = 'invalid'\r\n");
+                        return true;
+                    },
+                }.ApplyRelayConfig();
+                var failedMutationMarker = Path.Combine(
+                    failedMutationDir, "Milepost.relay-restart-required");
+                Assert(!failedStoppedMutation.Success
+                       && failedStoppedMutation.RestartSucceeded
+                       && failedStoppedMutation.OutcomeCode
+                            == "authoritative_config_write_verification_failed"
+                       && failureEvents.SequenceEqual(new[] { "stop", "write", "start" })
+                       && File.ReadAllText(failedMutationPath) == freshStoppedSnapshot
+                       && File.Exists(failedMutationMarker),
+                    "failed stopped-phase verification restores the fresh stopped snapshot, always starts, and preserves restart debt");
+                var failedMutationRetryStarts = 0;
+                var safeRetryAfterRace = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = failedMutationDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { failedMutationDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        if (phase == "start") failedMutationRetryStarts++;
                         return new KeyValuePair<bool, string>(true, "");
                     },
                     ServiceProbeForTests = () => new RustDeskServiceStatus
                     {
                         Discovered = true, Running = true, State = "running",
                     },
-                };
-                var priorMarkerDeferred = priorMarkerRaceManager.ApplyRelayConfig();
-                Assert(!priorMarkerDeferred.Success
-                       && priorMarkerDeferred.DeferredWriteRollbackSucceeded
-                       && File.ReadAllText(priorMarkerRacePath) == priorRelayContent
-                       && File.Exists(priorMarkerPath)
-                       && priorMarkerRestartCalls == 0,
-                    "post-write session rollback preserves a pre-existing crash marker instead of erasing older restart debt");
-                var priorMarkerRetry = priorMarkerRaceManager.ApplyRelayConfig();
-                Assert(priorMarkerRetry.Success && priorMarkerRetry.RestartRequired
-                       && priorMarkerRestartCalls == 1
-                       && !File.Exists(priorMarkerPath),
-                    "the safe retry consumes preserved restart debt only after the daemon restart succeeds");
+                }.ApplyRelayConfig();
+                Assert(safeRetryAfterRace.Success && safeRetryAfterRace.RestartRequired
+                       && failedMutationRetryStarts == 1
+                       && !File.Exists(failedMutationMarker),
+                    "the next safe stopped-phase retry applies authority and clears debt only after final proof");
+
+                var stopFailureDir = Path.Combine(relayTestRoot, "stopped-mutation-stop-failure");
+                var stopFailureCallbacks = 0;
+                var stopFailurePhases = new List<string>();
+                var stopFailure = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = stopFailureDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { stopFailureDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        stopFailurePhases.Add(phase);
+                        return new KeyValuePair<bool, string>(phase == "start-recovery",
+                            phase == "start-recovery" ? "" : "simulated stop failure");
+                    },
+                    RelayConfigWriterForTests = (directory, content) =>
+                    {
+                        stopFailureCallbacks++;
+                        return true;
+                    },
+                }.ApplyRelayConfig();
+                Assert(!stopFailure.Success
+                       && stopFailure.OutcomeCode == "service_stop_failed_before_config_mutation"
+                       && stopFailureCallbacks == 0
+                       && stopFailure.RestartSucceeded
+                       && stopFailurePhases.SequenceEqual(
+                           new[] { "stop", "start-recovery" })
+                       && File.Exists(Path.Combine(
+                           stopFailureDir, "Milepost.relay-restart-required")),
+                    "a stop failure skips mutation, attempts bounded Running recovery, and leaves durable restart debt");
 
                 var crashMarkerDir = Path.Combine(relayTestRoot, "crash-marker");
                 var interruptedRestart = new RustDeskManager(relayHostFixture, relayKeyFixture)
@@ -3767,8 +4045,9 @@ namespace EightWest.Agent.Tests
                     ServiceConfigDirectoryOverrideForTests = crashMarkerDir,
                     RelayConfigDirectoriesOverrideForTests = new[] { crashMarkerDir },
                     SessionProbe = () => false,
-                    ServiceRestartForTests = timeout =>
-                        new KeyValuePair<bool, string>(false, "simulated termination before restart"),
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                        new KeyValuePair<bool, string>(phase == "stop",
+                            phase == "stop" ? "" : "simulated termination before restart"),
                     ServiceProbeForTests = () => new RustDeskServiceStatus
                     {
                         Discovered = true, Running = true, State = "running",
@@ -3810,41 +4089,97 @@ namespace EightWest.Agent.Tests
                         throw new InvalidOperationException("write denied " + relayKeyFixture
                             + " " + passwordLeakFixture),
                     SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                        new KeyValuePair<bool, string>(true, ""),
                 }.ApplyRelayConfig();
                 Assert(!writeFailure.Success
                        && writeFailure.OutcomeCode == "authoritative_config_write_failed",
                     "authoritative relay write failure is structured and retryable");
 
+                var restartFailureDir = Path.Combine(relayTestRoot, "restart-fail");
+                var restartFailurePhases = new List<string>();
                 var restartFailure = new RustDeskManager(relayHostFixture, relayKeyFixture)
                 {
-                    ServiceConfigDirectoryOverrideForTests = Path.Combine(relayTestRoot, "restart-fail"),
-                    RelayConfigDirectoriesOverrideForTests = new[] { Path.Combine(relayTestRoot, "restart-fail") },
-                    RelayConfigReaderForTests = path => null,
-                    RelayConfigWriterForTests = (path, content) => true,
+                    ServiceConfigDirectoryOverrideForTests = restartFailureDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { restartFailureDir },
                     SessionProbe = () => false,
-                    ServiceRestartForTests = timeout => new KeyValuePair<bool, string>(
-                        false, "restart denied " + relayKeyFixture + " " + passwordLeakFixture),
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        restartFailurePhases.Add(phase);
+                        var succeeded = phase == "stop" || phase == "confirm-stopped"
+                            || phase == "start-recovery";
+                        return new KeyValuePair<bool, string>(succeeded,
+                            succeeded ? "" : "restart denied " + relayKeyFixture + " "
+                                + passwordLeakFixture + " " + serviceDetailLeakFixture);
+                    },
                 }.ApplyRelayConfig();
                 Assert(!restartFailure.Success
-                       && restartFailure.OutcomeCode == "service_restart_failed",
-                    "service restart failure cannot be reported as configured");
+                       && restartFailure.RestartSucceeded
+                       && restartFailure.OutcomeCode
+                            == "service_start_failed_mutation_rolled_back"
+                       && restartFailurePhases.SequenceEqual(new[]
+                       {
+                           "stop", "start", "confirm-stopped", "start-recovery",
+                       })
+                       && !File.Exists(Path.Combine(restartFailureDir, "RustDesk2.toml"))
+                       && File.Exists(Path.Combine(
+                           restartFailureDir, "Milepost.relay-restart-required")),
+                    "failed initial start restores the stopped snapshot, retries start once, and keeps restart debt");
+
+                var unrecoveredStartDir = Path.Combine(relayTestRoot, "restart-unrecovered");
+                var unrecoveredStartPhases = new List<string>();
+                var unrecoveredDiagnosticStart = relayDiagnostics.Count;
+                var unrecoveredStart = new RustDeskManager(relayHostFixture, relayKeyFixture)
+                {
+                    ServiceConfigDirectoryOverrideForTests = unrecoveredStartDir,
+                    RelayConfigDirectoriesOverrideForTests = new[] { unrecoveredStartDir },
+                    SessionProbe = () => false,
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    {
+                        unrecoveredStartPhases.Add(phase);
+                        var succeeded = phase == "stop" || phase == "confirm-stopped";
+                        return new KeyValuePair<bool, string>(succeeded,
+                            succeeded ? "" : "simulated start failure");
+                    },
+                }.ApplyRelayConfig();
+                var unrecoveredDiagnostics = string.Join("\n",
+                    relayDiagnostics.Skip(unrecoveredDiagnosticStart));
+                Assert(!unrecoveredStart.Success
+                       && !unrecoveredStart.RestartSucceeded
+                       && unrecoveredStart.OutcomeCode
+                            == "service_start_failed_mutation_rolled_back"
+                       && unrecoveredStartPhases.SequenceEqual(new[]
+                       {
+                           "stop", "start", "confirm-stopped", "start-recovery",
+                       })
+                       && unrecoveredDiagnostics.Contains(
+                           "rustdesk_relay_service_start_failure_contained")
+                       && !unrecoveredDiagnostics.Contains(
+                           "rustdesk_relay_service_start_recovered")
+                       && File.Exists(Path.Combine(
+                           unrecoveredStartDir, "Milepost.relay-restart-required")),
+                    "failed start recovery reports a contained failure, never a false recovered phase");
 
                 var readCalls = 0;
                 var rereadFailure = new RustDeskManager(relayHostFixture, relayKeyFixture)
                 {
                     ServiceConfigDirectoryOverrideForTests = Path.Combine(relayTestRoot, "reread-fail"),
                     RelayConfigDirectoriesOverrideForTests = new[] { Path.Combine(relayTestRoot, "reread-fail") },
-                    RelayConfigReaderForTests = path => { readCalls++; return null; },
+                    RelayConfigReaderForTests = path =>
+                    {
+                        readCalls++;
+                        return readCalls == 3 ? expectedRelayToml : null;
+                    },
                     RelayConfigWriterForTests = (path, content) => true,
                     SessionProbe = () => false,
-                    ServiceRestartForTests = timeout =>
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
                         new KeyValuePair<bool, string>(true, ""),
                     ServiceProbeForTests = () => new RustDeskServiceStatus
                     {
                         Discovered = true, Running = true, State = "running",
                     },
                 }.ApplyRelayConfig();
-                Assert(!rereadFailure.Success && readCalls == 2
+                Assert(!rereadFailure.Success && readCalls == 4
                        && rereadFailure.OutcomeCode == "authoritative_config_reread_failed",
                     "post-restart authoritative re-read failure stays degraded and retryable");
 
@@ -3859,17 +4194,25 @@ namespace EightWest.Agent.Tests
                         unreachableRendezvous.SafeSummary(),
                         unreachableRelay.SafeSummary(),
                         throwingEndpoint.SafeSummary(),
-                        absentId.SafeSummary(),
-                        unknownSession.SafeSummary(),
-                        postWriteDeferred.SafeSummary(),
-                        safeRetryAfterRace.SafeSummary(),
-                        priorMarkerDeferred.SafeSummary(),
-                        priorMarkerRetry.SafeSummary(),
-                        interruptedRestart.SafeSummary(),
+                         absentId.SafeSummary(),
+                         unknownSession.SafeSummary(),
+                         semanticNoOp.SafeSummary(),
+                         mismatchMerged.SafeSummary(),
+                         secondMergedApply.SafeSummary(),
+                         stoppedMutationApplied.SafeSummary(),
+                         failedStoppedMutation.SafeSummary(),
+                         stopFailure.SafeSummary(),
+                         safeRetryAfterRace.SafeSummary(),
+                         interruptedRestart.SafeSummary(),
                         resumedAfterProcessLoss.SafeSummary(),
                     }));
                 Assert(!allRelayEvidence.Contains(relayKeyFixture)
                        && !allRelayEvidence.Contains(passwordLeakFixture)
+                       && !allRelayEvidence.Contains(preservedConfigCredentialFixture)
+                       && !allRelayEvidence.Contains(auxiliaryConfigCredentialFixture)
+                       && !allRelayEvidence.Contains(lateRustDeskCredentialFixture)
+                       && !allRelayEvidence.Contains(freshStoppedCredentialFixture)
+                       && !allRelayEvidence.Contains(serviceDetailLeakFixture)
                        && !allRelayEvidence.Contains("PRIOR_KEY_SENTINEL")
                        && !allRelayEvidence.Contains(endpointProbeSecret)
                        && !allRelayEvidence.Contains("123456789")
@@ -4148,7 +4491,7 @@ namespace EightWest.Agent.Tests
                         == Worker.RustDeskReadinessContract
                    && (string)cachedStatus["provision_status"]
                         == AgentState.RustDeskProvisionDegradedStatus,
-                "a persisted pre-v2 ok token is non-launchable until this process completes the v2 background proof");
+                "a persisted pre-v3 ok token is non-launchable until this process completes the v3 background proof");
             var cachedId = (string)workerType
                 .GetMethod("CachedRustDeskId", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(snapshotWorker, null);
@@ -4188,7 +4531,7 @@ namespace EightWest.Agent.Tests
                    && (bool)receiptStatus["id_present"]
                    && (string)receiptStatus["provision_status"]
                         == AgentState.RustDeskProvisionOkStatus,
-                "one v2-verified heartbeat receipt binds ID, version, service, ID presence, and ready status");
+                "one v3-verified heartbeat receipt binds ID, version, service, ID presence, and ready status");
             var updatingFields = (Dictionary<string, object>)workerType
                 .GetMethod("BuildRustDeskHeartbeatFields",
                     BindingFlags.Instance | BindingFlags.NonPublic)
@@ -4198,7 +4541,7 @@ namespace EightWest.Agent.Tests
                    && (string)updatingStatus["service"] == "updating"
                    && !(bool)updatingStatus["id_present"]
                    && (string)updatingStatus["readiness_contract"]
-                        == "windows_private_relay_v2"
+                        == "windows_private_relay_v3"
                    && (string)updatingStatus["provision_status"]
                         == AgentState.RustDeskProvisionDegradedStatus,
                 "the update-transition status is non-launchable and carries the same fixed readiness contract");
@@ -4371,9 +4714,9 @@ namespace EightWest.Agent.Tests
                     },
                     DeviceIdProbeForTests = () => "legacy-device-id-fixture",
                     SessionProbe = () => false,
-                    ServiceRestartForTests = timeout =>
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
                     {
-                        legacyRestartCalls++;
+                        if (phase == "start") legacyRestartCalls++;
                         return new KeyValuePair<bool, string>(true, "");
                     },
                 };
@@ -4436,6 +4779,8 @@ namespace EightWest.Agent.Tests
                         new KeyValuePair<bool, string>(true, ""),
                     SessionProbe = () => false,
                     ServiceRestartForTests = timeout =>
+                        new KeyValuePair<bool, string>(true, ""),
+                    ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
                         new KeyValuePair<bool, string>(true, ""),
                     PasswordApplyForTests = password =>
                     {

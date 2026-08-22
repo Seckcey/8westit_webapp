@@ -847,7 +847,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
 
-      - name: Run the assertion harness (all 794 must pass)
+      - name: Run the assertion harness (all 803 must pass)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -923,10 +923,10 @@ jobs:
           # the ignored developer RustDesk artifact is intentionally not part of this pure harness.
           # 719 -> 724 with propagated child-ACE rejection and a clean-checkout source guard.
           # 726 -> 735 with the no-redirect realtime handshake and token-isolation coverage.
-          # 735 -> 794 with the private-relay v2 repair, reachability, current-ID, credential,
-          # and fail-closed legacy-repair migration proofs.
-          if (-not ($output -match 'ALL 794 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 794 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
+          # 794 -> 803 with the private-relay v3 section-aware TOML ownership,
+          # preservation, semantic no-op, auxiliary merge, idempotence, and truthful recovery evidence.
+          if (-not ($output -match 'ALL 803 ASSERTIONS PASSED')) {
+            throw "Expected 'ALL 803 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
           }
 
   # ── Job 6 ─────────────────────────────────────────────────────────────────────────────────────────

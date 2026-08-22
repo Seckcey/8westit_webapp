@@ -90,14 +90,14 @@ $mkAgent = $pdo->prepare(
     "INSERT INTO agents (id, agent_uid, auth_token_hash, hostname, agent_version, os_name, capabilities_json,
                          rustdesk_id, rustdesk_pass, rustdesk_status_json, last_seen_at, heartbeat_secs, is_archived)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,60,?)");
-$mkAgent->execute([1, 'uid-online-000000000000000000000001', hash('sha256', 'tok1'), 'PC-ONLINE',  '1.21.2', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '123456789', 'KEEP-ME', windows_status_fixture('123456789'), date('Y-m-d H:i:s'), 0]);
-$mkAgent->execute([2, 'uid-archv-000000000000000000000002', hash('sha256', 'tok2'), 'PC-ARCHIVED','1.21.2', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '999888777', 'OLDPASS', windows_status_fixture('999888777'), date('Y-m-d H:i:s'), 1]);
+$mkAgent->execute([1, 'uid-online-000000000000000000000001', hash('sha256', 'tok1'), 'PC-ONLINE',  '1.21.3', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '123456789', 'KEEP-ME', windows_status_fixture('123456789'), date('Y-m-d H:i:s'), 0]);
+$mkAgent->execute([2, 'uid-archv-000000000000000000000002', hash('sha256', 'tok2'), 'PC-ARCHIVED','1.21.3', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '999888777', 'OLDPASS', windows_status_fixture('999888777'), date('Y-m-d H:i:s'), 1]);
 $mkAgent->execute([3, 'uid-offln-000000000000000000000003', hash('sha256', 'tok3'), 'PC-OFFLINE', '1.6.0', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '111222333', 'OLDPASS', windows_status_fixture('111222333'), date('Y-m-d H:i:s', time() - 86400), 0]);
-$mkAgent->execute([4, 'uid-faild-000000000000000000000004', hash('sha256', 'tok4'), 'PC-FAILED',  '1.21.2', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '444555666', 'OLDPASS',
+$mkAgent->execute([4, 'uid-faild-000000000000000000000004', hash('sha256', 'tok4'), 'PC-FAILED',  '1.21.3', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '444555666', 'OLDPASS',
     windows_status_fixture('444555666', 'stopped', 'failed', null, null,
         'service not ready: RustDesk service did not reach Running in time'),
     date('Y-m-d H:i:s'), 0]);
-$mkAgent->execute([5, 'uid-encod-000000000000000000000005', hash('sha256', 'tok5'), 'PC-ENCODE',  '1.21.2', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '12 34', 'P', windows_status_fixture('12 34'), date('Y-m-d H:i:s'), 0]);
+$mkAgent->execute([5, 'uid-encod-000000000000000000000005', hash('sha256', 'tok5'), 'PC-ENCODE',  '1.21.3', 'Microsoft Windows 11 Pro', '["rustdesk_remote_in"]', '12 34', 'P', windows_status_fixture('12 34'), date('Y-m-d H:i:s'), 0]);
 $mkAgent->execute([6, 'uid-macos-000000000000000000000006', hash('sha256', 'tok6'), 'MAC-CURRENT', '1.21.2', 'macOS 15', '["macos_rustdesk_remote_in"]', 'mac-device', 'P', '{"legacy_marker":"keep"}', date('Y-m-d H:i:s'), 0]);
 echo "  seeded 2 users, 6 agents\n";
 
@@ -109,7 +109,7 @@ $storedAgent = fn (int $id) => $pdo->query("SELECT * FROM agents WHERE id=$id")-
 echo "== Heartbeat ingest (verified-only credential path) ==\n";
 // 1) A fixed agent that FAILED provisioning sends rustdesk_pass:'' -> stored value kept.
 [, $heartbeatOut] = run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
-    'last_user' => 'u', 'local_ip' => '10.0.0.2', 'agent_version' => '1.21.2',
+    'last_user' => 'u', 'local_ip' => '10.0.0.2', 'agent_version' => '1.21.3',
     'rustdesk_id' => '123456789', 'rustdesk_pass' => '',
     'rustdesk_version' => '1.4.8',
     'rustdesk_status' => ['installed' => true, 'service' => 'running', 'provision_status' => 'failed', 'provision_detail' => 'x'],
@@ -134,7 +134,7 @@ ok(!$historicalOnlyDecision['launch_allowed']
 
 // 2) After a verified apply the agent sends the exact new password -> stored.
 run_page('api/heartbeat.php', ['method' => 'POST', 'auth' => 'tok1'], json_encode([
-    'agent_version' => '1.21.2',
+    'agent_version' => '1.21.3',
     'rustdesk_id' => '123456789',
     'rustdesk_pass' => 'EXAMPLE_VERIFIED_PASSWORD',
     'rustdesk_status' => [
@@ -209,7 +209,7 @@ ok(($sj['service'] ?? 'X') === '' && ($sj['update_status'] ?? 'X') === ''
 echo "== agent.php actions (repair + controlled update) ==\n";
 // The heartbeat bodies above intentionally omitted agent_version (testing key-absence),
 // which blanks the column (real agents always send it) — restore for the version gate.
-$pdo->exec("UPDATE agents SET agent_version='1.21.2' WHERE id=1");
+$pdo->exec("UPDATE agents SET agent_version='1.21.3' WHERE id=1");
 $jobCount = fn (string $t) => (int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE job_type='$t'")->fetchColumn();
 
 // Repair: admin queues a rustdesk_refresh job with an EMPTY payload (password never in transit).
@@ -252,7 +252,7 @@ run_page('agent.php', ['method' => 'POST', 'get' => ['id' => 1], 'session' => $A
     'env' => ['MP_TEST_RDUPD' => 'off']]);
 ok($jobCount('rustdesk_update') === 1, 'update with rustdesk_update.enabled=false creates NO job (kill-switch)');
 
-echo "== Controlled-update 1.6.0 and verified-repair 1.21.2 gates (server-side) ==\n";
+echo "== Controlled-update 1.6.0 and verified-repair 1.21.3 gates (server-side) ==\n";
 require __DIR__ . '/../lib/rustdesk.php';
 ok(!rustdesk_agent_supported(null) && !rustdesk_agent_supported(''), 'missing/empty agent version rejected');
 ok(!rustdesk_agent_supported('garbage') && !rustdesk_agent_supported('1.6.0-beta') && !rustdesk_agent_supported('v1.6.0'),
@@ -264,12 +264,12 @@ ok(rustdesk_agent_supported('1.6.1') && rustdesk_agent_supported('1.7.2')
    && rustdesk_agent_supported('1.10.0') && rustdesk_agent_supported('2.0'),
     'newer versions accepted (incl. 1.10.0 > 1.6.0 numerically)');
 ok(!rustdesk_readiness_repair_supported(null)
-   && !rustdesk_readiness_repair_supported('1.21.1')
-   && rustdesk_readiness_repair_supported('1.21.2')
+   && !rustdesk_readiness_repair_supported('1.21.2')
+   && rustdesk_readiness_repair_supported('1.21.3')
    && rustdesk_readiness_repair_supported('2.0'),
-    'verified repair separately requires the 1.21.2 private-relay readiness contract');
+    'verified repair separately requires the 1.21.3 private-relay readiness contract');
 
-echo "== Agent endpoint gates: 1.6.0 update, 1.21.2 verified repair (agent #3) ==\n";
+echo "== Agent endpoint gates: 1.6.0 update, 1.21.3 verified repair (agent #3) ==\n";
 $a3jobs = fn () => (int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE agent_id=3")->fetchColumn();
 $setVer = $pdo->prepare("UPDATE agents SET agent_version=? WHERE id=3");
 foreach (['', 'garbage', '1.5.0', '1.5.99'] as $badVer) {
@@ -280,30 +280,30 @@ foreach (['', 'garbage', '1.5.0', '1.5.99'] as $badVer) {
         'post' => ['csrf' => 'testcsrf', 'action' => 'rustdesk_update']]);
 }
 ok($a3jobs() === 0, 'repair AND update refused for missing/malformed/1.5.0/1.5.99 — zero job rows created');
-$setVer->execute(['1.21.1']);
+$setVer->execute(['1.21.2']);
 run_page('agent.php', ['method' => 'POST', 'get' => ['id' => 3], 'session' => $ADMIN,
     'post' => ['csrf' => 'testcsrf', 'action' => 'rustdesk_repair']]);
 ok((int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE agent_id=3 AND job_type='rustdesk_refresh'")->fetchColumn() === 0,
-    '1.21.1 repair is refused because it cannot satisfy the v2 readiness contract');
+    '1.21.2 repair is refused because it cannot satisfy the v3 readiness contract');
 $setVer->execute(['1.6.0']);
 run_page('agent.php', ['method' => 'POST', 'get' => ['id' => 3], 'session' => $ADMIN,
     'post' => ['csrf' => 'testcsrf', 'action' => 'rustdesk_update']]);
 ok((int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE agent_id=3 AND job_type='rustdesk_update'")->fetchColumn() === 1,
     'legacy 1.6.0 controlled RustDesk update support remains available');
-$setVer->execute(['1.21.2']);
+$setVer->execute(['1.21.3']);
 run_page('agent.php', ['method' => 'POST', 'get' => ['id' => 3], 'session' => $ADMIN,
     'post' => ['csrf' => 'testcsrf', 'action' => 'rustdesk_repair']]);
 run_page('agent.php', ['method' => 'POST', 'get' => ['id' => 3], 'session' => $ADMIN,
     'post' => ['csrf' => 'testcsrf', 'action' => 'rustdesk_update']]);
 ok((int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE agent_id=3 AND job_type='rustdesk_refresh'")->fetchColumn() === 1
    && (int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE agent_id=3 AND job_type='rustdesk_update'")->fetchColumn() === 2,
-    '1.21.2 is accepted for verified repair and the existing controlled update action');
-$setVer->execute(['1.21.1']);
+    '1.21.3 is accepted for verified repair and the existing controlled update action');
+$setVer->execute(['1.21.2']);
 [, $html] = run_page('agent.php', ['method' => 'GET', 'get' => ['id' => 3], 'session' => $ADMIN]);
 ok(strpos($html, 'Update the Milepost agent on this computer first') !== false
    && strpos($html, 'Repair remote access') === false,
-    '1.21.1 device page explains the 1.21.2 upgrade requirement instead of offering destructive repair');
-$setVer->execute(['1.21.2']);
+    '1.21.2 device page explains the 1.21.3 upgrade requirement instead of offering destructive repair');
+$setVer->execute(['1.21.3']);
 $pdo->exec("DELETE FROM jobs WHERE agent_id=3");
 $pdo->exec("UPDATE agents SET capabilities_json='[]' WHERE id=3");
 [, $html] = run_page('agent.php', ['method' => 'GET', 'get' => ['id' => 3], 'session' => $ADMIN]);
@@ -312,7 +312,7 @@ run_page('agent.php', ['method' => 'POST', 'get' => ['id' => 3], 'session' => $A
 ok(strpos($html, 'has not reported the remote-access capability') !== false
    && strpos($html, 'Repair remote access') === false
    && $a3jobs() === 0,
-    'agent 1.21.2 without the advertised capability gets useful repair guidance and no job');
+    'agent 1.21.3 without the advertised capability gets useful repair guidance and no job');
 $pdo->exec("UPDATE agents SET capabilities_json='[\"rustdesk_remote_in\"]' WHERE id=3");
 
 echo "== agent.php render (status visibility + gating) ==\n";
@@ -438,7 +438,7 @@ echo "== api/jobs.php round-trip for the new job types ==\n";
 $downgradeJobId = mp_job_insert(
     $pdo, 3, 1, 'rustdesk_refresh', 'DOWNGRADE_PAYLOAD_MUST_NOT_BE_EXPOSED', ['status' => 'queued']
 );
-$pdo->exec("UPDATE agents SET agent_version='1.21.1' WHERE id=3");
+$pdo->exec("UPDATE agents SET agent_version='1.21.2' WHERE id=3");
 [, $downgradeOut] = run_page('api/jobs.php', ['method' => 'GET', 'auth' => 'tok3']);
 $downgradeClaim = json_decode($downgradeOut, true);
 $downgradeRow = $pdo->query("SELECT status, output FROM jobs WHERE id=$downgradeJobId")->fetch();
@@ -448,11 +448,11 @@ ok(($downgradeClaim['job'] ?? null) === null
     'downgrade before poll claim terminalizes RustDesk repair without exposing its payload');
 
 $pdo->exec("DELETE FROM jobs WHERE agent_id=3");
-$pdo->exec("UPDATE agents SET agent_version='1.21.2', capabilities_json='[\"rustdesk_remote_in\"]' WHERE id=3");
+$pdo->exec("UPDATE agents SET agent_version='1.21.3', capabilities_json='[\"rustdesk_remote_in\"]' WHERE id=3");
 $capabilityJobId = mp_job_insert(
     $pdo, 3, 1, 'rustdesk_refresh', 'CAPABILITY_PAYLOAD_MUST_NOT_BE_EXPOSED', ['status' => 'queued']
 );
-$pdo->exec("UPDATE agents SET agent_version='1.21.2', capabilities_json='[]' WHERE id=3");
+$pdo->exec("UPDATE agents SET agent_version='1.21.3', capabilities_json='[]' WHERE id=3");
 [, $capabilityOut] = run_page('api/jobs.php', ['method' => 'GET', 'auth' => 'tok3']);
 $capabilityClaim = json_decode($capabilityOut, true);
 $capabilityStatus = $pdo->query("SELECT status FROM jobs WHERE id=$capabilityJobId")->fetchColumn();

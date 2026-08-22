@@ -142,5 +142,5 @@ test('CI executes LLDP pure, runtime DB, verifier, migration DB, and Windows har
     'php tools/deploy/tests/snmp_lldp_topology_verifier_test.php',
     'php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php',
   ]) assert.ok(CI.includes(command), `CI is missing ${command}`);
-  assert.match(CI, /ALL 794 ASSERTIONS PASSED/);
+  assert.match(CI, /ALL 803 ASSERTIONS PASSED/);
 });

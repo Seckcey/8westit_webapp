@@ -383,7 +383,7 @@ $agentInsert->execute([
     '["heartbeat_presence","inventory"]', $linuxId, $linuxPassword, null, $lastSeenAt, 0,
 ]);
 $agentInsert->execute([
-    104, 1, 101, 'm1-windows', 'WIN-M1', 'Windows Endpoint', 'Microsoft Windows 11 Pro', '1.6.0',
+    104, 1, 101, 'm1-windows', 'WIN-M1', 'Windows Endpoint', 'Microsoft Windows 11 Pro', '1.21.3',
     '["rustdesk_remote_in"]', $windowsId, $windowsPassword,
     m1_db_windows_status($windowsId, $observedAt), $lastSeenAt, 0,
 ]);
@@ -688,6 +688,21 @@ foreach ([['administrator', $adminSession], ['technician', $techSession]] as [$l
 }
 m1_db_ok($auditCount('remote_open', 104) === 2,
     'ready Windows handoffs remain audited for both support roles');
+
+$setWindowsVersion = $pdo->prepare(
+    'UPDATE agents SET agent_version = ? WHERE id = 104 AND tenant_id = 1'
+);
+$setWindowsVersion->execute(['1.21.2']);
+$oldVersionWindows = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
+], '1.21.2-v3 Windows GET');
+m1_db_ok(strpos($oldVersionWindows, 'current supported Milepost agent build') !== false
+    && strpos($oldVersionWindows, $windowsId) === false
+    && strpos($oldVersionWindows, $windowsPassword) === false
+    && strpos($oldVersionWindows, 'rustdesk://') === false
+    && $auditCount('remote_open', 104) === 2,
+    'a synthetic 1.21.2/v3 row is blocked without ID, credential, launch, or audit disclosure');
+$setWindowsVersion->execute(['1.21.3']);
 
 $setWindowsStatus = $pdo->prepare('UPDATE agents SET rustdesk_status_json = ? WHERE id = 104 AND tenant_id = 1');
 $setWindowsStatus->execute([m1_db_windows_status($windowsId, $observedAt, 'stopped')]);
