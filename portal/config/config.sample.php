@@ -442,12 +442,14 @@ return [
     // RELEASE SWITCHES — DEFAULT OFF AND LITERAL-TRUE ONLY (missing, malformed, 1, and "true" remain off).
     // Publishing accepts only an exact approved, tenant-owned, human-authored version after a separate review.
     // Import accepts only a consciously reviewed immutable publication and creates a tenant-private copy.
-    // Neither action approves, schedules, automates, dispatches, or runs a script. Publisher withdrawal is a
+    // Upgrade separately replaces only an unchanged private copy after a full old/new review and explicit
+    // confirmation. None approves, schedules, automates, dispatches, or runs a script. Publisher withdrawal is a
     // containment action and deliberately has no release switch: an owner can withdraw an active publication
     // even when new publishing and imports are off.
     'script_community' => [
         'publish_enabled' => false,
         'import_enabled' => false,
+        'upgrade_enabled' => false,
     ],
 
     // --- Automation Assistant — AI-Assisted Scripting (Phase 4) ---

@@ -47,6 +47,19 @@ function mp_script_library_publish_review_request(array $query, ?string $rawQuer
     return ['ok' => true, 'script_id' => $scriptId];
 }
 
+/** Parse the exact target-publication selector used by the confirmed-upgrade review page. */
+function mp_script_library_upgrade_review_request(array $query, ?string $rawQuery = null): array
+{
+    if (array_keys($query) !== ['publication']) return ['ok' => false, 'reason' => 'invalid_request'];
+    $publicationId = mp_script_library_bigint($query['publication']);
+    if ($publicationId === null) return ['ok' => false, 'reason' => 'invalid_request'];
+    $canonical = 'publication=' . $publicationId;
+    if ($rawQuery !== null && $rawQuery !== $canonical) {
+        return ['ok' => false, 'reason' => 'invalid_request'];
+    }
+    return ['ok' => true, 'publication_id' => $publicationId];
+}
+
 /**
  * Parse the complete Script Library query contract.
  *
@@ -200,6 +213,56 @@ function mp_script_library_publish_request(array $post, ?string $rawBody = null)
     return mp_script_library_review_action_request($post, 'publish', $rawBody);
 }
 
+/**
+ * Parse the exact confirmed-upgrade POST contract. The finite confirmation is intent only; every
+ * mutation identity and digest remains in the already reviewed server-side record.
+ */
+function mp_script_library_upgrade_request(array $post, ?string $rawBody = null): array
+{
+    $refusal = static fn (): array => ['ok' => false, 'reason' => 'invalid_request'];
+    $expectedKeys = ['action', 'confirm', 'csrf', 'review_token'];
+    $actualKeys = array_keys($post);
+    foreach ($actualKeys as $key) {
+        if (!is_string($key)) return $refusal();
+    }
+    sort($actualKeys, SORT_STRING);
+    if ($actualKeys !== $expectedKeys) return $refusal();
+
+    $csrf = $post['csrf'];
+    $action = $post['action'];
+    $confirmation = $post['confirm'];
+    $reviewToken = $post['review_token'];
+    if (!is_string($csrf) || preg_match('/^[0-9a-f]{64}$/D', $csrf) !== 1
+        || !is_string($action) || $action !== 'upgrade'
+        || !is_string($confirmation) || $confirmation !== 'replace'
+        || !is_string($reviewToken) || preg_match('/^[0-9a-f]{64}$/D', $reviewToken) !== 1) {
+        return $refusal();
+    }
+
+    if ($rawBody !== null) {
+        if ($rawBody === '') return $refusal();
+        $rawValues = [];
+        foreach (explode('&', $rawBody) as $pair) {
+            if (preg_match('/^(csrf|action|confirm|review_token)=([0-9a-z]+)$/D', $pair, $match) !== 1
+                || array_key_exists($match[1], $rawValues)) {
+                return $refusal();
+            }
+            $rawValues[$match[1]] = $match[2];
+        }
+        if (count($rawValues) !== 4) return $refusal();
+        foreach ([
+            'csrf' => $csrf,
+            'action' => $action,
+            'confirm' => $confirmation,
+            'review_token' => $reviewToken,
+        ] as $key => $value) {
+            if (!array_key_exists($key, $rawValues) || $rawValues[$key] !== $value) return $refusal();
+        }
+    }
+
+    return ['ok' => true, 'action' => 'upgrade', 'confirmed' => true, 'review_token' => $reviewToken];
+}
+
 /** Parse the exact withdrawal POST contract. Only a finite, non-authoritative reason code is submitted. */
 function mp_script_library_withdraw_request(array $post, ?string $rawBody = null): array
 {
@@ -303,6 +366,12 @@ function mp_script_library_import_enabled($config): bool
 function mp_script_library_publish_enabled($config): bool
 {
     return is_array($config) && ($config['publish_enabled'] ?? null) === true;
+}
+
+/** Missing, malformed, and merely truthy configuration all keep private-copy replacement off. */
+function mp_script_library_upgrade_enabled($config): bool
+{
+    return is_array($config) && ($config['upgrade_enabled'] ?? null) === true;
 }
 
 /** Map a finite operator choice to one fixed, durable withdrawal reason. */

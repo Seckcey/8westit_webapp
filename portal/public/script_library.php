@@ -1,6 +1,6 @@
 <?php
 /**
- * Milepost Script Library — admin-only review, default-off import, and owner-withdrawal surface.
+ * Milepost Script Library — admin-only review, default-off import/upgrade, and owner-withdrawal surface.
  *
  * Community and Mine reads come only from the tenant-bound, whitelisted store adapters. Built-in
  * entries come from the code-defined catalog. This page displays library evidence and frozen bodies;
@@ -251,6 +251,10 @@ layout_header('Script Library', $user, false, true);
         <?php else: ?>
           <p class="muted small">Tenant-to-tenant import is currently off on this Milepost server.</p>
         <?php endif; ?>
+        <p class="muted small" style="margin-top:10px">
+          Already saved an older private copy?
+          <a href="script_library_upgrade_review.php?publication=<?= e(rawurlencode((string)($item['id'] ?? ''))) ?>">Review a confirmed replacement</a>.
+        </p>
       </div>
     <?php endif; ?>
     <?php if ($view === 'mine' && empty($item['withdrawn'])): ?>

@@ -4,8 +4,11 @@
 
 **Merged feature baseline:** `963a3d27253223f02a2c5a8c815e0a681970399a`
 
-**Latest completed source slice:** [PR #380](https://github.com/Seckcey/8westit_webapp/pull/380), merged as
+**Latest merged source slice:** [PR #380](https://github.com/Seckcey/8westit_webapp/pull/380), merged as
 `963a3d27253223f02a2c5a8c815e0a681970399a` (publish + owner withdrawal)
+
+**Current source slice:** confirmed private-copy upgrade on `codex/script-community-confirmed-upgrade`;
+merge identity will be recorded here after its PR lands.
 
 **Operational state:** source only; not deployed
 
@@ -60,6 +63,14 @@ agent checks.
   terminal withdrawal through the closed store. It never changes an existing tenant copy.
 - Native same-session race proofs show that publish and withdrawal each burn one reviewed intent durably
   before the database/store boundary, so two replays can produce only one matching store call.
+- Confirmed upgrade now has a separate GET review that shows the complete current local body beside the target
+  frozen body, binds the exact local fingerprint and target revision in one single-use reviewed intent, and
+  requires an explicit replacement confirmation behind independent default-off `upgrade_enabled`.
+- The locked upgrade replaces only an unchanged private copy with a newer active publication from the same
+  publisher/source lineage. It increments the local version so old approvals become stale and cannot approve,
+  schedule, automate, dispatch, or run the replacement.
+- Native same-session race proof now includes confirmed upgrade, so two replays can reach only one matching
+  replacement store call after the durable token burn.
 
 ## What is not live
 
@@ -67,16 +78,17 @@ agent checks.
   production, and none has a successful live receipt.
 - Production migration tools have not been synchronized for this chain; no portal bytes from these slices
   have been deployed.
-- The community publish and import release gates have not been enabled in production.
+- The community publish, import, and upgrade release gates have not been enabled in production.
 - No production community publication, withdrawal, import, or confirmed upgrade has occurred.
-- Publish and withdrawal controllers are merged but remain in unshipped source. Confirmed upgrade remains
-  unreachable.
+- Publish and withdrawal controllers are merged but remain in unshipped source. Confirmed upgrade is source-built
+  on its isolated branch but is not yet merged or shipped.
 - No Self-Healing v2 policy, named-device canary, client rollout, or fleet-wide rollout has been authorized.
 
-## Next bounded implementation slice
+## Current bounded implementation slice
 
-Implement **confirmed upgrade** on a fresh `codex/` branch from the then-current `origin/main`. Before editing,
-verify that the merged publish/withdraw slice is an ancestor of that branch. An upgrade replaces an existing
+Implement **confirmed upgrade** on a fresh `codex/` branch from the then-current `origin/main`. The branch was
+created from `56e3e3be56ff4e01eaaabd08f654877770938dd4`, then rebased onto current `main`
+`55ebf21202d265671ccabba1d6feac6961fd01d9`; the merged publish/withdraw slice remains its ancestor. An upgrade replaces an existing
 private tenant copy with a newer frozen publication from the same publisher/source lineage; it must never be
 an unattended update.
 
@@ -93,11 +105,11 @@ The slice must preserve these boundaries:
   automate, dispatch, or run the upgraded copy.
 - Keep publish/import gates and owner withdrawal independent of the upgrade gate and workflow.
 
-Suggested restart prompt:
+Remaining completion steps for this source slice:
 
-> Continue tenant script sharing from the latest `origin/main`, verifying that it contains the merged
-> publish/withdraw slice recorded above. Begin the confirmed-upgrade slice on a new `codex/` branch. Do not
-> deploy, apply migrations, or change production gates without separate approval.
+1. Finish all local and CI proofs.
+2. Open, review, and merge the isolated PR; then replace this branch note with the exact PR and merge SHA.
+3. Keep all three sharing/replacement gates off until a later, separately reviewed activation decision.
 
 ## Later release order — separately authorized
 

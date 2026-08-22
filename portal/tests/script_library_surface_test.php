@@ -1,5 +1,5 @@
 <?php
-/** Script Library pure surface: hermetic, database-free GET and import-POST contract tests. */
+/** Script Library pure surface: hermetic, database-free GET and reviewed-POST contract tests. */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -215,6 +215,33 @@ foreach ($invalidPublishReviews as [$parsed, $raw]) {
 slt('publish review refuses missing, duplicate, encoded, overflowing, array, and extra selectors',
     $publishReviewsRefused);
 
+$upgradeReview = mp_script_library_upgrade_review_request(
+    ['publication' => '18446744073709551615'],
+    'publication=18446744073709551615'
+);
+slt('upgrade review preserves the full unsigned target publication through one exact query',
+    $upgradeReview === ['ok' => true, 'publication_id' => '18446744073709551615']);
+$invalidUpgradeReviews = [
+    [[], ''],
+    [['publication' => '0'], 'publication=0'],
+    [['publication' => '01'], 'publication=01'],
+    [['publication' => '18446744073709551616'], 'publication=18446744073709551616'],
+    [['publication' => ['7']], 'publication=7'],
+    [['publication' => '7', 'extra' => '1'], 'publication=7&extra=1'],
+    [['publication' => '7'], 'publication=%37'],
+    [['publication' => '7'], 'publication=7&publication=7'],
+];
+$upgradeReviewsRefused = true;
+foreach ($invalidUpgradeReviews as [$parsed, $raw]) {
+    if (mp_script_library_upgrade_review_request($parsed, $raw)
+        !== ['ok' => false, 'reason' => 'invalid_request']) {
+        $upgradeReviewsRefused = false;
+        break;
+    }
+}
+slt('upgrade review refuses missing, duplicate, encoded, overflowing, array, and extra selectors',
+    $upgradeReviewsRefused);
+
 $publishPost = ['csrf' => $csrf, 'action' => 'publish', 'review_token' => $reviewToken];
 $publishExpected = ['ok' => true, 'action' => 'publish', 'review_token' => $reviewToken];
 slt('publish POST accepts only CSRF, literal action, and opaque review token',
@@ -226,6 +253,31 @@ slt('publish POST accepts only CSRF, literal action, and opaque review token',
     && mp_script_library_publish_request(
         $publishPost,
         'csrf=' . $csrf . '&action=%70ublish&review_token=' . $reviewToken
+    )['ok'] === false);
+
+$upgradePost = [
+    'csrf' => $csrf,
+    'action' => 'upgrade',
+    'review_token' => $reviewToken,
+    'confirm' => 'replace',
+];
+$upgradeExpected = [
+    'ok' => true,
+    'action' => 'upgrade',
+    'confirmed' => true,
+    'review_token' => $reviewToken,
+];
+slt('upgrade POST requires the finite replacement confirmation without browser mutation authority',
+    mp_script_library_upgrade_request(
+        $upgradePost,
+        'confirm=replace&review_token=' . $reviewToken . '&csrf=' . $csrf . '&action=upgrade'
+    ) === $upgradeExpected
+    && mp_script_library_upgrade_request($upgradePost + ['local_script_id' => '7'])['ok'] === false
+    && mp_script_library_upgrade_request(array_merge($upgradePost, ['confirm' => 'yes']))['ok'] === false
+    && mp_script_library_upgrade_request(array_diff_key($upgradePost, ['confirm' => true]))['ok'] === false
+    && mp_script_library_upgrade_request(
+        $upgradePost,
+        'csrf=' . $csrf . '&action=upgrade&review_token=' . $reviewToken . '&confirm=%72eplace'
     )['ok'] === false);
 
 $withdrawPost = [
@@ -271,6 +323,14 @@ slt('the publish release gate is literal-true while withdrawal has no release ga
     && !mp_script_library_publish_enabled(['publish_enabled' => false])
     && !mp_script_library_publish_enabled(['publish_enabled' => 1])
     && !mp_script_library_publish_enabled(['publish_enabled' => 'true']));
+slt('the confirmed-upgrade gate is independent, literal-true, and fails closed',
+    mp_script_library_upgrade_enabled(['upgrade_enabled' => true])
+    && !mp_script_library_upgrade_enabled([])
+    && !mp_script_library_upgrade_enabled(null)
+    && !mp_script_library_upgrade_enabled(['upgrade_enabled' => false])
+    && !mp_script_library_upgrade_enabled(['upgrade_enabled' => 1])
+    && !mp_script_library_upgrade_enabled(['upgrade_enabled' => 'true'])
+    && !mp_script_library_upgrade_enabled(['import_enabled' => true, 'publish_enabled' => true]));
 
 /* 4. Whitelisted Built-in list and exact detail projections. */
 $hostileName = '<img src=x onerror=alert(1)>';
@@ -382,7 +442,9 @@ $sessionWasActive = session_status();
 mp_script_library_request(['view' => 'community']);
 mp_script_library_import_request($importPost, $rawPrefix);
 mp_script_library_publish_review_request(['script' => '7'], 'script=7');
+mp_script_library_upgrade_review_request(['publication' => '7'], 'publication=7');
 mp_script_library_publish_request($publishPost);
+mp_script_library_upgrade_request($upgradePost);
 mp_script_library_withdraw_request($withdrawPost);
 mp_script_library_withdraw_reason('safety_concern');
 mp_script_library_builtin_list($catalog);

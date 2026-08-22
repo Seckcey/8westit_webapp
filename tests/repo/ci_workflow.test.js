@@ -920,6 +920,7 @@ test('the required test commands are actually present', () => {
     'php portal/tests/script_community_test.php',
     'php portal/tests/script_library_surface_test.php',
     'php portal/tests/script_library_controller_test.php',
+    'php portal/tests/script_library_upgrade_review_controller_test.php',
     'php portal/tests/script_library_import_controller_test.php',
     'php portal/tests/script_community_import_session_test.php',
     'php portal/tests/self_healing_test.php',

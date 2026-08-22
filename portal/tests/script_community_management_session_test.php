@@ -1,5 +1,5 @@
 <?php
-/** Native same-session replay proof for Community publish and owner-withdraw controllers. */
+/** Native same-session replay proof for Community publish, owner-withdraw, and confirmed-upgrade controllers. */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -71,6 +71,7 @@ $portal = dirname(__DIR__);
 $copies = [
     $portal . '/public/script_library_publish.php' => $root . '/portal/public/script_library_publish.php',
     $portal . '/public/script_library_withdraw.php' => $root . '/portal/public/script_library_withdraw.php',
+    $portal . '/public/script_library_upgrade.php' => $root . '/portal/public/script_library_upgrade.php',
     $portal . '/lib/script_library_surface.php' => $root . '/portal/lib/script_library_surface.php',
     $portal . '/lib/script_community_review_token.php' => $root . '/portal/lib/script_community_review_token.php',
     $portal . '/lib/script_community.php' => $root . '/portal/lib/script_community.php',
@@ -85,7 +86,9 @@ function session_start_secure(): void { if (session_status() !== PHP_SESSION_ACT
 function enforce_https(): void { scms_event('https'); }
 function require_admin(?string $returnTo = null): array { session_start_secure(); scms_event('admin'); return ['id' => 19, 'role' => 'admin']; }
 function security_headers(): void { scms_event('security_headers'); }
-function cfg(string $key, $default = null) { return $key === 'script_community' ? ['publish_enabled' => true] : $default; }
+function cfg(string $key, $default = null) {
+    return $key === 'script_community' ? ['publish_enabled' => true, 'upgrade_enabled' => true] : $default;
+}
 function csrf_check(): void {
     session_start_secure(); $sent = $_POST['csrf'] ?? '';
     if (!is_string($sent) || !is_string($_SESSION['csrf'] ?? null) || !hash_equals($_SESSION['csrf'], $sent)) { http_response_code(403); exit('Invalid CSRF token.'); }
@@ -108,6 +111,20 @@ function mp_community_withdraw($pdo, $publicationId, int $actorId, string $revis
     $ok = $publicationId === '18446744073709551615' && $actorId === 19
         && $revision === str_repeat('e', 64) && $reason === 'Withdrawn because of a safety concern.';
     return scms_store_barrier('withdraw', $ok, ['ok' => true, 'reason' => 'withdrawn']);
+}
+function mp_community_upgrade(
+    $pdo,
+    int $scriptId,
+    $publicationId,
+    int $actorId,
+    string $localFingerprint,
+    string $revision,
+    bool $confirmed
+): array {
+    $ok = $scriptId === 55 && $publicationId === '18446744073709551614' && $actorId === 19
+        && $localFingerprint === str_repeat('f', 64) && $revision === str_repeat('c', 64)
+        && $confirmed === true;
+    return scms_store_barrier('upgrade', $ok, ['ok' => true, 'reason' => 'upgraded']);
 }
 function scms_store_barrier(string $action, bool $argumentsOk, array $result): array {
     scms_event('store', ['action' => $action, 'arguments_ok' => $argumentsOk, 'session_status' => session_status()]);
@@ -134,8 +151,13 @@ $worker = <<<'PHP'
 <?php
 declare(strict_types=1);
 $sessionId = (string)($argv[1] ?? ''); $action = (string)($argv[2] ?? '');
-if ($sessionId === '' || !in_array($action, ['publish', 'withdraw'], true)) exit(2);
-define($action === 'publish' ? 'MP_SCRIPT_LIBRARY_PUBLISH_HERMETIC_TEST' : 'MP_SCRIPT_LIBRARY_WITHDRAW_HERMETIC_TEST', true);
+if ($sessionId === '' || !in_array($action, ['publish', 'withdraw', 'upgrade'], true)) exit(2);
+$testConstant = match ($action) {
+    'publish' => 'MP_SCRIPT_LIBRARY_PUBLISH_HERMETIC_TEST',
+    'withdraw' => 'MP_SCRIPT_LIBRARY_WITHDRAW_HERMETIC_TEST',
+    default => 'MP_SCRIPT_LIBRARY_UPGRADE_HERMETIC_TEST',
+};
+define($testConstant, true);
 ini_set('session.save_handler', 'files'); ini_set('session.save_path', __DIR__ . '/sessions');
 ini_set('session.use_cookies', '0'); ini_set('session.use_only_cookies', '0'); ini_set('session.use_strict_mode', '0');
 ini_set('session.cache_limiter', ''); ini_set('session.lazy_write', '0'); ini_set('session.gc_probability', '0');
@@ -147,6 +169,7 @@ $GLOBALS['scms_events'] = []; $GLOBALS['scms_barrier'] = __DIR__ . '/barrier';
 $closer = static function (): bool { $saved = session_write_close(); scms_event('session_closed', ['saved' => $saved, 'status' => session_status()]); return $saved; };
 $GLOBALS['__MP_SCRIPT_LIBRARY_PUBLISH_SESSION_WRITE_CLOSE'] = $closer;
 $GLOBALS['__MP_SCRIPT_LIBRARY_WITHDRAW_SESSION_WRITE_CLOSE'] = $closer;
+$GLOBALS['__MP_SCRIPT_LIBRARY_UPGRADE_SESSION_WRITE_CLOSE'] = $closer;
 register_shutdown_function(static function (): void {
     $status = http_response_code(); if (!is_int($status)) $status = 200;
     fwrite(STDERR, "\n__MP_MANAGEMENT_SESSION_META__" . base64_encode((string)json_encode([
@@ -162,14 +185,21 @@ ini_set('session.use_cookies', '0'); ini_set('session.use_only_cookies', '0'); i
 ini_set('session.cache_limiter', ''); ini_set('session.lazy_write', '0'); ini_set('session.gc_probability', '0');
 session_name('EIGHTWEST_RMM');
 $csrf = str_repeat('a', 64);
-foreach (['publish', 'withdraw'] as $action) {
+foreach (['publish', 'withdraw', 'upgrade'] as $action) {
     $sessionId = 'mptest' . substr(hash('sha256', $root . ':' . $action), 0, 20);
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     session_id($sessionId); session_start();
     $_SESSION = ['uid' => 19, 'csrf' => $csrf, 'unrelated_' . $action => 'preserved'];
-    $evidence = $action === 'publish'
-        ? ['source_script_id' => 42, 'source_fingerprint' => str_repeat('d', 64)]
-        : ['publication_id' => '18446744073709551615', 'catalog_revision' => str_repeat('e', 64)];
+    $evidence = match ($action) {
+        'publish' => ['source_script_id' => 42, 'source_fingerprint' => str_repeat('d', 64)],
+        'withdraw' => ['publication_id' => '18446744073709551615', 'catalog_revision' => str_repeat('e', 64)],
+        default => [
+            'local_script_id' => 55,
+            'publication_id' => '18446744073709551614',
+            'local_fingerprint' => str_repeat('f', 64),
+            'catalog_revision' => str_repeat('c', 64),
+        ],
+    };
     $issued = mp_community_review_token_issue($_SESSION, 7, 19, $action, $evidence, time());
     $token = $issued['token'] ?? null;
     if (!is_string($token)) throw new RuntimeException('token unavailable');
@@ -179,7 +209,8 @@ foreach (['publish', 'withdraw'] as $action) {
     scms("$action session stores the digest but never the opaque token", $bytes !== ''
         && str_contains($bytes, hash('sha256', $token)) && !str_contains($bytes, $token));
     $body = 'csrf=' . $csrf . '&action=' . $action . '&review_token=' . $token
-        . ($action === 'withdraw' ? '&reason_code=safety_concern' : '');
+        . ($action === 'withdraw' ? '&reason_code=safety_concern' : '')
+        . ($action === 'upgrade' ? '&confirm=replace' : '');
     $winner = scms_start($root . '/worker.php', $sessionId, $action, $body, $root);
     $enteredPath = $root . '/barrier/' . $action . '_entered.json';
     $entered = scms_wait($enteredPath, 8_000);
