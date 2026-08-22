@@ -1,6 +1,6 @@
 'use strict';
 
-/** Dark community-script foundation guard. No route or production action is exercised here. */
+/** Dark community-script runtime guard. No route or production action is exercised here. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -10,7 +10,9 @@ const { REPO_ROOT } = require('./_helpers');
 
 const rel = {
   lib: 'portal/lib/script_community.php',
+  store: 'portal/lib/script_community_store.php',
   pure: 'portal/tests/script_community_test.php',
+  runtimeDb: 'portal/tests/script_community_runtime_db_test.php',
   migration: 'portal/db/migrations/2026-08-21_script_community_foundation.sql',
   db: 'tools/deploy/tests/script_community_foundation_migration_db_test.php',
   doc: 'docs/SCRIPT_COMMUNITY_FOUNDATION.md',
@@ -20,8 +22,15 @@ function read(file) { return fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
 function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
 }
+function communityTableWrites(source) {
+  const normalized = stripComments(source).replace(/`/g, '');
+  const matches = normalized.match(
+    /(?:^|['"])\s*(?:INSERT|REPLACE|UPDATE|DELETE|TRUNCATE|LOAD)\b[^;]{0,1000}\bscript_community_(?:publications|withdrawals)\b/gim
+  ) || [];
+  return matches.map((statement) => statement.replace(/^['"]\s*/, ''));
+}
 
-test('every dark-foundation artifact exists and the pure proof passes', (t) => {
+test('every dark-runtime artifact exists and the pure proof passes', (t) => {
   for (const file of Object.values(rel)) assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `${file} must exist`);
   try {
     const out = execFileSync('php', [rel.pure], { cwd: REPO_ROOT, encoding: 'utf8' });
@@ -32,6 +41,85 @@ test('every dark-foundation artifact exists and the pure proof passes', (t) => {
       return;
     }
     assert.fail(`community pure proof failed:\n${(error.stdout || '') + (error.stderr || '')}`);
+  }
+});
+
+test('the closed community store is the only application writer to immutable shared records', () => {
+  const store = stripComments(read(rel.store));
+  for (const fn of ['mp_community_publish', 'mp_community_withdraw', 'mp_community_browse',
+    'mp_community_detail', 'mp_community_import', 'mp_community_upgrade']) {
+    assert.match(store, new RegExp(`function\\s+${fn}\\s*\\(`), `store must expose ${fn}`);
+  }
+  assert.match(store, /INSERT\s+INTO\s+script_community_publications\b/i,
+    'publication must append one frozen record');
+  assert.match(store, /INSERT\s+INTO\s+script_community_withdrawals\b/i,
+    'withdrawal must append one terminal record');
+  const storeWrites = communityTableWrites(store);
+  assert.equal(storeWrites.length, 2, 'the store must contain exactly the two append-only shared-table writes');
+  for (const statement of storeWrites) {
+    assert.match(statement, /^INSERT\b/i, 'shared records may only be created with plain INSERT');
+    assert.doesNotMatch(statement, /\bIGNORE\b|\bON\s+DUPLICATE\s+KEY\s+UPDATE\b/i,
+      'shared-record INSERTs must not ignore or rewrite conflicts');
+  }
+
+  const applicationPhp = execFileSync('git', ['ls-files', 'portal'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  }).split(/\r?\n/).filter((file) => file.endsWith('.php')
+    && file !== rel.store
+    && !file.startsWith('portal/tests/')
+    && !file.startsWith('portal/db/'));
+  for (const file of applicationPhp) {
+    assert.deepEqual(communityTableWrites(read(file)), [], `${file} must not bypass the closed community store`);
+  }
+});
+
+test('the shared-table writer guard catches MySQL rewrite and deletion variants', () => {
+  const forbidden = [
+    'INSERT IGNORE INTO script_community_publications (id) VALUES (1)',
+    'REPLACE INTO `script_community_withdrawals` (publication_id) VALUES (1)',
+    'UPDATE LOW_PRIORITY `script_community_publications` SET name="changed"',
+    'DELETE p FROM `script_community_publications` p WHERE p.id=1',
+    'DELETE LOW_PRIORITY QUICK IGNORE w FROM script_community_withdrawals w WHERE w.publication_id=1',
+    'TRUNCATE TABLE `script_community_publications`',
+    'LOAD DATA INFILE "fixture" INTO TABLE script_community_withdrawals',
+  ];
+  for (const sql of forbidden) {
+    assert.equal(communityTableWrites(sql).length, 1, `guard must catch: ${sql}`);
+  }
+  assert.deepEqual(
+    communityTableWrites('SELECT * FROM `script_community_publications` WHERE id=?'),
+    [],
+    'read-only access must not be classified as a write'
+  );
+});
+
+test('community APIs derive tenant context and remain unreachable from application entrypoints and libraries', () => {
+  const store = stripComments(read(rel.store));
+  for (const fn of ['mp_community_publish', 'mp_community_withdraw', 'mp_community_browse',
+    'mp_community_detail', 'mp_community_import', 'mp_community_upgrade']) {
+    const signature = store.match(new RegExp(`function\\s+${fn}\\s*\\(([^)]*)\\)`, 's'));
+    assert.ok(signature, `store must define ${fn}`);
+    assert.doesNotMatch(signature[1], /tenant/i, `${fn} must not accept caller-supplied tenant identity`);
+  }
+  assert.match(store, /\btenant_require\s*\(/, 'store mutations must derive the bound tenant server-side');
+  assert.match(store, /\bmp_audit_write\s*\(/, 'store mutations must write through the transactional audit seam');
+  for (const surface of ['script_schedules', 'automations', 'jobs', 'script_run_on_agent',
+    'schedule_save', 'automation_save', 'queue_job']) {
+    assert.ok(!store.includes(surface), `dark runtime store must not reach ${surface}`);
+  }
+
+  const applicationPhp = execFileSync('git', ['ls-files', 'portal'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  }).split(/\r?\n/).filter((file) => file.endsWith('.php')
+    && file !== rel.store
+    && !file.startsWith('portal/tests/')
+    && !file.startsWith('portal/db/'));
+  for (const file of applicationPhp) {
+    const code = stripComments(read(file));
+    assert.doesNotMatch(code, /script_community_store\.php|\bmp_community_(?:publish|withdraw|browse|detail|import|upgrade)\s*\(/,
+      `${file} must not expose or invoke the dark community runtime`);
   }
 });
 
@@ -113,11 +201,13 @@ test('approval and self-healing fail closed on forged community provenance', () 
   assert.match(approval, /community_contract/, 'community fingerprints need a distinct contract marker');
 });
 
-test('CI runs both pure and MySQL proofs exactly once', () => {
+test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
   const ci = read('.github/workflows/ci.yml');
   for (const command of [
     'php portal/tests/script_community_test.php',
+    'php portal/tests/audit_write_test.php',
     'php tools/deploy/tests/script_community_foundation_migration_db_test.php',
+    'php portal/tests/script_community_runtime_db_test.php',
   ]) {
     assert.equal(ci.split('\n').filter((line) => line.trim() === command).length, 1,
       `${command} must run exactly once`);

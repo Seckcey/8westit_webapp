@@ -289,7 +289,264 @@ ct('a joined existing withdrawal produces an idempotent no-write plan',
     && ($repeatWithdrawal['action'] ?? '') === 'none'
     && array_key_exists('record', $repeatWithdrawal) && $repeatWithdrawal['record'] === null);
 
-/* ── 5. Complete community provenance and secret-safe failures ─────────────────────────────── */
+/* ── 5. Exact imported-copy matching and forward-only same-lineage upgrades ────────────────── */
+$storedRow = array_merge($row, ['id' => 71]);
+$pdoShapedRow = array_merge($storedRow, [
+    'id' => '71',
+    'tenant_id' => '8',
+    'version' => '1',
+    'generated_by_ai' => '0',
+    'review_required' => '1',
+    'community_publisher_tenant_id' => '7',
+]);
+ct('exact imported-row matcher accepts canonical PDO integer strings and exact copied bytes',
+    mp_community_imported_row_matches_snapshot($snapshot, $storedRow, 8)
+    && mp_community_imported_row_matches_snapshot($snapshot, $pdoShapedRow, '8'));
+$maxMatchRow = array_merge($storedRow, [
+    'community_publication_id' => '18446744073709551615',
+]);
+ct('exact imported-row matcher preserves the full unsigned BIGINT publication range',
+    mp_community_imported_row_matches_snapshot($maxIdSnapshot, $maxMatchRow, 8));
+
+$copiedFieldMismatchRefused = true;
+foreach (['name', 'description', 'language', 'platform', 'body', 'risk_level'] as $field) {
+    $changed = $storedRow;
+    $changed[$field] = match ($field) {
+        'language' => 'cmd',
+        'platform' => 'cmd',
+        'risk_level' => 'high',
+        default => (string)$changed[$field] . ' changed',
+    };
+    if (mp_community_imported_row_matches_snapshot($snapshot, $changed, 8)) {
+        $copiedFieldMismatchRefused = false;
+    }
+}
+ct('every copied publication field is matched exactly', $copiedFieldMismatchRefused);
+$lfStoredRow = array_merge($storedRow, [
+    'body' => str_replace("\r\n", "\n", (string)$storedRow['body']),
+]);
+ct('matching is byte-exact even when a line-ending-only body change has the same revision hash',
+    mp_community_normalized_body_hash((string)$storedRow['body'])
+        === mp_community_normalized_body_hash((string)$lfStoredRow['body'])
+    && !mp_community_imported_row_matches_snapshot($snapshot, $lfStoredRow, 8));
+ct('tenant, identity, provenance, and review flag drift all fail exact matching',
+    !mp_community_imported_row_matches_snapshot($snapshot, array_merge($storedRow, ['tenant_id' => 9]), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot, $storedRow, 9)
+    && !mp_community_imported_row_matches_snapshot($snapshot, array_merge($storedRow, ['id' => 0]), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot, array_merge($storedRow, ['version' => 0]), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['community_publication_id' => '5000000002']), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['community_publisher_tenant_id' => 6]), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['catalog_key' => 'community_' . str_repeat('a', 32)]), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['catalog_revision' => str_repeat('a', 64)]), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['catalog_imported_at' => 'bad-time']), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['generated_by_ai' => 1]), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['ai_review_status' => 'approved']), 8)
+    && !mp_community_imported_row_matches_snapshot($snapshot,
+        array_merge($storedRow, ['review_required' => 0]), 8));
+ct('operational history is outside immutable publication matching',
+    mp_community_imported_row_matches_snapshot($snapshot, array_merge($storedRow, [
+        'run_count' => 99,
+        'created_by' => null,
+        'created_at' => '2020-01-01 00:00:00',
+        'updated_at' => '2030-01-01 00:00:00',
+        'version' => 9,
+    ]), 8));
+ct('a valid later withdrawal does not rewrite or unmatch an existing private copy',
+    mp_community_imported_row_matches_snapshot($withdrawn, $storedRow, 8));
+
+$targetSource = array_merge($source, [
+    'version' => 4,
+    'name' => 'Repair — Reset print queue safely',
+    'description' => 'Stops, clears, restarts, and verifies the print queue.',
+    'risk_level' => 'high',
+    'body' => "Stop-Service Spooler\r\nStart-Service Spooler\r\nGet-Service Spooler\r\n",
+]);
+$targetPublish = mp_community_publish_snapshot(
+    $targetSource, 7, 20, '2026-08-21 16:00:00', 'approved');
+$targetSnapshot = $targetPublish['snapshot'] ?? [];
+$targetSnapshot['id'] = '5000000002';
+$upgradeImportedAt = '2026-08-21 16:30:00';
+$storedRowBeforeUpgrade = $storedRow;
+$snapshotBeforeUpgrade = $snapshot;
+$targetBeforeUpgrade = $targetSnapshot;
+$upgradePlan = mp_community_import_upgrade_plan(
+    $storedRow, $snapshot, $targetSnapshot, 8, 23, $upgradeImportedAt, 'active');
+$upgradeChanges = $upgradePlan['changes'] ?? [];
+ct('strictly newer same-lineage publication plans one tenant-owned update',
+    !empty($upgradePlan['ok'])
+    && ($upgradePlan['reason'] ?? '') === 'upgrade'
+    && ($upgradePlan['action'] ?? '') === 'update'
+    && ($upgradePlan['script_id'] ?? null) === 71
+    && ($upgradePlan['target_tenant_id'] ?? null) === 8
+    && ($upgradePlan['actor_id'] ?? null) === 23
+    && ($upgradePlan['expected_version'] ?? null) === 1
+    && ($upgradePlan['requires_approval_invalidation'] ?? null) === true);
+ct('upgrade CAS evidence pins the complete old provenance without lossy BIGINT coercion',
+    ($upgradePlan['expected']['catalog_key'] ?? null) === $snapshot['catalog_key']
+    && ($upgradePlan['expected']['catalog_revision'] ?? null) === $snapshot['catalog_revision']
+    && ($upgradePlan['expected']['community_publication_id'] ?? null) === '5000000001'
+    && ($upgradePlan['expected']['community_publisher_tenant_id'] ?? null) === 7);
+ct('upgrade changes copy the exact target and reset only review provenance',
+    ($upgradeChanges['name'] ?? null) === $targetSnapshot['name']
+    && ($upgradeChanges['description'] ?? null) === $targetSnapshot['description']
+    && ($upgradeChanges['language'] ?? null) === $targetSnapshot['language']
+    && ($upgradeChanges['platform'] ?? null) === $targetSnapshot['platform']
+    && ($upgradeChanges['body'] ?? null) === $targetSnapshot['body']
+    && ($upgradeChanges['risk_level'] ?? null) === $targetSnapshot['risk_level']
+    && ($upgradeChanges['generated_by_ai'] ?? null) === 0
+    && ($upgradeChanges['ai_review_status'] ?? null) === 'none'
+    && ($upgradeChanges['review_required'] ?? null) === 1
+    && ($upgradeChanges['catalog_key'] ?? null) === $targetSnapshot['catalog_key']
+    && ($upgradeChanges['catalog_revision'] ?? null) === $targetSnapshot['catalog_revision']
+    && ($upgradeChanges['catalog_imported_at'] ?? null) === $upgradeImportedAt
+    && ($upgradeChanges['community_publication_id'] ?? null) === '5000000002'
+    && ($upgradeChanges['community_publisher_tenant_id'] ?? null) === 7);
+ct('upgrade plan cannot change ownership, history, version, approval rows, or activation objects',
+    array_intersect([
+        'id', 'tenant_id', 'created_by', 'created_at', 'updated_at', 'run_count', 'version',
+        'approval_state', 'approval_decision', 'is_enabled', 'enabled', 'schedule_id', 'automation_id', 'job_id',
+    ], array_keys($upgradeChanges)) === []);
+ct('pure upgrade planning preserves all caller inputs',
+    $storedRow === $storedRowBeforeUpgrade
+    && $snapshot === $snapshotBeforeUpgrade
+    && $targetSnapshot === $targetBeforeUpgrade);
+
+$upToDatePlan = mp_community_import_upgrade_plan(
+    $storedRow, $snapshot, $snapshot, 8, 23, $upgradeImportedAt, 'active');
+ct('the exact current publication is an idempotent no-write plan',
+    !empty($upToDatePlan['ok'])
+    && ($upToDatePlan['reason'] ?? '') === 'up_to_date'
+    && ($upToDatePlan['action'] ?? '') === 'none'
+    && ($upToDatePlan['script_id'] ?? null) === 71
+    && ($upToDatePlan['expected_version'] ?? null) === 1
+    && array_key_exists('changes', $upToDatePlan) && $upToDatePlan['changes'] === null
+    && ($upToDatePlan['requires_approval_invalidation'] ?? null) === false);
+$sameRevisionDifferentBytes = array_merge($snapshot, [
+    'body' => str_replace("\r\n", "\n", (string)$snapshot['body']),
+]);
+$incoherentNoOp = mp_community_import_upgrade_plan(
+    $storedRow, $snapshot, $sameRevisionDifferentBytes, 8, 23, $upgradeImportedAt, 'active');
+ct('same-id and same-revision no-op still requires an exact target snapshot byte match',
+    mp_community_snapshot_problems($sameRevisionDifferentBytes, true) === []
+    && !mp_community_imported_row_matches_snapshot($sameRevisionDifferentBytes, $storedRow, 8)
+    && empty($incoherentNoOp['ok'])
+    && ($incoherentNoOp['reason'] ?? '') === 'existing_copy_mismatch');
+$upgradeFromWithdrawn = mp_community_import_upgrade_plan(
+    $storedRow, $withdrawn, $targetSnapshot, 8, 23, $upgradeImportedAt, 'active');
+ct('withdrawal of the immutable predecessor does not block an explicit newer replacement',
+    !empty($upgradeFromWithdrawn['ok']) && ($upgradeFromWithdrawn['reason'] ?? '') === 'upgrade');
+
+$invalidExisting = array_merge($snapshot, ['catalog_revision' => str_repeat('0', 64)]);
+$invalidTarget = array_merge($targetSnapshot, ['catalog_revision' => str_repeat('0', 64)]);
+ct('invalid context and either invalid snapshot use distinct fixed refusal buckets',
+    (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $targetSnapshot, 0, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'invalid_upgrade_context'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $targetSnapshot, 8, 0, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'invalid_upgrade_context'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $targetSnapshot, 8, 23, 'bad-time', 'active')['reason'] ?? '')
+            === 'invalid_upgrade_context'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $invalidExisting, $targetSnapshot, 8, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'invalid_existing_snapshot'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $invalidTarget, 8, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'invalid_target_snapshot');
+ct('own-publication and locally changed copies are never overwritten',
+    (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $targetSnapshot, 7, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'same_tenant'
+    && (mp_community_import_upgrade_plan(
+        array_merge($storedRow, ['body' => 'local edit']), $snapshot, $targetSnapshot,
+        8, 23, $upgradeImportedAt, 'active')['reason'] ?? '') === 'existing_copy_mismatch');
+
+$otherLineageSource = array_merge($targetSource, ['id' => 42]);
+$otherLineagePublish = mp_community_publish_snapshot(
+    $otherLineageSource, 7, 20, '2026-08-21 16:01:00', 'approved');
+$otherLineageSnapshot = $otherLineagePublish['snapshot'] ?? [];
+$otherLineageSnapshot['id'] = '5000000003';
+$otherPublisherSource = array_merge($targetSource, ['tenant_id' => 9]);
+$otherPublisherPublish = mp_community_publish_snapshot(
+    $otherPublisherSource, 9, 20, '2026-08-21 16:01:01', 'approved');
+$otherPublisherSnapshot = $otherPublisherPublish['snapshot'] ?? [];
+$otherPublisherSnapshot['id'] = '5000000006';
+ct('publisher/source/key lineage changes are refused before replacement visibility matters',
+    (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $otherLineageSnapshot, 8, 23, $upgradeImportedAt, 'inactive')['reason'] ?? '')
+            === 'lineage_mismatch'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $otherPublisherSnapshot, 8, 23, $upgradeImportedAt, 'inactive')['reason'] ?? '')
+            === 'lineage_mismatch');
+$withdrawnTarget = array_merge($targetSnapshot, [
+    'withdrawn_by' => 20,
+    'withdrawn_at' => '2026-08-21 16:15:00',
+]);
+ct('withdrawn targets and non-active publishers remain unavailable to upgrades',
+    (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $withdrawnTarget, 8, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'withdrawn'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $targetSnapshot, 8, 23, $upgradeImportedAt, 'suspended')['reason'] ?? '')
+            === 'publisher_inactive');
+
+$republishedCurrent = mp_community_publish_snapshot(
+    $source, 7, 20, '2026-08-21 16:02:00', 'approved')['snapshot'] ?? [];
+$republishedCurrent['id'] = '5000000004';
+$olderSource = array_merge($source, ['version' => 2]);
+$olderSnapshot = mp_community_publish_snapshot(
+    $olderSource, 7, 20, '2026-08-21 16:03:00', 'approved')['snapshot'] ?? [];
+$olderSnapshot['id'] = '5000000005';
+$reusedPublicationId = array_merge($targetSnapshot, ['id' => '5000000001']);
+ct('same-version republishes, older sources, and reused publication ids are never forward',
+    (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $republishedCurrent, 8, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'not_forward'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $olderSnapshot, 8, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'not_forward'
+    && (mp_community_import_upgrade_plan(
+        $storedRow, $snapshot, $reusedPublicationId, 8, 23, $upgradeImportedAt, 'active')['reason'] ?? '')
+            === 'not_forward');
+ct('an exhausted local UINT32 version refuses a write but an exact no-op remains safe',
+    (mp_community_import_upgrade_plan(
+        array_merge($storedRow, ['version' => '4294967295']), $snapshot, $targetSnapshot,
+        8, 23, $upgradeImportedAt, 'active')['reason'] ?? '') === 'version_exhausted'
+    && (mp_community_import_upgrade_plan(
+        array_merge($storedRow, ['version' => '4294967295']), $snapshot, $snapshot,
+        8, 23, $upgradeImportedAt, 'active')['reason'] ?? '') === 'up_to_date');
+$maxTargetSnapshot = array_merge($targetSnapshot, ['id' => '18446744073709551615']);
+$maxTargetPlan = mp_community_import_upgrade_plan(
+    $storedRow, $snapshot, $maxTargetSnapshot, 8, 23, $upgradeImportedAt, 'active');
+ct('upgrade planning preserves a maximum unsigned BIGINT target publication id',
+    !empty($maxTargetPlan['ok'])
+    && ($maxTargetPlan['changes']['community_publication_id'] ?? null) === '18446744073709551615');
+
+$upgradeBodySentinel = 'MP_UPGRADE_SENSITIVE_BODY_' . bin2hex(random_bytes(8));
+$sensitiveInvalidTarget = array_merge($targetSnapshot, [
+    'body' => $upgradeBodySentinel,
+    'catalog_revision' => str_repeat('0', 64),
+]);
+$sensitiveTargetRefusal = mp_community_import_upgrade_plan(
+    $storedRow, $snapshot, $sensitiveInvalidTarget, 8, 23, $upgradeImportedAt, 'active');
+$sensitiveExistingRefusal = mp_community_import_upgrade_plan(
+    array_merge($storedRow, ['body' => $upgradeBodySentinel]), $snapshot, $targetSnapshot,
+    8, 23, $upgradeImportedAt, 'active');
+ct('upgrade refusal payloads contain only fixed safe reasons and never caller script bodies',
+    ($sensitiveTargetRefusal['reason'] ?? '') === 'invalid_target_snapshot'
+    && ($sensitiveExistingRefusal['reason'] ?? '') === 'existing_copy_mismatch'
+    && !str_contains((string)json_encode($sensitiveTargetRefusal), $upgradeBodySentinel)
+    && !str_contains((string)json_encode($sensitiveExistingRefusal), $upgradeBodySentinel));
+
+/* ── 6. Complete community provenance and secret-safe failures ─────────────────────────────── */
 ct('community provenance helper accepts the exact complete imported tuple',
     mp_community_provenance_state($row) === 'valid' && mp_community_provenance_valid($row));
 $builtInRow = array_merge($row, [

@@ -1,12 +1,13 @@
-# Community Script Library — Dark Foundation
+# Community Script Library — Dark Runtime
 
 **Status: implemented in source only. Nothing in this slice is applied, deployed, published, shared,
 imported, approved, enabled, scheduled, or executed in production.**
 
-This slice builds the storage and pure decision contracts needed for tenant-to-tenant script sharing.
-It deliberately adds no page, API route, cross-tenant browse query, publish action, import action, or
-withdrawal action. The existing Script Library and every execution path continue to read only a tenant's
-own mutable scripts plus product-built-in rows.
+This slice builds the storage, pure decision contracts, and closed database-backed adapter needed for
+tenant-to-tenant script sharing. It deliberately adds no page, API route, controller, cron binding, or
+other reachable action. The adapter exists in source but no entry point calls it. The existing Script
+Library and every execution path therefore continue to read only a tenant's own mutable scripts plus
+product-built-in rows.
 
 ## Safety boundary
 
@@ -16,13 +17,14 @@ The foundation therefore keeps three different objects separate:
 1. A tenant's authored `scripts` row remains private and mutable.
 2. An explicit publication is a frozen snapshot in `script_community_publications`. Later edits or
    deletion of the private source cannot change that snapshot.
-3. A future import will create a new private `scripts` row owned by the importing tenant. It will not
+3. An import creates a new private `scripts` row owned by the importing tenant. It does not
    execute the publication row or link execution to another tenant's mutable source.
 
 Withdrawal is represented by a separate append-only record. It will stop future imports and let the UI
 flag existing copies, but it will never silently delete or rewrite a copy another tenant already reviewed.
-Publication immutability and withdrawal append-only behavior are application contracts in this slice; the
-future transactional adapter must be the only supported writer and must not expose update/delete actions.
+Publication immutability and withdrawal append-only behavior are application contracts. The closed
+transactional adapter is their only supported application writer and exposes no update/delete action for
+either shared table.
 
 ## Schema foundation
 
@@ -45,24 +47,50 @@ built-in provenance remain unchanged.
 ## Pure sharing contract
 
 `portal/lib/script_community.php` contains deterministic, database-free helpers for publication identity,
-revision calculation, eligibility, validation, visibility, and future import planning. The initial policy is
-intentionally narrow:
+revision calculation, eligibility, validation, visibility, import planning, exact-copy matching, and
+forward-only upgrade planning. The initial policy is intentionally narrow:
 
 - only an exact tenant-owned, human-authored script with a current approval may be published;
 - built-ins, AI-authored rows, prior imports, foreign rows, malformed rows, and stale/unapproved revisions
   are refused;
 - a publication revision binds the exact source identity/version and all shared script material;
-- a future import is inert library content only and carries complete source attribution; and
+- an import is inert library content only and carries complete source attribution; and
 - community content can never acquire a built-in Self-Healing v2 profile, even if its body resembles one.
 
 Approval fingerprints keep their historical legacy and built-in bytes unchanged. A valid community copy
 uses a distinct fingerprint contract that binds the importing tenant, publisher tenant, publication, stable
 key, and exact revision. Partial or forged community provenance fails closed.
 
+## Closed transactional adapter — built, still dark
+
+`portal/lib/script_community_store.php` is the sole application writer and is intentionally not loaded by
+any page, API, cron, or execution surface. Its mutation APIs do not accept tenant identity from a caller;
+they derive the bound tenant, require an active tenant administrator, and re-run the pure contract while
+the participating rows are locked. Mutations and tenant-attributed audit evidence use the same PDO and
+commit or roll back together.
+
+The adapter implements these source-only operations:
+
+- publish one exact current, human-authored, tenant-owned script version only while its exact approval
+  fingerprint remains approved, producing a detached frozen snapshot;
+- withdraw only a publication owned by the acting tenant, by appending one terminal withdrawal record;
+- browse and inspect active, unwithdrawn publications from other tenants with bounded keyset pagination;
+- import an exact frozen revision as a new private, inert tenant-owned copy with no approval, schedule,
+  automation, job, or direct execution grant; and
+- explicitly upgrade an unchanged private copy only to a newer publication from the same publisher and
+  source lineage, using compare-and-swap evidence and a version increment so any prior approval becomes
+  stale without deleting decision history.
+
+Browse summaries do not include the script body. A detail read returns the frozen body for a future
+escaped review screen; no route currently exposes those bytes. Withdrawal stops future imports but never
+silently deletes or rewrites an existing tenant copy.
+
 ## Validation
 
 - `portal/tests/script_community_test.php` proves the pure identity, revision, eligibility, visibility,
-  import-plan, provenance, and inertness contracts.
+  import-plan, exact-match, forward-upgrade, provenance, and inertness contracts.
+- `portal/tests/audit_write_test.php` proves explicit-PDO audit writes share the caller's transaction,
+  remain compatible with the legacy wrapper, and refuse tenant-sensitive evidence without attribution.
 - `portal/tests/phase4a4_automation_approval_test.php` proves fingerprint compatibility and community
   provenance binding.
 - `portal/tests/self_healing_integration_test.php` proves community imports are not v2-eligible.
@@ -72,6 +100,8 @@ key, and exact revision. Partial or forged community provenance fails closed.
   contract/applier through exact S0, S1, S2, and S3 states against the same disposable MySQL service.
 - `tools/deploy/tests/script_community_foundation_verifier_test.php` proves the protected migration's pinned
   payload, prerequisite, exact-schema, empty-prefix, and fail-closed recovery classifications without a live DB.
+- `portal/tests/script_community_runtime_db_test.php` exercises the closed adapter against disposable MySQL
+  with multiple tenants, immutable/readback proofs, idempotency, rollback, and competing-operation checks.
 - `tests/repo/script_community.test.js` pins the dark boundary and ensures execution surfaces never read the
   shared publication tables.
 
@@ -102,20 +132,17 @@ or mismatched backup is drift and is refused before further DDL.
 ## Remaining slices and production gates
 
 The next application slice is an admin-only Mine / Community / Built-in experience with explicit publish,
-withdraw, and copy-on-import actions, server-side authorization, CSRF protection, transaction locking,
-escaped cross-tenant content, and real two-tenant race tests. No publication may be executed directly.
+withdraw, copy-on-import, and confirmed-upgrade actions. It must add route-level authorization, CSRF
+protection, escaped cross-tenant content, and browser/controller tests. No publication may be executed directly.
 
 Before those routes can ship, that slice must also:
 
-- lock the source and prove the exact current approval decision while recording durable publication audit
-  evidence;
-- run the existing 4A.5 risk-signal classifier on the copied body instead of trusting only the publisher's
-  declared risk; and
-- define an explicit, confirmed replacement flow for importing a newer revision under the same stable key,
-  including invalidation of any approval on the older private copy.
+- present risk signals and declared risk as review evidence without silently granting approval;
+- require a separate explicit confirmation before replacing an older private copy; and
+- keep every resulting copy inside the tenant's normal approval and execution boundaries.
 
-Database CHECKs provide coarse shape protection; the locked adapter must re-run the stricter pure validation
-before every publication, withdrawal, or import write.
+Database CHECKs provide coarse shape protection; the locked adapter re-runs the stricter pure validation
+before every publication, withdrawal, import, or upgrade write.
 
 The checksum-pinned protected path is implemented in source, but server-tool synchronization, operator
 confirmation, backup verification, protected apply, receipt verification, and any portal release remain
